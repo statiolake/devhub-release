@@ -208,13 +208,6 @@
   will-change: transform;
 }
 
-/* The page past Neovim's grid (page.ts): rows Neovim has not drawn yet,
-   under the ghost and the canvas, ghosted until Neovim's own replace them
-   in place. */
-.nvim-scroll-port > .nvim-scroll-page {
-  filter: blur(0.6px);
-}
-
 /*
  * Floats: one shadow per panel of them (`floats.ts`: floats edge to edge
  * are one panel, a float alone is one too), under the union of their

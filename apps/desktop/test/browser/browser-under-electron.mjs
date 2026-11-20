@@ -94,6 +94,7 @@ function site() {
       "/oauth": `<title>OAuth</title><script>window.opener ? window.opener.postMessage("token","*") : document.title="NO OPENER"</script>`,
       "/frames": `<title>Frames</title><p id=n>0</p><script>let n=0;(function tick(){n++;document.getElementById("n").textContent=String(n);requestAnimationFrame(tick)})()</script>`,
       "/later": `<title>Later</title><p>waiting</p>`,
+      "/cursor": `<title>Cursor</title><body style="margin:0;height:3000px"><button onclick="window.pressed=(window.pressed||0)+1" style="position:absolute;left:100px;top:300px;width:120px;height:40px">Go</button><input aria-label="Name" style="position:absolute;left:100px;top:400px;width:200px;height:30px"></body>`,
       // A frame on another site (localhost under 127.0.0.1): a sign-in or SSO frame.
       "/embed": `<title>Embed</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/frame" width=400 height=200></iframe>`,
     };
@@ -634,7 +635,7 @@ async function main() {
       const running = run(driver, ["run", "-"], script);
       await sleep(300);
       browser.control.switchOff();
-      await assert.rejects(running, /stopped: the person has DevHub's browser switched off/u);
+      await assert.rejects(running, /stopped: the person has this workspace's browser switched off/u);
       assert.ok(Date.now() - started < 3000, "stopped at once");
       browser.control.switchOn();
     }
@@ -688,6 +689,93 @@ async function main() {
     assert.equal(empty.tabs()[0].contents.getTitle(), "Later");
     empty.closeTab(empty.tabs()[0].id);
     agent.dispose();
+  });
+
+  await test("the Agent's cursor: over the page, never in it; at the element at 100% and 150% and after a scroll; gone on a take-over and when off", async () => {
+    const shown = workspaceBrowser(audit, ui);
+    const agent = new BrowserDriver(shown, () => (shown.control.isOff() ? OFF_MESSAGE : undefined));
+    shown.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
+    await run(agent, ["navigate", `${base}/cursor`]);
+    await sleep(300);
+    const tab = shown.tabs()[0];
+    const count = () => tab.contents.executeJavaScript("document.querySelectorAll('*').length");
+    const before = await count();
+    const near = (got, want, what) =>
+      assert.ok(Math.abs(got.x - want.x) <= 2 && Math.abs(got.y - want.y) <= 2, `${what}: ${JSON.stringify(got)} not ${JSON.stringify(want)}`);
+    const click = async () => {
+      const snap = (await run(agent, ["snapshot"])).message;
+      await run(agent, ["click", "--ref", refOf(snap, "button", "Go")]);
+      await sleep(150);
+    };
+    await click();
+    let state = shown.cursor.current();
+    assert.equal(state.shown, true, "shown while the Agent drives");
+    near(state.cursor, { x: 160, y: 320 }, "100%");
+    assert.equal(state.presses >= 1, true);
+    assert.equal(state.box?.label, 'button "Go"');
+    // Typing: the caret, and the box on the field.
+    const snap = (await run(agent, ["snapshot"])).message;
+    await run(agent, ["type", "--ref", refOf(snap, "textbox", "Name"), "--text", "hello"]);
+    await sleep(100);
+    state = shown.cursor.current();
+    assert.equal(state.typing, true, "a caret while it types");
+    assert.equal(state.box?.label, 'textbox "Name"');
+    near(state.cursor, { x: 200, y: 415 }, "the field");
+    // Key by key, punctuation included (its char code is another key's).
+    await run(agent, ["type", "--ref", refOf(snap, "textbox", "Name"), "--text", "me@acme.test", "--slowly"]);
+    assert.equal(
+      await tab.contents.executeJavaScript("document.querySelector('input').value"),
+      "hellome@acme.test",
+    );
+    // 150%: the page's CSS pixels scaled into the view's.
+    tab.contents.setZoomFactor(1.5);
+    await sleep(400);
+    await click();
+    near(shown.cursor.current().cursor, { x: 240, y: 480 }, "150%");
+    // A scroll: the element followed, wherever it went.
+    await run(agent, ["evaluate", "--function", "() => window.scrollTo(0, 100)"]);
+    await sleep(400);
+    near(shown.cursor.current().cursor, { x: 240, y: 330 }, "after a scroll of 100 CSS px at 150%");
+    // Nothing of it in the page: its own view, over the tab's.
+    assert.equal(await count(), before, "no element added to the page");
+    // Its own window, a child of the app's, not a view in it.
+    assert.ok(ui.getChildWindows().length >= 1, "a window of its own over the tab");
+    assert.equal(await tab.contents.executeJavaScript("typeof window.draw"), "undefined");
+    // Click-through: the person's press goes to the page, under the cursor,
+    // and is a take-over. A real pointer, through X, where there is one.
+    if (process.platform === "linux") {
+      tab.contents.setZoomFactor(1);
+      await run(agent, ["evaluate", "--function", "() => window.scrollTo(0, 0)"]);
+      await click();
+      assert.equal(shown.cursor.current().shown, true, "the cursor is up");
+      const agentPresses = await tab.contents.executeJavaScript("window.pressed");
+      const content = ui.getContentBounds();
+      const { execFileSync } = require("node:child_process");
+      execFileSync("xdotool", ["mousemove", String(content.x + 160), String(content.y + 320)]);
+      await sleep(150);
+      execFileSync("xdotool", ["click", "1"]);
+      await sleep(400);
+      assert.equal(
+        await tab.contents.executeJavaScript("window.pressed"),
+        agentPresses + 1,
+        "the person's press reached the button under the cursor",
+      );
+      assert.equal(shown.control.state().holder, "person", "and took over");
+      assert.equal(shown.cursor.current().shown, false, "the cursor went");
+      shown.control.handBack();
+    }
+    // Gone at once on a take-over, and when switched off.
+    shown.control.takeOver();
+    assert.equal(shown.cursor.current().shown, false, "hidden on a take-over");
+    shown.control.handBack();
+    await click();
+    assert.equal(shown.cursor.current().shown, true);
+    shown.control.switchOff();
+    assert.equal(shown.cursor.current().shown, false, "hidden when off");
+    tab.contents.setZoomFactor(1);
+    shown.unplace(ui);
+    agent.dispose();
+    shown.dispose();
   });
 
   endpoint.close();

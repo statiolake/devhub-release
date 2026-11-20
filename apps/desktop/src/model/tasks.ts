@@ -71,6 +71,7 @@ import {
   type Estimate,
   type Gate,
   type PlanEdge,
+  type Ownership,
 } from "./plan.js";
 
 /** What the board and the CLI say a task is. */
@@ -688,8 +689,8 @@ export interface TasksFile {
   /** The agent assigned to the Orchestrator row, when one is. */
   readonly orchestratorAgentId?: string;
   /**
-   * When the last plan review (`plan.review`) went to the orchestrator, epoch ms:
-   * `[orchestrator] state_resend` counts the next plan review from it, across launches.
+   * When the last plan review (`timer.review_plan`) went to the orchestrator, epoch ms:
+   * The plan review (`PLAN_REVIEW_EVERY_MS`, 30m) counts the next one from it, across launches.
    */
   readonly reviewedAt?: number;
   /**
@@ -1089,15 +1090,12 @@ export function parseTaskId(text: string): number | undefined {
 // --- the plan, on the file ------------------------------------------------------
 
 /** The plan the file holds (`model/plan.ts`). */
-export function planOf(
-  file: TasksFile,
-  assignedToMe?: (key: string) => boolean | undefined,
-): Plan {
+export function planOf(file: TasksFile, ownership?: Ownership): Plan {
   return new Plan({
     tasks: file.tasks,
     gates: file.gates,
     edges: file.edges,
-    ...(assignedToMe === undefined ? {} : { assignedToMe }),
+    ...ownership,
   });
 }
 

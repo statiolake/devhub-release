@@ -62,18 +62,37 @@ const HEALTH_LABEL = {
   backing_off: "Backing off",
 } as const;
 
+/** The header card shown now, by its close: one at a time (`useHoverCard`). */
+let openCard: (() => void) | undefined;
+
 /**
  * A header card's hover and focus: shown on enter or focus, gone a moment
  * (`GITHUB_CARD_LINGER_MS`) after the pointer or focus has left the wrap and
- * the card, at once on Escape. Spread `wrap` on the element holding both.
+ * the card, at once on Escape or when another header card shows: only one
+ * is shown at a time. Spread `wrap` on the element holding both.
  */
 export function useHoverCard() {
   const [shown, setShown] = useState(false);
   const linger = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const close = useCallback(() => {
+    clearTimeout(linger.current);
+    setShown(false);
+  }, []);
   const show = useCallback(() => {
     clearTimeout(linger.current);
+    // One header card at a time: the one lingering beside it (the pill the
+    // pointer or focus just left, `GITHUB_CARD_LINGER_MS`) goes at once
+    // rather than lie under this one.
+    if (openCard !== close) openCard?.();
+    openCard = close;
     setShown(true);
-  }, []);
+  }, [close]);
+  useEffect(
+    () => () => {
+      if (openCard === close) openCard = undefined;
+    },
+    [close],
+  );
   const hide = useCallback(() => {
     clearTimeout(linger.current);
     linger.current = setTimeout(() => {

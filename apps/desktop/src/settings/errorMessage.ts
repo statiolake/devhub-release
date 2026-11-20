@@ -30,13 +30,13 @@ import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import {
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
-  ORCHESTRATOR_DELIVERY_RULE,
   ORCHESTRATOR_PROMPT_RULE,
   ORCHESTRATOR_ROOT_RULE,
   ORCHESTRATOR_TIMER_RULE,
   ORCHESTRATOR_MAX_RUNNING_RULE,
   ORCHESTRATOR_AUTO_OFF_RULE,
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
+  ORCHESTRATOR_SAVING_INTERVAL_RULE,
 } from "../model/orchestratorSettings";
 import {
   DUPLICATE_RULE,
@@ -88,7 +88,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
-      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and orchestrator.agent_profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_DELIVERY_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and orchestrator.agent_profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_SAVING_INTERVAL_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
     case "retired_orchestrator_profile":
       return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.agent_profile is still the profile of the agents it starts).";
     case "retired_orchestrator_presentation":

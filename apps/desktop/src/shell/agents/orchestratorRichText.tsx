@@ -9,7 +9,7 @@
  * the board's Terminal tab.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ImageRef } from "../../model/conversation";
 import type { EscalationAttachment } from "../../model/escalationAttachments";
 import { ImageLightbox, ImageView, imageUrl } from "../conversation/EntryParts";
@@ -21,7 +21,7 @@ import {
   type ConversationActions,
 } from "../conversation/ConversationContext";
 import { PathLinks, PathLinksProvider } from "../conversation/pathLinks";
-import { useAgents } from "./AgentsContext";
+import { useAgentsPart } from "./AgentsContext";
 import { devhub } from "./client";
 import "../conversation/conversation.css";
 
@@ -160,17 +160,7 @@ function useThreadActions(
   }, [places, reportFailure]);
 }
 
-/**
- * The conversation's renderer, set up for a thread outside a conversation;
- * an escalation's `--attach` pictures under it as the conversation draws a
- * message's (`ImageStrip`).
- */
-export function RichText({
-  source,
-  cwd,
-  places = NO_PLACES,
-  attachments = NO_ATTACHMENTS,
-}: {
+interface RichTextProps {
   readonly source: string;
   /** What a relative path in it is relative to first. */
   readonly cwd?: string;
@@ -178,8 +168,24 @@ export function RichText({
   readonly places?: ThreadPlaces;
   /** Pictures attached to it (`model/escalationAttachments.ts`). */
   readonly attachments?: readonly EscalationAttachment[];
-}) {
-  const { reportFailure } = useAgents();
+}
+
+/**
+ * The conversation's renderer, set up for a thread outside a conversation;
+ * an escalation's `--attach` pictures under it as the conversation draws a
+ * message's (`ImageStrip`).
+ *
+ * Drawn again only when what it says changed: the board's every revision
+ * hands down new objects, and the Markdown under it is the heaviest thing a
+ * popover or a task page draws.
+ */
+export const RichText = memo(function RichText({
+  source,
+  cwd,
+  places = NO_PLACES,
+  attachments = NO_ATTACHMENTS,
+}: RichTextProps) {
+  const reportFailure = useAgentsPart("reportFailure");
   const actions = useThreadActions(useSamePlaces(places), reportFailure);
   // What the links named is kept across a change of places: the new reader
   // starts from the old one's answers and checks them again in place.
@@ -200,6 +206,16 @@ export function RichText({
         </AgentCwdProvider>
       </PathLinksProvider>
     </ConversationActionsProvider>
+  );
+}, sameRichText);
+
+function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
+  return (
+    before.source === after.source &&
+    before.cwd === after.cwd &&
+    before.attachments === after.attachments &&
+    (before.places === after.places ||
+      JSON.stringify(before.places) === JSON.stringify(after.places))
   );
 }
 

@@ -24,7 +24,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | Whose | **One browser per Workspace**, shared by its Agents, as its terminal is | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them |
 | Profile | **One** persistent partition, `persist:devhub-browser`, per DevHub profile | "Sign in once" is the requirement; a Workspace is a transient worktree |
 | Incognito | A tab can be **incognito**: an in-memory profile of its own, shared by its popups, gone when it closes | Testing a sign-in flow from scratch, without the person's sessions |
-| Agents' access | **Off by default**, one switch per DevHub profile (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so |
+| Agents' access | **Off at every start**, one switch per Workspace, kept nowhere (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so |
 | Off | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them | Off is an emergency brake for Agents, not a shutdown |
 | How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it |
 | Scripting | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway | A flow of many steps in one command, here and from a host, in an API Agents already know |
@@ -129,19 +129,24 @@ cache are cleared when its last tab closes. An Agent opens one with
 
 ## On and off
 
-One switch per DevHub profile, **off by default**, kept in
-`<profile>/browser.json`: the "Agents" switch at the right end of the right
+One switch per Workspace, **off whenever DevHub starts and for every new
+Workspace**, and kept nowhere (an `agentsOn` left in an old
+`<profile>/browser.json` is ignored and dropped): the "Agents" switch at the right end of the right
 area's tab row — there whichever of ターミナル and ブラウザ is selected, and
 with no browser tab open — and the palette's
-**Switch Agents' access to the browser on or off**. The person can always
-browse by hand; off is about Agents only.
+**Switch Agents' access to the browser on or off**, both acting on the current
+Workspace. On in one Workspace gives no Agent of another Workspace anything;
+an Agent in no Workspace, or whose Workspace is gone, is refused. The person
+can always browse by hand; off is about Agents only.
 
-Switching off **stops Agents at once**:
+Switching a Workspace off **stops that Workspace's Agents at once** (no other
+Workspace's):
 
 - a CLI verb in flight is refused at its next CDP command (every Agent
   command passes the gate, `debuggerMux.ts`), and a new one is refused with
-  "the person has DevHub's browser switched off for agents";
-- every CDP connection is closed, and a command held for the person is
+  "the person has this workspace's browser switched off for agents", and a
+  `browser run` script running is stopped;
+- that Workspace's Agents' CDP connections are closed, and a command held for the person is
   refused;
 - an `ask` is answered ("switched off").
 
@@ -366,7 +371,7 @@ that is not shown and a Workspace that is not selected are driven the same
   forwards names a target, a context or the browser.
 - **Localhost, a token, no page.** The endpoint listens on `127.0.0.1`, on a
   port the system chooses, at `/devtools/browser/<token>`: 128 bits per
-  Agent, revoked when the Agent goes or Agents' access is switched off. An
+  Agent, revoked when the Agent goes or its Workspace's Agents' access is switched off. An
   upgrade with an `Origin` header is refused (every browser sends one;
   Playwright sends none), as is a `Host` that is not this address; there is
   no `/json` discovery. The trust boundary is the user account, as for the
@@ -385,6 +390,53 @@ that is not shown and a Workspace that is not selected are driven the same
 - **Scripts** (`browser run`) have no road of their own to Chromium: each
   call is one the CLI could make, through the same allowlist, and the script
   runs with no Node in reach, in a worker DevHub can end at any moment.
+
+## Seeing the Agent
+
+While an Agent drives the tab in front, **a cursor of its own** shows where
+it looks and acts (`main/browser/agentCursor.ts`):
+
+- it glides to each target — a press, a field it types into, a hover, a
+  select, a scroll, the element of a ref it names — over 240 ms
+  (`--ease-standard`, a change of place in `docs/motion.md`);
+- a press is a ripple; typing is a small "typing" caret on the cursor;
+- the element pressed or typed into gets a soft outline (a ring, no side
+  bar) with its role and name as a small label, for a second;
+- a read — a snapshot, a screenshot — is a brief frame round the page.
+
+With reduced motion the glide is a jump and the ripple and frame are still.
+
+**Drawn by DevHub, never in the page, never in the way.** The cursor is a
+transparent window of DevHub's own over the tab, which ignores the mouse
+(`setIgnoreMouseEvents`): a page can neither see it nor break it — the test
+checks nothing is added to the page — and every move and press of the
+person's goes through it to the page. (A view laid in the main window would
+take those presses, and a view cannot let them through; a child window
+can.) Element boxes come from the
+debugger (`DOM.getContentQuads`) in the page's CSS pixels and are scaled by
+the page's zoom; both views are in the window's DIPs, so the screen's pixel
+ratio does not enter. The element followed is measured again every 120 ms
+while the cursor shows, so it stays on it while the page scrolls.
+
+**When.** Only while Agents are switched on, an Agent is driving (acting, or
+under two seconds since), and nobody else holds the browser. It goes at once
+on a take-over, when switched off, and when the person moves the mouse over
+the page (read from the page's own input; a press there reaches the page
+and is a take-over, as ever); it comes back
+at the Agent's next act. A tab not in front draws nothing.
+
+**Every road.** It is fed by the commands an Agent sends through the tab's
+one debugger attachment, which the CLI's verbs, scripts and CDP clients all
+go through, after the allowlist:
+
+| Road | Cursor and ripple | Box and label | Typing | Reads |
+| --- | --- | --- | --- | --- |
+| CLI verbs | yes | yes (by ref) | yes | `snapshot`, `take-screenshot` |
+| `browser run` scripts | yes | yes (by locator) | yes | `ariaSnapshot`, `screenshot` |
+| CDP (Playwright) | yes: every `Input.dispatchMouseEvent` | when Playwright measures the element first (`DOM.getContentQuads` / `scrollIntoViewIfNeeded` by object, as its `click` does); not for an action done in the page's own JS (`dispatchEvent`, `evaluate`) | yes (`Input.insertText`, key events) | `Page.captureScreenshot`, `Accessibility.getFullAXTree` |
+
+What a CDP client does inside a frame's own session (an out-of-process
+iframe) is not drawn: its coordinates are the frame's, not the page's.
 
 ## Take-over and hand-back
 

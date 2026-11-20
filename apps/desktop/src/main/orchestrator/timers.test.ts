@@ -1,3 +1,4 @@
+import { withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorTimerConfig } from "../../model/orchestratorSettings.js";
 import { EventDispatcher, type OrchestratorEvent } from "./events.js";
@@ -69,32 +70,6 @@ describe("the orchestrator's timers", () => {
 		]);
 	});
 
-	it("are set and cleared for the session, over the settings", () => {
-		const { time, fired, timers } = world([{ name: "tick", interval: "1m" }]);
-		timers.set("tick", "30s");
-		timers.set("sweep", "1h");
-		expect(
-			timers.list().map((one) => [one.name, one.interval, one.source]),
-		).toEqual([
-			["sweep", "1h", "session"],
-			["tick", "30s", "session"],
-		]);
-		expect(timers.clear("tick")).toBe(true);
-		expect(timers.clear("nope")).toBe(false);
-		// Cleared stays cleared, even though the settings still name it.
-		timers.sync();
-		expect(timers.list().map((one) => one.name)).toEqual(["sweep"]);
-		time.advance(3_600_000);
-		expect(fired.map((one) => "name" in one && one.name)).toEqual(["sweep"]);
-	});
-
-	it("refuse a bad name or interval", () => {
-		const { timers } = world([]);
-		expect(() => timers.set("no spaces", "1m")).toThrow(/timer name/u);
-		expect(() => timers.set("tick", "5")).toThrow(/interval/u);
-		expect(() => timers.set("tick", "1s")).toThrow(/at least 10s/u);
-	});
-
 	it("follow the settings for the ones nobody set", () => {
 		const { timers, defaults } = world([{ name: "tick", interval: "1m" }]);
 		defaults.splice(0, 1, { name: "tick", interval: "2m" });
@@ -106,21 +81,7 @@ describe("the orchestrator's timers", () => {
 		]);
 	});
 
-	it("say a timer the orchestrator set as its own (source session), sent on time", () => {
-		const { time, fired, timers } = world([]);
-		timers.set("slack", "30m");
-		time.advance(30 * 60_000);
-		expect(fired).toEqual([
-			{
-				type: "timer.elapsed",
-				name: "slack",
-				interval: "30m",
-				source: "session",
-			},
-		]);
-	});
-
-	it("are sent each on time, alone, the settings' and the session's alike, even mid-turn and in saving", () => {
+	it("are sent each on time, alone, even mid-turn and in saving", () => {
 		const time = clock();
 		const sent: string[] = [];
 		const dispatcher = new EventDispatcher({
@@ -130,19 +91,20 @@ describe("the orchestrator's timers", () => {
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
 				events: ["*"],
-				delivery_interval: "5m",
 			}),
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			busy: () => true,
 		});
 		const timers = new OrchestratorTimers({
-			defaults: () => [{ name: "slack", interval: "1m" }],
+			defaults: () => [
+				{ name: "slack", interval: "1m" },
+				{ name: "thread", interval: "2m" },
+			],
 			dispatch: (event) => dispatcher.dispatch(event),
 			now: time.now,
 			setTimer: time.setTimer,
 		});
 		timers.sync();
-		timers.set("thread", "2m");
 		time.advance(120_000);
 		// Each says what it is: the person's, or one the orchestrator set.
 		expect([...sent].map((one) => one.split(" — ")[0]).sort()).toEqual([
@@ -152,7 +114,7 @@ describe("the orchestrator's timers", () => {
 		]);
 		expect(
 			sent.find((one) => one.startsWith("[timer.elapsed] thread")),
-		).toContain("あなたが orchestrator timer set で仕掛けたもの");
+		).toContain("人が settings に置いたもの");
 		expect(dispatcher.held()).toEqual([]);
 	});
 
@@ -166,18 +128,19 @@ describe("the orchestrator's timers", () => {
 				event_prompt: "{EVENT}",
 				init_prompt: undefined,
 				events: ["timer.*"],
-				delivery_interval: "5m",
 			}),
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 		});
 		const timers = new OrchestratorTimers({
-			defaults: () => [{ name: "slack", interval: "1m" }],
+			defaults: () => [
+				{ name: "slack", interval: "1m" },
+				{ name: "thread", interval: "2m" },
+			],
 			dispatch: (event) => dispatcher.dispatch(event),
 			now: time.now,
 			setTimer: time.setTimer,
 		});
 		timers.sync();
-		timers.set("thread", "2m");
 		time.advance(150_000);
 		expect(dispatcher.held()).toEqual([]);
 		expect(

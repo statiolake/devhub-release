@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
+import { gestureOf, toPane } from "./agentCursor.js";
 import { AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
 import { BrowserHost, personUrl } from "./browserHost.js";
 import { browserReadsStdin, parseBrowserWords } from "./cliCommand.js";
@@ -513,6 +514,10 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 			key: { key: "ArrowLeft" },
 			modifiers: 8,
 		});
+		// Punctuation is typed as its text: its char code is another key's.
+		expect(parseKey(".")).toMatchObject({
+			key: { key: ".", keyCode: 0, text: "." },
+		});
 		expect(() => parseKey("Hyper+a")).toThrow(/modifier/);
 		expect(() => parseKey("Enterr")).toThrow(/not a key/);
 	});
@@ -671,38 +676,72 @@ describe("the profile and the address", () => {
 	});
 });
 
-describe("the switch for Agents, with no tab open", () => {
+function hostFor(
+	userData: string,
+	options: {
+		readonly told?: unknown[];
+		readonly agents?: Readonly<Record<string, string>>;
+	} = {},
+): BrowserHost {
+	const told = options.told ?? [];
+	const agents = options.agents ?? { a1: "w1" };
+	const pages = new Map(
+		["w1", "w2"].map((id) => [
+			id,
+			{
+				isDestroyed: () => false,
+				send: (channel: string, wire: unknown) => told.push([channel, wire]),
+			},
+		]),
+	);
+	return new BrowserHost({
+		userData,
+		shell: () => ({
+			window: {} as Electron.BrowserWindow,
+			sideContents: (id: string) =>
+				pages.get(id) as unknown as Electron.WebContents | undefined,
+			sideWorkspaces: () => [...pages.keys()],
+			sideOf: () => "w1",
+			browserPageFocused: () => undefined,
+		}),
+		sideTab: () => "terminal",
+		showSide: () => undefined,
+		keysTo: () => undefined,
+		chromeMeasured: () => undefined,
+		workspaceExists: (id) => pages.has(id),
+		agentName: () => "claude 1",
+		workspaceOfAgent: (agentId) => agents[agentId],
+	});
+}
+
+/** A Workspace's browser as far as the switch reaches: its control. */
+function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
+	const control = new BrowserControl(() => undefined, {
+		on: host.agentsOn(workspaceId),
+	});
+	(host as unknown as { browsers: Map<string, unknown> }).browsers.set(
+		workspaceId,
+		{
+			control,
+			tabs: () => [],
+			activeTab: () => undefined,
+			downloads: () => [],
+		},
+	);
+	return control;
+}
+
+describe("the switch for Agents", () => {
 	it("says on to the right area at once, though the Workspace has no browser yet", async () => {
 		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
 		const told: unknown[] = [];
-		const page = {
-			isDestroyed: () => false,
-			send: (channel: string, wire: unknown) => told.push([channel, wire]),
-		};
-		const host = new BrowserHost({
-			userData,
-			shell: () => ({
-				window: {} as Electron.BrowserWindow,
-				sideContents: (id: string) =>
-					id === "w1" ? (page as unknown as Electron.WebContents) : undefined,
-				sideWorkspaces: () => ["w1"],
-				sideOf: () => "w1",
-				browserPageFocused: () => undefined,
-			}),
-			sideTab: () => "terminal",
-			showSide: () => undefined,
-			keysTo: () => undefined,
-			chromeMeasured: () => undefined,
-			workspaceExists: () => true,
-			agentName: () => "claude 1",
-			workspaceOfAgent: () => "w1",
-		});
+		const host = hostFor(userData, { told });
 		expect(host.side("w1").browser).toMatchObject({
 			agentsOn: false,
 			tabs: [],
 		});
 		await host.act("w1", { kind: "agents-on", on: true });
-		expect(host.agentsOn()).toBe(true);
+		expect(host.agentsOn("w1")).toBe(true);
 		expect(told).toEqual([
 			[
 				"devhub:side:changed",
@@ -712,10 +751,12 @@ describe("the switch for Agents, with no tab open", () => {
 				}),
 			],
 		]);
-		// Kept for the next launch, and off again the same way.
-		expect(
-			JSON.parse(readFileSync(join(userData, "browser.json"), "utf8")),
-		).toMatchObject({ agentsOn: true });
+		// The other Workspace's switch is its own, and nothing is kept.
+		expect(host.side("w2").browser.agentsOn).toBe(false);
+		expect(host.agentsOn("w2")).toBe(false);
+		expect(() =>
+			readFileSync(join(userData, "browser.json"), "utf8"),
+		).toThrow();
 		await host.act("w1", { kind: "agents-on", on: false });
 		expect(told.at(-1)).toEqual([
 			"devhub:side:changed",
@@ -723,5 +764,147 @@ describe("the switch for Agents, with no tab open", () => {
 				browser: expect.objectContaining({ agentsOn: false }),
 			}),
 		]);
+	});
+
+	it("is off at launch, whatever an old browser.json says, and drops it", async () => {
+		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		writeFileSync(
+			join(userData, "browser.json"),
+			JSON.stringify({
+				agentsOn: true,
+				permissions: { "https://a.test": { geolocation: true } },
+			}),
+		);
+		const host = hostFor(userData);
+		fakeBrowser(host, "w1");
+		expect(host.agentsOn("w1")).toBe(false);
+		expect(host.side("w1").browser.agentsOn).toBe(false);
+		await expect(
+			host.run("a1", { verb: "cdp-endpoint" } as never, {
+				local: true,
+				cwd: "/",
+			}),
+		).rejects.toThrow(OFF_MESSAGE);
+		// The rest of the file is kept; `agentsOn` is not read back.
+		const stored = (host as unknown as { stored: Record<string, unknown> })
+			.stored;
+		expect(stored).toEqual({
+			permissions: { "https://a.test": { geolocation: true } },
+		});
+	});
+
+	it("starts off for a new Workspace, even with another switched on", () => {
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")));
+		host.setAgentsOn("w1", true);
+		expect(fakeBrowser(host, "w1").isOff()).toBe(false);
+		expect(fakeBrowser(host, "w3").isOff()).toBe(true);
+		expect(host.agentsOn("w3")).toBe(false);
+	});
+
+	it("gives on in one Workspace nothing to another's Agents", async () => {
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+			agents: { a1: "w1", a2: "w2" },
+		});
+		fakeBrowser(host, "w1");
+		const w2 = fakeBrowser(host, "w2");
+		host.setAgentsOn("w1", true);
+		expect(w2.isOff()).toBe(true);
+		await expect(
+			host.run("a2", { verb: "cdp-endpoint" } as never, {
+				local: true,
+				cwd: "/",
+			}),
+		).rejects.toThrow(OFF_MESSAGE);
+		await expect(
+			host.run("a2", { verb: "click" } as never, { local: true, cwd: "/" }),
+		).rejects.toThrow(OFF_MESSAGE);
+		const url = await host.run("a1", { verb: "cdp-endpoint" } as never, {
+			local: true,
+			cwd: "/",
+		});
+		expect(url.message).toContain("ws://127.0.0.1:");
+		host.endpoint.close();
+	});
+
+	it("refuses an Agent in no Workspace, or one whose Workspace is gone", async () => {
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+			agents: { a9: "gone" },
+		});
+		await expect(
+			host.run("nobody", { verb: "status" } as never, {
+				local: true,
+				cwd: "/",
+			}),
+		).rejects.toThrow(/is in no workspace/u);
+		await expect(
+			host.run("a9", { verb: "status" } as never, { local: true, cwd: "/" }),
+		).rejects.toThrow(/has no browser/u);
+	});
+
+	it("switched off, stops only that Workspace's scripts and CDP connections", () => {
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-")), {
+			agents: { a1: "w1", a2: "w2" },
+		});
+		const w1 = fakeBrowser(host, "w1");
+		const w2 = fakeBrowser(host, "w2");
+		host.setAgentsOn("w1", true);
+		host.setAgentsOn("w2", true);
+		const stopped: string[] = [];
+		w1.onSwitchedOff(() => stopped.push("w1"));
+		w2.onSwitchedOff(() => stopped.push("w2"));
+		vi.spyOn(host.endpoint, "agents").mockReturnValue(["a1", "a2"]);
+		const revoke = vi.spyOn(host.endpoint, "revoke");
+		host.setAgentsOn("w1", false);
+		expect(stopped).toEqual(["w1"]);
+		expect(revoke.mock.calls).toEqual([["a1"]]);
+		expect(w1.isOff()).toBe(true);
+		expect(w2.isOff()).toBe(false);
+		expect(host.agentsOn("w2")).toBe(true);
+	});
+});
+
+describe("the Agent's cursor", () => {
+	it("reads where each command looks or acts, whichever road sent it", () => {
+		expect(
+			gestureOf("Input.dispatchMouseEvent", {
+				type: "mousePressed",
+				x: 10,
+				y: 20,
+			}),
+		).toEqual({ kind: "press", x: 10, y: 20 });
+		expect(
+			gestureOf("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 2 }),
+		).toEqual({ kind: "point", x: 1, y: 2 });
+		expect(
+			gestureOf("Input.dispatchMouseEvent", { type: "mouseWheel", x: 1, y: 2 }),
+		).toEqual({ kind: "scroll", x: 1, y: 2 });
+		expect(gestureOf("Input.insertText", { text: "x" })).toEqual({
+			kind: "type",
+		});
+		// The CLI and scripts name a node; Playwright an object.
+		expect(gestureOf("DOM.focus", { backendNodeId: 7 })).toEqual({
+			kind: "target",
+			node: { backendNodeId: 7 },
+		});
+		expect(gestureOf("DOM.getContentQuads", { objectId: "1.2.3" })).toEqual({
+			kind: "target",
+			node: { objectId: "1.2.3" },
+		});
+		expect(gestureOf("Accessibility.getFullAXTree", {})).toEqual({
+			kind: "look",
+		});
+		expect(gestureOf("Page.captureScreenshot", {})).toEqual({ kind: "look" });
+		expect(gestureOf("Runtime.evaluate", { expression: "1" })).toBeUndefined();
+	});
+
+	it("maps a content quad into the view over the page by the page's zoom", () => {
+		const quad = [100, 300, 220, 300, 220, 340, 100, 340];
+		expect(toPane(quad, 1)).toEqual({ x: 100, y: 300, width: 120, height: 40 });
+		expect(toPane(quad, 1.5)).toEqual({
+			x: 150,
+			y: 450,
+			width: 180,
+			height: 60,
+		});
 	});
 });

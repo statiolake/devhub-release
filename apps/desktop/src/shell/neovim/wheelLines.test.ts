@@ -113,3 +113,56 @@ describe("a wheel's deltas as lines", () => {
     expect(feed([[1, 0]], 2)).toEqual([40]);
   });
 });
+
+describe("a momentum's tail in lines", () => {
+  // The person: after a trackpad's momentum, tmux's copy mode snapped one
+  // more line in as the motion had all but stopped ("シュッ"). Its pixels
+  // are blended onto the line it stops on (`tailBias`): the last line comes
+  // while the momentum still moves. Before, the last line came at an event
+  // of 0.41 px (100 ms before the end) at the worst of these; now at 0.78.
+  function seeded(seed: number) {
+    let s = seed;
+    return () => {
+      s = (s * 16807) % 2147483647;
+      return s / 2147483647;
+    };
+  }
+  function swipe(scale: number, seed: number): [number, number][] {
+    const events: [number, number][] = [];
+    let t = 0;
+    for (const d of [3, 8, 14, 20, 26, 30, 32, 30]) {
+      events.push([d * scale, t]);
+      t += 16;
+    }
+    t += 84;
+    const random = seeded(seed);
+    for (let d = 30 * scale; d >= 0.25; ) {
+      events.push([d, t]);
+      const dt = 8 + Math.floor(random() * 30);
+      d *= 0.93 ** (dt / 16);
+      t += dt;
+    }
+    return events;
+  }
+
+  it("gives its last line while the momentum still moves", () => {
+    for (const scale of [0.3, 0.5, 0.7, 1, 1.3])
+      for (const seed of [1, 2, 3]) {
+        const events = swipe(scale, seed);
+        const w = new WheelLines();
+        let last = -1;
+        events.forEach(([d, at], i) => {
+          if (w.lines(d, 0, LINE, 40, 1000 + at) !== 0) last = i;
+        });
+        expect(
+          events[last]![0],
+          `${String(scale)} × ${String(seed)}`,
+        ).toBeGreaterThan(0.7);
+      }
+  });
+
+  it("leaves a finger's pixels as they are: no line more or less", () => {
+    const drag = Array.from({ length: 60 }, () => [3, 16] as const);
+    expect(sum(feed(drag))).toBe(Math.floor((60 * 3) / LINE));
+  });
+});

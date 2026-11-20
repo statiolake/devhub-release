@@ -57,7 +57,7 @@ durations and curves:
 | a change of place (FLIP glide)                                           | 240 ms (`GLIDE_MS`)                                                                        | `--ease-standard`                                             | `translate()` only                                                    |
 | a transcript following an entry that arrived (`followGlide.ts`)          | 167 ms (`FOLLOW_GLIDE_MS`)                                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                  |
 | a disclosure opening or closing                                          | `--motion-slow`                                                                            | `--ease-standard`                                             | its own block size                                                    |
-| a scroll by the wheel in a terminal or Neovim ("Scrolling")              | 120 ms (`GLIDE_MS`); a key's scroll in Neovim 90 ms (`EASE_MS`)                            | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
+| a scroll by the wheel in a terminal or Neovim ("Scrolling")              | 120 ms (`GLIDE_MS`), a key's scroll in Neovim too                                          | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
 | panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
@@ -90,130 +90,75 @@ Neovim's windows alike:
    more apart.
 2. **What moves glides, and only by a transform, ending on the program's
    own picture.** The program (tmux, Neovim) scrolls by whole lines in its
-   own grid; DevHub draws the new grid moved back by the rows it scrolled
-   and lets it go to rest, with the old picture (a "ghost") under it
-   bringing in the rows from the edge, so no row is ever blank while it
-   slides (`smoothScroll.ts`, `GridPainter`). Its last frame is the grid as
-   the program drew it.
+   own grid; DevHub draws the new grid moved back by the rows it scrolled,
+   with a snapshot of what was on screen (the "ghost") beside it, and lets
+   it go to rest (`smoothScroll.ts`, `GridPainter`). Only what the program
+   drew is ever shown; its last frame is the grid as the program drew it.
 
-**Timings.** A tick's line, and every scroll of a tmux pane's copy mode,
-glide in **120 ms on an ease-out cubic** (`GLIDE_MS`). That is VS Code's
-smooth wheel scroll (125 ms), on the curve a scroll decelerates by: it
-leaves at three times its mean speed, so its first 16 ms frame covers
-36% of the way, half in 25 ms and 90% in 65 ms; a tick answers in the
-frame it lands in and settles with no visible stop; anything slower
-reads as the content lagging the hand. A key's scroll in Neovim
-(`<C-d>`, `zz`, a search) eases in 90 ms (`EASE_MS`) on the same curve. A
-trackpad is followed pixel for pixel, never animated: the content is
-under the finger, and momentum is the trackpad's own.
+**Timings.** Every scroll of a Neovim window and of a tmux pane's copy
+mode glides in **120 ms on an ease-out cubic** (`GLIDE_MS`): VS Code's
+smooth wheel scroll (125 ms), on the curve a scroll decelerates by. It
+leaves at three times its mean speed, so its first 16 ms frame covers 36%
+of the way, half in 25 ms and 90% in 65 ms; a glide from rest sets off as
+of the frame before, so the frame a scroll lands in already moves.
 
 **Fastest first, and taken on at speed.** The person: 「最初よりも中間のほう
-が移動量が多くて、典型的な詰まった感じがする」 — a scroll moved more in its
-middle than at its start. A single notch was already the ease-out above;
-what eased in was everything that came on top of a motion. Measured in the
-model (`smoothScroll.test.ts`'s Neovim, 16 ms frames, 20 px rows, Neovim
-answering in 30 ms), px a frame:
+が移動量が多くて、典型的な詰まった感じがする」. One curve does all of it
+(`shell/landing.ts`'s `glideOn`): whenever a glide's end changes — the next
+scroll Neovim draws, a key mid-glide, the next tmux scroll — it is taken on
+from where the content is, at the speed it has or faster. Velocity never
+drops at a retarget.
 
-| input                                  | before                                                                    | after                                                    |
-| -------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
-| a notch (4 px, a Mac; 120 px, Linux)   | 7 5 3.5 2.5 1.5 · 42 30.5 21.5 14 7.5                                     | the same                                                 |
-| Linux notches 60 ms apart              | 42 30.5 **4.5** 15.5 **90** 27 5.5 9.5 **91**                             | 42 30.5 21.5 14 46 34 23.5 15 46.5 …                     |
-| a Mac's notches 70 ms apart            | 7 5 3.5 **1 1.5** 15.5 3 0.5 1 14                                         | 7 5 3.5 2.5 1.5 7 5.5 3.5 2.5 7.5 …                      |
-| a Mac swipe, its momentum after 100 ms | … 60.5 0 17 15 12 10 8.5 7 7 6.5 6.5 7 7.5 8 (an ease in and out, 600 ms) | … 41 11 0.5 11.5 10.5 9 8.5 7 6.5 … 8.5 … (its own rate) |
+**Neovim's windows: only what Neovim drew** (Neovide's way). The person:
+the earlier design, which fetched rows past the view with their
+highlights in Lua (a "page": treesitter captures, extmarks, a `synID` per
+cell for legacy syntax), froze the Mac — worst in Python files with
+legacy syntax — lagged `<C-d>` behind its fetches and showed ghost rows.
+It is gone: nothing is asked of Neovim but the scroll itself, and nothing
+per frame.
 
-The stall and surge was the glide's end jumping mid-curve when Neovim's
-rows came: its curve had run on towards the edge of what was drawn, and
-then had the rest to cover in what was left of it. The ease in was a
-landing setting off from rest (or from the edge of what was drawn) on a
-Hermite curve with no starting slope. Now one curve does all of it
-(`shell/landing.ts`'s `glideOn`): the ease-out cubic, and whenever its end
-changes — the next notch, Neovim's rows coming, a swipe's pixels, the
-next tmux scroll — it is taken on from where the content was drawn last
-frame, at the speed it had there or faster (faster than its ease-out
-would leave, it is shortened to leave at its own speed). Velocity never
-drops at a retarget, so notches in quick succession are one motion that
-speeds up with each, and the frame a scroll lands in already moves. A
-swipe's pixels during a tick's glide are folded into the same end; a
-notch that comes on (an event of 50 px and more, `FINE_PX`) gets its own
-120 ms. A landing (`land`) never leaves slower than 1.5 times its mean
-speed: from rest it sets off at once and only slows. Neovim is never led
-so far ahead that the display would be a window behind its new view (it
-would jump there).
+- _Every scroll animates from the grid's own scroll._ `win_viewport`'s
+  `scroll_delta` is what Neovim scrolled; the painter snapshots the
+  display before taking the new rows and measures it from the new
+  `topline` (`shifted`): the display stands, then glides to 0. The wheel,
+  `<C-d>`/`<C-u>`, `gg`/`G`, a search, `zz` alike; a key while one glides
+  is sent at once and retargets it. The snapshot is of the window's own
+  buffer at its own size only: a resize drops it, and so does a buffer
+  switch (`devhub_win_buffer`, said from `BufWinEnter` ahead of its
+  redraw; Neovim reports the switch as a scroll). Rows the grid and the
+  snapshot do not cover are the window's background — never anything
+  else.
+- _A big jump slides one window._ A jump further than the window is tall
+  has nothing between the old view and the new; sliding through it would
+  show rows never drawn. Its distance is capped to the snapshot's extent:
+  the snapshot is put right beside the new grid and both slide one
+  window's height, old out, new in, one motion.
+- _The wheel, slow or fast by its speed._ At every event its speed over
+  the last 64 ms is read against `[appearance] editor_fast_scroll_speed`
+  (60 lines a second; fast is left under 60% of it, `SLOW_RATIO`). Slow
+  (precise): the display follows the wheel pixel for pixel, and each line
+  the wheel goes into is sent to Neovim at once, one request out at a
+  time, so the row coming in at the edge is Neovim's within the round trip
+  (background until then; going back, the snapshot's). Fast: the lines
+  are sent at once, coalesced while a request is out, and the display
+  glides on what Neovim drew (at most two rows past it, `LEAD_ROWS`, so it
+  never stands at the edge for the round trip). Within one drag or
+  momentum it flips either way as often as the speed does: from fast to
+  slow the display catches up with the wheel exponentially (`CATCH_MS`),
+  from slow to fast the glide leaves at the display's own speed, so no
+  frame jumps or stands (`smoothScroll.test.ts` checks it frame by
+  frame).
+- _The end._ 50 ms without an event (`END_MS`) the gesture settles on the
+  next whole line the way it went — where Neovim already is, a line ahead
+  — so a tick of a few pixels is a whole line, and at rest the display is
+  Neovim's grid, exactly. At the buffer's end Neovim says it could not
+  go and the wheel goes no further.
 
-**Never waiting for the first frame.** Easing alone could not make a
-scroll feel like a native page's: until Neovim answered there was nothing
-past its grid to move onto, so a notch's or a flick's first frames stood
-for the round trip, and over SSH the motion stood and then jumped. Each
-window now keeps a page of rows past its view (`docs/neovim-editor.md`,
-"The page past the window"); the display moves onto it at once, Neovim
-following behind. Measured in the model (`smoothScroll.test.ts`, 16 ms
-frames, 20 px rows), px a frame:
-
-| input, latency            | before                                             | after                           |
-| ------------------------- | -------------------------------------------------- | ------------------------------- |
-| a Linux notch, 0 ms       | 42 30.5 21.5 14 7.5 3.5 1                          | the same                        |
-| a Linux notch, 100 ms     | 0 0 0 0 0 0 42 30.5 21.5 …                         | 42 30.5 21.5 14 7.5 3.5 1       |
-| a hard wheel spin, 0 ms   | 7 5 12 33 35.5 51 54 54 37 24 …                    | the same                        |
-| a hard wheel spin, 100 ms | 0 0 0 0 0 0 7 5 3.5 2.5 1.5 0.5 0 14.5 14.5 …      | 7 5 12 33 35.5 51 54 54 37 24 … |
-| a trackpad flick, 0 ms    | 14 35 37 38 37 34 29 20 …                          | 25 30.5 34 36 36 33.5 29 20 …   |
-| a trackpad flick, 100 ms  | 0 0 0 0 0 0 14 10 7.5 4.5 2.5 1 0.5 **290** 10.5 … | 25 30.5 34 36 36 33.5 29 20 …   |
-
-With the page the first frame moves at 0, 30, 100 and 200 ms alike. A
-landing whose display has come to rest on its row while Neovim's answer
-is still on its way lets the last of a momentum go instead of moving on
-from rest (a stop, then a second move, at 100 ms and more).
-
-**Landing.** A gesture that moved by its pixels ends on a whole row in its
-own deceleration, never with a correction after it (the person: after a
-big wheel scroll the last small move onto a line read as a hitch — the
-display stood still 110–180 ms, then moved again at 2–16 px a frame).
-Once the input ends (40 ms without an event, `LAND_GAP_MS`), or while a
-flick's momentum dies away (under 0.3 px/ms from three times that,
-`LAND_SPEED`, predicted on by how fast it has been dying), the row is
-picked the way it goes, never back, and the content eases onto it from
-the speed it has (`shell/landing.ts`: a Hermite curve leaving at that
-speed and arriving at rest, only slowing; 80–600 ms by distance and
-speed). New input mid-way takes it on without a jump. The row is one
-Neovim can rest on — over wrapped lines a line's start, told by Neovim's
-answers before it is needed — and Neovim is asked for exactly it; where
-it still cannot go (the buffer's end) its answer says where it went, and
-the landing goes on to there in the same motion. A tick's glide is not
-touched: it already ends on its line.
-
-**A Mac's late momentum.** The person: a hard wheel spin scrolled fast,
-settled, then the rest scrolled again. A Mac's trackpad (and a Magic
-Mouse, or a wheel the OS or a tool smooths) sends its momentum after the
-finger lifts, tens of ms to more than 100 ms later, then decaying for a
-second or two with uneven gaps; a free-spinning wheel sends its last
-notches further and further apart. The landing had already begun (40 ms
-without an event) or ended, and the momentum's first event was a tick —
-a line's glide and then its pixels: a second scroll (in a simulation of
-a 150 ms pause, the display stood 64 ms, then went 20–42 px a frame; a
-spin's late notches were a line's glide each). Electron cannot say which
-events are momentum: its `input-event` gives a wheel event as a mouse
-event (no deltas, no phase; Electron 43, `blink_converter.cc`), and the
-page's `WheelEvent` has none. So the stream itself tells it:
-
-- An event the same way within 250 ms of the last (`RESUME_MS`) of a
-  gesture that moved by its pixels is that gesture still: never a tick,
-  never a new gesture. Into a landing under way it goes as momentum —
-  the landing goes further on, from the speed it has; after the display
-  landed or stood, a landing takes it on from where the display is, at
-  the momentum's own rate (or the display's, if faster) and only slowing
-  from there — the OS's motion as it comes, not eased in again (it used
-  to set off from rest, the ease in the person felt).
-- Fine events (under 50 px each, smoothed: a trackpad, a Mac's wheel;
-  not a Linux notch's 120) stopping at speed are a finger lifted: the
-  landing coasts on about 40 ms at the wheel's speed (`COAST_MS`, a third
-  of the window at most), so it is still moving when the momentum comes.
-  It sets off once a frame and a half (24 ms) passes without one, not the
-  full 40 ms: the display following the finger had caught up with it and
-  stood for two frames, then set off again.
-- How much momentum is still to come is read from its rate over the
-  last 64 ms and how fast that has been dying, short of it rather than
-  past (a mean lags): what comes after takes it further, never back.
-- A single notch is a tick as before; so is each of a slowly turned
-  wheel's (its last event a tick, nothing goes on).
+**A momentum's tail in tmux, blended onto its line.** Wheel events say
+nothing of momentum, so its end is never known ahead; each momentum
+event's pixels in a tmux pane are scaled (`landing.ts`'s `tailBias`, at
+most ×0.6–×1.6, with `MomentumTail`) so that where the motion is predicted
+to stop is the line nearest to it, ahead of the wheel.
 
 To see what a Mac sends: in DevHub's Developer Tools console,
 `localStorage.setItem("devhub.wheelLog", "1")`, scroll, then
@@ -223,16 +168,10 @@ it).
 
 **Per surface.**
 
-- **Neovim's windows** (the GUI, and a Neovim in a tmux pane): the display
-  follows the trackpad in pixels with Neovim led a line ahead (as built
-  earlier); a tick now goes to a whole line at least one past where the
-  display was going and glides there, Neovim asked for that line and no
-  further (a single notch used to lead Neovim up to a window ahead, and
-  the display jumped to it). Neovim's own `win_viewport` `scroll_delta`
-  moves the content (`shifted`), so what DevHub draws is always what
-  Neovim scrolled. Outside Normal mode, or with a mapped wheel, the
-  wheel is Neovim's own `<ScrollWheelUp/Down>` per line of pixels, by the
-  same rule.
+- **Neovim's windows** (the GUI, and a Neovim in a tmux pane): as above.
+  Outside Normal mode, or with a mapped wheel, the wheel is Neovim's own
+  `<ScrollWheelUp/Down>` per line of pixels, its scrolls gliding as a
+  key's do.
 - **tmux, a shell's history (copy mode):** one WheelUpPane/WheelDownPane
   binding turn per line, the person's own binding (`-N 1` is a line). The
   tick that puts the pane into copy mode scrolls it too (tmux's

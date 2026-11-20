@@ -64,6 +64,7 @@ export interface SettingsAppearanceWire {
 	readonly terminalLineHeight: number;
 	readonly terminalFontThicken: boolean;
 	readonly terminalScrollSensitivity: number;
+	readonly editorFastScrollSpeed: number;
 	/**
 	 * Carried verbatim rather than edited everywhere: a save rebuilds the whole
 	 * appearance table, so a field the page does not round-trip is a field every
@@ -210,10 +211,10 @@ export interface SettingsConfigWire {
 		readonly initPrompt: string | undefined;
 		/** Event type patterns (`github.*`, `!agent.started`). */
 		readonly events: readonly string[];
-		/** The most often a batch goes (`5m`). */
-		readonly deliveryInterval: string;
 		/** At or over this percent of a plan window, full switches to saving (`80`). */
 		readonly savingThreshold: number;
+		/** Saving: one delivery from the event queue per this (`5m`). */
+		readonly savingInterval: string;
 		/** The most tasks running at once in full (`5`); saving and off: 2. */
 		readonly maxRunning: number;
 		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */

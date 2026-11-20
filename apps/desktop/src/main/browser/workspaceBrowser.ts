@@ -24,6 +24,7 @@
  */
 
 import { AuditLog } from "./audit.js";
+import { AgentCursor } from "./agentCursor.js";
 import { BrowserControl } from "./control.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
@@ -80,10 +81,23 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.workspaceId = options.workspaceId;
 		this.audit = options.audit;
 		this.options = options;
-		this.control = new BrowserControl(() => options.changed(), {
-			on: options.agentsOn,
+		this.control = new BrowserControl(
+			() => {
+				options.changed();
+				this.cursor.sync();
+			},
+			{ on: options.agentsOn },
+		);
+		this.cursor = new AgentCursor({
+			driving: () => {
+				const state = this.control.state();
+				return !state.off && state.holder === "agent" && state.driving;
+			},
 		});
 	}
+
+	/** Where an Agent looks and acts in the tab in front (`agentCursor.ts`). */
+	readonly cursor: AgentCursor;
 
 	setActor(tab: BrowserTab, agentId: string | undefined): void {
 		if (tab.actor === agentId) return;
@@ -179,6 +193,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				: this.tabList.indexOf(opener) + 1;
 		this.tabList.splice(at, 0, tab);
 		this.wire(tab);
+		this.cursor.watch(tab);
 		this.park(tab);
 		if (activate || this.active === undefined) this.activate(tab.id);
 		for (const listener of [...this.added]) listener(tab);
@@ -242,7 +257,21 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				this.options.personInput(tab);
 			}
 		});
+		// The person's pointer moving over the page: the Agent's cursor goes
+		// (it is drawn over the page and takes no input, so the page hears
+		// every move and press). Chromium sends a move when content changes
+		// under a pointer at rest, so only one that moved is the person's.
+		let rest: { x: number; y: number } | undefined;
 		contents.on("input-event", (_event, input) => {
+			if (input.type === "mouseMove") {
+				if (tab.mux.agentInputActive()) return;
+				const at = input as Electron.MouseInputEvent;
+				const moved =
+					rest !== undefined && Math.hypot(at.x - rest.x, at.y - rest.y) > 3;
+				rest = { x: at.x, y: at.y };
+				if (moved && tab === this.active) this.cursor.personMoved();
+				return;
+			}
 			if (input.type !== "mouseDown" && input.type !== "mouseWheel") return;
 			// The Agent's own presses arrive here too; its Input commands in
 			// flight say which they are.
@@ -259,8 +288,20 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		const previous = this.active;
 		this.active = tab;
 		if (previous !== undefined) this.park(previous);
+		// On screen: the new tab in front takes the place at once, its cursor
+		// with it, before the window's next layout.
+		if (this.shownAt !== undefined)
+			this.place(this.shownAt.window, this.shownAt.rect, true);
 		this.options.changed();
 	}
+
+	/** Where the tab in front is laid, while it is on screen. */
+	private shownAt:
+		| {
+				readonly window: Electron.BaseWindow;
+				readonly rect: Electron.Rectangle;
+		  }
+		| undefined;
 
 	closeTab(id: number): void {
 		const tab = this.tabList.find((one) => one.id === id);
@@ -290,6 +331,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		const index = this.tabList.indexOf(tab);
 		if (index < 0) return;
 		this.tabList.splice(index, 1);
+		this.cursor.forget(tab);
 		tab.mux.dispose();
 		if (this.active === tab) {
 			this.active = this.tabList[Math.min(index, this.tabList.length - 1)];
@@ -302,6 +344,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	dispose(): void {
 		this.control.switchOff();
 		for (const tab of [...this.tabList]) this.closeTab(tab.id);
+		this.cursor.dispose();
 	}
 
 	/** Move a tab to `index` in the strip: the person's drag, or the keys. */
@@ -332,22 +375,28 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	): void {
 		this.placedIn = window;
 		this.size = { width: rect.width, height: rect.height };
+		this.shownAt = visible ? { window, rect } : undefined;
 		const view = this.active?.view;
 		for (const tab of this.tabList) {
 			if (tab.view !== view || !visible) this.park(tab);
 		}
 		if (!visible || view === undefined || view.webContents.isDestroyed()) {
+			this.cursor.place(this.active, undefined);
 			return;
 		}
 		view.setBounds(rect);
 		// Re-added on every pass: the window's child order is its z-order.
 		window.contentView.addChildView(view);
 		view.setVisible(true);
+		// The Agent's cursor over it, never in it.
+		this.cursor.place(this.active, { window, rect });
 	}
 
 	/** The right area's page went: its tabs are parked, still running. */
 	unplace(_window: Electron.BaseWindow): void {
+		this.shownAt = undefined;
 		for (const tab of this.tabList) this.park(tab);
+		this.cursor.place(undefined, undefined);
 	}
 
 	/**

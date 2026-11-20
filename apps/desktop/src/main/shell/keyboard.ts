@@ -115,7 +115,7 @@ export interface ChordHost {
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
 	browserTakeOver(workspaceId: string): void;
 	/** Agents' access to the browser, on or off. */
-	toggleBrowserAgents(): void;
+	toggleBrowserAgents(workspaceId: string): void;
 	/** `Cmd+Q V` with no Agent in the Workspace: say why nothing opened. */
 	terminalNeedsAgent(workspaceId: string): void;
 	/** `Cmd+Q V` on the workbench alone: say the terminal is the Agent's. */
@@ -311,7 +311,7 @@ function perform(
 			host.browserTakeOver(effect.workspaceId);
 			return;
 		case "toggle-browser-agents":
-			host.toggleBrowserAgents();
+			host.toggleBrowserAgents(effect.workspaceId);
 			return;
 		case "terminal-needs-agent":
 			host.terminalNeedsAgent(effect.workspaceId);

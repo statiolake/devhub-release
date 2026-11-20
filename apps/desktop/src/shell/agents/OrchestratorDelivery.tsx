@@ -24,12 +24,12 @@ export const MODES: readonly {
   {
     mode: "full",
     label: "Full",
-    hint: "Full: a delivery at most every delivery_interval, each saying again what still needs action.",
+    hint: "Full: each event goes at once, to a handler of its own.",
   },
   {
     mode: "saving",
     label: "Saving",
-    hint: "Saving: deliveries a third as often; what happens to the work still comes, reminders only when high. Your words still go at once.",
+    hint: "Saving: one delivery per saving_interval, the most important first by the plan order; fewer at once and less said again. Your words still go at once.",
   },
   {
     mode: "off",
@@ -89,9 +89,7 @@ export function deliveryWhenWords(
     case "now":
       return "now";
     case "at":
-      return `at ${clockTime(when.at)} (delivery_interval)`;
-    case "after_turn":
-      return "when the orchestrator has taken the last message";
+      return `at ${clockTime(when.at)} (saving_interval)`;
     case "paused":
       return "off: sent when the mode is turned to full or saving";
     case "nobody":

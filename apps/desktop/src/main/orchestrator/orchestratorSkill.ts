@@ -198,10 +198,8 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 
       [orchestrator]
       event_prompt = "/make-progress {EVENT}"
-      # init_prompt = "/make-progress {EVENT}"   # 省略時は event_prompt に init が入る
+      # init_prompt = "/make-progress {EVENT}"   # 省略時は event_prompt に devhub.init が入る
       # events = ["*", "!timer.*"]                # 受け取るイベントの絞り込み (既定は全部)
-      # delivery_interval = "5m"                  # saving だけ: 束ねた配信の最短間隔の 1/3 (full は待たずにすぐ)
-      # state_resend = "30m"                     # 状態を片付くまで言い直す間隔と、計画の見直し (plan.review) の間隔 ("off" でどちらもしない)
       # max_running = 5                          # 同時に動かすタスクの数 (saving と off では 2)。回答待ちは数えない
       # [orchestrator.auto_off]                  # 夜は毎時 0 分に off にする (既定で有効。on に戻すのは人)
       # enabled = true
@@ -217,11 +215,11 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
   \`{EVENT}\` はイベントの行 (下の形式)。\`{EVENT_JSON}\` は同じ内容の JSON 配列で、
   テンプレートに書いたときだけ作られる (スクリプト向けの逃げ道。普段は不要)。
   設定の反映は \`devhub --tell orchestrator restart\` で。
-- **full では毎回スキルを呼び出し、saving では文脈ごとに 1 回。** CLI は \`/make-progress\` が届くたびに
-  SKILL.md の全文を会話に展開する。full ではそれでも毎回呼び出す (指示を確実に守るため)。
-  saving (と off のあいだに届くもの) では、\`event_prompt\` (\`init_prompt\` も) が
+- **full と saving では毎回スキルを呼び出し、off のあいだに届くものは文脈ごとに 1 回。** CLI は \`/make-progress\` が届くたびに
+  SKILL.md の全文を会話に展開する。full と saving ではそれでも毎回呼び出す (指示を確実に守るため)。
+  off のあいだに届くものでは、\`event_prompt\` (\`init_prompt\` も) が
   スキルの呼び出しで始まるとき、DevHub が呼び出しを送るのは、起動後の最初の配信、
-  コンパクションの後の最初の配信、別のセッションに移った後の最初の配信、\`init\` を含む配信だけ。
+  コンパクションの後の最初の配信、別のセッションに移った後の最初の配信、\`devhub.init\` を含む配信だけ。
   ほかの配信では呼び出しの代わりに
   「(DevHub: /make-progress スキルはこの文脈に展開済みなので、今回は呼び出していません。…)」
   の 1 行が付き、行はそのまま続く (端末の Agent では文脈が読めないので毎回呼び出す)。
@@ -231,34 +229,41 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
 
 ## 2. DevHub が make-progress に渡すもの
 
-- **人の言葉はそのまま、すぐ届く。** エスカレーションへの回答 (\`escalation_answered\`)、
-  受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの) に人が会話欄で直接送ったメッセージ
-  (\`task.human_direct\`。続けて送ったものは 1 通にまとまり、後ろに「整理してください」が付く)、
-  ボードの + からの依頼 (\`request\`) は、待たずに (ターン中でも)、それぞれ **1 通のユーザーメッセージ**
-  として届く。題名は付けず id だけで出どころを書く。回答は \`esc=12 「承認する」\` の 1 通だけで、
-  「」の中が人が打った文字そのまま (選択肢を選んだならその文言。省略も切り詰めもなし)。どのタスクの
-  何の質問かは \`devhub --tell escalation show 12\` で読む。直接のメッセージと依頼は 1 行目が
-  \`task=7 agent=a1b2c3d4 に人が直接送ったメッセージ:\` / \`task=9 人からの依頼 (…):\` で、
-  2 行目からが人が打った文字そのまま (テンプレートなし)。
+- **人の言葉はそのまま、すぐ届く。** エスカレーションへの回答 (\`human.answered\`) と
+  ボードの + からの依頼 (\`human.new_request\`) は、待たずに (ターン中でも)、それぞれ **1 通のユーザーメッセージ**
+  として届く。題名は付けず id だけで出どころを書く。回答は \`esc=12 「承認する」\` で始まり、
+  「」の中が人が打った文字そのまま (選択肢を選んだならその文言。省略も切り詰めもなし)。その後ろに
+  「この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるなら対応・取り下げすること」が付く。
+  どのタスクの何の質問かは \`devhub --tell escalation show 12\` で読む。依頼は 1 行目が
+  \`task=9 人からの依頼 (…):\` (既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえで
+  このタスクはすぐ完了にしてよい、と付く) で、2 行目からが人が打った文字そのまま (テンプレートなし)。
   \`event_prompt\` は通らない。届いた回答は既読扱い (\`agent wait --any\` も未読として返さない)。
   make-progress は、メッセージがこの形で始まったら人の言葉として扱うよう書いておく。
+- **人がエージェントと直接話したときは、イベントではなく DevHub が起票するエスカレーション。**
+  受け持ちのエージェント (タスクに紐づくもの) に人が会話欄で直接話しかけると、DevHub がエージェントごとに 1 つ
+  エスカレーションを上げる (推奨: 会話が終わったら内容に追いつき、決定や判断意思を抽出して計画・決定ログに反映し、閉じる)。
+  そのタスクの開いた質問は閉じない。DevHub はどのエスカレーションも自動では閉じない。
 - **人がエージェントを渡した / 取り戻したときも、単独ですぐ届く。** 人が DevHub の画面
   (エージェントの行のメニューの Manage with Orchestrator / Stop Managing、\`Cmd+Q Shift+M\`)
-  で既存のエージェントをオーケストレーターの管理下に移すと \`agent_managed\`、外すと
-  \`agent_unmanaged\` が 1 通のメッセージとして届く (\`event_prompt\` は通らない。saving でも待たない)。
+  で既存のエージェントをオーケストレーターの管理下に移すと \`human.manage_agent\`、外すと
+  \`human.unmanage_agent\` が 1 通のメッセージとして届く (\`event_prompt\` は通らない。saving でも待たない)。
   1 行目は \`人がエージェント agent=a1b2c3d4 (名前, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/<id>\`
   (外したときは \`… をあなたの管理から外しました。人が自分で進めます。…\`)、2 行目に状態・人からの最後の依頼・
   紐づくタスク、3 行目にすること。移されたら引き取る: 合う開いたタスクがあれば \`task bind\`、なければ
   \`task new\` → \`task bind\` し、次の一手を決める。外されたら以後そのエージェントには送らず再開もせず、
-  紐づくタスクがあれば \`task unbind\` してそのタスクの扱いを決める。off でも saving でもすぐ届く
+  紐づくタスクがあれば \`task unbind\` してそのタスクの扱いを決める (DevHub が同じ内容のエスカレーションを
+  上げるので、済んだら閉じる)。off でも saving でもすぐ届く
   (人の操作だから)。オーケストレーターがいないときは、移したものは届かず次の起動で \`agent.untasked\` として載り、
   外したものは起動を待つ。
   \`agent manage\` (CLI) では届かない (オーケストレーター自身の操作だから)。
-- **人の操作はどのモードでもすぐ届く。** エスカレーションへの回答、エージェントへの直接の指示、
+- **人の操作はどのモードでもすぐ届く。** エスカレーションへの回答、
   ボードの + からの依頼、エージェントを渡した / 取り戻した — 人が画面でしたことは、full・saving・off の
   どれでも待たずに単独で届く。
 - **それ以外は full では積まれた瞬間に届く** (間隔も待ちもない。上限は処理役の数・対象ごと 1 つ・処理中の保留だけ)。
-  saving では束ねて、\`[orchestrator] delivery_interval\` (既定 5m) の 3 倍に 1 回まで届く。
+  saving ではイベントキューが計画の順 (plan order) の優先度つきキューになり、\`[orchestrator] saving_interval\` (既定 5m) ごとに
+  先頭の 1 つだけが処理役に届く (タスクのないものは全タスクの後、古い順。人の操作・\`devhub.init\`・タイマーはすぐ)。
+  ほかに処理役は同時に 2 つまで、タスクも 2 つまで、梯子の配信し直しはなく
+  (何も動かなければすぐルールのエスカレーション)、計画の見直しと \`gate.check\` は 2 時間ごと。
   1 回の配信 = 1 メッセージ (\`event_prompt\` の \`{EVENT}\`)。
 - **配信は履歴ではない。いま対応が要るものの一覧で、対象ごとに 1 行**
   (タスク、タスクのないアイテム = Issue か PR、タスクのないエージェント、タイマー、CLI の使用量枠、カスタムの種類+本文)。
@@ -266,27 +271,26 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
   (差分ではない。状態は \`status\` で読む)。届ける直前に、もう対応の要らないもの (待機でなくなった
   タスク、リセット済みの使用量枠) は落とされる。
 - **届くものは 3 種類**:
-  - **通知** (一度だけ): 人の行い、\`init\`、\`timer.elapsed\`、\`custom.*\`、\`escalation.withdrawn\`、\`plan.review\`。
-  - **状態** (成り立っている間ずっと): 成り立ったときに届き、片付くまで \`[orchestrator] state_resend\`
-    (既定 30m) ごとにまた届く (\`gate.check\` は 30m ごと、時計の 0 分と 30 分)。黙らせる方法はない。
-    \`task.idle\`、\`gate.stalled\`、\`gate.check\`、\`agent.untasked\`、\`item.unowned\`。
-  - **両方**: 始まりは原因つきの通知として届き、その後は状態として再送される (再送には原因が付かない)。
-    \`task.idle\` (タスクが放置になった。始まり: 担当がいないか止まったか、実行枠の様子、何が満たされて空いたか)、\`task.maybe_done\` (始まり: どのリンクが閉じたか)。
+  - **通知** (一度だけ): 人の行い (\`human.*\`)、\`devhub.init\`、\`timer.elapsed\` (人の settings のタイマーだけ)、\`custom.*\`、\`timer.review_plan\`。
+  - **状態** (始まったときに一度): 成り立ったときに一度だけ届き、本当に変わったときだけまた届く。時計で言い直すことはない
+    (\`gate.check\` だけは確認の区切りごと、時計の 0 分と 30 分)。\`gate.check\`、\`agent.untasked\`、\`item.unowned\`。
+  - **両方**: 始まりの行が原因を言う状態。\`task.needs_handling[理由,…]\` (成り立つ理由をすべて 1 行に、理由ごとに解決を言う):
+    \`not_blocked\` (どのキューにもない。待機中かエスカレーションが開いている間は届かない)、\`ci_failing\` (自分の PR の head のチェックが失敗。
+    同じ head の同じ失敗ではもう届かない)、\`unresolved_comments\` (自分の PR の未解決スレッド。増えたときにまた届く)、
+    \`links_closed\` (リンクがすべて閉じた)、\`gate_overdue\` (前の機械的なゲートが予定を過ぎた)。PR とゲートの理由は待機中でも
+    エスカレーションが開いていても届く。
   どの行も、何であり、なぜ大事で、事実は何で、何をすればよいか (使う CLI)、何をもって解決か (「解決: …」) が
-  それだけで分かる。saving では同時のものが 1 つの fork にまとまり、off では保留され、保留中の再送は対象ごとに
-  1 行にまとまる。載せるものが何もなければ配信しない。
-- **full では 1 行ごとに別の fork が処理する** (DevHub の fork。同時に 3 つまで、残りは順番待ち、同じタスクの
-  ものは前のが終わるまで待つ、人の言葉は先に回る、待つ間に当てはまらなくなったものは捨てる)。saving では
-  同時に届く数行を 1 つの fork にまとめる。**どの行もそれだけで読める**: 前の行や前の配信を覚えている前提で
+  それだけで分かる。off では保留され、対象ごとに 1 行にまとまる。
+  載せるものが何もなければ配信しない。
+- **1 行ごとに別の fork が処理する** (DevHub の fork。同時に 3 つまで (saving では 2 つ)、残りは順番待ち、同じタスクの
+  ものは前のが終わるまで待つ、人の言葉は先に回る、待つ間に当てはまらなくなったものは捨てる)。**どの行もそれだけで読める**: 前の行や前の配信を覚えている前提で
   書かれていない。
-- **放置の再送 (1 回だけ)**: \`task.idle\` を処理した番が終わってもタスクが放置のままで何も動いていなければ、
-  DevHub が \`task.idle\` を 1 回だけすぐ配信し直す (新しい処理役。2 回目からは state_resend ごと)。追跡は送らない。
-- **状態の追跡 (1 回だけ)**: \`task.idle\` 以外の状態の行を処理した fork の番が終わっても、その状態が続いていて何も動いていなければ、
-  DevHub が同じ fork に「— DevHub より (追跡、1 回だけ): … のまま、あなたの処理が終わりました。この状態が続いているのは
-  誤りです。」と送る。最初の一行で原因を答えて対処する: (a) 自分の誤り → 今すぐ直す / (b) DevHub の不具合 → 「DevHub の
-  不具合:」で始まるタイトルのエスカレーションを根拠と推奨付きで / (c) 人の判断・権限・外部 → 推奨付きのエスカレーション /
-  (d) 正当に待つもの → ゲート・\`task done\`・計画の組み直しなど適切な形に直す。状態が解消した、誰か (あなたや人) が動かした、
-  \`gate.check\` に \`task gate wait\` で答えた、off のときは送られない。
+- **梯子 (どの状態も同じ)**: 状態を処理した番が終わってもその状態が続いていて何も動いていなければ (エージェントの起動も
+  起動の預けもエスカレーションもない)、DevHub が 1 回だけすぐ新しい処理役に配信し直す (行の先頭に「前回の処理で何も起動・
+  キューイングされなかった。独断で放置しているなら、なぜ起動しないのかをエスカレーションで人に説明すること」)。それでも
+  動かなければ DevHub がルールのエスカレーション (「task=7 が 対応必要 (ci_failing) のまま、オーケストレーターが2回処理しても
+  起動もエスカレーションもされなかった」) を上げ、その後は本当に変わるまで届かない。CI が PR の head で走っている間は待つ (結果が決める)。
+  そのタスクにエスカレーションが開いていれば再送もしない。1 回の始まりにつき、届くのは始まりと再送 1 回まで。
 - オーケストレーターがターン中 (フォアグラウンド) の間は束ねた配信を待つ。バックグラウンドの
   シェル・タスク・サブエージェントが動いているだけなら待たずに届く。
 - 1 通は最大 50 行。超えた分は最後の行 \`…ほか N 件 (devhub --tell orchestrator events で確認)\`
@@ -295,27 +299,24 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
   何が起きたかと何をするか。**状態は行に載らない**。対象のいまの状態は
   \`devhub --tell --json status <対象>\` を 1 回呼べば全部返る (下記)。
 
-      [task.idle] task=7「ログイン修正」 ws=login-fix — 担当 (agent=a1b2c3d4:idle) が止まった。実行枠 実行中 3/5。放置: 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。… 解決: 誰かが作業中になるか、タスクが終わる
-      [task.idle] task=9「500 エラーの調査」 — task=7 完了で空いた。担当のエージェントがいない。実行枠が空いていて待ち行列でこのタスクの番になった (実行中 3/5)。放置: …  解決: エージェントが付いて作業中になる
-      [task.maybe_done] task=7「ログイン修正」 — リンクしたものがすべて閉じた: PR acme/app#130 がマージされた。… 続きがあれば Issue を起票させて task link。解決: task done か、開いたリンクがつく
+      [task.needs_handling[not_blocked]] task=7「ログイン修正」 ws=login-fix — 担当 (agent=a1b2c3d4:idle) が止まった。実行枠 実行中 3/5。対応が必要 (not_blocked)。not_blocked: 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。… 解決: 担当のどれかが作業中になるか、…タスクが完了する
+      [task.needs_handling[not_blocked]] task=9「500 エラーの調査」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。担当のエージェントがいない。… 解決: …
+      [task.needs_handling[ci_failing,unresolved_comments]] task=7「ログイン修正」 ws=login-fix — 自分の PR のチェックが失敗している (acme/app#130 head 1a2b3c4)。自分の PR に未解決のレビュースレッドがある (acme/app#130: 2 件)。… ci_failing: … 解決: 各 PR の head のチェックが通る。unresolved_comments: … 解決: 未解決のスレッドが 0 になる
+      [task.needs_handling[not_blocked,links_closed]] task=7「ログイン修正」 — … PR acme/app#130 がマージされた: このタスクがリンクしたものがこれですべて閉じた。… 解決: 完了するか、開いた Issue / PR がリンクされる
       [item.unowned] issue=acme/app#200 — 自分に割り当てられた Issue を扱う開いたタスクがない。… 解決: タスクがこれをリンクする
       [agent.untasked] agent=c3d4e5f6 (調査) ws=docs — 管理下のエージェントがどの開いたタスクにも紐づいていない。… 解決: タスクに紐づくか、止まる
-      [gate.stalled] gate=3 — task=14 がこの gate を待っている (#123 が閉じたら; by upstream maintainer; 予定を過ぎた)。… 解決: ゲートが満たされる
       [gate.check] — 外のことを待つゲート 2 件は満たされていますか？ (下の各行。…) ゲートごとに答える: …
         gate=5 「Bob の承認」 by human: Bob — 待っているもの: task=19。前回の確認: まだ一度もない。30分ごとに聞く。…
         gate=6 「法務の OK」 by human: legal — 待っているもの: task=21。前回の確認: 10:00「…」。30分ごとに聞く。…
-      [plan.review] — 計画の見直しの時期 (開いているタスク 4 件)。… 期限が危ない: task=21「リリース」 late … 実行中 2/5 (task=15, task=22)、待ち行列 task=17 → task=23。… 最後に「計画: …」と待ち行列の順を書く
-      [escalation.withdrawn] task=16「列追加」 esc=7「…」 — 人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: 前提が変わった (…)。…
+      [timer.review_plan] — 計画の見直しの時期 (開いているタスク 4 件)。… 期限が危ない: task=21「リリース」 late … 実行中 2/5 (task=15, task=22)、待ち行列 task=17 → task=23。… 最後に「計画: …」と待ち行列の順を書く
       [timer.elapsed] sweep — タイマー「sweep」(30m ごと) の時刻になった。…
 
 - \`task=\` はタスク (\`task show\` / \`status\` に渡せる)、\`gate=\` はゲート、\`issue=\` / \`pr=\` はタスクのないアイテム
   (\`owner/repo#N\`)、\`agent=\` (id の先頭 8 文字) はタスクのないエージェント。どれもそのまま \`status\` に渡せる。
   \`ws=\` は \`workspace status\` などに渡せる。
-- 状態と両方の種類 (どれも 1 つの意味): \`task.idle\` (タスクが放置になった: 担当がいないか、全員止まっていて、何も待っていない)、\`gate.stalled\` (待たれている
-  ゲートが予定を過ぎた。**待っている側ではなくそこを動かす**)、\`gate.check\` (external: のゲートの確認の時期:
+- 状態と両方の種類 (どれも 1 つの意味): \`task.needs_handling\` (タスクに対応が要る: 理由は上)、\`gate.check\` (external: のゲートの確認の時期:
   時期が同じものは 1 つにまとまり、ゲートごとに 1 行。ゲートごとに \`task gate pass\` か \`task gate wait --note\`)、\`agent.untasked\` (管理対象のエージェントがどのタスクにも入っていない)、\`item.unowned\`
-  (母集団のアイテムをどのタスクも扱っていない: **必ずタスクにする**。「今は扱わない」は選べない)、
-  \`task.maybe_done\` (リンクがすべて閉じた: 終わっていれば \`task done\`、続きがあれば Issue にして \`task link\`)。
+  (母集団のアイテムをどのタスクも扱っていない: **必ずタスクにする**。「今は扱わない」は選べない)。
 - **状態を知る 1 回の呼び出し**: \`devhub --tell --json status <task= の値、issue=/pr= の値か URL、または agent=>\`。
   タスクなら状態・リンク (DevHub が読んだアイテムの状態、PR、review、checks)・紐づくエージェントとその状態・
   メモ・質問と回答、要対応の理由といつから。アイテムならその状態、自分へのアサイン、母集団か、
@@ -327,28 +328,24 @@ CLI 全般は /devhub スキルと \`devhub --tell help\` を参照。
       devhub --tell --json status a1b2c3d4
 
 - \`[orchestrator] events\` で種類を絞れる (\`task.*\`、\`!type\` で除外。最後に
-  一致したものが勝つ)。既定は全部。\`init\` は常に届く。
+  一致したものが勝つ)。既定は全部。\`devhub.init\` は常に届く。
 - 実物は \`devhub --tell orchestrator events\` で見られる (届いた / 保留 /
   フィルタ / 置き換え / 落とした、の別つき)。終了時に保留中のものは失われるが、次の起動の
-  \`init\` で状態を取り直せばよい (解消していない対象は次の配信にまた載る)。
+  \`devhub.init\` で状態を取り直せばよい (解消していない対象は次の配信にまた載る)。
 
 | type | いつ | 主な key |
 | --- | --- | --- |
-| \`init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
-| \`escalation_answered\` | 人がエスカレーションに回答した。「はい」で前提が変わっていなければ「推奨どおりに進める」が続く (DevHub が実行した部分も)。DevHub の取り下げと行き違った回答は「前提が変わっていた (…): 何も実行していない」が続く。質問を出したときにタスクの前から外したゲートがあれば、その名前と戻し方が付く (要るものだけ付け直す)。人の言葉として単独ですぐ届く (上記) | task, esc |
-| \`task.human_direct\` | 人が受け持ちのエージェント (管理対象か、開いたタスクに紐づくもの。質問が開いていなくても) に会話欄で直接指示し、エージェントが動き出した。続けて送ったもの (10 秒以内、最長 30 秒) は 1 通にまとまる。人の言葉として単独ですぐ届き (off でも)、そのタスクの開いていた質問は DevHub が人の言葉で閉じ (古くなった前提、どれを閉じたかが書かれる)、後ろに整理のしかた (要るなら新しいエスカレーションで聞き直す、記録、タスクを合わせる、ほかのエージェント、送り直さない) が付く | task (なければ agent), agent |
-| \`task.idle\` | (両方) タスクが放置になった (担当がいないか全員止まり、起動も配信も待っておらず、何も待っていない)。始まりは担当の様子・実行枠・何で空いたかつき、片付くまで state_resend ごとにまた届く | task, ws |
-| \`task.maybe_done\` | (両方) タスクのリンクがすべて閉じた。始まりはどれが閉じたかつき。task done か、続きを Issue にして task link | task, 何が閉じたか |
-| \`escalation.withdrawn\` | (通知) 前提 (タスクの中身 — 題名・範囲・リンク・完了 — とブランチの先頭。期限・見積もり・辺・順番は前提ではない) が変わったので、DevHub が人が答える前に質問を取り下げた。今の状態で、要れば推奨付きで聞き直す。質問で外したゲートは戻っていない (行に名前と戻し方): 要るものだけ付け直す | task, esc |
-| \`gate.stalled\` | 待たれているゲートが予定 (\`--expect\`) を過ぎた。片付くまでまた届く | gate |
-| \`gate.check\` | external: のゲートの確認の時期 (「満たされていますか？」)。時期が同じものは 1 つにまとまり、ゲートごとに 1 行 (同じ所を探せば答えが揃う: fork 1 つにイベント 1 つの唯一の例外)。答えないゲートは 30 分ごと (毎時 0 分と 30 分) にまた並ぶ | 各行に gate |
-| \`agent.untasked\` | 管理対象のエージェントがどの開いたタスクにも紐づいていない。片付くまでまた届く | agent, ws |
-| \`item.unowned\` | 母集団 (登録した Project の、自分にアサインされた open な Issue / PR) のアイテムをどのタスクもリンクしていない。片付くまでまた届く | issue / pr |
-| \`plan.review\` | (通知) 計画の見直し (\`[orchestrator] state_resend\`、既定 30 分ごと、開いたタスクがあり、前の見直しから何か変わったときだけ)。行は前回から変わったことだけ: \`devhub --tell --json task plan\` で計画全体を読んで組み替え (書き換えは \`--rev\` 付きで)、待ち行列を \`task order\` で並べ替え、最後に「計画: <変えたこと>」か「計画: 変更なし — <理由>」と待ち行列の順。ほかの配信を待たせない | 開いたタスクの数, 前回からの変化 |
-| \`agent_managed\` | 人が DevHub の画面で既存のエージェントをオーケストレーターの管理下に移した。人の操作として単独ですぐ届く (上記。off でも)。引き取る: task bind か task new → task bind、そして次の一手 | agent, ws, branch, 状態, 依頼, task |
-| \`agent_unmanaged\` | 人がエージェントを管理から外した (人が自分で進める)。単独ですぐ届く (off でも。オーケストレーターがいなければ起動を待つ)。以後送らず再開もせず、紐づくタスクは task unbind | agent, ws, task |
-| \`request\` | 人がボードの + から送った依頼。DevHub がタスクにし (計画に置くのはあなた)、人の言葉としてすぐ届く (「task=N 人からの依頼」。off でも)。題名を整え、リンクとエージェントで進める | task, 本文 |
-| \`timer.elapsed\` | \`[[orchestrator.timers]]\` か \`orchestrator timer set\` のタイマー | 名前 |
+| \`devhub.init\` | オーケストレーターが起動 / 再起動した (整合性チェックの合図) | - |
+| \`human.answered\` | 人がエスカレーションに回答した。「はい」で前提が変わっていなければ「推奨どおりに進める」が続く (DevHub が実行した部分も)。前提が変わっていた「はい」は実行されず「前提が変わっていた (…): 何も実行していない」が続く。質問を出したときにタスクの前から外したゲートがあれば、その名前と戻し方が付く (要るものだけ付け直す)。最後に「この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるなら対応・取り下げすること」。人の言葉として単独ですぐ届く (上記) | task, esc |
+| \`human.new_request\` | 人がボードの + から送った依頼。DevHub がタスクにし (計画に置くのはあなた)、人の言葉としてすぐ届く (「task=N 人からの依頼」。off でも)。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい。そうでなければ題名を整え、リンクとエージェントで進める | task, 本文 |
+| \`human.manage_agent\` | 人が DevHub の画面で既存のエージェントをオーケストレーターの管理下に移した。人の操作として単独ですぐ届く (上記。off でも)。引き取る: task bind か task new → task bind、そして次の一手 | agent, ws, branch, 状態, 依頼, task |
+| \`human.unmanage_agent\` | 人がエージェントを管理から外した (人が自分で進める)。単独ですぐ届く (off でも。オーケストレーターがいなければ起動を待つ)。以後送らず再開もせず、紐づくタスクは task unbind。紐づくタスクがあれば DevHub がエスカレーションも上げる (追いついて計画を直したら閉じる) | agent, ws, task |
+| \`task.needs_handling\` | (両方) タスクに対応が要る。理由 (\`not_blocked\`、\`ci_failing\`、\`unresolved_comments\`、\`links_closed\`、\`gate_overdue\`) をすべて 1 行に並べ、始まりの行は原因 (何で空いたか、どのゲートが満たされて削除されたか、どのチェックが落ちたか、未解決の数) と、理由ごとの解決を言う。\`not_blocked\` だけは待機中とエスカレーションが開いている間は届かない。届くのは始まりと、本当に変わったとき (新しい理由、新しい head の失敗、走り直しての失敗、未解決が増えた、消えた理由が戻った) だけ | task, ws |
+| \`gate.check\` | external: のゲートの確認の時期 (「満たされていますか？」)。時期が同じものは 1 つにまとまり、ゲートごとに 1 行 (同じ所を探せば答えが揃う: fork 1 つにイベント 1 つの唯一の例外)。答えないゲートは 30 分ごと (毎時 0 分と 30 分) にまた並ぶ。予定を過ぎてもこれで聞く | 各行に gate |
+| \`agent.untasked\` | 管理対象のエージェントがどの開いたタスクにも紐づいていない。そのエージェントが連絡先のエスカレーションが開いている間は届かない | agent, ws |
+| \`item.unowned\` | 母集団 (登録した Project の、自分にアサインされた open な Issue / PR) のアイテムをどのタスクもリンクしていない | issue / pr |
+| \`timer.review_plan\` | (通知) 計画の見直し (30 分ごと、開いたタスクがあり、前の見直しから何か変わったときだけ)。行は前回から変わったことだけ: \`devhub --tell --json task plan\` で計画全体を読んで組み替え (書き換えは \`--rev\` 付きで)、待ち行列を \`task order\` で並べ替え、最後に「計画: <変えたこと>」か「計画: 変更なし — <理由>」と待ち行列の順。ほかの配信を待たせない | 開いたタスクの数, 前回からの変化 |
+| \`timer.elapsed\` | 人の \`[[orchestrator.timers]]\` のタイマー (あなたが仕掛けるタイマーはない: 待つならゲート) | 名前 |
 | \`custom.*\` | \`orchestrator emit\` でスクリプトや他ツールが送るもの | 本文 |
 
 変化は DevHub の憲章にある不変条件を満たしていない対象 (タスク、ゲート、タスクのないアイテムかエージェント) で、
@@ -382,20 +379,23 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
 - **確認待ち N**: そのタスクについての配信がイベントキューで待っている (N は順番)。
 - **待機**: 前のタスクが終わっていないか、前のゲート (静観ゲートも) が満たされていない。エージェントを付けるのは
   待機でないタスクにだけ (待機中のタスクへの \`agent new --task\` / \`issue assign --task\` / \`agent resume\` は断られる)。
-- **放置**: どれでもない。処理が終わった瞬間に始まり、DevHub が \`task.idle\` を配信キューに入れると確認待ちになる。
-  届いたら次を頼む・起動を預ける・計画を直す・終える。
+- **放置という状態はない**: どれでもなくなった瞬間に DevHub が \`task.needs_handling\` (not_blocked) を配信キューに入れ、
+  そのまま確認待ちになる。届いたら次を頼む・起動を預ける・計画を直す・終える。DevHub が自分の不具合を見つけると
+  「DevHub の不具合: …」のルールのエスカレーションで人に挙げる (握り潰さない)。
 
 処理中のタスクについての配信は、エージェントが作業を終えるまでイベントキューで待つ (処理中と確認中は重ならない)。
 期限の危うさ (遅れ気味・間に合わない・期限超過) は状態ではなく印。
-- **静観ゲート** (\`[orchestrator.github] quiet_lanes\`、設定でレーン名を選ぶ): タスクの Project のカードがすべて静観レーンにあると task.idle の行がそう言う。そのとき \`task gate new --before T --until lane-left:<owner/repo#N か URL>\` で静観ゲートを付けて待つ (lane-left: だけのゲート、--by は既定で人、予定も確認も無い)。カードが静観レーンにないと断られ、レーンを出れば満たされて削除される。ほかのゲートと同じく、質問を上げると外れる (戻すコマンドが残る。まだ静観レーンなら付け直す)。Project に無い PR は付けない。
+- **静観ゲート** (\`[orchestrator.github] quiet_lanes\`、設定でレーン名を選ぶ): タスクの Project のカードがすべて静観レーンにあると not_blocked の行が選択肢としてそう言う。付けるなら \`task gate new --before T --until lane-left:<owner/repo#N か URL>\` で静観ゲートを付けて待つ (lane-left: だけのゲート、--by は既定で人、予定も確認も無い)。カードが静観レーンにないと断られ、レーンを出れば満たされて削除される。ほかのゲートと同じく、質問を上げると外れる (戻すコマンドが残る。まだ静観レーンなら付け直す)。Project に無い PR は付けない。
+- **計画の順 (plan order)**: 開いたタスクすべての優先度の 1 本のリスト。実行の待ち行列、グラフの根の順、saving のイベントキューが読む。
+  \`task new\` で \`--rank-at N\` / \`--rank-before T\` / \`--rank-after T\` で位置を決める (なければ末尾。返事に従って \`task order\` で置く)。
 - **実行の待ち行列**: 実行できて誰も付いていないタスクは \`task order\` の順に待つ (\`task order 17 23\` で 17、23 を先頭に)。
   同時に動くのは \`max_running\` (既定 5、saving と off では 2) まで。回答待ちのタスクは枠を取らない。
   枠を取るのは作業中のエージェントがいるタスクだけ: エージェントが全員 idle のタスクは枠を取らず、すぐ
-  放置として \`task.idle\` で届く (次を指示する / task done / 付け替える)。番の来ていない放置のタスクも \`task.idle\` で届く。
+  放置として \`task.needs_handling\` (not_blocked) で届く (次を指示する / task done / 付け替える)。番の来ていない放置のタスクも同じく届く。
   **番が来ていないタスクに agent new --task / issue assign --task / agent resume task= を出すと、断られずに
   処理待ちになる** (「queued: task=T will start when a slot frees (処理待ち N, 実行中 5/5)」)。DevHub がコマンドを
   そのまま預かり、枠が空いて番が来たら (計画の順に) 自分で実行する。そのタスクはそのときから処理待ちで、
-  task.idle は来ない。同じタスクにもう一度出せば置き換わり、\`task unqueue T\` でやめる (task done でも消える)。
+  not_blocked は来ない。同じタスクにもう一度出せば置き換わり、\`task unqueue T\` でやめる (task done でも消える)。
   付いているエージェントへの続きの指示と、人が自分で始めたものは待たずに動き、数に入る。
 
 ### 計画: すべてのタスクを DAG に置く
@@ -411,16 +411,16 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
   **段階のある仕事はタスクに分けて辺でつなぐ** (「API」→「UI」→「リリース」)。
 - **ゲート**は外のものを待つ節点: \`task gate new --before T --until <条件>... --by <満たす者>\`。条件は
   \`changed:\` (その Issue / PR の何かが変わったら: 状態・コメント・どんなレビューでも・スレッド・ラベル・アサイン・push・レーン。
-  何が変わったかが task.idle の始まりの行に出るので、読んで動くか、また待つなら新しいゲート)、\`checks-passed:\`、
+  何が変わったかが task.needs_handling の始まりの行に出るので、読んで動くか、また待つなら新しいゲート)、\`checks-passed:\`、
   \`checks-failed:\` (PR の CI) に \`owner/repo#N\` か URL、\`cmd:'<シェル>' every=10m\`
   (満たす者のマシンで、終了コード 0)、\`time:<時刻>\`、\`external:'<何を>'\` (DevHub から見えないもの)、
   \`lane-left:\` (静観ゲート、下)。
   複数はどれか 1 つ。**待つのはいつも他人**: **自分にアサインされた** Issue・PR (とその PR の checks) を待つゲートは断られる
-  (動かすのは自分なのでデッドロック。その変化は task.maybe_done などで届く)。アサインされていないものはタスクにリンクしていても待ってよい。
+  (動かすのは自分なのでデッドロック。その変化は task.needs_handling で届く)。Issue とそれにリンクした PR (閉じる PR・Development のリンク・同じタスクがリンクする PR) はひとつとして扱い、どちらかのアサインが両方に効く (リンクが読めていなければ断られる)。アサインされていないものはタスクにリンクしていても待ってよい。
   \`--by\` がそのタスク (と後のタスク) のものも断られる。
   唯一の例外は \`lane-left:\`: 自分のカードを名指すが、満たすのはカードを動かす人。**\`--by\` は必須** (エージェント \`agent=<id>\`、タスク \`task=7\`、
   外の誰か \`'human: review'\` \`'upstream maintainer'\`。時刻だけなら時計): 誰も動かしていないものを待たない。
-  予定 (\`--expect\`、既定は種類ごと: checks 2 時間、Issue / PR 3 日、cmd 1 日、external 2 日) を過ぎると \`gate.stalled\`。
+  予定 (\`--expect\`、既定は種類ごと: checks 2 時間、Issue / PR 3 日、cmd 1 日、external 2 日) を過ぎると、待っているタスクの \`task.needs_handling\` の理由 gate_overdue になる (external: のゲートは \`gate.check\` で聞かれ続ける)。
   **external: のゲートは DevHub が確かめられない**ので、30 分ごと (どのゲートも同じ。時計の毎時 0 分と 30 分にそろう。
   間隔は選べない) に \`gate.check\` で「満たされていますか？」と聞かれる。確かめて、満たされていれば
   \`task gate pass G --note "…"\`、まだなら \`task gate wait G --note "<何を確かめ、何が分かったか>"\` (確認を記録し、
@@ -443,7 +443,7 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
   (\`agent resume\`、Reopen Closed、\`/resume\`、Restart Session)、DevHub の再起動で過去の会話を
   読み直している間 — は動き出したことにならない。
 - リンクした PR がマージ・クローズされた、Issue がクローズされたタスクには「古いかも」が付き、
-  \`task.maybe_done\` で届く (片付くまで)。
+  \`task.needs_handling\` の理由 links_closed で届く。
 - サイドバーのエージェント行には、管理対象 (オーケストレーターの印)、計画で待機しているタスクのエージェント
   (砂時計)、要対応 (警告。ツールチップに理由) の印が出る。ツールチップには
   どのタスクか (状態つき) も出る。
@@ -459,7 +459,9 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
   T は人の答えを待ち、ゲートは待たない (二重に待たず、\`gate.check\` も聞かれなくなる)。T の直前の
   満たされていないゲートの T への辺を DevHub が外し、ほかに何も止めていないゲートは計画から外す。
   タスク間の辺は残る。外したものは \`escalation new\` の返事・質問の画面・回答の行に出る:
-  答えを見て、まだ要るものだけ付け直す (\`task after T g5\` / \`task gate new --before T …\`)。
+  質問が開いている間は T の前にゲートを付けられない (静観ゲートも。CLI が断る)。答えが出るか
+  取り下げてから、まだ要るものだけ付け直す (\`task after T g5\` / \`task gate new --before T …\`)。
+  DevHub のルールの質問も外す。期限切れの質問だけは外さず、付けるのも断らない (聞くのは期限だけ)。
 - 聞くのは**取り消せない・壊す・外に届く**判断と、人にしか決められないことだけ (憲章の 7):
   データやブランチの削除、force-push や履歴の書き換え、他の人に届くマージ・リリース・デプロイ、
   人へのメッセージ、お金がかかること。**あとで直せる判断** (設計・実装の選び方、命名、作業の順番) は
@@ -586,8 +588,6 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     devhub --tell --json orchestrator events --last 50
     devhub --tell orchestrator emit --type custom.deploy --text "staging に deploy 完了"
     devhub --tell orchestrator timer list
-    devhub --tell orchestrator timer set sweep 30m
-    devhub --tell orchestrator timer clear sweep
     devhub --tell notify "A が権限確認で止まっています"
     devhub --tell usage
     devhub --tell --json usage
@@ -597,8 +597,8 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
 オーケストレーター自身 (ルーター、fork、scratch の処理役) にはプロファイルがない: 常に Claude Code で、[orchestrator] model / effort / env のとおりに動く。
 オーケストレーターの側から始めるエージェントは GUI だけ: \`--gui\` と Claude か Codex のプロファイルで。\`--tui\` や GUI のないプロファイル (Cursor など) は断られ、\`agent resume\` は GUI で再開される。
 
-\`orchestrator timer set / clear\` はこのセッションだけ有効 (既定は
-\`[[orchestrator.timers]]\`)。\`emit\` は既定のフィルタと畳み込みをそのまま通る。
+タイマーは人の \`[[orchestrator.timers]]\` だけ (\`orchestrator timer set / clear\` はない: 待つならゲート)。
+\`emit\` は既定のフィルタと畳み込みをそのまま通る。
 
 ## 6. ヒアリングの進め方
 
@@ -668,17 +668,17 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     ## 人からの依頼 (「task=N 人からの依頼 (…):」)
     task edit で題名を整え、計画に置き (--before / task deadline / --scope)、Issue があれば task link、エージェントを agent new --task / issue assign --task で始める。
 
-    ## init
+    ## devhub.init
     task plan と board の回答待ち / 処理中 / 待機 / 要対応を見て整合性を取る。処理中で回答の伝わっていないものは伝え直す。
 
     どの行も、まず devhub --tell --json status <対象> で状態を得る。
 
-    ## task.idle task=… (担当が止まった。status で review=changes_requested / checks=failing など)
+    ## task.needs_handling task=… [not_blocked] (担当が止まった)
     agent read A --since で何が終わったかだけ確かめる → 次の作業を agent send / agent resume task=N /
     レビュー依頼を人に出させる / 人に決めてもらうことがあれば escalation new --task N /
     レビュー待ちなら後ろの仕事の前にゲート (task gate new --before M --until changed:acme/app#130 --by "human: review") / 終わっていれば task done N。
 
-    ## task.idle task=… (担当がいない)
+    ## task.needs_handling task=… [not_blocked] (担当がいない)
     agent new --task N / issue assign --task N でエージェントを始めるか、agent resume task=N。
 
     ## item.unowned issue=… / pr=…
@@ -690,26 +690,25 @@ resume ですぐ 1 回読み、その結果も resume の 1 通に入れて届�
     その作業のタスクを作って紐づける (task new → task bind)。もう要らなければ、未 push の作業や
     開いた PR がないか聞いてから agent stop (必要なら workspace close をフラグを明示して)。
 
-    ## gate.stalled gate=…
-    その節点を動かす (待っている側ではない): --by の満たす者に働きかける。external: なら確かめて
-    task gate pass G か task gate wait G --note "<確かめたこと>"。
+    ## task.needs_handling task=… [ci_failing / unresolved_comments]
+    担当エージェントに失敗したチェックや未解決のスレッドを読ませて直させる (agent send / agent resume task=N)。
+    人の判断が要るものだけ escalation new。エスカレーションが開いていても届く: 直すことがそれに関わるなら、そのエスカレーションを直すか取り下げる。
 
-    ## escalation.withdrawn task=… esc=…
-    task show N で今の状態を読み、まだ人に決めてもらう必要があれば推奨付きで escalation new --task N --agent A。
-    要らなければ理由を task edit N --memo に。
+    ## task.needs_handling task=… [gate_overdue]
+    そのゲートを動かす (待っている側ではない): --by の満たす者に働きかける。見積もりが違っていたなら task gate edit G --expect。
 
     ## gate.check (満たされていますか？)
     下の各ゲートを確かめる (同じ所を探せばまとめて答えが出ることが多い)。ゲートごとに、満たされていれば
     task gate pass G --note "<確かめたこと>"、まだなら task gate wait G --note "<何を確かめ、何が分かったか>"。
 
-    ## plan.review (計画の見直し)
+    ## timer.review_plan (計画の見直し)
     task plan で計画を読み、依存の順序と期限を確かめる。間に合わないもの、人が後から言ったことで先にすべき
     ものがあれば組み替える (task after / before / deadline に読んだときの --rev を付ける。断られたら読み直して
     やり直す)。期限の危ないもの (behind / late / overdue) は前段を進める・並行にする・分ける。待ち行列を
     先にやるべき順に task order で並べ替える。最後に「計画: <変えたこと>」か「計画: 変更なし — <理由>」と
     待ち行列の順。
 
-    ## task.maybe_done task=… (リンクがすべて閉じた)
+    ## task.needs_handling task=… [links_closed] (リンクがすべて閉じた)
     status task=N で確かめる。終わっていれば task done N --note "<結果>"。PR は閉じたが続きの作業があるなら、
     その分の Issue を worker に起票させて task link N <Issue の URL> (開いたリンクがつけば解ける)。
 

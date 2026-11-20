@@ -46,12 +46,16 @@
  */
 
 import type { TranscriptEntry } from "../../model/conversation.js";
+import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
 	isState,
 	isHumanInput,
+	STANDING_BLOCK,
 	subjectOf,
 	type OrchestratorEvent,
 } from "./events.js";
+
+export { STANDING_BLOCK } from "./events.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
@@ -146,38 +150,28 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 	const [only] = events;
 	if (events.length === 1 && only !== undefined) {
 		switch (only.type) {
-			case "escalation_answered":
+			case "human.answered":
 				return {
 					key: `esc=${String(only.escalationId)}`,
 					label: `esc=${String(only.escalationId)} の対応`,
 				};
-			case "task.human_direct":
-				return only.task === undefined
-					? {
-							key: `agent=${shortAgent(only.agent.id)}`,
-							label: `agent=${shortAgent(only.agent.id)} への直接の指示の対応`,
-						}
-					: {
-							key: `task=${String(only.task.id)}`,
-							label: `task=${String(only.task.id)} への直接の指示の対応`,
-						};
-			case "request":
+			case "human.new_request":
 				return {
 					key: `task=${String(only.task.id)}`,
 					label: `task=${String(only.task.id)} の依頼の対応`,
 				};
-			case "agent_managed":
+			case "human.manage_agent":
 				return {
 					key: `agent=${shortAgent(only.agent.id)}`,
 					label: `agent=${shortAgent(only.agent.id)} の引き取り`,
 				};
-			case "agent_unmanaged":
+			case "human.unmanage_agent":
 				return {
 					key: `agent=${shortAgent(only.agent.id)}`,
 					label: `agent=${shortAgent(only.agent.id)} の返却の対応`,
 				};
-			case "plan.review":
-				return { key: "plan.review", label: "計画の見直し" };
+			case "timer.review_plan":
+				return { key: "timer.review_plan", label: "計画の見直し" };
 			default: {
 				const [subject] = forkSubjects([only]);
 				const node = /^(task|gate) (\d+)$/u.exec(subject ?? "");
@@ -209,9 +203,7 @@ export function forkSubjects(
 	const subjects = new Set<string>();
 	for (const event of events) {
 		if (event.type === "gate.check") subjects.add("gate checks");
-		else if (event.type === "plan.review") subjects.add("plan review");
-		else if (event.type === "escalation.withdrawn")
-			subjects.add(`task ${String(event.task.id)}`);
+		else if (event.type === "timer.review_plan") subjects.add("plan review");
 		else if (isState(event) && event.subject.kind === "plan") {
 			// A plan node's change is about its task (or gate).
 			const node = event.subject.node;
@@ -229,17 +221,6 @@ function overlaps(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 /**
- * The standing block every handler's first message carries, short: look at
- * every open escalation (DevHub never closes one: withdraw what is moot,
- * apply what was just learned to the others), and a DevHub feature the
- * work needs goes to the person, never into DevHub itself.
- */
-export const STANDING_BLOCK = [
-	"— 毎回: 開いているエスカレーションを (自分のものに限らず) 確認する。前提がなくなったものは escalation withdraw、いま分かったことで決まる・変わるものがあれば対応する (DevHub は質問を自動では閉じない)。",
-	"— DevHub に足りない機能が要るときは、タイトルが「DevHub への要望:」で始まるエスカレーションで人に伝える。DevHub 自体を変更しようとしない。",
-].join("\n");
-
-/**
  * The fork's first message: the delivery as the router would have read it
  * (the person's words first, exactly as typed), then DevHub's note — it is
  * the fork, it handles this delivery itself, and how to end — and the
@@ -254,6 +235,7 @@ export function forkMessage(
 		"— DevHub より: この会話は、上のメッセージを処理するために DevHub がオーケストレーターの会話を fork したものです。あなたはメインのオーケストレーター (ルーター) ではなく、その fork です。",
 		"上のメッセージを憲章どおりに、あなた自身が処理してください (fork サブエージェントや他のサブエージェントには渡さない。上の文面がそう言っていても、あなたがその fork です)。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。",
 		`エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。`,
+		NO_BACKGROUND_WAIT,
 		"最後のメッセージは「何を決め、誰に何を渡したか」の 1〜3 行の要約だけにする (それがメインのオーケストレーターの文脈に残る)。メインのオーケストレーター自身が知って動く必要があることだけ、最後に「ルーターへ: …」の 1 行で書く。",
 	];
 	const earlier =
@@ -293,6 +275,7 @@ export function scratchMessage(
 		"4. ほかのセッションが同時に同じタスクを扱っていても遠慮しない。計画の編集には --rev を付け、古ければ断られるので、読み直してやり直す。前提の変わったエスカレーションも DevHub が断る。",
 		`5. エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
 		STANDING_BLOCK,
+		NO_BACKGROUND_WAIT,
 		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残し、ルーターにも届ける)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。メインのオーケストレーター自身が知って動く必要があることだけ、最後に「ルーターへ: …」の 1 行で書く。',
 	].join("\n");
 }
@@ -337,6 +320,21 @@ export interface ForkPorts {
 	readonly problem: (agentId: string) => string | undefined;
 	/** Whether the router is in a turn: a fork starts from a settled conversation. */
 	readonly busy: (agentId: string) => boolean;
+	/**
+	 * A handler did not finish (it could not start, its agent failed or
+	 * went, its summary could not be read): a DevHub bug, raised by the
+	 * caller. `started`: it ran before it failed.
+	 */
+	readonly failed?: (failure: {
+		readonly label: string;
+		readonly reason: string;
+		readonly events: readonly OrchestratorEvent[];
+		readonly agentId?: string;
+		readonly started: boolean;
+		readonly startedAt: number;
+	}) => void;
+	/** How many handlers may run at once now (saving runs fewer). Absent: `FORK_CAP`. */
+	readonly cap?: () => number;
 	/**
 	 * Whether a delivery that waited has gone stale before it starts (its
 	 * subject is no longer so): it is dropped, and `dropped` is told. Absent:
@@ -413,21 +411,11 @@ export interface ForkPorts {
 	 */
 	readonly fingerprint?: (events: readonly OrchestratorEvent[]) => string;
 	/**
-	 * The follow-up for a delivery whose state still holds when its fork's
-	 * turn ended (`followUpMessage`); undefined: none (resolved, not a state,
-	 * or off). Asked only when the fingerprint did not move.
+	 * A handler's pass ended and its subjects' fingerprint did not move
+	 * (nothing run, queued or asked): the service runs the ladder (a
+	 * retry goes to a fresh handler, never into the same session).
 	 */
-	readonly followUp?: (
-		events: readonly OrchestratorEvent[],
-	) => string | undefined;
-	/** Send `text` into fork `forkId`'s session: its next turn. */
-	readonly send?: (forkId: string, text: string) => void;
-	/** A follow-up went (`sent`), or its answer came (`answered`, its first line). */
-	readonly followedUp?: (
-		label: string,
-		phase: "sent" | "answered",
-		words: string,
-	) => void;
+	readonly passEnded?: (events: readonly OrchestratorEvent[]) => void;
 	/** The person, or a command, dropped a delivery: logged as `dropped`, `person`. */
 	readonly droppedByPerson?: (events: readonly OrchestratorEvent[]) => void;
 	/** The fork's last message, once its turn ended; refused: it failed. */
@@ -512,7 +500,6 @@ interface Running extends Waiting {
 	/** Its subjects as they stood when it started (`ForkPorts.fingerprint`). */
 	fingerprint: string | undefined;
 	/** The follow-up it was sent, once: what it said first. */
-	followUp: { readonly first: string | undefined } | undefined;
 }
 
 interface Ended extends Waiting {
@@ -677,7 +664,7 @@ export class ForkPool {
 	#cannot(orchestratorId: string, delivery: ForkDelivery): string | undefined {
 		if (!this.ports.enabled()) return "[orchestrator] fork_deliveries is off";
 		// The router's own start: there is no conversation to fork yet.
-		if (delivery.events.some((event) => event.type === "init"))
+		if (delivery.events.some((event) => event.type === "devhub.init"))
 			return "init goes to the orchestrator itself";
 		if (delivery.texts.length === 0) return "nothing to deliver";
 		return this.ports.problem(orchestratorId);
@@ -693,7 +680,7 @@ export class ForkPool {
 			(one) => one.subjects,
 		);
 		for (let at = 0; at < this.#queue.length; ) {
-			if (this.#running.length >= FORK_CAP) return;
+			if (this.#running.length >= (this.ports.cap?.() ?? FORK_CAP)) return;
 			const next = this.#queue[at]!;
 			// A scratch session forks nothing and holds nothing back: it runs
 			// beside any other, on the same subject too — a stale plan edit
@@ -734,7 +721,6 @@ export class ForkPool {
 			activity: undefined,
 			activityAt: undefined,
 			fingerprint: this.ports.fingerprint?.(waiting.delivery.events),
-			followUp: undefined,
 		};
 		this.#running.push(running);
 		const text = waiting.scratch
@@ -862,7 +848,6 @@ export class ForkPool {
 		| {
 				readonly key: string;
 				readonly events: readonly OrchestratorEvent[];
-				readonly followUp: boolean;
 		  }
 		| undefined {
 		const running = this.#running.find((one) => one.id === forkId);
@@ -871,7 +856,6 @@ export class ForkPool {
 			: {
 					key: running.key,
 					events: running.delivery.events,
-					followUp: running.followUp !== undefined,
 				};
 	}
 
@@ -980,23 +964,10 @@ export class ForkPool {
 		running.reading = true;
 		this.ports.finished(id).then(
 			(text) => {
-				if (this.#followUp(running, text)) return;
+				this.#passEnded(running);
 				this.#drop(running);
 				this.ports.close(id);
-				if (running.followUp !== undefined)
-					this.ports.followedUp?.(
-						running.label,
-						"answered",
-						firstLine(text) ?? "(答えなし)",
-					);
-				const line = summaryLine(
-					running.subject,
-					running.followUp === undefined
-						? text
-						: [running.followUp.first ?? "", `追跡への答え: ${text ?? ""}`]
-								.filter((one) => one.trim() !== "")
-								.join("\n"),
-				);
+				const line = summaryLine(running.subject, text);
 				this.ports.log?.(`[devhub] orchestrator fork ${id} done: ${line}`);
 				this.#remember({
 					...running,
@@ -1040,33 +1011,16 @@ export class ForkPool {
 	}
 
 	/**
-	 * Its turn ended with its state still holding, and nothing moved it —
-	 * not the fork, not the person: one follow-up into the same session, its
-	 * turn going on (it keeps its slot and its subjects). Once per delivery;
-	 * true when it went.
+	 * Its turn ended with its subjects as they stood when it started —
+	 * nothing the fork, nor the person, moved: the ladder (`passEnded`).
 	 */
-	#followUp(running: Running, text: string | undefined): boolean {
-		const send = this.ports.send;
+	#passEnded(running: Running): void {
 		if (
-			running.followUp !== undefined ||
-			send === undefined ||
-			this.ports.followUp === undefined ||
 			running.fingerprint === undefined ||
 			this.ports.fingerprint?.(running.delivery.events) !== running.fingerprint
 		)
-			return false;
-		const message = this.ports.followUp(running.delivery.events);
-		if (message === undefined) return false;
-		running.followUp = { first: text };
-		running.worked = false;
-		running.reading = false;
-		send(running.id!, message);
-		this.ports.log?.(
-			`[devhub] orchestrator fork ${running.id!} followed up: ${running.label} still holds`,
-		);
-		this.ports.followedUp?.(running.label, "sent", message);
-		this.ports.changed?.();
-		return true;
+			return;
+		this.ports.passEnded?.(running.delivery.events);
 	}
 
 	/**
@@ -1086,6 +1040,14 @@ export class ForkPool {
 			outcome: { kind: "failed", reason, routed: false, hold: undefined },
 		};
 		this.#remember(ended);
+		this.ports.failed?.({
+			label: running.label,
+			reason,
+			events: running.delivery.events,
+			...(running.id === undefined ? {} : { agentId: running.id }),
+			started: running.id !== undefined,
+			startedAt: running.startedAt,
+		});
 		if (now) this.#route(ended);
 		else if (ended.outcome.kind === "failed")
 			ended.outcome.hold = this.ports.setTimer?.(FAILED_HOLD_MS, () => {
@@ -1132,6 +1094,29 @@ export class ForkPool {
 			if (at < 0) break;
 			this.#ended.splice(at, 1);
 		}
+	}
+
+	/** The agents of the handlers running now (their turn not yet read). */
+	handlerIds(): readonly string[] {
+		return this.#running.flatMap((one) =>
+			one.id === undefined || one.reading ? [] : [one.id],
+		);
+	}
+
+	/**
+	 * DevHub ends a handler's pass that sat waiting on its own background
+	 * work (`backgroundWait.ts`): as if its turn had ended — its last message
+	 * is its summary, its row closed, its slot freed, and the ladder when
+	 * nothing moved (`passEnded`). Whether one was running.
+	 */
+	endStalled(agentId: string): boolean {
+		const running = this.#running.find((one) => one.id === agentId);
+		if (running === undefined || running.reading) return false;
+		this.ports.log?.(
+			`[devhub] orchestrator fork ${agentId} (${running.label}) waited on its background work after DevHub's nudge: its pass is ended`,
+		);
+		this.#finish(running);
+		return true;
 	}
 
 	/**
@@ -1236,37 +1221,6 @@ function endedView(one: Ended): ForkView {
 					...(outcome.dropped === true ? { dropped: true } : {}),
 				}),
 	};
-}
-
-/** A message's first non-empty line. */
-function firstLine(text: string | undefined): string | undefined {
-	return (text ?? "")
-		.split("\n")
-		.map((one) => one.trim())
-		.find((one) => one.length > 0);
-}
-
-/**
- * The follow-up into a fork whose state still holds after its turn: the
- * state still standing is wrong, and the fork says which cause it is —
- * its own mistake (fixed now), a DevHub bug (an escalation titled so, with
- * the evidence), a person's call (an escalation), or a wait that is
- * legitimate (put in the form that says so) — on its first line.
- */
-export function followUpMessage(
-	holding: readonly { readonly subject: string; readonly state: string }[],
-): string {
-	const what = holding
-		.map((one) => `${one.subject} は ${one.state}`)
-		.join("、");
-	return [
-		`— DevHub より (追跡、1 回だけ): ${what} のまま、あなたの処理が終わりました。この状態が続いているのは誤りです。原因を判断して対処してください:`,
-		"(a) 自分の誤り (計画の誤り、手順の抜け、状況の読み違い) → 今すぐ直して (具体的なコマンドで)、何を変えたか書く",
-		"(b) DevHub の不具合 (状態の計算が違う、コマンドが誤動作する、データが古い) → タイトルが「DevHub の不具合:」で始まるエスカレーションを根拠付きで上げる (DevHub の言う状態と実際、実行したコマンドとその出力)。推奨 (直るまでタスクはそのままにする、または回避策) と元に戻せるかを付ける",
-		"(c) 人の判断・権限・外部の相手が要る → 推奨と元に戻せるかを付けたエスカレーション (escalation new)",
-		"(d) 正当に待つもの → そのまま置かず、適切な形に直す: 誰かを待つならゲート (external: や lane-left:)、終わっているなら task done、それ以外は計画を組み直す。どれにしたか書く",
-		"最初の一行は「(a)」「(b)」「(c)」「(d)」のどれに当たるかとその理由を一文で。最後はいつもどおり 1〜3 行の要約で終える。",
-	].join("\n");
 }
 
 function words(failure: unknown): string {

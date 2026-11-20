@@ -4,8 +4,9 @@
  * on/off switch for Agents' access; the audit log; each Agent's CLI driver;
  * the CDP endpoint; and the right area's page for each (`docs/browser.md`).
  *
- * **On and off.** One switch for the DevHub profile, off by default and kept
- * in `<profile>/browser.json`. Off stops Agents at once — a command in flight
+ * **On and off.** One switch per Workspace, off when DevHub starts and for a
+ * new Workspace, and kept nowhere: on in one Workspace gives no Agent of
+ * another one anything. Off stops that Workspace's Agents at once — a command in flight
  * is refused at its next step, a held CDP command is refused, every CDP
  * connection is closed, an `ask` is answered — and nothing else changes:
  * every tab, page, session and incognito tab stays exactly as it is, and the
@@ -74,7 +75,6 @@ interface Prompt {
 }
 
 interface Stored {
-	agentsOn?: boolean;
 	permissions?: Record<string, Record<string, boolean>>;
 }
 
@@ -86,6 +86,8 @@ export class BrowserHost {
 	private readonly audit: AuditLog;
 	private readonly storePath: string;
 	private stored: Stored;
+	/** The Workspaces whose Agents may use their browser: this run only. */
+	private readonly agentsOnIn = new Set<string>();
 	private nextPrompt = 1;
 	private nextIncognito = 1;
 	private session: Electron.Session | undefined;
@@ -112,29 +114,31 @@ export class BrowserHost {
 
 	// ------------------------------------------------------------- on and off
 
-	agentsOn(): boolean {
-		return this.stored.agentsOn === true;
+	/** Whether a Workspace's Agents may use its browser. */
+	agentsOn(workspaceId: string): boolean {
+		return this.agentsOnIn.has(workspaceId);
 	}
 
 	/**
-	 * Agents' access, on or off. Off: every browser's control switches off
-	 * (in-flight commands stop at their next step, held ones are refused, an
-	 * ask is answered) and every CDP connection closes. The tabs are not
-	 * touched.
+	 * A Workspace's Agents' access, on or off. Off: that browser's control
+	 * switches off (in-flight commands and scripts stop at their next step,
+	 * held ones are refused, an ask is answered) and that Workspace's Agents'
+	 * CDP connections close. Other Workspaces and the tabs are not touched.
 	 */
-	setAgentsOn(on: boolean): void {
-		if (this.agentsOn() === on) return;
-		this.stored = { ...this.stored, agentsOn: on };
-		this.write();
-		for (const browser of this.browsers.values()) {
-			if (on) browser.control.switchOn();
-			else browser.control.switchOff();
-		}
+	setAgentsOn(workspaceId: string, on: boolean): void {
+		if (this.agentsOn(workspaceId) === on) return;
+		if (on) this.agentsOnIn.add(workspaceId);
+		else this.agentsOnIn.delete(workspaceId);
+		const browser = this.browsers.get(workspaceId);
+		if (on) browser?.control.switchOn();
+		else browser?.control.switchOff();
 		if (!on) {
-			for (const agentId of [...this.drivers.keys()])
-				this.endpoint.revoke(agentId);
+			for (const agentId of this.endpoint.agents()) {
+				if (this.ports.workspaceOfAgent(agentId) === workspaceId)
+					this.endpoint.revoke(agentId);
+			}
 		}
-		this.publishAll();
+		this.publish(workspaceId);
 	}
 
 	/** `Cmd+Q Cmd+T`: take over a Workspace's browser, or hand it back. */
@@ -161,7 +165,7 @@ export class BrowserHost {
 				return session;
 			},
 			audit: this.audit,
-			agentsOn: this.agentsOn(),
+			agentsOn: this.agentsOn(workspaceId),
 			parkIn: () => this.ports.shell()?.window,
 			changed: () => this.publish(workspaceId),
 			external: (tab, url) => this.external(workspaceId, tab, url),
@@ -184,6 +188,7 @@ export class BrowserHost {
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
 		this.browsers.delete(workspaceId);
+		this.agentsOnIn.delete(workspaceId);
 		const window = this.ports.shell()?.window;
 		if (window !== undefined) browser.unplace(window);
 		browser.dispose();
@@ -309,7 +314,7 @@ export class BrowserHost {
 
 	private chrome(workspaceId: string): BrowserChromeWire {
 		const browser = this.browsers.get(workspaceId);
-		const agentsOn = this.agentsOn();
+		const agentsOn = this.agentsOn(workspaceId);
 		if (browser === undefined) {
 			return {
 				agentsOn,
@@ -397,7 +402,7 @@ export class BrowserHost {
 			return;
 		}
 		if (action.kind === "agents-on") {
-			this.setAgentsOn(action.on);
+			this.setAgentsOn(workspaceId, action.on);
 			return;
 		}
 		const browser = this.browser(workspaceId);
@@ -619,31 +624,30 @@ export class BrowserHost {
 	): Promise<DriverAnswer> {
 		const workspaceId = this.ports.workspaceOfAgent(agentId);
 		if (workspaceId === undefined)
-			throw new Error(`there is no agent ${agentId}`);
+			throw new NotTheAgentsTurn(
+				`agent ${agentId} is in no workspace: DevHub's browser belongs to a workspace, and only that workspace's agents may use it, once the person switches it on there.`,
+			);
+		if (!this.ports.workspaceExists(workspaceId))
+			throw new NotTheAgentsTurn(
+				`workspace ${workspaceId} has no browser: it is gone. DevHub's browser belongs to a workspace, and only that workspace's agents may use it.`,
+			);
 		const browser = this.browser(workspaceId);
 		if (command.verb === "cdp-endpoint") {
 			if (!caller.local)
 				throw new Error(
 					"the CDP endpoint is on this Mac only, and you run on a host: use the 'devhub --tell browser' verbs, which work everywhere.",
 				);
-			if (!this.agentsOn()) throw new NotTheAgentsTurn(OFF_MESSAGE);
+			if (!this.agentsOn(workspaceId)) throw new NotTheAgentsTurn(OFF_MESSAGE);
 			const url = await this.endpoint.endpointFor(agentId);
 			return {
-				message: `### Result\n${url}\nYour own endpoint: give it to Playwright's connectOverCDP (or Playwright MCP's --cdp-endpoint). It drives this workspace's browser only, and closes when the person switches the browser off for agents.`,
+				message: `### Result\n${url}\nYour own endpoint: give it to Playwright's connectOverCDP (or Playwright MCP's --cdp-endpoint). It drives this workspace's browser only, and closes when the person switches this workspace's browser off for agents (each workspace has its own switch, off whenever DevHub starts).`,
 				data: { endpoint: url },
 			};
 		}
 		if (command.verb === "ask") {
-			if (!this.agentsOn()) throw new NotTheAgentsTurn(OFF_MESSAGE);
+			if (!this.agentsOn(workspaceId)) throw new NotTheAgentsTurn(OFF_MESSAGE);
 			// The person is asked where they will see it: the right area, on ブラウザ.
 			this.ports.showSide(workspaceId, "browser", false);
-		}
-		let driver = this.drivers.get(agentId);
-		if (driver === undefined) {
-			driver = new BrowserDriver(browser, () =>
-				browser.control.isOff() ? OFF_MESSAGE : undefined,
-			);
-			this.drivers.set(agentId, driver);
 		}
 		const passive = command.verb === "status" || command.verb === "log";
 		if (!passive && browser.control.isOff()) {
@@ -655,6 +659,13 @@ export class BrowserHost {
 				detail: "switched off",
 			});
 			throw new NotTheAgentsTurn(OFF_MESSAGE);
+		}
+		let driver = this.drivers.get(agentId);
+		if (driver === undefined) {
+			driver = new BrowserDriver(browser, () =>
+				browser.control.isOff() ? OFF_MESSAGE : undefined,
+			);
+			this.drivers.set(agentId, driver);
 		}
 		try {
 			return await driver.run(command, {
@@ -699,9 +710,11 @@ export class BrowserHost {
 		if (!existsSync(this.storePath)) return {};
 		try {
 			const value = JSON.parse(readFileSync(this.storePath, "utf8")) as unknown;
-			return typeof value === "object" && value !== null
-				? (value as Stored)
-				: {};
+			if (typeof value !== "object" || value === null) return {};
+			// Only what is kept: an old `agentsOn` is dropped, since Agents'
+			// access is per Workspace and off at every start.
+			const { permissions } = value as Stored;
+			return permissions === undefined ? {} : { permissions };
 		} catch {
 			return {};
 		}

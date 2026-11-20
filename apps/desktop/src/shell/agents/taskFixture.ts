@@ -9,7 +9,7 @@ export type TaskOverrides = Omit<Partial<TaskWire>, "plan"> & {
  * A task as the board carries it, for tests: runnable, no links, no
  * agents, no questions, unless `overrides` say otherwise. Its state
  * (`plan.place`), unless given, is what its status and agents make it:
- * 回答待ち, 待機, 処理中 with an agent at work, else 放置.
+ * 回答待ち, 待機, 処理中 with an agent at work, else 確認待ち 1 (its line queued).
  */
 export function taskWire(overrides: TaskOverrides = {}): TaskWire {
   const status = overrides.status ?? "in_progress";
@@ -26,7 +26,7 @@ export function taskWire(overrides: TaskOverrides = {}): TaskWire {
           ? { kind: "answer" }
           : status === "waiting" || overrides.plan?.state === "waiting"
             ? { kind: "waiting" }
-            : { kind: "idle" };
+            : { kind: "pending", order: 1 };
   return {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",

@@ -9,6 +9,11 @@
  * person, and as data for `--json`.
  */
 
+import { readFile } from "node:fs/promises";
+import {
+	checkSettingsText,
+	settingsCheckMessage,
+} from "../../../model/config.js";
 import type { QueuedStart } from "../../../model/tasks.js";
 import { parseBrowserWords } from "../../browser/cliCommand.js";
 import type { BrowserCommand } from "../../browser/driver.js";
@@ -17,7 +22,7 @@ import {
 	type GateCondition,
 	type Satisfier,
 } from "../../../model/gateConditions.js";
-import type { NodeRef } from "../../../model/plan.js";
+import type { NodeRef, PlanRank } from "../../../model/plan.js";
 import { taskStateWords } from "../../../model/taskState.js";
 import { causeWords } from "../../../model/escalations.js";
 import type {
@@ -485,6 +490,14 @@ export interface TellPorts {
 		readonly cli: string;
 		readonly skillFile: string;
 	};
+	/** The /devhub-config skill's SKILL.md (`agent/configSkill.ts`), the launcher it names, and where it is. */
+	configSkill(): {
+		readonly text: string;
+		readonly cli: string;
+		readonly skillFile: string;
+	};
+	/** The settings file DevHub reads (`settings check` without `--file`). */
+	settingsFile(): string;
 	/** The enabled Issue actions, in Assign Issue's order. */
 	issueActions(): readonly TellIssueAction[];
 	/**
@@ -727,6 +740,8 @@ export interface TellNewTask {
 	readonly deadline?: number;
 	readonly estimate?: "S" | "M" | "L";
 	readonly scope?: readonly string[];
+	/** Its place in the plan order; absent: at the end. */
+	readonly rank?: PlanRank;
 }
 
 /** A gate, as `task gate new` asks for one. */
@@ -875,10 +890,6 @@ export interface TellOrchestratorPorts {
 	/** A `custom.*` event, as any source dispatches one. */
 	emit(type: string, text: string): TellEventEntry;
 	timers(): readonly TellTimer[];
-	/** For this session; refused with the rule it breaks. */
-	setTimer(name: string, interval: string): TellTimer;
-	/** Off for this session; false when no such timer runs. */
-	clearTimer(name: string): boolean;
 	/** Show the Orchestrator screen: the one focus this family has. */
 	focus(): Promise<void>;
 	/** How an agent stands against the invariant (`orchestrator/invariant.ts`). */
@@ -947,7 +958,7 @@ export interface TellEventEntry {
 export interface TellTimer {
 	readonly name: string;
 	readonly interval: string;
-	readonly source: "settings" | "session";
+	readonly source: "settings";
 	/** ms since the epoch. */
 	readonly nextAt: number;
 }
@@ -1452,8 +1463,24 @@ export class TellService {
 				const skill =
 					command.orchestrator === true
 						? this.ports.orchestratorSkill()
-						: this.ports.skill();
+						: command.config === true
+							? this.ports.configSkill()
+							: this.ports.skill();
 				return { message: skill.text, data: skill };
+			}
+			case "settings-check": {
+				const file = command.file ?? this.ports.settingsFile();
+				let text: string;
+				try {
+					text = await readFile(file, "utf8");
+				} catch (error: unknown) {
+					throw new Error(`cannot read ${file}: ${String(error)}`);
+				}
+				const check = checkSettingsText(text);
+				const message = settingsCheckMessage(file, check);
+				// Refused: an error, so the command exits non-zero.
+				if (!check.ok) throw new Error(message);
+				return { message, data: { file, ...check } };
 			}
 			case "workspaces":
 				return this.listWorkspaces();
@@ -1920,27 +1947,6 @@ export class TellService {
 			}
 			case "orchestrator-timer-list":
 				return this.timerList();
-			case "orchestrator-timer-set": {
-				const timer = this.ports.orchestrator.setTimer(
-					command.name,
-					command.interval,
-				);
-				return {
-					message: `Timer ${timer.name} fires every ${timer.interval} for this session (next at ${new Date(timer.nextAt).toISOString()}).`,
-					data: timer,
-				};
-			}
-			case "orchestrator-timer-clear": {
-				const cleared = this.ports.orchestrator.clearTimer(command.name);
-				if (!cleared)
-					throw new Error(
-						`there is no timer ${command.name}. 'orchestrator timer list' lists them.`,
-					);
-				return {
-					message: `Timer ${command.name} is off for this session.`,
-					data: { name: command.name, cleared },
-				};
-			}
 		}
 	}
 
@@ -2131,7 +2137,13 @@ export class TellService {
 				? {}
 				: { estimate: estimateOf(command.estimate) }),
 			...(command.scope === undefined ? {} : { scope: command.scope }),
+			...(command.rank === undefined ? {} : { rank: command.rank }),
 		});
+		const order = this.ports.orchestrator.board().plan.run?.order ?? [];
+		const placed =
+			command.rank === undefined
+				? `It is last in the plan order (${String(order.length)}/${String(order.length)}): place it with 'task order …', or next time 'task new --rank-at N | --rank-before T | --rank-after T'.`
+				: `It is ${String(order.indexOf(task.id) + 1)}/${String(order.length)} in the plan order.`;
 		const next =
 			task.plan.state === "waiting"
 				? "It waits in the plan: it is dispatched once what is before it is satisfied (task.idle says so, if its turn has come)."
@@ -2140,7 +2152,7 @@ export class TellService {
 					: `It is ${String(task.plan.queue.position)} in the run queue: it starts when a slot frees and it is at the head (task order ${String(task.id)} puts it first).`;
 		return {
 			message: [
-				`Made ${taskLine(task)}. ${next}`,
+				`Made ${taskLine(task)}. ${next} ${placed}`,
 				...planLines(task, this.clock.now()),
 				...conflictWarnings(this.ports.orchestrator.board(), task.id),
 			].join("\n"),
@@ -2503,7 +2515,7 @@ export class TellService {
 		const lines =
 			timers.length === 0
 				? [
-						"No timers. 'orchestrator timer set NAME INTERVAL' starts one; [[orchestrator.timers]] are the defaults.",
+						"No timers. [[orchestrator.timers]] in the settings are the only timers.",
 					]
 				: timers.map(
 						(timer) =>
@@ -6134,13 +6146,13 @@ function modeLine(
 ): string {
 	switch (mode) {
 		case "full":
-			return "mode: full (a delivery at most every delivery_interval)";
+			return "mode: full (each event at once, a handler of its own)";
 		case "off":
 			return "mode: off (everything held, GitHub not polled; every launch starts off)";
 		case "saving":
 			return auto === undefined
-				? "mode: saving (chosen): deliveries 3x as rare, reminders only when high"
-				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): deliveries 3x as rare, reminders only when high; back to full when it resets`;
+				? "mode: saving (chosen): one delivery per saving_interval, by the plan order"
+				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): one delivery per saving_interval, by the plan order; back to full when it resets`;
 	}
 }
 
@@ -6380,7 +6392,7 @@ function invariantOf(
 	};
 }
 
-/** `task=12 放置 「…」 △ idle`: a task on one line, its state by the one function. */
+/** `task=12 確認待ち 1 「…」 △ idle`: a task on one line, its state by the one function. */
 function taskLine(task: TaskWire): string {
 	return [
 		`task=${String(task.id)}`,
@@ -6632,7 +6644,7 @@ function whenWords(at: number, now: number): string {
 	return `${clockWords(at)} (${ms >= 0 ? `あと ${far}` : `${far}前`})`;
 }
 
-/** The header: 「処理中 n/m · 処理待ち k · 確認待ち j · 放置 x」. */
+/** The header: 「処理中 n/m · 処理待ち k · 確認待ち j」. */
 export function runWords(
 	run: NonNullable<OrchestratorBoardWire["plan"]["run"]>,
 ): string {
@@ -6640,7 +6652,6 @@ export function runWords(
 		`処理中 ${String(run.running.length)}/${String(run.limit)}`,
 		`処理待ち ${String((run.queued ?? []).length)}`,
 		`確認待ち ${String((run.pending ?? []).length)}`,
-		`放置 ${String((run.idle ?? []).length)}`,
 	].join(" · ");
 }
 
@@ -6816,7 +6827,6 @@ export function planText(
 								["処理中", run.running],
 								["処理待ち", run.queued],
 								["確認待ち", run.pending],
-								["放置", run.idle],
 							] as const
 						).flatMap(([word, ids]) =>
 							ids === undefined || ids.length === 0

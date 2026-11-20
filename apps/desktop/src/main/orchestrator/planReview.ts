@@ -4,7 +4,7 @@
  * DevHub tells the orchestrator to re-check its plan — the order and the
  * deadlines, restructured where something will not make it or the
  * person's later words put other work first — and to say what changed or
- * why nothing did. It goes as a `plan.review` event
+ * why nothing did. It goes as a `timer.review_plan` event
  * (`orchestratorService.ts`, `#announceReview`), a fork of its own that
  * holds nothing else back: what it writes is guarded by the tasks'
  * revisions (`--rev`). An agent does not re-plan by itself; this is the

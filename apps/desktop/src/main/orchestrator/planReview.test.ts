@@ -7,6 +7,7 @@
  * make tasks).
  */
 
+import { withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { taskRef } from "../../model/plan.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
@@ -64,7 +65,7 @@ describe("the plan review's schedule", () => {
 					: { state_resend: options.review }),
 			}),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			publish: () => undefined,
 			now: () => clock.now,
 			mode,
@@ -79,23 +80,25 @@ describe("the plan review's schedule", () => {
 			clock.now += ms;
 			run.observe();
 		};
-		const reviews = () => sent.filter((text) => text.includes("[plan.review]"));
+		const reviews = () =>
+			sent.filter((text) => text.includes("[timer.review_plan]"));
 		return { run, sent, clock, later, reviews, store };
 	}
 
-	it("asks every half hour while a task is open, full or saving", () => {
-		for (const mode of ["full", "saving"] as const) {
+	it("asks every half hour while a task is open in full, every two hours in saving", () => {
+		for (const [mode, every] of [
+			["full", 30 * MINUTE],
+			["saving", 120 * MINUTE],
+		] as const) {
 			const { run, later, reviews, clock } = service(mode);
-			expect(run.nextReviewAt).toBe(clock.now + 30 * MINUTE);
-			later(30 * MINUTE - 1);
+			expect(run.nextReviewAt).toBe(clock.now + every);
+			later(every - 1);
 			expect(reviews()).toHaveLength(0);
 			later(1);
-			// Saving coalesces: it goes within its longer window.
-			later(15 * MINUTE);
 			expect(reviews()).toHaveLength(1);
 			expect(run.lastReviewAt).toBeDefined();
 			// Nothing moved since: the next ones are skipped.
-			for (let step = 0; step < 3; step++) later(30 * MINUTE);
+			for (let step = 0; step < 3; step++) later(every);
 			expect(reviews()).toHaveLength(1);
 			// Something moves each time: each goes.
 			for (let step = 0; step < 4; step++) {
@@ -103,8 +106,7 @@ describe("the plan review's schedule", () => {
 					title: `T${String(step)}`,
 					deadline: clock.now + 30 * 24 * HOUR,
 				});
-				later(30 * MINUTE);
-				later(15 * MINUTE);
+				later(every);
 			}
 			expect(reviews().length).toBeGreaterThanOrEqual(4);
 		}
@@ -174,7 +176,7 @@ describe("the plan review's schedule", () => {
 
 	it("does not block the rest: a fork of its own on its own subject", () => {
 		expect([
-			...forkSubjects([{ type: "plan.review", open: 3, changed: [] }]),
+			...forkSubjects([{ type: "timer.review_plan", open: 3, changed: [] }]),
 		]).toEqual(["plan review"]);
 	});
 });
@@ -198,11 +200,11 @@ describe("external gates: gate.check", () => {
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
-				events: ["*", "!plan.*", "!task.*"],
+				events: ["*", "!timer.*", "!task.*"],
 			}),
 			invariant: () => ({ items: [], agents: [] }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			publish: () => undefined,
 			now: () => clock.now,
 			mode: "full",
@@ -277,7 +279,7 @@ describe("the person's requests", () => {
 			],
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			publish: () => undefined,
 			now: () => 5_000,
 			mode,
@@ -293,7 +295,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`task=${String(made.id)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`task=${String(made.id)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		expect(run.wire().inProgress).toEqual([
 			expect.objectContaining({
@@ -336,7 +338,7 @@ describe("the person's requests", () => {
 					: [],
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			publish: () => undefined,
 			now: () => 5_000,
 			mode: "full",

@@ -162,15 +162,15 @@ describe("[orchestrator] settings", () => {
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
-        events: ["escalation.*", "!task.human_direct", "task.idle"],
+        events: ["human.*", "!human.new_request", "task.needs_handling"],
         github: { projects: ["my-org/7"], interval: "2m" },
         timers: [{ name: "tick", interval: "5m" }],
       },
     });
     expect(config.orchestrator.events).toEqual([
-      "escalation.*",
-      "!task.human_direct",
-      "task.idle",
+      "human.*",
+      "!human.new_request",
+      "task.needs_handling",
     ]);
     expect(config.orchestrator.github).toEqual({
       projects: ["my-org/7"],
@@ -183,7 +183,7 @@ describe("[orchestrator] settings", () => {
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      events: ["escalation.*", "!task.human_direct", "task.idle"],
+      events: ["human.*", "!human.new_request", "task.needs_handling"],
       github: { projects: ["my-org/7"], interval: "2m" },
       timers: [{ name: "tick", interval: "5m" }],
     });
@@ -229,18 +229,24 @@ describe("[orchestrator] settings", () => {
           "plan.unplaced",
           "plan.scope_conflict",
           "!escalation.stale",
-          "task.maybe_done",
+          "task.needs_handling",
           "escalation.withdrawn",
+          "!task.idle",
+          "init",
+          "plan.review",
+          "escalation_answered",
+          "request",
+          "agent_managed",
+          "agent_unmanaged",
+          "task.maybe_done",
+          "gate.stalled",
+          "task.human_direct",
         ],
       },
     };
     const read = interpretConfig(document).orchestrator;
     expect(read).not.toHaveProperty("usage_thresholds");
-    expect(read.events).toEqual([
-      "*",
-      "task.maybe_done",
-      "escalation.withdrawn",
-    ]);
+    expect(read.events).toEqual(["*", "task.needs_handling"]);
     expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
       "orchestrator.usage_thresholds",
       'orchestrator.events "!usage.threshold"',
@@ -249,8 +255,21 @@ describe("[orchestrator] settings", () => {
       'orchestrator.events "plan.unplaced"',
       'orchestrator.events "plan.scope_conflict"',
       'orchestrator.events "!escalation.stale"',
+      'orchestrator.events "escalation.withdrawn"',
+      'orchestrator.events "!task.idle"',
+      'orchestrator.events "init"',
+      'orchestrator.events "plan.review"',
+      'orchestrator.events "escalation_answered"',
+      'orchestrator.events "request"',
+      'orchestrator.events "agent_managed"',
+      'orchestrator.events "agent_unmanaged"',
+      'orchestrator.events "task.maybe_done"',
+      'orchestrator.events "gate.stalled"',
+      'orchestrator.events "task.human_direct"',
     ]);
-    expect(eventAllowed("plan.review", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(true);
+    expect(eventAllowed("timer.review_plan", DEFAULT_ORCHESTRATOR_EVENTS)).toBe(
+      true,
+    );
   });
 
   it("reads max_running, defaults it to 5, and refuses what is not 1 to 20", () => {
@@ -271,22 +290,14 @@ describe("[orchestrator] settings", () => {
     ).toMatchObject({ max_running: 4 });
   });
 
-  it("reads delivery_interval, defaults it to 5m, and refuses what is not an interval", () => {
-    expect(interpretConfig({}).orchestrator.delivery_interval).toBe("5m");
-    expect(
-      interpretConfig({ orchestrator: { delivery_interval: "90s" } })
-        .orchestrator.delivery_interval,
-    ).toBe("90s");
-    for (const bad of ["5s", "1", "soon", "8d"])
-      expect(
-        orchestratorProblem({
-          ...DEFAULT_ORCHESTRATOR,
-          delivery_interval: bad,
-        }),
-      ).toBe("delivery_interval");
-    expect(
-      configDocument(defaultConfig())["orchestrator"] ?? {},
-    ).not.toHaveProperty("delivery_interval");
+  it("loads a retired delivery_interval, leaves it out, and says so: saving delivers as full", () => {
+    const document = { orchestrator: { delivery_interval: "1m" } };
+    expect(interpretConfig(document).orchestrator).not.toHaveProperty(
+      "delivery_interval",
+    );
+    expect(retiredKeysIn(document).map((one) => one.key)).toContain(
+      "orchestrator.delivery_interval",
+    );
   });
 
   it("loads a retired state_resend, leaves it out, and says so: nothing is re-sent on a clock", () => {
@@ -308,7 +319,7 @@ describe("[orchestrator] settings", () => {
           "escalation_withdrawn",
           "!task.integration",
           "!triage",
-          "task.idle",
+          "task.needs_handling",
           "agent.*",
           "gate.check",
         ],
@@ -316,7 +327,12 @@ describe("[orchestrator] settings", () => {
     };
     const read = interpretConfig(document).orchestrator;
     // The family agent.* has a member again (agent.untasked): kept.
-    expect(read.events).toEqual(["*", "task.idle", "agent.*", "gate.check"]);
+    expect(read.events).toEqual([
+      "*",
+      "task.needs_handling",
+      "agent.*",
+      "gate.check",
+    ]);
     expect(read).not.toHaveProperty("needs_action_reminder");
     expect(read).not.toHaveProperty("review_interval");
     expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
@@ -366,21 +382,22 @@ describe("[orchestrator] settings", () => {
     expect(DEFAULT_ORCHESTRATOR_EVENTS).not.toContain("escalation.taken");
     expect(eventPatternProblem("unaccounted")).toBe(false);
     expect(
-      interpretConfig({ orchestrator: { events: ["init", "unaccounted"] } })
-        .orchestrator.events,
-    ).toEqual(["init", "unaccounted"]);
+      interpretConfig({
+        orchestrator: { events: ["devhub.init", "unaccounted"] },
+      }).orchestrator.events,
+    ).toEqual(["devhub.init", "unaccounted"]);
   });
 
   it("filters by the last matching pattern, and always lets init through", () => {
-    const patterns = ["task.*", "!task.human_direct", "gate.stalled"];
-    expect(eventAllowed("escalation_answered", patterns)).toBe(false);
+    const patterns = ["task.*", "!task.human_direct", "task.needs_handling"];
+    expect(eventAllowed("human.answered", patterns)).toBe(false);
     expect(eventAllowed("task.changed", patterns)).toBe(true);
     expect(eventAllowed("task.human_direct", patterns)).toBe(false);
-    expect(eventAllowed("gate.stalled", patterns)).toBe(true);
-    expect(eventAllowed("task.idle", patterns)).toBe(true);
+    expect(eventAllowed("task.needs_handling", patterns)).toBe(true);
+    expect(eventAllowed("task.needs_handling", patterns)).toBe(true);
     expect(eventAllowed("plan.behind", patterns)).toBe(false);
     expect(eventAllowed("triage", patterns)).toBe(false);
-    expect(eventAllowed("init", [])).toBe(true);
+    expect(eventAllowed("devhub.init", [])).toBe(true);
     expect(eventAllowed("custom.deploy", ["*"])).toBe(true);
     expect(eventPatternProblem("timer.*")).toBe(false);
     expect(eventPatternProblem("!agent.started")).toBe(false);

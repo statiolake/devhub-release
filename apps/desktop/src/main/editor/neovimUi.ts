@@ -432,6 +432,12 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufFilePost", "WinEnter" }, {
     end)
   end,
 })
+-- A window given a buffer, said at once (not scheduled): ahead of the
+-- redraw that shows it, so the page never animates the old one into it.
+vim.api.nvim_create_autocmd("BufWinEnter", {
+  group = group,
+  callback = function() M._notify("devhub_win_buffer", vim.api.nvim_get_current_win()) end,
+})
 vim.api.nvim_create_autocmd({ "WinEnter", "WinNew", "WinClosed", "BufWinEnter", "TabEnter", "VimResized" }, {
   group = group,
   callback = function() vim.schedule(report) end,
@@ -1754,6 +1760,11 @@ export class NeovimUi {
 				return;
 			case "devhub_buffer":
 				sink.bufferChanged?.(bufferTitle(params[0], params[1]));
+				return;
+			case "devhub_win_buffer":
+				// In the redraw stream, so it comes before the redraw it precedes.
+				if (!this.priming)
+					sink.redraw([["devhub_win_buffer", [plainHandles(params[0])]]]);
 				return;
 			case "devhub_gui_close":
 				if (typeof params[0] === "number") sink.guiClose(params[0]);

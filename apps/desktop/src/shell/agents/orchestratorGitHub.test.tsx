@@ -280,6 +280,30 @@ describe("the GitHub pill", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("shows one header card at a time: the one left goes as the next opens", () => {
+    vi.useFakeTimers();
+    mount({ github: { state: "active" } });
+    const mode = screen.getByRole("radio", { name: "Off" });
+    // A click on the mode control focuses it: its delivery card shows.
+    fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
+    fireEvent.focus(mode);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    // Then a click on the pill beside it: focus and pointer move there.
+    fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
+    fireEvent.blur(mode, { relatedTarget: pill() });
+    fireEvent.mouseEnter(pill().parentElement!);
+    fireEvent.focus(pill());
+    // Not both, one over the other, while the first lingers.
+    const shown = screen.getAllByRole("dialog");
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toHaveAccessibleName("GitHub polling");
+    // And from the keyboard back: the GitHub card goes at once.
+    fireEvent.blur(pill(), { relatedTarget: mode });
+    fireEvent.focus(mode);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("Next delivery");
+  });
+
   it("opens from the keyboard too", () => {
     mount({ github: { state: "active" } });
     fireEvent.focus(pill());

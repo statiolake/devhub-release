@@ -263,6 +263,8 @@ export interface AppAppearanceWire {
 	readonly terminalFontThicken: boolean;
 	/** A multiplier on wheel and trackpad scrolling. See `AppearanceConfig`. */
 	readonly terminalScrollSensitivity: number;
+	/** `[appearance] editor_fast_scroll_speed` (lines/s). See `AppearanceConfig`. */
+	readonly editorFastScrollSpeed: number;
 	readonly terminalMargin: number;
 	readonly terminalTheme: TerminalThemeWire;
 	/**
@@ -806,7 +808,7 @@ export type AppIntentWire =
 	/**
 	 * Under the orchestrator's management, or not (`AgentWire.managed`): an
 	 * Agent row's Manage with Orchestrator and Stop Managing. Main tells the
-	 * orchestrator (`agent_managed`, `agent_unmanaged`); never the
+	 * orchestrator (`human.manage_agent`, `human.unmanage_agent`); never the
 	 * orchestrator itself.
 	 */
 	| {

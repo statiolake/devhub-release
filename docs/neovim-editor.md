@@ -618,107 +618,46 @@ one layer model and pane motion.
   window moving (a split, a close) carries its cursor in its group.
   The command line's caret does not move and keeps its character as
   text.
-- A window scrolls in pixels (`smoothScroll.ts`; Neovim says how far
-  a window scrolled in `win_viewport`'s `scroll_delta`): the trackpad and
-  the wheel move its text pixel for pixel while Neovim's `topline` stays a
-  whole line of Neovim's. Each time Neovim scrolls a window, what was on
-  screen becomes a _ghost_ (an image of the text area); the canvas and the
-  ghost are moved by transforms inside a clipping element of the text area
-  (`.nvim-scroll-port`, the compositor's work, nothing repainted), and
-  between them cover every position the display can be at. The wheel keeps
-  Neovim ahead of the display by a line, or by twice as far as the wheel
-  goes while Neovim answers and a frame draws it (the round trip is
-  measured; a flick's first event counts as a frame's worth), less than a
-  window at a time: in Normal mode by that many screen rows (`<C-e>`/`<C-y>`
-  with `normal!`, one at a time until the view moved that far, counted with
-  `nvim_win_text_height`: a wrapped line moves by all its rows at once
-  unless `smoothscroll`, filler and virtual lines by a row each; a line
-  taller than the window by a row at a time, `smoothscroll` set on the
-  window while its view is inside that line (skipcol) and the person's
-  value back as soon as it is not, before its buffer leaves the window,
-  and in a window split from it — Neovim keeps no skipcol without it; in the
-  window under the pointer, current window unchanged, unless the person
-  mapped the wheel); in any other mode Neovim's own wheel. One request is
-  in flight at a time and is not given up before Neovim answers (a busy
-  Neovim, a file just opened, would otherwise get one after another and
-  scroll by all of them); once answered, until its redraw comes. Windows
-  `scrollbind` moves with the wheeled one (a diff) show the same offset
-  from Neovim's view, frame for frame (they scroll by the same rows, the
-  filler keeping them in line): no drift, no easing behind. The
-  cursor ends where Neovim's own wheel would leave it: Neovim's lead pushes
-  it further than the display went, so `SCROLL_LUA` keeps the cursor the
-  wheel alone would leave — pushed only by the furthest the display went
-  each way in the gesture (`reach`), `scrolloff` kept, and staying pushed
-  when the gesture turns back — and puts it back when Neovim is brought to
-  rest. At rest
-  Neovim is brought back to the nearest line boundary (a wrapped line's
-  start, not a row inside it; inside a line taller than the window, the
-  nearest row) and the display eases onto
-  it, so what is shown is Neovim's grid again, exactly. A gesture that
-  moved by its pixels lands instead of stopping and then settling
-  (`docs/motion.md`, "Landing"): once its input ends, or while a flick's
-  momentum dies away, the row past where it will stop is picked the way
-  it goes, Neovim is asked for exactly that row (the settling request,
-  sent early) and the display eases onto it from its own speed, never
-  slower at first than later (`docs/motion.md`, "Fastest first, and
-  taken on at speed": every glide, ease and landing is fastest in its
-  first frame, and one taken on mid-way leaves at its speed or faster). The row
-  is one Neovim can rest on: every answer says, besides how far the view
-  went, the rows near it it can rest on (`SCROLL_LUA`'s `rests`: a line's
-  start — not a wrapped line's other rows, a closed fold one row — each
-  filler or virtual row, every row of a line taller than the window, all
-  of them with `smoothscroll`), so over wrapped prose the landing aims at
-  a screen line's start from the first and Neovim lands exactly there;
-  should it not (the buffer's end), its answer says where it went before
-  its redraw comes, and the landing goes on to there in its one motion. A scroll Neovim
-  makes itself (`<C-d>`, `<C-f>`, `zz`, `j` past the edge, a search) eases
-  from the old view to the new in 90 ms, already under way on the first
-  frame drawn (keys are never held); a jump of a window or more (`G`) is
-  not eased. The cursor rides with its text (a transform) and does not
-  glide while its window scrolls — Neovim's scroll moves its row at once
-  and the display's offset takes the rows back, so a glide to the new row
-  put it rows off its cell for 70 ms, the trackpad's warping cursor; a
-  winbar stays
-  put, a click lands on the line under the pointer. Not for floats or the
-  message grid, and with reduced motion only the wheel's own
-  movement.
-- **The page past the window** (`page.ts`). The person: 「ネイティブページ
-  みたいに長いページがあってそれをスクロールする、その感覚」 — and a flick's
-  or a notch's first frames still waited for Neovim's round trip (wheel,
-  scroll request, Neovim's redraw, paint: 0 px for 100 ms at 100 ms of
-  latency, then 290 px at once). Now each window keeps a page: two
-  windows of rows above and below its view (`PAGE_LUA`, fetched when
-  there is none, when Neovim's view has gone a window from where it was
-  taken, and 250 ms after the editor last redrew, its text perhaps
-  changed), each a screen row as Neovim lays it out —
-  `nvim_win_text_height` says how many rows a line takes (wrapped, a
-  closed fold one, filler and virtual rows blank, a view inside a line by
-  `skipcol`), the text cut at the window's width by display cells, tabs
-  expanded, the line number in the gutter. The display may move onto the
-  page as far as it reaches (`ScrollView.page`, `coverage`), so the input
-  moves the text the first frame it is drawn, at any latency; Neovim is
-  led there behind it exactly as before and its rows replace the page's
-  as they come. The page is drawn once (a canvas under the ghost and the
-  grid's canvas, moved by the same transform) in the window's colours,
-  faint and blurred (`.nvim-scroll-page`) — no highlights: a placeholder,
-  not a copy — and past what was fetched (a flick faster than the page is
-  fetched again, a slow link) as neutral bars a window further, never
-  past the buffer's ends. A row of it is a screen row Neovim counted, so
-  the real row comes exactly where it was: nothing shifts, only its ink
-  sharpens. Rows are counted first (they are what fixes the positions);
-  text that Neovim lays out otherwise (`linebreak`, `showbreak`, conceal,
-  inline virtual text) only reads differently for those frames, never
-  moves a row. Past the page the display waits at its edge as it waited
-  at the grid's. The guarantees stay: landing on a row Neovim can rest on,
-  the cursor as Neovim's wheel would leave it, Neovim owning every key.
-  Why not a taller grid (a window Neovim thinks is screens tall, clipped
-  by DevHub), which would have every highlight right: the window would no
-  longer be the one the person sees — `scrolloff`, `H`/`M`/`L`, `<C-d>`'s
-  half window, `winline()`, the statusline's row, every plugin reading
-  `winheight()` — and the grids around it would have to be cut apart.
-  The page costs one request of about 10 ms of Neovim's time when the
-  view has moved a window, and a canvas up to seven windows tall while a window
-  scrolls.
+- A window scrolls in pixels (`smoothScroll.ts`), as Neovide scrolls:
+  only what Neovim drew moves. When Neovim scrolls a window's grid
+  (`win_viewport`'s `scroll_delta`) the painter keeps a snapshot of the
+  window's text area as it was displayed (the ghost), the new grid is
+  drawn moved back by the rows it scrolled, the ghost beside it, and the
+  offset glides to 0 in 120 ms on the ease-out cubic (`GLIDE_MS`, taken
+  on at speed by `glideOn`). This is every scroll: the wheel's, `<C-d>`,
+  `<C-f>`, `gg`/`G`, `zz`, a search; a key sent mid-glide is Neovim's at
+  once and its scroll retargets the glide in the frame it is drawn. A jump
+  further than the window is tall slides one window: the ghost is put
+  right beside the new grid, so nothing between them (rows never drawn) is
+  shown. Nothing else is ever drawn: rows neither covers are the window's
+  background. The ghost is only of the window's own buffer at its size:
+  a resize drops it, and DevHub's Lua says `devhub_win_buffer` from
+  `BufWinEnter`, at once and so ahead of the redraw it precedes (main puts
+  it in the redraw stream), and the painter drops the ghost and does not
+  animate that redraw's scroll (Neovim reports a buffer switch as a
+  scroll of the difference between the two views' toplines).
+  The wheel has two modes, picked at every event from its speed over the
+  last 64 ms against `[appearance] editor_fast_scroll_speed` (60 lines a
+  second; left under 60% of it), so one drag or momentum flips either way
+  as often as it changes speed, position and speed continuous. Slow: the
+  display follows the wheel pixel for pixel and each line the wheel goes
+  into is sent at once (`SCROLL_LUA`: `<C-e>`/`<C-y>` in the window
+  under the pointer, current window unchanged, answering the screen rows
+  the view went; one request out at a time), so Neovim is a line ahead and
+  the row coming in at the edge is its own for the round trip
+  (background until then; going back, the ghost's). Fast: the wheel's
+  lines are sent at once, coalesced while one is out, and the display
+  glides on what Neovim drew, at most two rows past it (`LEAD_ROWS`). The
+  gesture ends 50 ms after its last event (`END_MS`) and settles on the
+  next whole line the way it went, which is where Neovim already is: at
+  rest what is shown is Neovim's grid, exactly. Nothing is asked of Neovim
+  during a gesture but the scroll, and nothing per frame. In any other
+  mode than Normal (or with a mapped wheel, or `mouse` off) Neovim's own
+  wheel has the gesture, its scrolls glide as a key's do. Windows
+  `scrollbind` moves with the wheeled one show the same offset. The
+  cursor rides with its text (a transform) and does not glide; a winbar
+  stays put, a click lands on the line under the pointer. Not for floats
+  or the message grid; with reduced motion only the wheel's own movement.
 - Lines a `dd`, `p` or `o` moves slide into place in 60 ms (the
   person's pick of three mocks, round 6: 0, 60, 100 ms): what was
   deleted closes up, what was put in opens a gap, so the eye sees where

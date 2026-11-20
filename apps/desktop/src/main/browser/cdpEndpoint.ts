@@ -132,6 +132,11 @@ export class CdpEndpoint {
 	}
 
 	/** The Agent ended, or was disconnected: its token goes, and its connections close. */
+	/** The Agents with a token or a connection. */
+	agents(): string[] {
+		return [...new Set([...this.tokens.values(), ...this.connections.keys()])];
+	}
+
 	revoke(agentId: string): void {
 		for (const [token, owner] of [...this.tokens]) {
 			if (owner === agentId) this.tokens.delete(token);

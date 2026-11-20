@@ -1,6 +1,6 @@
 /*
  * Every open task is in exactly one state (`taskStateOf`), and a task in
- * 放置 is always said (`task.idle`): with no agent, or with agents none
+ * 放置 is always said (`task.needs_handling[not_blocked]`): with no agent, or with agents none
  * of whom is at work — whatever the slots. There is no grace: only the
  * queue states (処理待ち, 確認待ち, 確認中), 処理中, 回答待ち and 待機
  * keep it from being said.
@@ -65,7 +65,7 @@ describe("a runnable task nobody moves", () => {
 			slots: { running: 3, limit: 3 },
 		});
 		const two = reading.needsAction.find((one) => one.key === "task 2")!;
-		expect(two.breach.clause).toBe("idle");
+		expect(two.breach.reasons).toEqual(["not_blocked"]);
 		expect(two.breach.onset).toMatch(
 			/担当のエージェントがいない.*実行枠は埋まっている.*起動を預ければ/u,
 		);
@@ -87,7 +87,7 @@ describe("a runnable task nobody moves", () => {
 			expect(
 				reading.tasks.get(1)?.clause,
 				`${status} ${String(stopping)}`,
-			).toBe("idle");
+			).toBe("needs_handling");
 			expect(reading.needsAction[0]?.breach.onset).toMatch(/が止まった/u);
 		}
 		// Its agents gone (closed, exited): nobody — the same one kind.
@@ -96,13 +96,13 @@ describe("a runnable task nobody moves", () => {
 			agents: [],
 			tasks: [task(1, { agents: ["gone"] })],
 		});
-		expect(gone.tasks.get(1)?.clause).toBe("idle");
+		expect(gone.tasks.get(1)?.reasons).toEqual(["not_blocked"]);
 		expect(gone.needsAction[0]?.breach.onset).toMatch(
 			/担当のエージェントがいない/u,
 		);
 	});
 
-	it("is in exactly one state, and said exactly when that state is 放置 — whatever the rest", () => {
+	it("is in exactly one state, not_blocked said exactly when that state is 放置, ci_failing whatever the state", () => {
 		const next = random(7);
 		const pick = <T>(all: readonly T[]): T =>
 			all[Math.floor(next() * all.length)]!;
@@ -117,8 +117,26 @@ describe("a runnable task nobody moves", () => {
 					const agentId = `a${String(id)}-${String(a)}`;
 					bound.push(agentId);
 					// Some bound agents are gone (not live).
-					if (next() < 0.8)
-						agents.push(agent(agentId, pick(STATUSES), next() < 0.15));
+					if (next() < 0.8) {
+						const one = agent(agentId, pick(STATUSES), next() < 0.15);
+						// Some have a pull request whose checks fail on its head.
+						agents.push(
+							next() < 0.3
+								? {
+										...one,
+										pull: {
+											number: id * 10 + a,
+											url: `https://github.com/acme/app/pull/${String(id * 10 + a)}`,
+											state: "open",
+											review: "none",
+											unresolved: 0,
+											checks: "failing",
+											head: "abc",
+										},
+									}
+								: one,
+						);
+					}
 				}
 				tasks.push(
 					task(id, {
@@ -186,15 +204,21 @@ describe("a runnable task nobody moves", () => {
 					"waiting",
 				];
 				const first = holds.indexOf(true);
-				expect(state.kind).toBe(first < 0 ? "idle" : kinds[first]);
-				// 放置 never persists past enqueue: once a delivery about it
-				// is queued (or handled), it is 確認待ち (確認中) or higher.
+				expect(state?.kind).toBe(first < 0 ? undefined : kinds[first]);
+				// No state once a delivery about it is queued (or handled):
+				// 確認待ち (確認中) or higher.
 				if (facts.eventOrder !== undefined || facts.handling)
-					expect(state.kind).not.toBe("idle");
-				const exempt = state.kind !== "idle";
-				const said = reading.tasks.get(one.id) !== undefined;
-				expect(said, `round ${String(round)} task ${String(one.id)}`).toBe(
-					!exempt,
+					expect(state).toBeDefined();
+				// not_blocked is said exactly when it is in no queue (its own
+				// line left out); the PR reasons whatever the state.
+				const exempt = state !== undefined;
+				const reasons = reading.tasks.get(one.id)?.reasons ?? [];
+				expect(
+					reasons.includes("not_blocked"),
+					`round ${String(round)} task ${String(one.id)}`,
+				).toBe(!exempt);
+				expect(reasons.includes("ci_failing")).toBe(
+					live.some((a) => a.pull?.checks === "failing"),
 				);
 			}
 		}

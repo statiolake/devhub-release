@@ -45,6 +45,8 @@ export function Lightbox({
   readonly children: ReactNode;
 }) {
   const dialog = useRef<HTMLDivElement>(null);
+  /** Where the press of the click now ending began. */
+  const pressed = useRef<EventTarget | null>(null);
   // Its view goes over any view laid over this page while it is open
   // (`lightboxLayer.ts`).
   // Closed by a Back or a Forward while open, too (`closeTopLightbox`).
@@ -61,8 +63,29 @@ export function Lightbox({
   return createPortal(
     <div
       className="conversation-lightbox"
+      data-lightbox=""
+      // Its presses and clicks are its own: through the portal they would
+      // bubble to the React tree it opened from (a graph popover, the
+      // escalation page), and an outside-click check there must not see
+      // them (`withinLightbox`). It closes on the click, not the press, so
+      // the press's click cannot land on whatever is under it once gone.
+      onPointerDown={(event) => {
+        event.stopPropagation();
+      }}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        event.stopPropagation();
+        pressed.current = event.target;
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        const from = pressed.current;
+        pressed.current = null;
+        if (from !== event.target) return;
+        if (
+          event.target === event.currentTarget ||
+          event.target === dialog.current
+        )
+          onClose();
       }}
     >
       <div
@@ -80,9 +103,6 @@ export function Lightbox({
             return;
           }
           onKeyDown?.(event);
-        }}
-        onMouseDown={(event) => {
-          if (event.target === event.currentTarget) onClose();
         }}
       >
         {children}
@@ -156,6 +176,17 @@ export function LightboxPicture({
         onClick={() => setActual((shown) => !shown)}
       />
     </div>
+  );
+}
+
+/**
+ * Whether an event's target is inside an open lightbox: a document-level
+ * outside-click check (a popover's, a menu's) ignores those, since the
+ * lightbox, portalled to the body, is outside every layer under it.
+ */
+export function withinLightbox(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element && target.closest("[data-lightbox]") !== null
   );
 }
 

@@ -74,20 +74,14 @@ import {
   isActive,
   coverage,
   newScrollView,
-  paged,
+  DEFAULT_FAST_SCROLL,
+  type FastScroll,
   shifted,
   step,
   wheeled,
   type ScrollRequest,
   type ScrollView,
 } from "./smoothScroll";
-import {
-  pageExtent,
-  pageRow,
-  pageSpan,
-  type Page,
-  type PageAnswer,
-} from "./page";
 import {
   footersOf,
   nativeCells,
@@ -694,9 +688,6 @@ interface ScrollSlot {
   ghost?: HTMLCanvasElement;
   spare?: HTMLCanvasElement;
   pin?: HTMLCanvasElement;
-  /** The page past the grid (`page.ts`), drawn ghosted, and which page it shows. */
-  page?: HTMLCanvasElement;
-  pageOf?: Page;
 }
 
 export class GridPainter {
@@ -735,10 +726,10 @@ export class GridPainter {
     return this.lastBoxes.flatMap((b) => (b.win === undefined ? [] : [b.win]));
   }
   private lastMargins: NeovimUiState["margins"] = new Map();
+  /** Window grids given another buffer whose redraw has not come yet. */
+  private readonly switched = new Set<number>();
   /** Each window grid's pixel scrolling, by grid. */
   private readonly scrolls = new Map<number, ScrollSlot>();
-  /** Each window grid's page past its view (`page.ts`), by grid. */
-  private readonly pages = new Map<number, Page>();
   /**
    * Grids that are not Neovim's windows but scroll the same way when their
    * owner says by how many rows (`RedrawChanges.scrolled`): tmux's panes in
@@ -1435,7 +1426,16 @@ export class GridPainter {
       }
       const scrolled = changes.scrolled.get(box.grid) ?? 0;
       const smooth = this.smoothable(state, box);
-      if (!smooth || fresh) this.dropScroll(box.grid);
+      // Another buffer in the window: what it showed is not to be drawn
+      // again (it waits for the redraw that shows the new one).
+      if (changes.switched.has(box.grid)) {
+        this.switched.add(box.grid);
+        this.dropScroll(box.grid);
+      }
+      const switching =
+        this.switched.has(box.grid) && (scrolled !== 0 || grid.dirty.size > 0);
+      if (switching) this.switched.delete(box.grid);
+      if (!smooth || fresh || switching) this.dropScroll(box.grid);
       else if (scrolled !== 0) this.scrolledBy(state, box, entry, scrolled);
       const rows =
         fresh || all
@@ -1850,7 +1850,6 @@ export class GridPainter {
     if (!slot) return;
     slot.ghost?.remove();
     slot.pin?.remove();
-    slot.page?.remove();
     this.scrolls.delete(grid);
     const entry = this.canvases.get(grid);
     if (entry && slot.port) {
@@ -1935,7 +1934,6 @@ export class GridPainter {
     } else if (ghost) {
       ghost.style.display = "none";
     }
-    this.placePage(state, slot, entry, box, text.bottom - text.top);
     this.pinMargins(slot, entry, text, box, off !== 0);
   }
 
@@ -2000,6 +1998,9 @@ export class GridPainter {
    * The wheel moved `dy` pixels over `box`; answers whether that window
    * scrolls in pixels (else the wheel is Neovim's, in line steps).
    */
+  /** When the wheel is fast (`FastScroll`, `[appearance] editor_fast_scroll_speed`). */
+  fastScroll: FastScroll = DEFAULT_FAST_SCROLL;
+
   wheel(state: NeovimUiState, box: GridBox, dy: number): boolean {
     const grid = box.grid;
     if (!this.smoothable(state, box) || !this.canvases.has(grid)) return false;
@@ -2007,6 +2008,15 @@ export class GridPainter {
     if (!slot) {
       slot = { view: newScrollView() };
       this.scrolls.set(grid, slot);
+    }
+    slot.view.threshold = this.fastScroll;
+    // Neovim's own wheel (not Normal mode) has the rest of the gesture.
+    if (
+      slot.view.native &&
+      performance.now() - slot.view.wheelAt < WHEEL_IDLE_MS
+    ) {
+      slot.view.wheelAt = performance.now();
+      return false;
     }
     wheeled(
       slot.view,
@@ -2032,149 +2042,6 @@ export class GridPainter {
   /** Whether any grid's display is away from its grid (moving, or held). */
   get scrolling(): boolean {
     return this.scrolls.size > 0;
-  }
-
-  /**
-   * A page Neovim answered for window grid `grid` (`PAGE_LUA`): kept if it
-   * was taken at the view the page now has (its `topline`), counted from
-   * the rows the window has scrolled so far; answers whether it was kept.
-   */
-  setPage(state: NeovimUiState, grid: number, answer: PageAnswer): boolean {
-    const window = state.windows.get(grid);
-    if (window?.viewport?.topline !== answer.topline - 1) return false;
-    this.pages.set(grid, { ...answer, base: window.scrolledRows ?? 0 });
-    return true;
-  }
-
-  /** Window grid `grid`'s page, if one is kept. */
-  pageOf(grid: number): Page | undefined {
-    return this.pages.get(grid);
-  }
-
-  /** Forget a grid's page (its buffer changed, it closed). */
-  dropPage(grid: number): void {
-    this.pages.delete(grid);
-  }
-
-  /** How far the page reaches past grid `grid`'s view now, into its display (`paged`). */
-  private pageInto(
-    state: NeovimUiState,
-    grid: number,
-    view: ScrollView,
-    textRows: number,
-  ): void {
-    const page = this.pages.get(grid);
-    if (!page || this.shiftedGrids.has(grid)) {
-      paged(view, 0, 0);
-      return;
-    }
-    const scrolled = state.windows.get(grid)?.scrolledRows ?? 0;
-    const ext = pageExtent(page, scrolled, textRows);
-    const ch = this.metrics.height;
-    paged(view, ext.above * ch, ext.below * ch);
-  }
-
-  /**
-   * The page under the ghost and the canvas: drawn once for each page
-   * (ghosted text in the window's colours, bars past what was fetched),
-   * then only moved, as they are, with the display.
-   */
-  private placePage(
-    state: NeovimUiState,
-    slot: ScrollSlot,
-    entry: GridCanvas,
-    box: GridBox,
-    textRows: number,
-  ): void {
-    const page = this.pages.get(box.grid);
-    if (!page || this.shiftedGrids.has(box.grid)) {
-      if (slot.page) slot.page.style.display = "none";
-      return;
-    }
-    const { width: cw, height: ch } = this.metrics;
-    const span = pageSpan(page, textRows);
-    let canvas = slot.page;
-    if (!canvas) {
-      canvas = document.createElement("canvas");
-      canvas.className = "nvim-grid nvim-scroll-page";
-      slot.page = canvas;
-    }
-    const port = slot.port;
-    // Under the ghost and the canvas: before whichever comes first.
-    if (port && canvas.parentElement !== port) {
-      const under =
-        slot.ghost?.parentElement === port ? slot.ghost : entry.canvas;
-      under.before(canvas);
-    }
-    if (slot.pageOf !== page) {
-      slot.pageOf = page;
-      this.paintPage(canvas, state, page, span, entry, ch, cw);
-    }
-    const s = (state.windows.get(box.grid)?.scrolledRows ?? 0) - page.base;
-    canvas.style.display = "";
-    canvas.style.position = "absolute";
-    canvas.style.zIndex = "0";
-    canvas.style.left = "0px";
-    canvas.style.top = "0px";
-    canvas.style.width = entry.canvas.style.width;
-    canvas.style.height = `${String((span.to - span.from) * ch)}px`;
-    canvas.style.transform = `translateY(${String((span.from - s) * ch - slot.view.off)}px)`;
-  }
-
-  private paintPage(
-    canvas: HTMLCanvasElement,
-    state: NeovimUiState,
-    page: Page,
-    span: { from: number; to: number },
-    entry: GridCanvas,
-    ch: number,
-    cw: number,
-  ): void {
-    const dpr = this.dpr;
-    const width = entry.canvas.width;
-    const height = Math.round((span.to - span.from) * ch * dpr);
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const { foreground, background } = state.defaults;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = cssColor(background);
-    ctx.fillRect(0, 0, width / dpr, height / dpr);
-    ctx.font = textFontOf(this.font);
-    ctx.textBaseline = "alphabetic";
-    const x0 = entry.bleed.l;
-    const cols = Math.max(
-      1,
-      Math.floor((width / dpr - x0) / cw) - page.textoff,
-    );
-    for (let k = span.from; k < span.to; k += 1) {
-      const y = (k - span.from) * ch;
-      const row = pageRow(page, k);
-      if (row === "blank") continue;
-      if (row === "bar") {
-        // A neutral bar where a line will be: its length the row's own
-        // (from its place in the buffer, so it stays as the page moves).
-        const n = (((page.base + k) * 2654435761) >>> 0) % 1000;
-        const w = (0.25 + 0.5 * (n / 1000)) * cols * cw;
-        ctx.fillStyle = cssColor(foreground, 0.07);
-        const h = Math.max(2, Math.round(ch * 0.36));
-        ctx.beginPath();
-        ctx.roundRect(x0 + page.textoff * cw, y + (ch - h) / 2, w, h, h / 2);
-        ctx.fill();
-        continue;
-      }
-      ctx.fillStyle = cssColor(foreground, 0.42);
-      const base = y + this.metrics.baseline;
-      if (row.gutter) ctx.fillText(row.gutter, x0, base);
-      if (row.text) {
-        const text =
-          row.text.length > cols ? row.text.slice(0, cols) : row.text;
-        ctx.fillText(text, x0 + page.textoff * cw, base, cols * cw);
-      }
-    }
   }
 
   /** The display of a window grid that scrolls in pixels, if it does. */
@@ -2320,13 +2187,12 @@ export class GridPainter {
         const { lo, hi } = coverage(view);
         view.off = Math.min(hi, Math.max(lo, leader.off));
         view.want = view.off;
-        view.ease = undefined;
+        view.glide = undefined;
         view.settled = true;
         this.placeScroll(state, box);
         if (this.scrolls.has(grid)) moving = true;
         continue;
       }
-      this.pageInto(state, grid, slot.view, text.bottom - text.top);
       const request = step(
         slot.view,
         now,

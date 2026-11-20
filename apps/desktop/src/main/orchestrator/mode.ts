@@ -3,23 +3,18 @@
  * (`docs/orchestrator.md`, "Modes: full, saving, off").
  *
  * The orchestrator is sent **events** — one-off facts: the person's acts,
- * `init`, a timer, `custom.*` — once each, and **states** — conditions that
- * hold about a subject (`STATE_TYPES`) — when they start holding and again
- * every `state_resend` while they hold (`events.ts`).
- * So the modes differ only in how bursts are coalesced and in what goes
- * while off:
+ * `devhub.init`, a timer, `custom.*` — once each, and **states** — conditions that
+ * hold about a subject (`STATE_TYPES`) — once, on their onset, and again
+ * only on a real change (`events.ts`, `InvariantWatch`).
+ * So the modes differ only in how much runs at once, how much is said
+ * again, and in what goes while off:
  *
- * - **full** delivers at most once per `delivery_interval` the lines that
- *   came up since the last, one per subject — **each to a fork of its own**
- *   (`events.ts`, `#send`): one event, one forked turn that knows nothing
- *   else.
- * - **saving** coalesces harder: at most once per
- *   `SAVING_INTERVAL_FACTOR` × `delivery_interval`, and the lines that go
- *   together go to **one** fork, so a flood of edges (a CI run failing on
- *   every pull request, every agent stopping at once) is one turn rather
- *   than several: every fork reads the router's whole context first, and
- *   saving pays that once. Nothing is held beyond that, and no class of
- *   line is told apart.
+ * - **full** delivers each line the moment it comes up — **each to a fork
+ *   of its own** (`events.ts`, `#send`): one event, one forked turn that
+ *   knows nothing else.
+ * - **saving** delivers exactly as full does, and is cheaper: fewer
+ *   handlers and tasks at once, and less said again (`SAVING_FORK_CAP`
+ *   below).
  * - **off** holds everything else, and GitHub is not polled but for the
  *   items the open tasks link, every `OFF_LINKED_INTERVAL` (`githubItems.ts`).
  *   One class goes through (`goesWhileOff`): **what the person did** in the
@@ -27,7 +22,7 @@
  *   their requests, an agent handed over or taken back) at once, as in
  *   full — the person is right there, and acted. A state is held, and goes
  *   once on turning on however many re-sends fell due. The timers are off:
- *   a timer (`[[orchestrator.timers]]`, `timer set`) that comes due while
+ *   a timer (`[[orchestrator.timers]]`) that comes due while
  *   off is dropped, not sent when the mode turns on (`events.ts`:
  *   `offDrops`). A time gate is the plan's, not a timer: it is met when its
  *   time comes in every mode, and what it frees waits as state does.
@@ -82,35 +77,44 @@ export const LAUNCH_MODE: OrchestratorMode = "off";
 export const OFF_LINKED_INTERVAL_MS = 20 * 60_000;
 
 /**
- * Saving's interval, as a multiple of `delivery_interval`: 5m becomes 15m.
- * Each batch is one forked turn that reads the orchestrator's whole context,
- * so when edges come in a burst, the longer window makes them one turn. Three
- * times still says what happened to the work within a quarter of an hour at
- * the default 5m, so an agent that stopped is not left waiting long.
+ * Saving delivers as full does — each line at once, to a handler of its
+ * own — and saves by doing less at once and saying less again:
+ *
+ * - **At most `SAVING_FORK_CAP` handlers at once** (full: `FORK_CAP`, 3).
+ *   Two, as `SAVING_MAX_RUNNING`: one long handler does not make the
+ *   person's words wait behind it, and a burst costs at most two turns at
+ *   a time.
+ * - **No ladder retry**: a state nobody acted on goes straight to the
+ *   rule-based escalation, not to a second handler first.
+ * - **The plan review every `SAVING_PLAN_REVIEW_EVERY_MS`** (2 hours; full:
+ *   30 minutes), and **`gate.check` every `SAVING_GATE_CHECK_EVERY_MS`**
+ *   (2 hours; full: 30 minutes).
  */
-export const SAVING_INTERVAL_FACTOR = 3;
+export const SAVING_FORK_CAP = 2;
+/** The plan review's interval in saving. */
+export const SAVING_PLAN_REVIEW_EVERY_MS = 2 * 60 * 60_000;
+/** The interval of the checks of gates DevHub cannot check, in saving. */
+export const SAVING_GATE_CHECK_EVERY_MS = 2 * 60 * 60_000;
 
 /**
  * How a line goes (`docs/orchestrator.md`, "Modes: full, saving, off"):
  *
  * - `by_person` — an event: the person's own act in the window (their
- *   answer, their words to an agent directly, their request, an agent they
- *   handed over or took back). Sent at once, as a message of its own, in
- *   **every** mode — never batched, held or dropped (with no orchestrator,
- *   it waits for one: `waitsForOrchestrator`);
- * - `on_time` — an event: an explicit timer (the person's
- *   `[[orchestrator.timers]]`, the orchestrator's `orchestrator timer
- *   set`): sent at its time, alone, like the person's words — in full and
- *   saving alike (`onTime`). Off drops it: the timers are off with the
- *   mode;
- * - `batched` — an event that is neither (`init`, `custom.*`,
- *   `escalation.withdrawn`, `plan.review`): with the next
- *   delivery, at the mode's interval; held while off;
- * - `state` — a state (`STATE_TYPES`): with the next delivery when it
- *   starts holding or its reason changes, and again every `state_resend`
- *   while it holds; held while off, a held state's re-sends one line;
- * - `both` — a state whose onset is told as an event (`BOTH_TYPES`): as
- *   `state`, its first line carrying what made it hold.
+ *   answer, their request, an agent they handed over or took back). Sent
+ *   at once, as a message of its own, in **every** mode — never batched,
+ *   held or dropped (with no orchestrator, it waits for one:
+ *   `waitsForOrchestrator`);
+ * - `on_time` — an event: one of the person's `[[orchestrator.timers]]`
+ *   (`timer.elapsed`): sent at its time, alone — in full and saving alike
+ *   (`onTime`). Off drops it: the timers are off with the mode;
+ * - `batched` — an event that is neither (`devhub.init`, `custom.*`,
+ *   `timer.review_plan`): with the next delivery, at the mode's interval;
+ *   held while off;
+ * - `state` — a state (`STATE_TYPES`): with the next delivery on its onset
+ *   or a real change of it, never re-sent (`gate.check` keeps its slots);
+ *   held while off;
+ * - `both` — a state whose onset carries its causes (`BOTH_TYPES`):
+ *   `task.needs_handling`.
  */
 export type DeliveryClass =
 	| "by_person"
@@ -124,61 +128,46 @@ export type DeliveryClass =
  * where the class depends on it (`deliveryKindOf`).
  */
 export type DeliveryKind =
-	| "init"
-	| "escalation_answered"
-	| "task.human_direct"
-	| "request"
-	| "agent_managed"
-	| "agent_unmanaged"
-	| "timer.elapsed timer set"
-	| "timer.elapsed settings"
+	| "devhub.init"
+	| "human.answered"
+	| "human.new_request"
+	| "human.manage_agent"
+	| "human.unmanage_agent"
+	| "timer.elapsed"
 	| "custom.*"
-	| "escalation.withdrawn"
-	| "plan.review"
+	| "timer.review_plan"
 	| StateType;
 
 /** The classification, explicitly, for every kind: the doc's table is this. */
 export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
-	escalation_answered: "by_person",
-	"task.human_direct": "by_person",
-	request: "by_person",
-	agent_managed: "by_person",
-	agent_unmanaged: "by_person",
-	"timer.elapsed timer set": "on_time",
-	"timer.elapsed settings": "on_time",
-	init: "batched",
+	"human.answered": "by_person",
+	"human.new_request": "by_person",
+	"human.manage_agent": "by_person",
+	"human.unmanage_agent": "by_person",
+	"timer.elapsed": "on_time",
+	"devhub.init": "batched",
 	"custom.*": "batched",
-	"escalation.withdrawn": "batched",
-	"plan.review": "batched",
-	"gate.stalled": "state",
+	"timer.review_plan": "batched",
 	"gate.check": "state",
 	"agent.untasked": "state",
 	"item.unowned": "state",
-	"task.idle": "both",
-	"task.maybe_done": "both",
+	"task.needs_handling": "both",
 };
 
 /** A line's kind. */
 export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 	switch (event.type) {
 		case "timer.elapsed":
-			return event.source === "session"
-				? "timer.elapsed timer set"
-				: "timer.elapsed settings";
-		case "init":
-		case "escalation_answered":
-		case "task.human_direct":
-		case "request":
-		case "agent_managed":
-		case "agent_unmanaged":
-		case "task.idle":
-		case "gate.stalled":
+		case "devhub.init":
+		case "human.answered":
+		case "human.new_request":
+		case "human.manage_agent":
+		case "human.unmanage_agent":
+		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
 		case "item.unowned":
-		case "task.maybe_done":
-		case "escalation.withdrawn":
-		case "plan.review":
+		case "timer.review_plan":
 			return event.type;
 		default:
 			return "custom.*";
@@ -371,5 +360,5 @@ export function windowWords(over: Pick<UsageOver, "cli" | "window">): string {
 export function savingNotice(change: ModeChange): string | undefined {
 	if (change.by !== "usage" || change.over === undefined) return undefined;
 	const over = change.over;
-	return `Orchestrator switched to saving: ${windowWords(over)} is at ${String(Math.round(over.usedPercent))}% (saving_threshold ${String(over.threshold)}%). Deliveries are coalesced over a longer window (3 × delivery_interval); nothing is dropped. It goes back to full when the window resets.`;
+	return `Orchestrator switched to saving: ${windowWords(over)} is at ${String(Math.round(over.usedPercent))}% (saving_threshold ${String(over.threshold)}%). Deliveries wait in a queue by the plan order, one every saving_interval; nothing is dropped. It goes back to full when the window resets.`;
 }

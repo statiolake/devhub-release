@@ -86,6 +86,7 @@ import {
 } from "../../model/smartButtons";
 import { useAgents } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
+import { withinLightbox } from "../conversation/Lightbox";
 import "./smartButtons.css";
 
 /**
@@ -618,6 +619,7 @@ function AutomaticMenu({
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => {
+      if (withinLightbox(event.target)) return;
       if (!own.current?.contains(event.target as Node | null)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {

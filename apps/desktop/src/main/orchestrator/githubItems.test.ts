@@ -33,6 +33,12 @@ interface Node {
 	/** The Projects it is on (`owner/number`), each with its lane. */
 	boards?: { ref: string; lane?: string | null }[];
 	linked?: { id: string; number: number; state?: string }[];
+	/** For a pull request: the Issues it closes (`Fixes #n`), by number. */
+	closes?: number[];
+	/** Development links: the other side's URL. */
+	connected?: string[];
+	/** GitHub gave no link fields (a partial answer). */
+	noLinks?: true;
 }
 
 function node(one: Node) {
@@ -68,6 +74,22 @@ function node(one: Node) {
 			nodes: (one.assignees ?? [ME]).map((login) => ({ login })),
 		},
 		projectItems: boards,
+		...(one.noLinks === true
+			? {}
+			: {
+					timelineItems: {
+						nodes: (one.connected ?? []).map((link) => ({
+							subject: { url: link },
+						})),
+					},
+				}),
+		...(one.kind === "PullRequest" && one.noLinks !== true
+			? {
+					closingIssuesReferences: {
+						nodes: (one.closes ?? []).map((n) => ({ url: url(n, "issues") })),
+					},
+				}
+			: {}),
 		...(one.kind === "Issue"
 			? {
 					closedByPullRequestsReferences: {
@@ -760,6 +782,57 @@ function raw(
 	source.follow(true);
 	return { source };
 }
+
+describe("an Issue and the pull requests linked to it: one unit", () => {
+	it("counts assignment on either side for both, by Fixes #n or a Development link, and says the links unknown when GitHub did not give them", async () => {
+		const run = world({
+			assigned: [
+				{ kind: "Issue", id: "I1", number: 1 },
+				{
+					kind: "PullRequest",
+					id: "P2",
+					number: 2,
+					assignees: ["other"],
+					closes: [1],
+				},
+				{ kind: "PullRequest", id: "P3", number: 3, assignees: ["other"] },
+				{
+					kind: "Issue",
+					id: "I4",
+					number: 4,
+					assignees: ["other"],
+					connected: [url(5, "pull")],
+				},
+				{ kind: "PullRequest", id: "P5", number: 5 },
+				{ kind: "PullRequest", id: "P6", number: 6, noLinks: true },
+			],
+		});
+		await run.next();
+		const by = new Map(
+			run.source.items()!.map((one) => [one.item.number, one]),
+		);
+		expect(by.get(2)).toMatchObject({
+			assignedToMe: true,
+			assignedVia: url(1, "issues"),
+			linked: [url(1, "issues")],
+		});
+		expect(by.get(1)).toMatchObject({
+			assignedToMe: true,
+			linked: [url(2, "pull")],
+		});
+		expect(by.get(1)?.assignedVia).toBeUndefined();
+		// Unlinked: its own assignment only.
+		expect(by.get(3)?.assignedToMe).toBe(false);
+		expect(by.get(3)?.linked).toBeUndefined();
+		// The Development link, read from the Issue's side.
+		expect(by.get(4)).toMatchObject({
+			assignedToMe: true,
+			assignedVia: url(5, "pull"),
+		});
+		expect(by.get(6)?.linksUnknown).toMatch(/closingIssuesReferences unread/u);
+		expect(by.get(1)?.linksUnknown).toBeUndefined();
+	});
+});
 
 describe("the GitHub items, never silently unread", () => {
 	it("reads why a closed Issue closed in the same answer (stateReason)", () => {

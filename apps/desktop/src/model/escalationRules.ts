@@ -35,12 +35,18 @@
  *   edge to the task goes, and the gate with it when the task was all it
  *   held; task edges stay. A lane gate (`lane-left:`) goes as any gate
  *   does (the person: 「せいかんゲートをのこしつづける特別扱いやめよう、
- *   これもつけられたらつけ、外れるときは外れよう」): the orchestrator puts
- *   it back when its cards are still parked. It is part of asking, not of answering, and
- *   plan bookkeeping: it moves the task's `rev` (a plan edit's), never a
+ *   これもつけられたらつけ、外れるときは外れよう」). While the question is
+ *   shown, no gate may be put directly before the task (`refuseGatesOnAsked`;
+ *   the person: 「エスカレ出してるのにはゲートつけれて欲しくないなあ」):
+ *   once it is answered or withdrawn, the orchestrator adds one again if
+ *   it is still needed. A waiting one releases and refuses from when it
+ *   is shown. Releasing is part of asking, not of answering, and plan
+ *   bookkeeping: it moves the task's `rev` (a plan edit's), never a
  *   `premiseRev`, so no question's premise moves; a gate that goes is no
- *   edge of anything after it, so its predecessors' `rev`s stay. DevHub's own (a deadline passed)
- *   releases nothing: the plan still stands; only its deadline is asked.
+ *   edge of anything after it, so its predecessors' `rev`s stay. DevHub's
+ *   rule-based ones (`rule`) release as the orchestrator's do; a deadline
+ *   one (DevHub's, no `rule`) releases nothing and refuses nothing: the
+ *   plan, its gates included, still stands; only its deadline is asked.
  * - **Idempotence.** An answer to one already closed (or not shown yet)
  *   changes nothing: a duplicate or reordered delivery is a no-op.
  *
@@ -283,7 +289,7 @@ export function raiseEscalation(
   const waiting = after.size > 0;
   // Shown now: its gates go first, and its premise is taken after.
   const released =
-    waiting || made.byDevhub === true
+    waiting || !holdsGatesOff(made)
       ? { file, released: [] }
       : releaseGates(file, made.taskId, now);
   const escalation: Escalation = {
@@ -307,6 +313,38 @@ export function raiseEscalation(
     },
     escalation,
   };
+}
+
+/**
+ * Whether shown escalation `one` takes its task's gates off and keeps new
+ * ones off (see the module): every one but a deadline's (DevHub's own
+ * with no `rule`), whose question is only the deadline.
+ */
+export function holdsGatesOff(
+  one: Pick<Escalation, "byDevhub" | "rule">,
+): boolean {
+  return one.byDevhub !== true || one.rule !== undefined;
+}
+
+/**
+ * Refused when `next` has a gate edge into a task that `file` lacks while
+ * that task has a shown question that holds gates off (see the module):
+ * it waits on the answer, not on a gate.
+ */
+export function refuseGatesOnAsked(file: TasksFile, next: TasksFile): void {
+  for (const edge of next.edges) {
+    if (isTaskRef(edge.from) || !isTaskRef(edge.to)) continue;
+    if (file.edges.some((one) => one.from === edge.from && one.to === edge.to))
+      continue;
+    const task = refId(edge.to);
+    const asked = next.escalations.find(
+      (one) => one.taskId === task && isOpen(one) && holdsGatesOff(one),
+    );
+    if (asked === undefined) continue;
+    throw new PlanError(
+      `task #${String(task)} has open esc=${String(asked.id)}「${asked.title}」: it waits on the answer, not on a gate, so no gate goes before it while the question is open. Once it is answered or withdrawn, add the gate then if it is still needed.`,
+    );
+  }
 }
 
 /**
@@ -402,10 +440,9 @@ export function activateWaiting(file: TasksFile, now: number): TasksFile {
     )
       continue;
     // Shown now: its gates go first, and its premise is taken after.
-    const released =
-      one.byDevhub === true
-        ? { file: current, released: [] }
-        : releaseGates(current, one.taskId, now);
+    const released = !holdsGatesOff(one)
+      ? { file: current, released: [] }
+      : releaseGates(current, one.taskId, now);
     current = released.file;
     escalations[index] = {
       ...one,

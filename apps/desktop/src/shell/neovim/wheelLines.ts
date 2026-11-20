@@ -24,6 +24,8 @@
  * the same pixels.
  */
 
+import { MomentumTail, aheadOf, tailBias } from "../landing";
+
 /**
  * The longest pause inside one movement. A trackpad's events, momentum
  * included, come every frame (8–17 ms); a mouse wheel turned slowly sends
@@ -31,9 +33,14 @@
  */
 export const TICK_GAP_MS = 50;
 
+/** Pixels an event takes to be a notch's, not a trackpad's (`smoothScroll.ts`'s too). */
+const FINE_PX = 50;
+
 export class WheelLines {
   /** Pixels not given as lines yet (negative: a tick's line paid ahead). */
   private carry = 0;
+  /** The gesture's momentum (`MomentumTail`): its tail is blended onto a line. */
+  private readonly tail = new MomentumTail();
   private dir = 0;
   private at = -Infinity;
 
@@ -49,7 +56,7 @@ export class WheelLines {
     now: number,
   ): number {
     if (delta === 0 || !(line > 0)) return 0;
-    const px =
+    let px =
       deltaMode === 1
         ? delta * line
         : deltaMode === 2
@@ -57,6 +64,21 @@ export class WheelLines {
           : delta;
     const dir = Math.sign(px);
     const tick = dir !== this.dir || now - this.at > TICK_GAP_MS;
+    // A trackpad's momentum (fine pixels, after a lift or dying away) is
+    // blended onto the line it will stop on (`tailBias`): its last pixels
+    // neither give a line of their own late, as it dies, nor are left
+    // short of one — the line snapped in after the motion had all but
+    // stopped. A finger's pixels, a notch's, are as they come.
+    this.tail.feed(px, now, tick);
+    if (
+      !tick &&
+      deltaMode === 0 &&
+      Math.abs(px) < FINE_PX &&
+      this.tail.momentum
+    )
+      px *= tailBias(this.carry, px, this.tail.remaining(), dir, (x, d) =>
+        d === undefined ? Math.round(x / line) * line : aheadOf(x, line, d),
+      );
     this.at = now;
     if (dir !== this.dir) this.carry = 0;
     else if (tick) this.carry = dir * Math.max(0, dir * this.carry);
@@ -70,6 +92,7 @@ export class WheelLines {
 
   /** Forget the movement (another pane, another window). */
   reset(): void {
+    this.tail.reset();
     this.carry = 0;
     this.dir = 0;
     this.at = -Infinity;

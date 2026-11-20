@@ -132,6 +132,7 @@ import type {
 } from "../../ipc/contract";
 import { menuPoint, menuWire, parseMenuRequest } from "./menu";
 import type { AppAppearance } from "../../ipc/appShell";
+import { DEFAULT_FAST_SCROLL } from "./smoothScroll";
 
 type Connection =
   | { readonly kind: "connecting" }
@@ -280,6 +281,9 @@ export function NeovimSurface({
     () => ({
       font: terminalCellFont(appearance),
       macOptionIsMeta: appearance?.terminalMacOptionIsMeta ?? false,
+      fastScroll: {
+        speed: appearance?.editorFastScrollSpeed ?? DEFAULT_FAST_SCROLL.speed,
+      },
     }),
     [appearance],
   );

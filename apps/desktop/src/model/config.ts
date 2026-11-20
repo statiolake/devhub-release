@@ -457,6 +457,9 @@ export type TitleBarMode = "shown" | "hidden";
 
 const DEFAULT_TITLE_BAR: TitleBarMode = "shown";
 
+/** `[appearance] editor_fast_scroll_speed`'s default (lines/s). */
+export const DEFAULT_EDITOR_FAST_SCROLL_SPEED = 60;
+
 /** `appearance.title_bar`, as the one window option it is. */
 export function titleBarModeOf(config: Config): TitleBarMode {
   return config.appearance.titleBar === "hidden" ? "hidden" : "shown";
@@ -544,6 +547,12 @@ export interface AppearanceConfig {
    * answer for.
    */
   readonly terminalScrollSensitivity: number;
+  /**
+   * The editor's wheel (`shell/neovim/smoothScroll.ts`): faster than this
+   * many lines a second it sends Neovim its lines at once and glides on
+   * Neovim's scrolls; slower it follows the wheel pixel for pixel. 1–2000.
+   */
+  readonly editorFastScrollSpeed: number;
   readonly sidebarDensity: string;
   readonly terminalMargin: number;
 }
@@ -703,6 +712,7 @@ export function defaultAppearance(): AppearanceConfig {
     terminalLineHeight: 1,
     terminalFontThicken: false,
     terminalScrollSensitivity: 3,
+    editorFastScrollSpeed: DEFAULT_EDITOR_FAST_SCROLL_SPEED,
     sidebarDensity: "compact",
     terminalMargin: 4,
   };
@@ -996,7 +1006,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  *
  * A `*` segment stands for any one key: an action's own id, for instance.
  */
-const RETIRED_KEYS: Readonly<Record<string, string>> = {
+export const RETIRED_KEYS: Readonly<Record<string, string>> = {
+  "orchestrator.delivery_interval":
+    "saving no longer coalesces deliveries: it delivers as full does, each event at once to a handler of its own, and saves by running fewer handlers and fewer tasks at once and by nagging less",
   "orchestrator.state_resend":
     "nothing is said again on a clock any more (re-sends cost tokens): a state is said once, on its onset, and one nobody acts on is retried once and then raised to you as an escalation; the plan review goes every 30 minutes",
   "agent_actions.issue.*.start":
@@ -1010,15 +1022,15 @@ const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "appearance.terminal_theme":
     "the terminal wears the theme `appearance.theme` names; for colours of your own, write them as a `[themes.<name>]` table and name it there",
   "orchestrator.wait_reminder_interval":
-    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; what needs action is said again every `orchestrator.state_resend` while it stands",
+    "there is no reminder of waits any more: a task waiting in the plan comes back as `task.runnable` when what is before it is satisfied; what needs action is said once, on its onset",
   "orchestrator.reminder_interval":
-    "what needs action is said when it starts, and again every `orchestrator.state_resend` (30m by default, or off) while it stands",
+    "what needs action is said once, on its onset (nothing is re-sent on a clock)",
   "orchestrator.needs_action_reminder":
-    "what needs action is said when it starts, and again every `orchestrator.state_resend` (30m by default, or off) while it stands",
+    "what needs action is said once, on its onset (nothing is re-sent on a clock)",
   "orchestrator.usage_thresholds":
     "the orchestrator is not woken over usage any more (`usage.threshold` is gone): saving switches by itself at `orchestrator.saving_threshold`, and `devhub --tell usage` reads the windows",
   "orchestrator.review_interval":
-    "there is no review listing what stands any more: a state is said again on its own every `orchestrator.state_resend`, and the plan review (`plan.review`) goes at that interval",
+    "there is no review listing what stands any more: a state is said once, on its onset, and the plan review (`timer.review_plan`) goes every 30 minutes",
   "general.workbench":
     "DevHub has no VS Code any more: every Workspace's editor is its Neovim, drawn over its terminal",
   "general.editor":
@@ -1091,11 +1103,35 @@ function isRetiredKey(path: string): boolean {
   });
 }
 
+/** Watches every `checkKeys`: `configReference.test.ts` only, to see every key the parser takes. */
+let keyObserver:
+  | ((prefix: string, allowed: readonly string[]) => void)
+  | undefined;
+
+/**
+ * Run `body` with `observer` told of each table the parser checks and the keys
+ * it allows there. For the coverage test of `/devhub-config`
+ * (`configReference.ts`): the parser's own lists, not a copy of them.
+ */
+export function observeConfigKeys<T>(
+  observer: (prefix: string, allowed: readonly string[]) => void,
+  body: () => T,
+): T {
+  const previous = keyObserver;
+  keyObserver = observer;
+  try {
+    return body();
+  } finally {
+    keyObserver = previous;
+  }
+}
+
 function checkKeys(
   table: Record<string, unknown>,
   allowed: readonly string[],
   prefix: string,
 ): void {
+  keyObserver?.(prefix, allowed);
   for (const key of Object.keys(table)) {
     if (allowed.includes(key)) continue;
     const path = prefix.length > 0 ? `${prefix}.${key}` : key;
@@ -1387,6 +1423,9 @@ function validateAppearance(appearance: AppearanceConfig): void {
     !Number.isFinite(appearance.terminalScrollSensitivity) ||
     appearance.terminalScrollSensitivity < 0.1 ||
     appearance.terminalScrollSensitivity > 20 ||
+    !Number.isFinite(appearance.editorFastScrollSpeed) ||
+    appearance.editorFastScrollSpeed < 1 ||
+    appearance.editorFastScrollSpeed > 2000 ||
     !APPEARANCE_MODES.includes(appearance.mode) ||
     !TITLE_BAR_MODES.includes(appearance.titleBar) ||
     (appearance.sidebarDensity !== "compact" &&
@@ -2286,6 +2325,7 @@ export function interpretConfig(document: unknown): Config {
       "terminal_line_height",
       "terminal_font_thicken",
       "terminal_scroll_sensitivity",
+      "editor_fast_scroll_speed",
       "sidebar_density",
       "terminal_margin",
     ],
@@ -2427,6 +2467,12 @@ export function interpretConfig(document: unknown): Config {
         "appearance",
         3,
       ),
+      editorFastScrollSpeed: optionalNumber(
+        appearanceTable,
+        "editor_fast_scroll_speed",
+        "appearance",
+        DEFAULT_EDITOR_FAST_SCROLL_SPEED,
+      ),
       mode: optionalString(appearanceTable, "mode", "appearance", "auto"),
       theme: optionalString(
         appearanceTable,
@@ -2513,11 +2559,11 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR_EVENTS,
       ).filter((pattern) => !retiredEventPattern(pattern)),
-      delivery_interval: optionalString(
+      saving_interval: optionalString(
         orchestratorTable,
-        "delivery_interval",
+        "saving_interval",
         "orchestrator",
-        DEFAULT_ORCHESTRATOR.delivery_interval,
+        DEFAULT_ORCHESTRATOR.saving_interval,
       ),
       saving_threshold: optionalNumber(
         orchestratorTable,
@@ -2715,6 +2761,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       terminal_line_height: config.appearance.terminalLineHeight,
       terminal_font_thicken: config.appearance.terminalFontThicken,
       terminal_scroll_sensitivity: config.appearance.terminalScrollSensitivity,
+      editor_fast_scroll_speed: config.appearance.editorFastScrollSpeed,
       sidebar_density: config.appearance.sidebarDensity,
       terminal_margin: config.appearance.terminalMargin,
     },
@@ -3136,6 +3183,66 @@ export class ConfigStore {
       throw ioError(error);
     }
   }
+}
+
+// ------------------------------------------------------------------ check
+
+/*
+ * `devhub --tell settings check`: a settings file, loaded through this parser,
+ * and what it says about it. The safety net for an agent that has just edited
+ * `settings.toml` (the `/devhub-config` skill). Here, because this module is
+ * the file's one parser (`runningSettings.guard.test.ts`).
+ */
+
+export interface SettingsCheck {
+  /** The file loads: DevHub would adopt it. */
+  readonly ok: boolean;
+  /** Why it would be refused, when it would: the code, the key, the line. */
+  readonly problem?: string;
+  /** Keys that load but are ignored, and what replaced them. */
+  readonly retired: readonly RetiredKeyNotice[];
+}
+
+export function checkSettingsText(text: string): SettingsCheck {
+  let document: unknown;
+  try {
+    document = parseConfigText(text);
+    interpretConfig(document);
+  } catch (error) {
+    return {
+      ok: false,
+      problem: problemText(error),
+      retired: document === undefined ? [] : retiredKeysIn(document),
+    };
+  }
+  return { ok: true, retired: retiredKeysIn(document) };
+}
+
+function problemText(error: unknown): string {
+  if (!(error instanceof ConfigError)) return String(error);
+  const { code, path, location } = error.diagnostic;
+  return [
+    code,
+    ...(path === undefined ? [] : [`at ${path}`]),
+    ...(location === undefined
+      ? []
+      : [`(line ${String(location.line)}, column ${String(location.column)})`]),
+  ].join(" ");
+}
+
+/** The check as the command prints it. */
+export function settingsCheckMessage(
+  file: string,
+  check: SettingsCheck,
+): string {
+  const lines = [
+    check.ok
+      ? `${file}: OK, DevHub would load it.`
+      : `${file}: refused: ${check.problem ?? "unknown"}. DevHub keeps running on the last settings that loaded.`,
+  ];
+  for (const notice of check.retired)
+    lines.push(`retired: ${notice.key} is ignored: ${notice.replacement}`);
+  return lines.join("\n");
 }
 
 /** Re-exported so `writeFile` stays a single import for callers that need it. */

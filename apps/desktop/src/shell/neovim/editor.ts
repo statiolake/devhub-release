@@ -53,8 +53,13 @@ import {
 import { cmdlineLayout, cmdlineLead, wrappedRows } from "./cmdline";
 import type { Decor } from "./decor";
 import { cmdlinePlace, type CmdlinePlace } from "./place";
-import { SCROLL_LUA, heard, replied, type ScrollRequest } from "./smoothScroll";
-import { PAGE_LUA, PAGE_SCREENS, pageAnswer, pageStale } from "./page";
+import {
+  DEFAULT_FAST_SCROLL,
+  SCROLL_LUA,
+  replied,
+  type FastScroll,
+  type ScrollRequest,
+} from "./smoothScroll";
 import { wheelLog } from "./wheelLog";
 import { rideAnchor, rideArea, rideStyle, type BufposAnchor } from "./riders";
 import { PaintHold } from "./paintHold";
@@ -145,6 +150,8 @@ export interface EditorSettings {
    */
   readonly font: FontSpec;
   readonly macOptionIsMeta: MacOptionIsMeta;
+  /** When the wheel chases (`smoothScroll.ts`'s `FastScroll`). */
+  readonly fastScroll?: FastScroll;
 }
 
 /** How long the cursor's blink takes to fade out or in. */
@@ -182,9 +189,6 @@ export const AMBIENT_Z = 100 + 45;
 export const SASH_Z = 99;
 
 let editorSerial = 0;
-
-/** How long after the last redraw every window's page is fetched again (`askPages`). */
-const PAGE_IDLE_MS = 250;
 
 export class NeovimEditor {
   /** This editor's stages as `performance` marks (`startupMarks.ts`). */
@@ -346,10 +350,6 @@ export class NeovimEditor {
   private blink: Animation | undefined;
   /** The frame that moves windows scrolling in pixels (`smoothScroll.ts`). */
   private scrollTick = 0;
-  /** Windows' pages asked for and not answered yet, by grid (`askPages`). */
-  private readonly pagesAsked = new Set<number>();
-  /** Fetches every window's page again once the editor is idle (its text may have changed). */
-  private pageTimer: number | undefined;
   /** Where the last wheel event was, for a request Neovim's wheel answers. */
   private wheelAt: MouseTarget | undefined;
   private blinkKey = "";
@@ -398,6 +398,7 @@ export class NeovimEditor {
     this.band.append(this.gridLayer);
     host.append(this.band, this.preedit);
     this.painter = new GridPainter(this.gridLayer, this.fontSpec());
+    this.painter.fastScroll = settings.fastScroll ?? DEFAULT_FAST_SCROLL;
     this.windowMotion = new WindowMotion(this.painter, this.gridLayer);
     this.gridLayer.style.font = fontOf(this.painter.fontSpec());
     this.input.style.font = this.gridLayer.style.font;
@@ -694,6 +695,7 @@ export class NeovimEditor {
 
   updateSettings(settings: EditorSettings): void {
     this.settings = settings;
+    this.painter.fastScroll = settings.fastScroll ?? DEFAULT_FAST_SCROLL;
     this.applyFont();
   }
 
@@ -1041,7 +1043,6 @@ export class NeovimEditor {
     window.clearTimeout(this.themeTimer);
     if (this.frame !== 0) cancelAnimationFrame(this.frame);
     if (this.scrollTick !== 0) cancelAnimationFrame(this.scrollTick);
-    window.clearTimeout(this.pageTimer);
     this.windowMotion.dispose();
     clearTimeout(this.caretTimer);
     clearTimeout(this.sashTimer);
@@ -1152,12 +1153,6 @@ export class NeovimEditor {
     this.askFloatAnchors();
     this.placeCursor(changes.scrolled.has(this.state.cursor.grid));
     this.scrollFrame();
-    this.askPages(false);
-    window.clearTimeout(this.pageTimer);
-    this.pageTimer = window.setTimeout(() => {
-      this.pageTimer = undefined;
-      if (!this.painter.scrolling) this.askPages(true);
-    }, PAGE_IDLE_MS);
     for (const listener of this.listeners) listener();
   }
 
@@ -1185,84 +1180,31 @@ export class NeovimEditor {
     }
   }
 
-  /**
-   * Keep each window's page (`page.ts`) around its view: asked for when
-   * there is none or Neovim's view has gone half its reach from it, and
-   * (`all`) once the editor is idle, its text perhaps changed. One request
-   * a window at a time; an answer taken at another view than the window
-   * has now is dropped (asked again as the view settles).
-   */
-  private askPages(all: boolean): void {
-    const ask = this.port.request?.bind(this.port);
-    if (!ask || this.disposed) return;
-    for (const box of this.boxes) {
-      if (box.float || box.grid === 1 || box.win === undefined) continue;
-      const grid = box.grid;
-      const window = this.state.windows.get(grid);
-      if (window?.placement.kind !== "window" || !window.viewport) continue;
-      if (this.pagesAsked.has(grid)) continue;
-      const scrolled = window.scrolledRows ?? 0;
-      if (!all && !pageStale(this.painter.pageOf(grid), scrolled, box.height))
-        continue;
-      this.pagesAsked.add(grid);
-      const done = () => {
-        this.pagesAsked.delete(grid);
-      };
-      ask("nvim_exec_lua", [
-        PAGE_LUA,
-        [box.win, Math.ceil(PAGE_SCREENS * box.height)],
-      ]).then((raw) => {
-        done();
-        const answer = pageAnswer(raw);
-        if (answer && !this.disposed) {
-          this.painter.setPage(this.state, grid, answer);
-          if (this.painter.scrolling) this.scrollFrame();
-        }
-      }, done);
-    }
-  }
-
   /** Ask Neovim to scroll a window (`SCROLL_LUA`) and hear how it went. */
   private askScroll(grid: number, request: ScrollRequest): void {
     const view = this.painter.scrollView(grid);
     const win = this.state.gridWins.get(grid);
     const ask = this.port.request?.bind(this.port);
+    const rh = this.painter.cell().height;
     if (!view || win === undefined || !ask) {
-      if (view) replied(view, 0, performance.now());
+      if (view) replied(view, 0, 0, rh, performance.now());
       return;
     }
     const at =
       this.wheelAt?.grid === grid ? this.wheelAt : { grid, row: 0, col: 0 };
-    const seq = view.seq;
     ask("nvim_exec_lua", [
       SCROLL_LUA,
-      [
-        win,
-        request.rows,
-        grid,
-        at.row,
-        at.col,
-        request.exact,
-        view.reach.lo / this.painter.cell().height,
-        view.reach.hi / this.painter.cell().height,
-        request.toward ?? 0,
-      ],
+      [win, request.rows, grid, at.row, at.col],
     ]).then(
       (answer) => {
-        const [code, bound, went, rests] = Array.isArray(answer) ? answer : [];
-        const now = performance.now();
-        if (typeof went === "number")
-          heard(
-            view,
-            went,
-            rests === true || Array.isArray(rests)
-              ? (rests as true | number[])
-              : undefined,
-            this.painter.cell().height,
-            now,
-            seq,
-          );
-        replied(view, typeof code === "number" ? code : 0, now, seq);
+        const [code, bound, went] = Array.isArray(answer) ? answer : [];
+        replied(
+          view,
+          typeof code === "number" ? code : 0,
+          typeof went === "number" ? went : undefined,
+          rh,
+          performance.now(),
+        );
         // The windows `scrollbind` moves with it follow its display.
         const wins = new Set(Array.isArray(bound) ? bound : []);
         this.painter.setFollowers(
@@ -1274,7 +1216,7 @@ export class NeovimEditor {
         this.scrollFrame();
       },
       () => {
-        replied(view, 0, performance.now(), seq);
+        replied(view, 0, 0, rh, performance.now());
         this.scrollFrame();
       },
     );
@@ -2848,11 +2790,8 @@ export class NeovimEditor {
           ...(view && {
             off: view.off,
             want: Math.round(view.want * 10) / 10,
-            land: view.land
-              ? { to: view.land.curve.to, momentum: view.land.momentum }
-              : null,
-            landed: view.landed,
-            open: view.open,
+            fast: view.fast,
+            pending: view.pending,
           }),
         });
         for (const step of this.wheel.steps(

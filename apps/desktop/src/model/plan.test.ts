@@ -334,6 +334,9 @@ describe("root causes: the deepest stalled node, never the waiters", () => {
     // Armed at its creation (0): first due an interval on.
     expect(p.checkDueAt(1)).toBe(every);
     expect(p.nextCheckAt(0)).toBe(every);
+    // Saving asks less often: its own interval, its own slots.
+    expect(p.checkEvery(1, 4 * every)).toBe(4 * every);
+    expect(p.checkDueAt(1, 4 * every)).toBe(4 * every);
     // Unanswered, it is asked again (gate.check), never stalled for it:
     // a stall is the expected time's alone.
     expect(p.stalledRoots(10 * every)).toEqual([]);

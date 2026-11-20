@@ -101,7 +101,7 @@ export interface EscalationAnswer {
   readonly executed?: string;
   /**
    * Settled by the person directly, not in the window: they talked to an
-   * agent of the task (`task.human_direct`), or named the question to the
+   * agent of the task (a direct conversation (a rule-based escalation)), or named the question to the
    * orchestrator (`esc=N`), and DevHub closed it as stale. `markdown` is
    * then what they wrote, as DevHub read it; `note` says how it was closed.
    */
@@ -170,6 +170,17 @@ export interface Escalation {
   /** Raised by DevHub itself (a deadline passed): not the orchestrator's. */
   readonly byDevhub?: true;
   /**
+   * DevHub's rule that raised it (`direct agent=…`, `unmanage agent=…`,
+   * `ladder task=7 ci_failing`): one open per rule, never closed by DevHub.
+   */
+  readonly rule?: string;
+  /**
+   * A DevHub bug seen again while this escalation about it was open
+   * (`orchestratorService`'s anomalies): how many times in all, and when
+   * last. Absent: seen once.
+   */
+  readonly repeats?: { readonly count: number; readonly lastAt: number };
+  /**
    * The agent the question is from and the answer goes to: one of the
    * task's (`escalation new --agent`). Its pill is the one the question
    * shows. Absent: the task had no agent when it was asked.
@@ -190,7 +201,7 @@ export interface Escalation {
  * told; never a guess.
  */
 export interface EscalationCause {
-  /** The event or state types (`gate.check`, `task.idle`), or `router` / `unknown`. */
+  /** The event or state types (`gate.check`, `task.needs_handling`), or `router` / `unknown`. */
   readonly kinds: readonly string[];
   /** As a line says it: `gate.check (gate 5 「Bob の承認」)`. */
   readonly words: string;
@@ -396,6 +407,8 @@ export interface NewEscalation {
   /** The escalations it depends on (`--after esc=X`). */
   readonly after?: readonly number[];
   readonly byDevhub?: true;
+  /** DevHub's rule that raised it (`Escalation.rule`). */
+  readonly rule?: string;
   /** The contact agent (`--agent`): one of the task's. */
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
@@ -464,6 +477,7 @@ export function createEscalation(
     recommendation,
     ...(after.length === 0 ? {} : { after }),
     ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
+    ...(request.rule === undefined ? {} : { rule: request.rule }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
   };
@@ -730,6 +744,8 @@ function ruleFieldsFrom(
     | "activatedAt"
     | "premise"
     | "byDevhub"
+    | "rule"
+    | "repeats"
     | "agentId"
     | "gatesReleased"
     | "cause"
@@ -794,8 +810,21 @@ function ruleFieldsFrom(
         }
       : {}),
     ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
+    ...(typeof value["rule"] === "string" && value["rule"] !== ""
+      ? { rule: value["rule"] }
+      : {}),
     ...(typeof value["agentId"] === "string" && value["agentId"] !== ""
       ? { agentId: value["agentId"] }
+      : {}),
+    ...(isRecord(value["repeats"]) &&
+    typeof value["repeats"]["count"] === "number" &&
+    typeof value["repeats"]["lastAt"] === "number"
+      ? {
+          repeats: {
+            count: value["repeats"]["count"],
+            lastAt: value["repeats"]["lastAt"],
+          },
+        }
       : {}),
     ...releasedFrom(value["gatesReleased"]),
     ...causeFrom(value["cause"]),

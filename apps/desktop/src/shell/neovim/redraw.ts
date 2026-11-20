@@ -282,6 +282,12 @@ export interface RedrawChanges {
    * an `o` moved, when the window itself did not scroll).
    */
   readonly moved: Map<number, LinesMoved | null>;
+  /**
+   * Window grids whose window was given a buffer (`devhub_win_buffer`,
+   * which DevHub's Lua sends from `BufWinEnter`, ahead of the redraw that
+   * shows it): what they showed is no snapshot of what comes.
+   */
+  readonly switched: Set<number>;
 }
 
 /** A `grid_scroll`: the region's rows and columns, and how far it moved. */
@@ -308,6 +314,7 @@ export function emptyChanges(): RedrawChanges {
     flushed: false,
     scrolled: new Map(),
     moved: new Map(),
+    switched: new Set(),
   };
 }
 
@@ -755,6 +762,12 @@ function applyEvent(
     case "grid_scroll":
       gridScroll(state, changes, args);
       return;
+    case "devhub_win_buffer": {
+      const win = num(args[0]);
+      for (const [grid, w] of state.gridWins)
+        if (w === win) changes.switched.add(grid);
+      return;
+    }
     case "default_colors_set":
       state.defaults = {
         foreground: color(args[0]) ?? state.fallback.foreground,

@@ -1444,8 +1444,8 @@
   --node-ink: var(--status-waiting);
 }
 
-/* 放置: nobody moves it, and nothing is queued for it yet. */
-.orchestrator-node[data-state="idle"] {
+/* No state: a DevHub bug being repaired (`taskStateOf`), no word. */
+.orchestrator-node[data-state="none"] {
   --node-ink: var(--danger);
 }
 

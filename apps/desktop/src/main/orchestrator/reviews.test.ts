@@ -1,3 +1,4 @@
+import { withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { DecisionLog, type Decision } from "./decisions.js";
@@ -110,12 +111,11 @@ describe("the reviewer", () => {
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
-				delivery_interval: "10s",
 				delivery: "scratch",
 				review,
 			}),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			busy: () => false,
 			publish: () => undefined,
 			forks: {

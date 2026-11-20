@@ -50,14 +50,15 @@ describe("a task's state", () => {
     );
   });
 
-  it("is 放置 when none of those holds, and 完了 once done", () => {
-    expect(taskStateWords(taskStateOf(none))).toBe("放置");
-    expect(taskStateOf({ ...none, done: true, atWork: true }).kind).toBe(
+  it("has no state when none of those holds (no 放置), and 完了 once done", () => {
+    expect(taskStateOf(none)).toBeUndefined();
+    expect(taskStateWords(taskStateOf(none))).toBe("");
+    expect(taskStateOf({ ...none, done: true, atWork: true })?.kind).toBe(
       "done",
     );
   });
 
-  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機 > 放置", () => {
+  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機, then none", () => {
     const all: TaskStateFacts = {
       done: false,
       atWork: true,
@@ -74,7 +75,7 @@ describe("a task's state", () => {
       "queued",
       "pending",
       "waiting",
-      "idle",
+      undefined,
     ];
     const drop: (keyof TaskStateFacts)[] = [
       "atWork",
@@ -86,7 +87,7 @@ describe("a task's state", () => {
     ];
     let facts: TaskStateFacts = all;
     for (const [at, kind] of order.entries()) {
-      expect(taskStateOf(facts).kind).toBe(kind);
+      expect(taskStateOf(facts)?.kind).toBe(kind);
       const key = drop[at];
       if (key === undefined) break;
       const { [key]: _gone, ...rest } = facts;
@@ -98,7 +99,7 @@ describe("a task's state", () => {
   });
 
   it("shows a queued start on a task that later got a gate as 処理待ち", () => {
-    expect(taskStateOf({ ...none, startOrder: 1, waiting: true }).kind).toBe(
+    expect(taskStateOf({ ...none, startOrder: 1, waiting: true })?.kind).toBe(
       "queued",
     );
   });

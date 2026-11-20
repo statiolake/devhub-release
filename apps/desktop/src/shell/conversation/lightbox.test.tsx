@@ -76,6 +76,7 @@ describe("a drawing opened large", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enlarge" }));
     const backdrop = document.querySelector(".conversation-lightbox")!;
     fireEvent.mouseDown(backdrop);
+    fireEvent.click(backdrop);
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(within(container).getByRole("button", { name: "Enlarge" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -143,8 +144,11 @@ describe("a picture opened from its thumbnail", () => {
       if (close === "escape") fireEvent.keyDown(dialog, { key: "Escape" });
       else if (close === "button")
         fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-      else
-        fireEvent.mouseDown(document.querySelector(".conversation-lightbox")!);
+      else {
+        const backdrop = document.querySelector(".conversation-lightbox")!;
+        fireEvent.mouseDown(backdrop);
+        fireEvent.click(backdrop);
+      }
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(thumb("二枚目")).toHaveFocus();
       // The thumbnail is its size again: nothing was enlarged in place.

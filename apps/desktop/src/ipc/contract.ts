@@ -636,6 +636,10 @@ export interface EscalationWire {
 		readonly fork?: string;
 		readonly followUp?: true;
 	};
+	/** Raised by DevHub itself, not the orchestrator: shown as such. */
+	readonly byDevhub?: true;
+	/** The DevHub rule that raised it (`direct agent=…`, `ladder task=7 …`). */
+	readonly rule?: string;
 	readonly createdAt: number;
 }
 
@@ -681,10 +685,12 @@ export interface TaskPlanWire {
 	readonly queue?: { readonly position: number; readonly scheduled: boolean };
 	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
-	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 (完了 for a
-	 * done task, not drawn). What every view says.
+	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機 (完了 for a
+	 * done task, not drawn). What every view says. Absent: none — a
+	 * runnable task in no queue, a DevHub bug that is escalated and repaired
+	 * (`taskStateOf`), never drawn as a state.
 	 */
-	readonly place: TaskState;
+	readonly place?: TaskState;
 	/** Its predecessors. */
 	readonly after: readonly PlanNodeWire[];
 	/** Its successors, by ref. */
@@ -707,6 +713,14 @@ export interface TaskPlanWire {
 	readonly voidGates?: readonly number[];
 }
 
+/** A gate condition's Issue or pull request, as last read. */
+export interface GateItemWire {
+	readonly url: string;
+	readonly kind: "issue" | "pr";
+	readonly title?: string;
+	readonly state: "open" | "closed" | "merged";
+}
+
 /** A gate of the plan, as `task plan` and the board carry it. */
 export interface GateWire {
 	readonly id: number;
@@ -723,6 +737,12 @@ export interface GateWire {
 		readonly full: string;
 		/** Where its target opens: an Issue, a pull request, its checks, a URL in it. */
 		readonly urls?: readonly string[];
+		/**
+		 * Its Issue or pull request, as DevHub last read it (`ItemFacts`):
+		 * the popover names it by its title. Absent: not such a condition, or
+		 * not read yet.
+		 */
+		readonly item?: GateItemWire;
 	}[];
 	/** Who satisfies it. */
 	readonly by: string;
@@ -910,14 +930,12 @@ export interface OrchestratorNextDeliveryWire {
 	readonly lines: number;
 	readonly more: number;
 	/**
-	 * `now` (within the batch window), `at` the interval's end,
-	 * `after_turn` once the orchestrator takes it, `paused` until resumed,
-	 * `nobody` with no orchestrator. Absent: nothing to send.
+	 * `now`, `at` saving's interval's end (`saving_interval`), `paused`
+	 * until resumed, `nobody` with no orchestrator. Absent: nothing to send.
 	 */
 	readonly when?:
 		| { readonly kind: "now" }
 		| { readonly kind: "at"; readonly at: number }
-		| { readonly kind: "after_turn" }
 		| { readonly kind: "paused" }
 		| { readonly kind: "nobody" };
 }
@@ -1036,7 +1054,7 @@ export interface OrchestratorBoardWire {
 	readonly autoOff?: { readonly at?: number; readonly nextAt?: number };
 	/** The tasks 処理中: saving's gate reads it. */
 	readonly inProgressTasks?: number;
-	/** When the last plan review (`plan.review`) went to the orchestrator, and when the next is due. */
+	/** When the last plan review (`timer.review_plan`) went to the orchestrator, and when the next is due. */
 	readonly planReview?: { readonly lastAt?: number; readonly nextAt?: number };
 	/**
 	 * Events pending: held by the pause, or waiting for the orchestrator to
@@ -1139,8 +1157,6 @@ export interface OrchestratorBoardWire {
 			readonly queued?: readonly number[];
 			/** The tasks 確認待ち: a delivery about each waits in the event queue. */
 			readonly pending?: readonly number[];
-			/** The tasks 放置. */
-			readonly idle?: readonly number[];
 			/**
 			 * Every open task in the plan order (`task order`): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.

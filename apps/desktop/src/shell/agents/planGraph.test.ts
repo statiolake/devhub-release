@@ -173,7 +173,7 @@ describe("the plan's diagram", () => {
     const node = (ref: string) => drawn.nodes.find((one) => one.ref === ref)!;
     expect(node("t5").state).toBe("answer");
     expect(node("t6").state).toBe("processing");
-    expect(node("t7")).toMatchObject({ state: "idle", stalled: false });
+    expect(node("t7")).toMatchObject({ state: "pending", stalled: false });
     expect(node("t9")).toMatchObject({
       state: "waiting",
       risk: "late",

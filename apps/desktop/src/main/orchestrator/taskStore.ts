@@ -96,11 +96,13 @@ import {
 	type Gate,
 	type NodeRef,
 	type PlanEdge,
+	type Ownership,
 } from "../../model/plan.js";
 import {
 	activateWaiting,
 	answerInFile,
 	raiseEscalation,
+	refuseGatesOnAsked,
 	withdrawMoved,
 	type AnswerOutcome,
 	type BranchHeads,
@@ -115,7 +117,15 @@ export interface NewPlannedTask extends NewTask {
 	readonly before?: readonly NodeRef[];
 	/** Its own deadline (`--deadline`), epoch ms. */
 	readonly deadline?: number;
+	/**
+	 * Where it goes in the plan order (`--rank-at N`, `--rank-before T`,
+	 * `--rank-after T`); absent: at the end.
+	 */
+	readonly rank?: PlanRank;
 }
+
+export type { PlanRank } from "../../model/plan.js";
+import type { PlanRank } from "../../model/plan.js";
 
 /** A gate as `task gate new` asks for one. */
 export interface NewGate {
@@ -176,14 +186,14 @@ const RETIRED_FILES = [
 function refuseSelfHeld(
 	file: TasksFile,
 	ids: readonly number[],
-	assignedToMe?: (key: string) => boolean | undefined,
+	ownership?: Ownership,
 ): void {
-	const plan = planOf(file, assignedToMe);
+	const plan = planOf(file, ownership);
 	for (const id of ids) {
 		const why = plan.selfHeld(id);
 		if (why !== undefined)
 			throw new PlanError(
-				`gate=${String(id)} would deadlock: ${why}. A gate waits on someone else: an Issue or pull request not assigned to you (or its checks) is a fair wait, one assigned to you is not, nor is the task it holds or one after it as its satisfier. Leave the task runnable: what is yours to move is said by the task's own rules (task.maybe_done, task.idle), and its agent drives it. Nothing was changed.`,
+				`gate=${String(id)} would deadlock: ${why}. A gate waits on someone else: an Issue or pull request not assigned to you (or its checks) is a fair wait, one assigned to you is not, nor is the task it holds or one after it as its satisfier. Leave the task runnable: what is yours to move is said by the task's own state (task.needs_handling), and its agent drives it. Nothing was changed.`,
 			);
 	}
 }
@@ -193,12 +203,12 @@ export const LANE_SATISFIER: Satisfier = { kind: "party", name: "human" };
 
 export class TaskStore {
 	#file: TasksFile;
-	/** Which items are assigned to the person, as GitHub was last read. */
-	#assignedToMe: ((key: string) => boolean | undefined) | undefined;
+	/** Which items are the person's, as GitHub was last read. */
+	#assignedToMe: Ownership | undefined;
 
-	/** Where the self-held rule reads assignment from (`Plan.selfHeld`). */
-	setAssignment(assignedToMe: (key: string) => boolean | undefined): void {
-		this.#assignedToMe = assignedToMe;
+	/** Where the self-held rule reads assignment and units from (`Plan.selfHeld`). */
+	setAssignment(ownership: Ownership): void {
+		this.#assignedToMe = ownership;
 	}
 	readonly #listeners = new Set<() => void>();
 
@@ -408,6 +418,40 @@ export class TaskStore {
 	}
 
 	/**
+	 * The plan order: every open task, once — the one priority list the run
+	 * queue, the graph's roots and saving's event queue read. What
+	 * `task order` and `task new --rank-…` set first, then any open task not
+	 * placed yet (made before the list was kept), by id.
+	 */
+	get planOrder(): readonly number[] {
+		const open = this.#file.tasks
+			.filter((one) => one.done === undefined)
+			.map((one) => one.id);
+		const placed = (this.#file.queue ?? []).filter((id) => open.includes(id));
+		return [
+			...new Set(placed),
+			...open.filter((id) => !placed.includes(id)).sort((a, b) => a - b),
+		];
+	}
+
+	/** Where `rank` puts a new task in `order`: its index; refused on a task not in it. */
+	#rankIndex(order: readonly number[], rank: PlanRank | undefined): number {
+		if (rank === undefined) return order.length;
+		if ("at" in rank) {
+			if (!Number.isInteger(rank.at) || rank.at < 1)
+				throw new PlanError(`--rank-at takes a position from 1.`);
+			return Math.min(order.length, rank.at - 1);
+		}
+		const id = "before" in rank ? rank.before : rank.after;
+		const at = order.indexOf(id);
+		if (at < 0)
+			throw new PlanError(
+				`task #${String(id)} is not an open task: there is no place next to it.`,
+			);
+		return "before" in rank ? at : at + 1;
+	}
+
+	/**
 	 * `task order T1 T2 …`: these to the front of the run queue, in this
 	 * order; the rest keep theirs after them. Refused on a task that is not
 	 * open.
@@ -419,11 +463,7 @@ export class TaskStore {
 				throw new PlanError(`task #${String(id)} is done: it is in no queue.`);
 		}
 		const front = [...new Set(ids)];
-		const rest = (this.#file.queue ?? []).filter(
-			(one) =>
-				!front.includes(one) &&
-				this.#file.tasks.some((t) => t.id === one && t.done === undefined),
-		);
+		const rest = this.planOrder.filter((one) => !front.includes(one));
 		const queue = [...front, ...rest];
 		this.#commit({ ...this.#file, queue });
 		return queue;
@@ -451,11 +491,14 @@ export class TaskStore {
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
 		const id = this.#file.nextTask;
+		const order = [...this.planOrder];
+		order.splice(this.#rankIndex(order, request.rank), 0, id);
 		const made = createTask(id, request, now);
 		let file: TasksFile = {
 			...this.#file,
 			nextTask: id + 1,
 			tasks: [...this.#file.tasks, made],
+			queue: order,
 		};
 		file = withEdges(
 			file,
@@ -521,6 +564,7 @@ export class TaskStore {
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
 	addEdges(edges: readonly PlanEdge[], now: number): void {
 		const file = withEdges(this.#file, edges, now);
+		refuseGatesOnAsked(this.#file, file);
 		// A gate put before a task (or a task after one) may not wait on
 		// that task's own work.
 		refuseSelfHeld(
@@ -634,6 +678,7 @@ export class TaskStore {
 			],
 			now,
 		);
+		refuseGatesOnAsked(this.#file, file);
 		refuseSelfHeld(file, [id], this.#assignedToMe);
 		this.#commit(file);
 		return gate;
@@ -981,6 +1026,22 @@ export class TaskStore {
 	}
 
 	/** `escalation edit --agent`: the question's contact agent, replaced. */
+	/** A DevHub bug seen again while `id` is open about it: its count and last time. */
+	repeated(id: number, at: number): Escalation {
+		const was = this.requireEscalation(id);
+		const next = {
+			...was,
+			repeats: { count: (was.repeats?.count ?? 1) + 1, lastAt: at },
+		};
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return next;
+	}
+
 	setEscalationAgent(id: number, agentId: string): Escalation {
 		const next = { ...this.requireEscalation(id), agentId };
 		this.#commit({

@@ -37,8 +37,9 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentProfile } from "../../model/domain.js";
+import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 
 export interface DevhubSkill {
@@ -46,21 +47,37 @@ export interface DevhubSkill {
 	readonly root: string;
 	/** The SKILL.md itself, for Codex's instructions. */
 	readonly skillFile: string;
+	/**
+	 * `/devhub-config`'s SKILL.md (`configSkill.ts`), in the same root. This
+	 * Mac's only: an SSH host's skill root has `/devhub` alone, since the
+	 * settings are this Mac's (`devhub --tell skill --config` prints it there).
+	 */
+	readonly configSkillFile?: string;
 	/** The launcher the skill tells the Agent to run. */
 	readonly cli: string;
 }
 
-export function devhubSkillPaths(userDataPath: string): DevhubSkill {
+export function devhubSkillPaths(userDataPath: string): Required<DevhubSkill> {
 	const root = join(userDataPath, "devhub", "agent-skill");
 	return {
 		root,
 		skillFile: join(root, ".claude", "skills", "devhub", "SKILL.md"),
+		configSkillFile: join(
+			root,
+			".claude",
+			"skills",
+			CONFIG_SKILL_NAME,
+			"SKILL.md",
+		),
 		cli: join(root, "bin", "devhub"),
 	};
 }
 
 /** Write the skill and its launcher. Called on every start: the paths in them move with the app. */
-export function writeDevhubSkill(skill: DevhubSkill, launcher: string): void {
+export function writeDevhubSkill(
+	skill: Required<DevhubSkill>,
+	launcher: string,
+): void {
 	mkdirSync(join(skill.root, ".claude", "skills", "devhub"), {
 		recursive: true,
 		mode: 0o700,
@@ -68,6 +85,24 @@ export function writeDevhubSkill(skill: DevhubSkill, launcher: string): void {
 	mkdirSync(join(skill.root, "bin"), { recursive: true, mode: 0o700 });
 	writeFileSync(skill.cli, launcher, { mode: 0o700 });
 	writeFileSync(skill.skillFile, devhubSkillText(skill.cli), { mode: 0o600 });
+	mkdirSync(dirname(skill.configSkillFile), { recursive: true, mode: 0o700 });
+	writeFileSync(skill.configSkillFile, configSkillText(skill.cli), {
+		mode: 0o600,
+	});
+}
+
+/** `devhub --tell skill --config`: the `/devhub-config` SKILL.md, as written. */
+export function configSkillAnswer(userDataPath: string): {
+	readonly text: string;
+	readonly cli: string;
+	readonly skillFile: string;
+} {
+	const skill = devhubSkillPaths(userDataPath);
+	return {
+		text: configSkillText(skill.cli),
+		cli: skill.cli,
+		skillFile: skill.configSkillFile,
+	};
 }
 
 /**
@@ -104,6 +139,12 @@ export function codexDevhubInstructions(skill: DevhubSkill): string {
 		"(open a workspace, start or hand work to another agent, check on or answer other agents),",
 		'or asks you to prepare, open, use or close your terminal ("open a terminal", "the terminal on the right", "右のターミナル"),',
 		`read ${skill.skillFile} and follow it. It explains the \`${skill.cli} --tell\` command.`,
+		...(skill.configSkillFile === undefined
+			? []
+			: [
+					`DevHub config skill: when the user's message starts with /devhub-config or $devhub-config, or asks to change, explain or check a DevHub setting (settings.toml),`,
+					`read ${skill.configSkillFile} and follow it.`,
+				]),
 	].join(" ");
 }
 
@@ -437,8 +478,10 @@ Your workspace has a browser too: DevHub's own, on the right area's ブラウザ
 tab, signed in wherever the person signed in (one profile for all of
 DevHub). Use it — not curl, not a headless browser of your own — for pages
 behind the person's sign-in (staging consoles, dashboards, GitHub pages that
-need a session). **It is off for agents until the person switches it on** (the
-"Agents" switch at the right end of the right area's tab row): while off,
+need a session). **It is off for agents until the person switches it on** for your
+workspace (the "Agents" switch at the right end of the right area's tab row).
+Each workspace has its own switch, and every one is off again whenever DevHub
+starts: on in another workspace gives you nothing. While off,
 every command is refused with a message saying so — tell the person, do not
 retry. They can take it over at
 any moment (any key or click of theirs), and then your commands are refused

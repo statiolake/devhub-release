@@ -66,6 +66,12 @@ export interface PublishedContext<T> {
   }) => ReactNode;
   /** The value, or `undefined` outside a provider. */
   readonly useValue: () => T | undefined;
+  /**
+   * One part of the value: its reader draws again only when that part
+   * changes, not on every new value (each app snapshot). Outside a
+   * provider it throws.
+   */
+  readonly usePart: <K extends keyof T>(key: K) => T[K];
 }
 
 export function createPublishedContext<T>(): PublishedContext<T> {
@@ -88,5 +94,10 @@ export function createPublishedContext<T>(): PublishedContext<T> {
       store?.get ?? none,
     );
   }
-  return { Context, Provider, useValue };
+  function usePart<K extends keyof T>(key: K): T[K] {
+    const store = useContext(Context);
+    if (!store) throw new Error("usePart must be used inside its provider");
+    return useSyncExternalStore(store.subscribe, () => store.get()[key]);
+  }
+  return { Context, Provider, useValue, usePart };
 }

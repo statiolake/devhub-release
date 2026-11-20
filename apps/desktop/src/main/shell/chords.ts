@@ -155,7 +155,7 @@ export type ChordEffect =
 	| { readonly kind: "switch-side-tab"; readonly agentId: string }
 	| { readonly kind: "side-terminal"; readonly agentId: string }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
-	| { readonly kind: "toggle-browser-agents" }
+	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
 	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
 	| { readonly kind: "terminal-needs-agent"; readonly workspaceId: string }
 	/**
@@ -698,7 +698,9 @@ export function resolveChord(
 		}
 
 		case "toggle_browser_agents":
-			return { kind: "toggle-browser-agents" };
+			// The current Workspace's switch: each Workspace has its own.
+			if (!workspace) return undefined;
+			return { kind: "toggle-browser-agents", workspaceId: workspace.id };
 
 		case "browser_take_over":
 			if (!workspace) return undefined;

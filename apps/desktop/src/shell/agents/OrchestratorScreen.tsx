@@ -21,6 +21,7 @@
  */
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -52,6 +53,14 @@ import {
 import { useMessageKeys, SEND_KEY } from "../conversation/messageKeys";
 import { SendIcon } from "../conversation/icons";
 import { ItemRowsView, type ItemRowMenu } from "./ItemRow";
+import {
+  RefWords,
+  Titled,
+  gateItemRow,
+  itemTitle,
+  useBoardTitles,
+  type TitledItem,
+} from "./orchestratorTitles";
 import { DictationWaveform } from "../conversation/DictationWaveform";
 import {
   DictationControls,
@@ -60,13 +69,14 @@ import {
 } from "../conversation/FieldDictation";
 import type { VoiceApi } from "../../ipc/voice";
 import { StatusMark } from "../components/sidebar/StatusMark";
-import { useAgents } from "./AgentsContext";
+import { useAgentsPart } from "./AgentsContext";
 import { devhub } from "./client";
 import { focusIsOurs, useNavStack } from "./navStack";
 import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
 import { listenForLightboxes } from "../conversation/lightboxLayer";
+import { withinLightbox } from "../conversation/Lightbox";
 import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
 import { GitHubPill } from "./OrchestratorGitHub";
@@ -149,7 +159,9 @@ export function OrchestratorBoard({
 }: {
   readonly snapshot: AppSnapshot;
 }) {
-  const { board, reportFailure, dispatch } = useAgents();
+  const board = useAgentsPart("board");
+  const reportFailure = useAgentsPart("reportFailure");
+  const dispatch = useAgentsPart("dispatch");
   // The board against the conversation: the model's share, or the drag's.
   const [dragShare, setDragShare] = useState<number | null>(null);
   const boardShare = dragShare ?? snapshot.boardShare ?? DEFAULT_BOARD_SHARE;
@@ -593,16 +605,31 @@ function openQuestions(task: TaskWire): readonly EscalationWire[] {
  * and Forward; its ‹, Esc or an answer sent goes back up to the diagram
  * and the popover it was opened from.
  */
+/**
+ * `value` as long as it says the same. Each app snapshot is a new object
+ * through and through, so the Workspaces read anew are a new array even
+ * when nothing in them changed — and the diagram and the task page, drawn
+ * again for that, are what made typing an answer stutter while agents ran.
+ */
+function useSameShape<T>(value: T): T {
+  const kept = useRef({ value, key: JSON.stringify(value) });
+  const key = JSON.stringify(value);
+  if (kept.current.key !== key) kept.current = { value, key };
+  return kept.current.value;
+}
+
 function StackPage({
   pane,
   snapshot,
-  workspaces,
+  workspaces: drawnWorkspaces,
 }: {
   readonly pane: RefObject<HTMLElement | null>;
   readonly snapshot: AppSnapshot;
   readonly workspaces: AppSnapshot["workspaces"];
 }) {
-  const { board, dispatch } = useAgents();
+  const board = useAgentsPart("board");
+  const dispatch = useAgentsPart("dispatch");
+  const workspaces = useSameShape(drawnWorkspaces);
   const now = useNow();
   const under = useRef<HTMLDivElement>(null);
   const all = useMemo(
@@ -727,15 +754,22 @@ function StackPage({
     [dispatch],
   );
   const reading = nav === "push";
+  const back = useCallback(() => {
+    close();
+  }, [close]);
   // Answered, and the task asks nothing more: back to the diagram, as Esc
   // goes. A task with another open question stays, on that question.
+  // Read through a ref, so a board update does not make the open task
+  // page draw again for a new callback.
+  const allNow = useRef(all);
+  allNow.current = all;
   const answered = useCallback(
     (taskId: number) => {
-      const task = all.find((one) => one.id === taskId);
+      const task = allNow.current.find((one) => one.id === taskId);
       if (task !== undefined && openQuestions(task).length > 1) return;
       close(task);
     },
-    [all, close],
+    [close],
   );
   // A popover asked for a task the diagram does not draw (done: a link to
   // it): its full page instead.
@@ -775,7 +809,6 @@ function StackPage({
                 処理中 {board.plan.run.running.length}/{board.plan.run.limit}
                 {` · 処理待ち ${String((board.plan.run.queued ?? []).length)}`}
                 {` · 確認待ち ${String((board.plan.run.pending ?? []).length)}`}
-                {` · 放置 ${String((board.plan.run.idle ?? []).length)}`}
                 {board.answer.length === 0 ? null : (
                   <>
                     {" · "}
@@ -814,9 +847,7 @@ function StackPage({
           base={taskBase(open, workspaces, board.start.root)}
           workspaces={workspaces}
           backTo="グラフ"
-          onBack={() => {
-            close();
-          }}
+          onBack={back}
           onAnswered={answered}
           onFocusAgent={focusAgent}
           onFocusWorkspace={focusWorkspace}
@@ -832,6 +863,7 @@ function nodeStateWords(node: {
   readonly place?: TaskWire["plan"]["place"];
 }): string {
   if (node.state === "gate") return "ゲート";
+  if (node.state === "none") return "";
   return node.place === undefined
     ? TASK_STATE_WORDS[node.state]
     : taskStateWords(node.place);
@@ -863,7 +895,11 @@ function rippleDelay(delays: Map<string, string>, ref: string): string {
   return delay;
 }
 
-function PlanGraphView({
+/**
+ * Drawn again only when what it shows changed: not for an app snapshot
+ * that left the board and the Workspaces as they were.
+ */
+const PlanGraphView = memo(function PlanGraphView({
   board,
   now,
   onOpen,
@@ -1148,7 +1184,7 @@ function PlanGraphView({
       )}
     </div>
   );
-}
+});
 
 /** Each popover's scroll, by history entry and node (`GraphPopover`). */
 const popoverScroll = new Map<string, number>();
@@ -1161,7 +1197,7 @@ function nodeFlags(
   node: GraphNode,
 ): readonly { readonly word: string; readonly tone: string }[] {
   return [
-    // A gate past its expected time (`gate.stalled`).
+    // A gate past its expected time (`gate_overdue` on the tasks it holds).
     ...(node.kind === "gate" && node.stalled
       ? [{ word: "予定超過", tone: "danger" }]
       : []),
@@ -1195,7 +1231,7 @@ function NodeLinks({
   readonly nodes: ReadonlyMap<string, GraphNode>;
   readonly onMove: (ref: string) => void;
   /** A name for one not drawn (done work is not). */
-  readonly fallback?: (ref: string) => string;
+  readonly fallback?: (ref: string) => ReactNode;
 }) {
   return (
     <ul className="orchestrator-popover-nodes">
@@ -1205,7 +1241,12 @@ function NodeLinks({
           <li key={ref}>
             {node === undefined ? (
               <span>
-                {fallback?.(ref) ?? ref.replace(/^g/u, "gate ")} (完了)
+                {fallback?.(ref) ?? (
+                  <span className="orchestrator-card-id">
+                    {ref.replace(/^g/u, "gate ").replace(/^t/u, "#")}
+                  </span>
+                )}{" "}
+                (完了)
               </span>
             ) : (
               <button
@@ -1216,8 +1257,7 @@ function NodeLinks({
                   onMove(ref);
                 }}
               >
-                <span className="orchestrator-card-id">{node.label}</span>{" "}
-                {node.title}
+                <Titled title={node.title} id={node.label} />
                 <span className="orchestrator-popover-sub">
                   {" "}
                   {nodeStateWords(node)}
@@ -1322,6 +1362,8 @@ function GraphPopover({
     const away = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (target === null || box.current?.contains(target)) return;
+      // A press in a picture opened large is the lightbox's own.
+      if (withinLightbox(target)) return;
       // The node itself toggles it: its own click closes it.
       if (
         target instanceof Element &&
@@ -1413,15 +1455,23 @@ function GateDetails({
   readonly onMove: (ref: string) => void;
   readonly now: number;
 }) {
+  const menuFor = useItemMenus();
   if (gate === undefined) return null;
-  const links = [...new Set(gate.conditions.flatMap((one) => one.urls ?? []))];
+  const rows = gate.conditions.flatMap((one) => {
+    const row = one.item === undefined ? undefined : gateItemRow(one.item);
+    return row === undefined ? [] : [row];
+  });
+  const rowUrls = new Set(rows.map(rowUrl));
+  const links = [
+    ...new Set(gate.conditions.flatMap((one) => one.urls ?? [])),
+  ].filter((link) => !rowUrls.has(link));
   return (
     <div className="orchestrator-popover-body">
       <h3 className="orchestrator-popover-title">
-        <span className="orchestrator-card-id">gate {gate.id}</span>
         <span className="orchestrator-popover-heading">
-          {gate.conditions.map((one) => one.full).join(" / ")}
+          {gate.conditions.map(conditionHeading).join(" / ")}
         </span>
+        <span className="orchestrator-card-id">gate {gate.id}</span>
         {gate.stalled === true ? (
           <span className="orchestrator-node-flag" data-tone="danger">
             予定超過
@@ -1439,7 +1489,12 @@ function GateDetails({
           <ul>
             {gate.conditions.map((one) => (
               <li key={one.words}>
-                {one.full}{" "}
+                <LinkedWords text={one.full} />{" "}
+                {one.item?.title === undefined ? null : (
+                  <span className="orchestrator-gate-item-title">
+                    「{one.item.title}」{" "}
+                  </span>
+                )}
                 <span className="orchestrator-popover-sub">{one.words}</span>
               </li>
             ))}
@@ -1486,6 +1541,13 @@ function GateDetails({
           )}
         </dd>
       </dl>
+      <ItemRowsView
+        issues={rows.flatMap((one) =>
+          one.kind === "issue" ? [one.issue] : [],
+        )}
+        pulls={rows.flatMap((one) => (one.kind === "pull" ? [one.pull] : []))}
+        menuFor={menuFor}
+      />
       {links.length === 0 ? null : (
         <div className="orchestrator-reading-refs">
           {links.map((link) => (
@@ -1495,6 +1557,17 @@ function GateDetails({
       )}
     </div>
   );
+}
+
+function rowUrl(row: TitledItem): string {
+  return row.kind === "issue" ? row.issue.url : row.pull.url;
+}
+
+/** A condition as a gate's heading names it: its item by title when read. */
+function conditionHeading(one: GateWire["conditions"][number]): string {
+  return one.item?.title === undefined
+    ? one.full
+    : `${one.short}「${one.item.title}」`;
 }
 
 /** A queued start, for the popover: what starts, and the prompt's start. */
@@ -1551,9 +1624,7 @@ function TaskFacts({
   const after = task.plan.after.map((one) => one.ref);
   const name = (ref: string) => {
     const one = task.plan.after.find((step) => step.ref === ref);
-    return one?.title === undefined
-      ? ref
-      : `${ref.replace(/^t/u, "#")} ${one.title}`;
+    return <Titled title={one?.title} id={ref.replace(/^t/u, "#")} />;
   };
   return (
     <>
@@ -1705,8 +1776,8 @@ function TaskDetails({
   return (
     <div className="orchestrator-popover-body">
       <h3 className="orchestrator-popover-title">
-        <span className="orchestrator-card-id">#{task.id}</span>
         <span className="orchestrator-popover-heading">{task.title}</span>
+        <span className="orchestrator-card-id">#{task.id}</span>
       </h3>
       <p className="orchestrator-popover-flags">
         <span className="orchestrator-node-state">{nodeStateWords(node)}</span>
@@ -1765,7 +1836,8 @@ function ReleasedGates({
           key={gate.id}
           title={gate.whole ? "計画から外した" : "このタスクの前から外した"}
         >
-          {index === 0 ? "" : "、"}gate {gate.id} {gate.words}
+          {index === 0 ? "" : "、"}
+          <Titled title={gate.words} id={`gate ${String(gate.id)}`} />
           <TargetChips urls={gate.urls} />
         </span>
       ))}
@@ -1775,13 +1847,29 @@ function ReleasedGates({
 
 /** What a question was raised in, as DevHub recorded it: a small line. */
 function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
+  if (escalation.byDevhub === true)
+    return (
+      <p
+        className="orchestrator-cause"
+        data-cause="devhub"
+        {...(escalation.rule === undefined ? {} : { title: escalation.rule })}
+      >
+        DevHub が起票 (ルール
+        {escalation.rule === undefined ? null : (
+          <>
+            : <RefWords text={escalation.rule} />
+          </>
+        )}
+        )
+      </p>
+    );
   if (escalation.cause === undefined) return null;
   return (
     <p
       className="orchestrator-cause"
       data-cause={escalation.cause.kinds.join(" ")}
     >
-      起票のきっかけ: {causeWords(escalation.cause)}
+      起票のきっかけ: <RefWords text={causeWords(escalation.cause)} />
     </p>
   );
 }
@@ -1805,7 +1893,7 @@ function AgentPill({
   readonly onGone?: () => void;
   readonly children?: ReactNode;
 }) {
-  const { reportFailure } = useAgents();
+  const reportFailure = useAgentsPart("reportFailure");
   const [resuming, setResuming] = useState(false);
   const busy = useRef(false);
   const can = agent.live || agent.resumable;
@@ -1894,7 +1982,8 @@ function QuestionDetails({
   return (
     <div className="orchestrator-popover-question">
       <h3 className="orchestrator-popover-title">
-        質問 #{question.id} {question.title}
+        <span className="orchestrator-popover-heading">{question.title}</span>
+        <span className="orchestrator-card-id">質問 #{question.id}</span>
         <span className="orchestrator-popover-sub">
           {span(now - question.question.at)} ago
         </span>
@@ -2036,7 +2125,8 @@ export function dueWords(dueAt: number, now: number): string {
 
 // --- one task -------------------------------------------------------------------
 
-function TaskView({
+/** Drawn again only when what it shows changed, as `PlanGraphView`. */
+const TaskView = memo(function TaskView({
   task,
   now,
   leaving,
@@ -2177,8 +2267,8 @@ function TaskView({
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
-              — DevHub が見たところ。オーケストレーターには task.maybe_done
-              で伝えます
+              — DevHub が見たところ。オーケストレーターには task.needs_handling
+              (links_closed) で伝えます
             </span>
           </p>
         ) : null}
@@ -2238,7 +2328,11 @@ function TaskView({
             {waitsOn(task).map((one, index) => (
               <span key={one.ref}>
                 {index === 0 ? "" : " / "}
-                {one.short}
+                {one.kind === "task" ? (
+                  <Titled title={one.title} id={one.short} />
+                ) : (
+                  one.short
+                )}
                 {one.by === undefined ? "" : ` (${one.by})`}
                 <TargetChips urls={one.urls} />
               </span>
@@ -2339,7 +2433,7 @@ function TaskView({
       </div>
     </div>
   );
-}
+});
 
 /**
  * A question's body: its Markdown by the conversation's renderer, and its
@@ -2379,7 +2473,7 @@ function ItemRows({ task }: { readonly task: TaskWire }) {
 
 /** A row's click, Enter and right-click menu: the item in the browser. */
 function useItemMenus(): (url: string) => ItemRowMenu {
-  const { reportFailure } = useAgents();
+  const reportFailure = useAgentsPart("reportFailure");
   const bridge = devhub();
   return (url) => ({
     open: () => {
@@ -2400,13 +2494,15 @@ function useItemMenus(): (url: string) => ItemRowMenu {
 /** A link of a task or a question: a `devhub:` chip, or a URL with its label. */
 function LinkChip({
   link,
-  label,
+  label: given,
 }: {
   readonly link: string;
   readonly label: string | undefined;
 }) {
-  const { reportFailure } = useAgents();
+  const reportFailure = useAgentsPart("reportFailure");
+  const read = itemTitle(useBoardTitles().item(link));
   if (isDevhubLink(link)) return <DevhubLink href={link} />;
+  const label = given ?? read;
   const bridge = devhub();
   // The conversation's link menu: Open in Browser, Copy Link (`linkMenu.ts`).
   const menu = linkMenuHandlers(
@@ -2508,7 +2604,7 @@ function AnswerComposer({
   /** The answer went out: its task's id. */
   readonly onAnswered: (taskId: number) => void;
 }) {
-  const { reportFailure } = useAgents();
+  const reportFailure = useAgentsPart("reportFailure");
   // The unsent answer is kept for the pane's return (`orchestratorMemory`).
   const [text, setTextState] = useState(
     () => memory.drafts.get(escalation.id) ?? "",
@@ -2700,7 +2796,7 @@ export function OrchestratorStart({
 }: {
   readonly board: OrchestratorBoardWire;
 }) {
-  const { reportFailure } = useAgents();
+  const reportFailure = useAgentsPart("reportFailure");
   const [starting, setStarting] = useState(false);
   const { root, model, problem } = board.start;
   return (

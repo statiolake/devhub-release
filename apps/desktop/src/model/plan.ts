@@ -202,7 +202,21 @@ export interface PlanInput {
    * undefined: not read. Absent: nothing is known.
    */
   readonly assignedToMe?: (key: string) => boolean | undefined;
+  /**
+   * The items one unit with the item at `key` (an Issue and the pull
+   * requests linked to it, as GitHub says), by key; `{ unknown }`: GitHub
+   * did not give them in full, and why. Undefined: not read.
+   */
+  readonly linkedTo?: (
+    key: string,
+  ) =>
+    | { readonly keys: readonly string[] }
+    | { readonly unknown: string }
+    | undefined;
 }
+
+/** What the self-held rule reads from GitHub: assignment and the items' units. */
+export type Ownership = Pick<PlanInput, "assignedToMe" | "linkedTo">;
 
 export class PlanError extends Error {
   override readonly name = "PlanError";
@@ -539,8 +553,35 @@ export class Plan {
       // A card leaving a quiet lane keeps its own rules.
       if (!("item" in condition) || condition.kind === "lane-left") continue;
       const key = itemKey(condition.item);
-      if (key !== undefined && this.input.assignedToMe?.(key) === true)
+      if (key === undefined) continue;
+      if (this.input.assignedToMe?.(key) === true)
         return `it waits on ${condition.item}, which is assigned to you: you move it yourself, so waiting on it is a deadlock`;
+      // An Issue and the pull requests linked to it are one unit: GitHub's
+      // links, and the task's pull requests with its Issues.
+      const linked = this.input.linkedTo?.(key);
+      const unit = new Set(
+        linked !== undefined && "keys" in linked ? linked.keys : [],
+      );
+      for (const task of this.#tasks.values())
+        if (
+          task.done === undefined &&
+          (task.links ?? []).some((one) => itemKey(one) === key)
+        )
+          for (const one of task.links ?? []) {
+            // The task's pull requests with its Issues, not Issue with Issue.
+            const other = itemKey(one);
+            if (
+              other !== undefined &&
+              other.includes("/pull/") !== key.includes("/pull/")
+            )
+              unit.add(other);
+          }
+      unit.delete(key);
+      for (const other of unit)
+        if (this.input.assignedToMe?.(other) === true)
+          return `it waits on ${condition.item}, which is one unit with ${other} (an Issue and the pull requests linked to it are one), assigned to you: you move it yourself, so waiting on it is a deadlock`;
+      if (linked !== undefined && "unknown" in linked)
+        return `it waits on ${condition.item}, whose linked Issues and pull requests are not known (${linked.unknown}): one of them may be assigned to you, so it is refused until GitHub reads them`;
     }
     return undefined;
   }
@@ -610,10 +651,13 @@ export class Plan {
   }
 
   /** How often a gate DevHub cannot check is asked about; undefined: it is not. */
-  checkEvery(id: number): number | undefined {
+  checkEvery(
+    id: number,
+    everyMs: number = GATE_CHECK_EVERY_MS,
+  ): number | undefined {
     const gate = this.#gates.get(id);
     if (gate === undefined || !checkedGate(gate.conditions)) return undefined;
-    return GATE_CHECK_EVERY_MS;
+    return everyMs;
   }
 
   /**
@@ -624,8 +668,11 @@ export class Plan {
    * gates with the same interval fall due together and are asked in one
    * `gate.check`. Undefined for any other gate.
    */
-  checkDueAt(id: number): number | undefined {
-    const every = this.checkEvery(id);
+  checkDueAt(
+    id: number,
+    everyMs: number = GATE_CHECK_EVERY_MS,
+  ): number | undefined {
+    const every = this.checkEvery(id, everyMs);
     const armed = this.armedAt(id);
     if (every === undefined || armed === undefined) return undefined;
     if (this.gateState(id) !== "open") return undefined;
@@ -634,10 +681,13 @@ export class Plan {
   }
 
   /** When the next open gate's check falls due after `now`, if any. */
-  nextCheckAt(now: number): number | undefined {
+  nextCheckAt(
+    now: number,
+    everyMs: number = GATE_CHECK_EVERY_MS,
+  ): number | undefined {
     const times: number[] = [];
     for (const gate of this.#gates.values()) {
-      const due = this.checkDueAt(gate.id);
+      const due = this.checkDueAt(gate.id, everyMs);
       if (due !== undefined && due > now) times.push(due);
     }
     return times.length === 0 ? undefined : Math.min(...times);
@@ -1052,3 +1102,12 @@ export function checkEdge(plan: Plan, from: NodeRef, to: NodeRef): void {
       `${refWords(to)} after ${refWords(from)} makes a cycle: ${cycle.map(refWords).join(" → ")} (each would wait on the next for ever).`,
     );
 }
+
+/**
+ * A place in the plan order (`task new --rank-at N`, `--rank-before T`,
+ * `--rank-after T`): 1-based `at`, or next to an open task.
+ */
+export type PlanRank =
+  | { readonly at: number }
+  | { readonly before: number }
+  | { readonly after: number };

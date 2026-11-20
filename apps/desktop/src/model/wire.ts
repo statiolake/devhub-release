@@ -191,6 +191,7 @@ export function appearanceWire(
     terminalZoom: terminalZoomFactor(zoomPercent),
     terminalFontThicken: config.terminalFontThicken,
     terminalScrollSensitivity: config.terminalScrollSensitivity,
+    editorFastScrollSpeed: config.editorFastScrollSpeed,
     terminalMargin: config.terminalMargin,
     terminalTheme: terminalThemeWire(terminal),
     terminalMacOptionIsMeta: macOptionIsMeta,
@@ -217,6 +218,9 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     !Number.isFinite(wire.terminalScrollSensitivity) ||
     wire.terminalScrollSensitivity < 0.1 ||
     wire.terminalScrollSensitivity > 20 ||
+    !Number.isFinite(wire.editorFastScrollSpeed) ||
+    wire.editorFastScrollSpeed < 1 ||
+    wire.editorFastScrollSpeed > 2000 ||
     wire.terminalMargin > 64 ||
     !isMacOptionIsMeta(wire.terminalMacOptionIsMeta) ||
     !terminalPaletteIsValid(wire.terminalTheme.light) ||

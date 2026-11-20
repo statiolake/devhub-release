@@ -29,7 +29,11 @@ import {
 	parseGateCondition,
 	type GateCondition,
 } from "../../../model/gateConditions.js";
-import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
+import {
+	parseNodeRef,
+	type NodeRef,
+	type PlanRank,
+} from "../../../model/plan.js";
 import {
 	metaKeyProblem,
 	metaValueProblem,
@@ -101,7 +105,13 @@ export type TellCommand =
 	 * The /devhub skill's text, for an agent DevHub did not start; with
 	 * `orchestrator`, the /devhub-orchestrator skill's instead.
 	 */
-	| { readonly verb: "skill"; readonly orchestrator?: true }
+	| {
+			readonly verb: "skill";
+			readonly orchestrator?: true;
+			readonly config?: true;
+	  }
+	/** `settings check [--file PATH]`: load a settings file through DevHub's parser. */
+	| { readonly verb: "settings-check"; readonly file?: string }
 	| { readonly verb: "workspaces" }
 	| {
 			readonly verb: "workspace-open";
@@ -486,6 +496,8 @@ export type TellCommand =
 			readonly deadline?: number;
 			readonly estimate?: string;
 			readonly scope?: readonly string[];
+			/** `--rank-at N` / `--rank-before T` / `--rank-after T`: its place in the plan order. */
+			readonly rank?: PlanRank;
 	  }
 	| {
 			readonly verb: "task-edit";
@@ -666,13 +678,7 @@ export type TellCommand =
 			readonly type: string;
 			readonly text: string;
 	  }
-	| { readonly verb: "orchestrator-timer-list" }
-	| {
-			readonly verb: "orchestrator-timer-set";
-			readonly name: string;
-			readonly interval: string;
-	  }
-	| { readonly verb: "orchestrator-timer-clear"; readonly name: string };
+	| { readonly verb: "orchestrator-timer-list" };
 
 export type TellVerb = TellCommand["verb"];
 
@@ -702,6 +708,14 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
                                    how to interview the person and write
                                    their make-progress skill (for an
                                    orchestrator DevHub did not start)
+  skill --config                   the /devhub-config skill (SKILL.md): every
+                                   settings.toml key, the retired ones, and
+                                   how to check an edit
+  settings check [--file PATH]     load DevHub's settings file (or PATH, read
+                                   on DevHub's machine) through DevHub's own
+                                   parser: OK, or the refusal (code, key,
+                                   line), and any retired keys. Exits
+                                   non-zero when it would be refused
 
 Commands that start or create something take every choice as an argument:
 the flags marked (required) have no default, so what you get never depends
@@ -1050,6 +1064,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   task new --title <t> [--link <url>[=<label>]]... [--memo <text>]
            [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
            [--estimate S|M|L] [--scope <path>]...
+           [--rank-at <n> | --rank-before <t> | --rank-after <t>]
                                    a task: one piece of work, a node of the
                                    plan. Links are 0..n Issues, PRs or other
                                    URLs. --after: it waits for these (a task
@@ -1067,7 +1082,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    an edge orders them. A merge conflict's
                                    fix is an ordinary task between the two
                                    (--after A --before B), owned by an
-                                   agent. Refused on a cycle
+                                   agent. Refused on a cycle. --rank-…: its
+                                   place in the plan order (the one
+                                   priority list: the run queue, the graph's
+                                   roots, saving's event queue): position n
+                                   from 1, or just before / after task t;
+                                   none: at the end (then place it with
+                                   task order)
   task edit <t> [--title <t>] [--memo <text>|- | --clear-memo]
                 [--estimate S|M|L] [--scope <path>]... [--no-scope]
                                    retitle it, set its one memo (what you
@@ -1104,10 +1125,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    new start replaces it
   task unqueue <t>                 drop the start held for <t>'s slot
   task plan [--all]                the plan as text: 処理中 n/m · 処理待ち k
-                                   · 確認待ち j · 放置 x and the run queue,
+                                   · 確認待ち j and the run queue,
                                    each tree of the DAG with each task's
                                    state (処理中, 確認中, 回答待ち, 処理待ち
-                                   N, 確認待ち N, 待機, 放置), gates (◇)
+                                   N, 確認待ち N, 待機), gates (◇)
                                    with who satisfies them, deadlines and
                                    their risk, unplaced tasks and stalled
                                    gates (--all: done ones too). --json
@@ -1154,7 +1175,12 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    review every 30m, on the clock's :00 and
                                    :30, every such gate alike — answer task
                                    gate pass, or task gate wait; unchecked a
-                                   whole interval past its due check, stalled
+                                   whole interval past its due check, stalled.
+                                   Refused before a task with an open
+                                   question (it waits on the answer): add
+                                   it once the question is answered or
+                                   withdrawn, if still needed (also task
+                                   after T g)
   task gate pass <g> [--note <text>]
                                    it is met (an external: one: you checked)
   task gate wait <g> --note <what was checked>
@@ -1242,7 +1268,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    for 'agent wait --any')
   escalation list [--state waiting|open|answered|withdrawn] [--task <t>]
                 [--cause <kind>]   --cause: raised in that kind of delivery
-                                   (gate.check, task.idle, plan.review,
+                                   (gate.check, task.idle, timer.review_plan,
                                    router, unknown …), every state unless
                                    --state; each shows 起票のきっかけ
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
@@ -1286,9 +1312,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   orchestrator stop | restart      Stop Agent / Restart Session on it
   orchestrator mode [full|saving|off]
                                    the mode, or choose one: full delivers
-                                   every delivery_interval; saving 3x as
-                                   rarely, and nothing while 2+ tasks are in
-                                   progress; off holds everything but the
+                                   each event at once; saving one per
+                                   saving_interval, the plan order first,
+                                   fewer at once and less said again; off holds everything but the
                                    person's answers, and drops timers (every
                                    launch starts off). Full switches to saving
                                    by itself at saving_threshold (80%) of a
@@ -1314,10 +1340,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   orchestrator emit --type custom.<name> --text <text>|-
                                    send a custom event, through the same
                                    filter and coalescing as DevHub's own
-  orchestrator timer list | set <name> <interval> | clear <name>
-                                   the timers (timer.elapsed); set and clear
-                                   last for this session, [[orchestrator.timers]]
-                                   are the defaults
+  orchestrator timer list          the person's [[orchestrator.timers]]
+                                   (timer.elapsed); the orchestrator sets no
+                                   timers of its own: a wait is a gate
 
 The few defaults left are fixed, never read from settings: agent read
 --last 20, agent wait --until any --timeout 300, sessions --limit 20, and
@@ -1570,12 +1595,29 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "skill": {
 			const flags = readFlags(args.slice(1), {
 				values: [],
-				switches: ["--orchestrator"],
+				switches: ["--orchestrator", "--config"],
 			});
 			positionals(flags, []);
+			if (
+				flags.switches.has("--orchestrator") &&
+				flags.switches.has("--config")
+			)
+				throw new Refusal("give one of --orchestrator and --config.");
 			return flags.switches.has("--orchestrator")
 				? { verb: "skill", orchestrator: true }
-				: { verb: "skill" };
+				: flags.switches.has("--config")
+					? { verb: "skill", config: true }
+					: { verb: "skill" };
+		}
+		case "settings": {
+			if (sub !== "check")
+				throw new Refusal("usage: settings check [--file PATH].");
+			const flags = readFlags(rest, { values: ["--file"], switches: [] });
+			positionals(flags, []);
+			const file = one(flags, "--file");
+			return file === undefined
+				? { verb: "settings-check" }
+				: { verb: "settings-check", file };
 		}
 		case "workspace": {
 			if (sub === "status") {
@@ -1925,6 +1967,29 @@ function tasksFlag(flags: Flags, name: string): number[] {
 		.map((one) => one.trim())
 		.filter((one) => one !== "")
 		.map((one) => taskId(one));
+}
+
+/** `--rank-at N`, `--rank-before T` or `--rank-after T`: one at most. */
+function rankFlag(flags: Flags): PlanRank | undefined {
+	const at = one(flags, "--rank-at");
+	const before = one(flags, "--rank-before");
+	const after = one(flags, "--rank-after");
+	const given = [at, before, after].filter((one) => one !== undefined);
+	if (given.length > 1)
+		throw new Refusal(
+			"--rank-at, --rank-before and --rank-after: one of them, not several.",
+		);
+	if (at !== undefined) {
+		const n = Number(at);
+		if (!Number.isInteger(n) || n < 1)
+			throw new Refusal(
+				`--rank-at takes a position from 1, not ${JSON.stringify(at)}.`,
+			);
+		return { at: n };
+	}
+	if (before !== undefined) return { before: taskId(before) };
+	if (after !== undefined) return { after: taskId(after) };
+	return undefined;
 }
 
 /** `--expect 3d` (from when it is armed) or `--expect 2026-11-20T09:00`. */
@@ -2355,12 +2420,16 @@ function parseTask(
 					"--deadline",
 					"--estimate",
 					"--scope",
+					"--rank-at",
+					"--rank-before",
+					"--rank-after",
 				],
 				switches: [],
 			});
 			positionals(flags, []);
 			const title = one(flags, "--title");
 			if (title === undefined) throw new Refusal("--title is required.");
+			const rank = rankFlag(flags);
 			const after = refsFlag(flags, "--after");
 			const before = refsFlag(flags, "--before");
 			const scope = flags.values.get("--scope") ?? [];
@@ -2376,6 +2445,7 @@ function parseTask(
 				...(after.length === 0 ? {} : { after }),
 				...(before.length === 0 ? {} : { before }),
 				...(scope.length === 0 ? {} : { scope }),
+				...(rank === undefined ? {} : { rank }),
 			};
 		}
 		case "edit": {
@@ -2765,23 +2835,13 @@ function parseOrchestrator(
 				case "list":
 					positionals(readFlags(more, NO_FLAGS), []);
 					return { verb: "orchestrator-timer-list" };
-				case "set": {
-					const [name, interval] = positionals(readFlags(more, NO_FLAGS), [
-						"NAME",
-						"INTERVAL",
-					]);
-					return {
-						verb: "orchestrator-timer-set",
-						name: name!,
-						interval: interval!,
-					};
-				}
-				case "clear": {
-					const [name] = positionals(readFlags(more, NO_FLAGS), ["NAME"]);
-					return { verb: "orchestrator-timer-clear", name: name! };
-				}
+				case "set":
+				case "clear":
+					throw new Refusal(
+						`orchestrator timer ${action} is gone: the orchestrator sets no timers of its own. A wait is a gate (task gate new --until …), a recurring job is the person's [[orchestrator.timers]].`,
+					);
 				default:
-					throw new Refusal("orchestrator timer takes: list, set, clear.");
+					throw new Refusal("orchestrator timer takes: list.");
 			}
 		}
 		default:

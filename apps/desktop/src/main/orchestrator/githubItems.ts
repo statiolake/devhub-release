@@ -120,6 +120,17 @@ export interface ReadItem {
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/** For an Issue: the pull requests that close it. */
 	readonly linked: readonly ItemPull[];
+	/**
+	 * The URLs of the items it is one unit with, as GitHub says: an Issue's
+	 * closing pull requests, a pull request's closing Issues (`Fixes #n`
+	 * included), and either side's Development links.
+	 */
+	readonly links?: readonly string[];
+	/**
+	 * `links` is not known in full: GitHub did not answer one of its link
+	 * fields, or cut it short. Why, in words.
+	 */
+	readonly linksUnknown?: string;
 	/** Every Project it is on (registered or not), with its lane on each. */
 	readonly boards: readonly ItemBoard[];
 	/**
@@ -140,6 +151,8 @@ export interface PullDetails {
 	readonly unresolved: number;
 	/** The head commit's rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED. */
 	readonly checks: string | null;
+	/** The head commit's oid, when read. */
+	readonly head?: string;
 	/** Its diff, in lines: two scalar fields in the same query, free. */
 	readonly additions?: number;
 	readonly deletions?: number;
@@ -183,6 +196,8 @@ export const ITEMS_PER_PAGE = 100;
 export const MAX_WATCHED_PULLS = 50;
 /** How many linked items outside the search are read by URL in a request. */
 export const MAX_LINKED_ITEMS = 20;
+/** How many connected items an item's links are read for. */
+export const MAX_ITEM_LINKS = 10;
 /** How many Projects an item's lanes are read on. */
 export const MAX_ITEM_PROJECTS = 20;
 
@@ -190,19 +205,27 @@ const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived
         status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name optionId } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
+/**
+ * The Issues and pull requests GitHub's Development box connects to an item
+ * (a ConnectedEvent; a later disconnect is not read: linked once, one unit).
+ */
+const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){
+        nodes{ ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
+
 const ITEM = `__typename
     ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
-      closedByPullRequestsReferences(first:5, includeClosedPrs:true){
+      closedByPullRequestsReferences(first:5, includeClosedPrs:true){ pageInfo{ hasNextPage }
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
-      ${BOARDS} }
+      ${CONNECTED} ${BOARDS} }
     ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
-      ${BOARDS} }`;
+      closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } }
+      ${CONNECTED} ${BOARDS} }`;
 
 const PULL_DETAILS = `id state isDraft reviewDecision additions deletions
   reviewThreads(first:100){ nodes{ isResolved } }
-  commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } }`;
+  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
 
 /** What one request asks: any of the search's page, and the extras. */
 export interface GitHubAsk {
@@ -348,6 +371,38 @@ function boardsInFull(node: Json): boolean {
 	});
 }
 
+/** The URLs an item is one unit with, and whether they are all known. */
+function linksOf(
+	node: Json,
+	issue: boolean,
+): { links: string[]; linksUnknown?: string } {
+	const closing = issue
+		? "closedByPullRequestsReferences"
+		: "closingIssuesReferences";
+	const missing: string[] = [];
+	const field = (name: string): Json[] => {
+		const value = record(node[name]);
+		if (value === undefined) missing.push(`${name} unread`);
+		else if (record(value["pageInfo"])?.["hasNextPage"] === true)
+			missing.push(`${name} cut short`);
+		return nodes(value);
+	};
+	const urls = [
+		...field(closing).map((one) => str(one["url"])),
+		...field("timelineItems").map((one) =>
+			str(record(one["subject"])?.["url"]),
+		),
+	].flatMap((url) => (url === undefined ? [] : [url]));
+	return {
+		links: [...new Set(urls)],
+		...(missing.length === 0
+			? {}
+			: {
+					linksUnknown: `GitHub did not give its links in full (${missing.join(", ")})`,
+				}),
+	};
+}
+
 /** An Issue or a pull request node, as read; undefined for anything else. */
 export function parseItem(node: Json | undefined): ReadItem | undefined {
 	if (node === undefined) return undefined;
@@ -380,6 +435,7 @@ export function parseItem(node: Json | undefined): ReadItem | undefined {
 						];
 			},
 		),
+		...linksOf(node, type === "Issue"),
 		boards: boardsOf(node),
 		...(str(node["updatedAt"]) === undefined
 			? {}
@@ -410,6 +466,9 @@ export function parseDetails(node: Json): PullDetails | undefined {
 			(one) => one["isResolved"] === false,
 		).length,
 		checks: str(rollup?.["state"])?.toUpperCase() ?? null,
+		...(str(commit?.["oid"]) === undefined
+			? {}
+			: { head: str(commit?.["oid"])! }),
 		...(typeof node["additions"] === "number"
 			? { additions: node["additions"] }
 			: {}),
@@ -950,8 +1009,21 @@ export class GitHubItemSource {
 		const relevant = this.#relevant();
 		if (relevant === undefined || viewer === undefined)
 			return relevant === undefined ? undefined : [];
+		const unit = this.#units();
 		return relevant.map(({ item, projects }) => {
 			const pull = pullOf(item);
+			const key = keyOf(item);
+			const members = unit.of(key);
+			const mine = (one: ReadItem) =>
+				one.assignees.some((name) => same(name, viewer));
+			const via = members.find((other) => {
+				const read = unit.read.get(other);
+				return read !== undefined && mine(read);
+			});
+			const unknown = [key, ...members].flatMap((one) => {
+				const why = unit.read.get(one)?.linksUnknown;
+				return why === undefined ? [] : [`${one}: ${why}`];
+			});
 			return {
 				item: item.item,
 				kind: item.kind,
@@ -961,7 +1033,12 @@ export class GitHubItemSource {
 						: item.state === "MERGED"
 							? "merged"
 							: "closed",
-				assignedToMe: item.assignees.some((name) => same(name, viewer)),
+				assignedToMe: mine(item) || via !== undefined,
+				...(!mine(item) && via !== undefined
+					? { assignedVia: unit.read.get(via)?.item.url ?? via }
+					: {}),
+				...(members.length === 0 ? {} : { linked: members }),
+				...(unknown.length === 0 ? {} : { linksUnknown: unknown.join("; ") }),
 				...(item.assignees.length === 0 ? {} : { assignees: item.assignees }),
 				...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
 				...(item.stateReason === undefined
@@ -1031,6 +1108,47 @@ export class GitHubItemSource {
 		return [...out.values()];
 	}
 
+	/**
+	 * Every item read, by key, and the units they make: an Issue and the
+	 * pull requests linked to it (`ReadItem.links`, either side's word) are
+	 * one. `of(key)`: the other keys in its unit.
+	 */
+	#units(): {
+		readonly read: ReadonlyMap<string, ReadItem>;
+		of(key: string): string[];
+	} {
+		const read = new Map<string, ReadItem>();
+		for (const item of [
+			...(this.#complete ?? []),
+			...this.#linkedItems.values(),
+			...this.#offRead.values(),
+		])
+			if (keyOf(item) !== "") read.set(keyOf(item), item);
+		const edges = new Map<string, Set<string>>();
+		const join = (a: string, b: string) => {
+			if (a === b) return;
+			(edges.get(a) ?? edges.set(a, new Set()).get(a)!).add(b);
+			(edges.get(b) ?? edges.set(b, new Set()).get(b)!).add(a);
+		};
+		for (const [key, item] of read)
+			for (const url of item.links ?? []) join(key, issueUrlKey(url));
+		return {
+			read,
+			of(key) {
+				const seen = new Set([key]);
+				const todo = [key];
+				for (let one = todo.pop(); one !== undefined; one = todo.pop())
+					for (const next of edges.get(one) ?? [])
+						if (!seen.has(next)) {
+							seen.add(next);
+							todo.push(next);
+						}
+				seen.delete(key);
+				return [...seen];
+			},
+		};
+	}
+
 	#pullFacts(pull: ItemPull): PullFacts {
 		const details = this.#pulls.get(pull.id);
 		const state = details?.state ?? pull.state;
@@ -1048,6 +1166,7 @@ export class GitHubItemSource {
 			review: reviewWord(details?.reviewDecision ?? null),
 			unresolved: details?.unresolved ?? 0,
 			checks: checksWord(details?.checks ?? null),
+			...(details?.head === undefined ? {} : { head: details.head }),
 			...(pull.item.title === undefined ? {} : { title: pull.item.title }),
 			...(details?.additions === undefined
 				? {}

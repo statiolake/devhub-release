@@ -339,8 +339,8 @@ Assign Issue — is not, and the orchestrator agent itself never is. The
 person hands an existing one over from its row's **Manage with
 Orchestrator** (or `Cmd+Q Shift+M` on the selected agent), and the
 orchestrator is told at once to adopt it — bind it to a task, or make one —
-and **Stop Managing** tells it to let go (`agent_managed`,
-`agent_unmanaged`). The flag
+and **Stop Managing** tells it to let go (`human.manage_agent`,
+`human.unmanage_agent`). The flag
 is a field of the agent, kept in `state.json` and under its CLI session in
 `session-meta.json` like its metadata, so a restart or a resume keeps it.
 `agents`, `agent status` and `sessions` say `managed`, and the Agent row
@@ -409,9 +409,9 @@ every managed agent is bound to a task; every open item assigned to you on
 the registered Projects (an Issue or a pull request card: one thing to
 DevHub; none registered, none) is linked by a task — and says each subject
 that breaks it as a state of its own type, a short paragraph that stands
-alone — what it is, what to do and what settles it, `[task.idle] task=12「…」 ws=web — 担当 … が止まった。… 放置: … 誰も進めていない。…`
-— at most every `delivery_interval` (5m), each line to a fork of its own,
-and again every `state_resend` (30m) while it still holds. Tasks wait in a
+alone — what it is, what to do and what settles it, `[task.needs_handling[not_blocked]] task=12「…」 ws=web — 担当 … が止まった。… 対応が必要 (not_blocked)。…`
+— at once, each line to a fork of its own,
+once on its onset — a handler pass that moves nothing gets one retry, then DevHub raises an escalation to you. Tasks wait in a
 run queue (`task order`) for one of `max_running` slots (5; a task
 awaiting an answer takes none); every half hour while a task is open and
 something moved, a plan review has it re-check the plan and re-sort the
@@ -460,6 +460,30 @@ loads `.claude/skills/devhub` as `/devhub`. A GUI Codex thread is started with
 SKILL.md. Terminal Codex agents and agents on SSH hosts do not get it.
 
 ## Configuration
+
+**Agents edit it: the `/devhub-config` skill.** Beside `/devhub`, DevHub
+writes `devhub/agent-skill/.claude/skills/devhub-config/SKILL.md` on every
+start, so every Claude agent it starts on this Mac (terminal and GUI, through
+the same `--add-dir`) has `/devhub-config`, and a GUI Codex thread is pointed
+at it; `devhub --tell skill --config` prints it for any other agent. It lists
+every key one line each (section, type and allowed values, default, meaning,
+example, whether it is true of this machine only), the retired keys with what
+replaced them, where the file is, and how to check an edit. It is generated:
+the keys are `src/model/configReference.ts`, held to the parser by
+`configReference.test.ts` (every key the parser's `checkKeys` takes is there
+and nothing else, every example loads, every default is the real one), and
+the retired keys are the parser's own `RETIRED_KEYS`. A key added to
+`config.ts` without an entry fails that test.
+
+After an edit, check it with the parser DevHub loads it with:
+
+```sh
+devhub --tell settings check                # the file DevHub reads
+devhub --tell settings check --file draft.toml   # any file, read on DevHub's machine
+```
+
+It prints OK or the refusal (code, key, line) and every retired key, and
+exits non-zero when DevHub would refuse the file.
 
 One file: `settings.toml` in `~/.config/devhub/` (or
 `$XDG_CONFIG_HOME/devhub/`). DevHub reads it and DevHub writes it — Settings

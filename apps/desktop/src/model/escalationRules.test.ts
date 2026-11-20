@@ -14,6 +14,8 @@ import {
   overlapWords,
   premiseProblems,
   raiseEscalation,
+  refuseGatesOnAsked,
+  withdrawMoved,
   type BranchHeads,
 } from "./escalationRules.js";
 import {
@@ -301,7 +303,7 @@ describe("asking takes the gates off its task", () => {
     expect(file.tasks.map((one) => one.rev)).toEqual([1, 1, 1]);
   });
 
-  it("takes nothing off for DevHub's own question, nor for one waiting until it is shown", () => {
+  it("takes nothing off for DevHub's deadline question, nor for one waiting until it is shown", () => {
     const base = planned(2, [gateOf(5, "Bob の承認")], ["g5>t2"]);
     const own = raise(base, ask(2, { byDevhub: true }));
     expect(edgeWords(own.file)).toEqual(["g5>t2"]);
@@ -330,6 +332,97 @@ describe("asking takes the gates off its task", () => {
     expect(shown.gatesReleased).toMatchObject([{ id: 6, whole: true }]);
     expect(premiseProblems(answered, shown, heads)).toEqual([]);
     expect(activateWaiting(answered, 30)).toEqual(answered);
+    // Shown now, it refuses a new gate before its task too.
+    const again: TasksFile = {
+      ...answered,
+      gates: [gateOf(7, "Dan")],
+      nextGate: 8,
+    };
+    expect(() =>
+      refuseGatesOnAsked(again, withEdges(again, [gateEdge(7, 2)], 31)),
+    ).toThrow(/esc=2/u);
+  });
+
+  it("takes the gates off for DevHub's rule-based question, as for the orchestrator's", () => {
+    const base = planned(2, [gateOf(5, "Bob の承認")], ["g5>t2"]);
+    const rule = raise(
+      base,
+      ask(2, { byDevhub: true, rule: "ladder task=2 ci_failing" }),
+    );
+    expect(edgeWords(rule.file)).toEqual([]);
+    expect(rule.escalation.gatesReleased).toMatchObject([{ id: 5 }]);
+  });
+});
+
+const gateEdge = (gate: number, task: number) => ({
+  from: gateRef(gate),
+  to: taskRef(task),
+});
+
+function adding(file: TasksFile, gate: Gate, task: number): () => void {
+  const withGate: TasksFile = {
+    ...file,
+    gates: [...file.gates, gate],
+    nextGate: gate.id + 1,
+  };
+  return () =>
+    refuseGatesOnAsked(
+      withGate,
+      withEdges(withGate, [gateEdge(gate.id, task)], 50),
+    );
+}
+
+describe("no gate goes before a task while its question is shown", () => {
+  const lane: Gate = {
+    id: 9,
+    conditions: [
+      { kind: "lane-left", item: "https://github.com/o/r/issues/1" },
+    ],
+    by: { kind: "party", name: "human" },
+    createdAt: 0,
+  };
+
+  it("refuses a gate (a lane gate too) before it while open, allows it after an answer or a withdrawal", () => {
+    const asked = raise(fileWith(3), ask(2)).file;
+    expect(adding(asked, gateOf(8, "Bob"), 2)).toThrow(
+      /waits on the answer, not on a gate/u,
+    );
+    expect(adding(asked, lane, 2)).toThrow(/esc=1/u);
+    // Other tasks are not affected.
+    expect(adding(asked, gateOf(8, "Bob"), 3)).not.toThrow();
+    const answered = answerInFile(asked, 1, "いいえ", 20, heads).file;
+    expect(adding(answered, gateOf(8, "Bob"), 2)).not.toThrow();
+    expect(adding(answered, lane, 2)).not.toThrow();
+    const withdrawn = withdrawMoved(
+      {
+        ...asked,
+        tasks: asked.tasks.map((one) =>
+          one.id === 2 ? editTask(one, { title: "別の" }, 30) : one,
+        ),
+      },
+      30,
+      heads,
+    ).file;
+    expect(isOpen(withdrawn.escalations[0]!)).toBe(false);
+    expect(adding(withdrawn, gateOf(8, "Bob"), 2)).not.toThrow();
+  });
+
+  it("refuses for a rule-based question, not for a deadline one or one still waiting", () => {
+    const rule = raise(
+      fileWith(2),
+      ask(2, { byDevhub: true, rule: "direct agent=a" }),
+    ).file;
+    expect(adding(rule, gateOf(8, "Bob"), 2)).toThrow(/esc=1/u);
+    const deadline = raise(fileWith(2), ask(2, { byDevhub: true })).file;
+    expect(adding(deadline, gateOf(8, "Bob"), 2)).not.toThrow();
+    const first = raise(fileWith(2), ask(1)).file;
+    const waiting = raiseEscalation(
+      first,
+      ask(2, { title: "次", about: [1], after: [1] }),
+      11,
+    ).file;
+    expect(escalationState(waiting.escalations[1]!)).toBe("waiting");
+    expect(adding(waiting, gateOf(8, "Bob"), 2)).not.toThrow();
   });
 });
 

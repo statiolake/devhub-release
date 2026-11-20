@@ -173,6 +173,10 @@ function expandTellPaths(
 	switch (command.verb) {
 		case "workspace-open":
 			return { ...command, path: expandPath(command.path, cwd, home) };
+		case "settings-check":
+			return command.file === undefined
+				? command
+				: { ...command, file: expandPath(command.file, cwd, home) };
 		case "issue-assign":
 			return command.repo === undefined
 				? command

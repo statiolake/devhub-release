@@ -30,9 +30,9 @@ const SESSION = "11111111-2222-4333-8444-555555555555";
 
 function stalled(task: number): OrchestratorEvent {
 	return {
-		type: "task.idle",
+		type: "task.needs_handling",
 		subject: { kind: "task", task: { id: task, title: `t${String(task)}` } },
-		breach: { clause: "stalled" },
+		breach: { clause: "needs_handling" },
 	};
 }
 
@@ -43,7 +43,7 @@ const gateCheck: OrchestratorEvent = {
 } as unknown as OrchestratorEvent;
 
 const planReview: OrchestratorEvent = {
-	type: "plan.review",
+	type: "timer.review_plan",
 } as unknown as OrchestratorEvent;
 
 function delivery(...events: OrchestratorEvent[]): ForkDelivery {
@@ -111,8 +111,8 @@ describe("a scratch delivery", () => {
 describe("[orchestrator.delivery_models]", () => {
 	const models = {
 		"gate.*": { model: "haiku" },
-		"plan.review": { model: "opus", effort: "low" },
-		"task.idle": { model: "sonnet" },
+		"timer.review_plan": { model: "opus", effort: "low" },
+		"task.needs_handling": { model: "sonnet" },
 	};
 
 	it("starts a mapped kind on its model, fork and scratch alike, and the rest on the orchestrator's", () => {
@@ -133,20 +133,23 @@ describe("[orchestrator.delivery_models]", () => {
 	});
 
 	it("gives a batch of kinds the most capable model among them", () => {
-		expect(deliveryModelFor(models, ["gate.check", "task.idle"])?.model).toBe(
-			"sonnet",
-		);
 		expect(
-			deliveryModelFor(models, ["gate.check", "plan.review", "task.idle"])
-				?.model,
+			deliveryModelFor(models, ["gate.check", "task.needs_handling"])?.model,
+		).toBe("sonnet");
+		expect(
+			deliveryModelFor(models, [
+				"gate.check",
+				"timer.review_plan",
+				"task.needs_handling",
+			])?.model,
 		).toBe("opus");
 		expect(deliveryModelFor(models, ["agent.untasked"])).toBeUndefined();
 	});
 
 	it("matches kinds exactly or by a * glob, and refuses a key that names no kind", () => {
 		expect(deliveryKindMatches("gate.*", "gate.check")).toBe(true);
-		expect(deliveryKindMatches("gate.*", "task.idle")).toBe(false);
-		expect(deliveryKindMatches("*", "plan.review")).toBe(true);
+		expect(deliveryKindMatches("gate.*", "task.needs_handling")).toBe(false);
+		expect(deliveryKindMatches("*", "timer.review_plan")).toBe(true);
 		expect(deliveryKindProblem("gate.chek")).toBe(true);
 		expect(deliveryKindProblem("custom.deploy")).toBe(false);
 		expect(
@@ -170,14 +173,14 @@ describe("[orchestrator.delivery_models]", () => {
 				delivery: "scratch",
 				delivery_models: {
 					"gate.check": "haiku",
-					"plan.review": { model: "opus", effort: "low" },
+					"timer.review_plan": { model: "opus", effort: "low" },
 				},
 			},
 		}).orchestrator;
 		expect(config.delivery).toBe("scratch");
 		expect(config.delivery_models).toEqual({
 			"gate.check": { model: "haiku" },
-			"plan.review": { model: "opus", effort: "low" },
+			"timer.review_plan": { model: "opus", effort: "low" },
 		});
 		expect(
 			interpretConfig({ version: CONFIG_SCHEMA_VERSION }).orchestrator.delivery,
@@ -227,7 +230,7 @@ describe("the decision log", () => {
 		svc.setDeadline(task.id, Date.parse("2026-11-30T09:00:00Z"));
 		svc.orderQueue([task.id]);
 		svc.events.dispatch({
-			type: "escalation_answered",
+			type: "human.answered",
 			task: { id: task.id },
 			escalationId: 3,
 			title: "本番に流すか",

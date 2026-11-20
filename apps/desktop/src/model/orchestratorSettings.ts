@@ -47,23 +47,16 @@ export interface OrchestratorConfig {
   /** What the orchestrator is sent for each event; `{EVENT}` is the event. */
   readonly event_prompt: string;
   /**
-   * What it is sent when it starts. Absent: `event_prompt` with the `init`
+   * What it is sent when it starts. Absent: `event_prompt` with the `devhub.init`
    * event as `{EVENT}`.
    */
   readonly init_prompt: string | undefined;
   /**
    * Which events reach the orchestrator, as patterns over their type:
-   * `task.*`, `gate.stalled`, `*`; a pattern starting with `!` takes
-   * matching types back out. `init` always goes. See `eventAllowed`.
+   * `task.*`, `gate.check`, `*`; a pattern starting with `!` takes
+   * matching types back out. `devhub.init` always goes. See `eventAllowed`.
    */
   readonly events: readonly string[];
-  /**
-   * The most often a batch of events goes to the orchestrator: `5m`. The
-   * person's words (an answer, a message to a task's agent) are not
-   * batched and go at once. A batch is what came up since the last one —
-   * the edges: nothing is said again on every batch.
-   */
-  readonly delivery_interval: string;
   /**
    * The percent of a plan window (Claude's 5-hour or weekly, Codex's) at or
    * over which a full Orchestrator switches to saving by itself, and below
@@ -71,6 +64,12 @@ export interface OrchestratorConfig {
    * way goes back to full (`main/orchestrator/mode.ts`). Default 80.
    */
   readonly saving_threshold: number;
+  /**
+   * In saving, how often the event queue's top delivery goes to a handler
+   * (`5m`): one per interval, by its task's place in the plan order. The
+   * person's acts, `devhub.init` and the timers go at once.
+   */
+  readonly saving_interval: string;
   /**
    * The most tasks running at once in full (`5`): a task with an agent on
    * it, at work or stopped. The run queue's head starts as a slot frees;
@@ -143,22 +142,18 @@ export const DELIVERY_EFFORTS = [
  * the same; settings cannot reach `main`).
  */
 export const DELIVERY_KINDS = [
-  "init",
-  "escalation_answered",
-  "task.human_direct",
-  "request",
-  "agent_managed",
-  "agent_unmanaged",
+  "devhub.init",
+  "human.answered",
+  "human.new_request",
+  "human.manage_agent",
+  "human.unmanage_agent",
   "timer.elapsed",
   "custom.*",
-  "escalation.withdrawn",
-  "plan.review",
-  "task.idle",
-  "gate.stalled",
+  "timer.review_plan",
+  "task.needs_handling",
   "gate.check",
   "agent.untasked",
   "item.unowned",
-  "task.maybe_done",
 ] as const;
 
 /** Whether `pattern` (`gate.check`, `gate.*`, `*`) matches `kind`. */
@@ -381,14 +376,30 @@ export const DEFAULT_ORCHESTRATOR_EVENTS: readonly string[] = ["*"];
  * (`retiredEventPatterns`), as a retired key is (`config.ts`).
  */
 export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
+  init: "renamed `devhub.init`",
+  escalation_answered: "renamed `human.answered`",
+  request: "renamed `human.new_request`",
+  agent_managed: "renamed `human.manage_agent`",
+  agent_unmanaged: "renamed `human.unmanage_agent`",
+  "plan.review": "renamed `timer.review_plan`",
+  "task.idle":
+    "folded into `task.needs_handling`: the reason `not_blocked`, said once on its onset",
+  "task.maybe_done":
+    "folded into `task.needs_handling`: the reason `links_closed`",
+  "gate.stalled":
+    "folded into `task.needs_handling` of each task the gate holds: the reason `gate_overdue`",
+  "task.human_direct":
+    "the person talking to an agent is a rule-based escalation now (DevHub's own, one per agent): catch up once the conversation is over, then close it",
+  "escalation.withdrawn":
+    "DevHub never withdraws a question any more: the premise is checked when the answer arrives, and the orchestrator withdraws what is moot",
   "task.unowned":
-    "a task nobody moves is one state, 放置, said as `task.idle` when it enters it (its line says whether it has no agent or its agents stopped)",
+    "a task nobody moves is one state, 放置, said as `task.needs_handling` when it enters it (its line says whether it has no agent or its agents stopped)",
   "task.stalled":
-    "a task nobody moves is one state, 放置, said as `task.idle` when it enters it (its line says whether it has no agent or its agents stopped)",
+    "a task nobody moves is one state, 放置, said as `task.needs_handling` when it enters it (its line says whether it has no agent or its agents stopped)",
   "task.runnable":
-    "a task freed in the plan with nobody on it is the state `task.idle`, its first line saying what freed it",
+    "a task freed in the plan with nobody on it is the state `task.needs_handling`, its first line saying what freed it",
   "task.obsolete":
-    "a task whose linked Issues and pull requests are all closed is the state `task.maybe_done`, its first line saying which closed",
+    "a task whose linked Issues and pull requests are all closed is the state `task.needs_handling` (`links_closed`), its first line saying which closed",
   "usage.threshold":
     "the orchestrator is not woken over usage any more: saving switches by itself at `saving_threshold`, and `devhub --tell usage` reads the windows",
   "plan.unplaced":
@@ -396,19 +407,19 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "plan.scope_conflict":
     "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
   "escalation.stale":
-    "DevHub withdrawing a question is the event `escalation.withdrawn`; the task, nobody moving it, is `task.idle`",
+    "DevHub withdrawing a question is the event a question withdrawn; the task, nobody moving it, is `task.needs_handling`",
   triage:
-    "each thing that needs action is said again, as its own line, every `state_resend` while it stands; the plan review is `plan.review`; a gate's check is `gate.check`",
+    "each thing that needs action is said once, as its own line, on its onset; the plan review is `timer.review_plan`; a gate's check is `gate.check`",
   needs_action:
-    "split into one type per thing that needs action, each said when it starts and again every `state_resend` while it stands: `task.idle`, `gate.stalled`, `agent.untasked`, `item.unowned`, `plan.unplaced`, `plan.behind`, `plan.scope_conflict`, `escalation.stale`, `gate.check`",
+    "split into one type per thing that needs action, each said once, on its onset: `task.needs_handling`, `agent.untasked`, `item.unowned`, `gate.check`",
   escalation_withdrawn:
-    "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `escalation_answered`, saying what moved",
+    "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `human.answered`, saying what moved",
   "task.integration":
     "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
-    "split into one type per change (`task.idle`, `item.unowned`, …): each line names the subject and what to do",
+    "split into one type per change (`task.needs_handling`, `item.unowned`, …): each line names the subject and what to do",
   "escalation.stalled":
-    "an agent stopped with nothing settling it is `task.idle` now",
+    "an agent stopped with nothing settling it is `task.needs_handling` now",
   "escalation.waiting_reminder":
     "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
@@ -450,16 +461,16 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
     "a Workspace's state is read with `workspace status`",
   "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
   "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
   "agent.asked":
-    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
   "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
   "agent.started":
-    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
-  "agent.exited": "a task left with no agent on it is `task.idle`",
+    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
+  "agent.exited": "a task left with no agent on it is `task.needs_handling`",
   "agent.failed":
-    "a managed agent that stops with nothing settling it is `task.idle` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -476,10 +487,10 @@ export const SAVING_MAX_RUNNING = 2;
 /** `[orchestrator] saving_threshold` when it is not set. */
 export const DEFAULT_SAVING_THRESHOLD = 80;
 
-/** `[orchestrator] delivery_interval` when it is not set. */
-export const DEFAULT_DELIVERY_INTERVAL = "5m";
-/** The most often a batch may go. */
-export const MIN_DELIVERY_INTERVAL_MS = 10_000;
+/** `[orchestrator] saving_interval` when it is not set. */
+export const DEFAULT_SAVING_INTERVAL = "5m";
+/** The shortest `saving_interval`. */
+export const MIN_SAVING_INTERVAL_MS = 10_000;
 /** The fastest DevHub polls GitHub for events, whatever the settings say. */
 export const MIN_GITHUB_INTERVAL_MS = 30_000;
 /** The fastest a timer may fire. */
@@ -542,8 +553,8 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   events: DEFAULT_ORCHESTRATOR_EVENTS,
-  delivery_interval: DEFAULT_DELIVERY_INTERVAL,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
+  saving_interval: DEFAULT_SAVING_INTERVAL,
   max_running: DEFAULT_MAX_RUNNING,
   fork_deliveries: true,
   delivery: "fork",
@@ -563,8 +574,8 @@ export const ORCHESTRATOR_KEYS = [
   "event_prompt",
   "init_prompt",
   "events",
-  "delivery_interval",
   "saving_threshold",
+  "saving_interval",
   "max_running",
   "fork_deliveries",
   "delivery",
@@ -606,10 +617,10 @@ export function orchestratorProblem(
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
   if (config.events.some(eventPatternProblem)) return "events";
-  if (intervalProblem(config.delivery_interval, MIN_DELIVERY_INTERVAL_MS))
-    return "delivery_interval";
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
+  if (intervalProblem(config.saving_interval, MIN_SAVING_INTERVAL_MS))
+    return "saving_interval";
   if (maxRunningProblem(config.max_running)) return "max_running";
   if (config.delivery !== "fork" && config.delivery !== "scratch")
     return "delivery";
@@ -648,7 +659,7 @@ export function isTimerName(name: string): boolean {
 }
 
 /**
- * An event pattern: a type (`task.idle`), a family (`escalation.*`), `*`,
+ * An event pattern: a type (`task.needs_handling`), a family (`escalation.*`), `*`,
  * any of them after `!` to take them out again.
  */
 export function eventPatternProblem(pattern: string): boolean {
@@ -659,13 +670,13 @@ export function eventPatternProblem(pattern: string): boolean {
 /**
  * Whether an event of `type` reaches the orchestrator under `patterns`: the
  * last pattern that matches decides (`!` excludes), and none matching is no.
- * `init` always does: it is what starts the orchestrator off.
+ * `devhub.init` always does: it is what starts the orchestrator off.
  */
 export function eventAllowed(
   type: string,
   patterns: readonly string[],
 ): boolean {
-  if (type === "init") return true;
+  if (type === "devhub.init") return true;
   let allowed = false;
   for (const pattern of patterns) {
     const negated = pattern.startsWith("!");
@@ -830,11 +841,11 @@ export function formatInterval(ms: number): string {
 }
 
 export const ORCHESTRATOR_EVENTS_RULE =
-  "orchestrator.events lists event types (task.idle), families (escalation.*) or *, each optionally after ! to exclude it.";
+  "orchestrator.events lists event types (task.needs_handling), families (escalation.*) or *, each optionally after ! to exclude it.";
 
 export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s.`;
 
-export const ORCHESTRATOR_DELIVERY_RULE = `orchestrator.delivery_interval is like 5m or 90s, at least ${String(MIN_DELIVERY_INTERVAL_MS / 1000)}s: the most often a batch of events goes.`;
+export const ORCHESTRATOR_SAVING_INTERVAL_RULE = `orchestrator.saving_interval is like 5m or 90s, at least ${String(MIN_SAVING_INTERVAL_MS / 1000)}s: in saving, one delivery per this.`;
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
@@ -919,10 +930,10 @@ export function orchestratorDocument(
     )
   )
     document["events"] = [...config.events];
-  if (config.delivery_interval !== DEFAULT_DELIVERY_INTERVAL)
-    document["delivery_interval"] = config.delivery_interval;
   if (config.saving_threshold !== DEFAULT_SAVING_THRESHOLD)
     document["saving_threshold"] = config.saving_threshold;
+  if (config.saving_interval !== DEFAULT_SAVING_INTERVAL)
+    document["saving_interval"] = config.saving_interval;
   if (config.max_running !== DEFAULT_MAX_RUNNING)
     document["max_running"] = config.max_running;
   if (!config.fork_deliveries) document["fork_deliveries"] = false;

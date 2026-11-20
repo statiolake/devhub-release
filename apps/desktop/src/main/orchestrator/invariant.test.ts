@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { eventLine } from "./events.js";
 import {
+	eventOf,
 	findItem,
+	type InvariantInput,
+	type PullFacts,
 	InvariantWatch,
 	itemLinkKey,
 	readInvariant,
@@ -90,10 +93,10 @@ describe("the invariant, about tasks", () => {
 					tasks: [task()],
 				}),
 			),
-		).toEqual([["task 7", "idle"]]);
+		).toEqual([["task 7", "needs_handling"]]);
 		expect(
 			clauses(readInvariant({ items: [issue()], agents: [], tasks: [task()] })),
-		).toEqual([["task 7", "idle"]]);
+		).toEqual([["task 7", "needs_handling"]]);
 		// A stopping agent is not at work.
 		expect(
 			clauses(
@@ -103,7 +106,7 @@ describe("the invariant, about tasks", () => {
 					tasks: [task({ links: [] })],
 				}),
 			),
-		).toEqual([["task 7", "idle"]]);
+		).toEqual([["task 7", "needs_handling"]]);
 	});
 
 	it("asks for a task for a managed agent on none, whatever it does, and leaves the person's agents alone", () => {
@@ -118,6 +121,36 @@ describe("the invariant, about tasks", () => {
 					tasks: [],
 				}),
 			),
+		).toEqual([]);
+	});
+
+	it("treats an Issue and its linked pull requests as one unit: a task linking either owns both", () => {
+		const pr: ItemFacts = {
+			item: { repo: "acme/app", number: 9, title: "fix", url: PR },
+			kind: "pr",
+			state: "open",
+			assignedToMe: true,
+			assignedVia: URL,
+			linked: [URL],
+			projects: [{ project: "acme/7", lane: "In Progress" }],
+		};
+		expect(
+			clauses(
+				readInvariant({
+					items: [issue({ linked: [PR] }), pr],
+					agents: [],
+					tasks: [task({ links: [URL] })],
+				}),
+			).filter(([, clause]) => clause === "unowned"),
+		).toEqual([]);
+		expect(
+			clauses(
+				readInvariant({
+					items: [issue({ linked: [PR] }), pr],
+					agents: [],
+					tasks: [task({ links: [PR] })],
+				}),
+			).filter(([, clause]) => clause === "unowned"),
 		).toEqual([]);
 	});
 
@@ -163,7 +196,7 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 		});
 		expect(reading.known).toBe(false);
-		expect(clauses(reading)).toEqual([["task 7", "idle"]]);
+		expect(clauses(reading)).toEqual([["task 7", "needs_handling"]]);
 	});
 
 	it("reads each agent's task and its standing", () => {
@@ -175,13 +208,13 @@ describe("the invariant, about tasks", () => {
 		expect(reading.agents.get(AGENT)).toMatchObject({
 			settled: false,
 			task: 7,
-			taskBreach: { clause: "idle" },
+			taskBreach: { clause: "needs_handling" },
 		});
 		expect(reading.agents.get("zz-9")).toMatchObject({
 			settled: false,
 			breach: { clause: "untasked" },
 		});
-		expect(reading.tasks.get(7)).toMatchObject({ clause: "idle" });
+		expect(reading.tasks.get(7)).toMatchObject({ clause: "needs_handling" });
 		expect(findItem(reading, "acme/app#123")?.tasks).toEqual([7]);
 		expect(findItem(reading, URL)?.inPopulation).toBe(true);
 	});
@@ -197,9 +230,11 @@ describe("the invariant, about tasks", () => {
 			now: () => 0,
 		});
 		watch.observe(reading);
-		expect(watch.due().map((event) => eventLine(event, 0))).toEqual([
-			'[task.idle] task=7「API整理」 ws=api — 担当 (agent=a1b2c3d4:idle) が止まった。実行できる。放置: 担当 (agent=a1b2c3d4) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=7) か、付け替える (agent new --task 7)。終わっていれば task done 7 --note "<結果>"。解決: 担当のどれかが作業中になるか、タスクが完了する',
-		]);
+		const [line] = watch.due().map((event) => eventLine(event, 0));
+		expect(line).toMatch(
+			/^\[task\.needs_handling\[not_blocked\]\] task=7「API整理」 ws=api — 担当 \(agent=a1b2c3d4:idle\) が止まった。実行できる。対応が必要 \(not_blocked\)。not_blocked: 担当 \(agent=a1b2c3d4\) が止まっていて、誰も進めていない。/u,
+		);
+		expect(line).toContain("解決: ");
 	});
 });
 
@@ -215,85 +250,312 @@ describe("a 待機 task: waiting in the plan", () => {
 	});
 });
 
-describe("the plan's subjects", () => {
-	it("are each a line of their own, named by node, clause and detail", () => {
+/** A task with its agent's pull request, as the watch reads it. */
+function withPull(
+	pull: Partial<PullFacts>,
+	overrides: Partial<InvariantTask> = {},
+	status = "idle",
+): InvariantInput {
+	return {
+		items: [],
+		agents: [
+			agent({
+				status,
+				pull: {
+					number: 9,
+					url: PR,
+					state: "open",
+					review: "none",
+					unresolved: 0,
+					checks: "passing",
+					...pull,
+				},
+			}),
+		],
+		tasks: [task({ links: [], ...overrides })],
+	};
+}
+
+const reasonsOf = (reading: ReturnType<typeof readInvariant>) =>
+	reading.needsAction.map((one) => one.breach.reasons);
+
+describe("task.needs_handling: one state, every reason that holds", () => {
+	it("lists every reason in one line, with its causes and what resolves each", () => {
+		const reading = readInvariant(
+			withPull(
+				{ checks: "failing", head: "abc1234def", unresolved: 2 },
+				{ linksClosed: "PR acme/app#1 がマージされた" },
+			),
+		);
+		expect(reasonsOf(reading)).toEqual([
+			["not_blocked", "ci_failing", "unresolved_comments", "links_closed"],
+		]);
+		const line = eventLine(eventOf(reading.needsAction[0]!), 0);
+		expect(line).toMatch(
+			/^\[task\.needs_handling\[not_blocked,ci_failing,unresolved_comments,links_closed\]\] task=7/u,
+		);
+		expect(line).toContain("head abc1234");
+		expect(line).toContain(`${PR}: 2 件`);
+		for (const reason of [
+			"not_blocked:",
+			"ci_failing:",
+			"unresolved_comments:",
+			"links_closed:",
+		])
+			expect(line).toContain(reason);
+		expect(line.match(/解決: /gu)?.length).toBe(4);
+	});
+
+	it("exempts only not_blocked behind a gate or with an escalation open: the PR and gate reasons still hold", () => {
+		for (const overrides of [
+			{ status: "waiting" as const },
+			{ status: "answer" as const, escalations: [3] },
+		]) {
+			expect(
+				reasonsOf(readInvariant(withPull({ checks: "passing" }, overrides))),
+			).toEqual([]);
+			expect(
+				reasonsOf(
+					readInvariant(
+						withPull({ checks: "failing", unresolved: 1 }, overrides),
+					),
+				),
+			).toEqual([["ci_failing", "unresolved_comments"]]);
+			expect(
+				reasonsOf(
+					readInvariant(
+						withPull(
+							{},
+							{
+								...overrides,
+								overdueGates: [{ id: 4, detail: "解決: gate=4 が満たされる" }],
+							},
+						),
+					),
+				),
+			).toEqual([["gate_overdue"]]);
+		}
+	});
+
+	it("puts the lane hint on the not_blocked line, as an option only", () => {
+		const reading = readInvariant({
+			items: [issue({ lane: "Later" })],
+			agents: [],
+			tasks: [task()],
+			quietLanes: [{ project: "acme/7", status: "Later" }],
+		});
+		const line = eventLine(eventOf(reading.needsAction[0]!), 0);
+		expect(line).toContain("選択肢として task gate new --before 7");
+		expect(line).toContain("静観ゲートを付けて待つ");
+	});
+
+	it("exempts agent.untasked while the agent is an open escalation's contact", () => {
+		expect(
+			readInvariant({ items: [], agents: [agent()], tasks: [] }).needsAction,
+		).toHaveLength(1);
+		expect(
+			readInvariant({
+				items: [],
+				agents: [agent({ escalated: true })],
+				tasks: [],
+			}).needsAction,
+		).toEqual([]);
+	});
+});
+
+describe("the watch: said once per onset, again only on a real change", () => {
+	const watchOf = () => {
+		const clock = { now: 5 };
+		return {
+			clock,
+			watch: new InvariantWatch({
+				dispatch: () => undefined,
+				now: () => clock.now,
+			}),
+		};
+	};
+
+	it("never re-fires the same failing head; a new failing head, or a new run that fails, does", () => {
+		const { watch } = watchOf();
+		watch.observe(
+			readInvariant(withPull({ checks: "failing", head: "a" }, {}, "working")),
+		);
+		const line = watch.due()[0]!;
+		const first = watch.edge(line);
+		for (let i = 0; i < 3; i++) {
+			watch.observe(
+				readInvariant(
+					withPull({ checks: "failing", head: "a" }, {}, "working"),
+				),
+			);
+			expect(watch.edge(line)).toBe(first);
+		}
+		// A new head that fails: a new onset.
+		watch.observe(
+			readInvariant(withPull({ checks: "failing", head: "b" }, {}, "working")),
+		);
+		const second = watch.edge(line);
+		expect(second).not.toBe(first);
+		// A run on it (pending: not failing), then it fails again: new.
+		watch.observe(
+			readInvariant(withPull({ checks: "pending", head: "b" }, {}, "working")),
+		);
+		expect(watch.edge(line)).toBeUndefined();
+		watch.observe(
+			readInvariant(withPull({ checks: "failing", head: "b" }, {}, "working")),
+		);
+		expect(watch.edge(line)).toBeDefined();
+	});
+
+	it("re-fires when the unresolved count grows, not when it shrinks", () => {
+		const { watch } = watchOf();
+		const read = (unresolved: number) =>
+			readInvariant(withPull({ unresolved }, {}, "working"));
+		watch.observe(read(2));
+		const line = watch.due()[0]!;
+		const first = watch.edge(line);
+		watch.observe(read(1));
+		expect(watch.edge(line)).toBe(first);
+		watch.observe(read(2));
+		expect(watch.edge(line)).toBe(first);
+		watch.observe(read(3));
+		expect(watch.edge(line)).not.toBe(first);
+	});
+
+	it("re-fires a reason that clears and comes back, not one that only goes", () => {
+		const { watch } = watchOf();
+		watch.observe(readInvariant(withPull({ checks: "failing", head: "a" })));
+		const line = watch.due()[0]!;
+		const first = watch.edge(line);
+		// The agent works: not_blocked goes, ci_failing stays — no new edge.
+		watch.observe(
+			readInvariant(withPull({ checks: "failing", head: "a" }, {}, "working")),
+		);
+		expect(watch.edge(line)).toBe(first);
+		// It stops again: not_blocked is back — a new edge.
+		watch.observe(readInvariant(withPull({ checks: "failing", head: "a" })));
+		expect(watch.edge(line)).not.toBe(first);
+	});
+});
+
+describe("the ladder: onset, one retry, one rule-based escalation, then nothing", () => {
+	it("in saving, skips the retry: onset, then straight to the escalation", () => {
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => 0,
+		});
+		watch.observe(readInvariant(withPull({ checks: "failing", head: "a" })));
+		const line = watch.due()[0]!;
+		expect(watch.ladder(line, false)).toBe("escalate");
+		expect(watch.ladder(line, false)).toBeUndefined();
+	});
+
+	it("retries once, then escalates, then sends nothing until the state really changes", () => {
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => 0,
+		});
+		const read = (head: string) =>
+			readInvariant(withPull({ checks: "failing", head }));
+		watch.observe(read("a"));
+		const line = watch.due()[0]!;
+		const onset = watch.edge(line);
+		expect(watch.ladder(line)).toBe("retry");
+		expect(watch.due()[0]).toMatchObject({ retry: true });
+		const retry = watch.edge(line);
+		expect(retry).not.toBe(onset);
+		expect(watch.ladder(line)).toBe("escalate");
+		expect(watch.edge(line)).toBe(retry);
+		expect(watch.ladder(line)).toBeUndefined();
+		expect(watch.ladder(line)).toBeUndefined();
+		// A real change: the ladder starts over, from a new onset.
+		watch.observe(read("b"));
+		expect(watch.due()[0]).not.toHaveProperty("retry");
+		expect(watch.ladder(line)).toBe("retry");
+	});
+
+	it("does nothing while CI runs on the head: the outcome decides", () => {
 		const watch = new InvariantWatch({
 			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(
 			readInvariant({
-				items: [],
-				agents: [],
-				tasks: [],
-				plan: [
-					{
-						key: "t3 maybe_done",
-						node: "t3",
-						title: "UI",
-						breach: {
-							clause: "maybe_done",
-							detail: "リンクしたものがすべて閉じた",
-							onset: "PR acme/app#1 がマージされた",
-						},
-					},
-					{
-						key: "g2 stalled",
-						node: "g2",
-						breach: { clause: "stalled", detail: "task=4 が待っている" },
-					},
-				],
-			}),
-		);
-		expect(watch.due().map((event) => eventLine(event, 0))).toEqual([
-			"[task.maybe_done] task=3「UI」 — PR acme/app#1 がマージされた。リンクしたものがすべて閉じた",
-			"[gate.stalled] gate=2 — task=4 が待っている",
-		]);
-		expect(watch.needsAction().map((one) => [one.kind, one.subject])).toEqual([
-			["plan", "plan t3 maybe_done"],
-			["plan", "plan g2 stalled"],
-		]);
-	});
-});
-
-describe("the watch's edge", () => {
-	it("moves when the subject re-enters or its clause changes, not when its facts move", () => {
-		const clock = { now: 5 };
-		const watch = new InvariantWatch({
-			dispatch: () => undefined,
-			now: () => clock.now,
-		});
-		const read = (status: string, checks: "passing" | "failing") =>
-			readInvariant({
-				items: [
-					issue({
+				...withPull({ unresolved: 1 }),
+				agents: [
+					agent({
+						status: "idle",
 						pull: {
 							number: 9,
+							url: PR,
 							state: "open",
 							review: "none",
-							unresolved: 0,
-							checks,
+							unresolved: 1,
+							checks: "pending",
 						},
 					}),
 				],
-				agents: [agent({ status })],
-				tasks: [task()],
-			});
-		watch.observe(read("idle", "passing"));
+			}),
+		);
 		const line = watch.due()[0]!;
-		const first = watch.edge(line);
-		expect(first).toBe("5 idle");
-		watch.observe(read("idle", "passing"));
-		expect(watch.edge(line)).toBe(first);
-		// Its checks failing is status's, not an edge.
-		watch.observe(read("idle", "failing"));
-		expect(watch.edge(line)).toBe(first);
-		watch.observe(read("working", "failing"));
-		expect(watch.edge(line)).toBeUndefined();
-		// Back: since moved, a new edge.
-		clock.now = 9;
-		watch.observe(read("idle", "failing"));
-		expect(watch.edge(line)).toBe("9 idle");
+		expect(watch.subject(line)?.breach.inFlight).toContain("CI が実行中");
+		expect(watch.ladder(line)).toBeUndefined();
+		expect(watch.ladder(line)).toBeUndefined();
+	});
+
+	it("skips the retry while an escalation is open on the task: the person has it", () => {
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => 0,
+		});
+		watch.observe(
+			readInvariant(
+				withPull({ checks: "failing" }, { status: "answer", escalations: [4] }),
+			),
+		);
+		const line = watch.due()[0]!;
+		expect(watch.ladder(line)).toBeUndefined();
+		expect(watch.ladder(line)).toBeUndefined();
+	});
+
+	it("bounds what one onset sends: at most the onset and one retry, whatever the passes", () => {
+		// A property: any sequence of fruitless passes and same-state readings
+		// gives at most two edges (deliveries) and one escalation per onset.
+		for (let seed = 1; seed <= 200; seed++) {
+			let x = seed;
+			const rand = () => {
+				x = (x * 1103515245 + 12345) % 2147483648;
+				return x / 2147483648;
+			};
+			const watch = new InvariantWatch({
+				dispatch: () => undefined,
+				now: () => 0,
+			});
+			const escalated = rand() < 0.3;
+			const inFlight = rand() < 0.2;
+			const read = () =>
+				readInvariant(
+					withPull(
+						{
+							checks: inFlight ? "pending" : "failing",
+							head: "a",
+							unresolved: inFlight ? 1 : 0,
+						},
+						escalated ? { status: "answer", escalations: [1] } : {},
+					),
+				);
+			watch.observe(read());
+			const line = watch.due()[0]!;
+			const edges = new Set([watch.edge(line)]);
+			let escalations = 0;
+			for (let step = 0; step < 30; step++) {
+				if (rand() < 0.5) watch.observe(read());
+				if (watch.ladder(line) === "escalate") escalations += 1;
+				edges.add(watch.edge(line));
+			}
+			expect(edges.size).toBeLessThanOrEqual(escalated || inFlight ? 1 : 2);
+			expect(escalations).toBeLessThanOrEqual(escalated || inFlight ? 0 : 1);
+		}
 	});
 });
 

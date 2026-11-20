@@ -10,7 +10,9 @@
  * over itself and waits for the hand-back.
  *
  * Switched off is apart from both: Agents' access to DevHub's browser is
- * off (the default, and the person's switch in the right area's tab row and the palette),
+ * off (the default — each Workspace has its own switch, off when DevHub
+ * starts and for a new Workspace, kept nowhere — and the person's switch in
+ * the right area's tab row and the palette),
  * so no Agent may act at all — a command in flight stops at its next step,
  * a held CDP command is refused, an `ask` is answered. Nothing else changes:
  * the tabs, their pages and their sessions stay exactly as they are, and the
@@ -53,7 +55,7 @@ export class NotTheAgentsTurn extends Error {}
 
 /** What an Agent is told while the browser is off for Agents. */
 export const OFF_MESSAGE =
-	"the person has DevHub's browser switched off for agents: it accepts nothing from an agent until they switch it on (the Agents switch at the right end of the right area's tab row, or 'Switch Agents' access to the browser' in the command palette).";
+	"the person has this workspace's browser switched off for agents: it accepts nothing from an agent until they switch it on for this workspace (the Agents switch at the right end of the right area's tab row, or 'Switch Agents' access to the browser' in the command palette, with this workspace current). Each workspace has its own switch, and every one is off when DevHub starts.";
 
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";

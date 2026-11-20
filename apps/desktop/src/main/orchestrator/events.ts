@@ -8,25 +8,25 @@
  * dispatcher
  *
  * 1. drops what the `[orchestrator] events` patterns filter out;
- * 2. sends **the person's words** (`escalation_answered`,
- *    `task.human_direct`, `request`: `isHumanInput`) at once, each as a message of
+ * 2. sends **the person's words** (`human.answered`,
+ *    `human.new_request`: `isHumanInput`) at once, each as a message of
  *    its own whose text is what they typed, after the ids naming where it
  *    comes from (`humanMessage`: `esc=12 「…」`) — never inside an event line or the
  *    `event_prompt` template, so the orchestrator reads it as the person's
  *    own input. They are what the person did (`by_person`, `mode.ts`), and
  *    nothing holds them in any mode, off included. With no orchestrator
  *    running the answers wait for one, and so does an agent the person
- *    took back (`agent_unmanaged`); a request is kept by the task store
- *    (`#releaseRequests`); an agent handed over (`agent_managed`) is
+ *    took back (`human.unmanage_agent`); a request is kept by the task store
+ *    (`#releaseRequests`); an agent handed over (`human.manage_agent`) is
  *    dropped — the next start's board says it (`no_task`);
  * 3. keeps the rest **pending** as action items, not a history: **one line
  *    per subject** (`subjectOf`: a task, an item, an agent, a timer,
  *    a usage window, a custom type and text). A newer statement about a
  *    pending subject replaces the older one (`merge`):
  *    a line says how the subject stands now, not what happened to it;
- * 3a. sends **the orchestrator's own wake-ups** (`onTime`: a `timer set`
- *    timer) at once, each its one line as a message of its
- *    own — not batched, not held by the interval or saving. Off turns them
+ * 3a. sends **the person's timers** (`onTime`: `[[orchestrator.timers]]`)
+ *    at once, each its one line as a message of its
+ *    own — not batched. Off turns them
  *    off: one that comes due while off is dropped (`offDrops`), not sent
  *    later;
  * 4. just before delivery, drops what no longer needs attention (`relevant`:
@@ -35,34 +35,28 @@
  *    (below) as **one** delivery — one line per subject
  *    (`eventLine`) as `{EVENT}`, at most `MAX_DELIVERY_LINES` and a last
  *    line counting the rest, and as JSON for `{EVENT_JSON}` only when the
- *    template has it — at most once per `[orchestrator] delivery_interval`,
- *    once the orchestrator can take it: not paused, not in a foreground
- *    turn, nothing of ours still queued for it (`busy`). Background work of
- *    its own (shells, tasks, subagents) does not hold it. A delivery with
- *    nothing to carry is not sent.
+ *    template has it — at once, in full and saving alike: only off holds it.
+ *    The router's turn never does; the handlers' own limits are theirs
+ *    (`forks.ts`). A delivery with nothing to carry is not sent.
  *
- * **Action required: said when it starts, and again while it stands**
- * (`STATE_TYPES`: `task.idle`, `gate.check`, …). None is
- * ever pending: what stands is read off the invariant at each delivery
- * (`standing`), and a subject's line goes when it **enters** the state (it
- * was not so at the last look), when its **reason changes** (`edgeKey`:
- * since when, and the clause — settling and coming back is a new edge),
- * and **again every `[orchestrator] state_resend`** (30m; a gate's check
- * every `GATE_CHECK_EVERY_MS`, on the clock's slots) for as long as it stands — each time the
- * same whole line: the situation, the commands that act on it, and what
- * settles it, assuming the orchestrator remembers nothing. It stops once
- * the subject no longer stands. Every subject that enters is said at least
- * once: one held by a turn, the interval, off or the line cap stays due
- * until it goes, and a subject held across several due re-sends goes once.
+ * **States: said once, on their onset** (`STATE_TYPES`:
+ * `task.needs_handling`, `gate.check`, …). None is ever pending: what
+ * stands is read off the invariant at each delivery (`standing`), and a
+ * subject's line goes when its **edge** moves (`edgeKey`,
+ * `InvariantWatch.edge`): it enters the state, it changes for real (a
+ * reason that was not there, a new failing head, more unresolved threads),
+ * or the ladder retries it once. Nothing is re-sent on a clock but
+ * `gate.check` (`GATE_CHECK_EVERY_MS`, on the clock's slots). Every
+ * subject that enters is said at least once: one held by off or the line
+ * cap stays due until it goes.
  *
- * **One event, one fork.** In full each line goes to a fork of its own
- * (`#send`, `forks.ts`): nothing it reads refers to another line, and none
- * assumes the router remembers an earlier one. Saving sends a delivery's
- * lines to one fork, to pay the fork's read of the router's context once.
+ * **One event, one fork.** Each line goes to a fork of its own (`#send`,
+ * `forks.ts`): nothing it reads refers to another line, and none assumes
+ * the router remembers an earlier one.
  *
- * **The mode** (`mode.ts`): `full` is all of the above; `saving` makes the
- * interval `SAVING_INTERVAL_FACTOR` times as long — it coalesces bursts, and
- * holds nothing else. `off` is the pause below.
+ * **The mode** (`mode.ts`): `full` and `saving` deliver alike, as above;
+ * saving runs fewer handlers at once and says less again (`mode.ts`,
+ * `SAVING_FORK_CAP`). `off` is the pause below.
  *
  * **Paused** (`off`) holds everything but what the person did (above: as
  * in full) and a task that may no longer be needed (`task.obsolete`: at
@@ -73,33 +67,19 @@
  * `timer.elapsed` that comes while off is dropped
  * (`dropped`, reason `off`), never sent later. `resume` sends at once
  * everything held — pending and standing — as one
- * message, whatever the interval, the orchestrator's turn or the pickup
- * wait; the interval counts from there. The sources start again alongside:
+ * message. The sources start again alongside:
  * what their catch-up finds goes with the next delivery.
  *
- * A template that invokes a skill (`/make-progress {EVENT}`) has the CLI
- * expand that skill's whole text into the conversation each time it is
- * sent: Claude Code writes a SKILL.md in full on every `/name`, Codex reads
- * the file again. In full, every delivery invokes it: a model given only a
- * pointer forgets the skill's instructions. In saving (and whatever goes
- * while off) the invocation goes once per context — the first delivery
- * after the orchestrator starts, after each compaction, and in another
- * session (`contextKey`, read through `context`) — and every other one
- * carries a one-line pointer in its place (`skillPointer`), with the lines
- * as before. Every delivery is tracked whatever the mode, so a switch to
- * saving mid-context points to the skill full already invoked. A delivery
- * carrying `init` always invokes it. Where the context cannot be read (a
- * terminal orchestrator), every delivery does. A fork's first message is
- * the same text (`forkMessage` puts DevHub's note after it), so it follows
- * the same rule; its context is the router's, which the fork resumes — a
- * fork's own invocation is not the router's, and is not recorded.
+ * A template that invokes a skill (`/make-progress {EVENT}`) invokes it
+ * with every delivery: a model given only a pointer forgets the skill's
+ * instructions.
  *
  * What the next delivery would send is `preview()`: the same composition
  * (`composeDelivery`) a delivery makes, read off the same state, with
  * nothing marked, logged or changed — for the board's hover card.
  *
  * With no orchestrator assigned there is nobody to tell, and an
- * event is dropped (and kept in the log as dropped): the next start's `init`
+ * event is dropped (and kept in the log as dropped): the next start's `devhub.init`
  * sends it to the board anyway. The person's answers are not: they wait
  * until one runs (and a request is kept by `requests.ts` for the same).
  *
@@ -111,19 +91,17 @@
  */
 
 import type { ReleasedGate } from "../../model/escalations.js";
-import {
-	SAVING_INTERVAL_FACTOR,
-	goesWhileOff,
-	onTime,
-	type OrchestratorMode,
-} from "./mode.js";
+import { goesWhileOff, onTime, type OrchestratorMode } from "./mode.js";
 import {
 	EVENT_JSON_PLACEHOLDER,
 	EVENT_PLACEHOLDER,
+	DEFAULT_SAVING_INTERVAL,
 	eventAllowed,
 	parseInterval,
 	renderEventPrompt,
 } from "../../model/orchestratorSettings.js";
+
+const DEFAULT_SAVING_INTERVAL_MS = parseInterval(DEFAULT_SAVING_INTERVAL)!;
 
 /** An agent, as an event names it: its id (to address it by) and its name. */
 export interface EventAgent {
@@ -155,13 +133,13 @@ export interface EventTask {
 
 export type OrchestratorEvent =
 	/** The orchestrator has just been started (or restarted). */
-	| { readonly type: "init" }
+	| { readonly type: "devhub.init" }
 	/**
 	 * The person answered an escalation: it is closed, and its task is
 	 * 処理中 — the answer is work to carry out. Their words, at once.
 	 */
 	| {
-			readonly type: "escalation_answered";
+			readonly type: "human.answered";
 			readonly task: EventTask;
 			readonly escalationId: number;
 			readonly title: string;
@@ -188,57 +166,32 @@ export type OrchestratorEvent =
 			readonly gatesReleased?: readonly ReleasedGate[];
 	  }
 	/**
-	 * The person talked directly, from its own composer, to an agent the
-	 * orchestrator is responsible for — a managed one, or one bound to an
-	 * open task — and it took that up (went working). A burst to the same
-	 * agent is one event (`DIRECT_QUIET_MS`), its messages in order. The
-	 * person's decision. DevHub has closed the task's open questions with it
-	 * (`closed`: taken as stale, answered with the person's words), and the
-	 * orchestrator tidies the rest of its bookkeeping (`directTidyLines`).
-	 */
-	| HumanDirectEvent
-	/**
 	 * The person handed an agent over to the orchestrator from DevHub's
 	 * window (the row menu's Manage with Orchestrator, `Cmd+Q Shift+M`):
 	 * the orchestrator adopts it — binds it to a task, or makes one — and
 	 * decides its next step. Its own message, at once (`humanMessages`).
 	 */
-	| AgentHandover<"agent_managed">
+	| AgentHandover<"human.manage_agent">
 	/**
 	 * The person took an agent back from the orchestrator (Stop Managing):
 	 * it is theirs again — not to be sent to or resumed, its task binding
 	 * undone. Its own message, at once; while off, or with no orchestrator,
 	 * it waits for one.
 	 */
-	| AgentHandover<"agent_unmanaged">
+	| AgentHandover<"human.unmanage_agent">
 	/**
 	 * A state (`STATE_TYPES`): a condition that holds about a subject, said
-	 * when it starts holding (or its reason changes) and again every
-	 * `[orchestrator] state_resend` while it holds, each time whole.
+	 * once, on its onset (and again only on a real change: `InvariantWatch`).
 	 */
 	| StateEvent
 	/**
-	 * DevHub withdrew a question before the person answered it: its premise
-	 * moved (`withdrawMoved`). Said once; the task, open with nobody moving
-	 * it, is `task.idle` from then on.
-	 */
-	| {
-			readonly type: "escalation.withdrawn";
-			readonly task: EventTask;
-			readonly escalationId: number;
-			readonly title: string;
-			readonly reasons: readonly string[];
-			/** The gates the question took off its task when shown: not put back. */
-			readonly gatesReleased?: readonly ReleasedGate[];
-	  }
-	/**
-	 * The plan review (`planReview.ts`), every `[orchestrator]
-	 * state_resend` (30m) while a task is open: re-check the order and the
+	 * The plan review (`planReview.ts`), every 30m
+	 * (`PLAN_REVIEW_EVERY_MS`) while a task is open: re-check the order and the
 	 * deadlines — every deadline at risk is in it — restructure, re-sort
 	 * the run queue, and say what changed (or "no change" and why).
 	 */
 	| {
-			readonly type: "plan.review";
+			readonly type: "timer.review_plan";
 			/** How many tasks are open. */
 			readonly open: number;
 			/**
@@ -253,11 +206,11 @@ export type OrchestratorEvent =
 			readonly name: string;
 			readonly interval: string;
 			/**
-			 * `session`: the orchestrator set it (`orchestrator timer set`).
-			 * `settings` (or absent): one of the person's
-			 * `[[orchestrator.timers]]`. Either is sent on time (`onTime`).
+			 * One of the person's `[[orchestrator.timers]]`, always: the
+			 * orchestrator sets none (`orchestrator timer set` is gone). Sent
+			 * on time (`onTime`).
 			 */
-			readonly source?: "settings" | "session";
+			readonly source?: "settings";
 	  }
 	/**
 	 * The person's request, from the Orchestrator screen's +: a task made
@@ -265,7 +218,7 @@ export type OrchestratorEvent =
 	 * it — which go at once as their own message (`isHumanInput`).
 	 */
 	| {
-			readonly type: "request";
+			readonly type: "human.new_request";
 			readonly task: EventTask;
 			readonly text: string;
 	  }
@@ -275,10 +228,12 @@ export type OrchestratorEventType = OrchestratorEvent["type"];
 
 /**
  * An agent the person handed to the orchestrator or took back
- * (`agent_managed`, `agent_unmanaged`): who it is and where, and what it was
+ * (`human.manage_agent`, `human.unmanage_agent`): who it is and where, and what it was
  * doing — enough to adopt it, or let go of it, without a call first.
  */
-export interface AgentHandover<T extends "agent_managed" | "agent_unmanaged"> {
+export interface AgentHandover<
+	T extends "human.manage_agent" | "human.unmanage_agent",
+> {
 	readonly type: T;
 	readonly agent: EventAgent;
 	/** Its Workspace as `ws=` names it (`workspaceToken`). */
@@ -293,16 +248,18 @@ export interface AgentHandover<T extends "agent_managed" | "agent_unmanaged"> {
 	readonly request?: string;
 }
 
-/** `agent_managed` or `agent_unmanaged`. */
+/** `human.manage_agent` or `human.unmanage_agent`. */
 export type AgentHandoverEvent =
-	| AgentHandover<"agent_managed">
-	| AgentHandover<"agent_unmanaged">;
+	| AgentHandover<"human.manage_agent">
+	| AgentHandover<"human.unmanage_agent">;
 
 /** The person handed an agent over, or took it back. */
 export function isHandover(
 	event: OrchestratorEvent,
 ): event is AgentHandoverEvent {
-	return event.type === "agent_managed" || event.type === "agent_unmanaged";
+	return (
+		event.type === "human.manage_agent" || event.type === "human.unmanage_agent"
+	);
 }
 
 /** Why a task may no longer be needed (`staleness.ts`'s reasons). */
@@ -318,85 +275,69 @@ export interface EventEscalation {
 	readonly title: string;
 }
 
-/** `task.human_direct`: see `OrchestratorEvent`. */
-export interface HumanDirectEvent {
-	readonly type: "task.human_direct";
-	/** The open task the agent is bound to; absent: it is on none (managed). */
-	readonly task?: EventTask;
-	readonly agent: EventAgent;
-	/** `agent read --since`: the first of the person's messages. */
-	readonly since?: string;
-	/** What they said, in order; absent when it could not be read. */
-	readonly messages?: readonly HumanWords[];
-	/**
-	 * The task's questions DevHub closed with it: the person talked past
-	 * them, so they are taken as stale (`resolveEscalation`, answered with
-	 * the person's words, never withdrawn).
-	 */
-	readonly closed?: readonly EventEscalation[];
-	/** The task's other bound agents, which the instruction may conflict with. */
-	readonly others?: readonly EventAgent[];
-}
-
 /**
  * What DevHub tells the orchestrator comes in three classes
- * (`docs/orchestrator.md`, "Events and states"):
+ * (`docs/orchestrator.md`, "The event types"):
  *
  * - **events (通知)** — said once: a discrete fact (the person's acts,
- *   `init`, a timer, `custom.*`, a question DevHub withdrew), or a
- *   condition whose standing is hard to read as a line of its own: the
- *   plan as a whole, in `plan.review`, the half-hourly re-plan, which
- *   carries every deadline at risk and the run queue to sort;
- * - **states (状態)** — a checkable condition with nothing more to say about
- *   how it began: said when it starts holding, and again every
- *   `[orchestrator] state_resend` (30m) while it holds, each time whole;
- * - **both (両方)** — a condition whose onset has a cause worth telling
- *   once (what freed the task, which pull request merged): said when it
- *   starts holding with that cause (`Breach.onset`), then re-sent as a
- *   plain state while it holds.
+ *   `devhub.init`, a settings timer, `custom.*`), or the plan as a whole in
+ *   `timer.review_plan`, the half-hourly re-plan;
+ * - **states (状態)** — a checkable condition: said once, on its onset, and
+ *   again only on a real change of it (`InvariantWatch`: a reason that was
+ *   not there, a new failing head, more unresolved threads). Never re-sent
+ *   on a clock — `gate.check` keeps its own slots;
+ * - **both (両方)** — a state whose onset has causes worth telling
+ *   (`Breach.onset`): what freed the task, which gate was met, which check
+ *   failed.
  *
- * A fork remembers nothing, so every line stands alone: what it is, why it
- * matters, the subject's facts, what to do (the CLI) and what settles it.
- * The states and the both, one concept each:
+ * Neglect is caught by **the ladder** (`InvariantWatch.ladder`), not by
+ * repetition: a handler pass that ends with the state holding and nothing
+ * moved gets one immediate retry, then a rule-based escalation — at most
+ * three deliveries per onset, and none while an escalation is open on it.
  *
- * - `task.idle` (both) — a task entered 放置 (`model/taskState.ts`):
- *   nothing works on it, nothing is queued or handled for it, it waits
- *   for nothing; its onset says whether it has no agent or its agents
- *   stopped, the slots, and what freed it;
- * - `gate.stalled` — an open gate work waits on, past its expected time;
+ * - `task.needs_handling` (both) — a task with one or more reasons
+ *   (`NeedsHandlingReason`): `not_blocked` (the old 放置), `ci_failing`,
+ *   `unresolved_comments`, `links_closed`, `gate_overdue`;
  * - `gate.check` — the gates DevHub cannot check (`external:`) whose check
- *   is due, all in one line (one look answers many), each answered with
- *   `task gate pass` / `task gate wait --note`;
+ *   is due, all in one line (one look answers many);
  * - `agent.untasked` — a managed agent bound to no open task;
  * - `item.unowned` — an Issue or pull request of the population that no
- *   open task links;
- * - `task.maybe_done` (both) — an open task whose linked Issues and pull
- *   requests are all closed or merged; its onset says which closed.
- *
- * "An open task nobody is moving" is `task.idle`, one kind: a
- * task with an open question is the person's to move (回答待ち); one
- * whose question DevHub withdrew is 放置 again, after
- * `escalation.withdrawn` said why. No state is silenced: one that holds is
- * settled by what its line says (a task kept on after its pull request
- * merged gets an Issue for what remains; an item gets a task, and the run
- * queue's order decides when it runs).
+ *   open task links.
  */
 export const STATE_TYPES = [
-	"task.idle",
-	"gate.stalled",
+	"task.needs_handling",
 	"gate.check",
 	"agent.untasked",
 	"item.unowned",
-	"task.maybe_done",
 ] as const;
 
 export type StateType = (typeof STATE_TYPES)[number];
 
-/** The states whose onset is told as an event too (both). */
-export const BOTH_TYPES: readonly StateType[] = [
-	"task.idle",
-	"task.maybe_done",
-];
+/** The states whose onset is told with its causes (both). */
+export const BOTH_TYPES: readonly StateType[] = ["task.needs_handling"];
+
+/**
+ * Why a task needs handling, each with what resolves it:
+ *
+ * - `not_blocked` — nothing works on it, nothing is queued, it waits on no
+ *   gate or predecessor and no escalation is open on it (the old 放置);
+ * - `ci_failing` — its own pull request's checks fail on its head;
+ * - `unresolved_comments` — its own pull request has unresolved threads;
+ * - `links_closed` — every Issue and pull request it links is closed;
+ * - `gate_overdue` — a mechanical gate before it is past its expected time.
+ *
+ * Only `not_blocked` is exempt behind a gate or with an open escalation:
+ * the rest hold whatever the task waits on.
+ */
+export const NEEDS_HANDLING_REASONS = [
+	"not_blocked",
+	"ci_failing",
+	"unresolved_comments",
+	"links_closed",
+	"gate_overdue",
+] as const;
+
+export type NeedsHandlingReason = (typeof NEEDS_HANDLING_REASONS)[number];
 
 /** A state, as its line says it. */
 export interface StateEvent {
@@ -414,10 +355,15 @@ export interface StateEvent {
 	 */
 	readonly lines?: readonly string[];
 	/**
-	 * How long it holds before it is said again; absent: `[orchestrator]
-	 * state_resend` (`gate.check`: `GATE_CHECK_EVERY_MS`, one cadence).
+	 * How long it holds before it is said again; absent: never
+	 * (`gate.check`: `GATE_CHECK_EVERY_MS`, its own slots).
 	 */
 	readonly resendMs?: number;
+	/**
+	 * The ladder's retry (`InvariantWatch.ladder`): the last handler's pass
+	 * ended with this still holding and nothing moved. Its line says so.
+	 */
+	readonly retry?: true;
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -426,31 +372,25 @@ export function isState(event: OrchestratorEvent): event is StateEvent {
 
 /** Why a subject holds a state. */
 export type NeedsActionClause =
-	| "idle"
+	| "needs_handling"
 	| "unowned"
-	| "stalled"
 	| "untasked"
-	| "check_due"
-	| "maybe_done";
+	| "check_due";
 
 /** The state a subject's clause is. */
 export function stateTypeOf(
-	subject: StateEvent["subject"],
+	_subject: StateEvent["subject"],
 	breach: Breach,
 ): StateType {
 	switch (breach.clause) {
-		case "idle":
-			return "task.idle";
+		case "needs_handling":
+			return "task.needs_handling";
 		case "unowned":
 			return "item.unowned";
 		case "untasked":
 			return "agent.untasked";
-		case "stalled":
-			return "gate.stalled";
 		case "check_due":
 			return "gate.check";
-		case "maybe_done":
-			return "task.maybe_done";
 	}
 }
 
@@ -463,24 +403,40 @@ export interface Breach {
 	readonly detail?: string;
 	/**
 	 * A both-class state's onset (`BOTH_TYPES`): what made it hold, told on
-	 * the line that says it started, left out of its re-sends.
+	 * the line that says it started.
 	 */
 	readonly onset?: string;
+	/** `task.needs_handling`'s reasons, every one that holds. */
+	readonly reasons?: readonly NeedsHandlingReason[];
+	/**
+	 * What its edge is made of (`InvariantWatch`): one token per thing that
+	 * holds (`ci_failing pr=acme/app#9@abc123`), and a count where more is
+	 * new (`unresolved_comments pr=…` → 3). A token that was not there, or a
+	 * count that grew, is a real change and said again; one that drops out
+	 * and comes back too. Absent: the clause alone.
+	 */
+	readonly marks?: Readonly<Record<string, number>>;
+	/**
+	 * Being worked on mechanically right now (`ci_failing`: CI runs on the
+	 * pull request's head): the ladder waits for the outcome.
+	 */
+	readonly inFlight?: string;
 }
 
-/** `unowned`, `stalled`, `behind`: a breach's clause. */
+/**
+ * A breach in a word or two, as the board and `status` show it: its
+ * reasons (`not_blocked,ci_failing`), else its clause (`unowned`).
+ */
 export function breachWords(breach: Breach): string {
-	return breach.clause;
+	return breach.reasons?.join(",") ?? breach.clause;
 }
 
 /** What a clause means, when its subject says no more. */
 const CLAUSE_WORDS: Record<NeedsActionClause, string> = {
-	idle: "誰も進めていない",
+	needs_handling: "対応が必要",
 	unowned: "誰も扱っていない",
-	stalled: "誰も進めていない",
 	untasked: "どのタスクにも紐づいていない",
 	check_due: "満たされていますか？",
-	maybe_done: "もう終わっているかもしれない",
 };
 
 /**
@@ -515,16 +471,14 @@ export interface PlanSubject {
 
 /** Every type DevHub itself emits (`custom.*` is the open family). */
 export const EVENT_TYPES = [
-	"init",
-	"escalation_answered",
-	"task.human_direct",
-	"request",
-	"agent_managed",
-	"agent_unmanaged",
+	"devhub.init",
+	"human.answered",
+	"human.new_request",
+	"human.manage_agent",
+	"human.unmanage_agent",
 	"timer.elapsed",
 	"custom.*",
-	"escalation.withdrawn",
-	"plan.review",
+	"timer.review_plan",
 	...STATE_TYPES,
 ] as const;
 
@@ -541,7 +495,7 @@ export type HumanInputEvent =
 	| Extract<
 			OrchestratorEvent,
 			{
-				type: "escalation_answered" | "task.human_direct" | "request";
+				type: "human.answered" | "human.new_request";
 			}
 	  >
 	| AgentHandoverEvent;
@@ -554,9 +508,8 @@ export function isHumanInput(
 	event: OrchestratorEvent,
 ): event is HumanInputEvent {
 	return (
-		event.type === "escalation_answered" ||
-		event.type === "task.human_direct" ||
-		event.type === "request" ||
+		event.type === "human.answered" ||
+		event.type === "human.new_request" ||
 		isHandover(event)
 	);
 }
@@ -567,9 +520,7 @@ export function isHumanInput(
  * (`waitsForOrchestrator`).
  */
 export function isAnswer(event: OrchestratorEvent): boolean {
-	return (
-		event.type === "escalation_answered" || event.type === "task.human_direct"
-	);
+	return event.type === "human.answered";
 }
 
 /**
@@ -579,13 +530,12 @@ export function isAnswer(event: OrchestratorEvent): boolean {
  * board says it (`no_task`).
  */
 export function waitsForOrchestrator(event: OrchestratorEvent): boolean {
-	return isAnswer(event) || event.type === "agent_unmanaged";
+	return isAnswer(event) || event.type === "human.unmanage_agent";
 }
 
 /**
  * Off turns the timers off: what is left of `event` while off, or undefined
- * when off drops it whole. A `timer.elapsed` (the settings' and `timer set`'s
- * alike) is dropped: the next firing is on its schedule. Everything else is
+ * when off drops it whole. A `timer.elapsed` is dropped: the next firing is on its schedule. Everything else is
  * a state change, and waits as everything does while off (a time gate is
  * met when its time comes, whatever the mode: its task's `task.runnable`
  * waits).
@@ -594,6 +544,29 @@ export function offDrops(
 	event: OrchestratorEvent,
 ): OrchestratorEvent | undefined {
 	return event.type === "timer.elapsed" ? undefined : event;
+}
+
+/**
+ * The standing block every handler's first message carries, and the router's own deliveries, short: look at
+ * every open escalation (DevHub never closes one: withdraw what is moot,
+ * apply what was just learned to the others), and a DevHub feature the
+ * work needs goes to the person, never into DevHub itself.
+ */
+export const STANDING_BLOCK = [
+	"— 毎回: 開いているエスカレーションを (自分のものに限らず) 確認する。前提がなくなったものは escalation withdraw、いま分かったことで決まる・変わるものがあれば対応する (DevHub は質問を自動では閉じない)。",
+	"— DevHub に足りない機能が要るときは、タイトルが「DevHub への要望:」で始まるエスカレーションで人に伝える。DevHub 自体を変更しようとしない。",
+].join("\n");
+
+/** A router delivery's text without its standing block (`withStanding`). */
+export function withoutStanding(text: string): string {
+	return text.endsWith(`\n\n${STANDING_BLOCK}`)
+		? text.slice(0, -STANDING_BLOCK.length - 2)
+		: text;
+}
+
+/** A delivery to the router itself, with the standing block after it. */
+export function withStanding(text: string): string {
+	return `${text}\n\n${STANDING_BLOCK}`;
 }
 
 // --- the line ----------------------------------------------------------------
@@ -670,8 +643,12 @@ function issueRef(item: EventItem): string {
  */
 export function eventLine(event: OrchestratorEvent, now: number): string {
 	const parts = linePartsOf(event, now);
+	const reasons =
+		isState(event) && event.breach.reasons !== undefined
+			? `[${event.breach.reasons.join(",")}]`
+			: "";
 	return [
-		`[${event.type}]`,
+		`[${event.type}${reasons}]`,
 		...parts.head,
 		...(parts.summary === undefined ? [] : [`— ${parts.summary}`]),
 		...(parts.url === undefined ? [] : [parts.url]),
@@ -685,11 +662,18 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 		);
 }
 
+/** The ladder's retry, on the line it re-sends (`StateEvent.retry`). */
+export const RETRY_WORDS =
+	"前回の処理で何も起動・キューイングされなかった。独断で放置しているなら、なぜ起動しないのかをエスカレーションで人に説明すること";
+
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
+	const words =
+		event.retry === true
+			? `${RETRY_WORDS}。${breachLine(event.breach)}`
+			: breachLine(event.breach);
 	// Several gates: each is named on its own line below.
-	if (event.type === "gate.check")
-		return { head: [], summary: breachLine(event.breach) };
+	if (event.type === "gate.check") return { head: [], summary: words };
 	return {
 		head: [
 			subject.kind === "task"
@@ -701,7 +685,7 @@ function needsActionParts(event: StateEvent): LineParts {
 						: `${subject.kind}=${issueRef(subject.item)}`,
 			...(event.ws === undefined ? [] : [`ws=${event.ws}`]),
 		],
-		summary: breachLine(event.breach),
+		summary: words,
 	};
 }
 
@@ -749,48 +733,27 @@ export function releasedWords(
 
 function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 	switch (event.type) {
-		case "init":
+		case "devhub.init":
 			return {
 				head: [],
 				summary:
 					"オーケストレーターが起動しました。devhub --tell board で現状を確認",
 			};
-		case "escalation_answered":
+		case "human.answered":
 			return {
 				head: [
 					taskToken(event.task),
 					`esc=${String(event.escalationId)}${title(event.title)}`,
 					...event.agents.map(agentToken),
 				],
-				summary: `人がこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む`,
+				summary: `人がこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む。${ANSWER_SPREAD}`,
 			};
-		case "task.human_direct":
-			return {
-				head: [
-					...(event.task === undefined ? [] : [taskToken(event.task)]),
-					agentToken(event.agent),
-					...(event.since === undefined ? [] : [`since=${event.since}`]),
-				],
-				summary: "人がエージェントと直接やりとりしました",
-			};
-		case "task.idle":
-		case "gate.stalled":
+		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
 		case "item.unowned":
-		case "task.maybe_done":
 			return needsActionParts(event);
-		case "escalation.withdrawn": {
-			const id = String(event.task.id);
-			return {
-				head: [
-					taskToken(event.task),
-					`esc=${String(event.escalationId)}${title(event.title)}`,
-				],
-				summary: `人に聞いていたこの質問を、人が答える前に DevHub が取り下げた: 前提が変わった (${event.reasons.join("; ")})。人はもうこの質問を見ないので、要る判断なら誰も決めないまま残る。今の状態 (task show ${id}) で、まだ人に決めてもらう必要があれば推奨付きで聞き直す (escalation new --task ${id} …)。要らなければタスクを進める (担当がいなければ task.idle としてまた届く)。${releasedWords(event.task.id, event.gatesReleased, "withdrawn")}`,
-			};
-		}
-		case "plan.review":
+		case "timer.review_plan":
 			return {
 				head: [],
 				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、待ち行列を先にやるべき順に並べ替え (task order T1 T2 …)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く`,
@@ -798,15 +761,15 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.elapsed":
 			return {
 				head: [event.name],
-				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。${event.source === "session" ? "あなたが orchestrator timer set で仕掛けたもの: 仕掛けたときに決めたことをする" : "人が settings に置いたもの: 人の make-progress スキルにあるその時刻の仕事をする"}。ほかに何も要らなければ何もしない`,
+				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。人が settings に置いたもの: 人の make-progress スキルにあるその時刻の仕事をする。ほかに何も要らなければ何もしない`,
 			};
-		case "request":
+		case "human.new_request":
 			return {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
 			};
-		case "agent_managed":
-		case "agent_unmanaged":
+		case "human.manage_agent":
+		case "human.unmanage_agent":
 			return {
 				head: [
 					agentToken(event.agent),
@@ -814,7 +777,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 					...(event.task === undefined ? [] : [taskToken(event.task)]),
 				],
 				summary:
-					event.type === "agent_managed"
+					event.type === "human.manage_agent"
 						? "人が管理下に移しました"
 						: "人が管理から外しました",
 			};
@@ -826,6 +789,14 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 	}
 }
 
+/** What every answer adds: the decision may settle the other open questions too. */
+export const ANSWER_SPREAD =
+	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるなら対応・取り下げすること";
+
+/** What every request adds: it may be an instruction to a task already open. */
+export const REQUEST_FOLD =
+	"既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい";
+
 /**
  * The message the person's words go as. An answer is only the escalation
  * and their text, exactly as typed and uncut, in 「」: `esc=12 「承認する」`
@@ -835,16 +806,13 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
  * (`esc=12 選択肢「承認する」 「…」`). A direct message is `directMessage`.
  */
 export function humanMessage(
-	event: Extract<
-		OrchestratorEvent,
-		{ type: "escalation_answered" | "task.human_direct" }
-	>,
+	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
 	piece: HumanWords | undefined,
 ): string {
-	if (event.type === "escalation_answered") {
+	{
 		const id = String(event.escalationId);
 		if (piece === undefined)
-			return `esc=${id} に人が回答しました (devhub --tell escalation show ${id} で読む)${event.gatesReleased === undefined || event.gatesReleased.length === 0 ? "" : `\n${releasedWords(event.task.id, event.gatesReleased, "answered")}`}`;
+			return `esc=${id} に人が回答しました (devhub --tell escalation show ${id} で読む)${event.gatesReleased === undefined || event.gatesReleased.length === 0 ? "" : `\n${releasedWords(event.task.id, event.gatesReleased, "answered")}`}\n${ANSWER_SPREAD}`;
 		const option =
 			piece.option === undefined || piece.option === piece.text.trim()
 				? ""
@@ -862,79 +830,13 @@ export function humanMessage(
 			event.gatesReleased,
 			"answered",
 		);
-		return `esc=${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}`;
+		return `esc=${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${ANSWER_SPREAD}`;
 	}
-	return directMessage(event);
 }
 
 /**
- * The message a `task.human_direct` goes as: one line naming the task (if
- * any) and the agent by id, no titles, the person's words exactly as typed — several, in
- * the order sent, each under its number — and, after a blank line, what the
- * orchestrator tidies up (`directTidyLines`).
- */
-export function directMessage(event: HumanDirectEvent): string {
-	const agent = shortId(event.agent.id);
-	// The ids only: the tidy-up below names the task's commands by id.
-	const where =
-		event.task === undefined
-			? `agent=${agent}`
-			: `task=${String(event.task.id)} agent=${agent}`;
-	const messages = event.messages ?? [];
-	const words =
-		messages.length === 0
-			? [
-					`${where} に人が直接話しかけました (devhub --tell agent read ${agent}${event.since === undefined ? "" : ` --since ${event.since}`} で読む)`,
-				]
-			: messages.length === 1
-				? [`${where} に人が直接送ったメッセージ:`, messages[0]!.text]
-				: [
-						`${where} に人が直接送ったメッセージ (${String(messages.length)} 通、送った順):`,
-						...messages.flatMap((one, index) => [
-							`[${String(index + 1)}]`,
-							one.text,
-						]),
-					];
-	return [...words, "", ...directTidyLines(event)].join("\n");
-}
-
-/**
- * What the orchestrator does with an instruction the person gave an agent
- * directly: it is the person's decision, the agent has it already, and the
- * bookkeeping around it — the open question, the task, the other agents —
- * is brought in line with it.
- */
-export function directTidyLines(event: HumanDirectEvent): string[] {
-	const agent = shortId(event.agent.id);
-	const head = `整理してください (人の判断です。agent=${agent} には届いているので、同じ指示を送り直さない):`;
-	if (event.task === undefined)
-		return [
-			head,
-			`- このエージェントはどのタスクにも紐づいていません: devhub --tell agent read ${agent} で中身を確かめ、合う開いたタスクがあれば task bind <タスク> ${agent}、なければ task new --title … で作って (計画に置いて) task bind する`,
-			"- 人の判断として記録する: そのタスクのメモの「決めたこと」(task edit --memo) に、ほかの仕事にも効くなら decisions.md にも",
-			"- その指示がほかのタスクやエージェントの作業と食い違うなら、そちらを止めるか指示し直す",
-		];
-	const id = String(event.task.id);
-	const closed = event.closed ?? [];
-	const others = event.others ?? [];
-	return [
-		head,
-		...(closed.length === 0
-			? []
-			: [
-					`- ${closed.map((one) => `esc=${String(one.id)}`).join(", ")} は人の直接の会話で閉じた (古くなった前提。人の言葉が回答として残る)。まだ人に決めてもらうことがあれば、それだけで読める新しい escalation new --task ${id} で聞き直す`,
-				]),
-		`- 人の判断として記録する: task edit ${id} --memo の「決めたこと」に (エスカレーションへの回答と同じ扱い)、ほかの仕事にも効くなら decisions.md にも`,
-		`- タスクを指示に合わせる: メモの次にすること、計画 (task after / task gate new / task deadline ${id})、方針が変わったなら題名 (task edit ${id} --title) とリンク`,
-		others.length === 0
-			? "- 同じタスクのほかのエージェントはいません"
-			: `- 同じタスクのほかのエージェント (${others.map(agentToken).join(", ")}) の作業がこの指示と食い違うなら、止めるか指示し直す`,
-	];
-}
-
-/**
- * The message an agent handed over (`agent_managed`) or taken back
- * (`agent_unmanaged`) goes as: who and where it is, its link, what it was
+ * The message an agent handed over (`human.manage_agent`) or taken back
+ * (`human.unmanage_agent`) goes as: who and where it is, its link, what it was
  * doing, and what the orchestrator does now.
  */
 export function handoverMessage(event: AgentHandoverEvent): string {
@@ -954,7 +856,7 @@ export function handoverMessage(event: AgentHandoverEvent): string {
 		event.task === undefined
 			? undefined
 			: `${taskToken(event.task)} に紐づいています`;
-	if (event.type === "agent_managed") {
+	if (event.type === "human.manage_agent") {
 		const adopt =
 			event.task === undefined
 				? `引き取ってください: 中身を devhub --tell agent read ${agent} で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> ${agent}、なければ devhub --tell task new --title … で作って task bind ${agent} し、次の一手を決める。`
@@ -979,12 +881,10 @@ export function handoverMessage(event: AgentHandoverEvent): string {
 /** The messages one human event goes as: one per piece of their words. */
 export function humanMessages(event: HumanInputEvent): string[] {
 	if (isHandover(event)) return [handoverMessage(event)];
-	if (event.type === "request")
+	if (event.type === "human.new_request")
 		return [
-			`task=${String(event.task.id)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください):\n${event.text}`,
+			`task=${String(event.task.id)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください。${REQUEST_FOLD}):\n${event.text}`,
 		];
-	// A burst of direct messages is one message: the words, then the tidy-up.
-	if (event.type === "task.human_direct") return [directMessage(event)];
 	const pieces = event.answers ?? [];
 	return pieces.length === 0
 		? [humanMessage(event, undefined)]
@@ -1003,28 +903,20 @@ function prKey(pr: EventItem): string {
  */
 export function subjectOf(event: OrchestratorEvent): string {
 	switch (event.type) {
-		case "init":
-			return "init";
-		case "task.human_direct":
-			return event.task === undefined
-				? `agent ${event.agent.id}`
-				: `task ${String(event.task.id)}`;
-		case "escalation_answered":
-		case "request":
+		case "devhub.init":
+			return "devhub.init";
+		case "human.answered":
+		case "human.new_request":
 			return `task ${String(event.task.id)}`;
-		case "agent_managed":
-		case "agent_unmanaged":
+		case "human.manage_agent":
+		case "human.unmanage_agent":
 			return `agent ${event.agent.id}`;
-		case "escalation.withdrawn":
-			return `withdrawn ${String(event.escalationId)}`;
-		case "plan.review":
+		case "timer.review_plan":
 			return "plan review";
-		case "task.idle":
-		case "gate.stalled":
+		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
 		case "item.unowned":
-		case "task.maybe_done":
 			return event.subject.kind === "task"
 				? `task ${String(event.subject.task.id)}`
 				: event.subject.kind === "agent"
@@ -1082,16 +974,6 @@ export interface EventLogEntry {
 
 /** How many events the log keeps. */
 export const EVENT_LOG_SIZE = 200;
-/** How long a batch waits for more before it goes out. */
-export const BATCH_WINDOW_MS = 300;
-/**
- * After a delivery, how long the next one waits for the orchestrator to be
- * seen taking the last one (busy, or the message out of the queue) before it
- * goes anyway.
- */
-export const PICKUP_TIMEOUT_MS = 60_000;
-/** How often a batch held by that wait looks again. */
-const PICKUP_RETRY_MS = 2_000;
 /** The most lines one delivery carries; the rest are counted on a last line. */
 export const MAX_DELIVERY_LINES = 50;
 
@@ -1103,7 +985,8 @@ export interface EventDelivery {
 		readonly event_prompt: string;
 		readonly init_prompt: string | undefined;
 		readonly events: readonly string[];
-		readonly delivery_interval: string;
+		/** `[orchestrator] saving_interval` (`5m`); absent: the default. */
+		readonly saving_interval?: string;
 		/**
 		 * `30m`, or `off` (absent: `off`): how long an action-required
 		 * subject stands before its line is said again.
@@ -1125,16 +1008,15 @@ export interface EventDelivery {
 		events: readonly OrchestratorEvent[],
 	) => boolean;
 	/**
-	 * Which context a message sent to `agentId` now lands in (`contextKey`):
-	 * a skill the template invokes goes once per key. Undefined, or absent:
-	 * unknown, and every batch invokes it.
-	 */
-	readonly context?: (agentId: string) => string | undefined;
-	/**
 	 * Whether `agentId` cannot take a batch now: in a foreground turn, or
 	 * something of ours is still queued for it. Absent: it always can.
 	 */
 	readonly busy?: (agentId: string) => boolean;
+	/**
+	 * Saving's priority: lower goes first — the event's task's place in the
+	 * plan order; an event with no task after every task. Absent: as they came.
+	 */
+	readonly rank?: (event: OrchestratorEvent) => number;
 	/**
 	 * Whether a pending event still needs attention, read off live state just
 	 * before it goes. False: it is dropped as `dropped-stale`. Absent:
@@ -1174,6 +1056,16 @@ export interface EventDelivery {
 interface PendingLine {
 	readonly subject: string;
 	entry: EventLogEntry;
+	/** Past saving's interval: DevHub's repair of its own bug. */
+	atOnce?: true;
+}
+
+/**
+ * What goes at once in saving too, past the interval and the priority
+ * queue: `devhub.init` (the person's acts and the timers never queue).
+ */
+export function savingBypass(event: OrchestratorEvent): boolean {
+	return event.type === "devhub.init";
 }
 
 export class EventDispatcher {
@@ -1188,17 +1080,13 @@ export class EventDispatcher {
 	readonly #log: EventLogEntry[] = [];
 	#seq = 0;
 	#timer: { cancel(): void } | undefined;
-	/** The last delivery, until the orchestrator is seen to have taken it. */
-	#awaiting: { readonly at: number; sawBusy: boolean } | undefined;
-	/** When the last batch went: the next waits `delivery_interval`. */
-	#lastBatchAt: number | undefined;
+	/** When saving last sent a delivery from its queue (`saving_interval`). */
+	#lastSavingAt: number | undefined;
 	/** Each standing subject as its line last went: its edge, and when. */
 	readonly #said = new Map<
 		string,
 		{ readonly key: string; readonly at: number }
 	>();
-	/** The skills a batch invoked in the context `key` (agent and `context`). */
-	#expanded: { readonly key: string; readonly skills: Set<string> } | undefined;
 
 	constructor(private readonly delivery: EventDelivery) {
 		this.#mode = delivery.mode ?? "full";
@@ -1233,12 +1121,39 @@ export class EventDispatcher {
 	queued(): readonly OrchestratorEvent[] {
 		const held = this.held();
 		const subjects = new Set(held.map(subjectOf));
-		return [
+		const all = [
 			...held,
 			...this.#due(this.#standing(), this.#now()).filter(
 				(event) => !subjects.has(subjectOf(event)),
 			),
 		];
+		// Saving: in the order they will go (`#ranked`).
+		return this.#mode === "saving"
+			? this.#ranked(all.map((event) => ({ event }))).map((one) => one.event)
+			: all;
+	}
+
+	/**
+	 * Saving's priority order: by `rank` (the task's place in the plan
+	 * order; no task after every task), then as they came. Stable.
+	 */
+	#ranked<T extends { readonly event: OrchestratorEvent }>(
+		all: readonly T[],
+	): T[] {
+		const rank = this.delivery.rank;
+		if (rank === undefined) return [...all];
+		return all
+			.map((one, at) => ({ one, at, rank: rank(one.event) }))
+			.sort((a, b) => a.rank - b.rank || a.at - b.at)
+			.map((one) => one.one);
+	}
+
+	/** `[orchestrator] saving_interval`: one delivery per this, in saving. */
+	#savingIntervalMs(): number {
+		return (
+			parseInterval(this.delivery.settings().saving_interval ?? "") ??
+			DEFAULT_SAVING_INTERVAL_MS
+		);
 	}
 
 	/** The last `last` events, oldest first, whatever came of them. */
@@ -1251,7 +1166,10 @@ export class EventDispatcher {
 		return eventLine(event, this.#now());
 	}
 
-	dispatch(event: OrchestratorEvent): EventLogEntry {
+	dispatch(
+		event: OrchestratorEvent,
+		options: { readonly atOnce?: boolean } = {},
+	): EventLogEntry {
 		const entry: EventLogEntry = {
 			seq: ++this.#seq,
 			at: this.#now(),
@@ -1298,8 +1216,14 @@ export class EventDispatcher {
 		}
 		const subject = subjectOf(entry.event);
 		const line = this.#lines.find((one) => one.subject === subject);
-		if (line === undefined) this.#lines.push({ subject, entry });
+		if (line === undefined)
+			this.#lines.push({
+				subject,
+				entry,
+				...(options.atOnce === true ? { atOnce: true as const } : {}),
+			});
 		else {
+			if (options.atOnce === true) line.atOnce = true;
 			const earlier = line.entry;
 			earlier.fate = "coalesced";
 			earlier.into = entry.seq;
@@ -1322,19 +1246,16 @@ export class EventDispatcher {
 			return entry;
 		}
 		this.delivery.changed?.();
-		// Full: at once, no batch window. Saving: gathered into one batch.
-		if (this.#mode === "full") this.#flush(false);
-		else this.#schedule(BATCH_WINDOW_MS);
+		// At once, no batch window, in full and saving alike.
+		this.#flush();
 		return entry;
 	}
 
 	/**
 	 * A wake-up the orchestrator set (`onTime`): sent now as its own message
-	 * (`event_prompt` around its one line), not batched, not held by the
-	 * interval, the pickup wait or saving — like the person's words, queued
+	 * (`event_prompt` around its one line), not batched — like the person's words, queued
 	 * for the orchestrator and taken when its turn ends. Re-read first: a
-	 * task that is no longer 待機 is dropped-stale. The batch's interval
-	 * is not moved by it.
+	 * task that is no longer 待機 is dropped-stale.
 	 */
 	#sendOnTime(agentId: string, subject: string): void {
 		const line = this.#lines.find((one) => one.subject === subject);
@@ -1349,15 +1270,12 @@ export class EventDispatcher {
 			return;
 		}
 		const settings = this.delivery.settings();
-		const text = eventsMessage([entry.event], settings, now, {
-			expanded: this.#expandedIn(agentId),
-		});
+		const text = eventsMessage([entry.event], settings, now, {});
 		// A fork's context is not the orchestrator's: the skill is not
 		// invoked in the orchestrator's by it.
 		if (this.delivery.forward?.(agentId, [text], [entry.event]) !== true) {
-			this.delivery.deliver(agentId, text);
+			this.delivery.deliver(agentId, withStanding(text));
 			this.delivery.routed?.([entry.event]);
-			this.#invoked(agentId, [entry.event], settings);
 		}
 		entry.fate = "delivered";
 		entry.settledAt = now;
@@ -1392,10 +1310,8 @@ export class EventDispatcher {
 	 * Go to `mode`. Into off: hold everything but the person's answers, and
 	 * drop the timers as they fire. Out of off: stop holding, and
 	 * deliver at once — the person's held words, then what is pending and
-	 * the change edges not yet told as one message, with no batch window, interval,
-	 * pickup wait or turn to wait for: the person asked for them. The
-	 * interval counts from this delivery. Between full and saving: the
-	 * interval and the gate change, and what waits is looked at again now.
+	 * the change edges not yet told as one message: the person asked for
+	 * them. Between full and saving: what waits is looked at again now.
 	 * How many lines went out.
 	 */
 	setMode(mode: OrchestratorMode): number {
@@ -1410,16 +1326,16 @@ export class EventDispatcher {
 			return 0;
 		}
 		if (from !== "off") {
-			this.#flush(false);
+			this.#flush();
 			this.delivery.changed?.();
 			return 0;
 		}
 		this.delivery.paused?.(false);
+		// Turning on: the first goes at once; the interval counts from it.
+		this.#lastSavingAt = undefined;
 		const count = this.#lines.length + this.#human.length;
 		this.#releaseHuman();
-		this.#awaiting = undefined;
-		this.#lastBatchAt = undefined;
-		const standing = this.#flush(true);
+		const standing = this.#flush();
 		this.delivery.changed?.();
 		return count - this.#lines.length - this.#human.length + standing;
 	}
@@ -1467,12 +1383,6 @@ export class EventDispatcher {
 		}
 	}
 
-	/** `delivery_interval`, made longer in saving (full has none: `#hold`). */
-	#intervalMs(): number {
-		const base = parseInterval(this.delivery.settings().delivery_interval) ?? 0;
-		return this.#mode === "saving" ? base * SAVING_INTERVAL_FACTOR : base;
-	}
-
 	/** A standing line's edge: since when, and its clause. */
 	#edgeOf(event: OrchestratorEvent): string {
 		const key = this.delivery.edgeKey?.(event);
@@ -1490,8 +1400,8 @@ export class EventDispatcher {
 
 	/**
 	 * The standing lines that are due now (`standing`: all of them): each
-	 * edge — new, or its reason changed — and each that has stood its
-	 * `state_resend` since it was last said. One per subject, however many
+	 * edge — new, or changed for real — and each that has stood its own
+	 * cadence (`resendMs`: `gate.check` only) since it was last said. One per subject, however many
 	 * re-sends fell due while it was held. Reads, changes nothing.
 	 */
 	#due(
@@ -1571,11 +1481,10 @@ export class EventDispatcher {
 	 * status moved) and by the batch timer. How many standing lines went.
 	 */
 	flush(): number {
-		return this.#flush(false);
+		return this.#flush();
 	}
 
-	/** `force`: a resume — the interval, the turn and the pickup do not hold it. */
-	#flush(force: boolean): number {
+	#flush(): number {
 		this.#timer?.cancel();
 		this.#timer = undefined;
 		const released = this.#human.length > 0 ? this.#releaseHuman() : 0;
@@ -1597,23 +1506,45 @@ export class EventDispatcher {
 			this.#armResend(standingNow, now);
 			return 0;
 		}
-		const hold = force ? undefined : this.#hold(agentId, now);
-		if (hold !== undefined) {
-			if (hold.kind === "busy") {
-				if (this.#awaiting !== undefined) this.#awaiting.sawBusy = true;
-			} else this.#retry(hold.ms);
-			return 0;
-		}
 		this.#dropStale(now);
 		const all = this.#standing();
-		const standing = this.#due(all, now);
-		const going = [...this.#lines];
+		let standing = this.#due(all, now);
+		let going = [...this.#lines];
+		// Saving: a priority queue with an interval — what bypasses it goes
+		// now, and of the rest only the top (by its task's plan rank), once
+		// per `saving_interval`.
+		let waitMs: number | undefined;
+		if (this.#mode === "saving") {
+			const bypass = going.filter(
+				(line) => line.atOnce === true || savingBypass(line.entry.event),
+			);
+			const ranked = this.#ranked([
+				...going
+					.filter((line) => !bypass.includes(line))
+					.map((line) => ({ line, event: line.entry.event })),
+				...standing.map((event) => ({ line: undefined, event })),
+			]);
+			const wait =
+				this.#lastSavingAt === undefined
+					? 0
+					: this.#lastSavingAt + this.#savingIntervalMs() - now;
+			const top = wait <= 0 ? ranked[0] : undefined;
+			if (top !== undefined) this.#lastSavingAt = now;
+			going = [...bypass, ...(top?.line === undefined ? [] : [top.line])];
+			standing = top !== undefined && top.line === undefined ? [top.event] : [];
+			if (ranked.length > (top === undefined ? 0 : 1))
+				waitMs = Math.max(
+					1_000,
+					top === undefined ? wait : this.#savingIntervalMs(),
+				);
+		}
 		if (going.length === 0 && standing.length === 0) {
+			if (waitMs !== undefined) this.#retry(waitMs);
 			this.delivery.changed?.();
 			this.#armResend(all, now);
 			return 0;
 		}
-		this.#lines.splice(0);
+		for (const line of going) this.#lines.splice(this.#lines.indexOf(line), 1);
 		const lines = [
 			...going,
 			...standing.map((event) => this.#logged(event, now)),
@@ -1624,11 +1555,10 @@ export class EventDispatcher {
 			lines.map((line) => line.entry.event),
 			settings,
 			now,
-			this.#expandedIn(agentId),
 		);
 		const sent = lines.slice(0, plan.events.length);
 		const over = lines.slice(plan.events.length);
-		const forked = this.#send(agentId, plan, settings, now);
+		this.#send(agentId, plan, settings, now);
 		for (const line of sent) {
 			line.entry.fate = "delivered";
 			line.entry.settledAt = now;
@@ -1637,36 +1567,27 @@ export class EventDispatcher {
 			line.entry.fate = "overflow";
 			line.entry.settledAt = now;
 		}
-		this.#lastBatchAt = now;
-		// A batch a fork took is never seen taken by the orchestrator.
-		this.#awaiting =
-			this.delivery.busy === undefined || forked
-				? undefined
-				: { at: now, sawBusy: false };
 		this.#markSaid(
 			sent.map((line) => line.entry.event),
 			now,
 		);
 		this.delivery.delivered?.(sent.map((line) => line.entry.event));
 		this.delivery.changed?.();
-		// Edges past the line cap are still due: they go with the next batch.
-		if (this.#due(all, now).length > 0)
-			this.#retry(
-				this.#mode === "full" ? 0 : Math.max(1_000, this.#intervalMs()),
-			);
+		// Saving: the rest at the interval's end. Edges past the line cap are
+		// still due: they go with the next batch.
+		if (waitMs !== undefined) this.#retry(waitMs);
+		else if (this.#mode !== "saving" && this.#due(all, now).length > 0)
+			this.#retry(0);
 		else this.#armResend(all, now);
 		return standing.length;
 	}
 
 	/**
-	 * Send a delivery's lines. In full, **each line goes to a fork of its
+	 * Send a delivery's lines. **Each line goes to a fork of its
 	 * own** (`forward`, one event a delivery): the fork knows nothing of the
 	 * others, so each line stands alone, and the pool runs them at most
-	 * `FORK_CAP` at once, one at a time per subject. In saving the lines go
-	 * as one delivery — one fork for them all: a fork's first request reads
-	 * the router's whole context (a cache read, but every fork pays it), so
-	 * saving trades that isolation for fewer forks. A line no fork takes
-	 * (forks off, `init`, a Codex router) goes to the router itself, the
+	 * `FORK_CAP` at once, one at a time per subject (fewer in saving). A line no fork takes
+	 * (forks off, `devhub.init`, a Codex router) goes to the router itself, the
 	 * rest of such lines with it, as one message. Whether any fork took one.
 	 */
 	#send(
@@ -1680,14 +1601,13 @@ export class EventDispatcher {
 		const routed: OrchestratorEvent[] = [];
 		let forked = false;
 		if (forward === undefined) routed.push(...plan.events);
-		else if (this.#mode === "saving" || plan.events.length === 1) {
+		else if (plan.events.length === 1) {
 			if (forward(agentId, [plan.batch], plan.events)) forked = true;
 			else routed.push(...plan.events);
 		} else
 			for (const event of plan.events) {
 				const one = eventsMessage([event], settings, now, {
 					more: 0,
-					expanded: this.#expandedIn(agentId),
 				});
 				if (forward(agentId, [one], [event])) forked = true;
 				else routed.push(event);
@@ -1698,33 +1618,31 @@ export class EventDispatcher {
 				? plan.batch
 				: eventsMessage(routed, settings, now, {
 						more: 0,
-						expanded: this.#expandedIn(agentId),
 					});
-		this.delivery.deliver(agentId, text);
+		this.delivery.deliver(agentId, withStanding(text));
 		this.delivery.routed?.(routed);
-		this.#invoked(agentId, routed, settings);
 		return forked;
 	}
 
 	/**
 	 * The router has no session to fork from (a launch, or its session
-	 * went): `init` goes to it itself, at once — not batched, not forked,
-	 * its skill invoked (`init` always is) — so its turn makes one. Off:
+	 * went): `devhub.init` goes to it itself, at once — not batched, not forked,
+	 * its skill invoked (`devhub.init` always is) — so its turn makes one. Off:
 	 * held, and it goes on turning on, before anything else.
 	 */
 	initRouter(): void {
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) return;
 		if (this.paused) {
-			if (!this.#lines.some((line) => line.entry.event.type === "init"))
-				this.dispatch({ type: "init" });
+			if (!this.#lines.some((line) => line.entry.event.type === "devhub.init"))
+				this.dispatch({ type: "devhub.init" });
 			return;
 		}
 		const now = this.#now();
 		const entry: EventLogEntry = {
 			seq: ++this.#seq,
 			at: now,
-			event: { type: "init" },
+			event: { type: "devhub.init" },
 			fate: "delivered",
 			settledAt: now,
 		};
@@ -1734,12 +1652,12 @@ export class EventDispatcher {
 		const settings = this.delivery.settings();
 		this.delivery.deliver(
 			agentId,
-			eventsMessage([entry.event], settings, now, {
-				more: 0,
-				expanded: this.#expandedIn(agentId),
-			}),
+			withStanding(
+				eventsMessage([entry.event], settings, now, {
+					more: 0,
+				}),
+			),
 		);
-		this.#invoked(agentId, [entry.event], settings);
 		this.delivery.changed?.();
 	}
 
@@ -1772,73 +1690,6 @@ export class EventDispatcher {
 		this.delivery.changed?.();
 	}
 
-	/** The context a message to `agentId` lands in now; undefined: unknown. */
-	#contextOf(agentId: string): string | undefined {
-		const context = this.delivery.context?.(agentId);
-		return context === undefined ? undefined : `${agentId}\u0000${context}`;
-	}
-
-	/**
-	 * The skills a message to `agentId` may point to rather than invoke: in
-	 * saving or off, those already invoked in the context it lands in now;
-	 * in full, none (every delivery invokes its skill).
-	 */
-	#expandedIn(agentId: string): ReadonlySet<string> {
-		if (this.#mode === "full") return NONE_EXPANDED;
-		const key = this.#contextOf(agentId);
-		return key !== undefined && this.#expanded?.key === key
-			? this.#expanded.skills
-			: NONE_EXPANDED;
-	}
-
-	/** A batch of `events` went: the skill its template invokes is in that context now. */
-	#invoked(
-		agentId: string,
-		events: readonly OrchestratorEvent[],
-		prompts: EventPrompts,
-	): void {
-		const key = this.#contextOf(agentId);
-		const skill = invokedSkill(templateFor(events, prompts));
-		if (key === undefined || skill === undefined) return;
-		if (this.#expanded?.key !== key)
-			this.#expanded = { key, skills: new Set() };
-		this.#expanded.skills.add(skill);
-	}
-
-	/**
-	 * What holds a batch now, if anything: the interval (`wait` until `at`),
-	 * the orchestrator's turn (`busy`), or the last message not yet seen
-	 * taken (`pickup`, looked at again in `ms`). Reads, changes nothing.
-	 */
-	#hold(
-		agentId: string,
-		now: number,
-	):
-		| { readonly kind: "wait" | "pickup"; readonly ms: number }
-		| { readonly kind: "busy" }
-		| undefined {
-		// Full: every delivery goes the moment it is queued — no interval,
-		// no wait for the router to be seen taking the last one, no wait
-		// for its turn. The handlers' cap, one at a time per subject and the
-		// hold while a task is 処理中 are the only limits (`ForkPool.pump`).
-		if (this.#mode === "full") return undefined;
-		// Saving: at most one batch per `delivery_interval` (× the factor).
-		if (this.#lastBatchAt !== undefined) {
-			const wait = this.#lastBatchAt + this.#intervalMs() - now;
-			if (wait > 0) return { kind: "wait", ms: wait };
-		}
-		if (this.delivery.busy?.(agentId) === true) return { kind: "busy" };
-		// The last message may still be on its way into the queue the
-		// projection reads: wait to see it taken, for a while.
-		if (
-			this.#awaiting !== undefined &&
-			!this.#awaiting.sawBusy &&
-			now - this.#awaiting.at < PICKUP_TIMEOUT_MS
-		)
-			return { kind: "pickup", ms: PICKUP_RETRY_MS };
-		return undefined;
-	}
-
 	/**
 	 * What the next delivery would send if it went now, and when it will go:
 	 * the person's held words, each its own message, then the batch — what is
@@ -1849,12 +1700,29 @@ export class EventDispatcher {
 	preview(): DeliveryPreview {
 		const now = this.#now();
 		const stale = new Set(this.#stale());
-		const going = [
-			...this.#lines
-				.filter((line) => !stale.has(line))
-				.map((line) => line.entry.event),
-			...this.#due(this.#standing(), now),
-		];
+		const live = this.#lines.filter((line) => !stale.has(line));
+		const due = this.#due(this.#standing(), now);
+		let going = [...live.map((line) => line.entry.event), ...due];
+		// Saving: what bypasses its queue, then the queue's top — and when.
+		let at: number | undefined;
+		if (this.#mode === "saving") {
+			const bypass = live
+				.filter(
+					(line) => line.atOnce === true || savingBypass(line.entry.event),
+				)
+				.map((line) => line.entry.event);
+			const ranked = this.#ranked(
+				going
+					.filter((event) => !bypass.includes(event))
+					.map((event) => ({ event })),
+			);
+			const next =
+				this.#lastSavingAt === undefined
+					? now
+					: this.#lastSavingAt + this.#savingIntervalMs();
+			if (bypass.length === 0 && next > now) at = next;
+			going = [...bypass, ...ranked.slice(0, 1).map((one) => one.event)];
+		}
 		const plan = composeDelivery(
 			this.#human.flatMap((entry) =>
 				isHumanInput(entry.event) ? [entry.event] : [],
@@ -1862,24 +1730,14 @@ export class EventDispatcher {
 			going,
 			this.delivery.settings(),
 			now,
-			(() => {
-				const id = this.delivery.orchestrator();
-				return id === undefined ? NONE_EXPANDED : this.#expandedIn(id);
-			})(),
 		);
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) return { ...plan, when: { kind: "nobody" } };
 		if (this.paused) return { ...plan, when: { kind: "paused" } };
 		if (plan.batch === undefined) return plan;
-		const hold = this.#hold(agentId, now);
 		return {
 			...plan,
-			when:
-				hold === undefined
-					? { kind: "now" }
-					: hold.kind === "wait"
-						? { kind: "at", at: now + hold.ms }
-						: { kind: "after_turn" },
+			when: at === undefined ? { kind: "now" } : { kind: "at", at },
 		};
 	}
 
@@ -1938,7 +1796,6 @@ export interface DeliveryPlan {
 export type DeliveryWhen =
 	| { readonly kind: "now" }
 	| { readonly kind: "at"; readonly at: number }
-	| { readonly kind: "after_turn" }
 	| { readonly kind: "paused" }
 	| { readonly kind: "nobody" };
 
@@ -1958,7 +1815,6 @@ export function composeDelivery(
 	lines: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
 	now: number,
-	expanded: ReadonlySet<string> = NONE_EXPANDED,
 ): DeliveryPlan {
 	const events = lines.slice(0, MAX_DELIVERY_LINES);
 	const more = lines.length - events.length;
@@ -1968,7 +1824,7 @@ export function composeDelivery(
 		more,
 		...(events.length === 0
 			? {}
-			: { batch: eventsMessage(events, prompts, now, { more, expanded }) }),
+			: { batch: eventsMessage(events, prompts, now, { more }) }),
 	};
 }
 
@@ -1978,56 +1834,30 @@ export interface EventPrompts {
 	readonly init_prompt: string | undefined;
 }
 
-const NONE_EXPANDED: ReadonlySet<string> = new Set();
-
-/**
- * A template's leading skill invocation — `/make-progress …`, or Codex's
- * `$make-progress …` — as its name; undefined when it starts with text.
- */
-const SKILL_INVOCATION = /^\s*[/$]([A-Za-z0-9][\w.:-]*)(?=\s|$)/u;
-
-export function invokedSkill(template: string): string | undefined {
-	return SKILL_INVOCATION.exec(template)?.[1];
-}
-
-/** What a batch says in place of `/name` when the skill is in the context already. */
-export function skillPointer(skill: string): string {
-	return `(DevHub: /${skill} スキルはこの文脈に展開済みなので、今回は呼び出していません。その手順どおりに次の行を処理してください。手順が文脈に見当たらなければ /${skill} の SKILL.md を読み直してください。)`;
-}
-
-/** The template a batch of `events` goes through: `init_prompt` when it carries `init` (and one is set). */
+/** The template a batch of `events` goes through: `init_prompt` when it carries `devhub.init` (and one is set). */
 export function templateFor(
 	events: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
 ): string {
 	return prompts.init_prompt !== undefined &&
-		events.some((event) => event.type === "init")
+		events.some((event) => event.type === "devhub.init")
 		? prompts.init_prompt
 		: prompts.event_prompt;
 }
 
 /**
- * The message a batch is sent as: `init_prompt` when it carries `init` (and
+ * The message a batch is sent as: `init_prompt` when it carries `devhub.init` (and
  * one is set), else `event_prompt`; `{EVENT}` the lines, one per subject,
  * `{EVENT_JSON}` — only when the template names it — the array. A template
- * that invokes a skill already `expanded` in the context has the invocation
- * replaced by `skillPointer` — never in a batch carrying `init`.
+ * that invokes a skill invokes it every time.
  */
 export function eventsMessage(
 	events: readonly OrchestratorEvent[],
 	prompts: EventPrompts,
 	now: number,
-	options: {
-		readonly more?: number;
-		readonly expanded?: ReadonlySet<string>;
-	} = {},
+	options: { readonly more?: number } = {},
 ): string {
-	const template = shortened(
-		templateFor(events, prompts),
-		events.some((event) => event.type === "init")
-			? NONE_EXPANDED
-			: (options.expanded ?? NONE_EXPANDED),
-	);
+	const template = templateFor(events, prompts);
 	const more = options.more ?? 0;
 	const text = [
 		...events.map((event) => eventLine(event, now)),
@@ -2037,16 +1867,6 @@ export function eventsMessage(
 		? JSON.stringify(events.map(eventJson))
 		: undefined;
 	return renderEventPrompt(template, text, json);
-}
-
-/** `template` with its skill invocation replaced by the pointer, when that skill is `expanded`. */
-function shortened(template: string, expanded: ReadonlySet<string>): string {
-	const match = SKILL_INVOCATION.exec(template);
-	if (match === null || !expanded.has(match[1]!)) return template;
-	const rest = template.slice(match[0].length).replace(/^[ \t]+/u, "");
-	return rest === ""
-		? skillPointer(match[1]!)
-		: `${skillPointer(match[1]!)}\n${rest}`;
 }
 
 export { EVENT_JSON_PLACEHOLDER, EVENT_PLACEHOLDER };

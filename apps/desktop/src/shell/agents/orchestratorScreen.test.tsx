@@ -247,7 +247,7 @@ describe("the Orchestrator board", () => {
     expect(
       within(question).getByText(/このエスカレーションで外したゲート/u),
     ).toHaveTextContent(
-      "このエスカレーションで外したゲート: gate 5 「Bob の承認」",
+      "このエスカレーションで外したゲート: 「Bob の承認」 (gate 5)",
     );
   });
 
@@ -574,6 +574,67 @@ describe("a question, drawn as the conversation draws a message", () => {
     openFull(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
     return document.querySelector<HTMLElement>(".orchestrator-thread")!;
   }
+
+  it("keeps its popover open, on the same node, when a picture opened from it closes by a click", async () => {
+    FILES[`${ESC}/a1-retry.png`] = new Uint8Array([137, 80, 78, 71]);
+    FILES[`${ESC}/a2-backoff.png`] = new Uint8Array([137, 80, 78, 71]);
+    motion(true);
+    const dispatch = mount({ ...BOARD, answer: [TASK] }, WORKSPACES);
+    const node = document.querySelector<HTMLElement>('[data-task-id="9"]')!;
+    fireEvent.click(node);
+    const popover = () =>
+      document.querySelector<HTMLElement>(".orchestrator-graph-popover");
+    const before = popover();
+    expect(before).not.toBeNull();
+    const thumbnail = await waitFor(() => {
+      const found = before!.querySelector<HTMLElement>(
+        ".conversation-image-open",
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const clicked = vi.fn();
+    document.addEventListener("click", clicked);
+    try {
+      for (const close of ["backdrop", "button", "image"] as const) {
+        fireEvent.click(thumbnail);
+        const dialog = document.querySelector<HTMLElement>(
+          ".conversation-lightbox-dialog",
+        )!;
+        expect(dialog).not.toBeNull();
+        dispatch.mockClear();
+        clicked.mockClear();
+        const target =
+          close === "backdrop"
+            ? document.querySelector<HTMLElement>(".conversation-lightbox")!
+            : close === "button"
+              ? within(dialog).getByRole("button", { name: "Close" })
+              : dialog.querySelector<HTMLElement>("img")!;
+        fireEvent.pointerDown(target);
+        fireEvent.mouseDown(target);
+        fireEvent.mouseUp(target);
+        fireEvent.click(target);
+        if (close === "image") {
+          // A click on the picture sizes it; Esc then closes it.
+          expect(
+            document.querySelector(".conversation-lightbox-dialog"),
+          ).not.toBeNull();
+          fireEvent.keyDown(dialog, { key: "Escape" });
+        }
+        expect(document.querySelector(".conversation-lightbox")).toBeNull();
+        // The same popover, on the same node; nothing under it was told.
+        expect(popover()).toBe(before);
+        expect(before).toBeInTheDocument();
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(clicked).not.toHaveBeenCalled();
+      }
+    } finally {
+      document.removeEventListener("click", clicked);
+    }
+    // A press outside it, with no picture open, still closes it.
+    fireEvent.mouseDown(boardSection());
+    expect(popover()).toBeNull();
+  });
 
   it("is typeset as the conversation is: the CJK–Latin spacing on the thread, the quick replies and the answer", () => {
     const thread = open();
@@ -1928,7 +1989,7 @@ describe("the グラフ tab", () => {
     expect(screen.getByRole("heading", { name: "済んだ件" })).toBeVisible();
   });
 
-  it("says in the header 処理中 n/m · 処理待ち k · 確認待ち j · 放置 x", () => {
+  it("says in the header 処理中 n/m · 処理待ち k · 確認待ち j", () => {
     mount({
       ...PLAN,
       plan: {
@@ -1937,7 +1998,6 @@ describe("the グラフ tab", () => {
           running: [2],
           queued: [5],
           pending: [6, 7],
-          idle: [3, 4],
           queue: [],
           limit: 5,
           order: [1, 2, 3],
@@ -1946,7 +2006,7 @@ describe("the グラフ tab", () => {
     });
     toGraph();
     expect(document.querySelector("[data-run]")).toHaveTextContent(
-      "処理中 1/5 · 処理待ち 1 · 確認待ち 2 · 放置 2 · 回答待ち 1",
+      "処理中 1/5 · 処理待ち 1 · 確認待ち 2 · 回答待ち 1",
     );
   });
 
@@ -1955,7 +2015,7 @@ describe("the グラフ tab", () => {
     toGraph();
     const node = (name: RegExp) => screen.getByRole("button", { name });
     expect(node(/#1 本番マイグレーションの実行承認: 回答待ち/u)).toBeVisible();
-    expect(node(/#2 リトライ方針: 放置/u)).toBeVisible();
+    expect(node(/#2 リトライ方針: 確認待ち 1/u)).toBeVisible();
     expect(node(/#3 リリース: 待機、間に合わない/u)).toHaveAttribute(
       "data-risk",
       "late",
@@ -2059,7 +2119,7 @@ describe("the グラフ tab", () => {
             after: [],
             before: ["t3"],
             queue: { position: 2, scheduled: false },
-            place: { kind: "idle" },
+            place: { kind: "pending", order: 1 },
           },
         }),
       ],
@@ -2067,7 +2127,7 @@ describe("the グラフ tab", () => {
     toGraph();
     dispatch.mockClear();
     const node = screen.getByRole("button", {
-      name: /#2 リトライ方針: 放置/u,
+      name: /#2 リトライ方針: 確認待ち 1/u,
     });
     expect(node).toHaveAttribute("aria-haspopup", "dialog");
     fireEvent.click(node);
@@ -2079,8 +2139,8 @@ describe("the グラフ tab", () => {
       drawn: true,
     });
     const popover = screen.getByRole("dialog", { name: /#2 リトライ方針/u });
-    expect(popover).toHaveTextContent("放置");
-    expect(popover).toHaveTextContent("状態放置");
+    expect(popover).toHaveTextContent("確認待ち 1");
+    expect(popover).toHaveTextContent("状態確認待ち 1");
     expect(popover.querySelector("strong")).toHaveTextContent("次");
     // Issues on rows of their own, above the pull requests; the rest chips.
     const lists = within(popover).getAllByRole("list", {
@@ -2100,7 +2160,7 @@ describe("the グラフ tab", () => {
     // What is after it: a way there, which moves the popover.
     dispatch.mockClear();
     fireEvent.click(
-      within(popover).getByRole("button", { name: /#3 リリース/u }),
+      within(popover).getByRole("button", { name: /リリース \(#3\)/u }),
     );
     expect(dispatch).toHaveBeenCalledWith({
       type: "show_orchestrator_view",
@@ -2175,6 +2235,151 @@ describe("the グラフ tab", () => {
       popover.querySelector(".orchestrator-popover-note"),
     ).toHaveTextContent(url);
     expect(popover).toHaveTextContent("手順を読む ".repeat(10).trim());
+  });
+
+  it("links a URL an external gate waits on, in its popover's list, and opens it outside", () => {
+    const url = "https://example.com/deploys/42";
+    const { stalled: _stalled, ...gate } = PLAN.plan.gates[0]!;
+    mount({
+      ...PLAN,
+      plan: {
+        gates: [
+          {
+            ...gate,
+            conditions: [
+              {
+                words: `external '${url} が緑'`,
+                short: `「${url.slice(0, 24)}」`,
+                full: `「${url} が緑」`,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /gate 1/u }));
+    const popover = screen.getByRole("dialog", { name: /gate 1/u });
+    const item = popover.querySelector(".orchestrator-popover-facts li")!;
+    const link = within(item as HTMLElement).getByRole("button", {
+      name: /example\.com/u,
+    });
+    link.focus();
+    expect(link).toHaveFocus();
+    fireEvent.click(link);
+    expect(openExternalUrl).toHaveBeenCalledWith(url);
+  });
+
+  /** PLAN with its gate's pull request read, titled or not. */
+  function titledGate(title: string | undefined): OrchestratorBoardWire {
+    const gate = PLAN.plan.gates[0]!;
+    const condition = gate.conditions[0]!;
+    const waiting = PLAN.waiting[0]!;
+    return {
+      ...PLAN,
+      waiting: [
+        {
+          ...waiting,
+          plan: {
+            ...waiting.plan,
+            after: waiting.plan.after.map((one) =>
+              one.ref === "g1"
+                ? { ...one, urls: ["https://github.com/acme/app/pull/9"] }
+                : one,
+            ),
+          },
+        },
+      ],
+      plan: {
+        gates: [
+          {
+            ...gate,
+            conditions: [
+              {
+                ...condition,
+                item: {
+                  url: "https://github.com/acme/app/pull/9",
+                  kind: "pr",
+                  state: "open",
+                  ...(title === undefined ? {} : { title }),
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+  }
+
+  it("names a gate's pull request by its title: the heading, its row, the chips elsewhere", () => {
+    mount(titledGate("Fix the login race"));
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /gate 1/u }));
+    const popover = screen.getByRole("dialog", { name: /gate 1/u });
+    expect(
+      popover.querySelector(".orchestrator-popover-heading"),
+    ).toHaveTextContent("#9 が変わったら「Fix the login race」");
+    // The id small beside the heading.
+    expect(
+      popover.querySelector(
+        ".orchestrator-popover-title .orchestrator-card-id",
+      ),
+    ).toHaveTextContent("gate 1");
+    // Its item on the shared row, with its title.
+    expect(popover.querySelector(".orchestrator-pull")).not.toBeNull();
+    expect(popover).toHaveTextContent("Fix the login race");
+    // The task waiting on it names it in its 前 chips by the title.
+    fireEvent.keyDown(popover, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /#3 リリース/u }));
+    const task = screen.getByRole("dialog", { name: /#3 リリース/u });
+    expect(
+      within(task).getByRole("button", { name: /Fix the login race/u }),
+    ).toBeVisible();
+  });
+
+  it("falls back to the condition and the link's id when the title is unknown", () => {
+    mount(titledGate(undefined));
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /gate 1/u }));
+    const popover = screen.getByRole("dialog", { name: /gate 1/u });
+    expect(
+      popover.querySelector(".orchestrator-popover-heading"),
+    ).toHaveTextContent("#9 が変わったら (changed acme/app#9)");
+    expect(popover).toHaveTextContent("acme/app#9");
+  });
+
+  it("names a task's predecessors as title (id), and the id alone when untitled", () => {
+    const waiting = PLAN.waiting[0]!;
+    mount({
+      ...PLAN,
+      waiting: [
+        {
+          ...waiting,
+          plan: {
+            ...waiting.plan,
+            after: [
+              { ...waiting.plan.after[0]!, title: "下準備" },
+              {
+                ref: "t8",
+                kind: "task",
+                satisfied: true,
+                short: "#8 の後",
+                words: "task=8",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /#3 リリース/u }));
+    const popover = screen.getByRole("dialog", { name: /#3 リリース/u });
+    expect(popover).toHaveTextContent("リトライ方針 (#2)");
+    expect(popover).toHaveTextContent("#8 (完了)");
+    // The heading is the title, the id small beside it.
+    expect(
+      popover.querySelector(".orchestrator-popover-heading"),
+    ).toHaveTextContent("リリース");
   });
 
   /** PLAN with question #1's contact agent `a1`, in the state given, and a link. */
@@ -2322,7 +2527,7 @@ describe("the グラフ tab", () => {
     );
     // The gates asking took off the task, named.
     expect(body).toHaveTextContent(
-      "このエスカレーションで外したゲート: gate 5 「Bob の承認」",
+      "このエスカレーションで外したゲート: 「Bob の承認」 (gate 5)",
     );
     // The answer is pinned under the scrolled body, not in it.
     const answer = within(popover).getByRole("textbox", {
@@ -2423,7 +2628,7 @@ describe("the グラフ tab", () => {
     const popover = screen.getByRole("dialog", { name: /gate 1/u });
     expect(popover).toHaveTextContent("changed acme/app#9");
     expect(popover).toHaveTextContent("upstream maintainer");
-    expect(popover).toHaveTextContent("待っているもの#3 リリース");
+    expect(popover).toHaveTextContent("待っているものリリース (#3)");
     // Its target is a link to the pull request.
     expect(
       within(popover).getByRole("button", { name: /app#9|acme\/app/u }),

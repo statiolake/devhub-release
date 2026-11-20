@@ -96,15 +96,21 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"[task.idle]",
-			"[task.idle]",
-			"[gate.stalled]",
+			"[task.needs_handling[not_blocked]]",
+			"not_blocked",
+			"ci_failing",
+			"unresolved_comments",
+			"links_closed",
+			"gate_overdue",
 			"[agent.untasked]",
 			"[item.unowned]",
-			"[task.maybe_done]",
+			"前回の処理で何も起動・キューイングされなかった",
+			"DevHub が起票するエスカレーション",
+			"この判断が他の開いているエスカレーションにも当てはまらないか確認し",
+			"既存のタスクへの指示として統合できるなら",
 			"**通知 (一度だけ)**",
 			"**状態 (始まったときに一度)**",
-			"**両方 (始まりを通知し、その後は状態)**",
+			"(両方: 始まりの行は原因を言う)",
 			"再送はない",
 			"task order",
 			"max_running",
@@ -120,7 +126,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"DevHub への要望:",
 			"「解決: …」",
 			"[gate.check]",
-			"[plan.review]",
+			"[timer.review_plan]",
 			"--rev",
 			"DevHub は取り下げない",
 			"前提が変わっていた",
@@ -289,27 +295,26 @@ describe("the /devhub-orchestrator skill", () => {
 			"escalation withdraw",
 			"{EVENT}",
 			"{EVENT_JSON}",
-			"init",
-			"escalation_answered",
-			"task.idle",
-			"task.idle",
-			"gate.stalled",
+			"devhub.init",
+			"human.answered",
+			"task.needs_handling",
+			"task.needs_handling",
+			"task.needs_handling",
 			"agent.untasked",
 			"item.unowned",
-			"task.maybe_done",
-			"escalation.withdrawn",
+			"task.needs_handling",
+			"human.new_request",
 			"--json status",
 			"task order",
 			"max_running",
 			"auto_off",
 			"task gate wait G",
-			"state_resend",
+			"timer.review_plan",
 			"gate.check",
-			"plan.review",
+			"timer.review_plan",
 			"別の fork が処理する",
 			"pr=",
 			"fork",
-			"delivery_interval",
 			"timer.elapsed",
 			"custom.",
 			"orchestrator events",
@@ -344,7 +349,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/作れない|断る/u);
-			expect(text).toContain("gate.stalled");
+			expect(text).toContain("task.needs_handling");
 			expect(text).toContain("--rev");
 			// A merge conflict is an ordinary task between the two.
 			expect(text).toContain("--after A --before B");
@@ -388,9 +393,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"状態は計画とキューから決まり、手で付けない",
 		);
-		expect(ORCHESTRATOR_CHARTER).toContain(
-			"待っている側ではなくそこを知らせる",
-		);
+		expect(ORCHESTRATOR_CHARTER).toContain("待っている側ではなくそこを動かす");
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"安全な推奨がないなら、その質問はまだ早い",
 		);
@@ -432,10 +435,10 @@ describe("the /devhub-orchestrator skill's event table", () => {
 				breach: { clause: "unowned" },
 			},
 			{
-				type: "task.idle",
+				type: "task.needs_handling",
 				subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
 				ws: "login-fix",
-				breach: { clause: "stalled" },
+				breach: { clause: "needs_handling", reasons: ["not_blocked"] },
 			},
 			{
 				type: "agent.untasked",

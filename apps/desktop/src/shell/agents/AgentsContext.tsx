@@ -16,9 +16,11 @@
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import type {
@@ -81,6 +83,31 @@ export function useAgents(): AgentsValue {
     throw new Error("useAgents must be used inside AgentsProvider");
   }
   return value;
+}
+
+/**
+ * One part of `useAgents()`: what reads only the board, or only
+ * `reportFailure`, is not drawn again by every app snapshot.
+ */
+export function useAgentsPart<K extends keyof AgentsValue>(
+  key: K,
+): AgentsValue[K] {
+  return Agents.usePart(key);
+}
+
+const noSubscribe = () => () => undefined;
+
+/**
+ * `useAgentsPart`, or undefined outside the provider: for a part drawn
+ * both on the screen and alone (a fork's row in a test).
+ */
+export function useAgentsPartIfAny<K extends keyof AgentsValue>(
+  key: K,
+): AgentsValue[K] | undefined {
+  const store = useContext(Agents.Context);
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, () =>
+    store === undefined ? undefined : store.get()[key],
+  );
 }
 
 export function AgentsProvider({ children }: { children: ReactNode }) {

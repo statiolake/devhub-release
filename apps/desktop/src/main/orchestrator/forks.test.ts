@@ -1,3 +1,5 @@
+import { SAVING_FORK_CAP } from "./mode.js";
+import { ANSWER_SPREAD, withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
@@ -36,7 +38,7 @@ const tick = async () => {
 
 function answered(id: number, task: number, text: string): OrchestratorEvent {
 	return {
-		type: "escalation_answered",
+		type: "human.answered",
 		task: { id: task },
 		escalationId: id,
 		title: "q",
@@ -47,9 +49,9 @@ function answered(id: number, task: number, text: string): OrchestratorEvent {
 
 function needs(task: number): OrchestratorEvent {
 	return {
-		type: "task.idle",
+		type: "task.needs_handling",
 		subject: { kind: "task", task: { id: task, title: `t${String(task)}` } },
-		breach: { clause: "stalled" },
+		breach: { clause: "needs_handling" },
 	};
 }
 
@@ -66,6 +68,8 @@ function pool(
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
 		stale?: (events: readonly OrchestratorEvent[]) => boolean;
+		/** How many may run at once (saving's cap). */
+		cap?: () => number;
 	} = {},
 ) {
 	const inits: string[] = [];
@@ -82,6 +86,7 @@ function pool(
 		session: options.sessionless !== true,
 	};
 	const ports: ForkPorts = {
+		...(options.cap === undefined ? {} : { cap: options.cap }),
 		enabled: () => state.enabled,
 		problem: () => options.problem,
 		busy: () => state.busy,
@@ -98,7 +103,7 @@ function pool(
 		},
 		finished: (id) => Promise.resolve(summaries.get(id)),
 		close: (id) => closed.push(id),
-		deliver: (_agent, text) => routed.push(text),
+		deliver: (_agent, text) => routed.push(withoutStanding(text)),
 		...(options.stale === undefined ? {} : { stale: options.stale }),
 		dropped: (events) => dropped.push(...events),
 		needsSession: (id) => inits.push(id),
@@ -188,7 +193,9 @@ describe("the words", () => {
 			key: "esc=12",
 			label: "esc=12 の対応",
 		});
-		expect(forkSubject([needs(3)]).label).toBe("task=3 [task.idle] の対応");
+		expect(forkSubject([needs(3)]).label).toBe(
+			"task=3 [task.needs_handling] の対応",
+		);
 		expect(forkSubject([needs(3), needs(4)]).label).toBe("イベント 2 件の対応");
 	});
 
@@ -282,6 +289,19 @@ describe("the pool", () => {
 		expect(run.routed).toHaveLength(1);
 	});
 
+	it("runs at most saving's cap at once, and more when the cap rises", async () => {
+		const cap = { now: SAVING_FORK_CAP };
+		const run = pool({ cap: () => cap.now });
+		for (let n = 1; n <= FORK_CAP + 1; n++)
+			run.forks.offer(ORCH, delivery(answered(n, n, "はい")));
+		await tick();
+		expect(run.started).toHaveLength(SAVING_FORK_CAP);
+		cap.now = FORK_CAP;
+		run.forks.pump();
+		await tick();
+		expect(run.started).toHaveLength(FORK_CAP);
+	});
+
 	it("runs at most FORK_CAP at once and queues the rest", async () => {
 		const run = pool();
 		for (let n = 1; n <= FORK_CAP + 2; n++)
@@ -303,11 +323,11 @@ describe("the pool", () => {
 		await tick();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"esc=1 の対応",
-			"task=8 [task.idle] の対応",
+			"task=8 [task.needs_handling] の対応",
 		]);
 		await run.finish("fork-1", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
-			"task=7 [task.idle] の対応",
+			"task=7 [task.needs_handling] の対応",
 		);
 	});
 
@@ -330,7 +350,7 @@ describe("the pool", () => {
 		// Then the rest, in the order they came.
 		await run.finish("fork-3", "ok");
 		expect(run.started.map((one) => one.label).at(-1)).toBe(
-			"task=10 [task.idle] の対応",
+			"task=10 [task.needs_handling] の対応",
 		);
 	});
 
@@ -340,7 +360,7 @@ describe("the pool", () => {
 			stale: (events) =>
 				events.every(
 					(one) =>
-						one.type === "task.idle" &&
+						one.type === "task.needs_handling" &&
 						gone.has(one.subject.kind === "task" ? one.subject.task.id : 0),
 				),
 		});
@@ -374,7 +394,9 @@ describe("the pool", () => {
 		const codex = pool({ problem: "a codex orchestrator has no session" });
 		expect(codex.forks.offer(ORCH, delivery(answered(1, 1, "x")))).toBe(false);
 		const init = pool();
-		expect(init.forks.offer(ORCH, delivery({ type: "init" }))).toBe(false);
+		expect(init.forks.offer(ORCH, delivery({ type: "devhub.init" }))).toBe(
+			false,
+		);
 
 		const failing = pool({ startFails: true });
 		const one = delivery(answered(1, 1, "x"));
@@ -527,6 +549,8 @@ describe("the service with forks", () => {
 			launch?: boolean;
 			/** The invariant held over the task agents (`task.idle`). */
 			invariant?: boolean;
+			/** Every fork fails to launch. */
+			startFails?: boolean;
 		} = {},
 	) {
 		const router = { session: options.launch !== true };
@@ -550,19 +574,20 @@ describe("the service with forks", () => {
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
-				delivery_interval: "10s",
 				fork_deliveries: options.forkDeliveries ?? true,
 			}),
 			startProblem: () => undefined,
 			deliver: (agent, text) => {
-				sent.push(text);
-				to.push([agent, text]);
+				sent.push(withoutStanding(text));
+				to.push([agent, withoutStanding(text)]);
 			},
 			busy: () => false,
 			publish: () => undefined,
 			forks: {
 				problem: () => undefined,
 				start: (request) => {
+					if (options.startFails === true)
+						return Promise.reject(new Error("claude: spawn failed"));
 					if (!router.session)
 						return Promise.reject(
 							new NoRouterSession("the orchestrator has no session yet"),
@@ -617,11 +642,49 @@ describe("the service with forks", () => {
 	const BODY =
 		"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない";
 
+	it("raises a handler that could not start as a DevHub bug, once per task: repeats are counted on it", async () => {
+		const run = world({ startFails: true });
+		run.service.assign(ORCH);
+		run.service.observe();
+		const task = run.service.newTask({ title: "移行" });
+		const one = run.service.raise({
+			recommendation: { text: "承認する", reversible: true },
+			taskId: task.id,
+			title: "本番DB",
+			markdown: BODY,
+		});
+		await run.service.answer(one.id, "承認する");
+		await tick();
+		await tick();
+		const bugs = () =>
+			run.service
+				.escalations()
+				.filter((esc) => esc.title.startsWith("DevHub の不具合"));
+		expect(bugs().map((esc) => esc.rule)).toEqual([
+			`devhub-bug handler_start_failed task=${String(task.id)}`,
+		]);
+		expect(bugs()[0]!.question.markdown).toContain("claude: spawn failed");
+		// The same again: no second escalation, its count goes up.
+		run.service.events.dispatch({
+			type: "custom.retry",
+			text: `task=${String(task.id)}`,
+		});
+		run.service.events.dispatch({
+			type: "human.new_request",
+			task: { id: task.id, title: "移行" },
+			text: "もう一度",
+		} as OrchestratorEvent);
+		await tick();
+		await tick();
+		expect(bugs()).toHaveLength(1);
+		expect(bugs()[0]!.repeats?.count).toBe(2);
+	});
+
 	it("sends init to the orchestrator, and forks an answer instead of sending it", async () => {
 		const run = world();
 		run.service.assign(ORCH);
 		run.service.observe();
-		expect(run.sent.join("\n")).toContain("[init]");
+		expect(run.sent.join("\n")).toContain("[devhub.init]");
 		run.sent.length = 0;
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
@@ -672,7 +735,8 @@ describe("the service with forks", () => {
 			agentId: WORKER,
 		});
 		const stalled = () =>
-			run.service.taskWire(run.service.task(task.id)!).needsAction === "idle";
+			run.service.taskWire(run.service.task(task.id)!).needsAction ===
+			"not_blocked";
 		const state = () => run.service.taskStates().get(task.id)?.kind;
 		await run.service.answer(one.id, "承認する");
 		await tick();
@@ -745,7 +809,9 @@ describe("the service with forks", () => {
 		await run.service.answer(one.id, "承認する");
 		await tick();
 		expect(run.started).toEqual([]);
-		expect(run.sent).toEqual([`esc=${String(one.id)} 「承認する」`]);
+		expect(run.sent).toEqual([
+			`esc=${String(one.id)} 「承認する」\n${ANSWER_SPREAD}`,
+		]);
 	});
 	describe("a state still holding when its fork's turn ended", () => {
 		/** A task nobody is on: task.idle, forked. */
@@ -759,7 +825,7 @@ describe("the service with forks", () => {
 			run.service.events.flush();
 			await tick();
 			expect(run.started.map((one) => one.label)).toEqual([
-				`task=${String(task.id)} [task.idle] の対応`,
+				`task=${String(task.id)} [task.needs_handling] の対応`,
 			]);
 			return { run, task };
 		}
@@ -776,58 +842,65 @@ describe("the service with forks", () => {
 			await tick();
 		};
 
-		it("re-queues task.idle exactly once, at once, for a fresh handler, with no follow-up in the spent one", async () => {
+		it("re-queues task.needs_handling exactly once, at once, for a fresh handler, with no follow-up in the spent one", async () => {
 			const { run, task } = await unowned();
 			await run.turn("fork-1");
 			await settleAll(run);
 			expect(followUps(run)).toHaveLength(0);
 			expect(run.service.isFork("fork-1")).toBe(false);
-			const label = `task=${String(task.id)} [task.idle] の対応`;
+			const label = `task=${String(task.id)} [task.needs_handling] の対応`;
 			expect(labels(run)).toEqual([label, label]);
 		});
 
-		it("waits for state_resend after a second fruitless pass, and never loops", async () => {
+		it("raises a rule-based escalation after a second fruitless pass, then sends nothing more", async () => {
 			const { run, task } = await unowned();
 			await run.turn("fork-1");
 			await settleAll(run);
-			for (let pass = 0; pass < 5; pass++) {
-				await run.turn("fork-2");
-				await settleAll(run);
-			}
+			// The retry says nothing moved, and to explain by escalation.
+			expect(run.started[1]!.text).toContain(
+				"前回の処理で何も起動・キューイングされなかった",
+			);
+			await run.turn("fork-2");
+			await settleAll(run);
+			const raised = run.service
+				.escalations()
+				.filter((one) => one.byDevhub === true);
+			expect(raised).toHaveLength(1);
+			expect(raised[0]).toMatchObject({
+				taskId: task.id,
+				rule: `ladder task=${String(task.id)} task.needs_handling[not_blocked]`,
+				recommendation: { reversible: true },
+			});
+			expect(raised[0]!.title).toContain(
+				`task=${String(task.id)} が 対応必要 (not_blocked) のまま、オーケストレーターが2回処理しても起動もエスカレーションもされなかった`,
+			);
+			for (let pass = 0; pass < 5; pass++) await settleAll(run);
 			expect(labels(run)).toHaveLength(2);
-			// Said, handled twice, nothing queued: 放置 until state_resend.
-			expect(run.service.taskStates().get(task.id)).toEqual({ kind: "idle" });
-			// Nothing says it again on a clock.
+			// The escalation exempts not_blocked: 回答待ち, nothing on a clock.
+			expect(run.service.taskStates().get(task.id)).toEqual({ kind: "answer" });
 			run.clock.now += 31 * 60_000;
 			await settleAll(run);
 			expect(
-				labels(run).filter((one) => one.includes("task.idle")),
+				labels(run).filter((one) => one.includes("task.needs_handling")),
 			).toHaveLength(2);
+			// DevHub never closes it.
+			expect(run.service.escalation(raised[0]!.id)?.withdrawn).toBeUndefined();
 		});
 
-		it("gets its one immediate retry back after a real change of state", async () => {
-			const { run, task } = await unowned();
+		it("starts over from a new onset after a real change of state", async () => {
+			const { run } = await unowned();
 			await run.turn("fork-1");
 			await settleAll(run);
 			await run.turn("fork-2");
 			await settleAll(run);
 			expect(labels(run)).toHaveLength(2);
-			// An agent takes it up and stops: a new episode, said at once.
-			run.agents.push({
-				id: WORKER,
-				name: "worker",
-				workspaceId: "w",
-				workspaceLabel: "w",
-				status: "working",
-				stopping: false,
-			});
-			run.service.bindTask(task.id, [WORKER]);
-			await settleAll(run);
-			const at = run.agents.findIndex((one) => one.id === WORKER);
-			run.agents[at] = { ...run.agents[at]!, status: "idle" };
+			// The orchestrator closes DevHub's question: 放置 again, a new onset.
+			const [raised] = run.service
+				.escalations()
+				.filter((one) => one.byDevhub === true);
+			run.service.withdraw(raised!.id, "見た");
 			await settleAll(run);
 			expect(labels(run)).toHaveLength(3);
-			// And its fruitless pass is retried once more.
 			await run.turn("fork-3");
 			await settleAll(run);
 			expect(labels(run)).toHaveLength(4);
@@ -902,8 +975,8 @@ describe("the service with forks", () => {
 			run.service.events.flush();
 			await tick();
 			expect(ask(run, task.id, "fork-1").cause).toEqual({
-				kinds: ["task.idle"],
-				words: `task.idle task=${String(task.id)}`,
+				kinds: ["task.needs_handling"],
+				words: `task.needs_handling task=${String(task.id)}`,
 				fork: "fork-1",
 			});
 		});
@@ -1025,10 +1098,9 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "/make-progress {EVENT}",
-				delivery_interval: "10s",
 			}),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => sent.push(withoutStanding(text)),
 			busy: () => false,
 			publish: () => undefined,
 			forks: {
@@ -1065,7 +1137,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		service.setMode("full");
 		await tick();
 		expect(sent).toHaveLength(1);
-		expect(sent[0]).toMatch(/^\/make-progress \[init\]/u);
+		expect(sent[0]).toMatch(/^\/make-progress \[devhub\.init\]/u);
 		expect(started).toEqual([]);
 		// Its turn on init ends with a session: what waited is forked.
 		router.status = "working";
@@ -1076,8 +1148,26 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		await tick();
 		// The person's answer first; then what came on turning on.
 		expect(started[0]).toBe("esc=1 の対応");
-		expect(service.eventLog(50).filter((e) => e.type === "init")).toHaveLength(
-			1,
-		);
+		expect(
+			service.eventLog(50).filter((e) => e.type === "devhub.init"),
+		).toHaveLength(1);
+	});
+});
+
+describe("a handler waiting on its background work", () => {
+	it("is ended by DevHub as if its turn ended, and its slot freed", async () => {
+		const run = pool({ cap: () => 1 });
+		run.forks.offer(ORCH, delivery(answered(1, 1, "はい")));
+		run.forks.offer(ORCH, delivery(answered(2, 2, "はい")));
+		await tick();
+		expect(run.started).toHaveLength(1);
+		run.forks.observe([{ id: "fork-1", status: "background" }]);
+		expect(run.forks.handlerIds()).toEqual(["fork-1"]);
+		expect(run.forks.endStalled("fork-1")).toBe(true);
+		await tick();
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.forks.handlerIds()).toEqual(["fork-2"]);
+		expect(run.started).toHaveLength(2);
+		expect(run.forks.endStalled("fork-1")).toBe(false);
 	});
 });

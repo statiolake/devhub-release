@@ -70,15 +70,15 @@ import {
   MIN_TIMER_INTERVAL_MS,
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
-  ORCHESTRATOR_DELIVERY_RULE,
-  DEFAULT_DELIVERY_INTERVAL,
-  MIN_DELIVERY_INTERVAL_MS,
   ORCHESTRATOR_PROMPT_RULE,
   ORCHESTRATOR_ROOT_RULE,
   ORCHESTRATOR_TIMER_RULE,
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
   DEFAULT_SAVING_THRESHOLD,
   savingThresholdProblem,
+  DEFAULT_SAVING_INTERVAL,
+  MIN_SAVING_INTERVAL_MS,
+  ORCHESTRATOR_SAVING_INTERVAL_RULE,
   maxRunningProblem,
   ORCHESTRATOR_MAX_RUNNING_RULE,
   DEFAULT_MAX_RUNNING,
@@ -631,7 +631,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: task.idle, plan.*, timer.*, … ; !type takes one back out. Left empty, all of them."
+          help="Which events reach the orchestrator, by type, comma-separated: task.needs_handling, human.*, timer.*, … ; !type takes one back out. Left empty, all of them."
         >
           <TextField
             label="Orchestrator events"
@@ -663,38 +663,8 @@ export function GeneralSection({
           />
         </Row>
         <Row
-          label="Delivery interval"
-          help="Saving only: a batch of events goes at most every three times this, one line per subject. In full every delivery goes at once, with no interval. A state that still holds is said again every state re-send interval. The person's answers and messages always go at once."
-        >
-          <TextField
-            label="Orchestrator delivery interval"
-            value={
-              config.orchestrator.deliveryInterval === DEFAULT_DELIVERY_INTERVAL
-                ? ""
-                : config.orchestrator.deliveryInterval
-            }
-            placeholder={DEFAULT_DELIVERY_INTERVAL}
-            mono
-            validate={(next) =>
-              next !== "" && intervalProblem(next, MIN_DELIVERY_INTERVAL_MS)
-                ? ORCHESTRATOR_DELIVERY_RULE
-                : undefined
-            }
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  deliveryInterval:
-                    next === "" ? DEFAULT_DELIVERY_INTERVAL : next,
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
           label="Saving threshold"
-          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself: deliveries are gathered over three times the delivery interval, so a burst of events costs one turn (nothing is dropped). It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
+          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself: deliveries wait in a queue by the plan order and one goes every saving interval, fewer handlers and tasks run at once, and less is said again (nothing the person does waits). It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
         >
           <TextField
             label="Orchestrator saving threshold"
@@ -719,6 +689,35 @@ export function GeneralSection({
                     next.trim() === ""
                       ? DEFAULT_SAVING_THRESHOLD
                       : Number(next.trim()),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Saving interval"
+          help="Saving only: deliveries wait in the event queue in the plan order, and the top one goes to a handler once every this. Your words, devhub.init and the timers go at once. Full delivers each at once."
+        >
+          <TextField
+            label="Orchestrator saving interval"
+            value={
+              config.orchestrator.savingInterval === DEFAULT_SAVING_INTERVAL
+                ? ""
+                : config.orchestrator.savingInterval
+            }
+            placeholder={DEFAULT_SAVING_INTERVAL}
+            mono
+            validate={(next) =>
+              next !== "" && intervalProblem(next, MIN_SAVING_INTERVAL_MS)
+                ? ORCHESTRATOR_SAVING_INTERVAL_RULE
+                : undefined
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  savingInterval: next === "" ? DEFAULT_SAVING_INTERVAL : next,
                 },
               });
             }}
@@ -1051,6 +1050,24 @@ export function GeneralSection({
               update({
                 ...config,
                 appearance: { ...config.appearance, terminalScrollSensitivity },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Editor fast scroll"
+          help="A wheel faster than this in the editor sends Neovim its lines at once and glides on Neovim's own scrolls; slower, the editor follows the wheel pixel for pixel."
+        >
+          <NumberField
+            label="Editor fast scroll speed"
+            value={config.appearance.editorFastScrollSpeed}
+            min={1}
+            max={2000}
+            unit="lines/s"
+            onCommit={(editorFastScrollSpeed) => {
+              update({
+                ...config,
+                appearance: { ...config.appearance, editorFastScrollSpeed },
               });
             }}
           />

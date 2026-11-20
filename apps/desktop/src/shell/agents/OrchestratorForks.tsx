@@ -27,6 +27,7 @@ import {
   ChevronRightIcon,
 } from "../conversation/icons";
 import { StatusMark } from "../conversation/StatusMark";
+import { RefWords } from "./orchestratorTitles";
 
 /** The glyph each state wears: a tool call's. */
 const MARK: Readonly<Record<OrchestratorForkWire["state"], WorkState>> = {
@@ -176,7 +177,7 @@ function ForkLine({
     <>
       <StatusMark state={MARK[fork.state]} />
       <span className="conversation-background-title">
-        {fork.scratch === true ? "◇" : "⑂"} {fork.label}
+        {fork.scratch === true ? "◇" : "⑂"} <RefWords text={fork.label} />
       </span>
       {fork.model === undefined ? null : (
         <span className="conversation-background-kind orchestrator-fork-model">
@@ -338,7 +339,9 @@ export function ForkPaneHeader({
       {fork === undefined ? null : (
         <>
           <StatusMark state={MARK[fork.state]} />
-          <span className="orchestrator-fork-header-label">⑂ {fork.label}</span>
+          <span className="orchestrator-fork-header-label">
+            ⑂ <RefWords text={fork.label} />
+          </span>
           <span className="orchestrator-fork-words">{forkWords(fork)}</span>
           <span className="conversation-background-elapsed">
             {elapsedOf(fork, now)}

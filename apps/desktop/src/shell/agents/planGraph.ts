@@ -44,7 +44,8 @@ import type {
  * What a node is, at a glance: a task's state (`model/taskState.ts`, by
  * the one function), or a gate.
  */
-export type GraphNodeState = Exclude<TaskStateKind, "done"> | "gate";
+/** `none`: a task with no state (a DevHub bug being repaired): no word. */
+export type GraphNodeState = Exclude<TaskStateKind, "done"> | "gate" | "none";
 
 export interface GraphNode {
   /** `t12`, `g3`. */
@@ -67,7 +68,7 @@ export interface GraphNode {
     readonly nextAt?: number;
   };
   readonly stalled: boolean;
-  /** Runnable with no agent, and said so (`task.idle`). */
+  /** Runnable with no agent, and said so (`task.needs_handling`). */
   readonly unowned?: true;
   /** Runnable with nobody on it: its place in the run queue (1: next). */
   readonly queue?: { readonly position: number; readonly scheduled: boolean };
@@ -140,7 +141,10 @@ export function planGraph(
         label: `#${String(task.id)}`,
         title: task.title,
         // Its state, by the one function (`taskStateOf`), as main read it.
-        state: task.plan.place.kind === "done" ? "idle" : task.plan.place.kind,
+        state:
+          task.plan.place === undefined || task.plan.place.kind === "done"
+            ? "none"
+            : task.plan.place.kind,
         stalled: false,
         ...(risk === "behind" || risk === "late" || risk === "overdue"
           ? { risk }

@@ -542,6 +542,7 @@ import {
 import { popupContextMenu } from "./contextMenu.js";
 import { installMenu, refreshMenu } from "./menu.js";
 import {
+	configSkillAnswer,
 	devhubSkillAnswer,
 	devhubSkillPaths,
 	devhubSkillText,
@@ -2119,8 +2120,11 @@ export class AppController {
 			browserTakeOver: (workspaceId) => {
 				this.browsers?.toggleTakeOver(workspaceId);
 			},
-			toggleBrowserAgents: () => {
-				this.browsers?.setAgentsOn(!this.browsers.agentsOn());
+			toggleBrowserAgents: (workspaceId) => {
+				this.browsers?.setAgentsOn(
+					workspaceId,
+					!this.browsers.agentsOn(workspaceId),
+				);
 			},
 			terminalNeedsAgent: () => {
 				this.publishError(errorWireAt("terminal_needs_agent"));
@@ -8923,6 +8927,31 @@ export class AppController {
 				return { cancel: () => clearTimeout(timer) };
 			},
 			log: (line) => console.log(line),
+			// The router (or reviewer) still waiting on its own background work
+			// after DevHub's nudge: each task it lists that can be stopped is,
+			// and its turn (if one runs) interrupted. A refusal is logged.
+			stopBackground: (agentId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined) return;
+				void (async () => {
+					const conversation = await wiring.conversations.of(
+						parseAgentId(agentId),
+					);
+					const { transcript } = await conversation.snapshot();
+					for (const task of transcript.backgroundTasks)
+						if (task.stoppable === true)
+							await conversation.command({ kind: "stop-task", task: task.id });
+						else
+							console.warn(
+								`[devhub] agent=${agentId}: background task ${task.id} cannot be stopped: ${task.stoppable.reason}`,
+							);
+					await conversation.command({ kind: "interrupt" });
+				})().catch((error: unknown) => {
+					console.warn(
+						`[devhub] agent=${agentId}: its background work could not be stopped: ${failureText(error)}`,
+					);
+				});
+			},
 			// A start held for a slot, carried out by the command's own path
 			// (`TellService.runQueued`), as its caller asked it.
 			startQueued: async (_task, start) => {
@@ -9581,8 +9610,6 @@ export class AppController {
 				dropWaitingForks: () => orchestrator().dropWaitingForks(),
 				emit: (type, text) => orchestrator().emit(type, text),
 				timers: () => orchestrator().timers.list(),
-				setTimer: (name, interval) => orchestrator().timers.set(name, interval),
-				clearTimer: (name) => orchestrator().timers.clear(name),
 				// `focus orchestrator`: the one command here that takes the window.
 				focus: async () => {
 					await this.dispatchAwaiting(
@@ -9607,6 +9634,13 @@ export class AppController {
 					throw new Error("DevHub has not finished starting.");
 				return orchestratorSkillAnswer(this.userDataPath);
 			},
+			// What `writeAgentSkill` wrote beside /devhub, for `skill --config`.
+			configSkill: () => {
+				if (this.userDataPath === undefined)
+					throw new Error("DevHub has not finished starting.");
+				return configSkillAnswer(this.userDataPath);
+			},
+			settingsFile: () => this.settings.file,
 			// The agent picker's own list (`agentProfiles`), so a row there and a
 			// line here cannot disagree about a profile's default mode.
 			profiles: () =>

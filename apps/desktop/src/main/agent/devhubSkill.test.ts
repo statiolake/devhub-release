@@ -6,6 +6,7 @@ import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 import { parseTellArguments } from "../cli/tell/command.js";
 import {
 	codexDevhubInstructions,
+	configSkillAnswer,
 	codexGuiInstructions,
 	devhubSkillAnswer,
 	devhubSkillPaths,
@@ -13,6 +14,7 @@ import {
 	withDevhubSkill,
 	writeDevhubSkill,
 } from "./devhubSkill.js";
+import { configSkillText } from "./configSkill.js";
 
 const skill = devhubSkillPaths("/Users/d/Library/Application Support/DevHub");
 
@@ -27,6 +29,8 @@ describe("the /devhub skill", () => {
 			root: "/Users/d/Library/Application Support/DevHub/devhub/agent-skill",
 			skillFile:
 				"/Users/d/Library/Application Support/DevHub/devhub/agent-skill/.claude/skills/devhub/SKILL.md",
+			configSkillFile:
+				"/Users/d/Library/Application Support/DevHub/devhub/agent-skill/.claude/skills/devhub-config/SKILL.md",
 			cli: "/Users/d/Library/Application Support/DevHub/devhub/agent-skill/bin/devhub",
 		});
 	});
@@ -109,6 +113,7 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("devhub --tell browser snapshot");
 		expect(text).toContain("**Nothing waits by itself.**");
 		expect(text).toContain("off for agents until the person switches it on");
+		expect(text).toContain("Each workspace has its own switch");
 		expect(text).toContain("browser ask");
 		expect(text).toContain("--incognito");
 		expect(text).toContain("cdp-endpoint");
@@ -120,6 +125,7 @@ describe("the /devhub skill", () => {
 	it("points Codex at the same file", () => {
 		expect(codexDevhubInstructions(skill)).toContain(skill.skillFile);
 		expect(codexDevhubInstructions(skill)).toContain("/devhub");
+		expect(codexDevhubInstructions(skill)).toContain(skill.configSkillFile);
 	});
 
 	it("tells a Codex GUI Agent how to link files, with the skill's pointer or without it", () => {
@@ -143,6 +149,22 @@ describe("the /devhub skill", () => {
 			text: readFileSync(paths.skillFile, "utf8"),
 			cli: paths.cli,
 		});
+		// `/devhub-config` beside it, in the root every Claude Agent's
+		// --add-dir names, so every Agent DevHub starts (GUI or terminal) has it.
+		expect(paths.configSkillFile).toBe(
+			join(paths.root, ".claude", "skills", "devhub-config", "SKILL.md"),
+		);
+		expect(readFileSync(paths.configSkillFile, "utf8")).toBe(
+			configSkillText(paths.cli),
+		);
+		expect(configSkillAnswer(scratch)).toEqual({
+			text: readFileSync(paths.configSkillFile, "utf8"),
+			cli: paths.cli,
+			skillFile: paths.configSkillFile,
+		});
+		expect(
+			withDevhubSkill({ kind: "claude" as const, args: [] }, paths).args,
+		).toEqual([`--add-dir=${paths.root}`]);
 		// Again, as every start does.
 		writeDevhubSkill(paths, "#!/bin/sh\nexit 1\n");
 		expect(readFileSync(paths.cli, "utf8")).toBe("#!/bin/sh\nexit 1\n");

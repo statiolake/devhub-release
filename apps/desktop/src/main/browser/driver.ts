@@ -371,7 +371,15 @@ export function parseKey(spec: string): {
 				? `Digit${last}`
 				: "";
 		return {
-			key: { key: last, code, keyCode: upper.charCodeAt(0), text: last },
+			key: {
+				key: last,
+				code,
+				// A letter's or a digit's code is its virtual key; punctuation's
+				// char code is another key's (46, ".", is Delete), so none: the
+				// text is what is typed.
+				keyCode: code === "" ? 0 : upper.charCodeAt(0),
+				text: last,
+			},
 			modifiers,
 		};
 	}
@@ -627,7 +635,7 @@ export class BrowserDriver {
 				);
 			case "switched-off":
 				throw new NotTheAgentsTurn(
-					"the person switched the browser off for agents while you waited.",
+					"the person switched this workspace's browser off for agents while you waited.",
 				);
 		}
 	}

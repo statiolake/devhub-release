@@ -90,6 +90,13 @@ export function refuseOnParameters(
 export class DebuggerMux {
 	private readonly target: DebuggerTarget;
 	private readonly listeners = new Set<DebuggerEventListener>();
+	private readonly commandListeners = new Set<
+		(
+			method: string,
+			params: Readonly<Record<string, unknown>>,
+			sessionId: string | undefined,
+		) => void
+	>();
 	private wired = false;
 	/** Input commands an Agent has sent that have not answered yet. */
 	private inputInFlight = 0;
@@ -154,6 +161,15 @@ export class DebuggerMux {
 					}
 					return {};
 				}
+				// Every client is an Agent's road: what it acts on is drawn
+				// (`agentCursor.ts`), as it is sent.
+				for (const listener of [...this.commandListeners]) {
+					try {
+						listener(method, params, sessionId);
+					} catch {
+						// A drawing never stops a command.
+					}
+				}
 				const input = method.startsWith("Input.");
 				if (input) this.inputInFlight += 1;
 				try {
@@ -181,10 +197,29 @@ export class DebuggerMux {
 
 	/**
 	 * DevHub's own question to the page, outside every Agent's road: what
-	 * the tab's id is. Not gated, and only ever a read.
+	 * the tab's id is, and where an element an Agent acts on is and what it
+	 * is called (the cursor). Not gated, and only ever a read.
 	 */
+	/**
+	 * Hear each command an Agent sends, allowed and about to go — whichever
+	 * road it came by — for the cursor that shows where it acts.
+	 */
+	onAgentCommand(
+		listener: (
+			method: string,
+			params: Readonly<Record<string, unknown>>,
+			sessionId: string | undefined,
+		) => void,
+	): () => void {
+		this.commandListeners.add(listener);
+		return () => this.commandListeners.delete(listener);
+	}
+
 	async internal(
-		method: "Target.getTargetInfo",
+		method:
+			| "Target.getTargetInfo"
+			| "DOM.getContentQuads"
+			| "Accessibility.getPartialAXTree",
 		params: Readonly<Record<string, unknown>> = {},
 	): Promise<unknown> {
 		this.ensureAttached();
@@ -194,6 +229,7 @@ export class DebuggerMux {
 	/** End every client: the tab closed. */
 	dispose(): void {
 		this.listeners.clear();
+		this.commandListeners.clear();
 		this.detach();
 	}
 

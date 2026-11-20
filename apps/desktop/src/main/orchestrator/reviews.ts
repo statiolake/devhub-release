@@ -17,6 +17,8 @@
  * answers the person's escalations (no command does).
  */
 
+import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
+
 import type { Decision } from "./decisions.js";
 
 /** Items gathered before the reviewer is sent them. */
@@ -98,6 +100,7 @@ export function reviewMessage(items: readonly ReviewItem[]): string {
 		"すべて合っていれば **OK とだけ** 返す (ほかに何も書かない、了解も要約もしない)。",
 		'合わないものがあれば、NG としてどれがなぜ人の意図と違うかを 1〜2 文で書き、直す: まだ動いているなら devhub --tell orchestrator forks stop <fork-N>、取り消すなら devhub --tell decisions revert <#id> (取り消せないものは一覧で返る)、そのうえで devhub --tell decisions ng "<理由>" --of <#id> を必ず残す (以後の処理役が検索して学ぶ)。正しい方向は担当のエージェントに agent send で伝えるか、計画を組み直す。',
 		"人が何を望むか分からないときは推測せず、エスカレーションを起票する。人のエスカレーションに人の代わりに答えることはしない (それは人だけ)。",
+		NO_BACKGROUND_WAIT,
 		"",
 		...items.flatMap(reviewLines),
 	].join("\n");

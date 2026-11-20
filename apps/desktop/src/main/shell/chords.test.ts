@@ -1389,9 +1389,15 @@ describe("the right area beside an Agent", () => {
 				}),
 			),
 		).toEqual({ kind: "browser-take-over", workspaceId: "one" });
-		expect(run("toggle_browser_agents", snapshotOf())).toEqual({
-			kind: "toggle-browser-agents",
-		});
+		expect(
+			run(
+				"toggle_browser_agents",
+				snapshotOf({
+					workspaces: [one],
+					context: { kind: "agent", agentId: "a1" },
+				}),
+			),
+		).toEqual({ kind: "toggle-browser-agents", workspaceId: "one" });
 	});
 
 	it("still focuses the sidebar from the palette", () => {

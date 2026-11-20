@@ -52,8 +52,9 @@ export const BROWSER_USAGE = `browser (the workspace's browser, in the right are
                                                browser, context as globals; await at the
                                                top; what it returns comes back). No
                                                implicit waits; default timeout 60000 ms
-  Every verb takes --tab <index>. Refused while the person has the browser switched
-  off for agents (the default), or has taken it over.`;
+  Every verb takes --tab <index>. Refused while the person has your workspace's
+  browser switched off for agents (each workspace has its own switch, off whenever
+  DevHub starts), or has taken it over.`;
 
 interface Flags {
 	readonly positional: string[];
