@@ -20,6 +20,7 @@ type Request struct {
 	Home           string    `json:"home,omitempty"`
 	Machine        string    `json:"machine,omitempty"`
 	Origin         string    `json:"origin,omitempty"`
+	Context        string    `json:"context,omitempty"`
 	Position       *Position `json:"position,omitempty"`
 	WaitMarkerPath string    `json:"waitMarkerPath,omitempty"`
 	ProfileID      string    `json:"profileId,omitempty"`

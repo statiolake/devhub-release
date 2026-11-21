@@ -556,15 +556,15 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					: on.length > 0
 						? `実行枠 ${slots}`
 						: pastSlots
-							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
+							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
 							: `実行枠が空いていて、待ち行列でこのタスクの番になった (${slots})`,
 			);
 			const parked = parkedOnBoard(task, byKey, input.quietLanes ?? []);
 			resolve.push(
 				`not_blocked: ${
 					on.length === 0
-						? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、前のエージェントを続けるなら agent resume task=${id})`
-						: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id})`
+						? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id}、前のエージェントを続けるなら agent resume task=${id})`
+						: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})`
 				}。もう要らなければ task done ${id} --note "<結果か理由>"${parked === undefined ? "" : `。${laneHint(id, parked)}`}${
 					task.voidGates === undefined || task.voidGates.length === 0
 						? ""
@@ -606,7 +606,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				`自分の PR のチェックが失敗している (${failing.map((one) => `${one.ref}${one.pull.head === undefined ? "" : ` head ${one.pull.head.slice(0, 7)}`}`).join("、")})`,
 			);
 			resolve.push(
-				`ci_failing: 担当エージェントに失敗したチェックを読ませて直させる (agent send / agent resume task=${id}、いなければ agent new --task ${id})。解決: 各 PR の head のチェックが通る`,
+				`ci_failing: 担当エージェントに失敗したチェックを読ませて直させる (agent send / agent resume task=${id}、いなければ agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})。解決: 各 PR の head のチェックが通る`,
 			);
 		}
 		if (running.length > 0)

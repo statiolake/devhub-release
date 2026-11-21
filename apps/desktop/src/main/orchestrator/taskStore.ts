@@ -41,6 +41,7 @@ import {
 	resolveEscalation,
 	withdrawEscalation,
 	type Escalation,
+	type EscalationAnsweredBy,
 	type NewEscalation,
 } from "../../model/escalations.js";
 import {
@@ -984,10 +985,28 @@ export class TaskStore {
 		markdown: string,
 		now: number,
 		heads: BranchHeads = () => undefined,
+		/** Answered by DevHub's handler or router for the person: recorded on it. */
+		by?: EscalationAnsweredBy,
 	): { readonly escalation: Escalation; readonly outcome: AnswerOutcome } {
 		const result = answerInFile(this.#file, id, markdown, now, heads);
-		if (result.outcome.kind !== "unchanged") this.#commit(result.file);
-		return { escalation: result.escalation, outcome: result.outcome };
+		if (result.outcome.kind === "unchanged")
+			return { escalation: result.escalation, outcome: result.outcome };
+		let { file, escalation } = result;
+		if (by !== undefined && escalation.answer !== undefined) {
+			const marked: Escalation = {
+				...escalation,
+				answer: { ...escalation.answer, by },
+			};
+			escalation = marked;
+			file = {
+				...file,
+				escalations: file.escalations.map((one) =>
+					one.id === id ? marked : one,
+				),
+			};
+		}
+		this.#commit(file);
+		return { escalation, outcome: result.outcome };
 	}
 
 	/**

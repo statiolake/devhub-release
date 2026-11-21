@@ -44,6 +44,8 @@ const api: AgentsBridge = {
 	...agentActionsBridge(),
 	...orchestratorBoardBridge(),
 	previewLayout,
+	popupOpen: (open: boolean) =>
+		ipcRenderer.invoke(CHANNELS.popupOpen, open) as Promise<void>,
 	lightboxOpen: (open: boolean) =>
 		ipcRenderer.invoke(CHANNELS.lightboxOpen, open) as Promise<void>,
 	onCloseLightbox: (listener) =>

@@ -7,6 +7,8 @@
  * price-weighted ones — so switching between them asks main for nothing.
  */
 
+import type { ExtraUsageWire } from "./contract.js";
+
 /** The time a report covers. */
 export type TokenRangeKind = "window5h" | "today" | "week" | "days7" | "custom";
 
@@ -65,6 +67,16 @@ export interface TokenTotalsWire {
 	 * at the model's read price, writes at 1.25× and 2×).
 	 */
 	readonly weightedInput: number;
+	/**
+	 * weightedInput by part: uncached at 1, cache reads at each request's own
+	 * read price over its input price, writes at 1.25× and 2×.
+	 */
+	readonly weightedParts: {
+		readonly input: number;
+		readonly cacheRead: number;
+		readonly cacheWrite5m: number;
+		readonly cacheWrite1h: number;
+	};
 	/** The priced requests' output. */
 	readonly weightedOutput: number;
 	/** Estimated list-price cost of the priced requests, in US dollars. */
@@ -133,6 +145,41 @@ export interface TokenSourceWire {
 	readonly catchingUp?: boolean;
 }
 
+/**
+ * What of the month's Anthropic API credit DevHub can say
+ * (`main/agent/apiSpend.ts`). Anthropic offers no endpoint for the Console's
+ * prepaid credit balance, so it is never a balance: it is the organization's
+ * API spend this month from the Admin API's cost report, read with an Admin
+ * key, and the hard limit `[claude] api_monthly_limit_usd` less it.
+ */
+export type ApiCreditWire =
+	| {
+			readonly kind: "spend";
+			/** The organization's API spend this month, in USD, before credits. */
+			readonly spendUsd: number;
+			readonly limitUsd?: number;
+			/** limit − spend. */
+			readonly remainingUsd?: number;
+			/** Where complete data ends (the report lags hours). */
+			readonly through?: number;
+			readonly readAt: number;
+	  }
+	| {
+			readonly kind: "unavailable";
+			/** Why there is no figure: no Admin key named, it could not be read, the API refused. */
+			readonly why: string;
+			readonly limitUsd?: number;
+	  };
+
+/** The API side of the month: the organization's spend, and DevHub's own Agents' API-billed requests. */
+export interface ApiMonthWire {
+	/** The start of the month (UTC), ms. */
+	readonly from: number;
+	readonly credit: ApiCreditWire;
+	/** The requests DevHub's Agents ran on API billing (`[claude] api_switch`) this month. */
+	readonly devhub: TokenTotalsWire;
+}
+
 export interface TokenReportWire {
 	readonly takenAt: number;
 	readonly range: {
@@ -160,6 +207,10 @@ export interface TokenReportWire {
 	readonly sources: readonly TokenSourceWire[];
 	/** How far back the index keeps requests, in ms. */
 	readonly retentionMs: number;
+	/** This month's API credit and DevHub's API-billed requests; absent: not asked. */
+	readonly api?: ApiMonthWire;
+	/** Claude's extra usage this month, from its usage endpoint (`UsageLimitsWire`). */
+	readonly extraUsage?: ExtraUsageWire;
 }
 
 export const TOKEN_USAGE_CHANNELS = {

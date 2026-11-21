@@ -88,6 +88,17 @@ export function AgentPane({
                 workspaceId={surface.workspaceId}
                 label={surface.label}
                 cli={cliName(snapshot, surface.agentId)}
+                onApi={snapshot.workspaces.some((workspace) =>
+                  workspace.agents.some(
+                    (agent) =>
+                      agent.id === surface.agentId && agent.billing === "api",
+                  ),
+                )}
+                apiAsk={
+                  snapshot.workspaces
+                    .flatMap((workspace) => workspace.agents)
+                    .find((agent) => agent.id === surface.agentId)?.apiAsk
+                }
                 appearance={appearance}
                 hidden={surface.key !== activeKey}
               />

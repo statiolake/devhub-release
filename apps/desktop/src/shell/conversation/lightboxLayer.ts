@@ -1,50 +1,28 @@
 /**
- * Whether a lightbox is open on this page, told to whoever stacks the page's
- * view.
+ * The lightboxes open on this page, so that Back and Forward close the top
+ * one rather than walk the history under it (「戻るとポップアップも消えて
+ * 分かりづらい」).
  *
- * A lightbox is drawn in its own page, over the whole of that page's view
- * (`Lightbox.tsx`). Where nothing else is laid over the view that is the
- * top of the content area already, and nobody needs telling. The one place
- * something is: the Orchestrator's board is in the Agents view, and a GUI
- * orchestrator's conversation is a view of its own laid right of the board,
- * above it — so a picture opened large from the board opened under the
- * conversation. No z-index inside the page can lift it over another view;
- * the window's stacking can (`LayoutState.agentsOverlay`). So the board
- * installs a listener here, and while a lightbox is open on its page main
- * stacks the Agents view over the conversation.
- *
- * A page without a listener (the Conversations page, a test) is told
- * nothing: its lightbox is already over everything its view is under.
+ * A lightbox is a popup like any other, and is lifted over the views it
+ * covers by the same rule (`usePopup` in `../popups.ts`); this is only the
+ * part that is a lightbox's own.
  */
 
 type Listener = (open: boolean) => void;
 
-let listener: Listener | undefined;
 /** Every lightbox open on this page, each with its close, newest last. */
 const closers: (() => void)[] = [];
 /** Told whenever one opens or the last closes: main, by the page's start. */
 const watchers = new Set<Listener>();
 
 function told(now: boolean): void {
-  listener?.(now);
   for (const one of watchers) one(now);
 }
 
-/** Listen for lightboxes on this page; returns the way to stop. */
-export function listenForLightboxes(next: Listener): () => void {
-  listener = next;
-  if (closers.length > 0) next(true);
-  return () => {
-    if (listener !== next) return;
-    listener = undefined;
-    if (closers.length > 0) next(false);
-  };
-}
-
 /**
- * Watch whether a lightbox is open on this page, beside the board's own
- * listener: how the page tells main (`reportLightboxes`), so Back and
- * Forward close it rather than walk the history under it.
+ * Watch whether a lightbox is open on this page: how the page tells main
+ * (`reportLightboxes`), so Back and Forward close it rather than walk the
+ * history under it.
  */
 export function watchLightboxes(next: Listener): () => void {
   watchers.add(next);
@@ -98,7 +76,10 @@ export function reportLightboxes(bridge: {
   readonly onCloseLightbox: (listener: () => void) => () => void;
 }): () => void {
   const stopWatching = watchLightboxes((open) => {
-    void bridge.lightboxOpen(open).catch(() => undefined);
+    // Not caught: main not hearing it is Back walking the history under
+    // a picture, which nothing here can put right (the page's root
+    // failure handler says it).
+    void bridge.lightboxOpen(open);
   });
   const stopListening = bridge.onCloseLightbox(() => {
     closeTopLightbox();

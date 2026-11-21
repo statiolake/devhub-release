@@ -212,8 +212,10 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		clipboardWrite: (text, machine) =>
 			controller.clipboardWriteFromCli(text, machine),
 		clipboardRead: (machine) => controller.clipboardReadFromCli(machine),
-		tell: (command, origin, machine, as) =>
-			controller.tellFromCli(command, origin, machine, as),
+		tell: (command, origin, machine, as, context) =>
+			controller.tellFromCli(command, origin, machine, as, context),
+		tellDefaults: (argv, origin, context) =>
+			controller.tellDefaultsFromCli(argv, origin, context),
 	});
 	startupTrace("main:control-socket");
 
@@ -286,6 +288,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		previousExit: () => controller.previousExit(),
 		launchEnvironment: () => controller.launchEnvironmentValue(),
 		loginEnvironment: () => controller.loginEnvironmentValue(),
+		claudeApiKeyRegistered: () => controller.claudeApiKeyRegistered(),
 		preflightSocket: async (name) => {
 			const preflight = await controller.preflightTerminalSocket(name);
 			return {

@@ -9,10 +9,16 @@
  *     claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 (2 min ago)
  *     codex: no plan limits · read 14:01 (3 min ago)
  *
+ * Claude's line also carries the plan's extra usage this month, from its
+ * usage endpoint, when the account has it:
+ * `extra usage $12.40 / $100.00 ($87.60 left)`.
+ *
  * `--json` is `UsageJson`: every field always there, `null` for what is not
  * known.
  */
 
+import type { ExtraUsageWire } from "../../../ipc/contract.js";
+import { extraUsageRemaining } from "../../../model/conversation.js";
 import type { UsageReport } from "../../shell/usageLimits.js";
 import { clockAt, excerpt } from "../../orchestrator/events.js";
 
@@ -48,6 +54,15 @@ export interface UsageCliJson {
 	readonly problem: { readonly at: string; readonly text: string } | null;
 	/** `no_plan_limits`, or `cli_not_found`: the command is not on this Mac. */
 	readonly note: "no_plan_limits" | "cli_not_found" | null;
+	/** Claude's extra usage this month (minor units of `currency`); null: none said. */
+	readonly extraUsage: {
+		readonly enabled: boolean;
+		readonly monthlyLimit: number | null;
+		readonly used: number | null;
+		readonly remaining: number | null;
+		readonly currency: string;
+		readonly readAt: string;
+	} | null;
 }
 
 export interface UsageJson {
@@ -55,6 +70,8 @@ export interface UsageJson {
 	/** When this answer was made (ISO 8601). */
 	readonly at: string;
 	readonly clis: readonly UsageCliJson[];
+	/** `[claude] api_switch` on: whether its API key is registered; null: the switch is off. */
+	readonly claudeApiKey: { readonly registered: boolean } | null;
 }
 
 const iso = (ms: number | undefined): string | null =>
@@ -83,6 +100,10 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 	return {
 		schema: 1,
 		at: new Date(now).toISOString(),
+		claudeApiKey:
+			report.claudeApiKey === undefined
+				? null
+				: { registered: report.claudeApiKey },
 		clis: report.clis.map((one) => {
 			const windows = one.windows ?? [];
 			const newest = Math.max(
@@ -116,45 +137,80 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 								text: one.reader.problem.text,
 							},
 				note: one.note ?? null,
+				extraUsage:
+					one.extraUsage === undefined
+						? null
+						: {
+								enabled: one.extraUsage.enabled,
+								monthlyLimit: one.extraUsage.monthlyLimit ?? null,
+								used: one.extraUsage.used ?? null,
+								remaining: extraUsageRemaining(one.extraUsage) ?? null,
+								currency: one.extraUsage.currency ?? "USD",
+								readAt: new Date(one.extraUsage.readAt).toISOString(),
+							},
 			};
 		}),
 	};
 }
 
+/** Minor units as money: `$12.40`, or `12.40 EUR`. */
+function money(minor: number, currency: string | undefined): string {
+	const amount = (minor / 100).toFixed(2);
+	return (currency ?? "USD") === "USD"
+		? `$${amount}`
+		: `${amount} ${currency!}`;
+}
+
+/** `extra usage $12.40 / $100.00 ($87.60 left)`, `extra usage off ($0.00 used)`. */
+function extraText(extra: ExtraUsageWire): string {
+	const used =
+		extra.used === undefined ? "?" : money(extra.used, extra.currency);
+	if (!extra.enabled)
+		return `extra usage off or used up (${used} used this month)`;
+	if (extra.monthlyLimit === undefined)
+		return `extra usage ${used} this month (no limit)`;
+	const left = extraUsageRemaining(extra);
+	return `extra usage ${used} / ${money(extra.monthlyLimit, extra.currency)}${left === undefined ? "" : ` (${money(left, extra.currency)} left)`}`;
+}
+
 /** One line per CLI. */
 export function usageText(report: UsageReport, now: number): string {
-	return report.clis
-		.map((one) => {
-			const windows = (one.windows ?? []).map((window) =>
-				window.resetsAt !== undefined && window.resetsAt <= now
-					? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
-					: `${window.window} ${percent(window.usedPercent)}${
-							window.resetsAt === undefined
-								? ""
-								: ` resets ${clockAt(window.resetsAt, now)}`
-						}`,
-			);
-			const what =
-				windows.length > 0
-					? windows.join(", ")
-					: one.note === "no_plan_limits"
-						? "no plan limits"
-						: one.note === "cli_not_found"
-							? "not read: its command is not on this Mac"
-							: "not known yet";
-			const readAt = one.reader?.readAt;
-			const parts = [
-				`${one.cli}: ${what}`,
-				...(readAt === undefined
-					? one.note === "cli_not_found"
-						? []
-						: ["never read"]
-					: [`read ${clockAt(readAt, now)} (${ago(readAt, now)})`]),
-				...(one.reader?.problem === undefined
+	const lines = report.clis.map((one) => {
+		const windows = (one.windows ?? []).map((window) =>
+			window.resetsAt !== undefined && window.resetsAt <= now
+				? `${window.window} reset ${clockAt(window.resetsAt, now)} (was ${percent(window.usedPercent)})`
+				: `${window.window} ${percent(window.usedPercent)}${
+						window.resetsAt === undefined
+							? ""
+							: ` resets ${clockAt(window.resetsAt, now)}`
+					}`,
+		);
+		const what =
+			windows.length > 0
+				? windows.join(", ")
+				: one.note === "no_plan_limits"
+					? "no plan limits"
+					: one.note === "cli_not_found"
+						? "not read: its command is not on this Mac"
+						: "not known yet";
+		const readAt = one.reader?.readAt;
+		const parts = [
+			`${one.cli}: ${what}`,
+			...(one.extraUsage === undefined ? [] : [extraText(one.extraUsage)]),
+			...(readAt === undefined
+				? one.note === "cli_not_found"
 					? []
-					: [`last attempt: ${excerpt(one.reader.problem.text, 160)}`]),
-			];
-			return parts.join(" · ");
-		})
-		.join("\n");
+					: ["never read"]
+				: [`read ${clockAt(readAt, now)} (${ago(readAt, now)})`]),
+			...(one.reader?.problem === undefined
+				? []
+				: [`last attempt: ${excerpt(one.reader.problem.text, 160)}`]),
+		];
+		return parts.join(" · ");
+	});
+	if (report.claudeApiKey !== undefined)
+		lines.push(
+			`claude API key: ${report.claudeApiKey ? "registered" : "not registered (the API switch stays on the subscription)"}`,
+		);
+	return lines.join("\n");
 }

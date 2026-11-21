@@ -218,6 +218,8 @@ export interface ChordHost {
 	openOrchestratorRequest(): void;
 	/** The Orchestrator's mode: the person's choice. */
 	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
+	/** オーケストレーターを再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
+	restartOrchestrator(clean: boolean): void;
 	/** The Orchestrator screen's Terminal tab, the keys in it. */
 	showOrchestratorTerminal(): void;
 	/**
@@ -408,6 +410,9 @@ function perform(
 			return;
 		case "orchestrator-mode":
 			host.setOrchestratorMode(effect.mode);
+			return;
+		case "orchestrator-restart":
+			host.restartOrchestrator(effect.clean);
 			return;
 		case "orchestrator-terminal":
 			host.showOrchestratorTerminal();

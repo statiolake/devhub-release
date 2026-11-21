@@ -27,7 +27,11 @@ about and Node's own resolver finds every dependency in every process.
         out/  dist/                 apps/desktop's build, minus its tests
         node_modules/               what `out/` imports, resolved by Node from
                                     apps/desktop and copied as real files —
-                                    node-pty with this platform's prebuild only
+                                    node-pty with this platform's prebuild only,
+                                    and the Claude Agent SDK with its Claude
+                                    Code executable for this platform
+                                    (`@anthropic-ai/claude-agent-sdk-<os>-<arch>`,
+                                    an optional dependency of the SDK's)
 
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
 `out/native/` (DevHub's helpers), `out/nvim/` (the Neovim DevHub runs),
@@ -332,10 +336,44 @@ def assemble_app_directory(resources: Path, platform: str) -> None:
 
 	step("the main process's dependencies")
 	ignore = ignore_other_platforms(platform)
-	for name, source in main_process_dependencies(resources / "out").items():
+	dependencies = main_process_dependencies(resources / "out")
+	for name, source in dependencies.items():
 		print(f"    {name}")
 		copy_tree(source, resources / "node_modules" / name, ignore=ignore)
+	if CLAUDE_AGENT_SDK in dependencies:
+		name, source = claude_sdk_executable(dependencies[CLAUDE_AGENT_SDK], platform)
+		print(f"    {name} (the SDK's Claude Code)")
+		copy_tree(source, resources / "node_modules" / name)
 	print(f"    {directory_size(resources / 'node_modules') / 1e6:.0f} MB")
+
+
+CLAUDE_AGENT_SDK = "@anthropic-ai/claude-agent-sdk"
+
+
+def claude_sdk_package(platform: str) -> str:
+	"""The SDK's platform package for `darwin-arm64`, `linux-x64`, …: the one
+	the SDK resolves its Claude Code executable from (glibc on Linux)."""
+	return f"{CLAUDE_AGENT_SDK}-{platform}"
+
+
+def claude_sdk_executable(sdk_dir: Path, platform: str) -> tuple[str, Path]:
+	"""The SDK's own Claude Code for `platform`, resolved from the SDK as the
+	SDK resolves it. The Agent SDK backend runs it (`docs/claude-billing.md`),
+	so an app without it cannot switch Claude Agents to the API key."""
+	name = claude_sdk_package(platform)
+	result = subprocess.run(
+		["node", "-e", RESOLVE_HELPER, str(sdk_dir), name],
+		cwd=DESKTOP_DIR, capture_output=True, text=True,
+	)
+	if result.returncode != 0:
+		fail(
+			f"the Claude Agent SDK's Claude Code for {platform} ({name}) is not installed: "
+			f"pnpm installs the platform it runs on\n{result.stderr}"
+		)
+	directory = Path(json.loads(result.stdout)[name])
+	if not os.access(directory / "claude", os.X_OK):
+		fail(f"{directory}/claude is missing or not executable")
+	return name, directory
 
 
 # --- the bundle ------------------------------------------------------------

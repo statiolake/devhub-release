@@ -11,7 +11,7 @@
 
 import { startupMark } from "../startupMarks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AppAppearance } from "../../ipc/appShell";
+import type { AgentWire, AppAppearance } from "../../ipc/appShell";
 import type {
   ContextMenuRequestWire,
   RichClipboardWire,
@@ -48,6 +48,8 @@ export function ConversationPane({
   cli,
   appearance,
   hidden,
+  onApi = false,
+  apiAsk,
 }: {
   readonly agentId: string;
   /** The Agent's Workspace: whose GitHub repository a bare `#12` is in. */
@@ -57,6 +59,10 @@ export function ConversationPane({
   readonly cli: string;
   readonly appearance: AppAppearance | undefined;
   readonly hidden: boolean;
+  /** It runs on the Agent SDK backend with the API key (`[claude] api_switch`): said at the top. */
+  readonly onApi?: boolean;
+  /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
+  readonly apiAsk?: AgentWire["apiAsk"];
 }) {
   const { reportFailure: reportAppFailure, repositoryStatus } = useAgents();
   const reportFailure = useLiveFailure(reportAppFailure);
@@ -174,6 +180,25 @@ export function ConversationPane({
   );
   return (
     <>
+      {apiAsk !== undefined && !hidden ? (
+        <ApiAskBanner
+          ask={apiAsk}
+          answer={(choice) =>
+            devhub()
+              .conversation.answerApiAsk(agentId, choice)
+              .catch(reportFailure)
+          }
+        />
+      ) : null}
+      {onApi && !hidden ? (
+        <div
+          className="conversation-billing"
+          title="Claude's subscription window is full: this Agent runs on its Agent SDK backend with the API key until it resets, on the same session."
+        >
+          <span className="billing-tag">API</span>
+          <span>On the API key until Claude's subscription resets</span>
+        </div>
+      ) : null}
       {surface}
       {/* `/mcp`: the Agent's MCP servers, and what can be done about each. */}
       {managingMcp && !hidden ? (
@@ -377,4 +402,70 @@ function useConversation(
     };
   }, [agentId, reportFailure, attachments]);
   return { transcript, draft };
+}
+
+/**
+ * Claude's 5-hour limit stopped this Agent (`[claude] api_switch_five_hour =
+ * "ask"`): go on with the API key now, or wait for the reset. One answer
+ * covers every Agent stopped at that limit. Ordinary buttons, so Tab reaches
+ * them and Return or Space presses them; unanswered, it goes at the reset.
+ */
+export function ApiAskBanner({
+  ask,
+  answer,
+}: {
+  readonly ask: NonNullable<AgentWire["apiAsk"]>;
+  readonly answer: (choice: "api" | "wait") => void;
+}) {
+  const until =
+    ask.resetsAt === undefined
+      ? "its reset"
+      : new Date(ask.resetsAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+  const others = ask.agents.length - 1;
+  return (
+    <div
+      className="conversation-billing conversation-api-ask"
+      role="group"
+      aria-label="Claude's 5-hour limit"
+    >
+      <span>
+        Claude&apos;s 5-hour limit until {until}
+        {others > 0
+          ? ` — the answer covers ${String(others)} more Agent${others === 1 ? "" : "s"}`
+          : ""}
+        .
+      </span>
+      {ask.noKey === undefined ? (
+        <button
+          type="button"
+          className="mac-button"
+          title="Switch every Agent stopped at this limit to the API key (Agent SDK) and go on"
+          onClick={() => answer("api")}
+        >
+          API で続ける
+        </button>
+      ) : (
+        <span className="conversation-api-no-key">
+          No API key is registered, so it waits for the reset.
+          {ask.noKey.hint === undefined ? null : (
+            <>
+              {" "}
+              To add one: <code>{ask.noKey.hint}</code>
+            </>
+          )}
+        </span>
+      )}
+      <button
+        type="button"
+        className="mac-button"
+        title="Wait for the reset: the subscription's own resume goes on then"
+        onClick={() => answer("wait")}
+      >
+        待つ
+      </button>
+    </div>
+  );
 }

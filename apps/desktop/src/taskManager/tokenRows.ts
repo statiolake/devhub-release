@@ -169,3 +169,41 @@ export function visibleTokenRows(
   }
   return out;
 }
+
+/** The parts of the input, in the order the summary's bar lays them. */
+export const INPUT_PARTS = [
+  { key: "input", label: "Uncached" },
+  { key: "cacheRead", label: "Cache read" },
+  { key: "cacheWrite5m", label: "Cache write 5m" },
+  { key: "cacheWrite1h", label: "Cache write 1h" },
+] as const;
+
+export type InputPartKey = (typeof INPUT_PARTS)[number]["key"];
+
+export interface InputPart {
+  readonly key: InputPartKey;
+  readonly label: string;
+  /** Tokens without cache; tokens at base input price cache-aware. */
+  readonly amount: number;
+  /** Of the bar's whole, 0–1. */
+  readonly share: number;
+}
+
+/**
+ * The bar of where the input went, in the view: raw tokens of all the input
+ * processed without cache; cache-aware, each part's contribution to the
+ * weighted input (reads at each request's own read price, writes ×1.25, ×2).
+ */
+export function inputParts(
+  totals: TokenTotalsWire,
+  view: TokenView,
+): InputPart[] {
+  const of = view === "raw" ? totals : totals.weightedParts;
+  const whole = INPUT_PARTS.reduce((sum, part) => sum + of[part.key], 0);
+  return INPUT_PARTS.map((part) => ({
+    key: part.key,
+    label: part.label,
+    amount: of[part.key],
+    share: whole > 0 ? of[part.key] / whole : 0,
+  }));
+}

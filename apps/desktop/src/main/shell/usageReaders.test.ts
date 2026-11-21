@@ -325,6 +325,102 @@ describe("decoding a usage reading", () => {
 		});
 	});
 
+	it("reads Claude's extra usage: enabled, the monthly limit and what is used, in cents", () => {
+		const reading = decodeUsage(
+			{
+				...CLAUDE_USAGE,
+				rate_limits: {
+					...CLAUDE_USAGE.rate_limits,
+					extra_usage: {
+						is_enabled: true,
+						monthly_limit: 10_000,
+						used_credits: 2_714,
+						utilization: 27,
+						currency: "USD",
+					},
+				},
+			},
+			undefined,
+		);
+		expect(reading?.kind === "windows" && reading.extraUsage).toEqual({
+			enabled: true,
+			monthlyLimit: 10_000,
+			used: 2_714,
+			utilization: 27,
+			currency: "USD",
+		});
+		// No limit set: the limit and utilization are null, not 0.
+		const unlimited = decodeUsage(
+			{
+				...CLAUDE_USAGE,
+				rate_limits: {
+					...CLAUDE_USAGE.rate_limits,
+					extra_usage: {
+						is_enabled: true,
+						monthly_limit: null,
+						used_credits: 1_240,
+						utilization: null,
+						currency: null,
+					},
+				},
+			},
+			undefined,
+		);
+		expect(unlimited?.kind === "windows" && unlimited.extraUsage).toEqual({
+			enabled: true,
+			monthlyLimit: undefined,
+			used: 1_240,
+			utilization: undefined,
+			currency: undefined,
+		});
+		// None said, or null: no extra usage on the reading.
+		const none = decodeUsage(CLAUDE_USAGE, undefined);
+		expect(none?.kind === "windows" && "extraUsage" in none).toBe(false);
+		expect(() =>
+			decodeUsage(
+				{
+					...CLAUDE_USAGE,
+					rate_limits: {
+						...CLAUDE_USAGE.rate_limits,
+						extra_usage: { is_enabled: "yes" },
+					},
+				},
+				undefined,
+			),
+		).toThrow(/extra_usage\.is_enabled/u);
+	});
+
+	it("carries the extra usage to the readout's wire", () => {
+		const limits = new UsageLimits(() => 5_000);
+		const published: UsageLimitsWire[] = [];
+		const listener = usageReadingListener(
+			limits,
+			(wire) => published.push(wire),
+			() => {},
+		);
+		listener.deliver("claude", {
+			kind: "windows",
+			windows: [],
+			extraUsage: {
+				enabled: true,
+				monthlyLimit: 10_000,
+				used: 2_000,
+				utilization: 20,
+				currency: "USD",
+			},
+		});
+		expect(
+			published.at(-1)?.clis.find((one) => one.cli === "claude")?.extraUsage,
+		).toEqual({
+			enabled: true,
+			monthlyLimit: 10_000,
+			used: 2_000,
+			utilization: 20,
+			currency: "USD",
+			readAt: 5_000,
+		});
+	});
+
 	it("names Claude's windows as the stream's rate_limit_event does, so the two are one window", () => {
 		const reading = decodeUsage(CLAUDE_USAGE, undefined);
 		expect(

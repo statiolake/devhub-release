@@ -30,6 +30,7 @@ on one that is not on its list with a reason; it also fails on any
 | the `devhub` command (Go) | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher | delivered, `~/.devhub-server/devhub/<digest>` |
 | libghostty-vt | `out/vt/ghostty-vt.wasm` | — |
 | node-pty | its N-API prebuild in `node_modules` | — |
+| Claude Code of the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`) | its platform package in `node_modules`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` (darwin-arm64 in the app; darwin-x64, linux-x64 where built there), resolved by the SDK itself | — (the SDK backend is this Mac's only) |
 | helpers | `out/native/devhub-exec-clean`, `devhub-footprint`, `devhub-input-source` (C, built by `build:native`) | — |
 | speech recogniser (whisper.cpp v1.9.4, ~9 MB) | `Resources/whisper/devhub-whisper{,-server}`; its model is **not** bundled — see below | — |
 
@@ -51,6 +52,23 @@ the speech model, below.
 - **Upstream, where it distributes well.** Neovim from Neovim's releases. Node
   from nodejs.org's official LTS tarballs, for Linux hosts only. ripgrep and
   fd from their static musl releases.
+- **The Agent SDK's Claude Code.** The Claude Agent SDK ships the Claude
+  Code it drives as an optional dependency per platform
+  (`@anthropic-ai/claude-agent-sdk-darwin-arm64`, `-darwin-x64`,
+  `-linux-x64`, `-linux-arm64`, and `-musl` builds), and finds it itself
+  from its own directory (it would take `pathToClaudeCodeExecutable` only
+  to run another). pnpm installs the one for the machine it runs on;
+  packaging (`scripts/package-nightly.py`, `claude_sdk_executable`) copies
+  that platform's package next to the SDK in `Resources/app/node_modules`,
+  and fails the build when it is not installed. The smoke test's layout
+  check requires it (`check_app_layout`). DevHub chose it over the person's
+  `claude` with `pathToClaudeCodeExecutable`: it is the version the SDK is
+  built against, it is DevHub's to carry like every other binary, and the
+  SDK backend works whether or how the person installed Claude Code. It is
+  large (about 370 MB on disk for linux-x64 at 0.3.326); the person's `claude` stays
+  what the CLI backend runs. The SDK backend's bridge itself runs on DevHub's
+  Electron as Node (`ELECTRON_RUN_AS_NODE=1`, set by a `/bin/sh` bootstrap
+  for that one process; `docs/claude-billing.md`).
 - **Built with the app.** The `devhub` command (Go, `cli/`) is cross-compiled
   by every app build (`build:devhub-cli`) and stays out of the tools
   release. It talks to the app it came with over the app's socket, and its
@@ -154,6 +172,7 @@ Every place DevHub starts a program at runtime, with its category:
 | `/bin/ps` | `taskManagerReading.ts` (this Mac's Task Manager) | macOS's own, by path |
 | `lsof` | `resume.ts` (Codex's open rollout files where there is no `/proc`) | macOS base system (`/usr/sbin/lsof`); Linux reads `/proc` |
 | `/usr/sbin/sysctl`, `/usr/bin/vm_stat` | `diagnostics/systemMemory.ts` | macOS's own memory readings |
+| `/usr/bin/security` | `secrets/secretStore.ts`, `agent/apiSpend.ts`, `agent/conversation/claude/sdkBridgeMain.ts` (the SDK backend reads the API key) | the macOS Keychain: DevHub's secret store on macOS, where the Claude API and Admin keys are kept (`devhub --tell secrets set`, `docs/claude-billing.md`) |
 | `/usr/bin/open -a DevHub.app` | `cli/install.ts`'s launch command | macOS's launcher, starting the app itself |
 | Electron's `shell.openExternal` / `openPath` | links, files | the system's handler for a URL or file, by design |
 
@@ -164,7 +183,7 @@ Every place DevHub starts a program at runtime, with its category:
 | `ssh` (`sshPath`, default `ssh` on the login PATH) | `runtime/ssh.ts` | the person's keys, agent, `~/.ssh/config`, ProxyJump, FIDO support; a bundled ssh would not read them as theirs does |
 | `git` (`runtimes.git`) | `shell/git.ts`, `repositoryStatus.ts` | the person's repositories, config, hooks, signing and credential helpers |
 | `gh` | `shell/github.ts` | the person's GitHub sign-in |
-| the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentWiring.ts`, `hostCommand.ts`, `usageReaders.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved |
+| the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentWiring.ts`, `hostCommand.ts`, `usageReaders.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved. A Claude Agent on its Agent SDK backend runs the SDK's bundled Claude Code instead (above) |
 | a picker's command source (`[[workspace_sources]] command`) | `workspacePicker.ts` | the person's own command, by their configuration |
 
 ## What is not DevHub's to fix here
@@ -183,6 +202,9 @@ Every place DevHub starts a program at runtime, with its category:
 
 ## Checked
 
+`scripts/package_nightly_test.py` (the SDK's Claude Code for this platform
+resolves from the installed SDK), `src/main/agent/conversation/claude/sdkBridge.realSdk.test.ts`
+(the SDK spawns its own platform package's `claude`),
 `src/main/bundledBinaries.test.ts` (the guard, which also fails on a runtime
 source that names a download URL), `runtime/toolDelivery.test.ts` (the
 bundle a host is given, and this build's `out/host-tools` against

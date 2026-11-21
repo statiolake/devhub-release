@@ -247,15 +247,15 @@ export interface LayoutState {
 	 */
 	readonly conversation?: "whole" | "beside-board";
 	/**
-	 * The Agents page has something open over the whole of its view — a
-	 * picture or page from the Orchestrator's board opened large
-	 * (`shell/conversation/Lightbox.tsx`). Its view is then above every
-	 * other child of the content area: the conversation laid right of the
-	 * board is a view of its own, stacked over the Agents view, and the
-	 * picture would otherwise open under it. The page's to say, like the
-	 * floating Sidebar; absent is nothing open.
+	 * The pages with a popup open on them — a popover, a menu, a picture
+	 * opened large (`shell/popups.ts`). A popup is the top of the content
+	 * while it is open: its page's view is stacked over every other view of
+	 * the content, under the layers, because another view laid over that
+	 * page (the Orchestrator's Terminal tab over the board's body, the
+	 * conversation right of the board) would otherwise be drawn over it. The
+	 * pages' to say, like the floating Sidebar; absent is none.
 	 */
-	readonly agentsOverlay?: boolean;
+	readonly popups?: readonly PopupPage[];
 	/**
 	 * The Orchestrator's board is on its Terminal tab: this Workspace's
 	 * editor area (its terminal page, by editor key — the Orchestrator
@@ -311,6 +311,14 @@ export interface TooltipPlacement {
 	readonly anchor: LayoutRect;
 	readonly size: LayoutSize;
 }
+
+/**
+ * The pages that draw popups (`LayoutState.popups`): the Agents page (the
+ * Orchestrator's board, the Smart Buttons) and the Conversations page (a
+ * conversation's pickers and panels). Each draws its popups in its own
+ * document, so lifting its view is what lifts them.
+ */
+export type PopupPage = "agents" | "conversations";
 
 export type ChildIdentity =
 	| { readonly kind: "shell" }
@@ -1057,10 +1065,9 @@ function layer(
  * exception is compact mode's floating Sidebar (`state.sidebar.overlay`),
  * which is over the content by definition — so for as long as it floats the
  * Sidebar is moved from the bottom of the stack to just under the layers.
- * The other is the Agents view while it has something open over it
- * (`state.agentsOverlay`): a picture opened large from the board belongs
- * above the conversation beside the board, so for as long as it is open the
- * Agents view is moved to just under the layers too.
+ * The other is a page with a popup open on it (`state.popups`): a popup is
+ * the top of the content, so for as long as one is open its page's view is
+ * moved to just under the layers too, above the floating Sidebar.
  */
 export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	const { windowSize, state } = input;
@@ -1137,8 +1144,7 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		rect: agentsRect(windowSize, state),
 		visible: agentsVisible(state) && state.conversation !== "whole",
 	};
-	const agentsOver = state.agentsOverlay === true && agents.visible;
-	if (!agentsOver) children.push(agents);
+	children.push(agents);
 	children.push({
 		identity: { kind: "conversations" },
 		rect: conversationsRect(windowSize, state),
@@ -1197,9 +1203,9 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		});
 	}
 	if (overlay) children.push(sidebar);
-	// The Agents view holding a picture opened large: over everything that is
-	// the window's own, the floating Sidebar included, and under the layers.
-	if (agentsOver) children.push(agents);
+	// A page with a popup open: over everything that is the window's own, the
+	// floating Sidebar included, and under the layers.
+	children.push(...lifted(children, state.popups ?? []));
 	children.push(
 		layer(
 			{ kind: "toasts" },
@@ -1237,6 +1243,30 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		),
 	);
 	return children;
+}
+
+/**
+ * Take the views of `pages` out of `children` and give them back, in the
+ * order they were stacked, for the caller to stack on top. A page named
+ * twice is lifted once; a page not drawn is lifted all the same, which shows
+ * nothing.
+ */
+function lifted(
+	children: LayoutChild[],
+	pages: readonly PopupPage[],
+): LayoutChild[] {
+	const out: LayoutChild[] = [];
+	for (let at = 0; at < children.length; ) {
+		const child = children[at]!;
+		const kind = child.identity.kind;
+		if ((pages as readonly string[]).includes(kind)) {
+			children.splice(at, 1);
+			out.push(child);
+			continue;
+		}
+		at += 1;
+	}
+	return out;
 }
 
 /**

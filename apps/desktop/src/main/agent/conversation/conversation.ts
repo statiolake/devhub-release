@@ -192,12 +192,12 @@ export interface HostOnLink {
  */
 export function hostOn(
 	link: HostOnLink,
-	cliOn: (session: readonly string[]) => RestartedCli,
+	cliOn: (session: readonly string[]) => RestartedCli | Promise<RestartedCli>,
 ): ConversationHost {
 	return {
 		lines: (fromOffset, cancel) => link.lines(fromOffset, cancel),
 		write: (line, afterOffset) => link.write(line, afterOffset),
-		restart: (session, mark) => link.restart(cliOn(session), mark),
+		restart: async (session, mark) => link.restart(await cliOn(session), mark),
 		sleep: (mark) => link.restart(SLEEPER, mark),
 		sentLog: () => link.sentLog(),
 		journalSize: () => link.journalSize(),

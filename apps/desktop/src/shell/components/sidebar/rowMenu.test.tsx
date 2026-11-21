@@ -23,7 +23,11 @@ import type { ContextMenuRequestWire } from "../../../ipc/contract";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
 import { SidebarContext } from "../../sidebar/SidebarContext";
 import { Sidebar } from "./Sidebar";
-import { agentMenuItems, workspaceMenuItems } from "./rowMenu";
+import {
+  agentMenuItems,
+  orchestratorMenuItems,
+  workspaceMenuItems,
+} from "./rowMenu";
 import { SCRATCH_ID, scratchWorkspace } from "./scratchFixture";
 
 let answer: string | undefined;
@@ -493,5 +497,34 @@ describe("the menu is main's to draw", () => {
       await Promise.resolve();
     });
     expect(showContextMenu).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Orchestrator row's menu", () => {
+  it("offers 再起動 and クリーン再起動… while one runs, each dispatching its restart", () => {
+    const restarts: boolean[] = [];
+    const items = orchestratorMenuItems({
+      showEditor: () => undefined,
+      orchestratorAgentId: "orch",
+      restart: (clean) => restarts.push(clean),
+    });
+    expect(items.map((item) => item.label)).toEqual([
+      "Show Editor",
+      "オーケストレーターを再起動",
+      "オーケストレーターをクリーン再起動…",
+    ]);
+    expect(items[2]?.separated).toBe(true);
+    items.find((item) => item.id === "restart-orchestrator")?.run();
+    items.find((item) => item.id === "clean-restart-orchestrator")?.run();
+    expect(restarts).toEqual([false, true]);
+  });
+
+  it("has nothing to restart with no orchestrator running", () => {
+    const items = orchestratorMenuItems({
+      showEditor: () => undefined,
+      orchestratorAgentId: undefined,
+      restart: () => undefined,
+    });
+    expect(items.map((item) => item.id)).toEqual(["show-editor"]);
   });
 });

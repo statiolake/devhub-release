@@ -177,6 +177,12 @@ export const conversationApi: ConversationApi = {
 			agentId,
 			message,
 		) as Promise<RewindOutcome>,
+	answerApiAsk: (agentId, choice) =>
+		ipcRenderer.invoke(
+			CONVERSATION_CHANNELS.answerApiAsk,
+			agentId,
+			choice,
+		) as Promise<void>,
 	continueInTerminal: (agentId) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.continueInTerminal,

@@ -110,6 +110,7 @@ describe("devhub --tell usage", () => {
 		expect(json).toEqual({
 			schema: 1,
 			at: new Date(now).toISOString(),
+			claudeApiKey: null,
 			clis: [
 				{
 					cli: "claude",
@@ -138,6 +139,7 @@ describe("devhub --tell usage", () => {
 					ageSeconds: 30,
 					problem: null,
 					note: null,
+					extraUsage: null,
 				},
 				{
 					cli: "codex",
@@ -147,8 +149,68 @@ describe("devhub --tell usage", () => {
 					ageSeconds: null,
 					problem: { at: new Date(now - 1000).toISOString(), text: "failed" },
 					note: null,
+					extraUsage: null,
 				},
 			],
 		});
+	});
+});
+
+describe("devhub --tell usage: Claude's extra usage", () => {
+	const report = (extraUsage: object) => ({
+		clis: [
+			{
+				cli: "claude" as const,
+				reader: { readAt: now },
+				extraUsage: { readAt: now, ...extraUsage } as {
+					enabled: boolean;
+					readAt: number;
+				},
+			},
+		],
+	});
+
+	it("says used / limit (left), and the JSON in cents", () => {
+		const extra = {
+			enabled: true,
+			monthlyLimit: 10_000,
+			used: 2_714,
+			currency: "USD",
+		};
+		expect(usageText(report(extra), now)).toContain(
+			"extra usage $27.14 / $100.00 ($72.86 left)",
+		);
+		expect(usageJson(report(extra), now).clis[0]!.extraUsage).toEqual({
+			enabled: true,
+			monthlyLimit: 10_000,
+			used: 2_714,
+			remaining: 7_286,
+			currency: "USD",
+			readAt: new Date(now).toISOString(),
+		});
+	});
+
+	it("says no limit, and off", () => {
+		expect(usageText(report({ enabled: true, used: 1_240 }), now)).toContain(
+			"extra usage $12.40 this month (no limit)",
+		);
+		expect(usageText(report({ enabled: false, used: 0 }), now)).toContain(
+			"extra usage off or used up ($0.00 used this month)",
+		);
+	});
+});
+
+describe("the Claude API key, yes or no", () => {
+	const now = Date.parse("2026-11-05T14:05:00Z");
+	it("says whether it is registered, never the key", () => {
+		expect(usageText({ claudeApiKey: false, clis: [] }, now)).toContain(
+			"claude API key: not registered",
+		);
+		expect(usageText({ claudeApiKey: true, clis: [] }, now)).toBe(
+			"claude API key: registered",
+		);
+		expect(
+			usageJson({ claudeApiKey: true, clis: [] }, now).claudeApiKey,
+		).toEqual({ registered: true });
 	});
 });

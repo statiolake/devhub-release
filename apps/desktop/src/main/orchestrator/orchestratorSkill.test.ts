@@ -2,7 +2,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseTellArguments } from "../cli/tell/command.js";
 import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
 import {
 	codexDevhubInstructions,
@@ -10,7 +9,6 @@ import {
 	devhubSkillPaths,
 	withDevhubSkill,
 } from "../agent/devhubSkill.js";
-import { EVENT_TYPES, eventLine } from "./events.js";
 import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
 import {
 	codexOrchestratorInstructions,
@@ -106,7 +104,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"[item.unowned]",
 			"前回の処理で何も起動・キューイングされなかった",
 			"DevHub が起票するエスカレーション",
-			"この判断が他の開いているエスカレーションにも当てはまらないか確認し",
+			"この答えで判断できるものは代わりに答える・取り下げよ",
 			"既存のタスクへの指示として統合できるなら",
 			"**通知 (一度だけ)**",
 			"**状態 (始まったときに一度)**",
@@ -142,7 +140,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"agent resume task=T",
 			"parent=",
 			"決して承認しない",
-			"回答を書かない",
+			"人の言葉を騙らない",
 			"focus は頼まれたときだけ",
 			"saving_threshold",
 			// The person reads the board, not the chat: one question each, waited for.
@@ -162,7 +160,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"良い例",
 			// What it decides itself, and what it asks: the two kinds.
 			"取り消せる判断",
-			"人の過去の判断に沿って決める",
+			"人の過去の判断と訂正に沿って決める",
 			"決めたこと:",
 			// A deliverable ends in a review: a real question, answered alone.
 			"レビューのエスカレーション",
@@ -279,69 +277,40 @@ describe("the /devhub-orchestrator skill", () => {
 		expect(text).not.toContain("\\`");
 	});
 
-	it("covers the tasks' statuses, the event types, the interview and the settings it hands over", () => {
+	it("leaves orchestration to DevHub: domain knowledge only, briefly, no fork or subagent wording", () => {
 		const text = orchestratorSkillText(devhub.cli);
 		for (const word of [
-			"回答待ち",
-			"処理中",
-			"待機",
-			"task gate new --before",
-			"--by",
-			"task plan",
-			"--deadline",
-			"--scope",
-			"--recommend",
-			"escalation new --task",
-			"escalation withdraw",
-			"{EVENT}",
-			"{EVENT_JSON}",
-			"devhub.init",
-			"human.answered",
-			"task.needs_handling",
-			"task.needs_handling",
-			"task.needs_handling",
-			"agent.untasked",
-			"item.unowned",
-			"task.needs_handling",
-			"human.new_request",
-			"--json status",
-			"task order",
-			"max_running",
-			"auto_off",
-			"task gate wait G",
-			"timer.review_plan",
-			"gate.check",
-			"timer.review_plan",
-			"別の fork が処理する",
-			"pr=",
-			"fork",
-			"timer.elapsed",
-			"custom.",
-			"orchestrator events",
-			"event_prompt",
-			"init_prompt",
+			"憲章",
+			"書き直さず、上書きもしない",
+			"チーム固有の知識だけ",
+			"レーン",
+			"書かないこと",
+			"イベント処理の手順",
+			"エスカレーションの規則",
+			"モデルの選び方",
+			"ゲートの仕組み",
 			"settings.toml は書かない",
 			"ヒアリング",
-			"decisions.md",
-			"背景",
-			"人に聞く理由",
-			"attachment add",
-			"--attach",
-			"回答後に起きること",
 			"AGENTS.md",
-			"name: make-progress",
+			"event_prompt",
 		])
 			expect({ word, found: text.includes(word) }).toEqual({
 				word,
 				found: true,
 			});
+		const allowed = text.replace("fork やサブエージェントへの指示", "");
+		for (const word of ["fork", "Fork", "サブエージェント", "subagent"])
+			expect({ word, found: allowed.includes(word) }).toEqual({
+				word,
+				found: false,
+			});
+		expect(text.split("\n").length).toBeLessThan(80);
 	});
 });
 
 describe("planning every task: a DAG, real dependencies over dates", () => {
-	it("the charter and the skill say to place every task in the plan, wait on edges and gates with a satisfier, and on a date only when it is one", () => {
-		const skill = orchestratorSkillText("devhub");
-		for (const text of [ORCHESTRATOR_CHARTER, skill]) {
+	it("the charter says to place every task in the plan, wait on edges and gates with a satisfier, and on a date only when it is one", () => {
+		for (const text of [ORCHESTRATOR_CHARTER]) {
 			expect(text).toContain("DAG");
 			expect(text).toMatch(/段階のある仕事はタスクに分けて辺でつなぐ/u);
 			expect(text).toContain("task gate new --before");
@@ -397,93 +366,5 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"安全な推奨がないなら、その質問はまだ早い",
 		);
-	});
-});
-
-describe("the /devhub-orchestrator skill's event table", () => {
-	const text = orchestratorSkillText("/x/devhub");
-
-	it("names every event type DevHub sends", () => {
-		for (const type of EVENT_TYPES)
-			expect({ type, found: text.includes(`\`${type}\``) }).toEqual({
-				type,
-				found: true,
-			});
-	});
-
-	it("names no type DevHub does not send", () => {
-		const named = [
-			...text.matchAll(
-				/`((?:github|workspace|agent|timer|usage|task)\.[a-z_]+)`/gu,
-			),
-		].map((match) => match[1]!);
-		expect(named.length).toBeGreaterThanOrEqual(2);
-		for (const type of named)
-			expect({
-				type,
-				known: (EVENT_TYPES as readonly string[]).includes(type),
-			}).toEqual({ type, known: true });
-	});
-
-	it("shows lines in the format DevHub writes them", () => {
-		const item = { repo: "acme/app", number: 9 };
-		// The subject as DevHub writes it; what follows is its detail.
-		for (const event of [
-			{
-				type: "item.unowned",
-				subject: { kind: "issue", item: { ...item, number: 200 } },
-				breach: { clause: "unowned" },
-			},
-			{
-				type: "task.needs_handling",
-				subject: { kind: "task", task: { id: 7, title: "ログイン修正" } },
-				ws: "login-fix",
-				breach: { clause: "needs_handling", reasons: ["not_blocked"] },
-			},
-			{
-				type: "agent.untasked",
-				subject: { kind: "agent", agent: { id: "c3d4e5f6", name: "調査" } },
-				ws: "docs",
-				breach: { clause: "untasked" },
-			},
-		] as const)
-			expect(text).toContain(`${eventLine(event, 0).split(" — ")[0]!} — `);
-	});
-});
-
-/** A command line split as a shell would: words, and "quoted words". */
-function shellWords(line: string): string[] {
-	const words: string[] = [];
-	for (const match of line.matchAll(/"([^"]*)"|(\S+)/gu))
-		words.push(match[1] ?? match[2]!);
-	return words;
-}
-
-describe("the /devhub-orchestrator skill's examples", () => {
-	const examples = orchestratorSkillText("/x/devhub")
-		.split("\n")
-		.filter((line) => /^ {4,}devhub --tell /u.test(line))
-		.map((line) =>
-			line
-				.replace(/\s+# .*$/u, "")
-				.replace(/\[[^\]]*\]/gu, "")
-				.trim(),
-		);
-
-	it("are there", () => {
-		expect(examples.length).toBeGreaterThan(20);
-	});
-
-	it("are every one a command --tell takes", () => {
-		for (const example of examples) {
-			const parsed = parseTellArguments(
-				shellWords(example).slice("devhub --tell".split(" ").length),
-			);
-			expect({
-				example,
-				kind: parsed.kind,
-				...(parsed.kind === "invalid" ? { message: parsed.message } : {}),
-			}).toEqual({ example, kind: "tell" });
-		}
 	});
 });

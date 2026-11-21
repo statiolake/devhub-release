@@ -166,6 +166,26 @@ export interface AgentWire {
 	/** Under the orchestrator's management (`Agent.managed`); absent is not. */
 	readonly managed?: true;
 	/**
+	 * The Claude Agent runs on its Agent SDK backend with the API key, put
+	 * there while the subscription is out (`[claude] api_switch`); absent:
+	 * the CLI on its subscription.
+	 */
+	readonly billing?: "api";
+	/**
+	 * Claude's 5-hour limit stopped this Agent and DevHub asks whether to go
+	 * on with the API key (`[claude] api_switch_five_hour = "ask"`): when it
+	 * resets, and the names of every Agent the one answer covers.
+	 */
+	readonly apiAsk?: {
+		readonly resetsAt?: number;
+		readonly agents: readonly string[];
+		/**
+		 * No API key can be read: 「API で続ける」 is not offered; `hint` is
+		 * the command that adds one (never a key).
+		 */
+		readonly noKey?: { readonly hint?: string };
+	};
+	/**
 	 * The model a Claude Agent was started on, as its arguments name it
 	 * (`--model`): its profile's own, or the one its launch chose over it
 	 * (`model/agentModel.ts`). Absent when they name none.
@@ -426,6 +446,11 @@ export type AppErrorCodeWire =
 	 */
 	| "state_migrated"
 	/**
+	 * A Claude Agent was switched to API billing at the subscription's usage
+	 * limit, or back once it reset (`[claude] api_switch`). Nothing failed.
+	 */
+	| "api_billing_switched"
+	/**
 	 * A chord could not put an ASCII-capable input source in place, so with an
 	 * input method on, a chord's second key goes to the input method instead
 	 * (`main/shell/chordInputSource.ts`).
@@ -541,6 +566,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 		"The terminal session DevHub needs is not the one that is there.",
 	terminal_socket_path_too_long: "The terminal socket path is too long.",
 	terminal_socket_unusable: "DevHub cannot use the terminal socket.",
+	api_billing_switched: "A Claude Agent's billing changed.",
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
@@ -748,6 +774,8 @@ export type AppIntentWire =
 	| { readonly type: "resize_side_area"; readonly share: number }
 	/** The title bar's right-area button: show or hide it. */
 	| { readonly type: "side_area_shown"; readonly shown: boolean }
+	/** The title bar's Keep awake switch (`main/shell/keepAwake.ts`). */
+	| { readonly type: "keep_awake"; readonly on: boolean }
 	/**
 	 * Where one presentation's Smart Buttons were dragged to: anchored to an
 	 * edge of the composer (or corner), or free in whole pixels from the
@@ -937,6 +965,8 @@ export interface AppSnapshotWire {
 	};
 	/** The keyboard is in that right area. */
 	readonly sideFocus?: true;
+	/** The Keep awake switch is on: the Mac is kept from idle sleep. */
+	readonly keepAwake?: true;
 	/**
 	 * Where each presentation's Smart Buttons were dragged to; a presentation
 	 * that is absent has them in their default spot.

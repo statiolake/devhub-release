@@ -22,6 +22,7 @@ import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
+import { popupOpen } from "../popups";
 
 const openExternalUrl = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -302,6 +303,29 @@ describe("the GitHub pill", () => {
     fireEvent.focus(mode);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Next delivery");
+  });
+
+  it("is a popup while it shows, so the board's view goes over the terminal under it", () => {
+    vi.useFakeTimers();
+    mount({ github: { state: "active" } });
+    expect(popupOpen()).toBe(false);
+    const mode = screen.getByRole("radio", { name: "Off" });
+    fireEvent.mouseEnter(mode.closest(".orchestrator-delivery-wrap")!);
+    fireEvent.focus(mode);
+    // The delivery card, then the GitHub card: each a popup, one at a time.
+    expect(popupOpen()).toBe(true);
+    fireEvent.mouseLeave(mode.closest(".orchestrator-delivery-wrap")!);
+    fireEvent.blur(mode, { relatedTarget: pill() });
+    fireEvent.mouseEnter(pill().parentElement!);
+    fireEvent.focus(pill());
+    expect(popupOpen()).toBe(true);
+    fireEvent.mouseLeave(pill().parentElement!);
+    fireEvent.blur(pill());
+    act(() => {
+      vi.advanceTimersByTime(GITHUB_CARD_LINGER_MS);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(popupOpen()).toBe(false);
   });
 
   it("opens from the keyboard too", () => {

@@ -882,6 +882,17 @@ export class AppCoordinator {
       case "resize_side_area":
         this.model.resizeSideArea(intent.share);
         return this.transitionOutcome(beforeRevision, id);
+      case "keep_awake": {
+        this.model.setKeepAwake(intent.on);
+        // Not persisted (`AppModel.keepAwakeValue`): a snapshot, never a save.
+        const snapshot = this.snapshot();
+        if (snapshot.revision === beforeRevision) {
+          this.emit({ kind: "noop" });
+          return { kind: "noop", snapshot };
+        }
+        this.emit({ kind: "snapshot", snapshot });
+        return { kind: "updated", snapshot };
+      }
       case "focus_pane":
         this.model.focusPane(intent.target);
         return this.transitionOutcome(beforeRevision, id);

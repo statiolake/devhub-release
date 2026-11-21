@@ -186,15 +186,22 @@ keyboard rule. See [`orchestrator.md`](orchestrator.md).
 
 A GUI orchestrator is the one exception: its conversation is the
 Conversations page's, laid right of the board and so above the Agents view
-(`conversation: "beside-board"`). A picture, page or deck opened large from
-the board (`Lightbox.tsx`) is drawn in the Agents page over its whole view,
-and would open under that conversation, which no z-index inside a page can
-lift it over. So while one is open the board tells main
-(`previewLayout({ agentsOverlay })`, `shell/conversation/lightboxLayer.ts`)
-and the Agents view is moved to just under the layers, as the floating
-Sidebar is; the page is transparent where it draws nothing, so the
-conversation shows through its scrim. A reload of the page ends it. The
-Conversations page needs nothing of the kind: no view is laid over it.
+(`conversation: "beside-board"`). The board's Terminal tab is another: the
+Workspace's terminal page is laid over the board's body.
+
+**A popup is the top of the content.** A popover on the board, a header
+card, the Smart Buttons' menu, a conversation's pickers and panels, a
+picture opened large (`Lightbox.tsx`) — each is drawn in its own page, and
+no z-index inside a page can lift it over another view laid over that page.
+So every popup says it is open (`usePopup` / `<PopupOpen />` in
+`shell/popups.ts`), the page tells main when the first opens and the last
+closes (`popupOpen`, by who sent it — `main/shell/popupPages.ts`), and main
+moves that page's view to just under the layers, above the floating Sidebar
+(`LayoutState.popups`). While lifted, the page draws nothing where another
+view is laid over it (`data-laid-over`, `agentsPage.css`), so that view
+still shows where the popup is not; a click there is the page's, and closes
+the popup as a click outside does. A reload of the page ends it. A native
+menu (`showContextMenu`) is the OS's and above everything already.
 
 **The Orchestrator row is also a Workspace's row**, in the Sidebar, the way
 Scratch's row is Scratch's Workspace's: the orchestrator's folder is not

@@ -14,6 +14,7 @@ import type {
   OrchestratorModeWire,
 } from "../../ipc/contract";
 import { clockTime, useHoverCard } from "./OrchestratorGitHub";
+import { PopupOpen } from "../popups";
 
 /** The three modes, in the control's order, with what each one does. */
 export const MODES: readonly {
@@ -194,6 +195,7 @@ export function ModeControl({
           role="dialog"
           aria-label="Next delivery"
         >
+          <PopupOpen />
           {auto === undefined ? null : (
             <div className="orchestrator-github-line">{auto}</div>
           )}

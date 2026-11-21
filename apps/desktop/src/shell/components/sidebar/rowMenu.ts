@@ -245,3 +245,41 @@ export function agentMenuItems(
   }
   return items;
 }
+
+/**
+ * What a right-click on the Orchestrator row offers: Show Editor, and while
+ * an orchestrator runs, オーケストレーターを再起動 (its session again, the
+ * same conversation) and オーケストレーターをクリーン再起動… (a new session;
+ * main asks first, the ellipsis says so), apart as the destructive one is.
+ * Both are main's (`main/orchestrator/restart.ts`), and the palette's too.
+ */
+export function orchestratorMenuItems(actions: {
+  readonly showEditor: () => void;
+  /** The orchestrator agent running now: absent, nothing to restart. */
+  readonly orchestratorAgentId: string | undefined;
+  readonly restart: (clean: boolean) => void;
+}): RowMenuItem[] {
+  const items: RowMenuItem[] = [
+    { id: "show-editor", label: "Show Editor", run: actions.showEditor },
+  ];
+  if (actions.orchestratorAgentId !== undefined) {
+    items.push(
+      {
+        id: "restart-orchestrator",
+        label: "オーケストレーターを再起動",
+        run: () => {
+          actions.restart(false);
+        },
+      },
+      {
+        id: "clean-restart-orchestrator",
+        label: "オーケストレーターをクリーン再起動…",
+        separated: true,
+        run: () => {
+          actions.restart(true);
+        },
+      },
+    );
+  }
+  return items;
+}

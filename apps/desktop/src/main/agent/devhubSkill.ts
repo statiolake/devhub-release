@@ -286,6 +286,19 @@ Then tell the person which agent took it (id, workspace, branch).
 - \`--worktree\` makes the branch (from origin's default) and its worktree,
   \`<repo>_<branch>\`, when they are not there yet. Name it for the work,
   with no Issue number in it: \`investigate-<a-few-words>\`.
+- From the orchestrator's side (a managed agent), one way per task: a task
+  that links an Issue is started with \`issue assign <url> --task T --repo
+  <the clone of the code repository> --branch feature/<n>-<words>\`
+  (an Issue in a tracker repository still gets its worktree in the code
+  repository, as \`feature/<n>-<tracker>-<words>\`)
+  (\`agent new --task T\` is refused for it); a task with none with
+  \`agent new --task T\`, and a clone's main checkout as \`--workspace\` is
+  replaced by a worktree \`task-<T>-<title>\` of its own.
+- A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
+  [item=<Issue URL>]\`. \`--task\` (and \`escalation new --agent\`, the
+  Issue of \`issue assign\`) default from it, and a worker acts on its own
+  task only: another task's edits, the plan order, escalation edit /
+  withdraw and the orchestrator's controls are refused.
 - A task with no link is work with no Issue yet. Once the Issue is filed
   (\`gh issue create\`), link it: \`task link 12 https://github.com/OWNER/REPO/issues/N\`.
   The branch keeps its name; rename it yourself (\`git branch -m\`) before
@@ -385,13 +398,21 @@ happens between two calls is missed - always read before waiting again.
 
 If you are the orchestrator (the agent on DevHub's Orchestrator row), every
 piece of work is a task (\`task new\`, bind its agents, \`task done\` when it
-is over), and the person reads a board of tasks. Ask them only what only
-they can decide, one escalation per question, and wait for the answer; they
-answer in DevHub - only there; no command answers one:
+is over), and the person reads a board of tasks. Decide everything that can
+be undone yourself, as the person would (their earlier answers and
+corrections: \`decisions search … --kind person.correction\`), act first and
+record it. Escalate only an irreversible question (\`--irreversible\`) or a
+completion review (\`--review\`) — the CLI refuses anything else — one per
+question, and wait for the answer; they answer in DevHub. DevHub's handler
+or router answers the rest for them (\`escalation answer\`): DevHub's
+rule-based questions once resolved, and a review sent back 直してほしい when
+the person's reason for another applies; never an irreversible one,
+accepting a review as complete, or a DevHub bug report:
 
     devhub --tell task new --title T [--link URL=WHAT ...]             # one piece of work; prints its id
     devhub --tell escalation new --task 12 --title T --body - [--link URL=WHAT] [--attach FILE=CAPTION] [--option TEXT]  # one question; body on stdin
     devhub --tell escalation show 12                # the question, and the person's answer
+    devhub --tell escalation answer 12 --yes --reason "WHY (decision 41)"  # a handler, for the person (or --option TEXT)
     devhub --tell escalation withdraw 12 [--note TEXT] # the question no longer stands
     devhub --tell --json board                      # 回答待ち, 処理中, 待機, and what needs action
 

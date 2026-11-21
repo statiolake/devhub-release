@@ -14,13 +14,26 @@
  * happens to be current.
  */
 
+import {
+	formatContext,
+	type SessionContext,
+} from "../orchestrator/sessionContext.js";
 import { mainKeyTrace } from "../diagnostics/mainKeyTrace.js";
 import { formatKeyTrace, type KeyTraceEntry } from "../../model/keyTrace.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+	existsSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
@@ -73,6 +86,7 @@ import {
 	type AppAppearance,
 	type AppErrorWire,
 	type AppIntentWire,
+	type AgentWire,
 	type AppOutcomeWire,
 	type AppSnapshotWire,
 	type CloseDiagnosticWire,
@@ -227,6 +241,7 @@ import {
 import {
 	SIDE_STRIP_HEIGHT,
 	type KeyboardHalf,
+	type PopupPage,
 	type SurfaceArrangement,
 } from "./windowLayout.js";
 import {
@@ -242,6 +257,7 @@ import {
 	projectionAudience,
 } from "./publishAudience.js";
 import { WindowAttention, platformDock } from "./windowAttention.js";
+import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
 
 /**
@@ -325,13 +341,67 @@ import { bundledNeovim } from "../editor/bundledNeovim.js";
 import { NeovimConfigSource, type CarryReport } from "../runtime/carryHost.js";
 import { whenIdleAfterLaunch } from "./launchIdle.js";
 import { TaskStore } from "../orchestrator/taskStore.js";
+import { restartOrchestrator } from "../orchestrator/restart.js";
 import {
 	OrchestratorService,
 	escalationWire,
 	type LiveAgent,
 } from "../orchestrator/orchestratorService.js";
+import { offeredProfiles, unusableFrom } from "../../model/tierUsability.js";
+import {
+	API_BILLING_RECORDS,
+	ClaudeBilling,
+	adminKeySource,
+	apiKeySource,
+	type ApiBillingRecord,
+	type ApiPeriod,
+	windowsAtSwitch,
+	windowsBelowSwitch,
+} from "../agent/claudeBilling.js";
+import { sdkBridgeScript } from "../agent/conversation/claude/sdkBackend.js";
+import {
+	KeyProbe,
+	addKeyHint,
+	localKeyProbePorts,
+} from "../agent/apiKeySource.js";
+import { ApiSpend, apiAllowance } from "../agent/apiSpend.js";
+import { apiUsageLine } from "../agent/apiUsageLine.js";
+import {
+	platformSecretStore,
+	type SecretStore,
+} from "../secrets/secretStore.js";
+
+/** A small JSON value kept in a file of its own: `fallback` when it cannot be read. */
+function jsonFile<T>(
+	path: string,
+	fallback: T,
+): { load(): T; save(value: T): void } {
+	return {
+		load: () => {
+			try {
+				return JSON.parse(readFileSync(path, "utf8")) as T;
+			} catch {
+				return fallback;
+			}
+		},
+		save: (value) => {
+			try {
+				writeFileSync(`${path}.new`, JSON.stringify(value));
+				renameSync(`${path}.new`, path);
+			} catch (error: unknown) {
+				console.error(`[devhub] could not write ${path}: ${String(error)}`);
+			}
+		},
+	};
+}
+import {
+	quickAsk,
+	relatedIds,
+	relatedPrompt,
+} from "../orchestrator/quickAsk.js";
 import {
 	NoRouterSession,
+	TiersExhausted,
 	forkActivity,
 	deliveryArgs,
 	forksSession,
@@ -352,6 +422,7 @@ import { GitHubItemSource } from "../orchestrator/githubItems.js";
 import type { QuietLaneOptionsWire } from "../../ipc/settings.js";
 import {
 	ISSUE_LINK_KEY,
+	itemLinkKey,
 	type InvariantAgent,
 	type PullFacts,
 } from "../orchestrator/invariant.js";
@@ -509,7 +580,11 @@ import {
 	issueNumberFromBranch,
 	parseGitHubItemUrl,
 } from "../../model/github.js";
-import { requestId, type Usage } from "../../model/conversation.js";
+import {
+	extraUsageRemains,
+	requestId,
+	type Usage,
+} from "../../model/conversation.js";
 import type { GitHubItem } from "../../model/github.js";
 import { issuePromptReview, toDomainProfile } from "./issueAssignment.js";
 import {
@@ -523,6 +598,13 @@ import type {
 import {
 	ORCHESTRATOR_LAUNCH_ID,
 	orchestratorLaunchProfile,
+	TIERS,
+	TIER_FALLBACK,
+	pickTierProfile,
+	tierProfile,
+	type Tier,
+	type TierPick,
+	type Unusable,
 } from "../../model/orchestratorSettings.js";
 import { MAX_CLIPBOARD_BYTES } from "../cli/protocol.js";
 import { AutomaticActions } from "../../model/automaticActions.js";
@@ -556,6 +638,10 @@ import {
 	writeOrchestratorSkill,
 	type OrchestratorSkill,
 } from "../orchestrator/orchestratorSkill.js";
+import {
+	charterRole,
+	type CharterRole,
+} from "../orchestrator/orchestratorCharter.js";
 import {
 	cliBinaryPath,
 	installLauncher,
@@ -995,6 +1081,7 @@ export class AppController {
 	 * whether it is the one that turns it on. See `windowAttention.ts`.
 	 */
 	private readonly attention = new WindowAttention(platformDock());
+	private readonly keepAwake = new KeepAwake(platformPowerBlocker());
 
 	private shellFocused = false;
 	private readonly liveNotifications = new Set<Electron.Notification>();
@@ -1175,10 +1262,9 @@ export class AppController {
 			this.sidebarOverlay = false;
 			this.publishLayoutState();
 		});
-		// The same for the Agents page and what it had open large.
-		shellWindow().onAgentsRestarted(() => {
-			if (!this.agentsOverlay) return;
-			this.agentsOverlay = false;
+		// The same for a page and the popups it had open.
+		shellWindow().onPopupPageRestarted((page) => {
+			if (!this.popupPages.delete(page)) return;
 			this.publishLayoutState();
 		});
 		// Loaded before any page exists, so a file that would not read is said
@@ -1473,7 +1559,107 @@ export class AppController {
 						}),
 					});
 		this.conversationEngine = engine;
+		const apiBilling = AgentRecords.load(
+			join(dirname(this.stateStore.path), "claude-backend.json"),
+			API_BILLING_RECORDS,
+			() => this.modelAgentIds(),
+		);
+		this.apiBilling = apiBilling.records;
+		if (apiBilling.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), apiBilling.refused),
+			);
+		}
+		this.apiFallback = new ClaudeBilling({
+			settings: () => ({
+				enabled: this.config.claude.api_switch,
+				source: apiKeySource(this.config.claude, this.secrets),
+				apiBeforeExtraUsage: this.config.claude.api_before_extra_usage,
+				fiveHour: this.config.claude.api_switch_five_hour,
+				...(addKeyHint(this.config.claude) === undefined
+					? {}
+					: { keyHint: addKeyHint(this.config.claude)! }),
+			}),
+			keyReadable: (source) => this.keyProbe.readable(source),
+			keyRefused: () => {
+				this.keyProbe.invalidate();
+			},
+			records: apiBilling.records,
+			periods: jsonFile<readonly ApiPeriod[]>(
+				join(dirname(this.stateStore.path), "api-periods.json"),
+				[],
+			),
+			restart: async (agentId) => {
+				await (
+					await this.requireAgentWiring().conversations.of(agentId as AgentId)
+				).restart();
+			},
+			goOn: async (agentId) => {
+				await (
+					await this.requireAgentWiring().conversations.of(agentId as AgentId)
+				).command({
+					kind: "send",
+					text: this.config.agents.resume_after_limit_message,
+					images: [],
+					origin: "after-limit",
+				});
+			},
+			subscriptionBack: (since) => this.claudeSubscriptionBack(since),
+			// The hard monthly limit: 0, unknown spend or reached, no API.
+			apiAllowance: () =>
+				apiAllowance(
+					this.config.claude.api_monthly_limit_usd,
+					this.apiSpend.current(),
+				),
+			extraUsageRemains: () =>
+				extraUsageRemains(
+					this.usageLimits.wire().clis.find((one) => one.cli === "claude")
+						?.extraUsage,
+				),
+			now: () => Date.now(),
+			log: (line) => console.log(`[devhub] ${line}`),
+			notice: (text) =>
+				this.publishError(
+					withDetail(errorWireAt("api_billing_switched"), text),
+				),
+			changed: () => this.publishSnapshot(),
+		});
+		const apiFallback = this.apiFallback;
 		this.agentWiring = wireAgents({
+			startsOnApi: (agentId) => {
+				this.noteClaudeWindows();
+				if (!apiFallback.exhausted()) return false;
+				apiFallback.startedOnApi(agentId);
+				return true;
+			},
+			claudeBackend: (agentId) => {
+				const key = apiKeySource(this.config.claude, this.secrets);
+				// On API only while its key can be read now: otherwise it starts
+				// on the CLI, with the one notice (`launchesOnApi`).
+				if (key === undefined || !apiFallback.launchesOnApi(agentId))
+					return undefined;
+				const fallback = this.backendFallbackPath(agentId);
+				return {
+					electron: process.execPath,
+					script: sdkBridgeScript(APP_ROOT),
+					key,
+					...(fallback === undefined ? {} : { fallback }),
+				};
+			},
+			observeBilling: (agent) => {
+				this.noteClaudeWindows();
+				// Its bridge could not read the key and runs the CLI instead.
+				const fallback = this.backendFallbackPath(agent.agentId);
+				if (fallback !== undefined && existsSync(fallback)) {
+					try {
+						unlinkSync(fallback);
+					} catch {
+						// Gone already: it was seen.
+					}
+					apiFallback.keyRefused(agent.agentId);
+				}
+				apiFallback.observe(agent);
+			},
 			...(engine === undefined ? {} : { engine }),
 			// This Mac's skill is written at startup; another machine's is
 			// written there with its `devhub` command, when its terminal
@@ -1490,11 +1676,22 @@ export class AppController {
 			// this Mac (`orchestrator start`).
 			// …and its forks (`orchestrator/forks.ts`), so a fork's tools and
 			// system prompt are the orchestrator's: its prompt cache is theirs.
-			orchestratorSkill: (machine, agentId) =>
-				machine === "local" &&
-				(this.isOrchestratorAgent(agentId) || this.isOrchestratorFork(agentId))
-					? orchestratorSkill
-					: undefined,
+			// Each with the charter of its role (`charterRole`).
+			orchestratorSkill: (machine, agentId) => {
+				if (machine !== "local" || orchestratorSkill === undefined)
+					return undefined;
+				if (this.isOrchestratorFork(agentId))
+					return {
+						...orchestratorSkill,
+						role: this.orchestratorForkRole(agentId),
+					};
+				if (!this.isOrchestratorAgent(agentId)) return undefined;
+				return {
+					...orchestratorSkill,
+					role: charterRole(this.config.orchestrator, { kind: "router" }),
+				};
+			},
+			sessionContext: (agentId) => this.sessionContextOf(agentId),
 			runtimeFor: (machine) => terminalRuntimes.for(runtimeById(machine)),
 			model: () => this.coordinator.model,
 			machineOf: (workspaceId) => this.machineOf(workspaceId),
@@ -1589,6 +1786,11 @@ export class AppController {
 			resumeElsewhere: (agentId, session) =>
 				this.resumeAgentSessionElsewhere(agentId, session),
 			terminalSession: (agentId) => agentWiring.terminalSession(agentId),
+			// 「API で続ける」/「待つ」 on an Agent Claude's 5-hour limit stopped.
+			answerApiAsk: (agentId, choice) => {
+				this.apiFallback?.answer(agentId, choice);
+				this.publishSnapshot();
+			},
 			resolvePaths: (agentId, cwd, paths) =>
 				resolveInFolders(
 					runtimeById(this.agentMachine(agentId)),
@@ -2317,6 +2519,9 @@ export class AppController {
 			},
 			setOrchestratorMode: (mode) => {
 				this.orchestrator?.setMode(mode);
+			},
+			restartOrchestrator: (clean) => {
+				void this.restartOrchestratorFromWindow(clean).catch(report);
 			},
 			showOrchestratorTerminal: () => {
 				this.keyboardInSidebar = false;
@@ -4401,7 +4606,23 @@ export class AppController {
 			)?.resetsAt;
 		const fiveHour = resetOf(300, "5-hour");
 		const week = resetOf(7 * 24 * 60, "7-day");
+		const fallback = this.apiFallback;
+		const claudeSettings = this.config.claude;
+		const showsApi =
+			claudeSettings.api_switch ||
+			adminKeySource(claudeSettings, this.secrets) !== undefined ||
+			claudeSettings.api_monthly_limit_usd > 0;
 		return {
+			...(claude?.extraUsage === undefined
+				? {}
+				: { extraUsage: claude.extraUsage }),
+			...(showsApi
+				? {
+						apiCredit: this.apiSpend.current(),
+						apiBilled: (agentId: string, at: number) =>
+							fallback?.billedAt(agentId, at) ?? false,
+					}
+				: {}),
 			tasks: tasks.map((task) => ({
 				id: task.id,
 				title: task.title,
@@ -4472,12 +4693,151 @@ export class AppController {
 	//#region projections
 
 	snapshot(): AppSnapshotWire {
-		return snapshotWire(
+		const wire = snapshotWire(
 			this.coordinator.snapshot(),
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
 		);
+		const fallback = this.apiFallback;
+		if (fallback === undefined) return wire;
+		const billed = (agent: AgentWire): AgentWire => {
+			const ask = fallback.askOf(agent.id);
+			const onApi = fallback.onApi(agent.id);
+			if (!onApi && ask === undefined) return agent;
+			return {
+				...agent,
+				...(onApi ? { billing: "api" as const } : {}),
+				...(ask === undefined
+					? {}
+					: {
+							apiAsk: {
+								...(ask.resetsAt === undefined
+									? {}
+									: { resetsAt: ask.resetsAt }),
+								agents: ask.agents,
+								...(ask.noKey === undefined
+									? {}
+									: {
+											noKey: {
+												...(ask.noKey.hint === undefined
+													? {}
+													: { hint: ask.noKey.hint }),
+											},
+										}),
+							},
+						}),
+			};
+		};
+		return {
+			...wire,
+			workspaces: wire.workspaces.map((workspace) =>
+				workspace.agents.some(
+					(agent) =>
+						fallback.onApi(agent.id) || fallback.askOf(agent.id) !== undefined,
+				)
+					? { ...workspace, agents: workspace.agents.map(billed) }
+					: workspace,
+			),
+		};
+	}
+
+	#secrets: SecretStore | undefined;
+	/** DevHub's secret store (`secrets/secretStore.ts`): the Keychain on macOS, 0600 files beside the state elsewhere. */
+	get secrets(): SecretStore {
+		this.#secrets ??= platformSecretStore(dirname(this.stateStore.path));
+		return this.#secrets;
+	}
+
+	/** This month's API spend, for the Task Manager (`apiSpend.ts`). */
+	private readonly apiSpend = new ApiSpend({
+		source: () => adminKeySource(this.config.claude, this.secrets),
+		limit: () => this.config.claude.api_monthly_limit_usd,
+		log: (line) => console.log(`[devhub] ${line}`),
+		// A new reading: the Usage widget's API line redraws.
+		changed: () => this.usageLimitsChanged(this.usageLimits.wire()),
+	});
+
+	/** The readout with Claude's API line (`apiUsageLine.ts`). */
+	private usageLimitsWire(limits: UsageLimitsWire): UsageLimitsWire {
+		const claude = this.config.claude;
+		const api = apiUsageLine({
+			keyRegistered: this.claudeApiKeyRegistered(),
+			apiKeySecret: claude.api_key_secret,
+			adminKeySecret: claude.admin_key_secret,
+			limitUsd: claude.api_monthly_limit_usd,
+			credit: this.apiSpend.current(),
+			platform: process.platform,
+		});
+		const has = limits.clis.some((one) => one.cli === "claude");
+		return {
+			...limits,
+			clis: has
+				? limits.clis.map((one) =>
+						one.cli === "claude" ? { ...one, api } : one,
+					)
+				: [...limits.clis, { cli: "claude", api }],
+		};
+	}
+
+	/** Which backend each Claude Agent is on (`claudeBilling.ts`); made with the Agents' wiring. */
+	private apiFallback: ClaudeBilling | undefined;
+	/** Whether Claude's API key can be read now: cheap, cached briefly, never the key. */
+	private readonly keyProbe = new KeyProbe(
+		localKeyProbePorts(execFileSync, statSync),
+	);
+
+	/**
+	 * Whether `[claude]` names an API key and one can be read now; undefined:
+	 * none is named. Yes or no only, for Settings and `devhub --tell usage`.
+	 */
+	claudeApiKeyRegistered(): boolean | undefined {
+		const source = apiKeySource(this.config.claude, this.secrets);
+		return source === undefined ? undefined : this.keyProbe.readable(source);
+	}
+
+	/** The file the SDK bridge of `agentId` writes when it fell back to the CLI. */
+	private backendFallbackPath(agentId: string): string | undefined {
+		const userData = this.userDataPath;
+		return userData === undefined
+			? undefined
+			: join(userData, "claude-backend-fallback", agentId);
+	}
+	private apiBilling: AgentRecords<ApiBillingRecord> | undefined;
+
+	private requireAgentWiring(): AgentWiring {
+		if (this.agentWiring === undefined)
+			throw new Error("the Agents are not wired yet");
+		return this.agentWiring;
+	}
+
+	/** Whether the usage reader reads Claude's subscription back: every window below 100%, seen after `since`. */
+	private claudeSubscriptionBack(since: number): boolean {
+		const claude = this.usageLimits
+			.report()
+			.clis.find((one) => one.cli === "claude");
+		return windowsBelowSwitch(
+			claude?.windows ?? [],
+			this.config.claude.api_switch_weekly_percent,
+			since,
+		);
+	}
+
+	/**
+	 * Claude's subscription read at its switch point by a window now (the
+	 * 5-hour window full, the weekly at `api_switch_weekly_percent`): noted,
+	 * for idle Agents and new sessions to go on the API key.
+	 */
+	private noteClaudeWindows(): void {
+		const claude = this.usageLimits
+			.wire()
+			.clis.find((one) => one.cli === "claude");
+		for (const { resetsAt, which } of windowsAtSwitch(
+			claude?.windows ?? [],
+			this.config.claude.api_switch_weekly_percent,
+			Date.now(),
+		))
+			this.apiFallback?.noteExhausted(resetsAt, which);
 	}
 
 	/**
@@ -4581,12 +4941,17 @@ export class AppController {
 		);
 	}
 
-	agentProfiles(): AgentProfiles {
+	/**
+	 * The profiles the person's pickers and menus offer: a `hidden` one is
+	 * left out (it is for `[orchestrator.tiers]` and the orchestrator's own
+	 * starts). `all`: every one, for `devhub --tell profiles`.
+	 */
+	agentProfiles(all = false): AgentProfiles {
 		this.profileSequence += 1;
 		const config = this.config;
 		return agentProfilesWire(
-			config.agentProfiles.map((profile) =>
-				toDomainProfile(profile, config.agents),
+			(all ? config.agentProfiles : offeredProfiles(config.agentProfiles)).map(
+				(profile) => toDomainProfile(profile, config.agents),
 			),
 			this.profileSequence,
 		);
@@ -4707,6 +5072,8 @@ export class AppController {
 		// is answered, rather than by a page that can only be seen when there
 		// is no view over it. See `windowAttention.ts`.
 		this.attention.observe(this.snapshot());
+		// The title bar's Keep awake switch, onto the power save blocker.
+		this.keepAwake.observe(this.snapshot());
 		this.agentNotifier.observe(this.snapshot());
 		// The arrangement is a function of the projection like everything else
 		// here, so it is said here rather than at each place a selection moves.
@@ -4729,6 +5096,7 @@ export class AppController {
 		// draft with it. `prune` compares before it writes.
 		this.drafts.prune();
 		this.limitResumes.prune();
+		this.apiBilling?.prune();
 		// An Agent gone idle, or a box ticked, is when an automatic action may
 		// be due.
 		this.runAutomaticActions();
@@ -4992,7 +5360,7 @@ export class AppController {
 				boardShare: this.boardSharePreview ?? snapshot.boardShare,
 				...(side === undefined ? {} : { side }),
 				...(conversation === undefined ? {} : { conversation }),
-				...(this.agentsOverlay ? { agentsOverlay: true } : {}),
+				...(this.popupPages.size === 0 ? {} : { popups: [...this.popupPages] }),
 				...(onBoardTerminal ? { boardTerminal: boardTerminalKey } : {}),
 			},
 			{ live },
@@ -5154,11 +5522,11 @@ export class AppController {
 	 */
 	private sidebarOverlay = false;
 	/**
-	 * Whether the Agents page has a picture opened large over its view, which
-	 * then goes over the conversation beside the board. The page's to say:
-	 * see `LayoutPreviewWire.agentsOverlay`.
+	 * The pages with a popup open on them, whose views go over every other
+	 * view of the content while it is. The pages' to say: see
+	 * `LayoutState.popups` and `shell/popups.ts`.
 	 */
-	private agentsOverlay = false;
+	private readonly popupPages = new Set<PopupPage>();
 	private splitRatioPreview: number | undefined;
 	/** The Orchestrator board's share while its divider is dragged. */
 	private boardSharePreview: number | undefined;
@@ -5240,7 +5608,7 @@ export class AppController {
 
 	/** The readout moved: the Sidebar, and the orchestrator's mode. */
 	private usageLimitsChanged(limits: UsageLimitsWire): void {
-		this.send(CHANNELS.usageLimitsChanged, limits);
+		this.send(CHANNELS.usageLimitsChanged, this.usageLimitsWire(limits));
 		// Full switches to saving over `saving_threshold`, and back.
 		this.orchestrator?.observeUsage(limits);
 	}
@@ -7650,6 +8018,10 @@ export class AppController {
 		presentation: AgentPresentation,
 		session: string | undefined,
 	): Promise<void> {
+		if (presentation === "tui" && this.apiFallback?.onApi(agentId) === true)
+			throw new Error(
+				"This Agent runs on the API key (its Agent SDK backend), and Claude Code's terminal runs on the subscription, which is out: it can continue in the terminal once it is back on the subscription.",
+			);
 		this.raiseCloseConfirmation(
 			outcomeWire(
 				await this.dispatchSettled({
@@ -8318,6 +8690,36 @@ export class AppController {
 	}
 
 	/** Whether `agentId` is (or is being started as) the orchestrator agent. */
+	/**
+	 * What a session launched now is for, as `DEVHUB_CONTEXT`
+	 * (`orchestrator/sessionContext.ts`): the router; a handler, from its
+	 * delivery; a worker, from the open task it is bound to (a restart) or
+	 * the one start in flight (`beginStart`). Else none.
+	 */
+	private sessionContextOf(agentId: string): string | undefined {
+		if (this.isOrchestratorAgent(agentId))
+			return formatContext({ role: "router" });
+		if (this.isOrchestratorFork(agentId)) {
+			const context =
+				this.orchestratorForkContexts.get(agentId) ??
+				this.orchestratorForkStarting?.context;
+			return context === undefined ? undefined : formatContext(context);
+		}
+		const service = this.orchestrator;
+		if (service === undefined) return undefined;
+		const open = service.tasks().filter((one) => one.done === undefined);
+		const task =
+			open.find((one) => one.agents.some((a) => a.agentId === agentId)) ??
+			open.find((one) => one.id === service.startingTask());
+		if (task === undefined) return undefined;
+		const item = task.links.find((link) => itemLinkKey(link) !== undefined);
+		return formatContext({
+			role: "worker",
+			task: task.id,
+			...(item === undefined ? {} : { item }),
+		});
+	}
+
 	private isOrchestratorAgent(agentId: string): boolean {
 		return isOrchestratorAgent(agentId, {
 			assigned: this.orchestrator?.orchestratorAgentId,
@@ -8338,8 +8740,26 @@ export class AppController {
 	 * before, so the new one is launched with the orchestrator's skill.
 	 */
 	private orchestratorForkStarting:
-		| { readonly workspaceId: string; readonly before: ReadonlySet<string> }
+		| {
+				readonly workspaceId: string;
+				readonly before: ReadonlySet<string>;
+				readonly role: CharterRole;
+				readonly context?: SessionContext;
+		  }
 		| undefined;
+	/** Each handler's context, from its delivery (`sessionContext.ts`). */
+	private readonly orchestratorForkContexts = new Map<string, SessionContext>();
+	/** Each fork's (or scratch session's) charter role, for its restarts. */
+	private readonly orchestratorForkRoles = new Map<string, CharterRole>();
+
+	/** The charter role of a fork being started, or of one DevHub made. */
+	private orchestratorForkRole(agentId: string): CharterRole {
+		return (
+			this.orchestratorForkRoles.get(agentId) ??
+			this.orchestratorForkStarting?.role ??
+			"fork"
+		);
+	}
 	/** One fork created at a time, so `orchestratorForkStarting` is one fork's. */
 	private orchestratorForkChain: Promise<unknown> = Promise.resolve();
 	/** Each fork's source: the orchestrator's session it was made from. */
@@ -8395,6 +8815,14 @@ export class AppController {
 					return "the orchestrator does not run on this Mac";
 				return undefined;
 			},
+			// Only Claude forks the router's session (`--fork-session`): a
+			// Codex trait's delivery is a fresh session.
+			forkable: (tier) =>
+				TIERS.includes(tier as Tier)
+					? TIER_FALLBACK[tier as Tier]
+							.flatMap((one) => this.config.orchestrator.tiers[one] ?? [])
+							.every((id) => this.configuredProfile(id)?.kind === "claude")
+					: true,
 			start: (request) => {
 				const started = this.orchestratorForkChain.then(() =>
 					this.startOrchestratorFork(request),
@@ -8448,6 +8876,7 @@ export class AppController {
 				const forget = () => {
 					this.orchestratorForkIds.delete(forkId);
 					this.orchestratorForkSources.delete(forkId);
+					this.orchestratorForkRoles.delete(forkId);
 				};
 				if (agent === undefined) {
 					forget();
@@ -8475,14 +8904,44 @@ export class AppController {
 		readonly text: string;
 		/** A fresh session in its folder, on its profile: not a fork. */
 		readonly scratch?: boolean;
-		readonly model?: string;
-		readonly effort?: string;
+		readonly types?: readonly string[];
+		/** The trait it runs on (`deliveryTier`); absent: the orchestrator's own. */
+		readonly tier?: string;
+		readonly context?: SessionContext;
 	}): Promise<string> {
 		const orchestrator = this.cliAgent(request.orchestratorId);
 		const workspace = this.coordinator.model.workspaceForAgent(orchestrator.id);
 		if (workspace === undefined)
 			throw new Error("the orchestrator's Workspace is not open");
-		const profileId = orchestrator.profile.id;
+		// A trait's profile brings its own kind, model, effort and env; the
+		// orchestrator's own launch, `[orchestrator] model` / `effort`.
+		// Picked now, at this start: a running handler is never moved.
+		let tier: ConfiguredAgentProfile | undefined;
+		if (request.tier !== undefined && TIERS.includes(request.tier as Tier)) {
+			await this.refreshProfileUsability();
+			const pick = this.pickTier(request.tier as Tier);
+			if (pick.kind === "exhausted") {
+				throw new TiersExhausted(
+					`no profile of ${request.tier} (or its fallbacks) is usable: ${pick.skipped.map((one) => `${one.profile} (${one.unusable.why})`).join(", ")}`,
+					pick.until,
+					pick.skipped.map((one) => ({
+						profile: one.profile,
+						...one.unusable,
+					})),
+				);
+			}
+			if (pick.kind === "profile") tier = this.configuredProfile(pick.profile);
+		}
+		if (
+			tier !== undefined &&
+			request.scratch !== true &&
+			tier.kind !== "claude"
+		)
+			throw new Error(
+				`${tier.id} runs ${tier.kind}, which cannot fork the router's Claude session`,
+			);
+		const profileId =
+			tier === undefined ? orchestrator.profile.id : agentProfileId(tier.id);
 		if (profileId === undefined)
 			throw new Error("the orchestrator was not started from a profile");
 		// A scratch session is a new conversation: the charter and the skill
@@ -8504,22 +8963,35 @@ export class AppController {
 			throw new NoRouterSession(
 				`Claude has no file for the orchestrator's session ${session}`,
 			);
-		// `[orchestrator.delivery_models]`, else `[orchestrator] model` /
-		// `effort` (the router's own), else the model the router runs on.
+		// A trait's profile: its own arguments say its model and effort.
+		// Else `[orchestrator] model` / `effort` (the router's own), else the
+		// model the router runs on.
 		const model =
-			request.model ??
-			this.config.orchestrator.model ??
-			this.sessionMeta.modelOf(orchestrator);
+			tier !== undefined
+				? undefined
+				: (this.config.orchestrator.model ??
+					this.sessionMeta.modelOf(orchestrator));
 		const args = deliveryArgs(
 			session,
-			request.effort ?? this.config.orchestrator.effort,
+			tier !== undefined ? undefined : this.config.orchestrator.effort,
 		);
 		if (session !== undefined && !forksSession(args))
 			throw new Error(
 				"the fork's arguments would resume the orchestrator's own session",
 			);
 		const before = this.modelAgentIds();
-		this.orchestratorForkStarting = { workspaceId: workspace.id, before };
+		const role = charterRole(
+			this.config.orchestrator,
+			request.scratch === true
+				? { kind: "scratch", types: request.types ?? [] }
+				: { kind: "fork" },
+		);
+		this.orchestratorForkStarting = {
+			workspaceId: workspace.id,
+			before,
+			role,
+			...(request.context === undefined ? {} : { context: request.context }),
+		};
 		let forkId: string | undefined;
 		try {
 			await this.dispatchAwaiting({
@@ -8537,6 +9009,9 @@ export class AppController {
 				.find((agent) => !before.has(agent.id))?.id;
 			if (forkId !== undefined) {
 				this.orchestratorForkIds.add(forkId);
+				this.orchestratorForkRoles.set(forkId, role);
+				if (request.context !== undefined)
+					this.orchestratorForkContexts.set(forkId, request.context);
 				if (session !== undefined)
 					this.orchestratorForkSources.set(forkId, session);
 			}
@@ -8954,6 +9429,27 @@ export class AppController {
 			},
 			// A start held for a slot, carried out by the command's own path
 			// (`TellService.runQueued`), as its caller asked it.
+			tiersActive: () => this.tiersActive(),
+			// The one `ultralight` step: which open escalations a worded answer
+			// touches. `ultralight` alone (no fallback: it only saves work).
+			relatedEscalations: async (answer, candidates) => {
+				const pick = pickTierProfile(
+					this.config.orchestrator.tiers,
+					"ultralight",
+					(id) => this.profileUnusable(id),
+					["ultralight"],
+				);
+				if (pick.kind !== "profile") return undefined;
+				const profile = this.configuredProfile(pick.profile);
+				if (profile === undefined) return undefined;
+				const reply = await quickAsk(
+					profile,
+					relatedPrompt(answer, candidates),
+					this.launchEnvironment,
+					homedir(),
+				);
+				return relatedIds(reply, candidates);
+			},
 			startQueued: async (_task, start) => {
 				const service = new TellService(
 					this.tellPorts(),
@@ -9305,10 +9801,176 @@ export class AppController {
 		);
 	}
 
+	/**
+	 * Why `profileId` cannot start a session now, by what DevHub already
+	 * knows of its provider (its kind): its CLI not found or the profile not
+	 * resolvable (`profileUsability`, refreshed at each handler start); a
+	 * usage window at or over `[orchestrator] tier_limit_percent` (the
+	 * Task Manager's readings: the background reader and the agents'
+	 * `rate_limit_event` / `account/rateLimits/updated`), until its reset;
+	 * an agent of it stopped at a usage limit, until the resume is due.
+	 */
+	private profileUnusable(profileId: string): Unusable | undefined {
+		const profile = this.configuredProfile(profileId);
+		if (profile === undefined)
+			return { provider: "?", why: `no profile ${profileId}` };
+		const provider = profile.kind;
+		const now = Date.now();
+		const problem = this.profileUsability.get(profileId);
+		const cli = this.usageLimits
+			.wire()
+			.clis.find((one) => one.cli === provider);
+		const limitStops: number[] = [];
+		for (const workspace of this.coordinator.model.workspaces)
+			for (const agent of workspace.agents) {
+				const stopped = this.limitResumes.get(agent.id);
+				if (stopped?.at !== undefined && agent.profile.kind === provider)
+					limitStops.push(stopped.at);
+			}
+		return unusableFrom({
+			provider,
+			...(problem === undefined ? {} : { problem }),
+			cliNotFound: cli?.note === "cli_not_found",
+			windows: cli?.windows ?? [],
+			limitStops,
+			threshold: this.config.orchestrator.tier_limit_percent,
+			now,
+			// Claude Code goes on past a full window on extra usage, by itself.
+			extraUsageRemains:
+				provider === "claude" && extraUsageRemains(cli?.extraUsage),
+			// Claude goes on with the API key where its subscription is out.
+			viaApi:
+				provider === "claude" &&
+				this.config.claude.api_switch &&
+				this.claudeApiKeyRegistered() === true,
+		});
+	}
+
+	/** Each profile's start problem (not installed, …), as last checked. */
+	private readonly profileUsability = new Map<string, string>();
+	/** Each trait's profile as last picked, so a switch is logged once. */
+	private readonly tierPicks = new Map<Tier, string>();
+
+	/** Check every trait's profile can be resolved here (its CLI found). */
+	private async refreshProfileUsability(): Promise<void> {
+		const ids = new Set(
+			Object.values(this.config.orchestrator.tiers).flatMap((one) => one ?? []),
+		);
+		for (const id of ids) {
+			const resolved = await this.profileOn(
+				workspaceLocation({ kind: "local", path: homedir() }),
+				id,
+				[],
+				undefined,
+			).catch((error: unknown) => ({
+				kind: "failed" as const,
+				detail: failureText(error),
+			}));
+			if (resolved.kind === "failed")
+				this.profileUsability.set(id, `not usable: ${resolved.detail}`);
+			else this.profileUsability.delete(id);
+		}
+	}
+
+	/**
+	 * `tier`'s first usable profile now (`pickTierProfile`), each switch
+	 * logged and put on the board (`tiersActive`).
+	 */
+	private pickTier(tier: Tier): TierPick {
+		const pick = pickTierProfile(this.config.orchestrator.tiers, tier, (id) =>
+			this.profileUnusable(id),
+		);
+		const now =
+			pick.kind === "profile"
+				? `${pick.profile}${pick.tier === tier ? "" : ` (${pick.tier})`}`
+				: pick.kind;
+		if (this.tierPicks.get(tier) !== now) {
+			const skipped = pick.kind === "exhausted" ? pick.skipped : [];
+			console.info(
+				`[devhub] orchestrator tier ${tier}: ${this.tierPicks.get(tier) ?? "-"} -> ${now}${skipped.length === 0 ? "" : ` (${skipped.map((one) => `${one.profile}: ${one.unusable.why}`).join("; ")})`}`,
+			);
+			this.tierPicks.set(tier, now);
+		}
+		return pick;
+	}
+
+	/** Each trait's active profile, as last picked: for the board. */
+	tiersActive(): readonly { readonly tier: Tier; readonly profile: string }[] {
+		return TIERS.flatMap((tier) => {
+			const one = this.tierPicks.get(tier);
+			return one === undefined ? [] : [{ tier, profile: one }];
+		});
+	}
+
+	/** A worker's profile for `tier`: the usable one, else the first named. */
+	private workerTierProfile(tier: Tier): string | undefined {
+		const pick = this.pickTier(tier);
+		return pick.kind === "profile"
+			? pick.profile
+			: tierProfile(this.config.orchestrator.tiers, tier);
+	}
+
 	/** Why the window's Start cannot start one now; undefined when it can. */
 	private orchestratorStartProblem(): string | undefined {
 		return undefined;
 	}
+
+	/**
+	 * The Orchestrator row's 再起動 / クリーン再起動 and the palette's
+	 * (`orchestrator/restart.ts`): Restart Session on it, or — asked first —
+	 * Stop Agent and a fresh one in its folder, `init` delivered. The handlers
+	 * at work wait again for the restarted one either way.
+	 */
+	private async restartOrchestratorFromWindow(clean: boolean): Promise<void> {
+		const service = this.requireOrchestrator();
+		const ports = this.tellPorts();
+		await restartOrchestrator(clean, {
+			agentId: () => service.orchestratorAgentId,
+			requeueHandlers: () => service.requeueHandlers(),
+			carryAcrossRestart: () => {
+				service.carryAcrossRestart();
+			},
+			confirmClean: async () => {
+				const options: Electron.MessageBoxOptions = {
+					type: "warning",
+					message: "オーケストレーターをクリーン再起動しますか？",
+					detail:
+						"会話の履歴とコンテキストは破棄され、新しいセッションで起動し直します（devhub.init から）。計画・タスク・エスカレーション・ゲート・判断ログはそのまま残ります。",
+					buttons: ["クリーン再起動", "キャンセル"],
+					defaultId: 1,
+					cancelId: 1,
+					noLink: true,
+				};
+				const shell = shellWindowIfCreated();
+				const answer = await (shell
+					? electron.dialog.showMessageBox(shell.window, options)
+					: electron.dialog.showMessageBox(options));
+				return answer.response === 0;
+			},
+			restartSession: async (agentId) => {
+				await ports.restartAgent(agentId);
+			},
+			stop: async (agentId) => {
+				const workspace = this.coordinator.model.workspaceForAgent(
+					parseAgentId(agentId),
+				);
+				this.orchestratorRestartRoot =
+					workspace?.location.kind === "local"
+						? workspace.location.path
+						: undefined;
+				await ports.stopAgent(agentId);
+			},
+			start: async () => {
+				const root =
+					this.orchestratorRestartRoot ?? this.config.orchestrator.root;
+				this.orchestratorRestartRoot = undefined;
+				return this.startOrchestrator({ root, prompt: undefined });
+			},
+		});
+	}
+
+	/** The folder a clean restart starts the new orchestrator in. */
+	private orchestratorRestartRoot: string | undefined;
 
 	/** The Start button: `[orchestrator]` with the window's defaults under it. */
 	private async startOrchestratorFromWindow(): Promise<void> {
@@ -9389,6 +10051,7 @@ export class AppController {
 		origin: string | undefined,
 		machine?: string | undefined,
 		as?: string | undefined,
+		context?: string | undefined,
 	): Promise<TellAnswer> {
 		const service = new TellService(
 			this.tellPorts(),
@@ -9396,7 +10059,24 @@ export class AppController {
 			this.tellMemory,
 		);
 		return Promise.resolve().then(() =>
-			service.run(command, tellCaller(origin, machine, as)),
+			service.run(command, tellCaller(origin, machine, as, context)),
+		);
+	}
+
+	/** `devhub --tell`'s words with its session's context's defaults. */
+	tellDefaultsFromCli(
+		argv: readonly string[],
+		origin: string | undefined,
+		context: string | undefined,
+	): readonly string[] {
+		const service = new TellService(
+			this.tellPorts(),
+			undefined,
+			this.tellMemory,
+		);
+		return service.defaults(
+			argv,
+			tellCaller(origin, undefined, undefined, context),
 		);
 	}
 
@@ -9440,8 +10120,9 @@ export class AppController {
 		const orchestrator = () => this.requireOrchestrator();
 		return {
 			workspaces: () => this.tellWorkspaces(),
-			// No answer here, on purpose: the person answers in the window
-			// (`CHANNELS.answerEscalation`), and only there.
+			// The person answers in the window (`CHANNELS.answerEscalation`);
+			// a command answers only for them, as DevHub's handler, within
+			// `handlerAnswerRefusal` (`orchestrator.answerFor`).
 			...(this.userDataPath === undefined
 				? {}
 				: {
@@ -9459,6 +10140,8 @@ export class AppController {
 			orchestrator: {
 				board: () => orchestrator().wire(),
 				isFork: (agentId) => this.isOrchestratorFork(agentId),
+				forkContext: (agentId) => this.orchestrator?.forkContext(agentId),
+				handlerActed: (acts) => this.orchestrator?.handlerActed(acts),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
 				tasks: () => {
@@ -9574,8 +10257,23 @@ export class AppController {
 							...(request.raisedBy === undefined
 								? {}
 								: { raisedBy: request.raisedBy }),
+							...(request.review === true ? { review: true as const } : {}),
 						}),
 					);
+				},
+				answerFor: async (id, markdown, by) => {
+					const done = await orchestrator().answerFor(id, markdown, by);
+					return {
+						escalation: escalationWire(done.escalation),
+						outcome: done.outcome.kind,
+						...(done.outcome.kind === "accepted" &&
+						done.outcome.executed !== undefined
+							? { executed: done.outcome.executed }
+							: {}),
+						...(done.outcome.kind === "stale"
+							? { stale: done.outcome.reasons }
+							: {}),
+					};
 				},
 				editEscalation: (id, change) =>
 					escalationWire(orchestrator().editEscalation(id, change)),
@@ -9644,13 +10342,28 @@ export class AppController {
 			// The agent picker's own list (`agentProfiles`), so a row there and a
 			// line here cannot disagree about a profile's default mode.
 			profiles: () =>
-				this.agentProfiles().profiles.map((profile) => ({
+				this.agentProfiles(true).profiles.map((profile) => ({
 					id: profile.id,
 					name: profile.displayName,
 					kind: profile.kind,
 					presentation: profile.presentation,
 					presentations: [...profile.presentations],
 					...(profile.model === undefined ? {} : { model: profile.model }),
+					...((): { description?: string; hidden?: true; tiers?: string[] } => {
+						const configured = this.config.agentProfiles.find(
+							(one) => one.id === profile.id,
+						);
+						const tiers = TIERS.filter((tier) =>
+							(this.config.orchestrator.tiers[tier] ?? []).includes(profile.id),
+						);
+						return {
+							...(configured?.description === undefined
+								? {}
+								: { description: configured.description }),
+							...(configured?.hidden === true ? { hidden: true as const } : {}),
+							...(tiers.length === 0 ? {} : { tiers: [...tiers] }),
+						};
+					})(),
 				})),
 			profileProblem: async (profileId, workspaceId) => {
 				const location =
@@ -9738,7 +10451,10 @@ export class AppController {
 					agentId: parseAgentId(agentId),
 				});
 			},
-			orchestratorAgentProfile: () => this.config.orchestrator.agent_profile,
+			// A worker's trait: its first usable profile now; every one
+			// exhausted, the first named (the start says why it fails).
+			orchestratorAgentProfile: () => this.workerTierProfile("standard"),
+			orchestratorTierProfile: (tier) => this.workerTierProfile(tier),
 			setAgentManaged: async (agentId, managed) => {
 				await this.dispatchAwaiting({
 					type: "set_agent_managed",
@@ -9869,7 +10585,18 @@ export class AppController {
 								: "file",
 					),
 			sessionAgent: (session) => this.agentRunningSession(session),
-			usage: () => this.usageLimits.report(),
+			usage: () => {
+				const registered = this.config.claude.api_switch
+					? this.claudeApiKeyRegistered()
+					: undefined;
+				return {
+					...this.usageLimits.report(),
+					...(this.config.claude.api_switch
+						? { claudeApiKey: registered === true }
+						: {}),
+				};
+			},
+			secrets: this.secrets,
 			keyTrace: () => this.keyTrace(),
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
@@ -11525,8 +12252,8 @@ export class AppController {
 			CHANNELS.getOrchestratorBoard,
 			() => this.orchestrator?.wire() ?? EMPTY_BOARD,
 		);
-		// The person's answer to an escalation: the window's, and only the
-		// window's. No `--tell` port reaches `OrchestratorService.answer`.
+		// The person's answer to an escalation: the window's. `--tell` reaches
+		// only `OrchestratorService.answerFor`, DevHub answering for them.
 		handle(
 			CHANNELS.answerEscalation,
 			async (_event, id: unknown, markdown: unknown) => {
@@ -11611,6 +12338,9 @@ export class AppController {
 			}
 			orchestrator.dropFork(key, words);
 		});
+		handle(CHANNELS.restartOrchestrator, async (_event, clean: unknown) => {
+			await this.restartOrchestratorFromWindow(clean === true);
+		});
 		handle(CHANNELS.setOrchestratorMode, (_event, mode: unknown) => {
 			if (!isOrchestratorMode(mode))
 				throw namedFailure(new Error("mode is full, saving or off"));
@@ -11662,7 +12392,9 @@ export class AppController {
 				}
 			},
 		);
-		handle(CHANNELS.getUsageLimits, () => this.usageLimits.wire());
+		handle(CHANNELS.getUsageLimits, () =>
+			this.usageLimitsWire(this.usageLimits.wire()),
+		);
 
 		// Destructive. `force` says the page already asked and was told to go
 		// ahead; without it git is left to refuse, which is what happens for the
@@ -11810,23 +12542,26 @@ export class AppController {
 		handle(CHANNELS.saveSlideImages, (_event, request: unknown) =>
 			saveSlideImages(slideExport, request),
 		);
-		// A drag in progress, which is the one geometric fact the page owns
-		// while it lasts: the pointer is in the page, and the model only learns
-		// where the person stopped. Everything else about the layout is
-		// computed here — see `publishLayoutState`.
+		handle(CHANNELS.popupOpen, (event, open: boolean) => {
+			const page = shellWindow().popupPageOf(event.sender);
+			if (open) this.popupPages.add(page);
+			else this.popupPages.delete(page);
+			this.publishLayoutState();
+		});
 		handle(CHANNELS.lightboxOpen, (event, open: boolean) => {
 			if (open) this.lightboxPages.set(event.sender.id, event.sender);
 			else this.lightboxPages.delete(event.sender.id);
 		});
+		// A drag in progress, which is the one geometric fact the page owns
+		// while it lasts: the pointer is in the page, and the model only learns
+		// where the person stopped. Everything else about the layout is
+		// computed here — see `publishLayoutState`.
 		handle(CHANNELS.previewLayout, (_event, preview: LayoutPreviewWire) => {
 			if (preview.sidebarWidth !== undefined) {
 				this.sidebarWidthPreview = preview.sidebarWidth ?? undefined;
 			}
 			if (preview.sidebarOverlay !== undefined) {
 				this.sidebarOverlay = preview.sidebarOverlay === true;
-			}
-			if (preview.agentsOverlay !== undefined) {
-				this.agentsOverlay = preview.agentsOverlay === true;
 			}
 			if (preview.splitRatio !== undefined) {
 				this.splitRatioPreview = preview.splitRatio ?? undefined;

@@ -196,6 +196,11 @@ export type ControlRequest =
 			readonly files?: Readonly<Record<string, string>>;
 			readonly origin?: string;
 			/**
+			 * The asking session's `DEVHUB_CONTEXT`: its role and subject, the
+			 * start-time hint (`orchestrator/sessionContext.ts`).
+			 */
+			readonly context?: string;
+			/**
 			 * Which computer the asking `devhub` runs on (`DEVHUB_MACHINE`, set
 			 * by the shim DevHub writes on a host or in a container), so the
 			 * paths in the command are read on that machine even when no pane
@@ -326,6 +331,9 @@ export function parseControlRequest(line: string): ControlRequest {
 				...(record["origin"] === undefined
 					? {}
 					: { origin: requireString(record["origin"], "origin") }),
+				...(record["context"] === undefined
+					? {}
+					: { context: requireString(record["context"], "context") }),
 				...(record["machine"] === undefined
 					? {}
 					: { machine: requireString(record["machine"], "machine") }),

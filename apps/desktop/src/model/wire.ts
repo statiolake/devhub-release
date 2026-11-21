@@ -548,6 +548,7 @@ export function snapshotWire(
       ? {}
       : { visibleSide: snapshot.visibleSide }),
     ...(snapshot.sideFocus ? { sideFocus: true as const } : {}),
+    ...(snapshot.keepAwake ? { keepAwake: true as const } : {}),
     smartButtons: snapshot.smartButtons,
     history: {
       canGoBack: snapshot.history.canGoBack,
@@ -760,6 +761,7 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
       return "editor";
     case "agent_not_connected":
     case "agent_exited":
+    case "api_billing_switched":
     case "agent_runtime_unavailable":
     case "agent_attach_timed_out":
     case "conversation_not_resumable":
@@ -804,6 +806,7 @@ export function errorWireAt(
     // there is nothing to try again.
     code === "color_theme_unavailable" ||
     code === "state_migrated" ||
+    code === "api_billing_switched" ||
     code === "input_source_unavailable" ||
     code === "usage_unreadable" ||
     code === "neovim_config_incomplete" ||
@@ -1149,6 +1152,9 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
     case "side_area_shown":
       if (typeof wire.shown !== "boolean") invalid();
       return { type: "side_area_shown", shown: wire.shown, focus: false };
+    case "keep_awake":
+      if (typeof wire.on !== "boolean") invalid();
+      return { type: "keep_awake", on: wire.on };
     case "resize_sidebar":
       if (
         !Number.isInteger(wire.width) ||

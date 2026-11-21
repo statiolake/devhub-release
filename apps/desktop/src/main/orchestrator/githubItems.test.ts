@@ -39,6 +39,8 @@ interface Node {
 	connected?: string[];
 	/** GitHub gave no link fields (a partial answer). */
 	noLinks?: true;
+	/** Its repository's `owner/name` (else acme/app): a tracker's, say. */
+	repo?: string;
 }
 
 function node(one: Node) {
@@ -66,10 +68,13 @@ function node(one: Node) {
 		id: one.id,
 		number: one.number,
 		title: `#${String(one.number)}`,
-		url: url(one.number, one.kind === "Issue" ? "issues" : "pull"),
+		url:
+			one.repo === undefined
+				? url(one.number, one.kind === "Issue" ? "issues" : "pull")
+				: `https://github.com/${one.repo}/${one.kind === "Issue" ? "issues" : "pull"}/${String(one.number)}`,
 		state: one.state ?? "OPEN",
 		isDraft: false,
-		repository: REPO,
+		repository: one.repo === undefined ? REPO : { nameWithOwner: one.repo },
 		assignees: {
 			nodes: (one.assignees ?? [ME]).map((login) => ({ login })),
 		},
@@ -999,5 +1004,44 @@ describe("the GitHub interval", () => {
 	it("doubles after each failure, up to a ceiling", () => {
 		expect(nextDelay(90_000, undefined, now, 1).ms).toBe(180_000);
 		expect(nextDelay(90_000, undefined, now, 9).ms).toBe(MAX_BACKOFF_MS);
+	});
+});
+
+describe("an Issue in a tracker repository and its pull request in a code repository", () => {
+	it("are one unit, by the pull request's closing reference or a Development link", async () => {
+		const TRACKER = "https://github.com/acme/kanban/issues/9";
+		const run = world({
+			assigned: [
+				{ kind: "Issue", id: "I9", number: 9, repo: "acme/kanban" },
+				{
+					kind: "PullRequest",
+					id: "P2",
+					number: 2,
+					assignees: ["other"],
+					connected: [TRACKER],
+				},
+				{
+					kind: "Issue",
+					id: "I8",
+					number: 8,
+					repo: "acme/kanban",
+					assignees: ["other"],
+					connected: [url(3, "pull")],
+				},
+				{ kind: "PullRequest", id: "P3", number: 3 },
+			],
+		});
+		await run.next();
+		const by = new Map(run.source.items()!.map((one) => [one.item.url, one]));
+		expect(by.get(url(2, "pull"))).toMatchObject({
+			assignedToMe: true,
+			assignedVia: TRACKER,
+			linked: [TRACKER],
+		});
+		expect(by.get(TRACKER)?.linked).toEqual([url(2, "pull")]);
+		expect(by.get("https://github.com/acme/kanban/issues/8")).toMatchObject({
+			assignedToMe: true,
+			assignedVia: url(3, "pull"),
+		});
 	});
 });

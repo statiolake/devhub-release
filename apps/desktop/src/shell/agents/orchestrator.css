@@ -96,6 +96,10 @@
   box-sizing: border-box;
   padding: 0 var(--board-pad);
   border-bottom: 1px solid var(--line);
+  /* Its own ground as well as the board's: while a popup lifts this page
+     over the Terminal tab's terminal, the board under that terminal draws
+     nothing (`agentsPage.css`), and the tabs stay drawn. */
+  background: var(--chrome);
 }
 
 .orchestrator-board-title {
@@ -1870,6 +1874,19 @@
   color: var(--tertiary);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.orchestrator-answered-for-you {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+
+.orchestrator-answered-for-you-note {
+  color: var(--tertiary);
 }
 
 .orchestrator-popover-note {

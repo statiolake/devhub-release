@@ -17,6 +17,7 @@ import {
 	forkArgs,
 	forkMessage,
 	forkSubject,
+	handledWhileQueued,
 	forksSession,
 	routerSummaryMessage,
 	summaryLine,
@@ -67,7 +68,7 @@ function pool(
 		startFails?: boolean;
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
-		stale?: (events: readonly OrchestratorEvent[]) => boolean;
+		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
 		/** How many may run at once (saving's cap). */
 		cap?: () => number;
 	} = {},
@@ -376,6 +377,53 @@ describe("the pool", () => {
 		expect(run.forks.list().some((one) => one.state === "queued")).toBe(false);
 	});
 
+	it("drops a queued delivery another handler handled while it waited: a task it acted on, an escalation it settled", async () => {
+		const handled = new Map<string, number>();
+		const run = pool({
+			stale: (events, queuedAt) =>
+				events.every((one) =>
+					handledWhileQueued(one, queuedAt, (key) => handled.get(key)),
+				),
+		});
+		for (let n = 1; n <= FORK_CAP; n++)
+			run.forks.offer(ORCH, delivery(needs(n)));
+		// Waiting: task 9's needs_handling, and the person's answer to esc=5.
+		run.forks.offer(ORCH, delivery(needs(9)));
+		run.forks.offer(ORCH, delivery(answered(5, 8, "B でいい")));
+		await tick();
+		expect(run.started).toHaveLength(FORK_CAP);
+		// fork-1's handler, on task 1, also nudged task 9's agent and
+		// withdrew esc=5, which its answer settled.
+		const later = Date.now() + 1000;
+		handled.set("task 9", later);
+		handled.set("escalation 5", later);
+		await run.finish("fork-1", "ok");
+		await run.finish("fork-2", "ok");
+		await tick();
+		expect(run.dropped).toEqual([answered(5, 8, "B でいい"), needs(9)]);
+		expect(run.forks.list().some((one) => one.state === "queued")).toBe(false);
+	});
+
+	it("keeps what a handler acted on only before it was queued, and what no handler touched", () => {
+		const at = 1_000;
+		const handled = new Map([
+			["task 9", at - 1],
+			["escalation 5", at + 1],
+		]);
+		const read = (key: string) => handled.get(key);
+		expect(handledWhileQueued(needs(9), at, read)).toBe(false);
+		expect(handledWhileQueued(needs(3), at, read)).toBe(false);
+		expect(handledWhileQueued(answered(5, 8, "x"), at, read)).toBe(true);
+		expect(handledWhileQueued(answered(6, 8, "x"), at, read)).toBe(false);
+		expect(
+			handledWhileQueued(
+				{ type: "human.new_request", text: "x" } as never,
+				at,
+				() => at + 1,
+			),
+		).toBe(false);
+	});
+
 	it("waits for the router's turn to end before forking its session", async () => {
 		const run = pool();
 		run.state.busy = true;
@@ -641,6 +689,58 @@ describe("the service with forks", () => {
 
 	const BODY =
 		"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない";
+
+	it("a clean restart: the handler at work waits for the new orchestrator, init goes to it, the plan is untouched", async () => {
+		const run = world();
+		run.service.assign(ORCH);
+		run.service.observe();
+		const task = run.service.newTask({ title: "移行" });
+		const one = run.service.raise({
+			recommendation: { text: "承認する", reversible: true },
+			taskId: task.id,
+			title: "本番DB",
+			markdown: BODY,
+		});
+		await run.service.answer(one.id, "承認する");
+		await tick();
+		expect(run.started).toHaveLength(1);
+		const plan = JSON.stringify(run.service.tasks());
+		// Stopped: the handler's delivery waits, the queue kept through release.
+		expect(run.service.requeueHandlers()).toBe(1);
+		run.service.carryAcrossRestart();
+		run.agents.splice(
+			run.agents.findIndex((agent) => agent.id === ORCH),
+			1,
+		);
+		run.service.release();
+		run.to.length = 0;
+		const fresh = "orch-new";
+		run.agents.push({
+			id: fresh,
+			name: "orchestrator",
+			workspaceId: "w",
+			workspaceLabel: "w",
+			status: "idle",
+			stopping: false,
+		});
+		run.service.assign(fresh);
+		run.service.observe();
+		await tick();
+		expect(
+			run.to.some(
+				([agent, text]) => agent === fresh && text.includes("[devhub.init]"),
+			),
+		).toBe(true);
+		expect(run.to.every(([agent]) => agent === fresh)).toBe(true);
+		// The answer is handled again, once, as a fork of the new one.
+		expect(run.started).toHaveLength(2);
+		expect((run.started[1] as { orchestratorId?: string }).orchestratorId).toBe(
+			fresh,
+		);
+		expect(run.started[1]!.label).toBe(`esc=${String(one.id)} の対応`);
+		expect(JSON.stringify(run.service.tasks())).toBe(plan);
+		expect(run.service.escalations().map((esc) => esc.id)).toContain(one.id);
+	});
 
 	it("raises a handler that could not start as a DevHub bug, once per task: repeats are counted on it", async () => {
 		const run = world({ startFails: true });
@@ -1169,5 +1269,46 @@ describe("a handler waiting on its background work", () => {
 		expect(run.forks.handlerIds()).toEqual(["fork-2"]);
 		expect(run.started).toHaveLength(2);
 		expect(run.forks.endStalled("fork-1")).toBe(false);
+	});
+});
+
+describe("a restart of the orchestrator", () => {
+	it("puts each handler at work back in the queue, exactly once: no failure, no ladder, nothing to the router", async () => {
+		const passes: OrchestratorEvent[][] = [];
+		const run = pool();
+		const ports = (run.forks as unknown as { ports: ForkPorts }).ports as {
+			passEnded?: (events: readonly OrchestratorEvent[]) => void;
+		};
+		ports.passEnded = (events) => passes.push([...events]);
+		expect(run.forks.offer(ORCH, delivery(needs(7)))).toBe(true);
+		await tick();
+		expect(run.started.map((one) => one.id)).toEqual(["fork-1"]);
+		expect(run.forks.requeueRunning()).toBe(1);
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.forks.list().map((one) => one.state)).toEqual(["queued"]);
+		// Nothing more to put back: once only.
+		expect(run.forks.requeueRunning()).toBe(0);
+		run.forks.pump();
+		await tick();
+		expect(run.started.map((one) => one.id)).toEqual(["fork-1", "fork-2"]);
+		expect(run.started[1]!.label).toBe(run.started[0]!.label);
+		// The closed fork going is no failure.
+		run.forks.observe([{ id: "fork-2", status: "working" }]);
+		expect(run.forks.list().map((one) => one.state)).toEqual(["working"]);
+		expect(run.routed).toEqual([]);
+		expect(passes).toEqual([]);
+	});
+
+	it("closes a handler put back while it was still starting, and starts it once again", async () => {
+		const run = pool();
+		run.forks.offer(ORCH, delivery(needs(3)));
+		// Before its start resolved.
+		expect(run.forks.requeueRunning()).toBe(1);
+		await tick();
+		expect(run.closed).toEqual(["fork-1"]);
+		run.forks.pump();
+		await tick();
+		expect(run.started).toHaveLength(2);
+		expect(run.forks.list().map((one) => one.state)).toEqual(["working"]);
 	});
 });

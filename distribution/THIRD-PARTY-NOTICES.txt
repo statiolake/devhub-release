@@ -27,6 +27,14 @@ Shipped application components
   the shell Claude Agents run in — GPL-3.0-or-later; its licence text ships
   beside it, `Resources/app/out/bash/licenses/bash.txt`, and its source is
   the pinned GNU release `scripts/build_bash.py` names.
+* The Claude Agent SDK 0.3.326 (`@anthropic-ai/claude-agent-sdk`) and the
+  Claude Code executable it ships for this platform
+  (`@anthropic-ai/claude-agent-sdk-<os>-<arch>`), carried in
+  `Resources/app/node_modules` for Claude Agents on the API key
+  (`docs/claude-billing.md`) — © Anthropic PBC, all rights reserved; use is
+  subject to Anthropic's Legal Agreements
+  (https://code.claude.com/docs/en/legal-and-compliance). Its `LICENSE.md`
+  ships beside it.
 * minimist 1.2.8, toml-eslint-parser 1.0.3 and eslint-visitor-keys 5.0.1 — MIT.
   The main process imports these three at runtime.
 * react-markdown 10.1.0 and remark-gfm 4.0.1 — MIT, with the unified, remark,

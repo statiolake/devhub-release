@@ -801,6 +801,26 @@ export function sessionMatches(
 	);
 }
 
+/** Which field of a same-named session is not the one asked for, said once. */
+export function mismatchDetail(
+	session: SessionMarking,
+	identity: TargetIdentity,
+): string {
+	const differs = (
+		[
+			["context", session.context, identity.context],
+			["workspace", session.workspaceId, identity.workspaceId],
+			["root", session.root, identity.root],
+			["agent", session.agentId, identity.agentId],
+		] as const
+	)
+		.filter(([, has, wants]) => has !== wants)
+		.map(
+			([field, has, wants]) => `${field} is ${has ?? "unset"}, not ${wants}`,
+		);
+	return `tmux session ${identity.sessionName} is not DevHub's: its ${differs.join("; ")}`;
+}
+
 /** What `terminalPanes` asks each pane, in the order it is read back. */
 const PANE_ACTIVITY_RECORD = "pane-activity";
 const PANE_ACTIVITY_FIELDS = [
@@ -2211,7 +2231,11 @@ export class TmuxTerminalRuntime {
 			(session) => session.name === identity.sessionName,
 		);
 		if (existing) {
-			if (!sessionMatches(existing, identity)) throw portFailure("conflict");
+			if (!sessionMatches(existing, identity)) {
+				throw portFailure("conflict", {
+					detail: mismatchDetail(existing, identity),
+				});
+			}
 			// The session is proven DevHub's, so its options are DevHub's to
 			// state. Re-stating them here is what migrates a session created by
 			// an older build, and it runs on the same path every open takes —
@@ -2227,7 +2251,9 @@ export class TmuxTerminalRuntime {
 		// A process, not a place: an Agent or a pane terminal that is not there
 		// has ended, and recreating it would be an empty shell wearing its name.
 		if (target.kind === "agent" || target.kind === "terminal") {
-			throw portFailure("conflict");
+			throw portFailure("conflict", {
+				detail: `${target.kind === "agent" ? "This Agent's" : "This terminal's"} session (${identity.sessionName}) has ended: restart it or close it`,
+			});
 		}
 		let made: SessionInfo[];
 		try {
@@ -3781,7 +3807,12 @@ export class TmuxTerminalRuntime {
 		);
 		if (scratch) {
 			if (marker !== "owned" || !sessionMatches(scratch, identity)) {
-				throw portFailure("conflict");
+				throw portFailure("conflict", {
+					detail:
+						marker !== "owned"
+							? `the tmux server's marker is ${marker}, not DevHub's`
+							: mismatchDetail(scratch, identity),
+				});
 			}
 			return server;
 		}
@@ -4465,7 +4496,11 @@ export class TmuxTerminalRuntime {
 		}
 		// The root is identity. A path that canonicalises to somewhere else is
 		// a different directory, and the session must not claim to be its.
-		if (canonical !== spec.root) throw portFailure("conflict");
+		if (canonical !== spec.root) {
+			throw portFailure("conflict", {
+				detail: `tmux session ${spec.name} was asked for at ${spec.root}, which resolves to ${canonical}: a session's root must be its canonical path`,
+			});
+		}
 		// One client queue creates the session and writes its whole marker
 		// tuple, so a session can never be observed half-owned. The command,
 		// where there is one, is the session's own: tmux runs it in the pane
@@ -4565,7 +4600,7 @@ export class TmuxTerminalRuntime {
 		if (!output.success) {
 			// Leave a possibly-created session for exact reconciliation. A blind
 			// kill could destroy a concurrent or unknown resource.
-			throw portFailure("conflict");
+			throw portFailure("conflict", { detail: output.refusal().detail });
 		}
 		activityCounters.record(COUNTER.tmuxListSessions);
 		const sessions = sessionsFrom(

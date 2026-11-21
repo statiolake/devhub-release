@@ -37,6 +37,10 @@ export interface SettingsAgentProfileWire {
 	 * `[agents] default_presentation`, and is what a profile says by not saying.
 	 */
 	readonly presentation: "default" | "tui" | "gui";
+	/** `hidden`: kept out of the person's agent-start pickers and menus. */
+	readonly hidden: boolean;
+	/** `description`: what work it suits ("" for none), for the orchestrator. */
+	readonly description: string;
 }
 
 /**
@@ -190,6 +194,21 @@ export interface SettingsConfigWire {
 		readonly enabled: boolean;
 		readonly model: VoiceModelId;
 	};
+	/**
+	 * `[claude]`: the Claude billing order, the API backend and the API spend (`docs/claude-billing.md`).
+	 * Names where keys are, never a key.
+	 */
+	readonly claude: {
+		readonly api_switch: boolean;
+		readonly api_before_extra_usage: boolean;
+		readonly api_switch_weekly_percent: number;
+		readonly api_switch_five_hour: "ask" | "auto" | "never";
+		readonly api_key_secret: string | undefined;
+		readonly api_key_env: string | undefined;
+		readonly admin_key_secret: string | undefined;
+		readonly admin_key_env: string | undefined;
+		readonly api_monthly_limit_usd: number;
+	};
 	readonly keybindings: SettingsKeybindingsWire;
 	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
 	/** `[scratch]`: where Scratch is, `daily = "~/junk/YYYYMMDD"`. */
@@ -205,8 +224,14 @@ export interface SettingsConfigWire {
 		readonly effort: string | undefined;
 		/** `env`: every orchestrator session's environment. */
 		readonly env: Readonly<Record<string, string>>;
-		/** `agent_profile`: the profile of agents its side starts. */
-		readonly agentProfile: string | undefined;
+		/** `[orchestrator.tiers]`: the profile of each trait (`ultralight`, `light`, `standard`, `deep`). */
+		readonly tiers: Readonly<
+			Partial<
+				Record<"ultralight" | "light" | "standard" | "deep", readonly string[]>
+			>
+		>;
+		/** `tier_limit_percent`: a provider at or over it is skipped (90). */
+		readonly tierLimitPercent: number;
 		readonly eventPrompt: string;
 		readonly initPrompt: string | undefined;
 		/** Event type patterns (`github.*`, `!agent.started`). */
@@ -223,10 +248,6 @@ export interface SettingsConfigWire {
 		readonly delivery: "fork" | "scratch";
 		/** `review`: the main session reviews scratch handlers' decisions. */
 		readonly review: "on" | "off";
-		/** `[orchestrator.delivery_models]`, kept as it is (edited in the TOML). */
-		readonly deliveryModels: Readonly<
-			Record<string, { readonly model: string; readonly effort?: string }>
-		>;
 		/** `[orchestrator.auto_off]`: off at every hour on the hour in the window. */
 		readonly autoOff: {
 			readonly enabled: boolean;
@@ -396,6 +417,11 @@ export interface SettingsRuntimeWire {
 	 * concludes DevHub simply cannot find tmux.
 	 */
 	readonly loginEnvironment: string;
+	/**
+	 * `[claude]`'s API key: whether it is registered (can be read now), yes
+	 * or no, never the key; absent: none is named.
+	 */
+	readonly claudeApiKey?: "registered" | "missing";
 }
 
 export type SettingsPreviousExitWire = "clean" | "unclean" | "unknown";
@@ -429,6 +455,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_theme"
 	| "invalid_mac_option_is_meta"
 	| "invalid_voice_model"
+	| "invalid_claude"
 	| "invalid_keybinding"
 	| "unknown_command"
 	| "invalid_font_family"
@@ -442,7 +469,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_orchestrator"
 	| "retired_orchestrator_profile"
 	| "retired_orchestrator_presentation"
-	| "invalid_orchestrator_agent_profile"
+	| "invalid_orchestrator_tier"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"

@@ -1,26 +1,22 @@
 /*
- * `[orchestrator] delivery = "scratch"` and `[orchestrator.delivery_models]`:
+ * `[orchestrator] delivery = "scratch"` and the traits (`[orchestrator.tiers]`):
  * each delivery a fresh session that searches the decision log, beside any
- * other on the same subject, on the model its kinds map to.
+ * other on the same subject, on the trait DevHub fixes for its kinds.
  */
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_ORCHESTRATOR,
-	deliveryKindMatches,
-	deliveryKindProblem,
-	deliveryModelFor,
-	orchestratorProblem,
+	deliveryTier,
 } from "../../model/orchestratorSettings.js";
-import { CONFIG_SCHEMA_VERSION, interpretConfig } from "../../model/config.js";
 import { DecisionLog } from "./decisions.js";
-import { EVENT_TYPES, type OrchestratorEvent } from "./events.js";
-import { DELIVERY_KINDS } from "../../model/orchestratorSettings.js";
+import { type OrchestratorEvent } from "./events.js";
 import {
 	ForkPool,
 	deliveryArgs,
 	forksSession,
 	type ForkDelivery,
 	type ForkPorts,
+	TiersExhausted,
 } from "./forks.js";
 import { OrchestratorService } from "./orchestratorService.js";
 import { TaskStore } from "./taskStore.js";
@@ -54,7 +50,11 @@ type Started = Parameters<ForkPorts["start"]>[0];
 
 function pool(options: {
 	scratch: boolean;
-	models?: Record<string, { model: string; effort?: string }>;
+	tiers?: boolean;
+	forkable?: (tier: string) => boolean;
+	start?: (request: Started) => Promise<string>;
+	timers?: (() => void)[];
+	exhausted?: (failure: TiersExhausted) => void;
 }) {
 	const started: Started[] = [];
 	const ports: ForkPorts = {
@@ -62,14 +62,30 @@ function pool(options: {
 		problem: () => undefined,
 		busy: () => false,
 		scratch: () => options.scratch,
-		modelFor: (events) =>
-			deliveryModelFor(
-				options.models ?? {},
-				events.map((event) => event.type),
-			),
+		...(options.tiers === false
+			? {}
+			: {
+					tierFor: (events: readonly OrchestratorEvent[]) =>
+						deliveryTier(events.map((event) => event.type)),
+				}),
+		...(options.forkable === undefined ? {} : { forkable: options.forkable }),
+		...(options.timers === undefined
+			? {}
+			: {
+					setTimer: (_ms: number, run: () => void) => {
+						options.timers!.push(run);
+						return { cancel: () => undefined };
+					},
+				}),
+		...(options.exhausted === undefined
+			? {}
+			: { exhausted: (_events, failure) => options.exhausted!(failure) }),
 		start: (request) => {
 			started.push(request);
-			return Promise.resolve(`agent-${String(started.length)}`);
+			return (
+				options.start?.(request) ??
+				Promise.resolve(`agent-${String(started.length)}`)
+			);
 		},
 		finished: () => Promise.resolve("決めた"),
 		close: () => undefined,
@@ -87,7 +103,7 @@ describe("a scratch delivery", () => {
 		expect(started[0]!.text).toMatch(/まず過去の決定を検索する/u);
 		expect(started[0]!.text).toContain("devhub --tell decisions search");
 		expect(started[0]!.text).toMatch(
-			/人のエスカレーションに人の代わりに答えない/u,
+			/人の開いているエスカレーションも代わりに答える.*--kind person.correction|--kind person.correction.*代わりに答える/su,
 		);
 		// The arguments a scratch session starts with resume nothing.
 		expect(deliveryArgs(undefined, undefined)).toEqual([]);
@@ -108,93 +124,71 @@ describe("a scratch delivery", () => {
 	});
 });
 
-describe("[orchestrator.delivery_models]", () => {
-	const models = {
-		"gate.*": { model: "haiku" },
-		"timer.review_plan": { model: "opus", effort: "low" },
-		"task.needs_handling": { model: "sonnet" },
-	};
-
-	it("starts a mapped kind on its model, fork and scratch alike, and the rest on the orchestrator's", () => {
+describe("the traits a delivery runs on", () => {
+	it("starts a gate check alone on light and everything else on standard, fork and scratch alike", () => {
 		for (const scratch of [false, true]) {
-			const { forks, started } = pool({ scratch, models });
+			const { forks, started } = pool({ scratch });
 			forks.offer(ORCH, delivery(gateCheck));
 			forks.offer(ORCH, delivery(planReview));
 			forks.offer(ORCH, delivery(stalled(9)));
-			expect(started.map((one) => [one.model, one.effort])).toEqual([
-				["haiku", undefined],
-				["opus", "low"],
-				["sonnet", undefined],
+			expect(started.map((one) => one.tier)).toEqual([
+				"light",
+				"standard",
+				"standard",
 			]);
-			const unmapped = pool({ scratch, models: {} });
-			unmapped.forks.offer(ORCH, delivery(stalled(9)));
-			expect(unmapped.started[0]!.model).toBeUndefined();
 		}
 	});
 
-	it("gives a batch of kinds the most capable model among them", () => {
-		expect(
-			deliveryModelFor(models, ["gate.check", "task.needs_handling"])?.model,
-		).toBe("sonnet");
-		expect(
-			deliveryModelFor(models, [
-				"gate.check",
-				"timer.review_plan",
-				"task.needs_handling",
-			])?.model,
-		).toBe("opus");
-		expect(deliveryModelFor(models, ["agent.untasked"])).toBeUndefined();
-	});
-
-	it("matches kinds exactly or by a * glob, and refuses a key that names no kind", () => {
-		expect(deliveryKindMatches("gate.*", "gate.check")).toBe(true);
-		expect(deliveryKindMatches("gate.*", "task.needs_handling")).toBe(false);
-		expect(deliveryKindMatches("*", "timer.review_plan")).toBe(true);
-		expect(deliveryKindProblem("gate.chek")).toBe(true);
-		expect(deliveryKindProblem("custom.deploy")).toBe(false);
-		expect(
-			orchestratorProblem({
-				...DEFAULT_ORCHESTRATOR,
-				delivery_models: { "gate.chek": { model: "haiku" } },
-			}),
-		).toBe('delivery_models."gate.chek"');
-		expect(() =>
-			interpretConfig({
-				version: CONFIG_SCHEMA_VERSION,
-				orchestrator: { delivery_models: { "nope.kind": "haiku" } },
-			}),
-		).toThrow(/delivery_models/u);
-	});
-
-	it("reads from config.toml as a model or a table, with delivery switched to scratch", () => {
-		const config = interpretConfig({
-			version: CONFIG_SCHEMA_VERSION,
-			orchestrator: {
-				delivery: "scratch",
-				delivery_models: {
-					"gate.check": "haiku",
-					"timer.review_plan": { model: "opus", effort: "low" },
-				},
-			},
-		}).orchestrator;
-		expect(config.delivery).toBe("scratch");
-		expect(config.delivery_models).toEqual({
-			"gate.check": { model: "haiku" },
-			"timer.review_plan": { model: "opus", effort: "low" },
+	it("starts a delivery whose trait cannot fork (a Codex profile) as a fresh session", () => {
+		const { forks, started } = pool({
+			scratch: false,
+			forkable: (tier) => tier !== "light",
 		});
-		expect(
-			interpretConfig({ version: CONFIG_SCHEMA_VERSION }).orchestrator.delivery,
-		).toBe("fork");
-		expect(() =>
-			interpretConfig({
-				version: CONFIG_SCHEMA_VERSION,
-				orchestrator: { delivery: "sideways" },
-			}),
-		).toThrow(/orchestrator\.delivery/u);
+		forks.offer(ORCH, delivery(gateCheck));
+		forks.offer(ORCH, delivery(stalled(9)));
+		expect(started.map((one) => [one.tier, one.scratch])).toEqual([
+			["light", true],
+			["standard", undefined],
+		]);
 	});
 
-	it("knows every kind DevHub emits", () => {
-		expect([...DELIVERY_KINDS].sort()).toEqual([...EVENT_TYPES].sort());
+	it("holds a delivery when every profile is exhausted, says so once, and starts it at the reset", async () => {
+		const timers: (() => void)[] = [];
+		const told: TiersExhausted[] = [];
+		let refuse = true;
+		const { forks, started } = pool({
+			scratch: true,
+			timers,
+			exhausted: (failure) => told.push(failure),
+			start: () =>
+				refuse
+					? Promise.reject(
+							new TiersExhausted("all exhausted", 5_000, [
+								{
+									profile: "sonnet",
+									provider: "claude",
+									why: "5h 95%",
+									until: 5_000,
+								},
+							]),
+						)
+					: Promise.resolve("agent-x"),
+		});
+		forks.offer(ORCH, delivery(stalled(9)));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(started).toHaveLength(1);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.skipped[0]!.until).toBe(5_000);
+		// Held: a pump before the reset starts nothing.
+		forks.pump();
+		expect(started).toHaveLength(1);
+		refuse = false;
+		timers.forEach((run) => {
+			run();
+		});
+		expect(started).toHaveLength(2);
+		expect(started[1]!.tier).toBe("standard");
 	});
 });
 

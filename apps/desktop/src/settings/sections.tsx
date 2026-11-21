@@ -92,6 +92,7 @@ import {
   projectRefProblem,
   promptProblem,
   DELIVERY_EFFORTS,
+  TIERS,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
 import { parseThemeSelection } from "../model/themes/selection";
@@ -158,6 +159,30 @@ const KEYBINDING_PROBLEMS: Readonly<Record<string, string>> = {
 };
 
 // ----------------------------------------------------------------- general
+
+function tierIds(text: string): string[] {
+  return text
+    .split(",")
+    .map((one) => one.trim())
+    .filter((one) => one !== "");
+}
+
+const TIER_LABELS = {
+  ultralight: "Ultralight profile",
+  light: "Light profile",
+  standard: "Standard profile",
+  deep: "Deep profile",
+} as const;
+
+const TIER_HELP = {
+  ultralight:
+    "The cheapest, for trivial text steps with no tools: DevHub picks the open escalations a free-text answer touches with it, and text-only workers (--tier ultralight). Empty: the step is skipped (every open escalation goes to the handler); a worker falls back to light.",
+  light:
+    "Bounded agent work with tools and the CLI: gate checks, and light mechanical workers. Empty: the standard profile.",
+  standard:
+    "The floor for everything that acts on your behalf: every orchestrator handler, and a worker started without --tier or --profile. Empty: the orchestrator's own model.",
+  deep: "The strongest profile, for workers on design or hard investigation (--tier deep). Empty: the standard profile.",
+} as const;
 
 export function GeneralSection({
   config,
@@ -435,6 +460,157 @@ export function GeneralSection({
       </Group>
 
       <Group
+        heading="Claude billing: subscription, then the API key"
+        note="A Claude Agent runs on your plan's subscription first. When the 5-hour or weekly window is full, DevHub can move it, between turns, onto its Agent SDK backend with a Console API key (billed as Agent SDK usage, which the Max plan's monthly API credits cover), and back onto the subscription, on the same session, once the window resets. The conversation stays the same; the Agent carries an API tag meanwhile. The key is never kept here: put it in DevHub's secret store with devhub --tell secrets set <name> and name it here."
+      >
+        <SwitchRow
+          label="Use the API key when the subscription is out"
+          help={
+            config.claude.api_key_secret === undefined &&
+            config.claude.api_key_env === undefined
+              ? "Name a secret or variable below first: without one, nothing switches."
+              : "Agents on this Mac only: one on an SSH host stays on the subscription."
+          }
+          checked={config.claude.api_switch}
+          onChange={(api_switch) => {
+            update({ ...config, claude: { ...config.claude, api_switch } });
+          }}
+        />
+        <Row
+          label="At the 5-hour limit"
+          help="Ask: an Agent stopped at the 5-hour limit carries 「API で続ける」 and 「待つ」, one answer for every Agent stopped at it; unanswered, it waits for the reset and resumes on the subscription. Automatically: switch at once. Never: always wait."
+        >
+          <Popup
+            label="At the 5-hour limit"
+            value={config.claude.api_switch_five_hour}
+            options={[
+              ["ask", "Ask"],
+              ["auto", "Switch automatically"],
+              ["never", "Never: wait for the reset"],
+            ]}
+            onChange={(api_switch_five_hour) => {
+              update({
+                ...config,
+                claude: { ...config.claude, api_switch_five_hour },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Weekly switch point"
+          help="The weekly window's percentage at which an Agent moves to the API key, to keep the rest of the week for your own work. The 5-hour window moves it only when exhausted. 100: only when the week is exhausted."
+        >
+          <TextField
+            label="Weekly switch point (percent)"
+            value={String(config.claude.api_switch_weekly_percent)}
+            validate={(next) => {
+              const value = Number(next);
+              return Number.isInteger(value) && value >= 1 && value <= 100
+                ? undefined
+                : "A whole number from 1 to 100.";
+            }}
+            onCommit={(next) => {
+              update({
+                ...config,
+                claude: {
+                  ...config.claude,
+                  api_switch_weekly_percent: Number(next),
+                },
+              });
+            }}
+          />
+        </Row>
+        <SwitchRow
+          label="API credits before extra usage"
+          help="While this month's API credit is estimated to remain (the monthly budget less the Console's spend), use the API key before the plan's extra usage, which costs money. Off: extra usage first, the API key once it is gone."
+          checked={config.claude.api_before_extra_usage}
+          onChange={(api_before_extra_usage) => {
+            update({
+              ...config,
+              claude: { ...config.claude, api_before_extra_usage },
+            });
+          }}
+        />
+        {(
+          [
+            [
+              "api_key_secret",
+              "API key: secret name",
+              'printf %s "$KEY" | devhub --tell secrets set <name> — the name, not the key.',
+            ],
+            [
+              "api_key_env",
+              "API key: variable",
+              "Used when no secret is named. Not ANTHROPIC_API_KEY itself.",
+            ],
+            [
+              "admin_key_secret",
+              "Admin key: secret name",
+              "An Admin API key, for the Task Manager's Console API spend this month (every key of the organization). Anthropic publishes no credit balance.",
+            ],
+            [
+              "admin_key_env",
+              "Admin key: variable",
+              "Used when no secret is named.",
+            ],
+          ] as const
+        ).map(([key, label, help]) => (
+          <Row
+            key={key}
+            label={label}
+            help={
+              key === "api_key_secret" || key === "api_key_env"
+                ? `${help}${apiKeyStatus(runtime.claudeApiKey, config.claude[key] !== undefined)}`
+                : help
+            }
+          >
+            <TextField
+              label={label}
+              value={config.claude[key] ?? ""}
+              onCommit={(next) => {
+                const value = next.trim();
+                update({
+                  ...config,
+                  claude: {
+                    ...config.claude,
+                    [key]: value === "" ? undefined : value,
+                  },
+                });
+              }}
+            />
+          </Row>
+        ))}
+        <Row
+          label="Monthly API limit"
+          help={
+            config.claude.api_monthly_limit_usd > 0
+              ? "In USD, a hard limit. The API key is used only while this month's Console spend (read with the Admin key) is known and below it; at the limit Agents go back to the subscription when idle."
+              : "In USD, a hard limit. Off (monthly limit $0): DevHub never runs Claude on the API, even with the API switch on and a key registered."
+          }
+        >
+          <TextField
+            label="Monthly API limit"
+            value={String(config.claude.api_monthly_limit_usd)}
+            validate={(next) =>
+              next.trim() === "" ||
+              (Number.isFinite(Number(next)) && Number(next) >= 0)
+                ? undefined
+                : "A number of 0 or more (0: never use the API)."
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                claude: {
+                  ...config.claude,
+                  api_monthly_limit_usd: next.trim() === "" ? 0 : Number(next),
+                },
+              });
+            }}
+          />
+        </Row>
+      </Group>
+
+      <Group
         heading="Scratch"
         note="Scratch is today's folder: an ordinary workspace, made when it is first needed. At midnight Scratch moves to the new day's folder and yesterday's stays in the sidebar under its own name."
       >
@@ -516,7 +692,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Model"
-          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, Claude's default. Handlers of a kind [orchestrator.delivery_models] does not list run on it too. Its environment is [orchestrator.env], edited in the TOML."
+          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, Claude's default. Handlers run on it too when no standard trait is set. Its environment is [orchestrator.env], edited in the TOML."
         >
           <TextField
             label="Orchestrator model"
@@ -556,36 +732,44 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <Row
-          label="Agents' profile"
-          help="The profile of every agent the orchestrator's side starts without --profile (its forks, managed agents, queued starts): one shown as a GUI, since that side starts GUI agents only. Your own starts never use it."
-        >
-          <Popup
-            label="Orchestrator agents' profile"
-            value={config.orchestrator.agentProfile ?? ""}
-            options={[
-              ["", "None: each start names its own"],
-              ...config.agentProfiles
-                .filter(
-                  (profile) =>
-                    (profile.presentation ??
-                      (profile.kind === "claude" || profile.kind === "codex"
-                        ? config.agents.defaultPresentation
-                        : "tui")) === "gui",
-                )
-                .map((profile) => [profile.id, profile.displayName] as const),
-            ]}
-            onChange={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  agentProfile: next === "" ? undefined : next,
-                },
-              });
-            }}
-          />
-        </Row>
+        {TIERS.map((tier) => (
+          <Row
+            key={tier}
+            label={TIER_LABELS[tier]}
+            help={`${TIER_HELP[tier]} Profile ids by priority, comma-separated: the first usable one (not at its usage limit, installed) starts each new session.`}
+          >
+            <TextField
+              label={`Orchestrator ${tier} profiles`}
+              value={(config.orchestrator.tiers[tier] ?? []).join(", ")}
+              placeholder={
+                tier === "standard"
+                  ? "None: the orchestrator's own model"
+                  : tier === "ultralight"
+                    ? "None: skipped (workers: light)"
+                    : "None: the standard profiles"
+              }
+              validate={(next) => {
+                const ids = tierIds(next);
+                const unknown = ids.filter(
+                  (id) => !config.agentProfiles.some((one) => one.id === id),
+                );
+                return unknown.length === 0
+                  ? undefined
+                  : `No agent profile called ${unknown.join(", ")}.`;
+              }}
+              onCommit={(next) => {
+                const tiers = { ...config.orchestrator.tiers };
+                const ids = tierIds(next);
+                if (ids.length === 0) delete tiers[tier];
+                else tiers[tier] = ids;
+                update({
+                  ...config,
+                  orchestrator: { ...config.orchestrator, tiers },
+                });
+              }}
+            />
+          </Row>
+        ))}
         <Row
           label="Event message"
           help="Sent to the orchestrator with each batch of events (an item or agent that needs action, a wait that may be ready, …), one line per subject. {EVENT} is replaced by the lines, {EVENT_JSON} by the same as JSON, e.g. /make-progress {EVENT}. The person's answers are not wrapped in it: they go as they were typed."
@@ -823,7 +1007,7 @@ export function GeneralSection({
         />
         <Row
           label="Delivery"
-          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Per-kind models: [orchestrator.delivery_models] in config.toml."
+          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Which profile each runs on: the traits above ([orchestrator.tiers])."
         >
           <Popup
             label="Orchestrator delivery"
@@ -1535,6 +1719,8 @@ export function AgentsSection({
               args: [],
               env: {},
               presentation: "default",
+              hidden: false,
+              description: "",
             },
           ],
         });
@@ -1649,6 +1835,30 @@ export function AgentsSection({
                 ]}
                 onChange={(presentation) => {
                   replace({ ...profile, presentation });
+                }}
+              />
+            </Row>
+            <SwitchRow
+              label="Hidden"
+              help="Keep this profile out of the New Agent pickers and menus. The orchestrator's traits ([orchestrator.tiers]) and its own starts can still use it."
+              checked={profile.hidden}
+              onChange={(hidden) => {
+                replace({ ...profile, hidden });
+              }}
+            />
+            <Row
+              label="Description"
+              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks a worker's trait."
+            >
+              <TextField
+                label="Profile description"
+                value={profile.description}
+                placeholder="What work it suits"
+                validate={(next) =>
+                  next.length > 300 ? "At most 300 characters." : undefined
+                }
+                onCommit={(description) => {
+                  replace({ ...profile, description });
                 }}
               />
             </Row>
@@ -2718,4 +2928,15 @@ function parseTimers(
     timers.push({ name, interval });
   }
   return timers;
+}
+
+/** Whether the named API key is registered, for its row: yes or no, never the key. */
+function apiKeyStatus(
+  status: "registered" | "missing" | undefined,
+  named: boolean,
+): string {
+  if (!named || status === undefined) return "";
+  return status === "registered"
+    ? " Registered: yes."
+    : " Registered: no — the switch stays on the subscription until a key is added (pbpaste | devhub --tell secrets set <name>).";
 }

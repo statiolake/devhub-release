@@ -57,8 +57,6 @@ function contextFor(key: string): {
     base = { project: "o/1", status: "Parked" };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
-  else if (key.startsWith("orchestrator.delivery_models.*."))
-    base = { model: "haiku" };
   return { path, base };
 }
 
@@ -68,7 +66,7 @@ function documentWith(key: string, example: string): Record<string, unknown> {
   // Every file says its shape; DevHub refuses one that does not.
   const document: Record<string, unknown> = { version: 4 };
   // It must name a profile shown as a GUI.
-  if (key === "orchestrator.agent_profile")
+  if (key.startsWith("orchestrator.tiers."))
     document["agents"] = { default_presentation: "gui" };
   let cursor: Record<string, unknown> | unknown[] = document;
   const parentDepth = path.length - 1;
@@ -90,8 +88,6 @@ function documentWith(key: string, example: string): Record<string, unknown> {
 function normalized(prefix: string): string {
   const plain = prefix.replace(/\[\d+\]/gu, "[]");
   if (plain.startsWith("themes.")) return "themes.*";
-  if (plain.startsWith("orchestrator.delivery_models."))
-    return "orchestrator.delivery_models.*";
   if (plain.startsWith("agent_actions.") && plain.split(".").length === 3)
     return "agent_actions.*.*";
   return plain;
@@ -181,6 +177,16 @@ describe("the /devhub-config reference", () => {
     for (const key of Object.keys(RETIRED_KEYS))
       expect(text).toContain(`\`${key}\``);
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
+  });
+
+  it("says under [orchestrator] that DevHub owns orchestration and the root's skill only adds domain knowledge", () => {
+    const text = configSkillText("/x/bin/devhub");
+    const section = text.slice(text.indexOf("### [orchestrator] "));
+    const note = section.split("\n")[1]!;
+    expect(note).toContain("DevHub owns how the orchestrator works");
+    expect(note).toContain("only adds domain knowledge");
+    expect(note).toContain("lanes");
+    expect(note).toContain("/devhub-orchestrator");
   });
 });
 

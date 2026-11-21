@@ -89,12 +89,13 @@
   gap: var(--space-2);
 }
 
-/* The trailing end: the right area's button, at the far edge as the
-   Sidebar's is at the near one. */
+/* The trailing end: Keep awake, then the right area's button at the far
+   edge as the Sidebar's is at the near one, spaced as the leading end is. */
 .title-bar-trailing {
   display: flex;
   align-items: center;
   margin-left: auto;
+  gap: var(--space-2);
 }
 
 /*
@@ -658,6 +659,30 @@
   color: var(--tertiary);
   font-size: 10px;
   font-weight: 400;
+  line-height: 14px;
+}
+
+/* An Agent on API billing (`[claude] api_switch`): the pill in the
+   accent, on its row and at the top of its conversation. */
+.billing-tag {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+.conversation-billing {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 12px;
+  color: var(--secondary);
+  font-size: 11px;
+}
+
+.conversation-billing .billing-tag {
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
   line-height: 14px;
 }
 
@@ -2254,7 +2279,67 @@ body.is-resizing-rows {
   grid-column: 1;
 }
 
+/* Claude's API line: the whole row's width, one line, cut short at the end.
+   Its popover opens above the readout, inside the column's width. */
+.sidebar-usage {
+  position: relative;
+}
+
+.sidebar-usage-api .sidebar-usage-note {
+  grid-column: 1 / -1;
+}
+
+.sidebar-usage-api-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+}
+
+.sidebar-usage-api-button:focus-visible {
+  border-radius: 2px;
+  outline: 1px solid var(--secondary);
+}
+
+.sidebar-usage-popover {
+  position: absolute;
+  z-index: 5;
+  right: var(--space-2);
+  bottom: 100%;
+  left: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--wash-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: 11px;
+}
+
+.sidebar-usage-popover p {
+  margin: 0 0 var(--space-1);
+}
+
+.sidebar-usage-command {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  user-select: text;
+}
+
+.sidebar-usage-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
 /* The rail draws bars only, and a sign-in with no limits has none. */
+.sidebar[data-collapsed="true"] .sidebar-usage-api,
 .sidebar[data-collapsed="true"] .sidebar-usage-cli[data-planless] {
   display: none;
 }

@@ -20,7 +20,7 @@ fi
 args=()
 # Chromium refuses to run as root with its sandbox on.
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)
-run=("$ELECTRON" "${args[@]}" "$TEST_DIR/browser-under-electron.mjs")
+run=("$ELECTRON" ${args[@]+"${args[@]}"} "$TEST_DIR/browser-under-electron.mjs")
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
 	run=(xvfb-run -a -s "-screen 0 1280x1024x24" "${run[@]}")
 fi

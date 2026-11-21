@@ -35,12 +35,32 @@
  * little, as the reset one is, so a number that has stopped moving does not
  * pass for a current one.
  *
+ * Under Claude's rows, the API line (`ApiUsageLine`): this month's Console
+ * spend against the hard limit `[claude] api_monthly_limit_usd`
+ * (*API $23.40 / $100 (今月)*), *API: off (monthly limit $0)*, *API: Unknown
+ * (Admin key refused) — not used*, or *API: Unavailable* when no API key is
+ * registered. Unavailable and *Unknown (Register Admin Key)* are buttons: they
+ * open a small popover with the command that registers the key on this
+ * platform, a Copy button, and where in the Console the key is made. Never a
+ * key: main sends the figures and fixed words only.
+ *
  * Nothing at all is drawn while neither CLI has anything to say: a readout
  * that only ever says "unknown" is noise in a column that is about Workspaces.
  */
 
-import { useEffect, useState, type CSSProperties } from "react";
-import type { TooltipLineWire, UsageLimitsWire } from "../../../ipc/contract";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
+import type {
+  ApiUsageLineWire,
+  RegisterKeyWire,
+  TooltipLineWire,
+  UsageLimitsWire,
+} from "../../../ipc/contract";
 import { clockTime, resetTime } from "../../resetTime";
 import { usageRow, type UsageRow } from "./usageRow";
 
@@ -100,10 +120,18 @@ function useMinuteClock(): number {
 export function UsageLimits({
   limits,
   now,
+  copy,
+  openUrl,
+  onFailure,
 }: {
   readonly limits: UsageLimitsWire;
   /** When "history" is measured from; the clock, except in a test. */
   readonly now?: number;
+  /** Put the register command on the clipboard. */
+  readonly copy?: (text: string) => Promise<void>;
+  /** Open the docs or the Console. */
+  readonly openUrl?: (url: string) => void;
+  readonly onFailure?: (error: unknown) => void;
 }) {
   const clock = useMinuteClock();
   const at = now ?? clock;
@@ -126,7 +154,9 @@ export function UsageLimits({
     (one) =>
       one.note === "no_plan_limits" && !rows.some((row) => row.cli === one.cli),
   );
-  if (rows.length === 0 && planless.length === 0) return null;
+  const api = limits.clis.find((one) => one.cli === "claude")?.api;
+  if (rows.length === 0 && planless.length === 0 && api === undefined)
+    return null;
   const spoken = [
     ...rows.map(
       (row) =>
@@ -141,6 +171,7 @@ export function UsageLimits({
         }`,
     ),
     ...planless.map((one) => `${CLI_NAMES[one.cli]} ${NO_PLAN_LIMITS}`),
+    ...(api === undefined ? [] : [`Claude ${apiText(api)}`]),
   ].join(", ");
   return (
     <div
@@ -182,6 +213,163 @@ export function UsageLimits({
           <span className="sidebar-usage-note">{NO_PLAN_LIMITS}</span>
         </div>
       ))}
+      {api === undefined ? null : (
+        <ApiUsageLine
+          line={api}
+          copy={copy}
+          openUrl={openUrl}
+          onFailure={onFailure}
+        />
+      )}
+    </div>
+  );
+}
+
+export const CLAUDE_BILLING_DOCS =
+  "https://github.com/statiolake/devhub/blob/main/docs/claude-billing.md";
+
+function usd(value: number): string {
+  return Number.isInteger(value) ? `$${String(value)}` : `$${value.toFixed(2)}`;
+}
+
+/** The API line's words. */
+export function apiText(line: ApiUsageLineWire): string {
+  switch (line.kind) {
+    case "unavailable":
+      return "API: Unavailable";
+    case "off":
+      return "API: off (monthly limit $0)";
+    case "spend":
+      return `API $${line.spendUsd.toFixed(2)} / ${usd(line.limitUsd)} (今月)${
+        line.reached === true ? " — limit reached" : ""
+      }`;
+    case "unknown":
+      return `API: Unknown (${line.reason}) — not used`;
+  }
+}
+
+/** The API line under Claude's rows, with its register popover. */
+function ApiUsageLine({
+  line,
+  copy,
+  openUrl,
+  onFailure,
+}: {
+  readonly line: ApiUsageLineWire;
+  readonly copy: ((text: string) => Promise<void>) | undefined;
+  readonly openUrl: ((url: string) => void) | undefined;
+  readonly onFailure: ((error: unknown) => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const register =
+    line.kind === "unavailable" || line.kind === "unknown"
+      ? line.register
+      : undefined;
+  const text = apiText(line);
+  const close = () => {
+    setOpen(false);
+    opener.current?.focus();
+  };
+  return (
+    <div
+      className="sidebar-usage-cli sidebar-usage-api"
+      data-api={line.kind}
+      data-level={
+        line.kind === "spend" && line.reached === true ? "at" : undefined
+      }
+    >
+      {register === undefined ? (
+        <span className="sidebar-usage-note">{text}</span>
+      ) : (
+        <button
+          ref={opener}
+          type="button"
+          className="sidebar-usage-note sidebar-usage-api-button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => setOpen((was) => !was)}
+        >
+          {text}
+        </button>
+      )}
+      {open && register !== undefined ? (
+        <RegisterPopover
+          register={register}
+          copy={copy}
+          openUrl={openUrl}
+          onFailure={onFailure}
+          onClose={close}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function RegisterPopover({
+  register,
+  copy,
+  openUrl,
+  onFailure,
+  onClose,
+}: {
+  readonly register: RegisterKeyWire;
+  readonly copy: ((text: string) => Promise<void>) | undefined;
+  readonly openUrl: ((url: string) => void) | undefined;
+  readonly onFailure: ((error: unknown) => void) | undefined;
+  readonly onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    first.current?.focus();
+  }, []);
+  const name = register.key === "api" ? "API key" : "Admin key";
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+    }
+  };
+  return (
+    <div
+      className="sidebar-usage-popover"
+      role="dialog"
+      aria-label={`Register the ${name}`}
+      onKeyDown={onKeyDown}
+    >
+      <p>
+        Copy your {name} from the Console first ({register.console}), then run:
+      </p>
+      <code className="sidebar-usage-command">{register.command}</code>
+      {register.stdin === true ? (
+        <p>Paste the key, then Enter and Ctrl-D.</p>
+      ) : null}
+      <div className="sidebar-usage-popover-actions">
+        <button
+          ref={first}
+          type="button"
+          onClick={() => {
+            const write =
+              copy ?? ((text: string) => navigator.clipboard.writeText(text));
+            void write(register.command).then(
+              () => setCopied(true),
+              (error: unknown) => onFailure?.(error),
+            );
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button type="button" onClick={() => openUrl?.(register.consoleUrl)}>
+          Console
+        </button>
+        <button type="button" onClick={() => openUrl?.(CLAUDE_BILLING_DOCS)}>
+          Docs
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
     </div>
   );
 }

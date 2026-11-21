@@ -39,6 +39,7 @@ import { Glyph, type GlyphName } from "./icons";
 import { RowTooltip } from "./RowTooltip";
 import {
   agentMenuItems,
+  orchestratorMenuItems,
   openRowMenu,
   workspaceMenuItems,
   type RowMenuItem,
@@ -807,6 +808,14 @@ function AgentRowItem({
               {model === undefined ? null : (
                 <span className="row-model">{model}</span>
               )}
+              {agent.billing === "api" ? (
+                <span
+                  className="row-model billing-tag"
+                  title="On API billing: Claude's subscription is at its usage limit"
+                >
+                  API
+                </span>
+              ) : null}
               {note ? <span className="row-note">{note}</span> : null}
             </span>
           </button>
@@ -1173,7 +1182,9 @@ function OrchestratorRow({
 }) {
   // A Sidebar mounted without a board (a test, a page between loads) has
   // nothing on it: the empty board.
-  const board = (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
+  const sidebar = useSidebar() as Partial<SidebarValue>;
+  const board = sidebar.board ?? EMPTY_BOARD;
+  const reportFailure = sidebar.reportFailure;
   const selectRow = useSelectRow();
   const context = snapshot.selection.context;
   // The board, or its Workspace's editor: both are this row's.
@@ -1211,6 +1222,11 @@ function OrchestratorRow({
     // The mode, always: off at every launch, so its absence would hide it.
     `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
     ...(total > 0 ? [`${String(total)} under it`] : []),
+    ...(board.tiers === undefined || board.tiers.length === 0
+      ? []
+      : [
+          `profiles: ${board.tiers.map((one) => `${one.tier} ${one.profile}`).join(", ")}`,
+        ]),
   ];
   return (
     <li
@@ -1234,25 +1250,27 @@ function OrchestratorRow({
             : (event) => {
                 event.preventDefault();
                 openRowMenu(
-                  [
-                    {
-                      id: "show-editor",
-                      label: "Show Editor",
-                      // The folder's editor is the board's Terminal tab, as
-                      // `Cmd+Q E` on the row: the person stays on the
-                      // Orchestrator screen.
-                      run: () => {
-                        selectRow(
-                          { detail: 1 },
-                          {
-                            type: "show_orchestrator_view",
-                            view: { kind: "terminal" },
-                            reason: "explicit",
-                          },
-                        );
-                      },
+                  orchestratorMenuItems({
+                    // The folder's editor is the board's Terminal tab, as
+                    // `Cmd+Q E` on the row: the person stays on the
+                    // Orchestrator screen.
+                    showEditor: () => {
+                      selectRow(
+                        { detail: 1 },
+                        {
+                          type: "show_orchestrator_view",
+                          view: { kind: "terminal" },
+                          reason: "explicit",
+                        },
+                      );
                     },
-                  ],
+                    orchestratorAgentId: agent?.id,
+                    restart: (clean) => {
+                      void devhub()
+                        .restartOrchestrator(clean)
+                        .catch((error: unknown) => reportFailure?.(error));
+                    },
+                  }),
                   { x: event.clientX, y: event.clientY },
                 );
               }
@@ -1561,6 +1579,8 @@ export function Sidebar({ snapshot }: SidebarProps) {
     usageLimits,
     closeWorkspace,
     retry,
+    writeClipboard,
+    openExternalUrl,
   } = useSidebar();
   const repositories = useMemo(
     () =>
@@ -2294,7 +2314,12 @@ export function Sidebar({ snapshot }: SidebarProps) {
           )}
         </ul>
       </div>
-      <UsageLimits limits={usageLimits} />
+      <UsageLimits
+        limits={usageLimits}
+        copy={writeClipboard}
+        openUrl={openExternalUrl}
+        onFailure={reportFailure}
+      />
       {/* A rail has no width to set: it is exactly its glyph column, or — on a
           window with no title bar — exactly what the traffic lights need. The
           handle is absent rather than disabled, because a

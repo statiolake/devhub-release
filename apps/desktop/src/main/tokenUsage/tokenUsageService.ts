@@ -21,13 +21,16 @@
  * `SAVE_EVERY_MS`, so a restart reads only what was written since.
  */
 
+import type { ExtraUsageWire } from "../../ipc/contract.js";
 import {
 	TOKEN_RETENTION_MS,
 	TokenIndex,
 	type IndexedFile,
 } from "../../model/tokenIndex.js";
 import {
+	apiBilledTotals,
 	buildTokenReport,
+	startOfMonthUtc,
 	resolveRange,
 	type PlanWindows,
 	type SessionOwner,
@@ -42,6 +45,7 @@ import {
 	type TranscriptState,
 } from "../../model/tokenTranscripts.js";
 import type {
+	ApiCreditWire,
 	TokenQueryWire,
 	TokenReportWire,
 	TokenSourceWire,
@@ -84,6 +88,12 @@ export interface TokenReportContext {
 		cli: string,
 		session: string,
 	) => SessionOwner | undefined;
+	/** Whether an Agent ran on API billing at a time; with `apiCredit`, the report carries `api`. */
+	readonly apiBilled?: (agentId: string, at: number) => boolean;
+	/** The month's API credit as last read (`apiSpend.ts`). */
+	readonly apiCredit?: ApiCreditWire;
+	/** Claude's extra usage this month, as its usage endpoint last said. */
+	readonly extraUsage?: ExtraUsageWire;
 }
 
 export interface TokenUsageDeps {
@@ -482,11 +492,46 @@ export class TokenUsageService {
 	/** A report, from the index as the latest reading left it. */
 	report(query: TokenQueryWire, context: TokenReportContext): TokenReportWire {
 		const now = this.deps.now();
+		const ownerOf = (machine: string, cli: string, session: string) =>
+			this.ownerOf(machine, cli, session) ??
+			context.ownerOf?.(machine, cli, session);
+		const built = this.#build(query, context, now, ownerOf);
+		const report =
+			context.extraUsage === undefined
+				? built
+				: { ...built, extraUsage: context.extraUsage };
+		const { apiCredit, apiBilled } = context;
+		if (apiCredit === undefined) return report;
+		const from = startOfMonthUtc(now);
+		return {
+			...report,
+			api: {
+				from,
+				credit: apiCredit,
+				devhub: apiBilledTotals({
+					records: this.#index.records(),
+					ownerOf,
+					billed: apiBilled ?? (() => false),
+					from,
+					to: now,
+				}),
+			},
+		};
+	}
+
+	#build(
+		query: TokenQueryWire,
+		context: TokenReportContext,
+		now: number,
+		ownerOf: (
+			machine: string,
+			cli: string,
+			session: string,
+		) => SessionOwner | undefined,
+	): TokenReportWire {
 		return buildTokenReport({
 			records: this.#index.records(),
-			ownerOf: (machine, cli, session) =>
-				this.ownerOf(machine, cli, session) ??
-				context.ownerOf?.(machine, cli, session),
+			ownerOf,
 			tasks: context.tasks,
 			workspaces: context.workspaces,
 			range: resolveRange(query.range, now, context.windows, {

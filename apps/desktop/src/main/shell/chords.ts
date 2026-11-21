@@ -264,6 +264,8 @@ export type ChordEffect =
 			readonly kind: "orchestrator-mode";
 			readonly mode: "full" | "saving" | "off";
 	  }
+	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
+	| { readonly kind: "orchestrator-restart"; readonly clean: boolean }
 	/** Every command, by name: the registry as a picker. */
 	| { readonly kind: "open-command-palette" }
 	/** Back or Forward through the places the window has shown. */
@@ -627,6 +629,14 @@ export function resolveChord(
 			return { kind: "orchestrator-mode", mode: "saving" };
 		case "orchestrator_off":
 			return { kind: "orchestrator-mode", mode: "off" };
+		case "orchestrator_restart":
+		case "orchestrator_clean_restart":
+			// The row menu's rule: only while an orchestrator runs.
+			if (snapshot.orchestratorAgentId === undefined) return undefined;
+			return {
+				kind: "orchestrator-restart",
+				clean: commandId === "orchestrator_clean_restart",
+			};
 
 		case "show_chord_help":
 			return { kind: "open-chord-help" };

@@ -25,37 +25,137 @@ import {
   renderEventPrompt,
   orchestratorLaunchProfile,
   ORCHESTRATOR_LAUNCH_ID,
+  deliveryTier,
+  pickTierProfile,
+  tierProfile,
+  type Unusable,
 } from "./orchestratorSettings.js";
 
 describe("[orchestrator] settings", () => {
-  it("reads agent_profile, writes it back, and refuses one no profile has, or one shown as a terminal", () => {
-    const profiles = defaultConfig().agentProfiles.map((one) => one.id);
+  it("reads [orchestrator.tiers] (one id or a list), writes it back, and refuses an unknown trait or profile, or a terminal one", () => {
     const gui = { default_presentation: "gui" };
     const read = interpretConfig({
       agents: gui,
-      orchestrator: { agent_profile: profiles[0] },
-    }).orchestrator;
-    expect(read.agent_profile).toBe(profiles[0]);
+      orchestrator: {
+        tiers: { light: "claude", standard: ["codex", "claude"] },
+      },
+    });
+    expect(read.orchestrator.tiers).toEqual({
+      light: ["claude"],
+      standard: ["codex", "claude"],
+    });
+    expect(read.orchestrator.tier_limit_percent).toBe(90);
+    expect(configDocument(read)["orchestrator"]).toMatchObject({
+      tiers: { light: "claude", standard: ["codex", "claude"] },
+    });
+    expect(interpretConfig(configDocument(read)).orchestrator.tiers).toEqual(
+      read.orchestrator.tiers,
+    );
+    expect(() =>
+      interpretConfig({
+        agents: gui,
+        orchestrator: { tiers: { fast: "claude" } },
+      }),
+    ).toThrow(/orchestrator\.tiers\.fast/u);
+    expect(() =>
+      interpretConfig({
+        agents: gui,
+        orchestrator: { tiers: { standard: ["claude", "nope-profile"] } },
+      }),
+    ).toThrow(/invalid_orchestrator_tier at orchestrator\.tiers\.standard/u);
     // The orchestrator's side starts GUI agents only.
     expect(() =>
       interpretConfig({
         agents: { default_presentation: "tui" },
-        orchestrator: { agent_profile: "claude" },
+        orchestrator: { tiers: { standard: "claude" } },
       }),
-    ).toThrow(/invalid_orchestrator_agent_profile/u);
+    ).toThrow(/invalid_orchestrator_tier/u);
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { agent_profile: "cursor" },
+        orchestrator: { tiers: { deep: "cursor" } },
       }),
-    ).toThrow(/invalid_orchestrator_agent_profile/u);
+    ).toThrow(/invalid_orchestrator_tier/u);
+    // The old keys are gone, not shimmed.
+    expect(() =>
+      interpretConfig({ orchestrator: { agent_profile: "claude" } }),
+    ).toThrow(/orchestrator\.agent_profile/u);
+    expect(() =>
+      interpretConfig({ orchestrator: { delivery_models: { "*": "sonnet" } } }),
+    ).toThrow(/orchestrator\.delivery_models/u);
     expect(() =>
       interpretConfig({ orchestrator: { presentation: "tui" } }),
     ).toThrow(/retired_orchestrator_presentation/u);
-    expect(interpretConfig({}).orchestrator.agent_profile).toBeUndefined();
-    expect(() =>
-      interpretConfig({ orchestrator: { agent_profile: "nope-profile" } }),
-    ).toThrow(/orchestrator\.agent_profile/u);
+  });
+
+  it("reads hidden and description on a profile, and writes them back", () => {
+    const read = interpretConfig({
+      agent_profiles: [
+        {
+          id: "luna",
+          kind: "codex",
+          display_name: "Luna",
+          hidden: true,
+          description: "cheap text work",
+        },
+      ],
+    });
+    expect(read.agentProfiles[0]).toMatchObject({
+      hidden: true,
+      description: "cheap text work",
+    });
+    expect(
+      interpretConfig(configDocument(read)).agentProfiles[0],
+    ).toMatchObject({ hidden: true, description: "cheap text work" });
+  });
+
+  it("picks the first usable profile of a trait, by the fixed fallbacks", () => {
+    const tiers = {
+      ultralight: ["luna", "haiku"],
+      light: ["haiku"],
+      standard: ["sonnet"],
+      deep: ["opus"],
+    };
+    expect(pickTierProfile(tiers, "ultralight")).toEqual({
+      kind: "profile",
+      profile: "luna",
+      tier: "ultralight",
+    });
+    const limits = new Map<string, Unusable>([
+      ["luna", { provider: "codex", why: "primary 95%", until: 2_000 }],
+      [
+        "haiku",
+        { provider: "claude", why: "a usage limit was hit", until: 1_000 },
+      ],
+    ]);
+    expect(
+      pickTierProfile(tiers, "ultralight", (id) => limits.get(id)),
+    ).toEqual({ kind: "profile", profile: "sonnet", tier: "standard" });
+    const none = pickTierProfile(tiers, "light", () => ({
+      provider: "claude",
+      why: "its CLI is not installed",
+    }));
+    expect(none.kind).toBe("exhausted");
+    expect(
+      pickTierProfile({ light: ["haiku"] }, "light", (id) => limits.get(id)),
+    ).toEqual({
+      kind: "exhausted",
+      skipped: [{ profile: "haiku", unusable: limits.get("haiku") }],
+      until: 1_000,
+    });
+    expect(pickTierProfile({}, "standard")).toEqual({ kind: "unset" });
+    expect(tierProfile({ standard: ["sonnet"] }, "deep")).toBe("sonnet");
+    expect(tierProfile({ standard: ["sonnet"] }, "ultralight")).toBe("sonnet");
+  });
+
+  it("fixes which trait a delivery runs on: a gate check alone light, anything else standard", () => {
+    expect(deliveryTier(["gate.check"])).toBe("light");
+    expect(deliveryTier(["gate.check", "gate.check"])).toBe("light");
+    expect(deliveryTier(["gate.check", "task.needs_handling"])).toBe(
+      "standard",
+    );
+    expect(deliveryTier(["human.answered"])).toBe("standard");
+    expect(deliveryTier(["timer.review_plan"])).toBe("standard");
   });
 
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {

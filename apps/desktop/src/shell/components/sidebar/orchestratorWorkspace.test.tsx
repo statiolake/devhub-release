@@ -237,7 +237,15 @@ describe("the Orchestrator row's Workspace", () => {
     fireEvent.contextMenu(topRows()[0]!.querySelector(".orchestrator-row")!);
     expect(showContextMenu).toHaveBeenCalledWith(
       expect.objectContaining({
-        items: [{ id: "show-editor", label: "Show Editor" }],
+        items: [
+          { id: "show-editor", label: "Show Editor" },
+          { id: "restart-orchestrator", label: "オーケストレーターを再起動" },
+          {
+            id: "clean-restart-orchestrator",
+            label: "オーケストレーターをクリーン再起動…",
+            separatorBefore: true,
+          },
+        ],
       }),
     );
     await vi.waitFor(() => {

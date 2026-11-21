@@ -28,6 +28,7 @@ import {
   projectUrl,
 } from "../../model/orchestratorSettings";
 import { devhub } from "./client";
+import { PopupOpen } from "../popups";
 
 /** How long the card stays once the pointer has left the pill and it. */
 export const GITHUB_CARD_LINGER_MS = 200;
@@ -155,6 +156,7 @@ export function GitHubPill({
           role="dialog"
           aria-label="GitHub polling"
         >
+          <PopupOpen />
           <div className="orchestrator-github-line">
             <span className="orchestrator-github-dot" data-health={health} />
             <strong>{HEALTH_LABEL[health]}</strong>

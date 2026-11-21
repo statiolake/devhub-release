@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   LAND_MIN_MS,
-  aheadOf,
   easeOutLanding,
   glideOn,
   land,
@@ -169,17 +168,5 @@ describe("a wheel's glide", () => {
 
   it("of no distance is over at once", () => {
     expect(landingAt(glideOn(5, 1, 5, 0, 120), 0).done).toBe(true);
-  });
-});
-
-describe("the place ahead", () => {
-  it("rounds the way the motion goes, never back", () => {
-    expect(aheadOf(31, 15, 1)).toBe(45);
-    expect(aheadOf(31, 15, -1)).toBe(30);
-    expect(aheadOf(-31, 15, 1)).toBe(-30);
-    expect(aheadOf(-31, 15, -1)).toBe(-45);
-    expect(aheadOf(30, 15, 1)).toBe(30);
-    expect(aheadOf(30.00000001, 15, 1)).toBe(30);
-    expect(aheadOf(37, 15, 0)).toBe(30);
   });
 });

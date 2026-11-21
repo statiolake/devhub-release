@@ -23,7 +23,7 @@ import type {
 import { REFRESH_MS, TaskManagerApp } from "./TaskManagerApp";
 import { visibleRows } from "./rows";
 import { TOKENS_REFRESH_MS } from "./TokensView";
-import { visibleTokenRows } from "./tokenRows";
+import { inputParts, visibleTokenRows } from "./tokenRows";
 import { fixtureReport } from "../main/cli/tell/tokensTestKit";
 
 const MB = 1024 ** 2;
@@ -263,6 +263,55 @@ describe("what a row does", () => {
   });
 });
 
+describe("the input bar's parts", () => {
+  const totals = {
+    ...fixtureReport().totals,
+    input: 100,
+    cacheRead: 1000,
+    cacheWrite5m: 200,
+    cacheWrite1h: 100,
+    // Reads at a tenth (one model) and a fifth (another): 300 + 100.
+    weightedParts: {
+      input: 100,
+      cacheRead: 40,
+      cacheWrite5m: 250,
+      cacheWrite1h: 200,
+    },
+    weightedInput: 590,
+  };
+
+  it("shares raw tokens without cache", () => {
+    const parts = inputParts(totals, "raw");
+    expect(parts.map((part) => part.amount)).toEqual([100, 1000, 200, 100]);
+    expect(parts.map((part) => part.share)).toEqual([
+      100 / 1400,
+      1000 / 1400,
+      200 / 1400,
+      100 / 1400,
+    ]);
+  });
+
+  it("shares the weighted input cache-aware", () => {
+    const parts = inputParts(totals, "weighted");
+    expect(parts.map((part) => part.amount)).toEqual([100, 40, 250, 200]);
+    expect(parts.map((part) => part.share)).toEqual([
+      100 / 590,
+      40 / 590,
+      250 / 590,
+      200 / 590,
+    ]);
+  });
+
+  it("is empty, not NaN, with no input", () => {
+    const none = { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+    expect(
+      inputParts({ ...totals, ...none, weightedParts: none }, "weighted").map(
+        (part) => part.share,
+      ),
+    ).toEqual([0, 0, 0, 0]);
+  });
+});
+
 describe("the Tokens tab", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
@@ -302,6 +351,24 @@ describe("the Tokens tab", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("$0.07").length).toBeGreaterThan(0);
     expect(api.tokens.mock.calls.length).toBe(asked);
+  });
+
+  it("draws the input bar raw without cache and weighted cache-aware", async () => {
+    await tokens();
+    const totals = screen.getByRole("region", { name: "Token totals" });
+    const widths = () =>
+      [...totals.querySelectorAll<HTMLElement>(".tk-input [data-part]")].map(
+        (one) => [one.dataset.part, one.style.width],
+      );
+    const report = fixtureReport();
+    const asShown = (view: "raw" | "weighted") =>
+      inputParts(report.totals, view)
+        .filter((part) => part.amount > 0)
+        .map((part) => [part.key, `${(part.share * 100).toFixed(2)}%`]);
+    expect(widths()).toEqual(asShown("raw"));
+    fireEvent.click(screen.getByRole("radio", { name: "Cache-aware" }));
+    expect(widths()).toEqual(asShown("weighted"));
+    expect(asShown("weighted")).not.toEqual(asShown("raw"));
   });
 
   it("is walked and opened from the keyboard", async () => {

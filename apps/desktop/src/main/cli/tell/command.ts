@@ -18,6 +18,7 @@
  * DevHub, and no command line can make it for them.
  */
 
+import { isSecretName } from "../../../model/config.js";
 import {
 	BROWSER_USAGE,
 	BrowserUsage,
@@ -40,6 +41,11 @@ import {
 	parseMetaPair,
 } from "../../../model/agentMeta.js";
 import { modelProblem } from "../../../model/agentModel.js";
+import {
+	TIERS,
+	isTier,
+	type Tier,
+} from "../../../model/orchestratorSettings.js";
 import {
 	TOKEN_GROUPINGS,
 	type TokenGrouping,
@@ -174,6 +180,8 @@ export type TellCommand =
 			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
 			readonly profile?: string;
+			/** `--tier`: the profile `[orchestrator.tiers]` maps this trait to. */
+			readonly tier?: Tier;
 			readonly name?: string;
 			readonly prompt?: string;
 			readonly presentation?: "gui" | "tui";
@@ -204,6 +212,8 @@ export type TellCommand =
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
 			readonly profile?: string;
+			/** `--tier`: the profile `[orchestrator.tiers]` maps this trait to. */
+			readonly tier?: Tier;
 			/** One of the configured Issue actions, by id, or `none`. Required unless --editor-only. */
 			readonly action?: string;
 			readonly prompt?: string;
@@ -371,6 +381,18 @@ export type TellCommand =
 	 */
 	| { readonly verb: "usage"; readonly json?: true }
 	/**
+	 * DevHub's secret store (`main/secrets/secretStore.ts`): `set` reads the
+	 * value from what is piped in (`value`, filled by `request.ts`), never
+	 * from the command line; `list` names them; none prints a value.
+	 */
+	| {
+			readonly verb: "secrets-set";
+			readonly name: string;
+			readonly value?: string;
+	  }
+	| { readonly verb: "secrets-list" }
+	| { readonly verb: "secrets-delete"; readonly name: string }
+	/**
 	 * The last keys and where each went (`model/keyTrace.ts`): the page's,
 	 * the pty host's and main's rings, merged — for the moment keys stop
 	 * reaching a terminal.
@@ -413,7 +435,7 @@ export type TellCommand =
 	| {
 			/**
 			 * The orchestrator asks the person one question about a task.
-			 * There is no command that answers one.
+			 * The person answers it; DevHub's handler may for them (`escalation answer`).
 			 */
 			readonly verb: "escalation-new";
 			readonly task: number;
@@ -474,6 +496,21 @@ export type TellCommand =
 			readonly task?: number;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
+	  }
+	| {
+			/**
+			 * DevHub's handler or router answers an open question for the
+			 * person: `--yes` (the recommendation) or `--option <text>`, with
+			 * `--reason` (why, citing the decision or answer it rests on).
+			 * Refused by rule for an irreversible one, a review, DevHub's own.
+			 */
+			readonly verb: "escalation-answer";
+			readonly id: number;
+			readonly yes?: true;
+			readonly option?: string;
+			readonly reason: string;
+			/** `--decision <id>`: the decision-log entry it rests on. */
+			readonly decision?: string;
 	  }
 	| {
 			/** The question no longer stands: taken back, with why. */
@@ -705,8 +742,8 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
                                    tool) can read this to learn the CLI
   skill --orchestrator             the /devhub-orchestrator skill (SKILL.md)
                                    DevHub gives the orchestrator agent only:
-                                   how to interview the person and write
-                                   their make-progress skill (for an
+                                   how to write the team's skill
+                                   (domain knowledge only) (for an
                                    orchestrator DevHub did not start)
   skill --config                   the /devhub-config skill (SKILL.md): every
                                    settings.toml key, the retired ones, and
@@ -811,6 +848,12 @@ agents
                                    on in the GUI). --task binds
                                    it to that task from the start, and
                                    --prompt carries the task's memo after it.
+                                   From the orchestrator's side: a task
+                                   that links an Issue is refused here (use
+                                   issue assign <url> --task T, which links
+                                   it and makes its worktree), and a clone's
+                                   main checkout as --workspace is replaced
+                                   by a worktree of its own (task-<t>-<title>).
                                    --model runs it on that model in place of
                                    any --model in the profile's arguments
                                    (Claude profiles only; an alias or a full
@@ -957,7 +1000,11 @@ issues
                                    the open task that links the item, else
                                    to a new task linked to it (said in the
                                    answer); its meta issue=<URL> names the
-                                   item.
+                                   item. --repo is the code repository
+                                   the work is in, which may be another
+                                   than the Issue's (a tracker's Issue):
+                                   then the agent is told the PR goes in
+                                   --repo and references owner/repo#n.
                                    --editor-only opens the editor and
                                    starts no agent. --name gives the agent
                                    its name from the start, as 'agent new
@@ -1005,6 +1052,14 @@ app
                                    5-hour window, the default), today, week
                                    (its weekly window), 7d, 90m/12h/3d, or a
                                    date[Thh:mm]. --json: the whole report
+  secrets set <name>               keep the secret piped in (an API key) in
+                                   DevHub's secret store: the Keychain on
+                                   macOS, a 0600 file elsewhere. Read from
+                                   stdin only, never the command line, and
+                                   never printed: devhub --tell secrets set
+                                   anthropic-api-key < key.txt
+  secrets list                     the names in the store, never a value
+  secrets delete <name>            take one out of the store
   commands                         list the command palette's commands
   run <command-id>                 run one of them, exactly as the palette
                                    does - only those that move nothing in
@@ -1294,10 +1349,20 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the answer is for it (the words are fixed
                                    once asked)
   orchestrator forks stop <fork-N> the reviewer's: stop a running handler
+  escalation answer <id> --yes|--option <text> --reason "<why>" [--decision <id>]
+                                   DevHub's handler or router answers for
+                                   the person what it can decide from their
+                                   intent, earlier answers and the decision
+                                   log: --reason says why and cites what it
+                                   rests on. Shown on the board as answered
+                                   by DevHub, with the reason and the undo;
+                                   the contact agent is told. Refused by
+                                   rule for an --irreversible one, a
+                                   review (--review) and DevHub's own
+                                   questions: those stay with the person
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
-                                   back (the person answers in DevHub only:
-                                   no command writes an answer)
+                                   back
   orchestrator start --root <path> [--gui] [--prompt <text>|-]
                                    open <path> as a workspace, start the
                                    orchestrator agent in it unfocused, and
@@ -1392,6 +1457,15 @@ interface Flags {
 }
 
 class Refusal extends Error {}
+
+/** A secret's name, checked here so a bad one is a usage error. */
+function secretName(name: string): string {
+	if (!isSecretName(name))
+		throw new Refusal(
+			`${JSON.stringify(name)} is not a secret name: lower case letters, digits, . _ -; at most 64.`,
+		);
+	return name;
+}
 
 function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 	const positional: string[] = [];
@@ -1702,6 +1776,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--repo",
 					"--branch",
 					"--profile",
+					"--tier",
 					"--action",
 					"--prompt",
 					"--prompt-extra",
@@ -1729,6 +1804,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				repo: one(flags, "--repo"),
 				branch: one(flags, "--branch"),
 				profile: one(flags, "--profile"),
+				tier: tierFlag(flags),
 				action: one(flags, "--action"),
 				prompt,
 				presentation: presentation(flags),
@@ -1762,6 +1838,30 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "commands":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "commands" };
+		case "secrets": {
+			const what = args[1];
+			switch (what) {
+				case "set": {
+					const [name] = positionals(readFlags(args.slice(2), NO_FLAGS), [
+						"<name>",
+					]);
+					return { verb: "secrets-set", name: secretName(name!) };
+				}
+				case "delete": {
+					const [name] = positionals(readFlags(args.slice(2), NO_FLAGS), [
+						"<name>",
+					]);
+					return { verb: "secrets-delete", name: secretName(name!) };
+				}
+				case "list":
+					positionals(readFlags(args.slice(2), NO_FLAGS), []);
+					return { verb: "secrets-list" };
+				default:
+					throw new Refusal(
+						`secrets takes set <name>, list or delete <name>; not ${String(what)}.`,
+					);
+			}
+		}
 		case "run": {
 			const [command] = positionals(readFlags(args.slice(1), NO_FLAGS), [
 				"<command-id>",
@@ -2184,6 +2284,21 @@ function modelFlag(flags: Flags): string | undefined {
 	return value;
 }
 
+/** `--tier ultralight|light|standard|deep`; never with `--profile`. */
+function tierFlag(flags: Flags): Tier | undefined {
+	const value = one(flags, "--tier")?.trim();
+	if (value === undefined) return undefined;
+	if (!isTier(value))
+		throw new Refusal(
+			`--tier takes ${TIERS.join(", ")}, not ${JSON.stringify(value)}.`,
+		);
+	if (one(flags, "--profile") !== undefined)
+		throw new Refusal(
+			"--tier and --profile both choose the profile: give one (--profile is the explicit override).",
+		);
+	return value;
+}
+
 function taskFlag(flags: Flags): number | undefined {
 	const value = one(flags, "--task");
 	return value === undefined ? undefined : taskId(value);
@@ -2382,10 +2497,31 @@ function parseEscalation(
 				...defined({ note: one(flags, "--note") }),
 			};
 		}
-		case "answer":
-			throw new Refusal(
-				"an escalation is answered by the person, in DevHub's window, and by no command.",
-			);
+		case "answer": {
+			const flags = readFlags(rest, {
+				values: ["--option", "--reason", "--decision"],
+				switches: ["--yes"],
+			});
+			const [id] = positionals(flags, ["<id>"]);
+			const option = one(flags, "--option");
+			const yes = flags.switches.has("--yes");
+			const reason = one(flags, "--reason");
+			if (yes === (option !== undefined))
+				throw new Refusal(
+					"escalation answer takes --yes (the recommendation) or --option <text>, one of them.",
+				);
+			if (reason === undefined || reason.trim() === "")
+				throw new Refusal(
+					'--reason "<why>" is required: why you can decide it for the person, citing their earlier answer or the decision it rests on (decisions search).',
+				);
+			return {
+				verb: "escalation-answer",
+				id: escalationId(id),
+				...(yes ? { yes: true as const } : {}),
+				...defined({ option, decision: one(flags, "--decision") }),
+				reason,
+			};
+		}
 		case "resolve":
 			throw new Refusal(
 				"escalation resolve is gone: when the person talks to an agent of a task directly, DevHub closes the task's open questions itself (task.human_direct says which). A question that still needs the person is a new escalation (escalation new --task T).",
@@ -2879,6 +3015,7 @@ function parseAgent(
 				values: [
 					"--workspace",
 					"--profile",
+					"--tier",
 					"--name",
 					"--prompt",
 					"--meta",
@@ -2893,6 +3030,7 @@ function parseAgent(
 				...defined({
 					workspace: one(flags, "--workspace"),
 					profile: one(flags, "--profile"),
+					tier: tierFlag(flags),
 					name: one(flags, "--name"),
 					prompt: one(flags, "--prompt"),
 					presentation: presentation(flags),

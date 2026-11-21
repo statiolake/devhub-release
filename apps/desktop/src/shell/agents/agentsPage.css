@@ -13,11 +13,6 @@
 .agents-page {
   width: 100%;
   height: 100%;
-  /* The terminal's own ground. The window's own page is behind this view and
-     is the chrome's colour, which is not the editor's, and a pane that let it
-     through would be a terminal with the wrong surface behind its cells for
-     as long as the emulator took to paint. */
-  background: var(--surface);
 }
 
 /* A row: the Orchestrator screen's board, when it is there, then the pane. */
@@ -31,6 +26,29 @@
   min-width: 0;
   height: 100%;
   flex: 1 1 auto;
+  /* The terminal's own ground. The window's own page is behind this view and
+     is the chrome's colour, which is not the editor's, and a pane that let it
+     through would be a terminal with the wrong surface behind its cells for
+     as long as the emulator took to paint. On the pane rather than the page,
+     so that the board beside it is the one thing under the board. */
+  background: var(--surface);
+}
+
+/*
+ * Where another view is laid over this page: the Orchestrator's Terminal
+ * tab's body (the Workspace's terminal page) and a GUI orchestrator's pane
+ * (the Conversations page's view). Under that view, what is drawn here is
+ * never seen — until a popup is open on this page and main lifts this view
+ * over every other (`shell/popups.ts`). Then this page draws nothing there,
+ * ground included, so the view it is lifted over is still seen where the
+ * popup is not.
+ */
+:root[data-popup-open] [data-laid-over] {
+  visibility: hidden;
+}
+
+:root[data-popup-open] .orchestrator-board:has(> [data-laid-over]) {
+  background: transparent;
 }
 
 .agents-main > .agent-pane {

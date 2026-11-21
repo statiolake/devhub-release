@@ -40,6 +40,7 @@ import type { LimitResumeRecord } from "../agent/conversation/limitResume.js";
 import { observeConversation } from "../agent/conversation/reading.js";
 import type { HostRuntime } from "../agent/conversation/hostLink.js";
 import { OperationDeadline } from "../terminal/command.js";
+import type { SdkLaunch } from "../agent/conversation/claude/sdkBackend.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { StreamSink } from "../terminal/streamRun.js";
 import {
@@ -123,6 +124,8 @@ export interface ConversationServices {
 	setRecord(record: LimitResumeRecord): void;
 	/** Codex's developer instructions now. */
 	instructions(): string | undefined;
+	/** The SDK backend's launch for a Claude Agent on API billing now; absent or undefined: the CLI. */
+	backend?(): SdkLaunch | undefined;
 }
 
 export interface EngineClientOptions {
@@ -473,6 +476,8 @@ export class EngineClient {
 				const prepared = await proxy.services.prepareHost();
 				proxy.instructions = prepared.instructions;
 				value = prepared;
+			} else if (question.kind === "backend") {
+				value = proxy.services.backend?.() ?? null;
 			} else if (question.kind === "journal") {
 				const { runtime, directory } = await proxy.services.journal();
 				value = { directory, where: runtime.where } satisfies JournalPlace;

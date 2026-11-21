@@ -1532,3 +1532,19 @@ describe("Cmd+Q Y: a link to what is selected", () => {
 		).toMatchObject({ link: "devhub:task/12" });
 	});
 });
+
+describe("the orchestrator's restarts from the palette", () => {
+	it("restart and clean restart while one runs, nothing while none does", () => {
+		const running = { ...snapshotOf(), orchestratorAgentId: "orch" };
+		expect(run("orchestrator_restart", running)).toEqual({
+			kind: "orchestrator-restart",
+			clean: false,
+		});
+		expect(run("orchestrator_clean_restart", running)).toEqual({
+			kind: "orchestrator-restart",
+			clean: true,
+		});
+		expect(run("orchestrator_restart", snapshotOf())).toBeUndefined();
+		expect(run("orchestrator_clean_restart", snapshotOf())).toBeUndefined();
+	});
+});

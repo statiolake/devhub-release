@@ -30,6 +30,7 @@ import {
 	type ImageRef,
 	type JsonValue,
 	type Question,
+	type ExtraUsage,
 	type RateLimit,
 	rateLimitWindowName,
 	type SentOrigin,
@@ -2269,8 +2270,14 @@ export function decodeUsage(
 	// null. That is no reading, not a mismatch — the next request may have one.
 	if (body.rate_limits === null) return undefined;
 	const limits = f.object(body.rate_limits, `${at}.rate_limits`);
+	const extraUsage = decodeExtraUsage(
+		limits.extra_usage,
+		`${at}.rate_limits.extra_usage`,
+		f,
+	);
 	return {
 		kind: "windows",
+		...(extraUsage === undefined ? {} : { extraUsage }),
 		windows: CLAUDE_USAGE_WINDOWS.flatMap((key): RateLimit[] => {
 			const value = limits[key];
 			// A window the account has not started is null: not reported.
@@ -2285,6 +2292,34 @@ export function decodeUsage(
 				},
 			];
 		}),
+	};
+}
+
+/**
+ * `get_usage`'s `rate_limits.extra_usage` (the usage endpoint's
+ * `extra_usage`): the plan's extra usage, amounts in minor units of
+ * `currency`. Absent or null: the plan has none, or it was not said.
+ */
+function decodeExtraUsage(
+	value: JsonValue | undefined,
+	at: string,
+	f: Fields,
+): ExtraUsage | undefined {
+	if (value === undefined || value === null) return undefined;
+	const extra = f.object(value, at);
+	const optional = (key: string): number | undefined =>
+		extra[key] === null
+			? undefined
+			: f.optionalNumber(extra[key], `${at}.${key}`);
+	return {
+		enabled: f.boolean(extra.is_enabled, `${at}.is_enabled`),
+		monthlyLimit: optional("monthly_limit"),
+		used: optional("used_credits"),
+		utilization: optional("utilization"),
+		currency:
+			extra.currency === null
+				? undefined
+				: f.optionalString(extra.currency, `${at}.currency`),
 	};
 }
 

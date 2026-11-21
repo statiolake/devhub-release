@@ -151,6 +151,8 @@ describe("the registry itself", () => {
       "orchestrator_full",
       "orchestrator_saving",
       "orchestrator_off",
+      "orchestrator_restart",
+      "orchestrator_clean_restart",
       "toggle_browser_agents",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);

@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import {
+	contextWords,
+	deliveryContext,
+	formatContext,
+	judge,
+	parseContext,
+	withContextDefaults,
+	type SessionContext,
+} from "./sessionContext.js";
+import type { TellCommand } from "../cli/tell/command.js";
+import type { OrchestratorEvent } from "./events.js";
+import { withContext } from "../shell/agentWiring.js";
+
+const worker: SessionContext = { role: "worker", task: 12 };
+const gateCheck: SessionContext = {
+	role: "gate-check",
+	gate: 4,
+	delivery: "fork-3",
+};
+const handler: SessionContext = {
+	role: "handler",
+	task: 3,
+	escalation: 5,
+	delivery: "fork-2",
+};
+const cmd = (command: Record<string, unknown>) =>
+	command as unknown as TellCommand;
+
+describe("DEVHUB_CONTEXT", () => {
+	it("is written and read back, and anything DevHub did not write reads as none", () => {
+		const all: SessionContext = {
+			role: "handler",
+			task: 3,
+			escalation: 5,
+			gate: 4,
+			item: "https://github.com/o/r/issues/1",
+			delivery: "fork-2",
+		};
+		expect(formatContext(all)).toBe(
+			"role=handler task=3 esc=5 gate=4 item=https://github.com/o/r/issues/1 delivery=fork-2",
+		);
+		expect(parseContext(formatContext(all))).toEqual(all);
+		expect(parseContext("role=router")).toEqual({ role: "router" });
+		expect(parseContext(undefined)).toBeUndefined();
+		expect(parseContext("role=boss")).toBeUndefined();
+		expect(parseContext("hello")).toBeUndefined();
+	});
+
+	it("is put on a session's command, beside its own variables", () => {
+		const command = { file: "claude", args: [], env: { A: "1" } };
+		expect(withContext(command, "role=worker task=1").env).toEqual({
+			A: "1",
+			DEVHUB_CONTEXT: "role=worker task=1",
+		});
+		expect(withContext(command, undefined)).toBe(command);
+	});
+
+	it("is read by one helper, acts on another subject said", () => {
+		expect(contextWords(handler)).toBe("handler task=3 esc=5 (fork-2)");
+		expect(contextWords(handler, { also: true, tasks: [7] })).toBe(
+			"handler task=3 esc=5 (fork-2), also acted on task=7",
+		);
+	});
+});
+
+describe("a delivery's context", () => {
+	const task = { id: 3, title: "t" };
+	it("names the one task and escalation of a worded answer", () => {
+		const events = [
+			{ type: "human.answered", task, escalationId: 5, title: "q", agents: [] },
+		] as unknown as OrchestratorEvent[];
+		expect(deliveryContext("fork-2", events)).toEqual(handler);
+	});
+	it("is a gate-check of its one gate", () => {
+		const events = [
+			{
+				type: "gate.check",
+				subject: { kind: "plan", node: "g4", key: "g4" },
+			},
+		] as unknown as OrchestratorEvent[];
+		expect(deliveryContext("fork-3", events)).toEqual(gateCheck);
+	});
+	it("names no task when the delivery is about several", () => {
+		const events = [
+			{ type: "human.new_request", task },
+			{ type: "human.new_request", task: { id: 4, title: "u" } },
+		] as unknown as OrchestratorEvent[];
+		expect(deliveryContext("fork-9", events)).toEqual({
+			role: "handler",
+			delivery: "fork-9",
+		});
+	});
+});
+
+describe("defaults from the context", () => {
+	it("fills --task, the Issue, the escalation, the gate and a worker's own --agent", () => {
+		const ctx: SessionContext = {
+			role: "worker",
+			task: 12,
+			item: "https://github.com/o/r/issues/9",
+		};
+		expect(withContextDefaults(["agent", "new", "--gui"], ctx, "a1")).toEqual([
+			"agent",
+			"new",
+			"--gui",
+			"--task",
+			"12",
+		]);
+		expect(
+			withContextDefaults(["issue", "assign", "--gui"], ctx, "a1"),
+		).toEqual([
+			"issue",
+			"assign",
+			"https://github.com/o/r/issues/9",
+			"--gui",
+			"--task",
+			"12",
+		]);
+		expect(
+			withContextDefaults(["escalation", "new", "--title", "q"], ctx, "a1"),
+		).toEqual([
+			"escalation",
+			"new",
+			"--title",
+			"q",
+			"--task",
+			"12",
+			"--agent",
+			"a1",
+		]);
+		expect(
+			withContextDefaults(
+				["escalation", "withdraw", "--note", "x"],
+				handler,
+				"h",
+			),
+		).toEqual(["escalation", "withdraw", "5", "--note", "x"]);
+		expect(
+			withContextDefaults(["task", "gate", "pass"], gateCheck, "g"),
+		).toEqual(["task", "gate", "pass", "4"]);
+	});
+	it("keeps what is given, and gives nothing without a context", () => {
+		expect(
+			withContextDefaults(["agent", "new", "--task", "7"], worker, "a1"),
+		).toEqual(["agent", "new", "--task", "7"]);
+		expect(
+			withContextDefaults(["escalation", "withdraw", "9"], handler, "h"),
+		).toEqual(["escalation", "withdraw", "9"]);
+		expect(withContextDefaults(["agent", "new"], undefined, "a1")).toEqual([
+			"agent",
+			"new",
+		]);
+	});
+});
+
+describe("the rule table", () => {
+	it("a worker: its own task's acts allowed, another task's and upkeep refused", () => {
+		expect(
+			judge(worker, cmd({ verb: "task-link", id: 12, links: [] })),
+		).toEqual({ also: false });
+		expect(
+			judge(worker, cmd({ verb: "escalation-new", task: 12 })).refusal,
+		).toBeUndefined();
+		expect(judge(worker, cmd({ verb: "agent-send" })).refusal).toBeUndefined();
+		expect(judge(worker, cmd({ verb: "task-show", id: 7 }))).toEqual({
+			also: false,
+		});
+		expect(judge(worker, cmd({ verb: "task-edit", id: 7 })).refusal).toMatch(
+			/acts on its own task only: task=7/u,
+		);
+		expect(judge(worker, cmd({ verb: "agent-new", task: 7 })).refusal).toMatch(
+			/own task only/u,
+		);
+		expect(
+			judge(worker, cmd({ verb: "escalation-withdraw", id: 1 })).refusal,
+		).toMatch(/upkeep/u);
+		expect(
+			judge(worker, cmd({ verb: "task-order", ids: [12] })).refusal,
+		).toMatch(/upkeep/u);
+	});
+	it("a gate-check handler: its own gate and escalation new only", () => {
+		expect(judge(gateCheck, cmd({ verb: "task-gate-pass", id: 4 }))).toEqual({
+			also: false,
+		});
+		expect(
+			judge(gateCheck, cmd({ verb: "task-gate-wait", id: 5 })).refusal,
+		).toMatch(/own gate only: gate=5/u);
+		expect(
+			judge(gateCheck, cmd({ verb: "escalation-new", task: 1 })).refusal,
+		).toBeUndefined();
+		expect(judge(gateCheck, cmd({ verb: "task-edit", id: 1 })).refusal).toMatch(
+			/may only meet, wait on or re-arm its own gate/u,
+		);
+		expect(
+			judge(gateCheck, cmd({ verb: "task-plan" })).refusal,
+		).toBeUndefined();
+	});
+	it("a handler: anything, other subjects allowed, said as also acted on", () => {
+		expect(judge(handler, cmd({ verb: "task-edit", id: 3 }))).toEqual({
+			also: false,
+		});
+		expect(judge(handler, cmd({ verb: "task-edit", id: 8 }))).toEqual({
+			also: true,
+		});
+		expect(judge(handler, cmd({ verb: "escalation-withdraw", id: 6 }))).toEqual(
+			{ also: true },
+		);
+	});
+	it("the router: anything", () => {
+		expect(
+			judge({ role: "router" }, cmd({ verb: "task-order", ids: [1, 2] })),
+		).toEqual({ also: false });
+	});
+});

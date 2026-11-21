@@ -45,10 +45,15 @@
  * A CLI nothing has reported for is said to be unknown rather than zero.
  */
 
-import type { UsageLimitsWire, UsageNoteWire } from "../../ipc/contract.js";
+import type {
+	ExtraUsageWire,
+	UsageLimitsWire,
+	UsageNoteWire,
+} from "../../ipc/contract.js";
 import type {
 	ConversationEvent,
 	RateLimit,
+	ExtraUsage,
 	UsageReading,
 } from "../../model/conversation.js";
 import type { AgentId, AgentProfileKind } from "../../model/domain.js";
@@ -76,6 +81,11 @@ export type UsageReaderStatus = NonNullable<
  * (`seenAt`, epoch ms): what `devhub --tell usage` says, with its age.
  */
 export interface UsageReport {
+	/**
+	 * `[claude] api_switch` on: whether its API key is registered (can be
+	 * read now), yes or no, never the key; absent: the switch is off.
+	 */
+	readonly claudeApiKey?: boolean;
 	readonly clis: readonly (Omit<UsageLimitsWire["clis"][number], "windows"> & {
 		readonly windows?: readonly (NonNullable<
 			UsageLimitsWire["clis"][number]["windows"]
@@ -91,6 +101,38 @@ export class UsageLimits {
 	constructor(private readonly now: () => number = Date.now) {}
 	readonly #notes = new Map<LimitedCli, UsageNoteWire>();
 	readonly #readers = new Map<LimitedCli, UsageReaderStatus>();
+	readonly #extra = new Map<LimitedCli, ExtraUsageWire>();
+
+	/** The account's extra usage as last read, or `undefined` for none; whether the readout changed. */
+	extraUsage(cli: LimitedCli, extra: ExtraUsage | undefined): boolean {
+		const current = this.#extra.get(cli);
+		if (extra === undefined) {
+			if (current === undefined) return false;
+			this.#extra.delete(cli);
+			return true;
+		}
+		const next: ExtraUsageWire = {
+			enabled: extra.enabled,
+			...(extra.monthlyLimit === undefined
+				? {}
+				: { monthlyLimit: extra.monthlyLimit }),
+			...(extra.used === undefined ? {} : { used: extra.used }),
+			...(extra.utilization === undefined
+				? {}
+				: { utilization: extra.utilization }),
+			...(extra.currency === undefined ? {} : { currency: extra.currency }),
+			readAt: this.now(),
+		};
+		this.#extra.set(cli, next);
+		return (
+			current === undefined ||
+			current.enabled !== next.enabled ||
+			current.monthlyLimit !== next.monthlyLimit ||
+			current.used !== next.used ||
+			current.utilization !== next.utilization ||
+			current.currency !== next.currency
+		);
+	}
 
 	/** The reader's latest status for a CLI; whether it changed what the readout says. */
 	status(cli: LimitedCli, status: UsageReaderStatus): boolean {
@@ -163,8 +205,10 @@ export class UsageLimits {
 				const windows = [...(this.#latest.get(cli)?.values() ?? [])];
 				const note = this.#notes.get(cli);
 				const reader = this.#readers.get(cli);
+				const extraUsage = this.#extra.get(cli);
 				const besides = {
 					...(note === undefined ? {} : { note }),
+					...(extraUsage === undefined ? {} : { extraUsage }),
 					...(reader === undefined ? {} : { reader }),
 				};
 				return windows.length === 0
@@ -289,6 +333,7 @@ export function usageReadingListener(
 					? limits.note(cli, "no_plan_limits")
 					: [
 							...reading.windows.map((window) => limits.observe(cli, window)),
+							limits.extraUsage(cli, reading.extraUsage),
 							limits.note(cli, undefined),
 						].includes(true);
 			if (changed) publish(limits.wire());

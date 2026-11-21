@@ -125,6 +125,13 @@ export interface HumanWords {
 	readonly option?: string;
 }
 
+/** An open escalation, as an answer's message lists it. */
+export interface OtherEscalation {
+	readonly id: number;
+	readonly taskId: number;
+	readonly title: string;
+}
+
 /** A task, as an event names it: its id (to address it by) and its title. */
 export interface EventTask {
 	readonly id: number;
@@ -164,6 +171,13 @@ export type OrchestratorEvent =
 			readonly premiseMoved?: readonly string[];
 			/** The gates the question took off its task when shown (`releaseGates`). */
 			readonly gatesReleased?: readonly ReleasedGate[];
+			/**
+			 * The other open escalations the answer may settle, for the handler
+			 * to answer or withdraw only where the person's words clearly
+			 * settle them: those an `ultralight` pass picked as related, or
+			 * every open one without it (`OrchestratorService.answer`).
+			 */
+			readonly others?: readonly OtherEscalation[];
 	  }
 	/**
 	 * The person handed an agent over to the orchestrator from DevHub's
@@ -664,7 +678,7 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 
 /** The ladder's retry, on the line it re-sends (`StateEvent.retry`). */
 export const RETRY_WORDS =
-	"前回の処理で何も起動・キューイングされなかった。独断で放置しているなら、なぜ起動しないのかをエスカレーションで人に説明すること";
+	"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (人に中継しない。人に聞くのは取り返しのつかない判断だけ)";
 
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
@@ -746,7 +760,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 					`esc=${String(event.escalationId)}${title(event.title)}`,
 					...event.agents.map(agentToken),
 				],
-				summary: `人がこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む。${ANSWER_SPREAD}`,
+				summary: `人がこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (Issue をリンクしたタスクは issue assign <URL> --task、なければ agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む。${ANSWER_SPREAD}`,
 			};
 		case "task.needs_handling":
 		case "gate.check":
@@ -761,7 +775,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.elapsed":
 			return {
 				head: [event.name],
-				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。人が settings に置いたもの: 人の make-progress スキルにあるその時刻の仕事をする。ほかに何も要らなければ何もしない`,
+				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。人が settings に置いたもの: その時刻の仕事をする (何をするかはチームのスキルにあればそれに従う)。ほかに何も要らなければ何もしない`,
 			};
 		case "human.new_request":
 			return {
@@ -789,9 +803,41 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 	}
 }
 
+/**
+ * The other open escalations an answer's message lists, with the rule: act
+ * on one it can decide (`escalation answer`), never an irreversible one or a review. Absent
+ * (not computed): the general instruction alone.
+ */
+export function othersWords(
+	others: readonly OtherEscalation[] | undefined,
+): string {
+	if (others === undefined) return ANSWER_SPREAD;
+	if (others.length === 0)
+		return "ほかに関係しそうな開いているエスカレーションはない";
+	return `ほかの開いているエスカレーション: ${others.map((one) => `esc=${String(one.id)} task=${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションで人の代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。人に残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ`;
+}
+
+/**
+ * What the contact agent is sent when the person took the recommendation
+ * ("yes", no words of their own) and DevHub carried out its part: the
+ * answer goes straight to it, with no handler (`OrchestratorService.answer`).
+ */
+export function directAnswerMessage(
+	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
+): string {
+	const id = String(event.escalationId);
+	const executed = event.accepted?.executed;
+	return [
+		`esc=${id}「${event.title}」に人が推奨どおりと答えました。`,
+		`推奨: ${event.accepted?.recommendation ?? ""}`,
+		...(executed === undefined ? [] : [`DevHub が実行済み: ${executed}`]),
+		"これに沿って作業を続けてください。",
+	].join("\n");
+}
+
 /** What every answer adds: the decision may settle the other open questions too. */
 export const ANSWER_SPREAD =
-	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるなら対応・取り下げすること";
+	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものは人の代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (人に残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)";
 
 /** What every request adds: it may be an instruction to a task already open. */
 export const REQUEST_FOLD =
@@ -830,7 +876,7 @@ export function humanMessage(
 			event.gatesReleased,
 			"answered",
 		);
-		return `esc=${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${ANSWER_SPREAD}`;
+		return `esc=${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${othersWords(event.others)}`;
 	}
 }
 

@@ -369,14 +369,14 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		expect(keyboardChild(board)).toEqual({ kind: "conversations" });
 	});
 
-	it("goes under the board's view while a picture is open large over it, and only then", () => {
+	it("goes under the board's view while a popup is open on the board, and only then", () => {
 		const open = windowLayout(
 			input({
 				state: state({
 					surface: { kind: "agent" },
 					keyboard: "agents",
 					conversation: "beside-board",
-					agentsOverlay: true,
+					popups: ["agents"],
 				}),
 			}),
 		);
@@ -396,21 +396,96 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		expect(agents.rect.x + agents.rect.width).toBe(
 			conversations.rect.x + conversations.rect.width,
 		);
-		// A conversation over the whole area hides the Agents view, and a
-		// picture said to be open on a page not drawn lifts nothing.
+		// Lifting moves the view and nothing else: the same children, at the
+		// same places, in the same shown state.
+		const closed = windowLayout(
+			input({
+				state: state({
+					surface: { kind: "agent" },
+					keyboard: "agents",
+					conversation: "beside-board",
+				}),
+			}),
+		);
+		expect(closed.indexOf(child(closed, "agents"))).toBeLessThan(
+			closed.indexOf(child(closed, "conversations")),
+		);
+		const byKind = (children: typeof open) =>
+			[...children].sort((a, b) =>
+				JSON.stringify(a.identity).localeCompare(JSON.stringify(b.identity)),
+			);
+		expect(byKind(open)).toEqual(byKind(closed));
+		// A popup said to be open on a page not drawn lifts nothing anyone
+		// sees: the Agents view is lifted, and still hidden.
 		const whole = windowLayout(
 			input({
 				state: state({
 					surface: { kind: "agent" },
 					conversation: "whole",
-					agentsOverlay: true,
+					popups: ["agents"],
 				}),
 			}),
 		);
 		expect(child(whole, "agents").visible).toBe(false);
-		expect(whole.indexOf(child(whole, "conversations"))).toBeGreaterThan(
-			whole.indexOf(child(whole, "agents")),
+	});
+
+	it("goes over the board while a popup is open on the conversation, under the layers", () => {
+		const children = windowLayout(
+			input({
+				state: state({
+					surface: { kind: "agent" },
+					keyboard: "agents",
+					conversation: "beside-board",
+					popups: ["conversations"],
+				}),
+			}),
 		);
+		const conversations = child(children, "conversations");
+		expect(children.indexOf(conversations)).toBe(
+			children.indexOf(child(children, "toasts")) - 1,
+		);
+	});
+
+	it("keeps both pages' stacking among themselves when both have a popup open", () => {
+		const children = windowLayout(
+			input({
+				state: state({
+					surface: { kind: "agent" },
+					keyboard: "agents",
+					conversation: "beside-board",
+					// Named in either order, and twice: one rule, one place each.
+					popups: ["conversations", "agents", "agents"],
+				}),
+			}),
+		);
+		const kindsAt = children.map((one) => one.identity.kind);
+		expect(kindsAt.slice(-5)).toEqual([
+			"agents",
+			"conversations",
+			"toasts",
+			"picker",
+			"tooltip",
+		]);
+		expect(kindsAt.filter((kind) => kind === "agents")).toHaveLength(1);
+	});
+
+	it("goes over the floating Sidebar while a popup is open, and under it otherwise", () => {
+		const floating = (popups?: readonly ("agents" | "conversations")[]) =>
+			windowLayout(
+				input({
+					state: state({
+						sidebar: { width: 248, collapsed: true, overlay: true },
+						surface: { kind: "agent" },
+						keyboard: "agents",
+						...(popups === undefined ? {} : { popups }),
+					}),
+				}),
+			).map((one) => one.identity.kind);
+		const closed = floating();
+		expect(closed.indexOf("sidebar")).toBeGreaterThan(closed.indexOf("agents"));
+		const open = floating(["agents"]);
+		expect(open.indexOf("agents")).toBeGreaterThan(open.indexOf("sidebar"));
+		expect(open.indexOf("agents")).toBeLessThan(open.indexOf("toasts"));
 	});
 
 	it("says the board's width as its stylesheet does: its share (72% by default), never under 380, always 320 left for the conversation", () => {
@@ -1315,6 +1390,36 @@ describe("the Orchestrator's Terminal tab", () => {
 		)!;
 	const agentsOf = (children: ReturnType<typeof windowLayout>) =>
 		children.find((one) => one.identity.kind === "agents")!;
+
+	it("puts the board over its terminal while a popup is open on the board, and the terminal over the board otherwise", () => {
+		const tab = (popups?: readonly "agents"[]) =>
+			windowLayout(
+				input({
+					state: state({
+						surface: { kind: "agent" },
+						keyboard: "agents",
+						boardTerminal: "/b",
+						...(popups === undefined ? {} : { popups }),
+					}),
+				}),
+			);
+		const closed = tab();
+		expect(closed.indexOf(neovim(closed, "/b"))).toBeGreaterThan(
+			closed.indexOf(agentsOf(closed)),
+		);
+		// A popover dropping from the board's header, over the terminal
+		// (statiolake/project-items#1): the board's view is above it.
+		const open = tab(["agents"]);
+		expect(open.indexOf(agentsOf(open))).toBeGreaterThan(
+			open.indexOf(neovim(open, "/b")),
+		);
+		expect(neovim(open, "/b")).toEqual(neovim(closed, "/b"));
+		expect(open.map((one) => one.identity.kind).slice(-3)).toEqual([
+			"toasts",
+			"picker",
+			"tooltip",
+		]);
+	});
 
 	it("lays the row's Workspace's terminal page over the board's body, under its tabs and inside its hairline", () => {
 		const tab = input({

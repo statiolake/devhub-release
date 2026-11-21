@@ -1,3 +1,4 @@
+import { DecisionLog } from "./decisions.js";
 import { ANSWER_SPREAD, withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import {
@@ -64,6 +65,14 @@ function world(
 		events?: string[];
 		/** Told each agent whose background work DevHub stops. */
 		stopBackground?: (agentId: string) => void;
+		/** `[orchestrator.tiers]`; absent: none. */
+		tiers?: OrchestratorConfig["tiers"];
+		/** The decision log; absent: none. */
+		decisions?: DecisionLog;
+		/** The `ultralight` pre-step (`relatedEscalations`); absent: none. */
+		related?: (
+			candidates: readonly { id: number }[],
+		) => Promise<readonly number[] | undefined>;
 	} = {},
 ) {
 	/** The wait commands run, each until the test settles it. */
@@ -77,6 +86,8 @@ function world(
 	const pending: { at: number; run: () => void; live: boolean }[] = [];
 	const clock = { now: options.start ?? 1_000_000 };
 	const sent: string[] = [];
+	/** Each message with who it went to. */
+	const to: { agent: string; text: string }[] = [];
 	const read: [string, number][] = [];
 	const state = { busy: false };
 	const agents: LiveAgent[] = [ORCH, WORKER, OTHER].map((id) => ({
@@ -110,6 +121,7 @@ function world(
 			events: options.events ?? ["*"],
 			event_prompt: options.prompt ?? "{EVENT}",
 			auto_off: options.autoOff ?? { ...DEFAULT_AUTO_OFF, enabled: false },
+			...(options.tiers === undefined ? {} : { tiers: options.tiers }),
 			...(options.maxRunning === undefined
 				? {}
 				: { max_running: options.maxRunning }),
@@ -123,7 +135,19 @@ function world(
 					}),
 		}),
 		startProblem: () => undefined,
-		deliver: (_agent, text) => sent.push(withoutStanding(text)),
+		deliver: (agent, text) => {
+			to.push({ agent, text });
+			sent.push(withoutStanding(text));
+		},
+		...(options.decisions === undefined
+			? {}
+			: { decisions: options.decisions }),
+		...(options.related === undefined
+			? {}
+			: {
+					relatedEscalations: (_answer, candidates) =>
+						options.related!(candidates),
+				}),
 		busy: () => state.busy,
 		acknowledged: (agentId, id) => read.push([agentId, id]),
 		publish: () => undefined,
@@ -258,6 +282,7 @@ function world(
 		service,
 		store,
 		sent,
+		to,
 		read,
 		state,
 		clock,
@@ -558,6 +583,56 @@ describe("the person's words", () => {
 		expect(
 			run.service.escalations().every((one) => one.answer === undefined),
 		).toBe(true);
+	});
+});
+
+describe("the person's corrections, learned as rules in the decision log", () => {
+	it("keeps a reversal of an answer DevHub gave for them, when they name it to the orchestrator", async () => {
+		const decisions = DecisionLog.inMemory();
+		const run = world({
+			decisions,
+			conversation: [{ since: "e1", text: "esc=1 は違う。期限は金曜にして" }],
+		});
+		const task = run.service.newTask({ title: "移行" });
+		const one = run.service.raise({
+			recommendation: { ...REC, reversible: true },
+			taskId: task.id,
+			title: "期限を月曜にする",
+			markdown: BODY,
+			byDevhub: true,
+		});
+		await run.service.answerFor(one.id, "はい", {
+			agentId: "handler-1",
+			reason: "前の答えから",
+		});
+		run.service.personSent(ORCH);
+		run.status(ORCH, "working");
+		await tick();
+		const learned = decisions.search({ kind: "person.correction", limit: 5 });
+		expect(learned).toHaveLength(1);
+		expect(learned[0]).toMatchObject({ task: task.id, escalation: one.id });
+		expect(learned[0]!.text).toMatch(
+			/人による訂正: esc=1「期限を月曜にする」に DevHub \(handler-1\) が人の代わりに[\s\S]*違った理由 \(人の言葉\): esc=1 は違う。期限は金曜にして[\s\S]*次からの規則/u,
+		);
+	});
+
+	it("rule-based escalations ask the orchestrator to act; the person sees them only as a sign it has not", async () => {
+		const run = world({ cursor: { value: "e2", text: "テストも足して" } });
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.personSent(WORKER);
+		run.status(WORKER, "working");
+		await tick();
+		const ruled = run.service
+			.escalations()
+			.find((one) => one.rule !== undefined)!;
+		expect(ruled.question.markdown).toContain(
+			"## オーケストレーターが決めて実行すること",
+		);
+		expect(ruled.question.markdown).toContain(
+			"オーケストレーターがまだ対応していないという合図",
+		);
+		expect(ruled.question.markdown).not.toContain("人に聞く理由");
 	});
 });
 
@@ -1395,7 +1470,8 @@ describe("a question's contact agent", () => {
 		const one = ask(run, other.id, OTHER);
 		expect(one.agentId).toBe(OTHER);
 		run.sent.length = 0;
-		await run.service.answer(one.id, "はい");
+		// Words: a handler's (a recommended "yes" goes to the agent directly).
+		await run.service.answer(one.id, "進めて");
 		const answered = run.of("human.answered").at(-1)!.event;
 		expect(answered).toMatchObject({
 			contact: OTHER,
@@ -1756,7 +1832,7 @@ describe("no 放置: enqueued the instant processing ends", () => {
 			markdown: BODY,
 		});
 		run.service.release();
-		await run.service.answer(one.id, "はい");
+		await run.service.answer(one.id, "月曜に");
 		run.later(3 * H);
 		expect(stalled(run, task.id)).toBe(false);
 		expect(run.service.taskStates().get(task.id)).toEqual({
@@ -2927,5 +3003,97 @@ describe("the router waiting on its background work", () => {
 		run.later(5 * 60_000);
 		expect(run.sent.filter((one) => one.includes("TaskStop"))).toEqual([]);
 		expect(stopped).toEqual([]);
+	});
+});
+
+describe("the person's answer: straight to the agent, or to a handler", () => {
+	const raiseOn = (run: ReturnType<typeof world>, title: string) => {
+		const task = run.service.newTask({ title });
+		run.service.bindTask(task.id, [WORKER]);
+		return run.service.raise({
+			recommendation: REC,
+			taskId: task.id,
+			agentId: WORKER,
+			title,
+			markdown: BODY,
+		});
+	};
+
+	it("a recommended yes goes to the contact agent, carried out and logged, with no handler", async () => {
+		const run = world({ strictContact: true });
+		const one = raiseOn(run, "移行");
+		await run.service.answer(one.id, "はい");
+		await tick();
+		const direct = run.to.filter((one) =>
+			one.text.includes("推奨どおりと答えました"),
+		);
+		expect(direct.map((one) => one.agent)).toEqual([WORKER]);
+		expect(run.sent.filter((text) => text.startsWith("esc=1 "))).toEqual([]);
+		expect(direct[0]!.text).toMatch(
+			/esc=1「移行」に人が推奨どおりと答えました/u,
+		);
+		expect(direct[0]!.text).toContain("推奨: 推奨どおりに進める");
+		expect(run.of("human.answered")).toEqual([]);
+		expect(run.service.escalation(one.id)?.answer?.accepted).toBe(true);
+	});
+
+	it("a worded answer goes to the handler with the other open escalations, all of them without ultralight", async () => {
+		const run = world({ strictContact: false });
+		const one = raiseOn(run, "移行");
+		const task2 = run.service.newTask({ title: "別件" });
+		const other = run.service.raise({
+			recommendation: REC,
+			taskId: task2.id,
+			title: "別件の確認",
+			markdown: BODY,
+		});
+		await run.service.answer(one.id, "月曜にして");
+		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		const answer = run.sent.find((text) => text.startsWith("esc=1 "))!;
+		expect(answer).toContain(
+			`ほかの開いているエスカレーション: esc=${String(other.id)} task=${String(task2.id)}「別件の確認」`,
+		);
+		expect(answer).toMatch(
+			/同じ理由が当てはまるものは、このセッションで人の代わりに同じように答える/u,
+		);
+	});
+
+	it("with ultralight set, only the escalations its pass picks go; unset, the pass is skipped", async () => {
+		const asked: number[][] = [];
+		const related = (candidates: readonly { id: number }[]) => {
+			asked.push(candidates.map((one) => one.id));
+			return Promise.resolve([] as number[]);
+		};
+		const off = world({ related });
+		raiseOn(off, "移行");
+		const t = off.service.newTask({ title: "別件" });
+		off.service.raise({
+			recommendation: REC,
+			taskId: t.id,
+			title: "別件の確認",
+			markdown: BODY,
+		});
+		await off.service.answer(1, "月曜にして");
+		expect(asked).toEqual([]);
+		expect(off.sent.find((text) => text.startsWith("esc=1 "))).toContain(
+			"ほかの開いているエスカレーション: esc=2",
+		);
+
+		const on = world({ related, tiers: { ultralight: ["luna"] } });
+		raiseOn(on, "移行");
+		const t2 = on.service.newTask({ title: "別件" });
+		on.service.raise({
+			recommendation: REC,
+			taskId: t2.id,
+			title: "別件の確認",
+			markdown: BODY,
+		});
+		await on.service.answer(1, "月曜にして");
+		expect(asked).toEqual([[2]]);
+		const onAnswer = on.sent.find((text) => text.startsWith("esc=1 "))!;
+		expect(onAnswer).not.toContain("esc=2 task=");
+		expect(onAnswer).toContain(
+			"ほかに関係しそうな開いているエスカレーションはない",
+		);
 	});
 });

@@ -228,10 +228,25 @@ interface Tally {
   cacheWrite5m: number;
   cacheWrite1h: number;
   weightedInput: number;
+  weightedParts: InputParts;
   weightedOutput: number;
   cost: number;
   unpricedTokens: number;
 }
+
+type InputParts = {
+  input: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+};
+
+const noParts = (): InputParts => ({
+  input: 0,
+  cacheRead: 0,
+  cacheWrite5m: 0,
+  cacheWrite1h: 0,
+});
 
 const tally = (): Tally => ({
   requests: 0,
@@ -241,6 +256,7 @@ const tally = (): Tally => ({
   cacheWrite5m: 0,
   cacheWrite1h: 0,
   weightedInput: 0,
+  weightedParts: noParts(),
   weightedOutput: 0,
   cost: 0,
   unpricedTokens: 0,
@@ -251,6 +267,7 @@ interface Weighed {
   readonly record: IndexedRecord;
   readonly total: number;
   readonly weightedInput: number;
+  readonly weightedParts: InputParts;
   readonly weightedOutput: number;
   readonly cost: number;
   readonly priced: boolean;
@@ -270,6 +287,7 @@ function weigh(record: IndexedRecord): Weighed {
       record,
       total,
       weightedInput: 0,
+      weightedParts: noParts(),
       weightedOutput: 0,
       cost: 0,
       priced: false,
@@ -278,6 +296,13 @@ function weigh(record: IndexedRecord): Weighed {
     record,
     total,
     weightedInput: weightedInput(counts, at),
+    // Each part as weightedInput weighs it, at this request's own read price.
+    weightedParts: {
+      input: counts.input,
+      cacheRead: (counts.cacheRead * at.cacheRead) / at.input,
+      cacheWrite5m: counts.cacheWrite5m * CACHE_WRITE_5M,
+      cacheWrite1h: counts.cacheWrite1h * CACHE_WRITE_1H,
+    },
     weightedOutput: (counts.output * at.output) / at.input,
     cost: costOf(counts, at),
     priced: true,
@@ -293,6 +318,10 @@ function add(into: Tally, one: Weighed): void {
   into.cacheWrite5m += counts.cacheWrite5m;
   into.cacheWrite1h += counts.cacheWrite1h;
   into.weightedInput += one.weightedInput;
+  into.weightedParts.input += one.weightedParts.input;
+  into.weightedParts.cacheRead += one.weightedParts.cacheRead;
+  into.weightedParts.cacheWrite5m += one.weightedParts.cacheWrite5m;
+  into.weightedParts.cacheWrite1h += one.weightedParts.cacheWrite1h;
   into.weightedOutput += one.weightedOutput;
   into.cost += one.cost;
   if (!one.priced) into.unpricedTokens += one.total;
@@ -311,6 +340,7 @@ export function totalsOf(t: Tally): TokenTotalsWire {
     processedInput,
     total: processedInput + t.output,
     weightedInput: t.weightedInput,
+    weightedParts: { ...t.weightedParts },
     weightedOutput: t.weightedOutput,
     cost: t.cost,
     unpricedTokens: t.unpricedTokens,
@@ -623,4 +653,38 @@ export function sortRows(rows: readonly TokenRowWire[]): TokenRowWire[] {
   return [...rows].sort(
     (a, b) => b.totals.total - a.totals.total || a.label.localeCompare(b.label),
   );
+}
+
+/**
+ * The requests DevHub's own Agents ran on API billing between `from` and
+ * `to`: each request of a session DevHub owns, at a time `billed` says that
+ * Agent was on API (`[claude] api_switch`, `main/agent/claudeBilling.ts`).
+ */
+export function apiBilledTotals(input: {
+  readonly records: Iterable<IndexedRecord>;
+  readonly ownerOf: TokenReportInput["ownerOf"];
+  readonly billed: (agentId: string, at: number) => boolean;
+  readonly from: number;
+  readonly to: number;
+}): TokenTotalsWire {
+  const all = tally();
+  for (const record of input.records) {
+    if (record.at < input.from || record.at > input.to) continue;
+    if (record.file.cli !== "claude") continue;
+    const owner = input.ownerOf(
+      record.file.machine,
+      record.file.cli,
+      record.file.session,
+    );
+    if (owner?.agentId === undefined || !input.billed(owner.agentId, record.at))
+      continue;
+    add(all, weigh(record));
+  }
+  return totalsOf(all);
+}
+
+/** The start of `now`'s month, UTC: the month the API bills by. */
+export function startOfMonthUtc(now: number): number {
+  const date = new Date(now);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
 }

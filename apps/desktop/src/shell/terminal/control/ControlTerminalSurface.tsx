@@ -324,6 +324,9 @@ export function ControlTerminalSurface({
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !shown) return;
+    // How long the wheeled pane's next copy-mode shift glides
+    // (`WheelLines.glideMs`: a momentum's lines glide on to its stop).
+    let wheelGlide: { pane: number; ms: number; until: number } | undefined;
     const shell = host.parentElement;
     const grids = document.createElement("div");
     grids.className = "nvim-grids control-grids";
@@ -817,7 +820,16 @@ export function ControlTerminalSurface({
           ? new Map(
               view.panes
                 .filter((p) => !clear.has(gridOf(p.pane)))
-                .map((p) => [gridOf(p.pane), GLIDE_MS] as const),
+                .map(
+                  (p) =>
+                    [
+                      gridOf(p.pane),
+                      wheelGlide?.pane === p.pane &&
+                      performance.now() < wheelGlide.until
+                        ? wheelGlide.ms
+                        : GLIDE_MS,
+                    ] as const,
+                ),
             )
           : new Map(),
       );
@@ -2798,6 +2810,11 @@ export function ControlTerminalSurface({
       // At most a screen's worth for one event: a flick is many events.
       const n = Math.min(Math.abs(lines), Math.max(1, rows));
       if (n === 0) return;
+      wheelGlide = {
+        pane: hit.pane.pane,
+        ms: wheelLines.glideMs,
+        until: performance.now() + 500,
+      };
       const up = lines < 0;
       // The wheel over a program that does not take it is tmux's
       // (WheelUpPane: into copy mode, and scrolling in it), one binding's

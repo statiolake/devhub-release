@@ -21,6 +21,7 @@ import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
+import { popupOpen } from "../popups";
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
@@ -81,9 +82,13 @@ describe("the header's +", () => {
     const plus = screen.getByRole("button", {
       name: "New request to the orchestrator",
     });
+    expect(popupOpen()).toBe(false);
     fireEvent.click(plus);
     const field = screen.getByRole("textbox", { name: "Request" });
     expect(field).toHaveFocus();
+    // A popup over the board's body: the board's view goes over the
+    // Terminal tab's terminal while it is open (`popups.ts`).
+    expect(popupOpen()).toBe(true);
     fireEvent.change(field, { target: { value: "  CSV を直して  " } });
     await act(async () => {
       fireEvent.keyDown(field, { key: "Enter", metaKey: true });
@@ -97,6 +102,7 @@ describe("the header's +", () => {
     });
     expect(screen.queryByRole("dialog", { name: "New request" })).toBeNull();
     expect(plus).toHaveFocus();
+    expect(popupOpen()).toBe(false);
   });
 
   it("opens from the keyboard command too, and sends nothing empty", () => {

@@ -331,6 +331,11 @@ export interface AppSnapshot {
   /** Whether the keyboard is in that right area. */
   readonly sideFocus: boolean;
   /**
+   * Whether DevHub keeps the Mac from idle sleep — the title bar's Keep
+   * awake switch (`main/shell/keepAwake.ts`).
+   */
+  readonly keepAwake: boolean;
+  /**
    * How far the Agent panes are zoomed, in percent of the size the settings
    * name: one of `TERMINAL_ZOOM_STEPS`, `100` the setting itself. See
    * `model/terminalZoom.ts` for why it is a scale and not a size.
@@ -556,6 +561,12 @@ export class AppModel {
    * the person shows it — its width, and each Workspace's tab.
    */
   private sideShownValue = false;
+  /**
+   * The Keep awake switch. Not persisted: every launch starts with it off,
+   * so a Mac never stays awake because of a switch flipped in an earlier
+   * session and forgotten.
+   */
+  private keepAwakeValue = false;
   private sideShareValue = SIDE_DEFAULT_SHARE;
   private readonly sideTabsValue = new Map<WorkspaceId, SideTab>();
   /**
@@ -714,6 +725,7 @@ export class AppModel {
       sideShare: this.sideShareValue,
       visibleSide: this.visibleSide(),
       sideFocus: this.sideFocus,
+      keepAwake: this.keepAwakeValue,
       terminalZoomPercent: this.terminalZoomPercentValue,
       smartButtons: this.smartButtonsValue,
       editorHost: this.editorHost,
@@ -1941,6 +1953,19 @@ export class AppModel {
     }
     if (changed) this.bumpRevision();
     return changed;
+  }
+
+  /** Whether the Keep awake switch is on. */
+  get keepAwake(): boolean {
+    return this.keepAwakeValue;
+  }
+
+  /** Turn the Keep awake switch on or off. Answers whether it changed. */
+  setKeepAwake(on: boolean): boolean {
+    if (this.keepAwakeValue === on) return false;
+    this.keepAwakeValue = on;
+    this.bumpRevision();
+    return true;
   }
 
   /** The divider between the Agent and the right area, moved. */

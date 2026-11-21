@@ -148,6 +148,10 @@ class AppLayout(unittest.TestCase):
 		(self.app / "out/nvim/bin/nvim").chmod(0o755)
 		self.write("out/bash/bin/bash", "#!/bin/sh\n")
 		(self.app / "out/bash/bin/bash").chmod(0o755)
+		self.write("node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs")
+		for name in ("linux-x64", "darwin-arm64"):
+			self.write(f"node_modules/@anthropic-ai/claude-agent-sdk-{name}/claude", "#!/bin/sh\n")
+			(self.app / f"node_modules/@anthropic-ai/claude-agent-sdk-{name}/claude").chmod(0o755)
 		self.write("out/tmux/bin/tmux", "#!/bin/sh\n")
 		(self.app / "out/tmux/bin/tmux").chmod(0o755)
 		self.write("out/tmux/terminfo/t/tmux-256color")
@@ -207,6 +211,12 @@ class AppLayout(unittest.TestCase):
 		(self.app / "out/bash/bin/bash").unlink()
 		faults = check_app_layout(self.app, "linux-x64")
 		self.assertTrue(any("out/bash/bin/bash" in fault for fault in faults))
+
+	def test_names_a_missing_claude_sdk_executable(self) -> None:
+		self.lay_out()
+		(self.app / "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude").unlink()
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("Claude Agent SDK's Claude Code for linux-x64" in fault for fault in faults))
 
 	def test_names_a_missing_tmux(self) -> None:
 		self.lay_out()

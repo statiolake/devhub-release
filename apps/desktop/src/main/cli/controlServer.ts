@@ -69,7 +69,18 @@ export interface ControlHandlers {
 		origin: string | undefined,
 		machine?: string | undefined,
 		as?: string | undefined,
+		context?: string | undefined,
 	): Promise<{ readonly message: string; readonly data: unknown }>;
+	/**
+	 * The words with what the asking session's context names put where they
+	 * were left out (`withContextDefaults`), its live context first. Absent:
+	 * the words as typed.
+	 */
+	tellDefaults?(
+		argv: readonly string[],
+		origin: string | undefined,
+		context: string | undefined,
+	): readonly string[];
 }
 
 export interface ControlServer {
@@ -306,7 +317,8 @@ async function answerTell(
 	handlers: ControlHandlers,
 ): Promise<ControlResponse> {
 	const words = tellFromWords(
-		request.argv,
+		handlers.tellDefaults?.(request.argv, request.origin, request.context) ??
+			request.argv,
 		request.cwd,
 		request.home,
 		request.stdin,
@@ -320,7 +332,8 @@ async function answerTell(
 		case "needs-stdin":
 			return {
 				ok: false,
-				message: "'-' reads the text from what is piped in.",
+				message:
+					"This reads the text from what is piped in ('-', secrets set).",
 				stdin: true,
 			};
 		case "needs-files":
@@ -336,6 +349,7 @@ async function answerTell(
 					request.origin,
 					request.machine,
 					words.as,
+					request.context,
 				);
 				return {
 					ok: true,

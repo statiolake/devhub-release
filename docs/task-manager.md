@@ -224,8 +224,11 @@ Above the table: the range and where its start came from, a few figures
 (total, input, output, requests; or cost, weighted input, output, hit rate),
 and one bar of where the input went — uncached, cache read, cache write 5m and
 1h — in the reference categorical slots 1–4, validated for both themes, with
-its legend giving each part's amount. Each row has a sparkline of its tokens
-(its cost in the cache-aware view) over the range, in 24 buckets, its last
+its legend giving each part's amount: raw tokens without cache; cache-aware,
+each part's contribution to the weighted input (reads at each request's own
+read price, writes at 1.25× and 2×), so the bar adds up to the weighted
+figure. Each row has a sparkline of its tokens (its cost in the cache-aware
+view) over the range, in 24 buckets, its last
 bucket marked; its tooltip says when it peaked. Every column heading sorts
 (again for the other way); ↑ ↓ walk the rows, → and Enter open one, ← closes it
 or goes to its parent, Home and End, and Escape closes the window. **Copy
@@ -284,6 +287,44 @@ request of a session the binding recorded, or of the bound Agent. An Agent
 bound to two tasks at once counts toward both, and the tab says the rows then
 add up to more than the total. The total is every request once, never the rows
 added up.
+
+### Extra usage this month
+
+When Claude's usage endpoint says the plan has extra usage ("usage credits",
+[claude-billing.md](claude-billing.md)), the Tokens tab adds a band, **Extra
+usage this month**: **Extra usage used**, **Monthly limit** (or "none set")
+and **Remaining** (the limit less what is used), with whether it is on and
+when it was read. The figures are Anthropic's, from `get_usage`'s
+`rate_limits.extra_usage` (`GET /api/oauth/usage`), in the account's
+currency: every use of the plan, in DevHub or not. The band says it is not
+the Console's API credits. In DevHub's order it comes after the API key
+while this month's API credit is estimated to remain
+(`api_before_extra_usage`), and before it once the credit is used up.
+
+### Console API this month
+
+With anything set in `[claude]` (the API backend, an Admin key, a
+monthly limit above 0; [claude-billing.md](claude-billing.md)) the Tokens tab adds a band,
+**Console API this month**, from the first of the month (UTC):
+
+- **API spend this month**: the Console organization's API cost — every key
+  of it, in DevHub or not — from the Admin API's cost report
+  (`GET /v1/organizations/analytics/cost`, beta
+  `analytics-usage-cost-2026-08-24`, or the legacy
+  `/v1/organizations/cost_report`), read with the Admin key `[claude]`
+  names (`admin_key_secret` in DevHub's secret store, or `admin_key_env`),
+  at most every 15 minutes (`main/agent/apiSpend.ts`). It is spend before
+  credits, complete only to the report's `data_refreshed_at` (hours behind),
+  and the band says so: **it is not a balance**. Anthropic publishes no
+  endpoint for the Console's credit balance, the Max plan's monthly API
+  credits included. Without an Admin key, or when the request is refused,
+  the band says why there is no figure.
+- **Remaining of limit**: the hard limit `api_monthly_limit_usd` less that
+  spend, when the limit is above 0. At or below 0 — or with no figure — the
+  API key is not used at all ([claude-billing.md](claude-billing.md)).
+- **DevHub on API** and its estimated cost: the requests DevHub's own Agents
+  ran on their Agent SDK backend (the periods `claudeBilling.ts` keeps in
+  `api-periods.json`), from the token accounting above, at list price.
 
 ### Incremental, and cheap to restart
 

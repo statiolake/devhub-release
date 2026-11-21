@@ -34,8 +34,14 @@
  *   request is out) and the display glides on what Neovim draws, as far as
  *   is drawn, retargeted from where and how fast it is at each new grid.
  *
- * When the wheel stops (`END_MS` without an event) it settles: on the next
- * whole line the way it went, which is where Neovim already is. At rest the
+ * A trackpad's momentum is the shared model's (`../wheelMomentum.ts`):
+ * its pixels are blended onto the line it is predicted to stop on, the
+ * display follows them on a spring (`FOLLOW_MS`, continuous in velocity),
+ * and the lines up to that landing are sent ahead, so the display arrives
+ * on a line Neovim already shows as the momentum ends. When the wheel
+ * stops otherwise (`END_MS` without an event) it settles, on that spring
+ * from the speed it had: on the next whole line the way it went, which is
+ * where Neovim already is. At rest the
  * display is Neovim's grid, exactly. Nothing is asked of Neovim but the
  * scroll (`SCROLL_LUA`), and nothing per frame.
  *
@@ -43,7 +49,8 @@
  * ghosts and draws, the editor sends the requests.
  */
 
-import { aheadOf, glideOn, landingAt, moved, type Landing } from "../landing";
+import { glideOn, landingAt, moved, type Landing } from "../landing";
+import { WheelMomentum, aheadOf } from "../wheelMomentum";
 
 /** How long a key's scroll in a `gui.document` eases (`documentMotion.ts`). */
 export const EASE_MS = 90;
@@ -68,8 +75,21 @@ export const WHEEL_IDLE_MS = 110;
  */
 export const END_MS = 50;
 
-/** How long the wheel's speed is read over (ms). */
-const RATE_MS = 64;
+/**
+ * A pause this long ends the wheel's gesture for its momentum model: a
+ * Mac's momentum comes tens of ms to more than 100 ms after the lift, and
+ * is the same gesture's.
+ */
+const GESTURE_GAP_MS = 200;
+
+/** A finer event than this (px) is a trackpad's, its tail blended (`WheelMomentum.bias`). */
+const FINE_PX = 50;
+
+/**
+ * How quickly the display follows the wheel's momentum and settles (ms, a
+ * critically damped spring's time constant): its velocity never jumps.
+ */
+export const FOLLOW_MS = 22;
 
 /** Fast mode is left under this share of its speed (hysteresis). */
 export const SLOW_RATIO = 0.6;
@@ -128,9 +148,13 @@ export interface ScrollView {
   /** The last wheel event: its time and direction. */
   wheelAt: number;
   dir: number;
-  /** The wheel's events over the last `RATE_MS`, and its speed there (px/ms). */
-  recent: { at: number; px: number }[];
-  rate: number;
+  /** The wheel's motion: its speed, momentum and predicted stop (shared with tmux). */
+  motion: WheelMomentum;
+  /**
+   * The display follows the wheel on a spring (its momentum, the settle):
+   * where it is (unrounded) and its velocity (px/ms), continuous from whatever moved it before.
+   */
+  follow: { pos: number; vel: number } | undefined;
   /** The gesture has settled (or there was none). */
   settled: boolean;
   /** Reduce Motion: the wheel's own movement only, no glides. */
@@ -155,8 +179,8 @@ export function newScrollView(threshold = DEFAULT_FAST_SCROLL): ScrollView {
     native: false,
     wheelAt: -Infinity,
     dir: 0,
-    recent: [],
-    rate: 0,
+    motion: new WheelMomentum(),
+    follow: undefined,
     settled: true,
     calm: false,
     vel: 0,
@@ -172,6 +196,7 @@ export function isActive(view: ScrollView): boolean {
     view.glide !== undefined ||
     view.pending !== 0 ||
     view.asked !== 0 ||
+    view.follow !== undefined ||
     !view.settled
   );
 }
@@ -184,6 +209,7 @@ export function coverage(view: ScrollView): { lo: number; hi: number } {
 
 /** Where the display is at `now`, and how fast it goes. */
 function at(view: ScrollView, now: number): { pos: number; vel: number } {
+  if (view.follow) return { pos: view.follow.pos, vel: view.follow.vel };
   if (!view.glide) return { pos: view.off, vel: view.vel };
   const { pos, vel } = landingAt(view.glide, now);
   return { pos, vel };
@@ -230,7 +256,10 @@ export function shifted(
   if (view.seen) view.seen = { ...view.seen, off: view.seen.off - d };
   // The wheel following the hand (slow) catches up by itself; anything
   // else glides on from where it is at the speed it has.
-  if (liveSlow(view, now)) {
+  if (view.follow) {
+    view.glide = undefined;
+    view.follow.pos = view.off;
+  } else if (liveSlow(view, now)) {
     view.glide = undefined;
     view.vel = vel;
   } else {
@@ -242,7 +271,9 @@ export function shifted(
 
 /** The wheel is going, in its slow mode. */
 function liveSlow(view: ScrollView, now: number): boolean {
-  return !view.settled && !view.fast && now - view.wheelAt < END_MS;
+  return (
+    !view.settled && !view.fast && !view.follow && now - view.wheelAt < END_MS
+  );
 }
 
 /**
@@ -298,28 +329,36 @@ export function wheeled(
   const dir = Math.sign(dy);
   const fresh = now - view.wheelAt >= END_MS || view.settled;
   if (fresh) view.native = false;
-  if (fresh || dir !== view.dir) {
-    view.recent = [];
-    view.rate = 0;
-  }
+  view.motion.feed(
+    dy,
+    now,
+    dir !== view.dir || now - view.wheelAt >= GESTURE_GAP_MS,
+  );
   if (dir !== view.stuck) view.stuck = 0;
   view.calm = !motion;
   view.wheelAt = now;
   view.dir = dir;
   view.settled = false;
   if (view.stuck === dir) return;
-  view.recent = view.recent.filter((e) => now - e.at < RATE_MS);
-  view.recent.push({ at: now, px: Math.abs(dy) });
-  const span = Math.max(FRAME_MS, now - view.recent[0]!.at + FRAME_MS);
-  view.rate = view.recent.reduce((s, e) => s + e.px, 0) / span;
   const speed = (view.threshold.speed * rowHeight) / 1000;
   const wasFast = view.fast;
+  const rate = view.motion.rate;
   if (!motion) view.fast = false;
-  else if (view.rate > speed) view.fast = true;
-  else if (view.rate < speed * SLOW_RATIO) view.fast = false;
+  else if (rate > speed) view.fast = true;
+  else if (rate < speed * SLOW_RATIO) view.fast = false;
   const { pos, vel } = at(view, now);
+  // A trackpad's momentum: its pixels are blended onto the line it is
+  // predicted to stop on (`WheelMomentum.bias`), and the display follows
+  // them on a spring, from where and how fast it is, onto that line.
+  const momentum = motion && view.motion.momentum && Math.abs(dy) < FINE_PX;
+  if (momentum) dy = view.motion.bias(view.want, dy, rowHeight);
   view.want += dy;
-  if (view.fast) {
+  if (momentum) {
+    view.off = pos;
+    view.glide = undefined;
+    view.follow ??= { pos, vel };
+  } else if (view.fast) {
+    view.follow = undefined;
     if (!wasFast) {
       view.off = pos;
       view.glide = undefined;
@@ -327,6 +366,7 @@ export function wheeled(
     }
   } else {
     // Following the wheel: from where the display is, by the wheel's pixels.
+    view.follow = undefined;
     view.off = pos + dy;
     view.glide = undefined;
     if (wasFast || fresh) view.vel = vel;
@@ -390,6 +430,11 @@ export function step(
   // The gesture stopped: it settles on the next whole line the way it
   // went, which is where Neovim was sent.
   if (!view.settled && now - view.wheelAt >= END_MS) {
+    // From where and how fast the display is: a momentum's spring goes on
+    // (it is on the line already, or all but), anything else is taken on
+    // at its own speed — no fresh ease.
+    const { pos, vel } = at(view, now);
+    const moving = view.glide ? landingAt(view.glide, now).vel : vel;
     view.settled = true;
     view.fast = false;
     if (!view.native)
@@ -399,8 +444,16 @@ export function step(
         view.stuck === view.dir ? 0 : view.dir,
       );
     else view.want = 0;
+    if (!view.calm && !view.native) {
+      view.off = pos;
+      view.glide = undefined;
+      view.follow ??= { pos, vel: moving };
+    }
   }
-  if (liveSlow(view, now)) {
+  if (view.follow) {
+    view.glide = undefined;
+    follow(view, view.follow, target(view, rowHeight), dt);
+  } else if (liveSlow(view, now)) {
     view.glide = undefined;
     if (!view.calm && dt > 0)
       view.off += (view.want - view.off) * (1 - Math.exp(-dt / CATCH_MS));
@@ -432,6 +485,7 @@ export function step(
   if (
     view.settled &&
     !view.glide &&
+    !view.follow &&
     view.pending === 0 &&
     view.asked === 0 &&
     Math.abs(view.off - view.want) < 0.5
@@ -439,7 +493,8 @@ export function step(
     view.off = view.want = Math.round(view.want / rowHeight) * rowHeight || 0;
     if (view.off === 0) view.ghost = undefined;
   }
-  if (view.seen && now > view.seen.at) {
+  if (view.follow) view.vel = view.follow.vel;
+  else if (view.seen && now > view.seen.at) {
     const v = (view.off - view.seen.off) / (now - view.seen.at);
     view.vel = 0.5 * view.vel + 0.5 * v;
   }
@@ -447,6 +502,42 @@ export function step(
   const request = ask(view, rowHeight, now);
   view.off = Math.round(view.off * dpr) / dpr;
   return request;
+}
+
+/**
+ * One frame of the display's spring onto `to` (critically damped, exact
+ * over `dt`): its velocity is continuous whatever moved it before, and it
+ * never passes `to` — a display coming in too fast for the way left is
+ * stiffened to arrive at rest, not overshoot.
+ */
+function follow(
+  view: ScrollView,
+  spring: { pos: number; vel: number },
+  to: number,
+  dt: number,
+): void {
+  const x0 = spring.pos - to;
+  const v0 = spring.vel;
+  if (Math.abs(x0) < 0.05 && Math.abs(v0) < 0.002) {
+    view.off = to;
+    view.follow = undefined;
+    return;
+  }
+  let w = 1 / FOLLOW_MS;
+  // Toward `to`: stiff enough to stop on it (v ≤ ω·|x|).
+  if (x0 !== 0 && Math.sign(v0) === -Math.sign(x0))
+    w = Math.max(w, Math.abs(v0 / x0));
+  const e = Math.exp(-w * dt);
+  const c = v0 + w * x0;
+  let x = (x0 + c * dt) * e;
+  let v = (v0 - w * c * dt) * e;
+  if (x0 !== 0 && Math.sign(x) === -Math.sign(x0)) {
+    x = 0;
+    v = 0;
+  }
+  spring.pos = to + x;
+  spring.vel = v;
+  view.off = spring.pos;
 }
 
 /** The wheel's lines Neovim is not at yet, sent once nothing is out. */
@@ -457,9 +548,28 @@ function ask(
 ): ScrollRequest | undefined {
   if (view.asked !== 0 || view.native || view.dir === 0) return undefined;
   if (view.settled && view.wheelAt === -Infinity) return undefined;
-  const line = aheadOf(view.want, rowHeight, view.dir) / rowHeight;
+  // A momentum's lines are asked for up to where it is predicted to stop
+  // (`WheelMomentum.landing`): Neovim is there before the display is.
+  // Settled, Neovim is put where the display stopped, even back (a
+  // momentum that stopped short of its prediction).
+  // At most `LEAD_ROWS` past the wheel: the landing is asked for as the
+  // momentum comes within reach of it.
+  const momentum = !view.settled && view.motion.momentum;
+  const ahead = aheadOf(view.want, rowHeight, view.dir);
+  const line =
+    (momentum
+      ? view.dir *
+        Math.min(
+          view.dir * view.motion.landing(view.want, rowHeight),
+          view.dir * ahead + LEAD_ROWS * rowHeight,
+        )
+      : ahead) / rowHeight;
   const rows = Math.round(line - view.pending);
-  if (rows === 0 || Math.sign(rows) !== view.dir || view.stuck === view.dir)
+  if (
+    rows === 0 ||
+    (Math.sign(rows) !== view.dir && !view.settled) ||
+    view.stuck === Math.sign(rows)
+  )
     return undefined;
   view.asked = rows;
   view.askedAt = now;

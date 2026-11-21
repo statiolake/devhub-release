@@ -15,6 +15,7 @@
  * it in memory is instant. Read once at start; appended line by line.
  */
 
+import type { SessionContext } from "./sessionContext.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -37,6 +38,13 @@ export interface Decision {
 	readonly effects?: readonly DecisionEffect[];
 	/** The decision a correction (`review.ng`, `review.revert`) is about. */
 	readonly of?: number;
+	/**
+	 * The session that made it: its role and subject (`sessionContext.ts`,
+	 * read with `contextWords`), and whether it also acted on another subject
+	 * than its own (`also`).
+	 */
+	readonly context?: SessionContext;
+	readonly also?: true;
 }
 
 /**
@@ -119,6 +127,8 @@ export class DecisionLog {
 				? {}
 				: { effects: decision.effects }),
 			...(decision.of === undefined ? {} : { of: decision.of }),
+			...(decision.context === undefined ? {} : { context: decision.context }),
+			...(decision.also === true ? { also: true as const } : {}),
 		};
 		this.#records.push(record);
 		if (this.file !== undefined) {

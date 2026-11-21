@@ -106,6 +106,26 @@ export interface EscalationAnswer {
    * then what they wrote, as DevHub read it; `note` says how it was closed.
    */
   readonly direct?: EscalationDirect;
+  /**
+   * Answered by DevHub's handler (or the router) on the person's behalf, not
+   * by the person (`escalation answer`): who, why, and the decision or
+   * earlier answer it rests on. Never an irreversible one, a review accepted
+   * as complete or a DevHub bug (`handlerAnswerRefusal`); the person can see
+   * it and reverse it.
+   */
+  readonly by?: EscalationAnsweredBy;
+}
+
+/** Who answered for the person (`EscalationAnswer.by`). */
+export interface EscalationAnsweredBy {
+  readonly kind: "handler" | "router";
+  readonly agentId: string;
+  /** Why, citing the decision or answer it rests on. */
+  readonly reason: string;
+  /** The decision-log id it cites (`decisions show`). */
+  readonly decision?: string;
+  /** The undo, as the question declared it. */
+  readonly undo?: string;
 }
 
 /**
@@ -169,6 +189,8 @@ export interface Escalation {
   readonly premise?: EscalationPremise;
   /** Raised by DevHub itself (a deadline passed): not the orchestrator's. */
   readonly byDevhub?: true;
+  /** `--review`: a review of a deliverable — the person's call alone. */
+  readonly review?: true;
   /**
    * DevHub's rule that raised it (`direct agent=…`, `unmanage agent=…`,
    * `ladder task=7 ci_failing`): one open per rule, never closed by DevHub.
@@ -407,6 +429,8 @@ export interface NewEscalation {
   /** The escalations it depends on (`--after esc=X`). */
   readonly after?: readonly number[];
   readonly byDevhub?: true;
+  /** `--review`: a review of a deliverable. */
+  readonly review?: true;
   /** DevHub's rule that raised it (`Escalation.rule`). */
   readonly rule?: string;
   /** The contact agent (`--agent`): one of the task's. */
@@ -477,6 +501,7 @@ export function createEscalation(
     recommendation,
     ...(after.length === 0 ? {} : { after }),
     ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
+    ...(request.review === true ? { review: true as const } : {}),
     ...(request.rule === undefined ? {} : { rule: request.rule }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
@@ -682,6 +707,7 @@ export function escalationFrom(value: unknown, where: string): Escalation {
               ? { executed: answer["executed"] }
               : {}),
             ...directFrom(answer["direct"]),
+            ...answeredByFrom(answer["by"]),
           },
         }),
     ...(withdrawn === undefined || answer !== undefined
@@ -744,6 +770,7 @@ function ruleFieldsFrom(
     | "activatedAt"
     | "premise"
     | "byDevhub"
+    | "review"
     | "rule"
     | "repeats"
     | "agentId"
@@ -810,6 +837,7 @@ function ruleFieldsFrom(
         }
       : {}),
     ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
+    ...(value["review"] === true ? { review: true as const } : {}),
     ...(typeof value["rule"] === "string" && value["rule"] !== ""
       ? { rule: value["rule"] }
       : {}),
@@ -874,6 +902,88 @@ function releasedFrom(value: unknown): { gatesReleased?: ReleasedGate[] } {
 }
 
 /** An answer's `direct`, read back; anything that does not read is left out. */
+function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
+  if (!isRecord(value)) return {};
+  const kind = value["kind"];
+  const agentId = value["agentId"];
+  const reason = value["reason"];
+  if (kind !== "handler" && kind !== "router") return {};
+  if (typeof agentId !== "string" || agentId === "") return {};
+  if (typeof reason !== "string") return {};
+  const decision = value["decision"];
+  const undo = value["undo"];
+  return {
+    by: {
+      kind,
+      agentId,
+      reason,
+      ...(typeof decision === "string" && decision !== "" ? { decision } : {}),
+      ...(typeof undo === "string" && undo !== "" ? { undo } : {}),
+    },
+  };
+}
+
+/** Whether `rule` is a 「DevHub の不具合:」 bug escalation's (`devhub-bug …`). */
+export function isBugRule(rule: string | undefined): boolean {
+  return rule !== undefined && rule.startsWith("devhub-bug ");
+}
+
+/** A request for a DevHub feature, to the person: 「DevHub への要望: …」. */
+export const REQUEST_PREFIX = "DevHub への要望:";
+
+/** A review's "redo" reply (`REVIEW_OPTIONS`' second). */
+export const REVIEW_REDO = "直してほしい";
+/** A review's "done" reply (`REVIEW_OPTIONS`' first). */
+export const REVIEW_DONE = "完了";
+
+/**
+ * Whether answering `escalation` with `markdown` accepts a review as
+ * complete: 完了, "yes" to a recommendation, or the option of one whose
+ * action is `done`.
+ */
+export function acceptsReview(
+  escalation: Escalation,
+  markdown: string,
+): boolean {
+  const said = markdown.trim();
+  const done = escalation.recommendation?.action?.kind === "done";
+  if (escalation.review !== true && !done) return false;
+  if (said === REVIEW_DONE) return true;
+  return isYes(escalation, said);
+}
+
+/**
+ * Why DevHub's handler or router may not answer `escalation` with
+ * `markdown` for the person; undefined: it may (`escalation answer`).
+ * Enforced in the service, not only in the charter. The person keeps only
+ * what they take responsibility for: an irreversible question, accepting a
+ * deliverable as complete (完了), and DevHub's own bug reports. Everything
+ * else — a review sent back 直してほしい with the reason, DevHub's
+ * rule-based escalations (agent stopped, ladder end, direct talk, unmanage,
+ * a deadline) — the handler decides on the person's behalf.
+ */
+export function handlerAnswerRefusal(
+  escalation: Escalation,
+  markdown = "",
+): string | undefined {
+  const id = `#${String(escalation.id)}`;
+  const state = escalationState(escalation);
+  if (state !== "open")
+    return `${id} is ${state}: only an open question is answered.`;
+  if (isBugRule(escalation.rule))
+    return `${id} is a DevHub bug report (DevHub の不具合): it stays with the person.`;
+  if (escalation.title.startsWith(REQUEST_PREFIX))
+    return `${id} is a request for DevHub (${REQUEST_PREFIX}): it stays with the person.`;
+  const recommendation = escalation.recommendation;
+  if (recommendation === undefined)
+    return `${id} declares no recommendation, so whether its answer can be undone is unknown: it stays with the person.`;
+  if (!recommendation.reversible)
+    return `${id} is --irreversible (force-push, delete, publish…): never answered for the person.`;
+  if (acceptsReview(escalation, markdown))
+    return `${id} is a review of a deliverable: accepting it as complete (完了) is the person's call. Sending it back (--option ${REVIEW_REDO} with --reason) is yours.`;
+  return undefined;
+}
+
 function directFrom(value: unknown): { direct?: EscalationDirect } {
   if (!isRecord(value)) return {};
   const agentId = value["agentId"];

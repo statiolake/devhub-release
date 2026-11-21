@@ -71,6 +71,8 @@ export interface ConversationIpcOptions {
 	) => Promise<unknown>;
 	/** The session a terminal Agent's CLI is in (`AgentWiring.terminalSession`). */
 	readonly terminalSession: (agentId: AgentId) => Promise<string>;
+	/** The answer to Claude's 5-hour-limit question (`claudeBilling.ts`). */
+	readonly answerApiAsk: (agentId: AgentId, choice: "api" | "wait") => void;
 	/** Which of a conversation's path candidates are files on the Agent's machine (`resolvePathCandidates`). */
 	readonly resolvePaths: (
 		agentId: AgentId,
@@ -256,6 +258,14 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 		// resume: the terminal Agent starts a new one, in the same place.
 		const session = await options.conversations.session(agentId);
 		await options.continueIn(agentId, "tui", session);
+	});
+
+	handle(CONVERSATION_CHANNELS.answerApiAsk, (agentId, choice) => {
+		if (choice !== "api" && choice !== "wait")
+			throw new Error(
+				`${JSON.stringify(choice)} is not an answer to the 5-hour limit`,
+			);
+		options.answerApiAsk(agentId, choice);
 	});
 
 	handle(CONVERSATION_CHANNELS.continueInGui, async (agentId) => {

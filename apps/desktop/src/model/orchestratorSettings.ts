@@ -25,7 +25,7 @@ export interface OrchestratorConfig {
    * The model of the orchestrator's own session (the router, the reviewer):
    * its one `--model`. Absent: Claude's default. The orchestrator always
    * runs Claude Code; there is no profile of its own. It is also what a
-   * handler of a kind `[orchestrator.delivery_models]` does not list runs on.
+   * handler runs on when `[orchestrator.tiers]` has no `standard`.
    */
   readonly model: string | undefined;
   /** Its `--effort` (`DELIVERY_EFFORTS`); absent: Claude's default. */
@@ -36,14 +36,6 @@ export interface OrchestratorConfig {
    * Over DevHub's own launch environment.
    */
   readonly env: Readonly<Record<string, string>>;
-  /**
-   * The agent profile of every agent started from the orchestrator's side
-   * (the orchestrator, its forks, managed agents, DevHub's queued starts)
-   * that names no `--profile` (`claude-managed`: a 256k auto-compact
-   * window). Absent: such a start names its profile, as before. The
-   * person's own starts never use it; `agent resume` keeps the agent's.
-   */
-  readonly agent_profile: string | undefined;
   /** What the orchestrator is sent for each event; `{EVENT}` is the event. */
   readonly event_prompt: string;
   /**
@@ -102,12 +94,18 @@ export interface OrchestratorConfig {
    */
   readonly review: "on" | "off";
   /**
-   * `[orchestrator.delivery_models]`: the model (and effort) a delivery of
-   * a kind is handled on, by kind (`gate.check`, `gate.*`); a kind not
-   * listed is on the orchestrator's own. A batch of kinds takes the most
-   * capable (`modelRank`).
+   * `[orchestrator.tiers]`: the profile each trait (`TIERS`) runs on. DevHub
+   * fixes which trait does what (`deliveryTier`): `gate.check` on `light`,
+   * every other handler on `standard`, workers by the orchestrator's
+   * `--tier` (`standard` without one). See `tierProfile`.
    */
-  readonly delivery_models: Readonly<Record<string, DeliveryModel>>;
+  readonly tiers: OrchestratorTiers;
+  /**
+   * At or over this percent of a provider's usage window (Claude's 5-hour
+   * or weekly, Codex's), its profiles are skipped by `pickTierProfile` until
+   * the window resets. Default `DEFAULT_TIER_LIMIT_PERCENT` (90).
+   */
+  readonly tier_limit_percent: number;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
   /**
@@ -122,11 +120,6 @@ export interface OrchestratorConfig {
   readonly timers: readonly OrchestratorTimerConfig[];
 }
 
-export interface DeliveryModel {
-  readonly model: string;
-  readonly effort?: string;
-}
-
 /** The efforts a Claude session takes (`--effort`). */
 export const DELIVERY_EFFORTS = [
   "low",
@@ -137,75 +130,120 @@ export const DELIVERY_EFFORTS = [
 ] as const;
 
 /**
- * Every kind a delivery can be of, as `[orchestrator.delivery_models]` keys
- * them: `main/orchestrator/events.ts`'s `EVENT_TYPES` (a test keeps the two
- * the same; settings cannot reach `main`).
+ * The traits a profile is mapped to, cheapest first:
+ *
+ * - `ultralight`: trivial natural-language steps with no tools (picking the
+ *   open escalations an answer touches): DevHub's own pre-steps, and
+ *   text-only workers;
+ * - `light`: bounded agent work with tools and CLI calls (`gate.check`);
+ * - `standard`: the floor of anything that acts on the person's behalf —
+ *   every other handler, and a worker's default;
+ * - `deep`: design and hard investigation.
  */
-export const DELIVERY_KINDS = [
-  "devhub.init",
-  "human.answered",
-  "human.new_request",
-  "human.manage_agent",
-  "human.unmanage_agent",
-  "timer.elapsed",
-  "custom.*",
-  "timer.review_plan",
-  "task.needs_handling",
-  "gate.check",
-  "agent.untasked",
-  "item.unowned",
-] as const;
+export const TIERS = ["ultralight", "light", "standard", "deep"] as const;
+export type Tier = (typeof TIERS)[number];
+/**
+ * Each trait's profiles, by priority: the first usable now is the one a new
+ * session starts on (`pickTierProfile`). The file takes one id or a list.
+ */
+export type OrchestratorTiers = Readonly<
+  Partial<Record<Tier, readonly string[]>>
+>;
 
-/** Whether `pattern` (`gate.check`, `gate.*`, `*`) matches `kind`. */
-export function deliveryKindMatches(pattern: string, kind: string): boolean {
-  if (pattern === "*") return true;
-  if (pattern.endsWith(".*")) return kind.startsWith(pattern.slice(0, -1));
-  return pattern === kind;
+export function isTier(value: string): value is Tier {
+  return (TIERS as readonly string[]).includes(value);
 }
 
-/** A `[orchestrator.delivery_models]` key that names no kind there is. */
-export function deliveryKindProblem(pattern: string): boolean {
-  return !DELIVERY_KINDS.some(
-    (kind) =>
-      deliveryKindMatches(pattern, kind) ||
-      (kind.endsWith(".*") && deliveryKindMatches(kind, pattern)),
+/**
+ * DevHub's fixed fallbacks, the trait itself first: `ultralight` → `light`
+ * → `standard`; `light` → `standard`; `deep` → `standard`. A step that is
+ * only an optimisation reads `ultralight` alone and is skipped without it
+ * (`relatedEscalations`).
+ */
+export const TIER_FALLBACK: Readonly<Record<Tier, readonly Tier[]>> = {
+  ultralight: ["ultralight", "light", "standard"],
+  light: ["light", "standard"],
+  standard: ["standard"],
+  deep: ["deep", "standard"],
+};
+
+/** Why a profile cannot start a session now. */
+export interface Unusable {
+  /** `claude`, `codex`, … (its kind): what is exhausted. */
+  readonly provider: string;
+  /** In words: `5 時間枠 93%`, `usage limit`, `not installed`. */
+  readonly why: string;
+  /** When it is expected back (epoch ms), when known. */
+  readonly until?: number;
+}
+
+export type TierPick =
+  /** The first usable profile, of `tier` (the asked one or a fallback). */
+  | { readonly kind: "profile"; readonly profile: string; readonly tier: Tier }
+  /** No trait in the chain names a profile: the orchestrator's own launch. */
+  | { readonly kind: "unset" }
+  /** Every profile named is unusable now, each with why. */
+  | {
+      readonly kind: "exhausted";
+      readonly skipped: readonly {
+        readonly profile: string;
+        readonly unusable: Unusable;
+      }[];
+      /** The earliest known `until`. */
+      readonly until?: number;
+    };
+
+/**
+ * The profile a new session of `tier` starts on: the first usable of the
+ * trait's list, then of each fallback's (`TIER_FALLBACK`). Evaluated at each
+ * start; a running session is never moved.
+ */
+export function pickTierProfile(
+  tiers: OrchestratorTiers,
+  tier: Tier,
+  unusable: (profile: string) => Unusable | undefined = () => undefined,
+  chain: readonly Tier[] = TIER_FALLBACK[tier],
+): TierPick {
+  const skipped: { profile: string; unusable: Unusable }[] = [];
+  for (const one of chain)
+    for (const profile of tiers[one] ?? []) {
+      const why = unusable(profile);
+      if (why === undefined) return { kind: "profile", profile, tier: one };
+      skipped.push({ profile, unusable: why });
+    }
+  if (skipped.length === 0) return { kind: "unset" };
+  const untils = skipped.flatMap((one) =>
+    one.unusable.until === undefined ? [] : [one.unusable.until],
   );
+  return {
+    kind: "exhausted",
+    skipped,
+    ...(untils.length === 0 ? {} : { until: Math.min(...untils) }),
+  };
 }
 
-/**
- * How capable a model is, for a batch of kinds: by a fixed order, opus >
- * sonnet > haiku, read off its name (`claude-opus-…`, `opus`); a name with
- * none of them ranks below haiku.
- */
-export function modelRank(model: string): number {
-  const name = model.toLowerCase();
-  if (name.includes("opus")) return 3;
-  if (name.includes("sonnet")) return 2;
-  if (name.includes("haiku")) return 1;
-  return 0;
+/** The first profile `tier`'s chain names, usable or not; undefined: none. */
+export function tierProfile(
+  tiers: OrchestratorTiers,
+  tier: Tier,
+): string | undefined {
+  const pick = pickTierProfile(tiers, tier);
+  return pick.kind === "profile" ? pick.profile : undefined;
 }
 
+/** The default of `[orchestrator] tier_limit_percent`. */
+export const DEFAULT_TIER_LIMIT_PERCENT = 90;
+
 /**
- * The model a delivery of these kinds is handled on: of the kinds listed,
- * the most capable (the first of equals, in the settings' order); undefined:
- * none is listed — the orchestrator's own.
+ * The trait a delivery of these kinds is handled on, fixed by DevHub:
+ * `light` when every one is a `gate.check` (reading whether a condition is
+ * met, with the CLI, acts for nobody), else `standard` — never below it, a
+ * batch with anything else included.
  */
-export function deliveryModelFor(
-  models: Readonly<Record<string, DeliveryModel>>,
-  kinds: readonly string[],
-): DeliveryModel | undefined {
-  let best: DeliveryModel | undefined;
-  for (const kind of kinds) {
-    const found = Object.entries(models).find(([pattern]) =>
-      deliveryKindMatches(pattern, kind),
-    )?.[1];
-    if (
-      found !== undefined &&
-      (best === undefined || modelRank(found.model) > modelRank(best.model))
-    )
-      best = found;
-  }
-  return best;
+export function deliveryTier(kinds: readonly string[]): Tier {
+  return kinds.length > 0 && kinds.every((kind) => kind === "gate.check")
+    ? "light"
+    : "standard";
 }
 
 export interface OrchestratorGitHubConfig {
@@ -497,7 +535,7 @@ export const MIN_GITHUB_INTERVAL_MS = 30_000;
 export const MIN_TIMER_INTERVAL_MS = 10_000;
 
 export const DEFAULT_EVENT_PROMPT =
-  'DevHub からの通知です (対象ごとに 1 行)。各行をそれぞれバックグラウンドの fork サブエージェント (Agent ツールの subagent_type: "fork") に渡して処理し、すぐに戻ってください。\n{EVENT}';
+  "DevHub からの通知です (対象ごとに 1 行)。各行を処理してください。\n{EVENT}";
 
 /** Where the orchestrator runs when `[orchestrator] root` is not set. */
 export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";
@@ -549,7 +587,6 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   model: undefined,
   effort: undefined,
   env: {},
-  agent_profile: undefined,
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   events: DEFAULT_ORCHESTRATOR_EVENTS,
@@ -559,7 +596,8 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   fork_deliveries: true,
   delivery: "fork",
   review: "off",
-  delivery_models: {},
+  tiers: {},
+  tier_limit_percent: DEFAULT_TIER_LIMIT_PERCENT,
   github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL, quiet_lanes: [] },
   auto_off: DEFAULT_AUTO_OFF,
   timers: [],
@@ -570,7 +608,6 @@ export const ORCHESTRATOR_KEYS = [
   "model",
   "effort",
   "env",
-  "agent_profile",
   "event_prompt",
   "init_prompt",
   "events",
@@ -580,7 +617,8 @@ export const ORCHESTRATOR_KEYS = [
   "fork_deliveries",
   "delivery",
   "review",
-  "delivery_models",
+  "tiers",
+  "tier_limit_percent",
   "github",
   "auto_off",
   "timers",
@@ -611,8 +649,6 @@ export function orchestratorProblem(
     !(DELIVERY_EFFORTS as readonly string[]).includes(config.effort)
   )
     return "effort";
-  if (config.agent_profile !== undefined && !isSlug(config.agent_profile))
-    return "agent_profile";
   if (promptProblem(config.event_prompt)) return "event_prompt";
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
@@ -625,14 +661,20 @@ export function orchestratorProblem(
   if (config.delivery !== "fork" && config.delivery !== "scratch")
     return "delivery";
   if (config.review !== "on" && config.review !== "off") return "review";
-  for (const [kind, one] of Object.entries(config.delivery_models))
+  for (const [tier, profiles] of Object.entries(config.tiers))
     if (
-      deliveryKindProblem(kind) ||
-      one.model.trim() === "" ||
-      (one.effort !== undefined &&
-        !(DELIVERY_EFFORTS as readonly string[]).includes(one.effort))
+      !isTier(tier) ||
+      profiles === undefined ||
+      profiles.length === 0 ||
+      profiles.some((one) => !isSlug(one))
     )
-      return `delivery_models.${JSON.stringify(kind)}`;
+      return `tiers.${tier}`;
+  if (
+    !Number.isFinite(config.tier_limit_percent) ||
+    config.tier_limit_percent <= 0 ||
+    config.tier_limit_percent > 100
+  )
+    return "tier_limit_percent";
   if (config.github.projects.some((one) => projectRefProblem(one)))
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
@@ -915,7 +957,6 @@ export function orchestratorDocument(
   for (const key of [
     "model",
     "effort",
-    "agent_profile",
     "event_prompt",
     "init_prompt",
   ] as const) {
@@ -939,15 +980,17 @@ export function orchestratorDocument(
   if (!config.fork_deliveries) document["fork_deliveries"] = false;
   if (config.delivery !== "fork") document["delivery"] = config.delivery;
   if (config.review !== "off") document["review"] = config.review;
-  if (Object.keys(config.delivery_models).length > 0)
-    document["delivery_models"] = Object.fromEntries(
-      Object.entries(config.delivery_models).map(([kind, one]) => [
-        kind,
-        one.effort === undefined
-          ? one.model
-          : { model: one.model, effort: one.effort },
-      ]),
-    );
+  const tiers = TIERS.flatMap((tier) => {
+    const profiles = config.tiers[tier];
+    if (profiles === undefined || profiles.length === 0) return [];
+    // One profile is the plain form, a list the ordered one.
+    return [
+      [tier, profiles.length === 1 ? profiles[0]! : [...profiles]] as const,
+    ];
+  });
+  if (tiers.length > 0) document["tiers"] = Object.fromEntries(tiers);
+  if (config.tier_limit_percent !== DEFAULT_TIER_LIMIT_PERCENT)
+    document["tier_limit_percent"] = config.tier_limit_percent;
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];

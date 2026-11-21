@@ -19,6 +19,12 @@ import {
   isActive,
   type ScrollView,
 } from "./smoothScroll";
+import {
+  macFlick,
+  notches,
+  oldSwipe,
+  type WheelEvent,
+} from "../wheelMomentum.fixtures";
 
 const CH = 20;
 const ROWS = 30;
@@ -30,6 +36,8 @@ interface Frame {
   /** The display's top, in px from the buffer's first row. */
   readonly at: number;
   readonly fast: boolean;
+  /** Neovim's topline (rows). */
+  readonly top: number;
   /** Pixel rows nothing drew (background). */
   readonly bare: number;
   /** Pixel rows the snapshot drew from anywhere but where it was taken. */
@@ -45,10 +53,12 @@ interface Sim {
   key(rows: number): void;
   run(until: number): void;
   wheel(dy: number): void;
+  /** Wheel events at their own times, frame by frame, then `after` ms more. */
+  play(events: readonly WheelEvent[], after?: number): void;
   t: number;
 }
 
-function sim(lines = 100_000, rtt = 30): Sim {
+function sim(lines = 100_000, rtt = 30, dpr = 1): Sim {
   const view = newScrollView({ speed: 60 });
   const replies: { at: number; rows: number }[] = [];
   // The snapshot's top, in buffer px, where it was taken.
@@ -67,6 +77,17 @@ function sim(lines = 100_000, rtt = 30): Sim {
     },
     run(until) {
       for (; s.t <= until; s.t += FRAME) frame();
+    },
+    play(events, after = 600) {
+      const queue = [...events];
+      const end = (events.at(-1)?.[1] ?? s.t) + after;
+      for (; s.t <= end; s.t += FRAME) {
+        while (queue.length > 0 && queue[0]![1] <= s.t) {
+          const [dy, at] = queue.shift()!;
+          wheeled(view, dy, at, CH);
+        }
+        frame();
+      }
     },
   };
   const last = lines - 1;
@@ -92,7 +113,7 @@ function sim(lines = 100_000, rtt = 30): Sim {
       replied(view, went !== 0 ? 1 : 0, went, CH, s.t);
     }
     const before = s.frames.at(-1);
-    const request = step(view, s.t, CH, ROWS, 1);
+    const request = step(view, s.t, CH, ROWS, dpr);
     if (request) {
       s.requests.push(request.rows);
       replies.push({ at: s.t + rtt, rows: request.rows });
@@ -112,7 +133,7 @@ function sim(lines = 100_000, rtt = 30): Sim {
     }
     const at = s.top * CH + off;
     if (before === undefined || before.t !== s.t)
-      s.frames.push({ t: s.t, at, fast: view.fast, bare, wrong });
+      s.frames.push({ t: s.t, at, fast: view.fast, top: s.top, bare, wrong });
   }
   return s;
 }
@@ -300,5 +321,136 @@ describe("the gesture's end", () => {
     step(view, END_MS, CH, ROWS, 1);
     expect(view.settled).toBe(true);
     expect(view.want).toBe(CH);
+  });
+});
+
+/** The display's speed each frame (px/ms) over `frames`. */
+function speeds(frames: readonly Frame[]): number[] {
+  return moves(frames).map((d) => d / FRAME);
+}
+
+/** The frames of a momentum's end: from `ms` before the display stopped to it. */
+function ending(frames: readonly Frame[], ms: number): Frame[] {
+  const final = frames.at(-1)!.at;
+  let last = frames.length - 1;
+  while (last > 0 && Math.abs(frames[last - 1]!.at - final) < 0.02) last -= 1;
+  const stop = frames[last]!.t;
+  return frames.filter((f) => f.t >= stop - ms && f.t <= stop);
+}
+
+describe("a momentum's landing", () => {
+  const flicks: [string, WheelEvent[]][] = [
+    ...[1, 2, 3].map(
+      (seed) =>
+        [`flick ${String(seed)}`, macFlick({ seed })] as [string, WheelEvent[]],
+    ),
+    ["a gentle flick", macFlick({ peak: 1.4, seed: 4 })],
+    ["a hard flick", macFlick({ peak: 6, seed: 5 })],
+    ["a slow decay", macFlick({ peak: 2.5, tau: 300, seed: 6 })],
+    ["up", macFlick({ dir: -1, seed: 7, start: 0 })],
+    ["the old swipe", oldSwipe(0.7, 2)],
+  ];
+
+  for (const [name, events] of flicks) {
+    it(`lands on a line, slowing continuously onto it: ${name}`, () => {
+      const s = sim(100_000, 30, 64);
+      if (events.some(([d]) => d < 0)) {
+        s.key(2000);
+        s.run(s.t + 400);
+      }
+      const t0 = s.t;
+      s.play(events.map(([d, at]) => [d, at + t0] as const));
+      const frames = s.frames;
+      expect(frames.at(-1)!.at % CH).toBe(0);
+      expect(isActive(s.view)).toBe(false);
+      // The last 150 ms: the speed only drops (to within rounding), and
+      // never by much from one frame to the next.
+      const end = speeds(ending(frames, 150));
+      const dir = Math.sign(events[0]![0]);
+      for (let i = 1; i < end.length; i += 1) {
+        expect(dir * end[i]!).toBeLessThanOrEqual(dir * end[i - 1]! + 0.01);
+        expect(Math.abs(end[i]! - end[i - 1]!)).toBeLessThan(0.15);
+      }
+      // Never back.
+      expect(
+        moves(frames.filter((f) => f.t > t0)).every((d) => dir * d >= -0.02),
+      ).toBe(true);
+      // After the last event, all but nothing more: it was on its line.
+      const lastAt = events.at(-1)![1] + t0;
+      const atLast = frames.filter((f) => f.t <= lastAt).at(-1)!.at;
+      expect(Math.abs(frames.at(-1)!.at - atLast)).toBeLessThan(4);
+      // Neovim was at the landing line (or past it, to come back to it
+      // unseen) before the display came within half a line of it.
+      const final = frames.at(-1)!.at;
+      const near = frames.find(
+        (f) => f.t > t0 && Math.abs(final - f.at) < CH / 2,
+      )!;
+      expect(dir * (near.top * CH - final)).toBeGreaterThanOrEqual(0);
+    });
+  }
+});
+
+/** The largest change of speed from one frame to the next (px/ms). */
+function jerk(frames: readonly Frame[]): number {
+  const v = speeds(frames);
+  return Math.max(0, ...v.slice(1).map((x, i) => Math.abs(x - v[i]!)));
+}
+
+describe("a momentum whose prediction changes", () => {
+  it("retargets smoothly: a decay that slows mid-way lands further, continuously", () => {
+    // τ 150 ms for the first half, then 320: the stop predicted early is
+    // short; each event moves it on, and the display follows.
+    const events = macFlick({ seed: 8, tau: 150 });
+    const half = events.findIndex(([d], i) => i > 10 && d < events[10]![0] / 2);
+    const tail: [number, number][] = [];
+    let [px, at] = events[half]!;
+    while (px >= 0.16) {
+      tail.push([px, at]);
+      at += 16;
+      px *= Math.exp(-16 / 320);
+    }
+    const flick = [...events.slice(0, half), ...tail];
+    const s = sim(100_000, 30, 64);
+    s.play(flick);
+    const frames = s.frames;
+    expect(frames.at(-1)!.at % CH).toBe(0);
+    // From the momentum's slowing on: no jump of speed, frame to frame.
+    const late = frames.filter((f) => f.t >= events[half]![1]);
+    expect(jerk(late)).toBeLessThan(0.25);
+    const lastAt = flick.at(-1)![1];
+    const atLast = frames.filter((f) => f.t <= lastAt).at(-1)!.at;
+    expect(Math.abs(frames.at(-1)!.at - atLast)).toBeLessThan(4);
+    const end = speeds(ending(frames, 150));
+    for (let i = 1; i < end.length; i += 1)
+      expect(end[i]!).toBeLessThanOrEqual(end[i - 1]! + 0.01);
+  });
+});
+
+describe("a stop without momentum: the settle", () => {
+  it("a mouse wheel's notches settle on a line, from the speed they had", () => {
+    const s = sim(100_000, 30, 64);
+    // Fast notches (fast mode), then nothing: the settle takes on the
+    // glide's speed, with no fresh ease.
+    s.play(notches(8, 45, 24), 600);
+    const frames = s.frames;
+    expect(frames.at(-1)!.at % CH).toBe(0);
+    expect(isActive(s.view)).toBe(false);
+    const settleAt = 7 * 24 + END_MS;
+    const around = frames.filter((f) => f.t >= settleAt - 48);
+    expect(jerk(around)).toBeLessThan(0.5);
+    expect(moves(frames).every((d) => d >= -0.02)).toBe(true);
+  });
+
+  it("a finger lifted without momentum settles on from where it was going", () => {
+    const s = sim(100_000, 30, 64);
+    drag(s, () => 7, 160);
+    const v0 = s.frames.at(-1)!.at - s.frames.at(-2)!.at;
+    s.run(s.t + 400);
+    const frames = s.frames;
+    expect(frames.at(-1)!.at % CH).toBe(0);
+    // Slowing from the finger's own speed, never speeding up again.
+    const after = moves(frames.slice(-30));
+    expect(Math.max(...after)).toBeLessThanOrEqual(v0 + 0.5);
+    expect(after.every((d) => d >= -0.02)).toBe(true);
   });
 });

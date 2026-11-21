@@ -30,6 +30,7 @@ import {
 import { createPortal } from "react-dom";
 import { CloseIcon } from "./icons";
 import { lightboxOpened } from "./lightboxLayer";
+import { usePopup } from "../popups";
 
 export function Lightbox({
   label,
@@ -47,8 +48,9 @@ export function Lightbox({
   const dialog = useRef<HTMLDivElement>(null);
   /** Where the press of the click now ending began. */
   const pressed = useRef<EventTarget | null>(null);
-  // Its view goes over any view laid over this page while it is open
-  // (`lightboxLayer.ts`).
+  // A popup: its view goes over any view laid over this page while it is
+  // open (`popups.ts`).
+  usePopup();
   // Closed by a Back or a Forward while open, too (`closeTopLightbox`).
   const close = useRef(onClose);
   close.current = onClose;

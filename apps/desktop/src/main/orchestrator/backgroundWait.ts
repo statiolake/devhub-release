@@ -41,11 +41,11 @@ export const BACKGROUND_WAIT_MS = 60_000;
 
 /** The rule, as the charter and every handler's message carry it. */
 export const NO_BACKGROUND_WAIT =
-	"**バックグラウンドを待たない**: バックグラウンドの Bash・Monitor・until ループ・sleep やポーリング・バックグラウンドのサブエージェント・エージェントの完了を待って番を止めない。1 分以上かかりそうなことはあなたの側で始めず、エージェントに渡し (devhub --tell agent send)、番を終える。変化があれば DevHub が知らせる。バックグラウンドの作業を始めてしまったら、終える前に止める (TaskStop / kill)。DevHub は 1 分以上バックグラウンドを待っているセッションに止めるよう一度伝え、さらに 1 分待てば番を終わらせる。";
+	"**バックグラウンドを待たない**: バックグラウンドの Bash・Monitor・until ループ・sleep やポーリング・バックグラウンドのタスク・エージェントの完了を待って番を止めない。1 分以上かかりそうなことはあなたの側で始めず、エージェントに渡し (devhub --tell agent send)、番を終える。変化があれば DevHub が知らせる。バックグラウンドの作業を始めてしまったら、終える前に止める (TaskStop / kill)。DevHub は 1 分以上バックグラウンドを待っているセッションに止めるよう一度伝え、さらに 1 分待てば番を終わらせる。";
 
 /** DevHub's one message to a session found waiting on its background work. */
 export function nudgeMessage(seconds: number): string {
-	return `— DevHub より: このセッションは ${String(seconds)} 秒以上、自分のバックグラウンドの作業 (シェル・Monitor・サブエージェントなど) を待っています。いますぐそのバックグラウンドの作業をすべて止め (TaskStop / kill)、この番を終えてください。時間のかかる作業はエージェントに渡します (devhub --tell agent send)。変化があれば DevHub が知らせます。あと ${String(seconds)} 秒待っていれば、DevHub がこの番を終わらせます。`;
+	return `— DevHub より: このセッションは ${String(seconds)} 秒以上、自分のバックグラウンドの作業 (シェル・Monitor・バックグラウンドのタスクなど) を待っています。いますぐそのバックグラウンドの作業をすべて止め (TaskStop / kill)、この番を終えてください。時間のかかる作業はエージェントに渡します (devhub --tell agent send)。変化があれば DevHub が知らせます。あと ${String(seconds)} 秒待っていれば、DevHub がこの番を終わらせます。`;
 }
 
 /** One session on the orchestrator's side, as the watch reads it. */

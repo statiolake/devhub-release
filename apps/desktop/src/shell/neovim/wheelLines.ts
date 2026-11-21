@@ -24,7 +24,7 @@
  * the same pixels.
  */
 
-import { MomentumTail, aheadOf, tailBias } from "../landing";
+import { WheelMomentum } from "../wheelMomentum";
 
 /**
  * The longest pause inside one movement. A trackpad's events, momentum
@@ -33,16 +33,31 @@ import { MomentumTail, aheadOf, tailBias } from "../landing";
  */
 export const TICK_GAP_MS = 50;
 
+/** How long a line's scroll glides on the surfaces that glide it (`smoothScroll.ts`'s `GLIDE_MS`). */
+const LINE_GLIDE_MS = 120;
+
+/** The longest a momentum's line glides (ms). */
+const MAX_GLIDE_MS = 600;
+
+/** The share of a line a momentum's lead may be short of it and still give it. */
+const MOMENTUM_NEAR = 0.4;
+
 /** Pixels an event takes to be a notch's, not a trackpad's (`smoothScroll.ts`'s too). */
 const FINE_PX = 50;
 
 export class WheelLines {
   /** Pixels not given as lines yet (negative: a tick's line paid ahead). */
   private carry = 0;
-  /** The gesture's momentum (`MomentumTail`): its tail is blended onto a line. */
-  private readonly tail = new MomentumTail();
+  /** The gesture's momentum (`WheelMomentum`): its tail is blended onto a line. */
+  private readonly tail = new WheelMomentum();
   private dir = 0;
   private at = -Infinity;
+  private glide = LINE_GLIDE_MS;
+
+  /** How long the lines last given should glide (ms): longer as a momentum dies. */
+  get glideMs(): number {
+    return this.glide;
+  }
 
   /**
    * The lines (down positive) a wheel event of `delta` moves, `line` pixels
@@ -65,7 +80,7 @@ export class WheelLines {
     const dir = Math.sign(px);
     const tick = dir !== this.dir || now - this.at > TICK_GAP_MS;
     // A trackpad's momentum (fine pixels, after a lift or dying away) is
-    // blended onto the line it will stop on (`tailBias`): its last pixels
+    // blended onto the line it will stop on (`WheelMomentum.bias`): its last pixels
     // neither give a line of their own late, as it dies, nor are left
     // short of one — the line snapped in after the motion had all but
     // stopped. A finger's pixels, a notch's, are as they come.
@@ -76,23 +91,43 @@ export class WheelLines {
       Math.abs(px) < FINE_PX &&
       this.tail.momentum
     )
-      px *= tailBias(this.carry, px, this.tail.remaining(), dir, (x, d) =>
-        d === undefined ? Math.round(x / line) * line : aheadOf(x, line, d),
-      );
+      px = this.tail.bias(this.carry, px, line, true);
     this.at = now;
     if (dir !== this.dir) this.carry = 0;
     else if (tick) this.carry = dir * Math.max(0, dir * this.carry);
     this.dir = dir;
     this.carry += px;
-    let n = Math.trunc(this.carry / line);
+    // A momentum's lines are given a glide ahead (`LINE_GLIDE_MS`), and
+    // once all but reached (`MOMENTUM_NEAR`): the last one's glide ends as
+    // the momentum does, not after it; what is left of it moves nothing
+    // (`WheelMomentum.bias`, quantized).
+    const momentum = !tick && deltaMode === 0 && this.tail.momentum;
+    const lead = momentum ? dir * this.tail.ahead(LINE_GLIDE_MS) : 0;
+    let n = Math.trunc(
+      (this.carry + lead) / line + dir * (momentum ? MOMENTUM_NEAR : 1e-6),
+    );
     if (tick && n === 0) n = dir;
     this.carry -= n * line;
+    // A momentum's line glides as long as the momentum takes to its next
+    // one, or to its stop: one continuous slowing, line after line, onto
+    // the last (`glideMs`).
+    this.glide =
+      momentum && n !== 0
+        ? Math.min(
+            MAX_GLIDE_MS,
+            Math.max(
+              LINE_GLIDE_MS,
+              this.tail.timeTo(Math.max(0, line - dir * this.carry)),
+            ),
+          )
+        : LINE_GLIDE_MS;
     return n;
   }
 
   /** Forget the movement (another pane, another window). */
   reset(): void {
     this.tail.reset();
+    this.glide = LINE_GLIDE_MS;
     this.carry = 0;
     this.dir = 0;
     this.at = -Infinity;

@@ -148,17 +148,34 @@ per frame.
   from slow to fast the glide leaves at the display's own speed, so no
   frame jumps or stands (`smoothScroll.test.ts` checks it frame by
   frame).
-- _The end._ 50 ms without an event (`END_MS`) the gesture settles on the
-  next whole line the way it went — where Neovim already is, a line ahead
-  — so a tick of a few pixels is a whole line, and at rest the display is
-  Neovim's grid, exactly. At the buffer's end Neovim says it could not
-  go and the wheel goes no further.
+- _A momentum lands on its line._ A trackpad's momentum (after a lift,
+  or dying away) is modelled once for every surface that scrolls by
+  lines (`shell/wheelMomentum.ts`, `WheelMomentum`): its speed, its decay
+  fitted as a Mac's (exponential, τ ≈ 220 ms, to the speed where its
+  events stop), and so where it will stop. Each momentum event's pixels
+  are scaled (`tailBias`, ×0.6–×1.6, exactly onto the line by the event
+  that reaches it, nothing once on it) so that the predicted stop is a
+  line boundary, retaken at every event as the fit improves. In a Neovim
+  window the display follows those pixels on a critically damped spring
+  (`FOLLOW_MS`), continuous in velocity and never past its target, and
+  the momentum's lines are asked of Neovim up to the predicted landing
+  (at most `LEAD_ROWS` past the wheel), so Neovim is on the line before
+  the display arrives: when the momentum ends the display is on it, with
+  no settle of its own.
+- _The end without momentum._ 50 ms without an event (`END_MS`) the
+  gesture settles on the next whole line the way it went — where Neovim
+  already is — on the same spring, from the speed the display had (no
+  fresh ease), so a tick of a few pixels is a whole line, and at rest the
+  display is Neovim's grid, exactly. A momentum predicted past where it
+  stopped puts Neovim back on the display's line, unseen. At the buffer's
+  end Neovim says it could not go and the wheel goes no further.
 
-**A momentum's tail in tmux, blended onto its line.** Wheel events say
-nothing of momentum, so its end is never known ahead; each momentum
-event's pixels in a tmux pane are scaled (`landing.ts`'s `tailBias`, at
-most ×0.6–×1.6, with `MomentumTail`) so that where the motion is predicted
-to stop is the line nearest to it, ahead of the wheel.
+**A momentum's tail in tmux.** The same model (`WheelMomentum`), in whole
+lines: a line is given a glide ahead of the momentum (and once all but
+reached), a stop nearer the line already shown moves nothing more, and a
+momentum's line glides as long as the momentum takes to its next line or
+its stop (`WheelLines.glideMs`), so the pane slows continuously onto its
+last line as the momentum ends.
 
 To see what a Mac sends: in DevHub's Developer Tools console,
 `localStorage.setItem("devhub.wheelLog", "1")`, scroll, then

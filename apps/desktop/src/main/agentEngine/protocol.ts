@@ -190,6 +190,11 @@ export type ToEngine =
 
 export type EngineQuestion =
 	| { readonly kind: "prepare-host" }
+	/**
+	 * Which backend a Claude Agent's host starts now (`claudeBilling.ts`):
+	 * the SDK's launch, or null for the CLI. Asked at each start.
+	 */
+	| { readonly kind: "backend" }
 	| { readonly kind: "journal" }
 	| {
 			readonly kind: "exec";

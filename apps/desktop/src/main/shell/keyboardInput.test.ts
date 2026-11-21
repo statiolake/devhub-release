@@ -118,6 +118,7 @@ function host(zoomActs = true) {
 		snapshot: () => SNAPSHOT,
 		selectContext: record("selectContext"),
 		setOrchestratorMode: record("setOrchestratorMode"),
+		restartOrchestrator: record("restartOrchestrator"),
 		showOrchestratorTerminal: record("showOrchestratorTerminal"),
 		swapOrchestratorFocus: record("swapOrchestratorFocus"),
 		toggleOrchestratorTerminal: record("toggleOrchestratorTerminal"),

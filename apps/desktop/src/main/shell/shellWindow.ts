@@ -36,7 +36,9 @@ import {
 	type LayoutChild,
 	type LayoutInput,
 	type LayoutState,
+	type PopupPage,
 } from "./windowLayout.js";
+import { POPUP_PAGES, popupPageOf } from "./popupPages.js";
 import type { TitleBarMode } from "../../model/config.js";
 import {
 	CHANNELS,
@@ -899,14 +901,28 @@ export class ShellWindow {
 	}
 
 	/**
-	 * The same for the Agents page: a picture it had open large, with its
-	 * view stacked over the conversation for it, went with the page.
+	 * The same for the pages that draw popups: a popup a page had open, with
+	 * its view lifted over the content for it, went with the page.
 	 */
-	onAgentsRestarted(restarted: () => void): void {
-		const contents = this.agents.contents();
-		if (!contents) return;
-		contents.on("did-start-loading", restarted);
-		contents.on("render-process-gone", restarted);
+	onPopupPageRestarted(restarted: (page: PopupPage) => void): void {
+		for (const page of POPUP_PAGES) {
+			const contents = this.popupPageView(page).contents();
+			if (!contents) continue;
+			contents.on("did-start-loading", () => restarted(page));
+			contents.on("render-process-gone", () => restarted(page));
+		}
+	}
+
+	/** Which page that draws popups `sender` is; throws for any other. */
+	popupPageOf(sender: Electron.WebContents): PopupPage {
+		return popupPageOf(sender, {
+			agents: this.agents.contents(),
+			conversations: this.conversations.contents(),
+		});
+	}
+
+	private popupPageView(page: PopupPage): ChromeView {
+		return page === "agents" ? this.agents : this.conversations;
 	}
 
 	//#endregion

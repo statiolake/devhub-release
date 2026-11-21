@@ -46,6 +46,7 @@ function mount(
     back: false,
     forward: false,
   },
+  keepAwake = false,
 ) {
   let publishTitle: (title: string) => void = () => undefined;
   const onDispatch = vi.fn();
@@ -83,6 +84,7 @@ function mount(
         canGoForward={history.forward}
         sideShown={false}
         sideAvailable={true}
+        keepAwake={keepAwake}
         onDispatch={onDispatch}
       />
     </ShellPageProvider>,
@@ -100,6 +102,7 @@ function mount(
 const button = () => screen.getByRole("button", { name: "Toggle Sidebar" });
 const back = () => screen.getByRole("button", { name: "Back" });
 const forward = () => screen.getByRole("button", { name: "Forward" });
+const keepAwake = () => screen.getByRole("button", { name: "Keep Awake" });
 const name = () => document.querySelector(".title-bar-name");
 
 describe("the title bar DevHub draws", () => {
@@ -184,5 +187,28 @@ describe("the title bar DevHub draws", () => {
       back().click();
     });
     expect(bar.onDispatch).not.toHaveBeenCalled();
+  });
+
+  it("reports Keep awake and flips it from either state", async () => {
+    const off = mount(false, undefined, false);
+    await act(async () => undefined);
+    expect(keepAwake()).toHaveAttribute("aria-pressed", "false");
+    act(() => {
+      keepAwake().click();
+    });
+    expect(off.onDispatch.mock.calls).toEqual([
+      [{ type: "keep_awake", on: true }],
+    ]);
+    cleanup();
+
+    const on = mount(false, undefined, true);
+    await act(async () => undefined);
+    expect(keepAwake()).toHaveAttribute("aria-pressed", "true");
+    act(() => {
+      keepAwake().click();
+    });
+    expect(on.onDispatch.mock.calls).toEqual([
+      [{ type: "keep_awake", on: false }],
+    ]);
   });
 });

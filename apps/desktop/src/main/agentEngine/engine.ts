@@ -39,6 +39,10 @@ import {
 	type ConversationHost,
 } from "../agent/conversation/conversation.js";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
+import {
+	sdkBackendCommand,
+	type SdkLaunch,
+} from "../agent/conversation/claude/sdkBackend.js";
 import { HostLink } from "../agent/conversation/hostLink.js";
 import {
 	REAL_CLOCK,
@@ -220,7 +224,15 @@ export class ConversationEngine {
 					};
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
-						(session) => guiAgentCli(profile, session),
+						async (session) => {
+							const cli = guiAgentCli(profile, session);
+							if (spec.kind !== "claude") return cli;
+							// Asked at each start: a switch of backend is a restart.
+							const sdk = (await this.#ask(agentId, {
+								kind: "backend",
+							})) as SdkLaunch | null;
+							return sdk === null ? cli : sdkBackendCommand(cli, sdk);
+						},
 					);
 				})
 			: this.#mainsHost(agentId);

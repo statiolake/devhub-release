@@ -75,7 +75,7 @@ import { focusIsOurs, useNavStack } from "./navStack";
 import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
-import { listenForLightboxes } from "../conversation/lightboxLayer";
+import { usePopup } from "../popups";
 import { withinLightbox } from "../conversation/Lightbox";
 import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
@@ -266,19 +266,6 @@ export function OrchestratorBoard({
   useEffect(() => {
     reportOrchestratorView(true);
   }, []);
-  // A picture opened large from the board goes over the conversation beside
-  // it, which is a view of its own above this page's (`lightboxLayer.ts`).
-  const failed = useRef(reportFailure);
-  failed.current = reportFailure;
-  useEffect(
-    () =>
-      listenForLightboxes((open) => {
-        void devhub()
-          .previewLayout({ agentsOverlay: open })
-          .catch((error: unknown) => failed.current(error));
-      }),
-    [],
-  );
   // The mouse's side buttons over the pane are the window's Back and
   // Forward (`historyButtons.ts`), which walk the pane's views too.
   return (
@@ -459,6 +446,8 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   return (
     <div
       className="orchestrator-stage orchestrator-terminal"
+      // The Workspace's terminal page is laid over it (`popups.ts`).
+      data-laid-over=""
       role="tabpanel"
       id="orchestrator-panel-terminal"
       aria-labelledby="orchestrator-tab-terminal"
@@ -1296,6 +1285,8 @@ function GraphPopover({
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // Over every view laid over the board while it is open (`popups.ts`).
+  usePopup();
   // What scrolls in it (the question's body, else the popover itself), as
   // the entry left it: Back and Forward put it back.
   useLayoutEffect(() => {
@@ -1628,6 +1619,7 @@ function TaskFacts({
   };
   return (
     <>
+      <AnsweredForYou task={task} />
       <dl className="orchestrator-popover-facts">
         <dt>状態</dt>
         <dd>
@@ -1842,6 +1834,50 @@ function ReleasedGates({
         </span>
       ))}
     </p>
+  );
+}
+
+/**
+ * The questions DevHub's handler or router answered for the person
+ * (`escalation answer`), newest first: each with its answer, the reason,
+ * the decision it rests on and the undo, for the person to see and reverse.
+ */
+export function AnsweredForYou({ task }: { readonly task: TaskWire }) {
+  const answered = task.escalations
+    .filter((one) => one.answer?.by !== undefined)
+    .slice()
+    .reverse();
+  if (answered.length === 0) return null;
+  return (
+    <ul
+      className="orchestrator-answered-for-you"
+      aria-label="DevHub が代わりに回答"
+    >
+      {answered.map((one) => {
+        const by = one.answer!.by!;
+        return (
+          <li key={one.id} data-answered-by={by.kind}>
+            <strong>
+              {by.kind === "router" ? "DevHub (ルーター)" : "DevHub (処理役)"}{" "}
+              が回答
+            </strong>
+            : 「{one.title}」{" "}
+            <span className="orchestrator-card-id">#{one.id}</span> →{" "}
+            {one.answer!.markdown}
+            <br />
+            理由: {by.reason}
+            {by.decision === undefined ? null : (
+              <> · 根拠: decision {by.decision}</>
+            )}
+            {by.undo === undefined ? null : <> · 取り消し: {by.undo}</>}
+            <span className="orchestrator-answered-for-you-note">
+              {" "}
+              (違うならオーケストレーターに伝えれば戻せます)
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

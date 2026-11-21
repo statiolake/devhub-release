@@ -860,6 +860,14 @@ describe("an Agent's terminal, across the wire", () => {
     });
     expect(() => shown("yes")).toThrow(InvalidIntent);
   });
+
+  it("takes the Keep awake switch, and refuses what it could not be", () => {
+    const keep = (value: unknown) =>
+      intentFromWire({ type: "keep_awake", on: value } as AppIntentWire);
+    expect(keep(true)).toEqual({ type: "keep_awake", on: true });
+    expect(keep(false)).toEqual({ type: "keep_awake", on: false });
+    expect(() => keep("yes")).toThrow(InvalidIntent);
+  });
 });
 
 describe("the Orchestrator pane's intents", () => {

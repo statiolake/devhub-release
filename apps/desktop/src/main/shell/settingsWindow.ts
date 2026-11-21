@@ -81,6 +81,8 @@ interface SettingsHost {
 	readonly themes?: SettingsThemesHost;
 	/** The Projects' lanes, for the quiet-lane picker. */
 	quietLaneOptions?(): QuietLaneOptionsWire;
+	/** Whether Claude's API key is registered: yes or no, never the key; undefined: none named. */
+	claudeApiKeyRegistered?(): boolean | undefined;
 }
 
 export interface SettingsThemesHost {
@@ -252,6 +254,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			remoteClipboardRead: config.terminal.remoteClipboardRead,
 		},
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
+		claude: { ...config.claude },
 		keybindings: {
 			prefix: config.keybindings.prefix,
 			chords: { ...config.keybindings.chords },
@@ -264,7 +267,8 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			model: config.orchestrator.model,
 			effort: config.orchestrator.effort,
 			env: { ...config.orchestrator.env },
-			agentProfile: config.orchestrator.agent_profile,
+			tiers: { ...config.orchestrator.tiers },
+			tierLimitPercent: config.orchestrator.tier_limit_percent,
 			eventPrompt: config.orchestrator.event_prompt,
 			initPrompt: config.orchestrator.init_prompt,
 			events: config.orchestrator.events,
@@ -274,7 +278,6 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			forkDeliveries: config.orchestrator.fork_deliveries,
 			delivery: config.orchestrator.delivery,
 			review: config.orchestrator.review,
-			deliveryModels: config.orchestrator.delivery_models,
 			autoOff: { ...config.orchestrator.auto_off },
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
@@ -307,6 +310,8 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			args: [...profile.args],
 			env: { ...profile.env },
 			presentation: profile.presentation ?? "default",
+			hidden: profile.hidden === true,
+			description: profile.description ?? "",
 		})),
 	};
 }
@@ -423,6 +428,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			remoteClipboardRead: wire.terminal.remoteClipboardRead,
 		},
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
+		claude: { ...wire.claude },
 		keybindings: {
 			prefix: wire.keybindings.prefix,
 			chords: { ...wire.keybindings.chords },
@@ -435,7 +441,8 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			model: wire.orchestrator.model,
 			effort: wire.orchestrator.effort,
 			env: { ...wire.orchestrator.env },
-			agent_profile: wire.orchestrator.agentProfile,
+			tiers: { ...wire.orchestrator.tiers },
+			tier_limit_percent: wire.orchestrator.tierLimitPercent,
 			event_prompt: wire.orchestrator.eventPrompt,
 			init_prompt: wire.orchestrator.initPrompt,
 			events: wire.orchestrator.events,
@@ -445,7 +452,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			fork_deliveries: wire.orchestrator.forkDeliveries,
 			delivery: wire.orchestrator.delivery,
 			review: wire.orchestrator.review,
-			delivery_models: wire.orchestrator.deliveryModels,
 			auto_off: { ...wire.orchestrator.autoOff },
 			github: {
 				projects: wire.orchestrator.githubProjects,
@@ -485,6 +491,10 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			env: { ...profile.env },
 			presentation:
 				profile.presentation === "default" ? undefined : profile.presentation,
+			...(profile.hidden ? { hidden: true } : {}),
+			...(profile.description.trim() === ""
+				? {}
+				: { description: profile.description.trim() }),
 		})),
 	};
 }
@@ -513,6 +523,16 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			health: runtimeHealth(resolved),
 			restartRequired: false,
 			loginEnvironment: loginEnvironmentSummary(settings.loginEnvironment()),
+			...(() => {
+				const registered = settings.claudeApiKeyRegistered?.();
+				return registered === undefined
+					? {}
+					: {
+							claudeApiKey: registered
+								? ("registered" as const)
+								: ("missing" as const),
+						};
+			})(),
 		},
 		diagnostics: {
 			sessionId,

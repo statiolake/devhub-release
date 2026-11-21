@@ -495,6 +495,41 @@ describe("the report", () => {
 		);
 	});
 
+	it("breaks the weighted input into parts, each request at its own model's read price", async () => {
+		const report = await reportBy("model");
+		const parts = report.totals.weightedParts;
+		const service = serviceOn(machineWithFixtures());
+		await service.refresh();
+		const want = { input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+		const models = new Set<string>();
+		for (const one of service.index.records()) {
+			const at = ratesFor(one.model, one.counts, one.fast === true);
+			if (at === undefined) continue;
+			want.input += one.counts.input;
+			want.cacheRead += (one.counts.cacheRead * at.cacheRead) / at.input;
+			want.cacheWrite5m += one.counts.cacheWrite5m * 1.25;
+			want.cacheWrite1h += one.counts.cacheWrite1h * 2;
+			if (one.counts.cacheRead > 0) models.add(one.model);
+		}
+		// The fixtures read the cache on more than one model.
+		expect(models.size).toBeGreaterThan(1);
+		expect(parts.input).toBeCloseTo(want.input);
+		expect(parts.cacheRead).toBeCloseTo(want.cacheRead);
+		expect(parts.cacheWrite5m).toBeCloseTo(want.cacheWrite5m);
+		expect(parts.cacheWrite1h).toBeCloseTo(want.cacheWrite1h);
+		expect(
+			parts.input + parts.cacheRead + parts.cacheWrite5m + parts.cacheWrite1h,
+		).toBeCloseTo(report.totals.weightedInput);
+		// And so does every row, a mixed-model Agent's included.
+		const builder = (await reportBy("agent")).rows.find(
+			(one) => one.id === "agent:agent-1",
+		)!;
+		const b = builder.totals.weightedParts;
+		expect(b.input + b.cacheRead + b.cacheWrite5m + b.cacheWrite1h).toBeCloseTo(
+			builder.totals.weightedInput,
+		);
+	});
+
 	it("gives an Agent its subagents' usage, broken out", async () => {
 		const report = await reportBy("agent");
 		const builder = row(report, "agent:agent-1");

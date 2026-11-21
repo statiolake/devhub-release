@@ -32,6 +32,7 @@ import {
 	repositoryStatusBridge,
 	orchestratorBoardBridge,
 	usageLimitsBridge,
+	writeClipboard,
 } from "./bridge.js";
 
 const api: SidebarBridge = {
@@ -48,6 +49,7 @@ const api: SidebarBridge = {
 	closeWorkspace,
 	continueAgent,
 	openExternalUrl,
+	writeClipboard,
 	previewLayout,
 	focusSurface,
 
@@ -67,6 +69,8 @@ const api: SidebarBridge = {
 		ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
 			string | undefined
 		>,
+	restartOrchestrator: (clean: boolean) =>
+		ipcRenderer.invoke(CHANNELS.restartOrchestrator, clean) as Promise<void>,
 	copyDevhubLink: (link: string, markdown: boolean) =>
 		ipcRenderer.invoke(
 			CHANNELS.copyDevhubLink,

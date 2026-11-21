@@ -20,6 +20,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +53,7 @@ import {
 } from "../../src/main/agent/conversation/hostLink";
 import type { ConversationFacts } from "../../src/main/agent/conversation/conversation";
 import { localRuntime } from "../../src/main/runtime/registry";
+import { canonicalHome } from "../../src/main/shell/terminalRuntimes";
 import { AppModel } from "../../src/model/appModel";
 import {
   AgentProfile,
@@ -153,11 +155,17 @@ function fixture(
       readonly wanted: () => boolean;
     };
     readonly controlSocketPath?: string;
+    /** The home as given to the runtime, in place of its canonical path. */
+    readonly home?: (canonical: string) => string;
+    /** Another fixture's socket: a second DevHub on the same server. */
+    readonly socket?: SocketName;
   },
 ): Fixture {
   sequence += 1;
-  const home = realpathSync(scratchDirectory(`tmux-${label}`));
-  const socket = socketName(`dh${label}${process.pid}${sequence}`);
+  const canonical = realpathSync(scratchDirectory(`tmux-${label}`));
+  const home = options?.home?.(canonical) ?? canonical;
+  const socket =
+    options?.socket ?? socketName(`dh${label}${process.pid}${sequence}`);
   const counting = options?.counting
     ? countingTmux(home)
     : { path: TMUX as string, runs: () => 0 };
@@ -360,6 +368,50 @@ describe.skipIf(TMUX === undefined)(
       expect(tmuxSocketDirectory()).not.toBe(shared);
       expect(tmuxSocketFiles()).toContain(test.socket);
       expect(existsSync(join(shared, test.socket))).toBe(false);
+    });
+
+    /**
+     * A HOME reached through a symlink — a short alias for a deep directory,
+     * or macOS's `/var` -> `/private/var` — is the same place. Given as the
+     * literal alias, every bring-up was a session "conflict" with DevHub's
+     * own Scratch; `canonicalHome` is what the adapter is now built with.
+     */
+    it("brings Scratch up for a home given through a symlink once it is canonical", async () => {
+      // The adapter's home as `TerminalRuntimes` builds it.
+      const alias = (real: string) => {
+        const link = `${real}-alias`;
+        symlinkSync(real, link);
+        return link;
+      };
+      const literal = fixture("aliashome", undefined, { home: alias });
+      const canonical = await canonicalHome(localRuntime(), literal.home);
+      expect(canonical).toBe(realpathSync(literal.home));
+
+      // One DevHub that took the alias literally made Scratch with it as the
+      // root; one that holds the canonical path meets it as a session that is
+      // not its own, and says which field and why — never silently.
+      await literal.runtime.ensure(SCRATCH_TARGET);
+      const other = fixture("aliasother", undefined, {
+        home: () => canonical,
+        socket: literal.socket,
+      });
+      const refused = await other.runtime.ensure(SCRATCH_TARGET).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      expect(refused).toMatchObject({ code: "conflict" });
+      expect((refused as { detail?: string }).detail).toContain(
+        `root is ${literal.home}, not ${canonical}`,
+      );
+
+      // Both canonical: the same place, the same Scratch.
+      const resolved = fixture("aliasok", undefined, { home: () => canonical });
+      await resolved.runtime.ensure(SCRATCH_TARGET);
+      const again = fixture("aliasok2", undefined, {
+        home: () => canonical,
+        socket: resolved.socket,
+      });
+      await again.runtime.ensure(SCRATCH_TARGET);
     });
 
     it("adopts an absent socket by creating exactly one marked Scratch", async () => {

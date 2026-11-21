@@ -25,6 +25,7 @@ import { PageBoundary } from "../PageBoundary";
 import { installSelectionGuard } from "../selection";
 import { installHistoryButtons, installHistoryKeys } from "../historyButtons";
 import { reportLightboxes } from "../conversation/lightboxLayer";
+import { reportPopups } from "../popups";
 import { devhub } from "./client";
 import { WINDOW_TITLES } from "../../ipc/windowTitles";
 import { AgentsApp } from "./AgentsApp";
@@ -52,6 +53,9 @@ installHistoryButtons(document, (direction) => {
 // A lightbox open on this page is closed by Back and Forward, not walked
 // under (`lightboxLayer.ts`): main is told while one is open.
 reportLightboxes(devhub());
+// A popup open on this page lifts its view over every view laid over it
+// (`popups.ts`): main is told while one is.
+reportPopups(devhub(), document.documentElement);
 // And `Alt+Left`/`Alt+Right` off the Mac, outside the terminals.
 installHistoryKeys(document, (direction) => {
   void devhub().dispatch({ type: "navigate_history", direction });

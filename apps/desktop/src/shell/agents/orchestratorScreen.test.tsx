@@ -35,6 +35,7 @@ import {
   OrchestratorBoard,
   span,
 } from "./OrchestratorScreen";
+import { popupOpen } from "../popups";
 
 const answerEscalation = vi.fn(() => Promise.resolve());
 /** The files an escalation's thread may draw, by absolute path. */
@@ -2139,6 +2140,8 @@ describe("the グラフ tab", () => {
       drawn: true,
     });
     const popover = screen.getByRole("dialog", { name: /#2 リトライ方針/u });
+    // A popup: the board's view goes over every view laid over it.
+    expect(popupOpen()).toBe(true);
     expect(popover).toHaveTextContent("確認待ち 1");
     expect(popover).toHaveTextContent("状態確認待ち 1");
     expect(popover.querySelector("strong")).toHaveTextContent("次");
@@ -2174,6 +2177,7 @@ describe("the グラフ tab", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(dispatch).toHaveBeenCalledWith({ type: "leave_orchestrator_view" });
+    expect(popupOpen()).toBe(false);
     // 開く: the full view, from the diagram.
     fireEvent.click(node);
     dispatch.mockClear();

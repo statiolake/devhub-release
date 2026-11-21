@@ -34,6 +34,8 @@ export interface ConfigSectionReference {
   readonly header: string;
   /** Where the longer explanation is, relative to the repository root. */
   readonly docs?: string;
+  /** A line said once under the header, before the keys. */
+  readonly note?: string;
   readonly keys: readonly ConfigKeyReference[];
 }
 
@@ -420,6 +422,85 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
+    header: "[claude]",
+    docs: "docs/claude-billing.md",
+    note: "Never a key here: these name where the keys are (DevHub's secret store — the Keychain on macOS, a 0600 file elsewhere — filled with `devhub --tell secrets set <name>`, or an environment variable DevHub is started with). The order is the subscription first, then the API key (the Agent SDK backend, which the plan's monthly API credits cover) while this month's credit is estimated to remain, then the plan's extra usage, then the API key again. Getting the keys: there is no OAuth or CLI path that hands a third-party app an API key (Claude Code's own Console login is internal to Claude Code and not for reuse), so the person makes them in the Claude Console. First link a Console organization to the plan on claude.ai (Settings > Billing > API credits) so the monthly credits land there. API key (api_key_secret): Console > Settings > API keys (platform.claude.com/settings/keys), in that linked organization. Admin key (admin_key_secret, only for the Console spend figure): Console > Settings > Admin keys, which needs the Admin role. Then `pbpaste | devhub --tell secrets set anthropic-api-key` (and anthropic-admin-key); the value is read from stdin and never echoed.",
+    keys: [
+      {
+        key: "claude.api_switch",
+        type: "bool",
+        default: "false",
+        means:
+          "While Claude's 5-hour or weekly window is full (or an Agent stopped at the limit), run Claude GUI Agents on this Mac on their Agent SDK backend with the API key, between turns, on the same session; back on the CLI and the subscription once the window resets, while idle. New Claude sessions start on the SDK meanwhile. The Agent shows an API tag. Needs api_key_secret or api_key_env.",
+        example: "true",
+      },
+      {
+        key: "claude.api_switch_five_hour",
+        type: '"ask" | "auto" | "never"',
+        default: '"ask"',
+        means:
+          "What a stop at Claude's 5-hour limit does, with api_switch on and a key named. ask: the Agents stopped at it carry 「API で続ける」 (switch them all to the API key now and go on) and 「待つ」 (wait for the reset), with one notice for all of them; unanswered, it goes away at the reset and the subscription's own resume goes on as before. auto: switch at once. never: always wait. The weekly window switches by itself at api_switch_weekly_percent whatever this says.",
+        example: '"auto"',
+      },
+      {
+        key: "claude.api_switch_weekly_percent",
+        type: "integer 1–100",
+        default: "100",
+        means:
+          "The weekly window's usage at which a Claude Agent switches to the API key (with api_switch on); the 5-hour window switches only when it is exhausted (100). Lower it to keep some of the weekly quota for your own interactive work. It switches back, while idle, once the weekly reading falls below this again (and the 5-hour below 100). 100: only when the week is exhausted.",
+        example: "80",
+      },
+      {
+        key: "claude.api_before_extra_usage",
+        type: "bool",
+        default: "true",
+        means:
+          "While this month's Console spend (read with the Admin key) is below api_monthly_limit_usd, use the API key before the plan's extra usage. false: extra usage first, the API key once it is off or used up, still only below the limit.",
+        example: "true",
+      },
+      {
+        key: "claude.api_key_secret",
+        type: "string",
+        means:
+          "The name of the Console API key in DevHub's secret store (the key piped in: `devhub --tell secrets set <name> < key.txt`). Read by the Agent SDK backend into the SDK's env option only (ANTHROPIC_API_KEY). Preferred over api_key_env. Billed as Agent SDK usage, which the plan's monthly API credits of the linked Console organization cover.",
+        example: '"anthropic-api-key"',
+        machine: true,
+      },
+      {
+        key: "claude.api_key_env",
+        type: "string (a variable name, not ANTHROPIC_API_KEY)",
+        means:
+          "The environment variable holding the API key, when no secret is named; it must be in the environment DevHub (and so each Agent's host) starts with.",
+        example: '"DEVHUB_ANTHROPIC_API_KEY"',
+        machine: true,
+      },
+      {
+        key: "claude.admin_key_secret",
+        type: "string",
+        means:
+          "The name of an Admin API key (sk-ant-admin…) in DevHub's secret store, for the Task Manager's Console API spend this month (the cost report: every key of the organization, in DevHub or not). Anthropic publishes no credit balance endpoint.",
+        example: '"anthropic-admin-key"',
+        machine: true,
+      },
+      {
+        key: "claude.admin_key_env",
+        type: "string (a variable name)",
+        means:
+          "The environment variable holding the Admin API key, when no secret is named.",
+        example: '"DEVHUB_ANTHROPIC_ADMIN_KEY"',
+        machine: true,
+      },
+      {
+        key: "claude.api_monthly_limit_usd",
+        type: "number >= 0 (USD)",
+        default: "0",
+        means:
+          "A hard monthly limit on the Console's API spend. 0: DevHub never runs Claude on the API, even with api_switch on and a key registered. Above 0: the API key is chosen (weekly switch, 5-hour auto and ask, new sessions) only while this month's spend, from the Admin key's cost report, is known and below it; unknown spend (no Admin key, refused) is no API. At the limit Agents on the API go back to the subscription when idle, with one notice. Set it to what your plan's credits or your budget allow; nothing is assumed.",
+        example: "50",
+      },
+    ],
+  },
+  {
     header: "[[agent_profiles]]",
     docs: "docs/agent-gui.md",
     keys: [
@@ -465,6 +546,20 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: '"tui" | "gui" (gui: claude and codex only)',
         means: "Overrides [agents] default_presentation.",
         example: '"gui"',
+      },
+      {
+        key: "agent_profiles[].hidden",
+        type: "boolean (default false)",
+        means:
+          "Kept out of the New Agent pickers and menus; [orchestrator.tiers] and the orchestrator can still use it.",
+        example: "true",
+      },
+      {
+        key: "agent_profiles[].description",
+        type: "string (at most 300)",
+        means:
+          "What work it suits, shown to the orchestrator in devhub --tell profiles.",
+        example: '"cheap and fast: mechanical edits, lookups"',
       },
     ],
   },
@@ -590,6 +685,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: "[orchestrator]",
     docs: "docs/orchestrator.md#settings-orchestrator",
+    note: "DevHub owns how the orchestrator works (its charter). The root's own skill (make-progress, or whatever it is called) only adds domain knowledge, such as how the team's lanes and columns are handled; it never restates event handling, escalation, gates or delivery. To write it, see the /devhub-orchestrator skill.",
     keys: [
       {
         key: "orchestrator.root",
@@ -620,11 +716,12 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '{ CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" }',
       },
       {
-        key: "orchestrator.agent_profile",
-        type: "string: a GUI profile's id",
+        key: "orchestrator.tier_limit_percent",
+        type: "number 1–100",
+        default: "90",
         means:
-          "The profile of every agent the orchestrator's side starts without --profile.",
-        example: '"claude"',
+          "A provider whose usage window is at or over this percent is skipped by the tiers until it resets.",
+        example: "85",
       },
       {
         key: "orchestrator.event_prompt",
@@ -697,21 +794,36 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
-    header:
-      '[orchestrator.delivery_models] "<kind>" = "<model>" or { model, effort }',
-    docs: "docs/orchestrator.md#per-kind-models-orchestratordelivery_models",
+    header: '[orchestrator.tiers] <trait> = "<profile id>" or ["<id>", …]',
+    docs: "docs/orchestrator.md#traits-orchestratortiers",
     keys: [
       {
-        key: "orchestrator.delivery_models.*.model",
-        type: "string (required in the table form)",
-        means: "The model a delivery of that kind runs on.",
-        example: '"haiku"',
+        key: "orchestrator.tiers.ultralight",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Trivial text steps with no tools: DevHub picks the open escalations a worded answer touches (skipped when unset), and text-only workers. Falls back to light for workers. The first usable profile (not near its limit, installed) starts each new session.",
+        example: '["claude"]',
       },
       {
-        key: "orchestrator.delivery_models.*.effort",
-        type: '"low" | "medium" | "high" | "xhigh" | "max"',
-        means: "Its effort.",
-        example: '"low"',
+        key: "orchestrator.tiers.light",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Bounded agent work with tools: every gate.check delivery, light workers. Unset: standard. The first usable profile (not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.tiers.standard",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "The floor for anything acting for the person: every other handler, and a worker without --tier/--profile. Unset: [orchestrator] model. The first usable profile (not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.tiers.deep",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Design and hard investigation workers (--tier deep). Unset: standard. The first usable profile (not near its limit, installed) starts each new session.",
+        example: '["claude"]',
       },
     ],
   },

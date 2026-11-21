@@ -1,0 +1,440 @@
+/**
+ * What a session DevHub started is for: its role and its subject. One
+ * module, because three things read it the same way — the environment a
+ * session is started with (`DEVHUB_CONTEXT`), the defaults a `devhub
+ * --tell` from it gets (`withContextDefaults`), and the rule table of what
+ * each role may do (`ROLE_RULES`, `judge`) — and the records of what a call
+ * did carry it (`contextWords`, the one reader).
+ *
+ * `DEVHUB_CONTEXT` is space-separated `key=value` words:
+ *
+ *     role=worker task=12
+ *     role=handler task=3 esc=5 delivery=fork-2
+ *     role=gate-check gate=4 delivery=fork-3
+ *     role=router
+ *
+ * It is the start-time hint. The service reads the live state first — the
+ * router's id, a running handler's delivery, the open task an agent is
+ * bound to now — and the variable only where the live state says nothing
+ * (`effectiveContext`): an agent bound to another task since its start is
+ * that task's, whatever its environment still says.
+ */
+
+import type { TellCommand } from "../cli/tell/command.js";
+import type { OrchestratorEvent } from "./events.js";
+
+export const DEVHUB_CONTEXT = "DEVHUB_CONTEXT";
+
+export type SessionRole = "worker" | "handler" | "gate-check" | "router";
+
+export interface SessionContext {
+	readonly role: SessionRole;
+	readonly task?: number;
+	readonly escalation?: number;
+	readonly gate?: number;
+	/** An Issue's or a pull request's URL. */
+	readonly item?: string;
+	/** The delivery a handler is handling (its fork key). */
+	readonly delivery?: string;
+}
+
+const ROLES: readonly SessionRole[] = [
+	"worker",
+	"handler",
+	"gate-check",
+	"router",
+];
+
+/** The variable's value. */
+export function formatContext(context: SessionContext): string {
+	return [
+		`role=${context.role}`,
+		...(context.task === undefined ? [] : [`task=${String(context.task)}`]),
+		...(context.escalation === undefined
+			? []
+			: [`esc=${String(context.escalation)}`]),
+		...(context.gate === undefined ? [] : [`gate=${String(context.gate)}`]),
+		...(context.item === undefined ? [] : [`item=${context.item}`]),
+		...(context.delivery === undefined ? [] : [`delivery=${context.delivery}`]),
+	].join(" ");
+}
+
+/** The variable read; anything DevHub did not write reads as none. */
+export function parseContext(
+	value: string | undefined,
+): SessionContext | undefined {
+	if (value === undefined || value.trim() === "") return undefined;
+	const fields = new Map<string, string>();
+	for (const word of value.trim().split(/\s+/u)) {
+		const at = word.indexOf("=");
+		if (at <= 0) return undefined;
+		fields.set(word.slice(0, at), word.slice(at + 1));
+	}
+	const role = fields.get("role") as SessionRole | undefined;
+	if (role === undefined || !ROLES.includes(role)) return undefined;
+	const number = (key: string): number | undefined => {
+		const text = fields.get(key);
+		return text !== undefined && /^\d+$/u.test(text) ? Number(text) : undefined;
+	};
+	const task = number("task");
+	const escalation = number("esc");
+	const gate = number("gate");
+	const item = fields.get("item");
+	const delivery = fields.get("delivery");
+	return {
+		role,
+		...(task === undefined ? {} : { task }),
+		...(escalation === undefined ? {} : { escalation }),
+		...(gate === undefined ? {} : { gate }),
+		...(item === undefined ? {} : { item }),
+		...(delivery === undefined ? {} : { delivery }),
+	};
+}
+
+/**
+ * The one reader of a recorded context, for the decision log, the board
+ * and anything later: `worker task=12`, `handler task=3 esc=5 (fork-2)`,
+ * and `, also acted on task=7` when the act was about another subject
+ * as well (a handler's subject is a focus, not a limit).
+ */
+export function contextWords(
+	context: SessionContext,
+	about?: { readonly also?: boolean; readonly tasks?: readonly number[] },
+): string {
+	const subject = [
+		context.task === undefined ? undefined : `task=${String(context.task)}`,
+		context.escalation === undefined
+			? undefined
+			: `esc=${String(context.escalation)}`,
+		context.gate === undefined ? undefined : `gate=${String(context.gate)}`,
+		context.item,
+	].filter((one) => one !== undefined);
+	const head = [context.role, ...subject].join(" ");
+	const delivery =
+		context.delivery === undefined ? "" : ` (${context.delivery})`;
+	const also =
+		about?.also === true && (about.tasks?.length ?? 0) > 0
+			? `, also acted on ${about.tasks!.map((one) => `task=${String(one)}`).join(", ")}`
+			: about?.also === true
+				? ", also acted on another subject"
+				: "";
+	return `${head}${delivery}${also}`;
+}
+
+// --- the rule table --------------------------------------------------------
+
+/**
+ * What each role may do, in one place (summarised in docs/orchestrator.md
+ * and in each role's charter section):
+ *
+ * - worker: anything about its own task (link, memo, escalation new, its
+ *   own sub-agents); nothing about another task, no plan upkeep, no
+ *   answering or withdrawing escalations, no orchestrator controls.
+ * - gate-check: read; meet, record waiting on, or re-arm its own gate(s);
+ *   raise an escalation. Nothing else.
+ * - handler: anything. Its subject is a focus (the default for what is left
+ *   out, and what it must see handled), not a limit; an act on another
+ *   subject is recorded as "also acted on".
+ * - router: anything; recorded.
+ */
+export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
+	worker:
+		"its own task only: link, memo, escalation new, its own agents; no other task, no plan order, no escalation edit/withdraw, no orchestrator controls",
+	"gate-check":
+		"its own gate(s) only (task gate pass / wait / edit) and escalation new; otherwise read-only",
+	handler:
+		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on)",
+	router: "anything; every act recorded",
+};
+
+/** Verbs that change nothing. */
+const READ_ONLY: ReadonlySet<string> = new Set([
+	"help",
+	"skill",
+	"settings-check",
+	"workspaces",
+	"workspace-status",
+	"agents",
+	"agent-status",
+	"agent-read",
+	"agent-wait",
+	"agent-wait-many",
+	"agent-requests",
+	"profiles",
+	"issue-actions",
+	"sessions",
+	"status",
+	"task-list",
+	"task-show",
+	"task-plan",
+	"task-gate-show",
+	"escalation-list",
+	"escalation-show",
+	"decisions-search",
+	"decisions-show",
+	"orchestrator-status",
+	"orchestrator-events",
+	"orchestrator-forks",
+	"orchestrator-timer-list",
+	"usage",
+	"usage-tokens",
+	"board",
+	"commands",
+	"terminal-status",
+	"terminal-panes",
+	"link",
+]);
+
+/** Verbs that are the orchestrator's upkeep, never a worker's. */
+const UPKEEP: ReadonlySet<string> = new Set([
+	"task-order",
+	"task-unqueue",
+	"task-deadline",
+	"task-after",
+	"task-before",
+	"task-gate-new",
+	"task-gate-remove",
+	"task-gate-pass",
+	"task-gate-wait",
+	"task-gate-edit",
+	"task-bind",
+	"task-unbind",
+	"task-done",
+	"escalation-edit",
+	"escalation-withdraw",
+	"escalation-answer",
+	"decisions-revert",
+	"decisions-ng",
+	"orchestrator-emit",
+	"orchestrator-forks-drop",
+	"orchestrator-forks-stop",
+	"orchestrator-mode",
+	"orchestrator-pause",
+	"orchestrator-restart",
+	"orchestrator-resume",
+	"orchestrator-start",
+	"orchestrator-stop",
+	"agent-manage",
+	"workspace-manage",
+]);
+
+/** The gate verbs a gate-check handler may use on its own gate. */
+const GATE_VERBS: ReadonlySet<string> = new Set([
+	"task-gate-pass",
+	"task-gate-wait",
+	"task-gate-edit",
+]);
+
+export function isReadOnly(command: TellCommand): boolean {
+	return READ_ONLY.has(command.verb);
+}
+
+/** The subjects a command names: tasks, escalations, gates. */
+export function commandSubjects(command: TellCommand): {
+	readonly tasks: readonly number[];
+	readonly escalations: readonly number[];
+	readonly gates: readonly number[];
+} {
+	const tasks: number[] = [];
+	const escalations: number[] = [];
+	const gates: number[] = [];
+	const c = command as unknown as Record<string, unknown>;
+	if (GATE_VERBS.has(command.verb) || command.verb === "task-gate-remove")
+		gates.push(c["id"] as number);
+	else if (command.verb === "task-order") tasks.push(...(c["ids"] as number[]));
+	else if (
+		command.verb === "escalation-edit" ||
+		command.verb === "escalation-withdraw" ||
+		command.verb === "escalation-answer"
+	)
+		escalations.push(c["id"] as number);
+	else if (command.verb.startsWith("task-") && typeof c["id"] === "number")
+		tasks.push(c["id"]);
+	else if (typeof c["task"] === "number") tasks.push(c["task"]);
+	if (command.verb === "agent-resume") {
+		const task = /^task=(\d+)$/u.exec(String(c["session"]))?.[1];
+		if (task !== undefined) tasks.push(Number(task));
+	}
+	return { tasks, escalations, gates };
+}
+
+export interface Judgement {
+	/** Set: the role may not do this; the words say why. */
+	readonly refusal?: string;
+	/** Allowed, and about another subject as well as the caller's own. */
+	readonly also: boolean;
+}
+
+/** What the rule table says of `command` from a session of `context`. */
+export function judge(
+	context: SessionContext,
+	command: TellCommand,
+): Judgement {
+	if (isReadOnly(command)) return { also: false };
+	const subjects = commandSubjects(command);
+	const otherTasks = subjects.tasks.filter((one) => one !== context.task);
+	const otherEscalations = subjects.escalations.filter(
+		(one) => one !== context.escalation,
+	);
+	const otherGates = subjects.gates.filter((one) => one !== context.gate);
+	const also =
+		otherTasks.length > 0 ||
+		otherEscalations.length > 0 ||
+		otherGates.length > 0;
+	const who = contextWords(context);
+	switch (context.role) {
+		case "router":
+			return { also: false };
+		case "handler":
+			return { also };
+		case "gate-check": {
+			if (GATE_VERBS.has(command.verb)) {
+				if (otherGates.length > 0)
+					return {
+						also,
+						refusal: `a gate-check handler (${who}) acts on its own gate only: gate=${String(otherGates[0])} is not it.`,
+					};
+				return { also: false };
+			}
+			if (command.verb === "escalation-new") return { also };
+			return {
+				also,
+				refusal: `a gate-check handler (${who}) may only meet, wait on or re-arm its own gate (task gate pass / wait / edit) and raise an escalation (escalation new); ${command.verb} is not one of them. ${ROLE_RULES["gate-check"]}.`,
+			};
+		}
+		case "worker": {
+			if (UPKEEP.has(command.verb))
+				return {
+					also,
+					refusal: `a worker (${who}) does not do the orchestrator's upkeep: ${command.verb} is the orchestrator's. Ask it (escalation new, or say so in your reply).`,
+				};
+			if (otherTasks.length > 0)
+				return {
+					also,
+					refusal: `a worker (${who}) acts on its own task only: task=${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
+				};
+			return { also: false };
+		}
+	}
+}
+
+// --- defaults --------------------------------------------------------------
+
+/** Words (`devhub --tell …`) that take `--task`, by their first two words. */
+const TAKES_TASK = new Set([
+	"agent new",
+	"issue assign",
+	"escalation new",
+	"decisions add",
+]);
+
+/** Whether `words[at]` is a positional (not a flag), i.e. given. */
+function given(words: readonly string[], at: number): boolean {
+	const word = words[at];
+	return word !== undefined && !word.startsWith("--");
+}
+
+/**
+ * `argv` with what the context names put where it was left out: `--task`
+ * (its task), the escalation id of `escalation withdraw|edit`, the gate id
+ * of `task gate pass|wait|edit`, the Issue of `issue assign`, and a
+ * worker's own id as `escalation new --agent`. An argument given is kept:
+ * a different `--task` acts on that task as well, judged by `judge`.
+ */
+export function withContextDefaults(
+	argv: readonly string[],
+	context: SessionContext | undefined,
+	self: string | undefined,
+): readonly string[] {
+	if (context === undefined) return argv;
+	const out = [...argv];
+	const head = `${out[0] ?? ""} ${out[1] ?? ""}`;
+	if (head === "issue assign" && context.item !== undefined && !given(out, 2))
+		out.splice(2, 0, context.item);
+	if (
+		TAKES_TASK.has(head) &&
+		context.task !== undefined &&
+		!out.includes("--task")
+	)
+		out.push("--task", String(context.task));
+	if (
+		head === "escalation new" &&
+		context.role === "worker" &&
+		self !== undefined &&
+		!out.includes("--agent")
+	)
+		out.push("--agent", self);
+	if (
+		(head === "escalation withdraw" || head === "escalation edit") &&
+		context.escalation !== undefined &&
+		!given(out, 2)
+	)
+		out.splice(2, 0, String(context.escalation));
+	if (
+		out[0] === "task" &&
+		out[1] === "gate" &&
+		["pass", "wait", "edit"].includes(out[2] ?? "") &&
+		context.gate !== undefined &&
+		!given(out, 3)
+	)
+		out.splice(3, 0, String(context.gate));
+	return out;
+}
+
+// --- a delivery's context ----------------------------------------------------
+
+/**
+ * A handler's context, from its delivery's events: `gate-check` when every
+ * event is a gate.check, else `handler`; each subject (task, escalation,
+ * gate, item) only when the delivery names exactly one — a delivery about
+ * several tasks, or none, has no task.
+ */
+export function deliveryContext(
+	delivery: string,
+	events: readonly OrchestratorEvent[],
+): SessionContext {
+	const tasks = new Set<number>();
+	const escalations = new Set<number>();
+	const gates = new Set<number>();
+	const items = new Set<string>();
+	for (const event of events) {
+		if (event.type === "human.answered") {
+			tasks.add(event.task.id);
+			escalations.add(event.escalationId);
+		} else if (event.type === "human.new_request") tasks.add(event.task.id);
+		else if (
+			event.type === "task.needs_handling" ||
+			event.type === "gate.check" ||
+			event.type === "agent.untasked" ||
+			event.type === "item.unowned"
+		) {
+			const subject = event.subject;
+			if (subject.kind === "task") tasks.add(subject.task.id);
+			else if (subject.kind === "plan") {
+				const gate = /^g(\d+)$/u.exec(subject.node)?.[1];
+				if (gate !== undefined) gates.add(Number(gate));
+			} else if (subject.kind === "issue" || subject.kind === "pr")
+				items.add(
+					subject.item.url ??
+						`https://github.com/${subject.item.repo}/${subject.kind === "pr" ? "pull" : "issues"}/${String(subject.item.number)}`,
+				);
+		}
+	}
+	const only = <T>(set: ReadonlySet<T>): T | undefined =>
+		set.size === 1 ? [...set][0] : undefined;
+	const task = only(tasks);
+	const escalation = only(escalations);
+	const gate = only(gates);
+	const item = only(items);
+	return {
+		role:
+			events.length > 0 && events.every((one) => one.type === "gate.check")
+				? "gate-check"
+				: "handler",
+		...(task === undefined ? {} : { task }),
+		...(escalation === undefined ? {} : { escalation }),
+		...(gate === undefined ? {} : { gate }),
+		...(item === undefined ? {} : { item }),
+		delivery,
+	};
+}

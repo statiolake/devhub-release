@@ -54,6 +54,11 @@
  * reflow; it is disabled where there is no area to show (the workbench, a
  * split, the Orchestrator row, whose right half is the orchestrator's
  * conversation), and says so in its tooltip.
+ *
+ * Left of it is Keep awake: while pressed, the Mac does not idle into sleep,
+ * so Agents left running keep running (`main/shell/keepAwake.ts`). It is about
+ * the machine, not about any place in the window, so it is always enabled.
+ * It starts off at every launch.
  */
 
 import { useShellPage } from "../../ShellPageContext";
@@ -70,6 +75,8 @@ export interface TitleBarProps {
   readonly sideShown: boolean;
   /** Whether a full Agent is selected, beside which the right area is drawn. */
   readonly sideAvailable: boolean;
+  /** Whether the Keep awake switch is on — what its button reports. */
+  readonly keepAwake: boolean;
   readonly onDispatch: (intent: AppIntent) => void;
 }
 
@@ -107,6 +114,25 @@ function SideAreaMark() {
     >
       <rect x="2" y="3" width="12" height="10" rx="2" />
       <path d="M9.5 3v10" />
+    </svg>
+  );
+}
+
+/**
+ * Keep awake's mark: a cup, steaming — DevHub's caffeine, on the same grid as
+ * the sidebar mark.
+ */
+function KeepAwakeMark() {
+  return (
+    <svg
+      className="sidebar-glyph"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M3 7h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3Z" />
+      <path d="M11 8h1a1.5 1.5 0 0 1 0 3h-1.2" />
+      <path d="M5.5 2.5v2M8.5 2.5v2" />
     </svg>
   );
 }
@@ -149,6 +175,7 @@ export function TitleBar({
   canGoForward,
   sideShown,
   sideAvailable,
+  keepAwake,
   onDispatch,
 }: TitleBarProps) {
   const { windowTitle } = useShellPage();
@@ -203,6 +230,22 @@ export function TitleBar({
       */}
       <div className="title-bar-name">{windowTitle}</div>
       <div className="title-bar-trailing">
+        <button
+          type="button"
+          className="title-bar-button"
+          aria-label="Keep Awake"
+          aria-pressed={keepAwake}
+          title={
+            keepAwake
+              ? "Keep Awake: on — this Mac will not idle into sleep"
+              : "Keep Awake: off — this Mac may sleep when idle"
+          }
+          onClick={() => {
+            onDispatch({ type: "keep_awake", on: !keepAwake });
+          }}
+        >
+          <KeepAwakeMark />
+        </button>
         <button
           type="button"
           className="title-bar-button"

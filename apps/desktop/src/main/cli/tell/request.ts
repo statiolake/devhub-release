@@ -283,6 +283,9 @@ export function withStdinText(
 		case "browser":
 			// Exactly as piped: the text an Agent types, or the function it runs.
 			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
+		case "secrets-set":
+			// A key has no whitespace of its own: a pasted line's ends are not it.
+			return { ...command, value: stdin.trim() };
 		default:
 			return command;
 	}
@@ -304,6 +307,8 @@ function readsStdin(command: TellCommand): boolean {
 			return command.body === STDIN_TEXT;
 		case "browser":
 			return browserReadsStdin(command.words);
+		case "secrets-set":
+			return true;
 		default:
 			return false;
 	}

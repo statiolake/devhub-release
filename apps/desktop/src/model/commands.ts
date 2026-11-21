@@ -82,6 +82,7 @@
  * | (palette only)              | `install_cli`             |
  * | (palette only)              | `restart_terminals`       |
  * | (palette only)              | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` |
+ * | (palette only)              | `orchestrator_restart` / `orchestrator_clean_restart` |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
  * | `Cmd+Q :`                   | `open_command_palette`    |
  * | `Cmd+Q H` / `L`              | `navigate_back` / `navigate_forward` |
@@ -460,6 +461,8 @@ export type CommandId =
   | "orchestrator_full"
   | "orchestrator_saving"
   | "orchestrator_off"
+  | "orchestrator_restart"
+  | "orchestrator_clean_restart"
   | "show_chord_help"
   | "open_command_palette"
   | "navigate_back"
@@ -966,6 +969,22 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The Orchestrator row menu's two restarts (`main/orchestrator/restart.ts`).
+    // Palette only: see `PALETTE_ONLY_COMMANDS`.
+    id: "orchestrator_restart",
+    label: "オーケストレーターを再起動",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
+    id: "orchestrator_clean_restart",
+    label: "オーケストレーターをクリーン再起動…",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     id: "show_chord_help",
     label: "Keyboard shortcuts",
     needs: "nothing",
@@ -1038,6 +1057,8 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_full",
   "orchestrator_saving",
   "orchestrator_off",
+  "orchestrator_restart",
+  "orchestrator_clean_restart",
   "toggle_browser_agents",
 ]);
 

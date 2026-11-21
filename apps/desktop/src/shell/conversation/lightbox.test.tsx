@@ -12,11 +12,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ConversationActionsProvider } from "./ConversationContext";
 import { Markdown } from "./Markdown";
 import { fakeActions } from "./surfaceTestKit";
-import {
-  closeTopLightbox,
-  listenForLightboxes,
-  reportLightboxes,
-} from "./lightboxLayer";
+import { closeTopLightbox, reportLightboxes } from "./lightboxLayer";
+import { watchPopups } from "../popups";
 import { ImageStrip } from "./EntryParts";
 import { readFileSync } from "node:fs";
 
@@ -54,9 +51,9 @@ describe("a drawing opened large", () => {
     expect(enlarge).toHaveFocus();
   });
 
-  it("tells the page's listener while it is open, so its view goes over any view laid over it", () => {
+  it("is a popup while it is open, so its view goes over any view laid over it", () => {
     const told: boolean[] = [];
-    const stop = listenForLightboxes((open) => told.push(open));
+    const stop = watchPopups((open) => told.push(open));
     draw(SVG);
     const enlarge = screen.getByRole("button", { name: "Enlarge" });
     enlarge.focus();

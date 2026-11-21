@@ -59,7 +59,9 @@ import {
   ORCHESTRATOR_KEYS,
   ORCHESTRATOR_QUIET_LANE_KEYS,
   type QuietLane,
-  type DeliveryModel,
+  TIERS,
+  isTier,
+  type Tier,
   ORCHESTRATOR_TIMER_KEYS,
   orchestratorDocument,
   orchestratorProblem,
@@ -346,6 +348,16 @@ export interface ConfiguredAgentProfile {
    * `profilePresentation`. Only Claude and Codex have a GUI.
    */
   readonly presentation: AgentPresentation | undefined;
+  /**
+   * Kept out of the person's agent-start pickers and menus: a profile for
+   * `[orchestrator.tiers]` and the orchestrator's starts only. Absent: shown.
+   */
+  readonly hidden?: boolean;
+  /**
+   * What work it suits, in a short line: shown to the orchestrator
+   * (`devhub --tell profiles`) when it picks a worker's trait.
+   */
+  readonly description?: string;
 }
 
 export interface AgentsConfig {
@@ -606,6 +618,81 @@ export interface VoiceConfig {
   readonly model: VoiceModelId;
 }
 
+/**
+ * `[claude]`: which backend Claude Agents run on — the subscription's CLI,
+ * or the Agent SDK with the API key while the subscription is out
+ * (`main/agent/claudeBilling.ts`, `docs/claude-billing.md`). Off by default.
+ * The key itself is never in the settings: they name where it is — a secret
+ * in DevHub's store (`main/secrets/secretStore.ts`: the Keychain on macOS, a
+ * 0600 file elsewhere), or an environment variable — and the SDK backend
+ * reads it from there into the SDK's `env` option as `ANTHROPIC_API_KEY`,
+ * nowhere else.
+ */
+/** A name in DevHub's secret store: `anthropic-api-key` (lower case, digits, `.`, `_`, `-`; at most 64). */
+export const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
+
+export function isSecretName(name: string): boolean {
+  return SECRET_NAME.test(name);
+}
+
+export interface ClaudeConfig {
+  /**
+   * Run a Claude Agent on its Agent SDK backend with the API key while the
+   * subscription's window is full, and back on the CLI once it resets
+   * (`docs/claude-billing.md`).
+   */
+  readonly api_switch: boolean;
+  /**
+   * What a stop at the 5-hour limit does with `api_switch` on: `ask` (the
+   * Agents stopped at it carry 「API で続ける」/「待つ」), `auto` (switch at
+   * once), `never` (wait for the reset).
+   */
+  readonly api_switch_five_hour: "ask" | "auto" | "never";
+  /** The weekly window's percentage at which a Claude Agent switches to the API key (1–100); the 5-hour switches at 100. */
+  readonly api_switch_weekly_percent: number;
+  /** While this month's API credit is estimated to remain, use the API key before the plan's extra usage. */
+  readonly api_before_extra_usage: boolean;
+  /** The name of the API key in DevHub's secret store (`devhub --tell secrets set <name>`). */
+  readonly api_key_secret: string | undefined;
+  /** The environment variable holding the API key, when no secret is named. */
+  readonly api_key_env: string | undefined;
+  /** The name of an Admin API key in DevHub's secret store, for this month's Console API spend (`cost_report`). */
+  readonly admin_key_secret: string | undefined;
+  /** The environment variable holding the Admin API key, when no secret is named. */
+  readonly admin_key_env: string | undefined;
+  /**
+   * The hard monthly limit on the Console's API spend, in USD. 0 (the
+   * default): DevHub never runs Claude on the API. Above 0: the API backend is
+   * chosen only while this month's spend (the Admin key's cost report) is
+   * known and below it.
+   */
+  readonly api_monthly_limit_usd: number;
+}
+
+export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
+  api_switch: false,
+  api_before_extra_usage: true,
+  api_switch_weekly_percent: 100,
+  api_switch_five_hour: "ask",
+  api_key_secret: undefined,
+  api_key_env: undefined,
+  admin_key_secret: undefined,
+  admin_key_env: undefined,
+  api_monthly_limit_usd: 0,
+};
+
+export const CLAUDE_CONFIG_KEYS = [
+  "api_switch",
+  "api_before_extra_usage",
+  "api_switch_weekly_percent",
+  "api_switch_five_hour",
+  "api_key_secret",
+  "api_key_env",
+  "admin_key_secret",
+  "admin_key_env",
+  "api_monthly_limit_usd",
+] as const;
+
 export interface ProjectsConfig {
   /**
    * Where new projects go: an absolute or `~/` path, taken as written (no date
@@ -645,6 +732,8 @@ export interface Config {
   readonly orchestrator: OrchestratorConfig;
   /** `[agents]`: what holds for every profile unless the profile says otherwise. */
   readonly agents: AgentsConfig;
+  /** `[claude]`: the API-key fallback and the API spend the Task Manager shows. */
+  readonly claude: ClaudeConfig;
   readonly agentProfiles: readonly ConfiguredAgentProfile[];
   readonly agentActions: readonly ConfiguredAgentAction[];
 }
@@ -866,6 +955,7 @@ export function defaultConfig(): Config {
       auto_compact_lead_seconds: 60,
       auto_compact_min_tokens: 100_000,
     },
+    claude: DEFAULT_CLAUDE_CONFIG,
     agentProfiles: defaultAgentProfiles(),
     agentActions: defaultAgentActions(),
   };
@@ -890,6 +980,7 @@ export type ValidationCode =
   | "invalid_theme"
   | "invalid_mac_option_is_meta"
   | "invalid_voice_model"
+  | "invalid_claude"
   | "invalid_keybinding"
   | "unknown_command"
   | "invalid_font_family"
@@ -903,7 +994,7 @@ export type ValidationCode =
   | "invalid_orchestrator"
   | "retired_orchestrator_profile"
   | "retired_orchestrator_presentation"
-  | "invalid_orchestrator_agent_profile"
+  | "invalid_orchestrator_tier"
   | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
@@ -1604,6 +1695,12 @@ function validateAgentProfiles(
     ) {
       fail("invalid_profile", `${prefix}.presentation`);
     }
+    if (
+      profile.description !== undefined &&
+      (profile.description.includes("\0") || profile.description.length > 300)
+    ) {
+      fail("invalid_profile", `${prefix}.description`);
+    }
     for (const [key, value] of Object.entries(profile.env)) {
       if (!isEnvironmentName(key)) {
         fail("invalid_environment_key", `${prefix}.env`);
@@ -1654,22 +1751,22 @@ export function validateConfig(config: Config): void {
   if (resumeMessageProblem(config.agents.resume_after_limit_message)) {
     fail("invalid_resume_message", "agents.resume_after_limit_message");
   }
+  const claudeKey = claudeProblem(config.claude);
+  if (claudeKey !== undefined) fail("invalid_claude", `claude.${claudeKey}`);
   validateAgentProfiles(config.agentProfiles);
-  // Named, it must be one of them: reported here, not at the first start.
-  const agentProfile = config.orchestrator.agent_profile;
-  if (
-    agentProfile !== undefined &&
-    !config.agentProfiles.some((profile) => profile.id === agentProfile)
-  ) {
-    fail("invalid_orchestrator", "orchestrator.agent_profile");
+  // Each trait names one of the profiles: reported here, not at the first
+  // start. The orchestrator's side starts GUI agents only (Claude or Codex).
+  for (const [tier, ids] of Object.entries(config.orchestrator.tiers)) {
+    const path = `orchestrator.tiers.${tier}`;
+    if (!isTier(tier) || ids === undefined || ids.length === 0)
+      fail("invalid_orchestrator_tier", path);
+    for (const id of ids) {
+      const named = config.agentProfiles.find((profile) => profile.id === id);
+      if (named === undefined) fail("invalid_orchestrator_tier", path);
+      if (profilePresentation(named, config.agents) !== "gui")
+        fail("invalid_orchestrator_tier", path);
+    }
   }
-  // The orchestrator's side starts GUI agents only: its profile is one.
-  const named = config.agentProfiles.find((one) => one.id === agentProfile);
-  if (
-    named !== undefined &&
-    profilePresentation(named, config.agents) !== "gui"
-  )
-    fail("invalid_orchestrator_agent_profile", "orchestrator.agent_profile");
   for (const [key, value] of Object.entries(config.orchestrator.env)) {
     if (!isEnvironmentName(key))
       fail("invalid_environment_key", "orchestrator.env");
@@ -1694,9 +1791,46 @@ const TOP_LEVEL_KEYS = [
   "projects",
   "orchestrator",
   "agents",
+  "claude",
   "agent_profiles",
   "agent_actions",
 ] as const;
+
+/**
+ * The `[claude]` key that is wrong, if one is: a variable name that is not
+ * one, `ANTHROPIC_API_KEY` itself (DevHub's own environment would then put
+ * every Agent on API), an empty Keychain service, a budget that is not a
+ * positive finite number. (The fallback on with nowhere named for its key
+ * does nothing, and Settings says so.)
+ */
+function claudeIsDefault(claude: ClaudeConfig): boolean {
+  return CLAUDE_CONFIG_KEYS.every(
+    (key) => claude[key] === DEFAULT_CLAUDE_CONFIG[key],
+  );
+}
+
+export function claudeProblem(
+  claude: ClaudeConfig,
+): (typeof CLAUDE_CONFIG_KEYS)[number] | undefined {
+  for (const key of ["api_key_env", "admin_key_env"] as const) {
+    const name = claude[key];
+    if (
+      name !== undefined &&
+      (!isEnvironmentName(name) || name === "ANTHROPIC_API_KEY")
+    )
+      return key;
+  }
+  for (const key of ["api_key_secret", "admin_key_secret"] as const) {
+    const name = claude[key];
+    if (name !== undefined && !isSecretName(name)) return key;
+  }
+  const weekly = claude.api_switch_weekly_percent;
+  if (!Number.isInteger(weekly) || weekly < 1 || weekly > 100)
+    return "api_switch_weekly_percent";
+  const limit = claude.api_monthly_limit_usd;
+  if (!Number.isFinite(limit) || limit < 0) return "api_monthly_limit_usd";
+  return undefined;
+}
 
 function workspaceSourceFromTable(
   value: unknown,
@@ -2083,7 +2217,17 @@ function agentProfileFromTable(
   const table = requireTable(value, prefix);
   checkKeys(
     table,
-    ["id", "display_name", "kind", "command", "args", "env", "presentation"],
+    [
+      "id",
+      "display_name",
+      "kind",
+      "command",
+      "args",
+      "env",
+      "presentation",
+      "hidden",
+      "description",
+    ],
     prefix,
   );
   const kind = table["kind"];
@@ -2131,6 +2275,15 @@ function agentProfileFromTable(
     args: optionalStringArray(table, "args", prefix, []),
     env,
     presentation: presentation as AgentPresentation | undefined,
+    ...(optionalBoolean(table, "hidden", prefix, false)
+      ? { hidden: true }
+      : {}),
+    ...(table["description"] === undefined ||
+    optionalString(table, "description", prefix, "").trim() === ""
+      ? {}
+      : {
+          description: optionalString(table, "description", prefix, "").trim(),
+        }),
   };
 }
 
@@ -2233,26 +2386,24 @@ export function interpretConfig(document: unknown): Config {
       };
     },
   );
-  const orchestratorDeliveryModels: Record<string, DeliveryModel> = {};
-  const deliveryModelsTable = requireTable(
-    orchestratorTable["delivery_models"] ?? {},
-    "orchestrator.delivery_models",
+  const tiersTable = requireTable(
+    orchestratorTable["tiers"] ?? {},
+    "orchestrator.tiers",
   );
-  for (const [kind, value] of Object.entries(deliveryModelsTable)) {
-    const path = `orchestrator.delivery_models.${JSON.stringify(kind)}`;
-    if (typeof value === "string") {
-      orchestratorDeliveryModels[kind] = { model: value };
-      continue;
-    }
-    const entry = requireTable(value, path);
-    checkKeys(entry, ["model", "effort"], path);
-    const effort = entry["effort"];
-    if (effort !== undefined && typeof effort !== "string")
-      fail("invalid_type", `${path}.effort`);
-    orchestratorDeliveryModels[kind] = {
-      model: requiredString(entry, "model", path),
-      ...(effort === undefined ? {} : { effort }),
-    };
+  checkKeys(tiersTable, TIERS, "orchestrator.tiers");
+  const orchestratorTiers: Partial<Record<Tier, readonly string[]>> = {};
+  for (const tier of TIERS) {
+    const value = tiersTable[tier];
+    if (value === undefined) continue;
+    // One profile id, or an ordered list of them (the first usable wins).
+    const list = typeof value === "string" ? [value] : value;
+    if (
+      !Array.isArray(list) ||
+      list.length === 0 ||
+      list.some((one) => typeof one !== "string" || one.trim() === "")
+    )
+      fail("invalid_orchestrator_tier", `orchestrator.tiers.${tier}`);
+    orchestratorTiers[tier] = (list as string[]).map((one) => one.trim());
   }
   const orchestratorAutoOff = requireTable(
     orchestratorTable["auto_off"] ?? {},
@@ -2351,6 +2502,46 @@ export function interpretConfig(document: unknown): Config {
       "terminal.mac_option_is_meta",
     );
   }
+
+  const claudeTable = requireTable(table["claude"] ?? {}, "claude");
+  checkKeys(claudeTable, CLAUDE_CONFIG_KEYS, "claude");
+  const claudeText = (key: string): string | undefined => {
+    const value = claudeTable[key];
+    if (value !== undefined && typeof value !== "string")
+      fail("invalid_type", `claude.${key}`);
+    return value as string | undefined;
+  };
+  const claudeLimit = claudeTable["api_monthly_limit_usd"] ?? 0;
+  if (typeof claudeLimit !== "number")
+    fail("invalid_type", "claude.api_monthly_limit_usd");
+  const claude: ClaudeConfig = {
+    api_switch: optionalBoolean(claudeTable, "api_switch", "claude", false),
+    api_switch_five_hour:
+      claudeTable["api_switch_five_hour"] === undefined
+        ? "ask"
+        : claudeTable["api_switch_five_hour"] === "ask" ||
+            claudeTable["api_switch_five_hour"] === "auto" ||
+            claudeTable["api_switch_five_hour"] === "never"
+          ? claudeTable["api_switch_five_hour"]
+          : fail("invalid_type", "claude.api_switch_five_hour"),
+    api_switch_weekly_percent:
+      claudeTable["api_switch_weekly_percent"] === undefined
+        ? 100
+        : typeof claudeTable["api_switch_weekly_percent"] === "number"
+          ? (claudeTable["api_switch_weekly_percent"] as number)
+          : fail("invalid_type", "claude.api_switch_weekly_percent"),
+    api_before_extra_usage: optionalBoolean(
+      claudeTable,
+      "api_before_extra_usage",
+      "claude",
+      true,
+    ),
+    api_key_secret: claudeText("api_key_secret"),
+    api_key_env: claudeText("api_key_env"),
+    admin_key_secret: claudeText("admin_key_secret"),
+    admin_key_env: claudeText("admin_key_env"),
+    api_monthly_limit_usd: claudeLimit as number,
+  };
 
   const voiceTable = requireTable(table["voice"] ?? {}, "voice");
   checkKeys(voiceTable, ["enabled", "model"], "voice");
@@ -2548,7 +2739,6 @@ export function interpretConfig(document: unknown): Config {
         }
         return env;
       })(),
-      agent_profile: orchestratorText("agent_profile"),
       event_prompt:
         orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
       init_prompt: orchestratorText("init_prompt"),
@@ -2595,7 +2785,14 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR.review,
       ) as "on" | "off",
-      delivery_models: orchestratorDeliveryModels,
+      tiers: orchestratorTiers,
+      tier_limit_percent: (() => {
+        const value = orchestratorTable["tier_limit_percent"];
+        if (value === undefined) return DEFAULT_ORCHESTRATOR.tier_limit_percent;
+        if (typeof value !== "number")
+          fail("invalid_type", "orchestrator.tier_limit_percent");
+        return value;
+      })(),
       github: {
         projects: optionalStringArray(
           orchestratorGitHub,
@@ -2671,6 +2868,7 @@ export function interpretConfig(document: unknown): Config {
         true,
       ),
     },
+    claude,
     workspaceSources:
       rawSources === undefined
         ? defaults.workspaceSources
@@ -2807,6 +3005,18 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       auto_compact_lead_seconds: config.agents.auto_compact_lead_seconds,
       auto_compact_min_tokens: config.agents.auto_compact_min_tokens,
     },
+    // Absent while every key is its default; each unset key is left out.
+    ...(claudeIsDefault(config.claude)
+      ? {}
+      : {
+          claude: Object.fromEntries(
+            Object.entries(config.claude).filter(
+              ([key, value]) =>
+                value !== undefined &&
+                value !== DEFAULT_CLAUDE_CONFIG[key as keyof ClaudeConfig],
+            ),
+          ),
+        }),
     agent_actions: agentActionsToTable(config.agentActions),
     agent_profiles: config.agentProfiles.map((profile) => ({
       id: profile.id,
@@ -2820,6 +3030,10 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       ...(profile.presentation === undefined
         ? {}
         : { presentation: profile.presentation }),
+      ...(profile.hidden === true ? { hidden: true } : {}),
+      ...(profile.description === undefined
+        ? {}
+        : { description: profile.description }),
     })),
   } as Record<string, TomlValue>;
 }

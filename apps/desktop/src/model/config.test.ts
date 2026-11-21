@@ -52,6 +52,29 @@ describe("parsing", () => {
     expect(config).toEqual(defaultConfig());
   });
 
+  it("reads the API switch, off by default, and the weekly switch point, 100 by default", () => {
+    expect(defaultConfig().claude.api_switch).toBe(false);
+    expect(defaultConfig().claude.api_switch_weekly_percent).toBe(100);
+    const config = parseConfig(
+      "version = 1\n[claude]\napi_switch = true\napi_switch_weekly_percent = 80\n",
+    );
+    expect(config.claude.api_switch).toBe(true);
+    expect(config.claude.api_switch_weekly_percent).toBe(80);
+    expect(configToToml(config)).toContain("api_switch_weekly_percent = 80");
+    for (const bad of ["0", "101", "50.5"])
+      expect(
+        pathOf(() =>
+          parseConfig(
+            `version = 1\n[claude]\napi_switch_weekly_percent = ${bad}\n`,
+          ),
+        ),
+      ).toBe("claude.api_switch_weekly_percent");
+    // The retired name is not read as the new one.
+    expect(
+      pathOf(() => parseConfig("version = 1\n[claude]\napi_fallback = true\n")),
+    ).toBe("claude.api_fallback");
+  });
+
   it('refuses neovim_terminal_overlay: Neovim over terminals is what editor = "neovim" is', () => {
     expect(
       pathOf(() =>

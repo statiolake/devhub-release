@@ -31,6 +31,7 @@ func ExpandPath(raw, cwd, home string) string {
 type Caller struct {
 	Origin  string // DEVHUB_ORIGIN
 	Machine string // DEVHUB_MACHINE
+	Context string // DEVHUB_CONTEXT: the session's role and subject
 }
 
 // RequestFor is the control request for a parsed command.
@@ -58,7 +59,7 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		// The app parses the words: one parser, beside the code that runs them.
 		return Request{
 			Kind: "tell", Argv: command.Args, Cwd: cwd, Home: home,
-			Machine: caller.Machine, Origin: caller.Origin,
+			Machine: caller.Machine, Origin: caller.Origin, Context: caller.Context,
 		}, true
 	}
 	return Request{}, false
@@ -128,7 +129,7 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		fmt.Fprintf(io_.Stderr, "DEVHUB_CONTROL_SOCKET is not set. Run %s to write a launcher that sets it.\n", InstallCommandHint)
 		return 1
 	}
-	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"]}
+	caller := Caller{Origin: env["DEVHUB_ORIGIN"], Machine: env["DEVHUB_MACHINE"], Context: env["DEVHUB_CONTEXT"]}
 	var launcher Launcher
 	if caller.Machine == "" || caller.Machine == "local" {
 		launch, err := ParseLaunchCommand(env[LaunchCommandVariable])
@@ -193,7 +194,7 @@ func send(command Command, socketPath string, launcher Launcher, caller Caller, 
 		switch {
 		case response.Stdin && request.Stdin == nil:
 			if io_.StdinTerminal {
-				fmt.Fprintln(io_.Stderr, "devhub: '-' reads the text from what is piped in, and nothing is.")
+				fmt.Fprintln(io_.Stderr, "devhub: this reads the text from what is piped in ('-', secrets set), and nothing is.")
 				return 2, nil
 			}
 			text, err := io.ReadAll(io_.Stdin)

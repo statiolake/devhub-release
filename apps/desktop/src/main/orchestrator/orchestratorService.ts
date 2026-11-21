@@ -32,9 +32,10 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import type { SessionContext } from "./sessionContext.js";
 import type { DecisionLog, NewDecision } from "./decisions.js";
 import { highImpact, ReviewQueue } from "./reviews.js";
-import { deliveryModelFor } from "../../model/orchestratorSettings.js";
+import { deliveryTier } from "../../model/orchestratorSettings.js";
 import { agentAtWork } from "../../model/domain.js";
 import type {
 	AgentOrchestrationWire,
@@ -52,7 +53,12 @@ import type {
 	UsageLimitsWire,
 } from "../../ipc/contract.js";
 import {
+	EscalationError,
 	escalationState,
+	acceptsReview,
+	handlerAnswerRefusal,
+	isBugRule,
+	REVIEW_REDO,
 	isOpen,
 	isPending,
 	type Escalation,
@@ -89,6 +95,7 @@ import {
 } from "../../model/plan.js";
 import {
 	withdrawnMoved,
+	type AnswerOutcome,
 	type BranchHeads,
 } from "../../model/escalationRules.js";
 import type { PlanNeed } from "./invariant.js";
@@ -110,6 +117,9 @@ import {
 	isHumanInput,
 	needsActionWords,
 	subjectOf,
+	directAnswerMessage,
+	releasedWords,
+	type OtherEscalation,
 } from "./events.js";
 import {
 	InvariantWatch,
@@ -161,8 +171,10 @@ import {
 	ForkPool,
 	eventTasks,
 	forkSubjects,
+	handledWhileQueued,
 	subjectTasks,
 	type ForkPorts,
+	type TiersExhausted,
 	type ForkView,
 } from "./forks.js";
 import {
@@ -294,7 +306,7 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly forks?: Pick<
 		ForkPorts,
-		"problem" | "start" | "finished" | "close" | "activity"
+		"problem" | "start" | "finished" | "close" | "activity" | "forkable"
 	>;
 	/**
 	 * The heads of the branches escalations rest on (`--branch NAME@SHA`),
@@ -314,6 +326,24 @@ export interface OrchestratorServicePorts {
 	 * command would have: the reply's words, or a rejection with why.
 	 */
 	readonly startQueued?: (task: number, start: QueuedStart) => Promise<string>;
+	/**
+	 * The `ultralight` pre-step of a worded answer: which of `candidates`
+	 * the person's words touch, by id; undefined when it could not tell
+	 * (then every one goes). Absent: never asked.
+	 */
+	readonly relatedEscalations?: (
+		answer: {
+			readonly id: number;
+			readonly title: string;
+			readonly text: string;
+		},
+		candidates: readonly OtherEscalation[],
+	) => Promise<readonly number[] | undefined>;
+	/** Each trait's profile as last picked (`[orchestrator.tiers]`): for the board. */
+	readonly tiersActive?: () => readonly {
+		readonly tier: string;
+		readonly profile: string;
+	}[];
 	/**
 	 * End the turn of `agentId` (the router or reviewer) that waits on its
 	 * own background work (`backgroundWait.ts`): stop every background task
@@ -484,6 +514,7 @@ export function escalationWire(one: Escalation): EscalationWire {
 			: { gatesReleased: one.gatesReleased }),
 		...(one.cause === undefined ? {} : { cause: one.cause }),
 		...(one.byDevhub === true ? { byDevhub: true as const } : {}),
+		...(one.review === true ? { review: true as const } : {}),
 		...(one.rule === undefined ? {} : { rule: one.rule }),
 		createdAt: one.createdAt,
 	};
@@ -606,16 +637,19 @@ export class OrchestratorService {
 							this.ports.settings().fork_deliveries ||
 							this.ports.settings().delivery === "scratch",
 						scratch: () => this.ports.settings().delivery === "scratch",
-						modelFor: (events) =>
-							deliveryModelFor(
-								this.ports.settings().delivery_models,
-								events.map((event) => event.type),
-							),
+						// DevHub's fixed routing: a gate check alone on `fast`,
+						// anything else on `standard` (never below it).
+						tierFor: (events) =>
+							deliveryTier(events.map((event) => event.type)),
+						forkable: (tier) => forks.forkable?.(tier) !== false,
+						exhausted: (events, failure) => {
+							this.#tiersExhausted(events, failure);
+						},
 						started: (view) => {
 							if (view.scratch !== true && view.model === undefined) return;
 							const how = [
 								view.scratch === true ? "新しいセッション (scratch)" : "fork",
-								view.model === undefined ? undefined : `model ${view.model}`,
+								view.model === undefined ? undefined : `profile ${view.model}`,
 							]
 								.filter((one) => one !== undefined)
 								.join(", ");
@@ -678,7 +712,7 @@ export class OrchestratorService {
 							const working = this.#atWorkTasks();
 							return subjectTasks(subjects).some((id) => working.has(id));
 						},
-						stale: (events) => this.#staleForFork(events),
+						stale: (events, queuedAt) => this.#staleForFork(events, queuedAt),
 						fingerprint: (events) => this.#forkFingerprint(events),
 						passEnded: (events) => {
 							this.#ladder(events);
@@ -994,8 +1028,8 @@ export class OrchestratorService {
 			taskId,
 			title: `放置: ${text}`.slice(0, 200),
 			background: `${text}。DevHub の言う状態: ${needsActionWords(event)}`,
-			ask: "このまま置いてよいか、どう進めるか",
-			why: "オーケストレーターが二度とも何もしなかった: 判断が要るのか、見落としか、DevHub の誤りかは人が見る",
+			ask: "止まった理由を読み、どう進めるかを自分で決めて実行する (人に中継しない)",
+			why: "オーケストレーターが二度とも何もしなかった: 見落としか DevHub の誤りか。止まったエージェントは判断して動かすのがオーケストレーターの役目",
 			recommendation: `担当エージェントに状況を読ませて ${reasons.length === 0 ? event.type : reasons.join(" / ")} を解消させる (不要なら task done)。オーケストレーターがこのエスカレーションを読んで対応し、済んだら閉じる`,
 		});
 	}
@@ -1034,19 +1068,38 @@ export class OrchestratorService {
 				{
 					taskId: made.taskId,
 					title: made.title,
-					markdown: [
-						"## 背景",
-						made.background,
-						"",
-						"## 決めてほしいこと",
-						made.ask,
-						"",
-						"## 人に聞く理由",
-						made.why,
-						"",
-						"## 推奨",
-						made.recommendation,
-					].join("\n"),
+					// To the orchestrator: decide and act, then close it. The
+					// person sees it only as a sign the orchestrator has not;
+					// a DevHub bug alone is the person's.
+					markdown: isBugRule(made.rule)
+						? [
+								"## 背景",
+								made.background,
+								"",
+								"## 決めてほしいこと",
+								made.ask,
+								"",
+								"## 人に見せる理由",
+								made.why,
+								"",
+								"## 推奨",
+								made.recommendation,
+							].join("\n")
+						: [
+								"## 背景",
+								made.background,
+								"",
+								"## オーケストレーターが決めて実行すること",
+								made.ask,
+								"",
+								"## 理由",
+								made.why,
+								"",
+								"## 推奨 (オーケストレーターが実行し、済んだら escalation answer で閉じる)",
+								made.recommendation,
+								"",
+								"人へ: これが見えているのは、オーケストレーターがまだ対応していないという合図です。",
+							].join("\n"),
 					links: [],
 					recommendation: {
 						text: made.recommendation,
@@ -1119,9 +1172,16 @@ export class OrchestratorService {
 		if (this.#modeNotes.length > 20) this.#modeNotes.shift();
 	}
 
-	#staleForFork(events: readonly OrchestratorEvent[]): boolean {
+	#staleForFork(
+		events: readonly OrchestratorEvent[],
+		queuedAt = Number.POSITIVE_INFINITY,
+	): boolean {
 		if (events.length === 0) return false;
 		return events.every((event) => {
+			if (
+				handledWhileQueued(event, queuedAt, (key) => this.#handledAt.get(key))
+			)
+				return true;
 			if (isHumanInput(event)) return false;
 			if (isState(event))
 				return !this.#invariant
@@ -1184,8 +1244,8 @@ export class OrchestratorService {
 				agentId,
 				title: `人が agent=${short} を管理から外した`,
 				background: `人が task=${String(task.id)}「${task.title}」のエージェント agent=${short} をオーケストレーターの管理から外しました。人が自分で進めます。`,
-				ask: "オーケストレーターが追いついて計画を合わせたら、このエスカレーションを閉じてよいか",
-				why: "人の操作の記録: オーケストレーターが対応したことを人が確かめられるように",
+				ask: "エージェントがしていたことに追いつき、計画を合わせる",
+				why: "人の操作の記録: オーケストレーターが計画に反映するまでの印",
 				recommendation: `agent=${short} がしていたことに追いつき (agent read ${short})、計画・決定ログに反映する (task unbind ${String(task.id)} ${short}、続けるか・計画を変えるか・task done か)。済んだらこのエスカレーションを閉じてください`,
 			});
 		}
@@ -2125,12 +2185,16 @@ export class OrchestratorService {
 			return;
 		}
 		this.#reviewed = state;
+		const released = this.#releasedForReview.splice(0);
 		// What changed, in a line; the plan itself is read when the fork runs
 		// (`task plan`), so nothing in the line goes stale while it waits.
 		this.events.dispatch({
 			type: "timer.review_plan",
 			open,
-			changed: changed ?? ["前回の見直しがない (起動後の最初)"],
+			changed: [
+				...(changed ?? ["前回の見直しがない (起動後の最初)"]),
+				...released,
+			],
 		});
 	}
 
@@ -2139,6 +2203,11 @@ export class OrchestratorService {
 	/** Assign the orchestrator agent, and tell it it has started. */
 	assign(agentId: string, initPrompt?: string): void {
 		this.#store().setOrchestrator(agentId);
+		// A clean restart's new orchestrator: what waited is its now.
+		if (this.#carrying) {
+			this.#carrying = false;
+			this.#forks?.retarget(agentId);
+		}
 		// `init` reads the board: the first review is an interval away.
 		this.#startedAt = this.#now();
 		if (initPrompt !== undefined) this.ports.deliver(agentId, initPrompt);
@@ -2149,7 +2218,27 @@ export class OrchestratorService {
 
 	release(): void {
 		this.#store().setOrchestrator(undefined);
-		this.#forks?.release();
+		this.#forks?.release({ keep: this.#carrying });
+	}
+
+	/** Between `carryAcrossRestart` and the next `assign`. */
+	#carrying = false;
+
+	/**
+	 * The orchestrator is restarted (`restart.ts`): the handlers at work are
+	 * stopped and their deliveries wait again, to go to the restarted one
+	 * (`ForkPool.requeueRunning`). How many went back.
+	 */
+	requeueHandlers(): number {
+		return this.#forks?.requeueRunning() ?? 0;
+	}
+
+	/**
+	 * A clean restart is about to stop the orchestrator: what waits for a
+	 * handler is kept through its `release`, for the one `assign` names next.
+	 */
+	carryAcrossRestart(): void {
+		this.#carrying = true;
 	}
 
 	/**
@@ -2163,9 +2252,55 @@ export class OrchestratorService {
 			);
 	}
 
+	/** When a handler last acted on each subject (`task 7`, `escalation 5`). */
+	readonly #handledAt = new Map<string, number>();
+
+	/**
+	 * A handler changed something about these subjects (`devhub --tell`, its
+	 * own subject or another's): a delivery about them still waiting, queued
+	 * before now, is dropped at dequeue rather than handled again
+	 * (`#staleForFork`). An agent counts for the open task it is bound to
+	 * (a full id or its prefix).
+	 */
+	handlerActed(acts: {
+		readonly tasks?: readonly number[];
+		readonly escalations?: readonly number[];
+		readonly agents?: readonly string[];
+	}): void {
+		const at = this.#now();
+		const tasks = new Set(acts.tasks ?? []);
+		for (const agent of acts.agents ?? []) {
+			if (agent.length === 0) continue;
+			const task = this.#store()
+				.tasks()
+				.find(
+					(one) =>
+						one.done === undefined &&
+						one.agents.some((bound) => bound.agentId.startsWith(agent)),
+				);
+			if (task !== undefined) tasks.add(task.id);
+		}
+		for (const id of tasks) this.#handledAt.set(`task ${String(id)}`, at);
+		for (const id of acts.escalations ?? [])
+			this.#handledAt.set(`escalation ${String(id)}`, at);
+	}
+
 	/** Whether `agentId` is a fork DevHub made of the orchestrator's session. */
 	isFork(agentId: string): boolean {
 		return this.#forks?.isFork(agentId) ?? false;
+	}
+
+	/** A running handler's context (`sessionContext.ts`). */
+	forkContext(agentId: string): SessionContext | undefined {
+		return this.#forks?.contextOf(agentId);
+	}
+
+	/**
+	 * The task of the one start in flight (`beginStart`), for the context a
+	 * session launched now is given; none when there are several or none.
+	 */
+	startingTask(): number | undefined {
+		return this.#starts.size === 1 ? [...this.#starts][0]!.task : undefined;
 	}
 
 	/** The forks running and waiting, and the summaries the router has not had. */
@@ -2486,6 +2621,8 @@ export class OrchestratorService {
 			!this.#answeredLate.has(id);
 		if (outcome.kind === "unchanged" && !late) return answered;
 		if (late) this.#answeredLate.add(id);
+		if (outcome.kind !== "unchanged" && outcome.kind !== "stale")
+			this.#learnFromAnswer(answered, markdown);
 		const task = this.#store().task(answered.taskId);
 		const moved =
 			outcome.kind === "stale"
@@ -2497,7 +2634,21 @@ export class OrchestratorService {
 						: undefined;
 		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
 		this.#personActs += 1;
-		this.events.dispatch({
+		// "Yes" to the recommendation, carried out, its contact agent running:
+		// the answer goes straight to that agent — no handler session. A
+		// recommendation is safe on its own; the person's answer settles no
+		// other question by itself (words would). Logged as any answer; a
+		// gate the question took off its task waits for the plan review.
+		const direct =
+			outcome.kind === "accepted" &&
+			answered.recommendation !== undefined &&
+			answered.agentId !== undefined &&
+			names.has(answered.agentId) &&
+			!late;
+		const others = direct
+			? undefined
+			: await this.#otherEscalations(answered, markdown);
+		const event: Extract<OrchestratorEvent, { type: "human.answered" }> = {
 			type: "human.answered",
 			task: {
 				id: answered.taskId,
@@ -2541,9 +2692,194 @@ export class OrchestratorService {
 						},
 					}
 				: {}),
-		});
+			...(others === undefined ? {} : { others }),
+		};
+		if (direct) {
+			this.#decideFrom(event);
+			this.ports.deliver(answered.agentId!, directAnswerMessage(event));
+			if (
+				answered.gatesReleased !== undefined &&
+				answered.gatesReleased.length > 0
+			)
+				this.#releasedForReview.push(
+					`esc=${String(answered.id)} (推奨どおり、直接): ${releasedWords(answered.taskId, answered.gatesReleased, "answered")}`,
+				);
+			this.ports.log?.(
+				`[devhub] esc=${String(answered.id)} answered with its recommendation: sent to ${answered.agentId!} directly, no handler`,
+			);
+		} else this.events.dispatch(event);
 		this.observe();
 		return answered;
+	}
+
+	/**
+	 * The person's answer corrects the orchestrator: a review sent back
+	 * (anything but 完了 / "yes"), the deliverable the orchestrator brought
+	 * as complete was not. Kept as a reusable rule in the decision log
+	 * (`person.correction`), for handlers to search before deciding and to
+	 * apply to the other open items.
+	 */
+	#learnFromAnswer(answered: Escalation, markdown: string): void {
+		if (answered.review !== true || acceptsReview(answered, markdown)) return;
+		const task = this.#store().task(answered.taskId);
+		this.#correction({
+			task: answered.taskId,
+			escalation: answered.id,
+			decided: `task=${String(answered.taskId)}${task === undefined ? "" : `「${task.title}」`}の成果物を完了としてレビューに出した (esc=${String(answered.id)}「${answered.title}」)`,
+			wrong: markdown.trim() || REVIEW_REDO,
+		});
+	}
+
+	/**
+	 * A correction of the orchestrator's decision by the person, in the
+	 * decision log as a rule for next time (`person.correction`): what was
+	 * decided, why it was wrong (the person's words), and the rule.
+	 */
+	#correction(made: {
+		readonly task?: number;
+		readonly escalation?: number;
+		readonly decided: string;
+		readonly wrong: string;
+	}): void {
+		this.#decide({
+			kind: "person.correction",
+			...(made.task === undefined ? {} : { task: made.task }),
+			...(made.escalation === undefined ? {} : { escalation: made.escalation }),
+			text: [
+				`人による訂正: ${made.decided}`,
+				`違った理由 (人の言葉): ${made.wrong}`,
+				"次からの規則: 同じ理由が当てはまる判断 (ほかの開いているレビュー・エスカレーションを含む) にはこの言葉を先に当てはめ、人の代わりに同じように決める",
+			].join("\n"),
+		});
+	}
+
+	/**
+	 * DevHub's handler or router answers an open question for the person
+	 * (`escalation answer`): only where `handlerAnswerRefusal` allows —
+	 * not irreversible, not a review accepted as complete, not a DevHub bug
+	 * report — enforced here, not only in the charter. A review sent back
+	 * (直してほしい) and DevHub's rule-based questions are the handler's. "Yes" (`markdown` the recommendation's option
+	 * or `はい`) is checked against its premise and its action carried out
+	 * as the person's would be; recorded on the answer (`answer.by`) and in
+	 * the decision log, shown on the board as answered by DevHub, and told to
+	 * the contact agent. No `human.answered` is dispatched: the session that
+	 * answered is the one acting on it. The person can reverse it.
+	 */
+	async answerFor(
+		id: number,
+		markdown: string,
+		by: {
+			readonly agentId: string;
+			readonly reason: string;
+			readonly decision?: string;
+		},
+	): Promise<{
+		readonly escalation: Escalation;
+		readonly outcome: AnswerOutcome;
+	}> {
+		const asked = this.#store().requireEscalation(id);
+		const refusal = handlerAnswerRefusal(asked, markdown);
+		if (refusal !== undefined) throw new EscalationError(refusal);
+		if (by.reason.trim() === "")
+			throw new EscalationError(
+				"--reason is required: why, citing the person's answer or the decision it rests on (decisions search).",
+			);
+		const branches = Object.keys(asked.premise?.branches ?? {});
+		const heads: Readonly<Record<string, string>> =
+			branches.length === 0 || this.ports.branchHeads === undefined
+				? {}
+				: await this.ports
+						.branchHeads(asked.taskId, branches)
+						.catch(() => ({}));
+		const kind = by.agentId === this.orchestratorAgentId ? "router" : "handler";
+		const undo = asked.recommendation?.undo;
+		const { escalation: answered, outcome } = this.#store().answer(
+			id,
+			markdown,
+			this.#now(),
+			(name) => heads[name],
+			{
+				kind,
+				agentId: by.agentId,
+				reason: by.reason.trim(),
+				...(by.decision === undefined ? {} : { decision: by.decision }),
+				...(undo === undefined ? {} : { undo }),
+			},
+		);
+		if (outcome.kind === "unchanged") return { escalation: answered, outcome };
+		const who =
+			kind === "router" ? "DevHub (ルーター)" : `DevHub (処理役 ${by.agentId})`;
+		const words =
+			outcome.kind === "accepted"
+				? `推奨どおり: ${asked.recommendation?.text ?? markdown}`
+				: markdown;
+		this.#decide({
+			kind: "escalation.answer",
+			task: answered.taskId,
+			escalation: answered.id,
+			by: by.agentId,
+			text:
+				outcome.kind === "stale"
+					? `esc=${String(id)}「${answered.title}」に${who}が答えたが前提が変わっていたので実行せず取り下げ: ${outcome.reasons.join("; ")}`
+					: `esc=${String(id)}「${answered.title}」に${who}が人の代わりに答えた: ${words} — 理由: ${by.reason.trim()}${by.decision === undefined ? "" : ` (根拠: decision ${by.decision})`}${undo === undefined ? "" : ` — 取り消し: ${undo}`}`,
+		});
+		const names = new Map(this.ports.agents().map((one) => [one.id, one.name]));
+		if (
+			outcome.kind !== "stale" &&
+			answered.agentId !== undefined &&
+			names.has(answered.agentId) &&
+			answered.agentId !== by.agentId
+		)
+			this.ports.deliver(
+				answered.agentId,
+				[
+					`esc=${String(id)}「${answered.title}」に${who}が人の代わりに答えました (理由: ${by.reason.trim()})。`,
+					`答え: ${words}`,
+					...(outcome.kind === "accepted" && outcome.executed !== undefined
+						? [`DevHub が実行済み: ${outcome.executed}`]
+						: []),
+					"これに沿って作業を続けてください。",
+				].join("\n"),
+			);
+		this.observe();
+		return { escalation: answered, outcome };
+	}
+
+	/**
+	 * The gates questions answered directly took off their tasks: said in
+	 * the next plan review's line (`#announceReview`), so one still wanted
+	 * is put back there — what the answer's handler did before.
+	 */
+	readonly #releasedForReview: string[] = [];
+
+	/**
+	 * The open escalations other than `answered` an answer's handler is told
+	 * of: those an `ultralight` pass (`relatedEscalations`) picks as touched
+	 * by the person's words, or every one without it — the pass is only an
+	 * optimisation, so it is skipped when `ultralight` is unset (never on
+	 * `light`) or fails.
+	 */
+	async #otherEscalations(
+		answered: Escalation,
+		markdown: string,
+	): Promise<readonly OtherEscalation[] | undefined> {
+		const all = this.#store()
+			.escalations()
+			.filter((one) => one.id !== answered.id && isOpen(one))
+			.map((one) => ({ id: one.id, taskId: one.taskId, title: one.title }));
+		if (all.length === 0) return undefined;
+		const ask = this.ports.relatedEscalations;
+		if (
+			ask === undefined ||
+			(this.ports.settings().tiers.ultralight ?? []).length === 0
+		)
+			return all;
+		const picked = await ask(
+			{ id: answered.id, title: answered.title, text: markdown },
+			all,
+		).catch(() => undefined);
+		if (picked === undefined) return all;
+		return all.filter((one) => picked.includes(one.id));
 	}
 
 	/**
@@ -2681,6 +3017,15 @@ export class OrchestratorService {
 		const since = messages.find((one) => one.since !== undefined)?.since;
 		if (agentId === this.#store().orchestratorAgentId) {
 			const named = new Set(texts.flatMap(escalationsNamed));
+			// Naming one DevHub answered for them: the person reverses it.
+			for (const one of this.#store().escalations())
+				if (named.has(one.id) && one.answer?.by !== undefined)
+					this.#correction({
+						task: one.taskId,
+						escalation: one.id,
+						decided: `esc=${String(one.id)}「${one.title}」に DevHub (${one.answer.by.agentId}) が人の代わりに「${one.answer.markdown}」と答えた (理由: ${one.answer.by.reason})`,
+						wrong: texts.join(" / "),
+					});
 			const ids = this.#store()
 				.escalations()
 				.filter((one) => named.has(one.id) && isOpen(one))
@@ -2714,8 +3059,8 @@ export class OrchestratorService {
 			agentId,
 			title: `人が agent=${short} と直接会話している`,
 			background: `人が task=${String(task.id)}「${task.title}」のエージェント agent=${short} に直接話しかけました${since === undefined ? "" : ` (agent read ${short} --since ${since})`}。人の判断が含まれます。`,
-			ask: "会話が終わったら、オーケストレーターが内容に追いついてよいか",
-			why: "人が自分で指示している: その判断をオーケストレーターが計画に取り込むまで、人が確かめられるように",
+			ask: "会話が終わったら内容に追いつき、人の判断を計画と決定ログに取り込む",
+			why: "人が自分で指示している: その判断をオーケストレーターが計画に取り込むまでの印",
 			recommendation:
 				"会話が終わったら内容に追いつき、決定や判断意思を抽出して計画・決定ログに反映すること。会話が完了したらこのエスカレーションを閉じてください",
 		});
@@ -3277,6 +3622,58 @@ export class OrchestratorService {
 			type: "devhub.bug",
 			line: `[devhub.bug] DevHub の不具合: ${made.subject}: ${made.what} (${made.did})`,
 			event: { type: "devhub.bug", kind: made.kind, subject: made.subject },
+		});
+	}
+
+	/**
+	 * Every profile of a delivery's trait, and of its fallbacks, unusable
+	 * (`TiersExhausted`): the delivery is held by the pool, and the person
+	 * is told once (rule `tiers-exhausted`, kept while open) which providers
+	 * are exhausted and until when. With no task to ask on: a board note.
+	 */
+	#tiersExhausted(
+		events: readonly OrchestratorEvent[],
+		failure: TiersExhausted,
+	): void {
+		const rule = "tiers-exhausted";
+		const at = (ms: number | undefined) =>
+			ms === undefined
+				? "復帰時刻不明"
+				: `${new Date(ms).toLocaleString()} まで`;
+		const lines = failure.skipped.map(
+			(one) => `${one.profile} (${one.provider}): ${one.why}、${at(one.until)}`,
+		);
+		this.ports.log?.(`[devhub] ${failure.message}`);
+		const taskId =
+			events
+				.map((event) => ("task" in event ? event.task?.id : undefined))
+				.find((one): one is number => typeof one === "number") ??
+			this.#store().planOrder[0];
+		const raised =
+			taskId === undefined
+				? undefined
+				: this.#ruleEscalation({
+						rule,
+						taskId,
+						title: "使えるプロファイルがない: 処理役を起動できず配信を保留中",
+						background: [
+							"[orchestrator.tiers] のどのプロファイルも (フォールバック込みで) いま使えないため、DevHub は配信を保留している。",
+							"",
+							...lines.map((line) => `- ${line}`),
+							"",
+							`再試行: ${at(failure.until)}`,
+						].join("\n"),
+						ask: "復帰を待つか、別のプロファイルを [orchestrator.tiers] に足すか",
+						why: "どのプロバイダも上限か使えない状態: 人が決める",
+						recommendation:
+							"復帰時刻まで待つ (DevHub がそのとき自動で再開する)。急ぐなら別のプロバイダのプロファイルを tiers に足す",
+					});
+		if (raised !== undefined || this.#bugNoted.has(rule)) return;
+		this.#bugNoted.add(rule);
+		this.#note({
+			type: "devhub.bug",
+			line: `[tiers.exhausted] ${failure.message}`,
+			event: { type: "devhub.bug", kind: "tiers_exhausted", subject: rule },
 		});
 	}
 
@@ -4451,6 +4848,9 @@ export class OrchestratorService {
 			...(settings.delivery === "scratch"
 				? { delivery: "scratch" as const }
 				: {}),
+			...((this.ports.tiersActive?.() ?? []).length === 0
+				? {}
+				: { tiers: this.ports.tiersActive!() }),
 			...(this.#forks === undefined ? {} : { forks: this.#forks.list() }),
 			answer: answer.map(wire),
 			inProgress: inProgress.map(wire),

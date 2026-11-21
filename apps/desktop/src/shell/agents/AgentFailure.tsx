@@ -38,6 +38,14 @@ import { devhub } from "./client";
  * (another code or detail) is a new one, asked about with the sheet again.
  * The caller keys this component by the failure to make that so.
  */
+/**
+ * Why a Claude Agent on its Agent SDK backend cannot continue in the
+ * terminal: Claude Code's terminal runs on the subscription, which is out
+ * while the Agent is on the API key (`docs/claude-billing.md`).
+ */
+export const ON_SDK_TERMINAL =
+  "Not while this Agent runs on the API key: Claude Code's terminal runs on the subscription, which is out until it resets.";
+
 export function AgentFailure({
   agent,
   failure,
@@ -62,6 +70,9 @@ export function AgentFailure({
             .finally(() => setTrying(false));
         }
       : undefined;
+  const continueHere = () => {
+    devhub().conversation.continueInTerminal(agent.id).catch(reportFailure);
+  };
   const ways = wayOut(failure, {
     openTerminal: () =>
       dispatch({
@@ -70,8 +81,7 @@ export function AgentFailure({
         profileId: agent.profileId,
         presentation: "tui",
       }).catch(reportFailure),
-    continueInTerminal: () =>
-      devhub().conversation.continueInTerminal(agent.id).catch(reportFailure),
+    continueInTerminal: continueHere,
   });
 
   const title = agentFailureTitle(failure.code);
@@ -83,6 +93,9 @@ export function AgentFailure({
           type="button"
           className="mac-button"
           onClick={way.run}
+          {...(agent.billing === "api" && way.run === continueHere
+            ? { disabled: true, title: ON_SDK_TERMINAL }
+            : {})}
         >
           {way.label}
         </button>

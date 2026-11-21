@@ -11,6 +11,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { devhub } from "./client";
+import { PopupOpen } from "../popups";
 
 export function RequestButton({
   onSend,
@@ -92,6 +93,7 @@ export function RequestButton({
           role="dialog"
           aria-label="New request"
         >
+          <PopupOpen />
           <p className="orchestrator-request-hint">
             オーケストレーターへの依頼。タスクとして登録されるまで、ボードの「依頼」に出ます。
           </p>

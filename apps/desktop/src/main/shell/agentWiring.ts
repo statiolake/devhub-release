@@ -12,6 +12,12 @@
  * that is converted here, once.
  */
 
+import type { BillingAgent } from "../agent/claudeBilling.js";
+import {
+	sdkBackendCommand,
+	type SdkLaunch,
+} from "../agent/conversation/claude/sdkBackend.js";
+import { DEVHUB_CONTEXT } from "../orchestrator/sessionContext.js";
 import { randomUUID } from "node:crypto";
 import type { PromptCache } from "../../model/conversation.js";
 
@@ -155,10 +161,30 @@ export interface AgentWiringOptions {
 		agentId: AgentId,
 	) => OrchestratorSkill | undefined;
 	/**
+	 * What the session is for, as `DEVHUB_CONTEXT` (`sessionContext.ts`),
+	 * asked at each launch and restart: the start-time hint the service
+	 * reads where the live state says nothing. Absent or undefined: none.
+	 */
+	readonly sessionContext?: (agentId: AgentId) => string | undefined;
+	/**
 	 * What a listing of earlier sessions knows beyond the CLI's store: the
 	 * repository the folder is in, for its other worktrees' sessions, and the
 	 * names people gave the Agents that ran them. Absent lists the folder's.
 	 */
+	/**
+	 * Whether a new Claude session of `agentId` starts on the SDK backend
+	 * (`claudeBilling.ts`): Claude's subscription window is full and the
+	 * order puts the API key next. Asked once, at its launch.
+	 */
+	readonly startsOnApi?: (agentId: AgentId) => boolean;
+	/**
+	 * The SDK backend's launch for a Claude GUI Agent on API billing now
+	 * (`claudeBilling.ts`); undefined: the CLI on the subscription. Asked at
+	 * each start of its host's CLI: launch, restart, rewind, wake.
+	 */
+	readonly claudeBackend?: (agentId: AgentId) => SdkLaunch | undefined;
+	/** Each Claude GUI Agent's reading, every round: the billing decides on it. */
+	readonly observeBilling?: (agent: BillingAgent) => void;
 	readonly listingContext?: (
 		runtime: Runtime,
 		root: string,
@@ -234,6 +260,20 @@ export interface GuiConversations {
 }
 
 export function wireAgents(options: AgentWiringOptions): AgentWiring {
+	/**
+	 * A Claude CLI as the backend its Agent is on now: the CLI itself on the
+	 * subscription, the SDK bridge on API billing (only ever on this Mac).
+	 */
+	const billed = (
+		kind: AgentProfile["kind"],
+		agentId: AgentId,
+		machine: RuntimeId,
+		cli: AgentSessionCommand,
+	): AgentSessionCommand => {
+		if (kind !== "claude" || machine !== "local") return cli;
+		const sdk = options.claudeBackend?.(agentId);
+		return sdk === undefined ? cli : sdkBackendCommand(cli, sdk);
+	};
 	const sessions = new AgentSessions(options.runtimeFor);
 	const registry = new ConversationRegistry();
 	/**
@@ -324,12 +364,16 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const mainsHost = () =>
 			openedLater(async () => {
 				const skilled = await skilledProfile();
+				const directory = await stateDirectory(machine, agentId);
 				return hostOn(
-					new HostLink(
-						options.machineRuntime(machine),
-						await stateDirectory(machine, agentId),
-					),
-					(session) => guiAgentCli(skilled, session),
+					new HostLink(options.machineRuntime(machine), directory),
+					(session) =>
+						billed(
+							profile.kind,
+							agentId,
+							machine,
+							guiAgentCli(skilled, session),
+						),
 				);
 			});
 		const existing = registry.get(agentId);
@@ -378,6 +422,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						instructions: () =>
 							kind === "codex" && prepared
 								? developerInstructions()
+								: undefined,
+						backend: () =>
+							kind === "claude" && machine === "local"
+								? options.claudeBackend?.(agentId)
 								: undefined,
 					},
 				),
@@ -741,9 +789,16 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							await claudeHistory(runtime, profile, workspaceRoot, resumed),
 						);
 					}
+					// A new Claude session starts on the SDK backend while the
+					// subscription's window is full (`claudeBilling.ts`).
+					if (profile.kind === "claude" && machine === "local")
+						options.startsOnApi?.(agentId);
 					command = hostSessionCommand(
 						directory,
-						underShell(guiAgentCli(skilled), shell),
+						underShell(
+							billed(profile.kind, agentId, machine, guiAgentCli(skilled)),
+							shell,
+						),
 					);
 				}
 				await sessions.launch({
@@ -751,7 +806,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					agentId,
 					workspaceId,
 					root: workspaceRoot,
-					command,
+					command: withContext(command, options.sessionContext?.(agentId)),
 				});
 				return { kind: "started" };
 			} catch (failure: unknown) {
@@ -925,6 +980,14 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					conversation.reattach();
 					if (about.kind === "codex") options.engine?.instructionsChanged(id);
 					reading = conversation.facts().observation;
+					if (about.kind === "claude")
+						options.observeBilling?.({
+							agentId: id,
+							name: about.name,
+							status: reading.status,
+							local: machine === "local",
+							limitStop: conversation.facts().observation.limitStop,
+						});
 					send = (text) =>
 						conversation.command({
 							kind: "send",
@@ -1076,7 +1139,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			agentId,
 			workspaceId: workspace.id,
 			root: workspace.root,
-			command: underShell(terminalCommand(profile, skilled.args), shell),
+			command: withContext(
+				underShell(terminalCommand(profile, skilled.args), shell),
+				options.sessionContext?.(agentId),
+			),
 		});
 	};
 
@@ -1293,4 +1359,14 @@ export function cacheKeepSettingsOf(config: Config): CacheKeepSettings {
 		leadSeconds: config.agents.auto_compact_lead_seconds,
 		minTokens: config.agents.auto_compact_min_tokens,
 	};
+}
+
+/** `command` with `DEVHUB_CONTEXT` set to `context`, when there is one. */
+export function withContext(
+	command: AgentSessionCommand,
+	context: string | undefined,
+): AgentSessionCommand {
+	return context === undefined
+		? command
+		: { ...command, env: { ...command.env, [DEVHUB_CONTEXT]: context } };
 }

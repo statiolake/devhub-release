@@ -9,6 +9,7 @@
  */
 
 import {
+	limitStop,
 	conversationActivity,
 	conversationStatus,
 	contextKey,
@@ -33,6 +34,8 @@ export interface ConversationObservation {
 	/** Which context a message sent now lands in (`contextKey`). */
 	readonly contextKey?: string;
 	readonly failure: AgentFailure | undefined;
+	/** Stopped at a usage limit (`limitStop`), with when it resets if the CLI said. */
+	readonly limitStop?: { readonly resetsAt: number | undefined };
 }
 
 const FAILURE_CODES: Readonly<
@@ -95,6 +98,12 @@ export function observeConversation(
 			? { maintenance: true }
 			: {}),
 		contextKey: contextKey(transcript),
+		...(() => {
+			const stop = limitStop(transcript);
+			return stop === undefined
+				? {}
+				: { limitStop: { resetsAt: stop.resetsAt } };
+		})(),
 		promptCache: promptCacheOf(
 			transcript.usage?.promptCache,
 			reading.autoCompactAt,

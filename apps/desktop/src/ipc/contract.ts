@@ -507,6 +507,10 @@ export interface UsageLimitsWire {
 		 * command is not on this Mac, so it cannot be asked.
 		 */
 		readonly note?: UsageNoteWire;
+		/** Claude's extra usage this month, as its usage endpoint last said it. */
+		readonly extraUsage?: ExtraUsageWire;
+		/** Claude only: the API line (`main/agent/apiUsageLine.ts`). */
+		readonly api?: ApiUsageLineWire;
 		/**
 		 * How DevHub's own reader of this CLI's account is doing: when it last
 		 * read the limits, and why its latest attempt gave nothing, when it did
@@ -526,6 +530,63 @@ export interface UsageLimitsWire {
 }
 
 export type UsageNoteWire = "no_plan_limits" | "cli_not_found";
+
+/**
+ * How to put a missing key in DevHub's secret store: the command for this
+ * platform, with the secret name `[claude]` names. Never the key.
+ */
+export interface RegisterKeyWire {
+	readonly key: "api" | "admin";
+	readonly command: string;
+	/** The command reads the key from stdin: paste it, then Enter and Ctrl-D. */
+	readonly stdin?: boolean;
+	/** Where the key is made: "Console > Settings > API keys". */
+	readonly console: string;
+	readonly consoleUrl: string;
+}
+
+/**
+ * The Usage widget's API line in the Claude section, by the hard monthly
+ * limit `[claude] api_monthly_limit_usd` (`docs/claude-billing.md`).
+ */
+export type ApiUsageLineWire =
+	/** No API key is registered: `API: Unavailable`, with how to add one. */
+	| { readonly kind: "unavailable"; readonly register: RegisterKeyWire }
+	/** The limit is $0: DevHub never runs Claude on the API. */
+	| { readonly kind: "off" }
+	/** This month's Console spend, against the limit. */
+	| {
+			readonly kind: "spend";
+			readonly spendUsd: number;
+			readonly limitUsd: number;
+			/** The spend reached the limit: the API is not used. */
+			readonly reached?: boolean;
+	  }
+	/** No spend figure, so the API is not used: a short reason, and how to add the Admin key when that is it. */
+	| {
+			readonly kind: "unknown";
+			readonly reason: string;
+			readonly register?: RegisterKeyWire;
+	  };
+
+/**
+ * A Pro or Max plan's extra usage ("usage credits") this month, from Claude's
+ * usage endpoint (`GET /api/oauth/usage`'s `extra_usage`, through the CLI's
+ * `get_usage`): Anthropic's own figures, not DevHub's estimate. Amounts in
+ * minor units of `currency` (cents for USD).
+ */
+export interface ExtraUsageWire {
+	/** false while extra usage cannot cover sends (off, out of balance, at the limit). */
+	readonly enabled: boolean;
+	/** The monthly spend limit; absent: none set, or not said. */
+	readonly monthlyLimit?: number;
+	readonly used?: number;
+	/** 0–100, as the endpoint says it. */
+	readonly utilization?: number;
+	readonly currency?: string;
+	/** When it was read (epoch ms). */
+	readonly readAt: number;
+}
 
 export interface RepositoryStatusWire {
 	readonly sequence: number;
@@ -611,6 +672,18 @@ export interface EscalationWire {
 			readonly sentAt: number;
 			readonly note?: string;
 		};
+		/**
+		 * Answered by DevHub (its handler or router) for the person, not by
+		 * them (`escalation answer`): who, why, the decision it rests on and
+		 * the undo. Drawn as 「DevHub (処理役) が回答」, for the person to reverse.
+		 */
+		readonly by?: {
+			readonly kind: "handler" | "router";
+			readonly agentId: string;
+			readonly reason: string;
+			readonly decision?: string;
+			readonly undo?: string;
+		};
 	};
 	readonly withdrawn?: {
 		readonly at: number;
@@ -638,6 +711,8 @@ export interface EscalationWire {
 	};
 	/** Raised by DevHub itself, not the orchestrator: shown as such. */
 	readonly byDevhub?: true;
+	/** `--review`: a review of a deliverable (the person's call alone). */
+	readonly review?: true;
 	/** The DevHub rule that raised it (`direct agent=…`, `ladder task=7 …`). */
 	readonly rule?: string;
 	readonly createdAt: number;
@@ -1006,6 +1081,14 @@ export interface OrchestratorBoardWire {
 	readonly tidy?: Readonly<Record<string, string>>;
 	/** `[orchestrator] delivery`: `scratch` when set so; absent: fork. */
 	readonly delivery?: "scratch";
+	/**
+	 * Each trait's profile as DevHub last picked it (`[orchestrator.tiers]`,
+	 * the first usable): `standard` → `claude-sonnet`, or `exhausted`.
+	 */
+	readonly tiers?: readonly {
+		readonly tier: string;
+		readonly profile: string;
+	}[];
 	/** `[orchestrator] review = "on"` with scratch: the router is the reviewer. */
 	readonly review?: "on";
 	/**
@@ -1334,13 +1417,6 @@ export interface LayoutPreviewWire {
 	 * it. See `windowLayout.sidebarRect` and `useSidebarOverlay.ts`.
 	 */
 	readonly sidebarOverlay?: boolean | null;
-	/**
-	 * The Agents page has a picture or page from the Orchestrator's board
-	 * open large over its whole view: its view goes over the conversation
-	 * beside the board while it lasts. `false` or `null` ends it. See
-	 * `LayoutState.agentsOverlay`.
-	 */
-	readonly agentsOverlay?: boolean | null;
 }
 
 /**
@@ -2079,6 +2155,8 @@ export interface SidebarBridge
 	 * listening".
 	 */
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+	/** Put text on the clipboard: the Usage widget's register command. */
+	writeClipboard(text: string): Promise<void>;
 	/** Put a modal on screen. Resolves to the id that closes it again. */
 	openModal(request: ModalRequest): Promise<string>;
 	/** Get rid of a workspace, whatever kind. **The one path**; see above. */
@@ -2126,6 +2204,13 @@ export interface SidebarBridge
 	 * runs the item itself, the way its own buttons would.
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
+	/**
+	 * The Orchestrator row's オーケストレーターを再起動 (`clean` false: its
+	 * session again, the same conversation) and
+	 * オーケストレーターをクリーン再起動 (true: asked first, then a new
+	 * session, `devhub.init` delivered). See `main/orchestrator/restart.ts`.
+	 */
+	restartOrchestrator(clean: boolean): Promise<void>;
 	/**
 	 * The row menu's Copy Link / Copy Markdown Link: a
 	 * `devhub:` link to a row (`model/devhubLink.ts`) on this Mac's clipboard,
@@ -2242,9 +2327,12 @@ export interface AgentsBridge
 	/** Put a modal on screen — an injection to review. */
 	openModal(request: ModalRequest): Promise<string>;
 	/**
-	 * Something opened large over the page (`agentsOverlay`), so main stacks
-	 * this view above the conversation beside the board while it is open.
+	 * Whether a popup is open on this page: while one is, main stacks this
+	 * page's view over every other view of the content, under the layers
+	 * (`LayoutState.popups`, `shell/popups.ts`).
 	 */
+	popupOpen(open: boolean): Promise<void>;
+	/** The board's divider dragged: its share, while the drag lasts. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
 	/**
 	 * Whether a lightbox is open on this page: while one is, Back and
@@ -3032,6 +3120,8 @@ export const CHANNELS = {
 	saveSlidesPdf: "devhub:save-slides-pdf",
 	saveSlideImages: "devhub:save-slide-images",
 	previewLayout: "devhub:preview-layout",
+	/** A page says a popup is open on it, or none is (`reportPopups`). */
+	popupOpen: "devhub:popup-open",
 	/** A page says a lightbox is open on it, or none is (`reportLightboxes`). */
 	lightboxOpen: "devhub:lightbox-open",
 	/** Main asks a page to close its top lightbox: a Back or a Forward. */
@@ -3079,6 +3169,8 @@ export const CHANNELS = {
 	/** A row's context menu, put up by main as a native menu. */
 	showContextMenu: "devhub:show-context-menu",
 	copyDevhubLink: "devhub:copy-devhub-link",
+	/** The Orchestrator row's 再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
+	restartOrchestrator: "devhub:restart-orchestrator",
 	copyText: "devhub:copy-text",
 	/** The Sidebar asking for a tooltip over the window, about one of its rows. */
 	showTooltip: "devhub:show-tooltip",

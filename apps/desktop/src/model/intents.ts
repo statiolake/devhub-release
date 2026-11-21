@@ -624,6 +624,8 @@ export type UserIntent =
     }
   /** The divider between a full Agent and the right area, dragged to `share`. */
   | { readonly type: "resize_side_area"; readonly share: number }
+  /** The title bar's Keep awake switch: keep the Mac from idle sleep, or not. */
+  | { readonly type: "keep_awake"; readonly on: boolean }
   /** The keyboard into one pane on screen — a click into it, or a chord. */
   | { readonly type: "focus_pane"; readonly target: PaneFocusTarget }
   /** `Cmd+Q O`: the next pane on screen. */

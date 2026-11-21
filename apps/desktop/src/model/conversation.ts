@@ -954,8 +954,62 @@ export interface RateLimit {
  * none — an API key, Bedrock — which is an answer, not a failure.
  */
 export type UsageReading =
-  | { readonly kind: "windows"; readonly windows: readonly RateLimit[] }
+  | {
+      readonly kind: "windows";
+      readonly windows: readonly RateLimit[];
+      /** The plan's extra usage this month, when the account said (Claude's `get_usage`). */
+      readonly extraUsage?: ExtraUsage;
+    }
   | { readonly kind: "no_plan_limits" };
+
+/**
+ * A Pro or Max plan's extra usage ("usage credits", `/usage-credits`), as
+ * Claude's usage endpoint (`GET /api/oauth/usage`, through `get_usage`'s
+ * `rate_limits.extra_usage`) says it: what Claude Code spends by itself,
+ * with no API key, once the plan's 5-hour or weekly limit is hit, up to the
+ * monthly spend limit the person set. Amounts are in minor units of
+ * `currency` (cents for USD), as the endpoint sends them.
+ */
+export interface ExtraUsage {
+  /** false while extra usage cannot cover sends: off, out of balance, or at the limit. */
+  readonly enabled: boolean;
+  /** The monthly spend limit; undefined: none set (unlimited) or not said. */
+  readonly monthlyLimit: number | undefined;
+  /** Spent this month. */
+  readonly used: number | undefined;
+  /** 0–100 (above 100 once over), as the endpoint says it. */
+  readonly utilization: number | undefined;
+  /** `USD`; undefined: not said (taken as USD). */
+  readonly currency: string | undefined;
+}
+
+/** What `extraUsageRemaining` reads: the model's or the wire's. */
+export interface ExtraUsageAmounts {
+  readonly enabled: boolean;
+  readonly monthlyLimit?: number | undefined;
+  readonly used?: number | undefined;
+}
+
+/** What is left under the monthly limit, in minor units; undefined: no limit, or not known. */
+export function extraUsageRemaining(
+  extra: ExtraUsageAmounts,
+): number | undefined {
+  if (extra.monthlyLimit === undefined || extra.used === undefined)
+    return undefined;
+  return Math.max(0, extra.monthlyLimit - extra.used);
+}
+
+/**
+ * Whether Claude Code would go on, on extra usage, past the plan's limit:
+ * it is enabled and, with a limit, some of it is left.
+ */
+export function extraUsageRemains(
+  extra: ExtraUsageAmounts | undefined,
+): boolean {
+  if (extra === undefined || !extra.enabled) return false;
+  const remaining = extraUsageRemaining(extra);
+  return remaining === undefined || remaining > 0;
+}
 
 /** A window's name from its length: `5-hour`, `7-day`, `90-minute`. */
 export function rateLimitWindowName(minutes: number): string {

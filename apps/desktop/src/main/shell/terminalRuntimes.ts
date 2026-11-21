@@ -164,7 +164,7 @@ export class TerminalRuntimes {
 			host.resolveProgram(configuredShell, searchPath),
 		]);
 		return new TmuxTerminalRuntime({
-			context: { home, environment },
+			context: { home: await canonicalHome(host, home), environment },
 			tmux:
 				tmux.kind === "unavailable"
 					? { kind: "unavailable", reason: tmux.reason }
@@ -229,4 +229,26 @@ export class TerminalRuntimes {
 
 function basenameOf(configured: string): string {
 	return configured.split("/").at(-1) ?? configured;
+}
+
+/**
+ * The home as the place it is, not as the path that names it.
+ *
+ * The home is the Scratch session's root, and a session's root is identity:
+ * `createSession` refuses a root that canonicalises to somewhere else, and
+ * `sessionMatches` compares roots literally. A HOME reached through a symlink
+ * (a short alias for a deep directory, or macOS's `/var` -> `/private/var`)
+ * then made every bring-up a "conflict" with DevHub's own Scratch. So it is
+ * canonicalised once, here; a home that cannot be resolved stays literal and
+ * is refused as before, with the reason.
+ */
+export async function canonicalHome(
+	host: Pick<Runtime, "realpath">,
+	home: string,
+): Promise<string> {
+	try {
+		return await host.realpath(home);
+	} catch {
+		return home;
+	}
 }

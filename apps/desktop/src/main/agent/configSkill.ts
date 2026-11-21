@@ -44,6 +44,7 @@ export function configSkillText(cli: string): string {
 		const prefix = sectionPrefix(section.keys);
 		return [
 			`### ${section.header}${section.docs === undefined ? "" : ` (${section.docs})`}`,
+			...(section.note === undefined ? [] : [section.note]),
 			...section.keys.map((entry) => keyLine(entry, prefix)),
 		].join("\n");
 	});

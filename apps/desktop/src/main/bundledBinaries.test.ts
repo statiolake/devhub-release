@@ -43,6 +43,8 @@ const SYSTEM_PROGRAMS: Readonly<Record<string, string>> = {
 		"macOS's launcher: starts DevHub.app itself (the devhub launcher)",
 	"/usr/sbin/sysctl": "macOS system memory reading (Task Manager)",
 	"/usr/bin/vm_stat": "macOS system memory reading (Task Manager)",
+	"/usr/bin/security":
+		"the macOS Keychain: DevHub's secret store on macOS (secrets/secretStore.ts), where the Claude API and Admin keys are kept",
 	// The person's, with their credentials and configuration.
 	git: "the person's git: their repositories, config, hooks and credentials",
 	gh: "the person's GitHub CLI: their GitHub sign-in",

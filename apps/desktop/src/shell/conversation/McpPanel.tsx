@@ -33,6 +33,7 @@ import type {
 } from "../../model/conversation";
 import { findUrls } from "../../model/urlText";
 import { useInitialFocus } from "../picker/initialFocus";
+import { usePopup } from "../popups";
 
 export interface McpPanelActions {
   /** Ask the CLI how its MCP servers stand. */
@@ -91,6 +92,8 @@ export function McpPanel({
   const headingId = useId();
   const questionId = useId();
   const sheet = useInitialFocus<HTMLElement>();
+  // A popup: over every view laid over this page while it is open.
+  usePopup();
   const { refresh, reportFailure } = actions;
   // Asked as it opens: what the CLI said last may be a turn old.
   useEffect(() => {

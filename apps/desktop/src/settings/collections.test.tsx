@@ -261,6 +261,8 @@ describe("a collection of agent profiles", () => {
       args: [],
       env: {},
       presentation: "tui",
+      hidden: false,
+      description: "",
     },
     {
       id: "claude",
@@ -270,6 +272,8 @@ describe("a collection of agent profiles", () => {
       args: ["--verbose"],
       env: { TOKEN: "x" },
       presentation: "tui",
+      hidden: false,
+      description: "",
     },
   ];
 
@@ -297,6 +301,8 @@ describe("a collection of agent profiles", () => {
             args: [],
             env: { FIRST: "1", SECOND: "2" },
             presentation: "tui",
+            hidden: false,
+            description: "",
           },
         ],
       }),

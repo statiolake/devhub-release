@@ -41,10 +41,12 @@ import {
   type TokenView,
 } from "../ipc/tokenUsage";
 import type { TaskManagerApi } from "../ipc/taskManager";
+import { extraUsageRemaining } from "../model/conversation";
 import { modelLabel } from "../model/tokenPrices";
 import {
   DEFAULT_SORT,
   TOKEN_COLUMNS,
+  inputParts,
   visibleTokenRows,
   type TokenColumnKey,
   type TokenSort,
@@ -232,13 +234,140 @@ function localInput(ms: number): string {
   return at.toISOString().slice(0, 16);
 }
 
-/** The parts of the input, in the order the bar lays them. */
-const INPUT_PARTS = [
-  { key: "input", label: "Uncached" },
-  { key: "cacheRead", label: "Cache read" },
-  { key: "cacheWrite5m", label: "Cache write 5m" },
-  { key: "cacheWrite1h", label: "Cache write 1h" },
-] as const;
+/** Minor units of a currency (cents for USD), as money. */
+function formatMinor(minor: number, currency: string | undefined): string {
+  const code = currency ?? "USD";
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code,
+    }).format(minor / 100);
+  } catch {
+    return `${(minor / 100).toFixed(2)} ${code}`;
+  }
+}
+
+/**
+ * Claude's extra usage this month ("usage credits", `/usage-credits`): what
+ * Claude Code spends by itself, with no key, past the plan's limit, up to
+ * the monthly spend limit. Anthropic's own figures, from the usage endpoint
+ * the CLI reads (`GET /api/oauth/usage`, `extra_usage`): they count every
+ * use of the plan, in DevHub or not. Not the Max plan's monthly API credits,
+ * which DevHub's Agent SDK backend spends with the API key
+ * (`docs/claude-billing.md`).
+ */
+export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
+  const extra = report.extraUsage;
+  if (extra === undefined) return null;
+  const remaining = extraUsageRemaining(extra);
+  const money = (minor: number | undefined) =>
+    minor === undefined ? "—" : formatMinor(minor, extra.currency);
+  return (
+    <section className="tm-header tk-api" aria-label="Extra usage this month">
+      <div className="tm-header-top">
+        <div className="tm-meter-caption">
+          <span className="tm-key">Extra usage this month</span>
+          <span className="tm-figure">
+            {extra.enabled ? "on" : "off or used up"} · read{" "}
+            {when(extra.readAt, report.takenAt)}
+          </span>
+        </div>
+        <span className="tm-of tk-source">
+          Claude plan's usage credits, from Anthropic's usage endpoint — every
+          use of the plan, not only DevHub's; not the Console's API credits
+        </span>
+      </div>
+      <dl className="tk-figures">
+        <Figure
+          label="Extra usage used"
+          value={money(extra.used)}
+          title="Spent on extra usage this month, as Anthropic's usage endpoint says"
+        />
+        <Figure
+          label="Monthly limit"
+          value={
+            extra.monthlyLimit === undefined
+              ? "none set"
+              : money(extra.monthlyLimit)
+          }
+          title="The monthly spend limit set in Claude's Settings > Usage (/usage-credits)"
+        />
+        <Figure
+          label="Remaining"
+          value={
+            remaining === undefined
+              ? extra.monthlyLimit === undefined && extra.enabled
+                ? "no limit"
+                : "—"
+              : money(remaining)
+          }
+          title="Monthly limit less extra usage used"
+        />
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * The month's API side (`[claude]`): what Anthropic lets DevHub read — the
+ * organization's API spend this month, never a credit balance, which no
+ * endpoint gives — the hard limit less it, and the requests
+ * DevHub's own Agents ran on API billing.
+ */
+export function ApiMonth({ report }: { report: TokenReportWire }) {
+  const api = report.api;
+  if (api === undefined) return null;
+  const { credit, devhub } = api;
+  return (
+    <section className="tm-header tk-api" aria-label="API credit this month">
+      <div className="tm-header-top">
+        <div className="tm-meter-caption">
+          <span className="tm-key">Console API this month</span>
+          <span className="tm-figure">
+            since {when(api.from, report.takenAt)}
+          </span>
+        </div>
+        <span className="tm-of tk-source">
+          {credit.kind === "spend"
+            ? `The Console organization's spend, every key in DevHub or not, from the Admin API's cost report, before credits — not a balance, which Anthropic does not publish${credit.through === undefined ? "" : ` · complete to ${when(credit.through, report.takenAt)}`}`
+            : `No spend figure: ${credit.why}`}
+        </span>
+      </div>
+      <dl className="tk-figures">
+        {credit.kind === "spend" ? (
+          <Figure
+            label="API spend this month"
+            value={formatCost(credit.spendUsd)}
+            title="The organization's API cost this month, from the Admin API's cost report"
+          />
+        ) : (
+          <Figure label="API spend this month" value="—" title={credit.why} />
+        )}
+        {credit.limitUsd === undefined || credit.limitUsd <= 0 ? null : (
+          <Figure
+            label="Remaining of limit"
+            value={
+              credit.kind === "spend" && credit.remainingUsd !== undefined
+                ? formatCost(credit.remainingUsd)
+                : "—"
+            }
+            title={`[claude] api_monthly_limit_usd ${formatCost(credit.limitUsd)} less this month's spend: a hard limit. Once the spend reaches it, DevHub stops choosing the API key and moves Agents on it back to the subscription`}
+          />
+        )}
+        <Figure
+          label="DevHub on API"
+          value={formatTokens(devhub.total)}
+          title="Tokens DevHub's own Agents ran on their Agent SDK backend (the API key) this month"
+        />
+        <Figure
+          label="DevHub est. API cost"
+          value={formatCost(devhub.cost)}
+          title="Estimated at list price, for the requests DevHub's Agents ran on API billing"
+        />
+      </dl>
+    </section>
+  );
+}
 
 function Figure({
   label,
@@ -265,9 +394,9 @@ function Summary({
   view: TokenView;
 }) {
   const { totals, range } = report;
-  const input = totals.processedInput;
-  const share = (n: number) =>
-    input > 0 ? `${((n / input) * 100).toFixed(2)}%` : "0%";
+  const parts = inputParts(totals, view);
+  const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
+  const unit = view === "raw" ? "" : " weighted";
   return (
     <section className="tm-header tk-summary" aria-label="Token totals">
       <div className="tm-header-top">
@@ -327,21 +456,21 @@ function Summary({
       <div
         className="tm-meter tk-input"
         role="img"
-        aria-label={`Input: ${INPUT_PARTS.map((part) => `${part.label} ${formatTokens(totals[part.key])}`).join(", ")}`}
+        aria-label={`Input${unit}: ${parts.map((part) => `${part.label} ${formatTokens(part.amount)} (${percent(part.share)})`).join(", ")}`}
       >
-        {INPUT_PARTS.map((part) =>
-          totals[part.key] > 0 ? (
+        {parts.map((part) =>
+          part.amount > 0 ? (
             <span
               key={part.key}
               data-part={part.key}
-              title={`${part.label}: ${formatTokens(totals[part.key])} (${share(totals[part.key])})`}
-              style={{ width: share(totals[part.key]) }}
+              title={`${part.label}: ${formatTokens(part.amount)}${unit} (${percent(part.share)})`}
+              style={{ width: percent(part.share) }}
             />
           ) : null,
         )}
       </div>
       <ul className="tm-legend" aria-label="Where the input went">
-        {INPUT_PARTS.map((part) => (
+        {parts.map((part) => (
           <li key={part.key}>
             <span
               className="tm-swatch"
@@ -349,7 +478,7 @@ function Summary({
               aria-hidden="true"
             />
             <span className="tm-key">{part.label}</span>
-            <span className="tm-figure">{formatTokens(totals[part.key])}</span>
+            <span className="tm-figure">{formatTokens(part.amount)}</span>
           </li>
         ))}
       </ul>
@@ -726,6 +855,10 @@ export function TokensView({
       ) : (
         <>
           <Summary report={report} view={view} />
+          {report.extraUsage === undefined ? null : (
+            <ExtraUsageMonth report={report} />
+          )}
+          {report.api === undefined ? null : <ApiMonth report={report} />}
           <Sources report={report} />
           <div
             className="tm-table tk-table"

@@ -65,6 +65,7 @@ function harness(defer?: (send: () => void) => void) {
 		restart: unused,
 		resumeElsewhere: unused,
 		terminalSession: unused,
+		answerApiAsk: unused,
 		resolvePaths: unused,
 		readEmbedFile: unused,
 		embedSignature: unused,

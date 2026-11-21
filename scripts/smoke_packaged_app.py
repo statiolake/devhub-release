@@ -221,6 +221,14 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		input_source = app_dir / "out" / "native" / "devhub-input-source"
 		if not os.access(input_source, os.X_OK):
 			faults.append("out/native/devhub-input-source is missing or not executable")
+	sdk = app_dir / "node_modules" / "@anthropic-ai"
+	if not (sdk / "claude-agent-sdk" / "sdk.mjs").is_file():
+		faults.append("the Claude Agent SDK is missing: no Claude Agent can run on the API key")
+	if not os.access(sdk / f"claude-agent-sdk-{platform_name}" / "claude", os.X_OK):
+		faults.append(
+			f"the Claude Agent SDK's Claude Code for {platform_name} is missing or not executable: "
+			"no Claude Agent can run on the API key"
+		)
 	nvim = app_dir / "out" / "nvim" / "bin" / "nvim"
 	if not os.access(nvim, os.X_OK):
 		faults.append("out/nvim/bin/nvim is missing or not executable: no editor can start")

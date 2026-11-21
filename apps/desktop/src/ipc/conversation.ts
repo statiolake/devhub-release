@@ -40,6 +40,7 @@ export const CONVERSATION_CHANNELS = {
 	detach: "devhub:conversation:detach",
 	command: "devhub:conversation:command",
 	continueInTerminal: "devhub:conversation:continue-in-terminal",
+	answerApiAsk: "devhub:conversation:answer-api-ask",
 	continueInGui: "devhub:conversation:continue-in-gui",
 	listSessions: "devhub:conversation:list-sessions",
 	previewSession: "devhub:conversation:preview-session",
@@ -244,6 +245,12 @@ export interface ConversationApi {
 	 * with the reason, while there is no session to resume.
 	 */
 	continueInTerminal(agentId: string): Promise<void>;
+	/**
+	 * Answer Claude's 5-hour-limit question for every Agent stopped at that
+	 * limit: `api` (「API で続ける」) switches them to the API key and goes
+	 * on, `wait` (「待つ」) leaves them for the reset.
+	 */
+	answerApiAsk(agentId: string, choice: "api" | "wait"): Promise<void>;
 	/**
 	 * The mirror, for a terminal Claude or Codex Agent: carry its session on in
 	 * a GUI Agent from the same profile, and stop this one once that one runs.

@@ -24,6 +24,7 @@
     "build:preload": "node scripts/build-preloads.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.326",
     "@marp-team/marp-core": "5.0.2",
     "katex": "0.16.22",
     "mermaid": "11.17.2",

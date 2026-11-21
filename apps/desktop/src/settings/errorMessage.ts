@@ -88,13 +88,13 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
-      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and orchestrator.agent_profile a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_SAVING_INTERVAL_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and each orchestrator.tiers trait (ultralight, light, standard, deep) a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_SAVING_INTERVAL_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
     case "retired_orchestrator_profile":
-      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.agent_profile is still the profile of the agents it starts).";
+      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.tiers.standard is the profile of the agents it starts).";
     case "retired_orchestrator_presentation":
       return "orchestrator.presentation is gone: the orchestrator always runs as a GUI agent, as everything its side starts does.";
-    case "invalid_orchestrator_agent_profile":
-      return "orchestrator.agent_profile names a profile shown as a terminal: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).";
+    case "invalid_orchestrator_tier":
+      return "orchestrator.tiers takes ultralight, light, standard and deep only, each the id of an agent profile shown as a GUI: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).";
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":
@@ -125,6 +125,8 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return 'Option is Meta in DevHub\'s terminals with `true`, the left Option only with `"left"`, or never with `false`.';
     case "invalid_voice_model":
       return '`voice.model` is `"small"` or `"large-v3-turbo"`.';
+    case "invalid_claude":
+      return "`[claude]`: an `_env` key is a variable name other than ANTHROPIC_API_KEY; a `_secret` key is a secret name (lower case letters, digits, `.`, `_`, `-`; at most 64); `api_monthly_budget_usd` is above 0; `api_switch_weekly_percent` is a whole number from 1 to 100.";
     case "invalid_string":
       return "That value cannot contain a null character.";
     case "invalid_keybinding":

@@ -148,6 +148,17 @@ function Panes({
   // is this page's; a GUI orchestrator agent's pane is the Conversations
   // page's, which main lays right of the board.
   const orchestrator = layout.kind === "orchestrator" && presentation === "tui";
+  // A GUI orchestrator's conversation is the Conversations page's view, laid
+  // over this page's pane: a place this page draws nothing while one of its
+  // popups lifts its view over that one (`popups.ts`).
+  const conversationOver =
+    orchestrator &&
+    state.snapshot.workspaces.some((workspace) =>
+      workspace.agents.some(
+        (agent) =>
+          `agent:${agent.id}` === activeKey && agent.presentation === "gui",
+      ),
+    );
   // The Conversations page's half of the Orchestrator row: the orchestrator's
   // conversation, and its forks under its composer.
   const forkPane =
@@ -166,7 +177,10 @@ function Panes({
       data-orchestrator={orchestrator ? "true" : undefined}
     >
       {orchestrator ? <OrchestratorBoard snapshot={state.snapshot} /> : null}
-      <div className="agents-main">
+      <div
+        className="agents-main"
+        data-laid-over={conversationOver ? "" : undefined}
+      >
         {forkPane === undefined ? null : (
           <ForkPaneHeader
             fork={forks.find((one) => one.agentId === forkPane)}

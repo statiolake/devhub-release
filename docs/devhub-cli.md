@@ -40,7 +40,8 @@ The Go command does what the client half did, and nothing the app does:
 - parse the command line except `--tell`'s words, with the same messages and
   exit statuses (`0`, `1` for a failure DevHub reported, `2` for a command
   line it refused);
-- build the request, with `DEVHUB_ORIGIN` and `DEVHUB_MACHINE` carried as
+- build the request, with `DEVHUB_ORIGIN`, `DEVHUB_MACHINE` and (for `--tell`) `DEVHUB_CONTEXT`
+  (the session's role and subject, `docs/orchestrator.md`) carried as
   they arrived and relative paths made absolute where they were typed;
 - `devhub -`: spool stdin to a 0600 file and open that;
 - `--wait`: make the marker before the open, look at it every 250 ms, ping
