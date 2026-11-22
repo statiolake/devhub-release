@@ -27,9 +27,10 @@
  *
  * The limit is `[claude] api_monthly_limit_usd`, a hard one (`apiAllowance`
  * in `apiSpend.ts`): 0, the default, never uses the API; above 0, the API is
- * used only while the Console's spend this month (Admin key) is known and
- * below it. Unknown spend (no Admin key, refused) is no API. Once the API is
- * not allowed, nothing switches to it, Agents on it go back to the CLI when
+ * used only while DevHub's tracked spend this month (its own Agents'
+ * API-billed requests at list price, `apiSpend.ts`) is below it, and not
+ * while the API reports the credit balance too low. Once the API is not
+ * allowed, nothing switches to it, Agents on it go back to the CLI when
  * idle, and one notice says why.
  *
  * What is detectable:
@@ -65,7 +66,6 @@ import {
 } from "./conversation/agentRecords.js";
 
 export {
-	adminKeySource,
 	apiKeySource,
 	describeSource,
 	type ApiKeySource,
@@ -116,10 +116,22 @@ export interface BillingFacts {
 	readonly extraUsageRemains: boolean;
 }
 
-/** The order: subscription, then API (below the limit), then extra usage, then API (below the limit). */
+/** A key readable and the hard monthly limit allowing the API now. */
+export function apiUsable(
+	facts: Pick<BillingFacts, "keyed" | "apiAllowed">,
+): boolean {
+	return facts.keyed && facts.apiAllowed;
+}
+
+/**
+ * The order: subscription, then API (below the limit), then extra usage, then
+ * API (below the limit). For one Claude Agent, which has no other profile.
+ * Tier sessions apply it across profiles: every plan of the chain first, then
+ * this order's paid routes (`paidRouteFrom`, `model/tierUsability.ts`).
+ */
 export function billingChoice(facts: BillingFacts): BillingChoice {
 	if (!facts.windowFull) return "subscription";
-	const api = facts.keyed && facts.apiAllowed;
+	const api = apiUsable(facts);
 	if (api && facts.apiBeforeExtraUsage) return "api";
 	if (facts.extraUsageRemains) return "extra-usage";
 	return api ? "api" : "subscription";
@@ -223,15 +235,38 @@ export interface BillingAgent {
 	readonly agentId: string;
 	readonly name: string;
 	readonly status: AgentStatus;
-	/** On this Mac: the only place the SDK backend runs. */
-	readonly local: boolean;
+	/** The machine it runs on (`runtimeIdFor`); `"local"`, this Mac, is the only place the SDK backend runs. */
+	readonly machine: string;
+	/** The CLI session it runs, as its conversation says; undefined: not known yet. */
+	readonly session: string | undefined;
 	/** Stopped at a usage limit, with when it resets if the CLI said. */
 	readonly limitStop: { readonly resetsAt: number | undefined } | undefined;
+	/** Its latest turn was refused: the organization has no API credit left. */
+	readonly creditStop?: boolean;
 }
 
-/** A stretch of time one Agent ran on API billing; open while `to` is undefined. */
+/** A Claude session on a machine: where a period's requests are written. */
+export interface PeriodSession {
+	readonly machine: string;
+	readonly id: string;
+}
+
+/**
+ * A stretch of time one Agent ran on API billing, and the session it ran
+ * then; open while `to` is undefined.
+ *
+ * The session is what bills: a request counts as API-billed when its
+ * session's period covers its time (`billedAt`), whether its Agent is still
+ * open or not. A period opens with the session its Agent was last seen
+ * running, or none for a new session, which the next round's sighting fills
+ * in from the period's start; a different session seen while it is open
+ * closes it and opens the next on that session (`#claim`). A period without
+ * one — opened before a session was seen, or kept from before periods
+ * carried one — bills nothing.
+ */
 export interface ApiPeriod {
 	readonly agentId: string;
+	readonly session?: PeriodSession;
 	readonly from: number;
 	readonly to?: number;
 }
@@ -273,6 +308,11 @@ export interface ClaudeBillingOptions {
 	readonly extraUsageRemains?: () => boolean;
 	/** Whether the hard monthly limit allows the API now (`apiAllowance`); absent: it does. */
 	readonly apiAllowance?: () => ApiAllowance;
+	/**
+	 * An Agent on API was refused for want of credit: the API is unusable
+	 * (`apiAllowance` then says so) until the state clears.
+	 */
+	readonly creditExhausted?: () => void;
 	readonly now: () => number;
 	/** A line for the log: never the key, which main never holds. */
 	readonly log: (line: string) => void;
@@ -300,17 +340,24 @@ export class ClaudeBilling {
 	#blockedNoticed = false;
 
 	#periods: ApiPeriod[];
+	/** The session each Agent was last seen running, by a round. */
+	readonly #seen = new Map<string, PeriodSession>();
 
 	constructor(options: ClaudeBillingOptions) {
 		this.#options = options;
 		this.#periods = [...(options.periods?.load() ?? [])];
 	}
 
-	/** Whether the Agent's requests at `at` were API-billed: the Task Manager's tally. */
-	billedAt(agentId: string, at: number): boolean {
+	/**
+	 * Whether a request of `session` on `machine` at `at` was API-billed: some
+	 * period ran on that session then. The one test of DevHub's API spend and
+	 * the Task Manager's tally (`apiBilledTotals`).
+	 */
+	billedAt(machine: string, session: string, at: number): boolean {
 		return this.#periods.some(
 			(period) =>
-				period.agentId === agentId &&
+				period.session?.machine === machine &&
+				period.session.id === session &&
 				period.from <= at &&
 				(period.to === undefined || at <= period.to),
 		);
@@ -318,14 +365,44 @@ export class ClaudeBilling {
 
 	#open(agentId: string): void {
 		const now = this.#options.now();
+		const session = this.#seen.get(agentId);
 		this.#periods = [
 			...this.#periods.filter(
 				(period) =>
 					period.to === undefined || period.to > now - PERIODS_KEPT_MS,
 			),
-			{ agentId, from: now },
+			{ agentId, ...(session === undefined ? {} : { session }), from: now },
 		];
 		this.#options.periods?.save(this.#periods);
+	}
+
+	/**
+	 * The session a round saw the Agent run: its open period, if any, bills
+	 * it — the period without one from its start, a period on another session
+	 * closed now and the next opened on this one.
+	 */
+	#claim(agent: BillingAgent): void {
+		if (agent.session === undefined) return;
+		const session = { machine: agent.machine, id: agent.session };
+		this.#seen.set(agent.agentId, session);
+		const open = this.#periods.find(
+			(period) => period.agentId === agent.agentId && period.to === undefined,
+		);
+		if (
+			open === undefined ||
+			(open.session?.machine === session.machine &&
+				open.session.id === session.id)
+		)
+			return;
+		if (open.session === undefined) {
+			this.#periods = this.#periods.map((period) =>
+				period === open ? { ...period, session } : period,
+			);
+			this.#options.periods?.save(this.#periods);
+			return;
+		}
+		this.#close(agent.agentId);
+		this.#open(agent.agentId);
 	}
 
 	#close(agentId: string): void {
@@ -367,6 +444,16 @@ export class ClaudeBilling {
 			apiAllowed: this.#allowance().allowed,
 			extraUsageRemains: this.#options.extraUsageRemains?.() ?? false,
 		};
+	}
+
+	/**
+	 * Whether the API key may be used now: `api_switch` on, a key readable and
+	 * the hard monthly limit allowing it (`apiAllowance`: a limit above $0 and
+	 * this month's spend known and below it). The one test both `billingChoice`
+	 * and the tiers' paid pass (`viaApi`, `tierUsability.ts`) go by.
+	 */
+	apiUsable(): boolean {
+		return apiUsable(this.facts());
 	}
 
 	/** What a new Claude session, or an idle Agent's next turn, is billed to now. */
@@ -647,12 +734,17 @@ export class ClaudeBilling {
 
 	/** One Claude GUI Agent, read by a round. */
 	observe(agent: BillingAgent): void {
+		this.#claim(agent);
 		if (this.#switching.has(agent.agentId)) return;
 		const record = this.#options.records.get(agent.agentId);
+		// No credit left: the API is out for every Agent; this one goes back
+		// once idle, by the allowance, with the one notice.
+		if (record !== undefined && agent.creditStop === true)
+			this.#options.creditExhausted?.();
 		const { enabled, source } = this.#options.settings();
 		this.#expireAsks();
 		if (record === undefined) {
-			if (!enabled || source === undefined || !agent.local) {
+			if (!enabled || source === undefined || agent.machine !== "local") {
 				this.#unask(agent.agentId);
 				return;
 			}
@@ -721,9 +813,18 @@ export class ClaudeBilling {
 		this.#recover(agent, why, !missing && !blocked);
 	}
 
-	/** The Agent is gone: its record with it. */
-	forget(agentId: string): void {
-		this.#options.records.set(agentId, undefined);
+	/**
+	 * The Agents open now: a gone Agent's time on API ends with it, so its
+	 * session bills nothing after (resumed later on the subscription, say).
+	 * Its record goes with the record store's own `prune`.
+	 */
+	follow(open: ReadonlySet<string>): void {
+		for (const agentId of this.#seen.keys())
+			if (!open.has(agentId)) this.#seen.delete(agentId);
+		const gone = this.#periods.filter(
+			(period) => period.to === undefined && !open.has(period.agentId),
+		);
+		for (const period of gone) this.#close(period.agentId);
 	}
 
 	#recovered(record: ApiBillingRecord): boolean {

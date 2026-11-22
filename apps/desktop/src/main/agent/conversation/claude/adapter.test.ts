@@ -2583,13 +2583,29 @@ describe("the model a session reports, against the models the handshake listed",
 		expect(adapter.transcript.session.effort.current).toBe("xhigh");
 	});
 
-	it("is forgotten by a CLI started again, which keeps the model: -p sets /effort for its process only", () => {
+	it("is forgotten by a CLI started again with no --effort, which keeps the model: -p sets /effort for its process only", () => {
 		const adapter = started(WITH_1M, "claude-opus-5-5[1m]");
 		adapter.received(init({ model: "claude-opus-5-5[1m]", effort: "xhigh" }));
 		expect(adapter.transcript.session.effort.current).toBe("xhigh");
 		adapter.received(RESTART_MARK);
 		expect(adapter.transcript.session.model.current).toBe("opus[1m]");
 		expect(adapter.transcript.session.effort.current).toBeUndefined();
+	});
+
+	it("is the model and effort its command line starts it on, before the CLI names them on a first turn", () => {
+		const adapter = new ClaudeAdapter("boot", {
+			model: "sonnet",
+			effort: "high",
+		});
+		answer(adapter, adapter.opening(), WITH_1M);
+		expect(adapter.transcript.session.model.current).toBe("sonnet");
+		expect(adapter.transcript.session.effort.current).toBe("high");
+		// What the session then says it runs at wins.
+		adapter.received(init({ model: "claude-sonnet-5", effort: "low" }));
+		expect(adapter.transcript.session.effort.current).toBe("low");
+		// A CLI started again starts on its --effort again.
+		adapter.received(RESTART_MARK);
+		expect(adapter.transcript.session.effort.current).toBe("high");
 	});
 
 	it("offers no effort, and says nothing, for a listed model that takes none", () => {

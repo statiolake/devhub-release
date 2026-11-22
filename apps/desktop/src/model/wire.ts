@@ -503,6 +503,7 @@ export function snapshotWire(
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
     ...(workspace.managed ? { managed: true as const } : {}),
+    ...(workspace.pinned ? { pinned: true as const } : {}),
     ...(workspace.sideTab === "browser" ? { sideTab: "browser" as const } : {}),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined

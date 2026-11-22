@@ -190,15 +190,28 @@ let contextsOpen = 0;
 /** What `getUserMedia` answers; a test may hold it back. */
 let openMicrophone: () => Promise<unknown>;
 
-const stream = {
-  getTracks: () => [{ stop: () => void tracksStopped++ }],
-};
+/**
+ * This test's microphone. Each test has its own, so a recording an earlier
+ * test left starting — whose microphone opens, and is stopped, only after
+ * that test unmounted — is not counted against this one.
+ */
+let stream: { getTracks: () => { stop: () => void }[] };
 
 function installAudio() {
   processor = undefined;
   tracksStopped = 0;
   contextsOpen = 0;
-  openMicrophone = () => Promise.resolve(stream);
+  const mine = {
+    getTracks: () => [
+      {
+        stop: () => {
+          if (stream === mine) tracksStopped += 1;
+        },
+      },
+    ],
+  };
+  stream = mine;
+  openMicrophone = () => Promise.resolve(mine);
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
     value: {

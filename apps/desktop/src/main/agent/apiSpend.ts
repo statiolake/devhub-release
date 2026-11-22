@@ -1,192 +1,126 @@
 /**
- * This month's Anthropic API spend, for the Task Manager (`ApiCreditWire`).
+ * This month's API spend, as DevHub tracks it (`docs/claude-billing.md`).
  *
- * What Anthropic offers, as of this writing (platform.claude.com, "Usage and
- * Cost Analytics API" and the legacy "Usage and Cost API"): no endpoint for
- * the Console's prepaid credit balance. There is the organization's cost by
- * day — `GET /v1/organizations/analytics/cost` (beta
- * `analytics-usage-cost-2026-08-24`), and the legacy
- * `GET /v1/organizations/cost_report` — read only with an Admin API key
- * (`sk-ant-admin…`), with `amount` as a decimal string in cents, after
- * discounts and before credits, landing hours late. So DevHub shows "API spend
- * this month", and the hard limit `[claude] api_monthly_limit_usd` less it,
- * and says which it is. It is never called a balance.
+ * The figure is DevHub's own: the requests its Claude Agents ran on the API
+ * (Agent SDK) backend this month — each request of a session at a time a
+ * period in `api-periods.json` ran that session on API (`claudeBilling.ts`
+ * `billedAt`) — priced at list price (`model/tokenPrices.ts`). Each sum reads
+ * the transcripts anew (`TokenUsageService.apiBilledCost`). It counts only DevHub's own use of the
+ * key: anything else spending on the same key or organization is not in it.
  *
- * The Admin key is read from the source `[claude]` names (DevHub's secret
- * store, or an environment variable of DevHub's) at each reading, used for that request
- * only and never kept, logged or sent to a page.
+ * Anthropic's Admin API (the cost report) is not used: it needs an Admin key
+ * the organization may not be able to make, and it lands hours late.
+ *
+ * The month is the calendar month in UTC (`startOfMonthUtc`): the plan's
+ * billing cycle is not something DevHub can read, and the Console bills API
+ * usage by calendar month.
  */
 
-import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
 import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
 import { startOfMonthUtc } from "../../model/tokenReport.js";
-import { describeSource, type ApiKeySource } from "./apiKeySource.js";
 
-export const ANALYTICS_COST_URL =
-	"https://api.anthropic.com/v1/organizations/analytics/cost";
-export const LEGACY_COST_URL =
-	"https://api.anthropic.com/v1/organizations/cost_report";
-const ANALYTICS_BETA = "analytics-usage-cost-2026-08-24";
+/** How long a summed figure is kept before it is summed again. */
+export const SPEND_KEPT_MS = 30_000;
 
-/** The data lands hours late: reading more often than this tells nothing new. */
-export const SPEND_REFRESH_MS = 15 * 60 * 1000;
-
-/** Read a secret from its source; undefined: not there. */
-export type SecretReader = (
-	source: ApiKeySource,
-) => Promise<string | undefined>;
-
-export const readSecret: SecretReader = async (source) => {
-	switch (source.kind) {
-		case "env": {
-			const value = process.env[source.name];
-			return value === undefined || value === "" ? undefined : value;
-		}
-		case "file": {
-			// The same checks as the store's own reader: 0600, or refused.
-			const stat = await fs.stat(source.path).catch(() => undefined);
-			if (stat === undefined || (stat.mode & 0o077) !== 0) return undefined;
-			const value = (await fs.readFile(source.path, "utf8")).trim();
-			return value === "" ? undefined : value;
-		}
-		case "keychain":
-			return new Promise((resolve) => {
-				execFile(
-					"/usr/bin/security",
-					["find-generic-password", "-s", source.service, "-w"],
-					{ timeout: 10_000 },
-					(error, stdout) => {
-						const value = String(stdout).trim();
-						resolve(error !== null || value === "" ? undefined : value);
-					},
-				);
-			});
-	}
-};
-
-/** Every `amount` under `value`, in cents (the reports' unit). */
-export function sumAmounts(value: unknown): number {
-	if (Array.isArray(value))
-		return value.reduce<number>((sum, one) => sum + sumAmounts(one), 0);
-	if (typeof value !== "object" || value === null) return 0;
-	let sum = 0;
-	for (const [key, inner] of Object.entries(value)) {
-		if (key === "amount") {
-			const cents =
-				typeof inner === "string"
-					? Number(inner)
-					: typeof inner === "number"
-						? inner
-						: typeof inner === "object" && inner !== null && "value" in inner
-							? Number((inner as { value: unknown }).value)
-							: Number.NaN;
-			if (Number.isFinite(cents)) sum += cents;
-		} else if (key !== "list_amount") sum += sumAmounts(inner);
-	}
-	return sum;
-}
-
-interface CostPage {
-	readonly data?: unknown;
-	readonly has_more?: boolean;
-	readonly next_page?: string | null;
-	readonly data_refreshed_at?: string | null;
-}
+/**
+ * How long "no credit left" holds before one trial is allowed: the next
+ * choice of the API tries again, and a refusal sets it again.
+ */
+export const CREDIT_RECHECK_MS = 6 * 60 * 60 * 1000;
 
 export interface SpendOptions {
-	readonly source: () => ApiKeySource | undefined;
+	/** `[claude] api_monthly_limit_usd`. */
 	readonly limit: () => number;
-	/** A reading landed: whatever shows it redraws. */
-	readonly changed?: () => void;
-	readonly read?: SecretReader;
-	readonly fetch?: typeof fetch;
+	/** DevHub's API-billed cost from `from` to `now`, in USD. */
+	readonly spend: (from: number, now: number) => number;
 	readonly now?: () => number;
-	readonly log?: (line: string) => void;
 }
 
-/** The month's spend, read at most every `SPEND_REFRESH_MS`, last reading kept. */
+/** The month's tracked spend against the limit, summed at most every `SPEND_KEPT_MS`. */
 export class ApiSpend {
 	readonly #options: SpendOptions;
-	#last: ApiCreditWire | undefined;
-	#readAt = 0;
-	#reading: Promise<void> | undefined;
+	#kept:
+		| { readonly from: number; readonly at: number; readonly usd: number }
+		| undefined;
+	/** The API refused for want of credit: when, and the tracked spend then. */
+	#exhausted: { readonly at: number; readonly spendUsd: number } | undefined;
 
 	constructor(options: SpendOptions) {
 		this.#options = options;
 	}
 
-	/** What is known now; a reading is started when the last is stale. */
 	current(): ApiCreditWire {
 		const now = (this.#options.now ?? Date.now)();
-		if (now - this.#readAt >= SPEND_REFRESH_MS) void this.refresh();
+		const from = startOfMonthUtc(now);
+		const kept = this.#kept;
+		if (
+			kept === undefined ||
+			kept.from !== from ||
+			now - kept.at >= SPEND_KEPT_MS
+		)
+			this.#kept = {
+				from,
+				at: now,
+				usd: Math.max(0, this.#options.spend(from, now)),
+			};
 		const limit = this.#options.limit();
-		const last = this.#last;
-		if (last === undefined)
-			return {
-				kind: "unavailable",
-				why:
-					this.#options.source() === undefined
-						? "no Admin API key is named ([claude] admin_key_secret or admin_key_env)"
-						: "not read yet",
-				limitUsd: limit,
-			};
-		return withLimit(last, limit);
+		const spendUsd = this.#kept!.usd;
+		const out = this.#exhausted;
+		// "No credit left" holds until the month rolls over, a request on the
+		// API succeeds again (the tracked spend rises), the re-check time
+		// passes (one trial), or the person re-checks.
+		if (
+			out !== undefined &&
+			(out.at < from ||
+				spendUsd > out.spendUsd + 1e-9 ||
+				now - out.at >= CREDIT_RECHECK_MS)
+		)
+			this.#exhausted = undefined;
+		return {
+			from,
+			spendUsd,
+			limitUsd: limit,
+			remainingUsd: limit - spendUsd,
+			...(this.#exhausted === undefined
+				? {}
+				: { exhausted: { at: this.#exhausted.at } }),
+		};
 	}
 
-	/** Read the spend now (one reading at a time). */
-	refresh(): Promise<void> {
-		this.#reading ??= this.#read().finally(() => {
-			this.#reading = undefined;
-			this.#options.changed?.();
-		});
-		return this.#reading;
+	/** Sum again at the next `current()`. */
+	invalidate(): void {
+		this.#kept = undefined;
 	}
 
-	async #read(): Promise<void> {
+	/** The API refused a request: the organization has no credit left. */
+	creditExhausted(): void {
+		if (this.#exhausted !== undefined) return;
 		const now = (this.#options.now ?? Date.now)();
-		this.#readAt = now;
-		const source = this.#options.source();
-		if (source === undefined) {
-			this.#last = undefined;
-			return;
-		}
-		const key = await (this.#options.read ?? readSecret)(source);
-		if (key === undefined) {
-			this.#last = {
-				kind: "unavailable",
-				why: `the Admin API key could not be read from ${describeSource(source)}`,
-			};
-			return;
-		}
-		try {
-			this.#last = await monthSpend(this.#options.fetch ?? fetch, key, now);
-		} catch (error: unknown) {
-			const why = error instanceof Error ? error.message : String(error);
-			this.#options.log?.(
-				`[api-spend] the cost report could not be read: ${why}`,
-			);
-			this.#last = { kind: "unavailable", why };
-		}
+		this.#kept = undefined;
+		this.#exhausted = { at: now, spendUsd: this.current().spendUsd };
 	}
-}
 
-function withLimit(credit: ApiCreditWire, limit: number): ApiCreditWire {
-	if (credit.kind === "unavailable") return { ...credit, limitUsd: limit };
-	return { ...credit, limitUsd: limit, remainingUsd: limit - credit.spendUsd };
+	/** Whether "no credit left" holds now. */
+	get exhausted(): boolean {
+		return this.current().exhausted !== undefined;
+	}
+
+	/** The person re-checks: the API may be tried again at once. */
+	recheck(): void {
+		this.#exhausted = undefined;
+	}
 }
 
 /**
  * Whether the API backend may be chosen now, by the hard monthly limit
- * (`[claude] api_monthly_limit_usd`): never at a limit of 0; never while this
- * month's spend is unknown, since a hard limit cannot be kept without it;
- * never once the spend reaches it. `blocked` says why, for a notice and the log.
+ * (`[claude] api_monthly_limit_usd`): never at a limit of 0; never once the
+ * tracked spend reaches it. `blocked` says why, for a notice and the log.
  */
 export type ApiAllowance =
 	| { readonly allowed: true }
 	| {
 			readonly allowed: false;
-			readonly why: "limit-zero" | "unknown" | "reached";
+			readonly why: "limit-zero" | "unknown" | "reached" | "credit";
 			readonly blocked: string;
 	  };
 
@@ -200,93 +134,18 @@ export function apiAllowance(
 			why: "limit-zero",
 			blocked: "the monthly API limit is $0 ([claude] api_monthly_limit_usd)",
 		};
-	if (credit.kind !== "spend")
+	if (credit.exhausted !== undefined)
 		return {
 			allowed: false,
-			why: "unknown",
-			blocked: `this month's API spend is unknown (${spendProblem(credit.why)}), so the monthly limit cannot be kept`,
+			why: "credit",
+			blocked:
+				"the API refused a request: the organization's credit balance is too low",
 		};
 	if (credit.spendUsd >= limit)
 		return {
 			allowed: false,
 			why: "reached",
-			blocked: `this month's API spend reached the monthly limit of $${limit.toFixed(2)}`,
+			blocked: `DevHub's tracked API spend this month reached the monthly limit of $${limit.toFixed(2)}`,
 		};
 	return { allowed: true };
-}
-
-/**
- * A short reason for an unknown spend, from fixed words only (never the key,
- * never a response body): what the Usage widget shows in brackets.
- */
-export function spendProblem(why: string): string {
-	if (/no Admin API key is named|could not be read from/.test(why))
-		return "Register Admin Key";
-	if (/HTTP (401|403)\b/.test(why)) return "Admin key refused";
-	if (/HTTP 429\b/.test(why)) return "rate limited";
-	if (/HTTP \d+/.test(why)) return "cost report failed";
-	if (why === "not read yet") return "not read yet";
-	return "cost report unreachable";
-}
-
-/**
- * The organization's spend from the start of `now`'s month (UTC): the
- * analytics endpoint, or the legacy cost report where it is refused.
- */
-export async function monthSpend(
-	fetcher: typeof fetch,
-	key: string,
-	now: number,
-): Promise<ApiCreditWire> {
-	const from = new Date(startOfMonthUtc(now)).toISOString();
-	const headers = {
-		"x-api-key": key,
-		"anthropic-version": "2023-06-01",
-	};
-	const pages = async (
-		url: (page: string | undefined) => string,
-		extra: Record<string, string>,
-	) => {
-		let cents = 0;
-		let through: number | undefined;
-		let page: string | undefined;
-		for (let tries = 0; tries < 50; tries += 1) {
-			const response = await fetcher(url(page), {
-				headers: { ...headers, ...extra },
-			});
-			if (!response.ok)
-				throw new Error(
-					`the cost report answered HTTP ${String(response.status)}`,
-				);
-			const body = (await response.json()) as CostPage;
-			cents += sumAmounts(body.data);
-			if (typeof body.data_refreshed_at === "string")
-				through = Date.parse(body.data_refreshed_at);
-			if (body.has_more !== true || !body.next_page) break;
-			page = body.next_page;
-		}
-		return { cents, through };
-	};
-	let read: { cents: number; through: number | undefined };
-	try {
-		read = await pages(
-			(page) =>
-				`${ANALYTICS_COST_URL}?starting_at=${encodeURIComponent(from)}&limit=1000${page === undefined ? "" : `&page=${encodeURIComponent(page)}`}`,
-			{ "anthropic-beta": ANALYTICS_BETA },
-		);
-	} catch {
-		read = await pages(
-			(page) =>
-				`${LEGACY_COST_URL}?starting_at=${encodeURIComponent(from)}&bucket_width=1d&limit=31${page === undefined ? "" : `&page=${encodeURIComponent(page)}`}`,
-			{},
-		);
-	}
-	return {
-		kind: "spend",
-		spendUsd: read.cents / 100,
-		...(read.through === undefined || Number.isNaN(read.through)
-			? {}
-			: { through: read.through }),
-		readAt: now,
-	};
 }

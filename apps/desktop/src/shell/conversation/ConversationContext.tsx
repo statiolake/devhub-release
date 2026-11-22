@@ -109,21 +109,17 @@ export interface ConversationActions {
   /** Pick one of `SessionFacts[setting].choices` by its id. */
   readonly setSetting: (setting: SettingName, id: string) => Promise<void>;
   /**
-   * The model and effort a new session of the Agent's CLI starts on, and
-   * where each comes from; the effort for `model` (a full model name), when
-   * known. `undefined` for a CLI whose defaults DevHub does not read.
+   * The model and effort a new session of the Agent's profile starts on,
+   * and who says each. `undefined` for a CLI DevHub names neither for.
    */
-  readonly cliDefaults: (
-    model: string | undefined,
-  ) => Promise<CliDefaults | undefined>;
+  readonly cliDefaults: () => Promise<CliDefaults | undefined>;
   /**
-   * Make `value` the CLI's default `setting` for new sessions, in its user
-   * settings (an effort saved for `model`). This session is not changed.
+   * Make `value` the CLI's default `setting` for new sessions, in DevHub's
+   * `settings.toml` (`[agents.<cli>]`). This session is not changed.
    */
   readonly setCliDefault: (
     setting: "model" | "effort",
     value: string,
-    model: string | undefined,
   ) => Promise<void>;
   /** Open the picker of earlier sessions this Agent can go on with (`/resume`). */
   readonly openResume: () => void;

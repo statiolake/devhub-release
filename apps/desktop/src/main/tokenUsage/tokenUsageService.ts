@@ -29,6 +29,7 @@ import {
 } from "../../model/tokenIndex.js";
 import {
 	apiBilledTotals,
+	type ApiBilled,
 	buildTokenReport,
 	startOfMonthUtc,
 	resolveRange,
@@ -88,8 +89,8 @@ export interface TokenReportContext {
 		cli: string,
 		session: string,
 	) => SessionOwner | undefined;
-	/** Whether an Agent ran on API billing at a time; with `apiCredit`, the report carries `api`. */
-	readonly apiBilled?: (agentId: string, at: number) => boolean;
+	/** Whether a session's request at a time was API-billed; with `apiCredit`, the report carries `api`. */
+	readonly apiBilled?: ApiBilled;
 	/** The month's API credit as last read (`apiSpend.ts`). */
 	readonly apiCredit?: ApiCreditWire;
 	/** Claude's extra usage this month, as its usage endpoint last said. */
@@ -242,6 +243,27 @@ export class TokenUsageService {
 		session: string,
 	): SessionOwner | undefined {
 		return this.#owners.get(ownerKey(machine, cli, session));
+	}
+
+	/**
+	 * What DevHub's own Agents' API-billed requests cost between `from` and
+	 * `to`, at list price (`tokenPrices.ts`): only requests `billed` (the
+	 * periods on API and their sessions, `api-periods.json`) — DevHub's own
+	 * use, nothing else.
+	 *
+	 * Summed from what is read so far, at once, and a reading is started (or
+	 * joined) so the next sum follows new requests: the spend never waits for
+	 * the Task Manager to ask for a report. A source the reading fails on says
+	 * so with its source (`problem`), as a report's reading does.
+	 */
+	apiBilledCost(from: number, to: number, billed: ApiBilled): number {
+		void this.refresh();
+		return apiBilledTotals({
+			records: this.#index.records(),
+			billed,
+			from,
+			to,
+		}).cost;
 	}
 
 	/** One reading: this Mac's folders, and the hosts' when they are due. */
@@ -510,7 +532,6 @@ export class TokenUsageService {
 				credit: apiCredit,
 				devhub: apiBilledTotals({
 					records: this.#index.records(),
-					ownerOf,
 					billed: apiBilled ?? (() => false),
 					from,
 					to: now,

@@ -1,141 +1,145 @@
 import { describe, expect, it } from "vitest";
-import { ApiSpend, monthSpend, sumAmounts } from "./apiSpend.js";
+import type { IndexedRecord } from "../../model/tokenIndex.js";
+import { apiBilledTotals } from "../../model/tokenReport.js";
+import {
+	ApiSpend,
+	CREDIT_RECHECK_MS,
+	SPEND_KEPT_MS,
+	apiAllowance,
+} from "./apiSpend.js";
+import { billingChoice } from "./claudeBilling.js";
 
-const ADMIN = "sk-ant-admin01-SECRET";
 const NOW = Date.UTC(2026, 10, 21, 12);
+const MONTH = Date.UTC(2026, 10, 1);
 
-function fakeFetch(
-	answers: readonly { status: number; body?: unknown }[],
-	seen: { url: string; headers: Record<string, string> }[],
-): typeof fetch {
-	let index = 0;
-	return (async (url: string, init?: { headers?: Record<string, string> }) => {
-		seen.push({ url: String(url), headers: init?.headers ?? {} });
-		const answer = answers[Math.min(index, answers.length - 1)]!;
-		index += 1;
-		return {
-			ok: answer.status >= 200 && answer.status < 300,
-			status: answer.status,
-			json: async () => answer.body,
-		};
-	}) as unknown as typeof fetch;
+function tracked(usd: { value: number }, limit = 100) {
+	const asked: [number, number][] = [];
+	const clock = { now: NOW };
+	const spend = new ApiSpend({
+		limit: () => limit,
+		spend: (from, now) => {
+			asked.push([from, now]);
+			return usd.value;
+		},
+		now: () => clock.now,
+	});
+	return { spend, asked, clock };
 }
 
-describe("this month's API spend", () => {
-	it("sums the cost report's amounts (cents) from the start of the month, page by page", async () => {
-		const seen: { url: string; headers: Record<string, string> }[] = [];
-		const credit = await monthSpend(
-			fakeFetch(
-				[
-					{
-						status: 200,
-						body: {
-							data: [{ amount: "1050.5", list_amount: "9999" }],
-							has_more: true,
-							next_page: "p2",
-						},
-					},
-					{
-						status: 200,
-						body: {
-							data: [{ amount: "200" }],
-							has_more: false,
-							data_refreshed_at: "2026-11-21T08:00:00Z",
-						},
-					},
-				],
-				seen,
-			),
-			ADMIN,
-			NOW,
-		);
-		expect(credit).toEqual({
-			kind: "spend",
-			spendUsd: 12.505,
-			through: Date.parse("2026-11-21T08:00:00Z"),
-			readAt: NOW,
+describe("DevHub's tracked API spend", () => {
+	it("sums the calendar month (UTC) and keeps it briefly", () => {
+		const usd = { value: 4.1 };
+		const { spend, asked, clock } = tracked(usd);
+		expect(spend.current()).toEqual({
+			from: MONTH,
+			spendUsd: 4.1,
+			limitUsd: 100,
+			remainingUsd: 95.9,
 		});
-		expect(seen[0]!.url).toContain("analytics/cost");
-		expect(seen[0]!.url).toContain(
-			encodeURIComponent("2026-11-01T00:00:00.000Z"),
-		);
-		expect(seen[1]!.url).toContain("page=p2");
-		expect(seen[0]!.headers["x-api-key"]).toBe(ADMIN);
+		expect(asked).toEqual([[MONTH, NOW]]);
+		usd.value = 5;
+		expect(spend.current().spendUsd).toBe(4.1);
+		clock.now += SPEND_KEPT_MS;
+		expect(spend.current().spendUsd).toBe(5);
 	});
 
-	it("falls back to the legacy cost report", async () => {
-		const seen: { url: string; headers: Record<string, string> }[] = [];
-		const credit = await monthSpend(
-			fakeFetch(
-				[
-					{ status: 404 },
-					{ status: 200, body: { data: [{ results: [{ amount: "300" }] }] } },
-				],
-				seen,
-			),
-			ADMIN,
-			NOW,
-		);
-		expect(credit).toMatchObject({ kind: "spend", spendUsd: 3 });
-		expect(seen[1]!.url).toContain("cost_report");
+	it("sums only the requests of Agents on API (the periods)", () => {
+		const record = (session: string, at: number): IndexedRecord => ({
+			key: `${session}:${String(at)}`,
+			at,
+			model: "claude-opus-5",
+			counts: {
+				input: 1_000_000,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite5m: 0,
+				cacheWrite1h: 0,
+			},
+			file: {
+				machine: "local",
+				cli: "claude",
+				path: `/s/${session}`,
+				session,
+			} as never,
+		});
+		const periods = [
+			{ session: { machine: "local", id: "s1" }, from: MONTH, to: NOW },
+		];
+		const totals = apiBilledTotals({
+			records: [
+				record("s1", NOW - 1000), // s1 on API: counted
+				record("s2", NOW - 1000), // s2 on the subscription: not
+				record("s1", MONTH - 1000), // last month: not
+			],
+			billed: (machine, session, at) =>
+				periods.some(
+					(one) =>
+						one.session.machine === machine &&
+						one.session.id === session &&
+						one.from <= at &&
+						at <= one.to,
+				),
+			from: MONTH,
+			to: NOW,
+		});
+		expect(totals.requests).toBe(1);
+		expect(totals.cost).toBeCloseTo(5);
 	});
+});
 
-	it("subtracts the spend from a budget, and says when there is no figure", async () => {
-		const spend = new ApiSpend({
-			source: () => ({ kind: "keychain", service: "svc" }),
-			limit: () => 50,
-			read: async () => ADMIN,
-			fetch: fakeFetch(
-				[{ status: 200, body: { data: [{ amount: "1000" }] } }],
-				[],
-			),
-			now: () => NOW,
-		});
-		await spend.refresh();
-		expect(spend.current()).toMatchObject({
-			kind: "spend",
-			spendUsd: 10,
-			limitUsd: 50,
-			remainingUsd: 40,
-		});
-		expect(JSON.stringify(spend.current())).not.toContain(ADMIN);
+describe("the allowance from the tracked spend", () => {
+	const facts = {
+		windowFull: true,
+		keyed: true,
+		apiBeforeExtraUsage: true,
+		extraUsageRemains: false,
+	};
 
-		const none = new ApiSpend({
-			source: () => undefined,
-			limit: () => 0,
-			now: () => NOW,
+	it("allows the API below the limit and not at it; never at a limit of 0", () => {
+		const below = tracked({ value: 99.99 }).spend.current();
+		expect(apiAllowance(100, below)).toEqual({ allowed: true });
+		expect(
+			billingChoice({
+				...facts,
+				apiAllowed: apiAllowance(100, below).allowed,
+			}),
+		).toBe("api");
+		const at = tracked({ value: 100 }).spend.current();
+		expect(apiAllowance(100, at)).toMatchObject({
+			allowed: false,
+			why: "reached",
 		});
-		expect(none.current()).toMatchObject({ kind: "unavailable" });
-
-		const refused = new ApiSpend({
-			source: () => ({ kind: "env", name: "X" }),
-			limit: () => 0,
-			read: async () => ADMIN,
-			fetch: fakeFetch([{ status: 401 }], []),
-			now: () => NOW,
-			log: () => undefined,
-		});
-		await refused.refresh();
-		const said = refused.current();
-		expect(said).toMatchObject({ kind: "unavailable" });
-		expect(JSON.stringify(said)).not.toContain(ADMIN);
-
-		const unreadable = new ApiSpend({
-			source: () => ({ kind: "keychain", service: "svc" }),
-			limit: () => 0,
-			read: async () => undefined,
-			now: () => NOW,
-		});
-		await unreadable.refresh();
-		expect(unreadable.current()).toMatchObject({
-			kind: "unavailable",
-			why: expect.stringMatching(/could not be read/u),
-		});
+		expect(
+			billingChoice({ ...facts, apiAllowed: apiAllowance(100, at).allowed }),
+		).toBe("subscription");
+		expect(apiAllowance(0, below)).toMatchObject({ why: "limit-zero" });
 	});
+});
 
-	it("reads amounts wherever the report nests them", () => {
-		expect(sumAmounts([{ results: [{ amount: "5" }, { amount: 7 }] }])).toBe(
-			12,
-		);
+describe("no credit left", () => {
+	it("blocks the API until the tracked spend rises, the re-check time passes, the month rolls over, or a re-check", () => {
+		const usd = { value: 3 };
+		const { spend, clock } = tracked(usd);
+		spend.creditExhausted();
+		expect(spend.current().exhausted).toEqual({ at: NOW });
+		expect(apiAllowance(100, spend.current())).toMatchObject({
+			allowed: false,
+			why: "credit",
+		});
+		// A request on the API succeeded again: its cost shows in the tracking.
+		usd.value = 3.5;
+		clock.now += SPEND_KEPT_MS;
+		expect(spend.current().exhausted).toBeUndefined();
+
+		spend.creditExhausted();
+		expect(spend.exhausted).toBe(true);
+		clock.now += CREDIT_RECHECK_MS;
+		expect(spend.exhausted).toBe(false);
+
+		spend.creditExhausted();
+		expect(spend.exhausted).toBe(true);
+		spend.recheck();
+		expect(spend.exhausted).toBe(false);
+		expect(apiAllowance(100, spend.current())).toEqual({ allowed: true });
 	});
 });

@@ -232,7 +232,6 @@ describe("the /devhub skill's examples", () => {
 				expect(command.presentation).toBeDefined();
 			}
 			if (command.verb === "issue-assign") {
-				expect(command.repo).toBeDefined();
 				expect(command.branch ?? command.place).toBeDefined();
 				expect(command.profile).toBeDefined();
 				expect(command.presentation).toBeDefined();

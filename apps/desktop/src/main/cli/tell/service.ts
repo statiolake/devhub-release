@@ -12,6 +12,11 @@
 import type { SecretStore } from "../../secrets/secretStore.js";
 import { readFile } from "node:fs/promises";
 import {
+	parseGitHubItemUrl,
+	parseGitHubRepositoryUrl,
+	type RepositoryReference,
+} from "../../../model/github.js";
+import {
 	checkSettingsText,
 	settingsCheckMessage,
 } from "../../../model/config.js";
@@ -371,8 +376,14 @@ export interface TellConversation {
 
 export interface IssueAssignRequest {
 	readonly url: string;
-	/** The clone, always named: the command line never picks one. */
-	readonly repo: string;
+	/**
+	 * The code repository: `--repo`, else the task's Workspace's, else the
+	 * Issue's own. Which clone of it is the app's one rule
+	 * (`shell/issues.ts` `cloneForAssignment`).
+	 */
+	readonly repository: RepositoryReference;
+	/** `--workspace`, resolved: the open Workspace whose clone to use. */
+	readonly workspace: string | undefined;
 	readonly branch: string | undefined;
 	readonly place: "worktree" | "root";
 	readonly profile: string | undefined;
@@ -613,6 +624,12 @@ export interface TellPorts {
 	usage(): UsageReport;
 	/** DevHub's secret store (`main/secrets/secretStore.ts`); absent: none here. */
 	readonly secrets?: Pick<SecretStore, "label" | "set" | "list" | "delete">;
+	/**
+	 * A secret was stored or deleted: whatever reads a key from the store
+	 * (the key probe, the API spend, the Usage readout, Settings) looks again
+	 * now rather than at its next round.
+	 */
+	secretsChanged?(name: string): void;
 	/**
 	 * Who used how many tokens (`main/tokenUsage/`), after a reading of the
 	 * transcripts — SSH hosts' included, read now.
@@ -3884,17 +3901,37 @@ export class TellService {
 		// from the first row is an argument, all checked before anything runs.
 		for (const pair of command.meta ?? []) checkLinkMeta(pair.key, pair.value);
 		const missing: string[] = [];
-		// Left out: the code repository of the task's Workspace (the task
-		// given, else the caller's own), never one guessed from the Issue.
+		// The code repository: `--repo`, else the one of the task's Workspace
+		// (the task given, else the caller's own), else the Issue's own.
+		const item = parseGitHubItemUrl(command.url);
+		if (item === undefined)
+			missing.push(`${command.url} is not a GitHub Issue or pull request URL`);
 		const repoTask = command.task ?? this.sessionContext()?.task ?? undefined;
-		if (command.repo === undefined && repoTask !== undefined) {
-			const repo = this.taskRepository(repoTask);
-			if (repo !== undefined) command = { ...command, repo };
-		}
-		if (command.repo === undefined)
+		const repoUrl =
+			command.repo ??
+			(repoTask === undefined ? undefined : this.taskRepository(repoTask)) ??
+			(item === undefined
+				? undefined
+				: `https://github.com/${item.owner}/${item.repository}`);
+		const repository =
+			repoUrl === undefined ? undefined : parseGitHubRepositoryUrl(repoUrl);
+		if (repoUrl !== undefined && repository === undefined)
 			missing.push(
-				`--repo <path> is required: the clone of the code repository to work in${repoTask === undefined ? "" : ` (task #${String(repoTask)} has no agent in a repository Workspace to take it from)`}`,
+				`--repo is a GitHub repository URL (https://github.com/OWNER/NAME), not ${JSON.stringify(repoUrl)}`,
 			);
+		// `--workspace`: the person names the clone; it must be one of the
+		// code repository, or it is the wrong place, said so.
+		const named =
+			command.workspace === undefined
+				? undefined
+				: this.workspace(command.workspace);
+		if (named !== undefined && repository !== undefined) {
+			const its = parseGitHubRepositoryUrl(named.repositoryUrl ?? "");
+			if (its === undefined || !sameRepository(its, repository))
+				missing.push(
+					`--workspace ${command.workspace!} is ${named.root} in ${named.repositoryUrl ?? "no GitHub repository"}, not in https://github.com/${repository.owner}/${repository.repository}`,
+				);
+		}
 		if (command.branch === undefined && command.place !== "root")
 			missing.push(
 				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
@@ -3961,7 +3998,8 @@ export class TellService {
 		const { assigned, task } = await this.starting(given?.id, async () => {
 			const assigned = await this.ports.assignIssue({
 				url: command.url,
-				repo: command.repo!,
+				repository: repository!,
+				workspace: named?.id,
 				branch: command.branch,
 				place: command.place,
 				profile: profile?.id,
@@ -4028,10 +4066,10 @@ export class TellService {
 
 	/**
 	 * The refusal of `agent new` for a task with an Issue: the `issue assign`
-	 * to run instead. Its `--repo` is the code repository the task's work is
-	 * in — the clone of the `--workspace` given, whatever repository the
-	 * Issue is in (a tracker's Issue is worked on in a code repository) —
-	 * and never guessed from the Issue.
+	 * to run instead. Its `--repo` and `--workspace` are the code repository
+	 * the task's work is in — the `--workspace` given and its repository,
+	 * whatever repository the Issue is in (a tracker's Issue is worked on in
+	 * a code repository).
 	 */
 	private useIssueAssign(
 		task: TaskWire,
@@ -4055,7 +4093,7 @@ export class TellService {
 			space.orchestrator === true ||
 			space.repositoryUrl === undefined
 				? undefined
-				: (space.worktreeOf ?? space.root);
+				: `${space.repositoryUrl} --workspace ${space.id}`;
 		const tier =
 			command.tier === undefined
 				? command.profile === undefined
@@ -4064,13 +4102,13 @@ export class TellService {
 				: ` --tier ${command.tier}`;
 		const head = `task #${String(task.id)} links the Issue ${issue}: start its worker with issue assign, which links the Issue and makes its worktree in the code repository`;
 		if (code === undefined)
-			return `${head}, and --workspace ${command.workspace ?? "-"} is not a clone of one: a code repository is needed — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <the clone of the code repository the work is in> --branch ${issueBranch(issue, task.title, undefined)}${tier} --gui --action <id|none> --managed`;
+			return `${head}, and --workspace ${command.workspace ?? "-"} is not a clone of one: a code repository is needed — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <the GitHub URL of the code repository the work is in> --branch ${issueBranch(issue, task.title, undefined)}${tier} --gui --action <id|none> --managed`;
 		return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch ${issueBranch(issue, task.title, space?.repositoryUrl)}${tier} --gui --action <id|none> --managed (agent new does not take a task with an Issue from the orchestrator's side)`;
 	}
 
 	/**
-	 * The code repository a task's work is in: the clone (main checkout) of
-	 * the repository Workspace its agents are in, when there is one.
+	 * The code repository a task's work is in: the GitHub URL of the
+	 * repository Workspace its agents are in, when there is one.
 	 */
 	private taskRepository(id: number): string | undefined {
 		const task = this.ports.orchestrator.tasks().find((one) => one.id === id);
@@ -4085,7 +4123,7 @@ export class TellService {
 					one.repositoryUrl !== undefined &&
 					one.agents.some((agent) => ids.has(agent.id)),
 			);
-		return space === undefined ? undefined : (space.worktreeOf ?? space.root);
+		return space?.repositoryUrl;
 	}
 
 	/** The open task that links `url` (an Issue's or a pull request's). */
@@ -5505,6 +5543,7 @@ export class TellService {
 						`nothing was piped in: devhub --tell secrets set ${command.name} < file`,
 					);
 				await store.set(command.name, value);
+				this.ports.secretsChanged?.(command.name);
 				return {
 					message: `Kept ${command.name} in the ${store.label} store (${String(value.length)} characters).`,
 					data: { name: command.name, store: store.label },
@@ -5522,6 +5561,7 @@ export class TellService {
 			}
 			case "secrets-delete": {
 				const deleted = await store.delete(command.name);
+				if (deleted) this.ports.secretsChanged?.(command.name);
 				return {
 					message: deleted
 						? `Deleted ${command.name} from the ${store.label} store.`
@@ -5893,6 +5933,17 @@ function repositoryOf(url: string | undefined): string | undefined {
 	return url === undefined
 		? undefined
 		: /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/u.exec(url)?.[1];
+}
+
+/** One GitHub repository: GitHub's names do not care about case. */
+function sameRepository(
+	left: RepositoryReference,
+	right: RepositoryReference,
+): boolean {
+	return (
+		left.owner.toLowerCase() === right.owner.toLowerCase() &&
+		left.repository.toLowerCase() === right.repository.toLowerCase()
+	);
 }
 
 /** The Issue's repository is not the code repository (a tracker's Issue). */

@@ -1646,6 +1646,7 @@ export class AppCoordinator {
     // stays as it was.
     const managed = this.orchestratorOpens.delete(token.operationId);
     if (existing) {
+      if (!managed) this.model.pinWorkspace(existing.id);
       const beforeRevision = this.model.snapshot().revision;
       const reason = this.openReason(token.operationId);
       if (!this.unfocused.delete(token.operationId))
@@ -1673,6 +1674,8 @@ export class AppCoordinator {
       AVAILABLE,
     );
     added.setManaged(managed);
+    // Opened by the person: drawn among their rows until it is closed.
+    added.setPinned(!managed);
     this.model.addWorkspace(added);
     // Opening a folder is choosing it, new or not — the branch above says the
     // same of one that was open already. Nothing else selects it: a workbench

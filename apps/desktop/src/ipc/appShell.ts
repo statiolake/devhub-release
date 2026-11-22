@@ -1316,6 +1316,11 @@ export interface WorkspaceWire {
 	 * row, in its lane, and it takes no digit. Absent is not.
 	 */
 	readonly managed?: true;
+	/**
+	 * The person opened it (`Workspace.pinned`): drawn among their rows until
+	 * it is closed, even when it is managed. Absent is not.
+	 */
+	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
 	readonly sideTab?: "browser";
 	/**
@@ -1407,6 +1412,7 @@ export function sidebarWorkspaces<
 	W extends {
 		readonly id: string;
 		readonly managed?: boolean | undefined;
+		readonly pinned?: boolean | undefined;
 		readonly agents?:
 			| readonly { readonly managed?: boolean | undefined }[]
 			| undefined;
@@ -1457,7 +1463,10 @@ export function sidebarWorkspaces<
 		orchestrator,
 		managed: rest.filter((workspace) => workspace.managed === true),
 		rows: rest.filter(
-			(workspace) => workspace.managed !== true || holdsOwnAgents(workspace),
+			(workspace) =>
+				workspace.managed !== true ||
+				workspace.pinned === true ||
+				holdsOwnAgents(workspace),
 		),
 	};
 }

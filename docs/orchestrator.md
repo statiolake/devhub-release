@@ -449,8 +449,9 @@ start; `issue assign` without `--task` binds to the open task that links the
 item, else makes one linked to it (and says so). From the orchestrator's
 side there is one way to start a worker per task: a task that links an
 Issue goes through `issue assign <url> --task T` (which links the Issue and
-makes its worktree in the code repository given as `--repo`, the task's
-Workspace's clone — which may be another repository than the Issue's: an
+makes its worktree in a clone of the code repository: `--repo` (a GitHub
+repository URL), else the task's Workspace's repository, else the Issue's
+own — which may be another repository than the Issue's: an
 Issue in a tracker repository is worked on in the code repository, its
 branch `feature/<n>-<tracker>-<title>`, and the worker is told the pull
 request goes there and references the Issue as `owner/repo#n`; an Issue and
@@ -480,8 +481,8 @@ Arguments that name the subject default from the context: `--task` (`agent
 new`, `issue assign`, `escalation new`, `decisions add`), the Issue of
 `issue assign`, `escalation new --agent` (a worker's own id), the id of
 `escalation withdraw|edit`, the gate of `task gate pass|wait|edit`; `issue
-assign`'s `--repo` defaults to the clone of the repository Workspace the
-task's agents are in. One given is kept: a different `--task` acts on
+assign`'s `--repo` defaults to the repository (its GitHub URL) of the
+repository Workspace the task's agents are in. One given is kept: a different `--task` acts on
 that task as well.
 
 The rule table (`ROLE_RULES`, `judge`), refused before anything runs:
@@ -2702,8 +2703,9 @@ whole transcript, a **scratch session is a new conversation**: a GUI agent
 in the orchestrator's folder, on its Claude Code and model, with the charter
 and the skill (`--append-system-prompt`, `--add-dir`, as the router has
 them) and the delivery as its first message (`scratchMessage`) — and
-nothing of the router's. The router stays for the person's own
-conversation, `devhub.init`, and the summaries; scratch replaces only how a
+nothing of the router's. With `review = "on"` the router is the reviewer
+(below); with `review` off **nothing DevHub does reaches the router** (see
+"The router with review off"). Scratch replaces how a
 handed-off delivery is handled (`forks.ts`: the same queue, the same cap of
 `FORK_CAP`, the same rows on the screen, marked ◇ instead of ⑂).
 
@@ -2724,8 +2726,40 @@ handed-off delivery is handled (`forks.ts`: the same queue, the same cap of
   every write already: a plan edit carries `--rev` and is refused when the
   task moved (read again, redo), and an escalation's premise is checked.
 - **It ends with its decisions**: its last message (what it decided, why,
-  for whom) is kept in the decision log as `delivery.summary` and goes to
-  the router as a fork's does; `decisions add` keeps more.
+  for whom) is kept in the decision log as `delivery.summary`, and only
+  there; `decisions add` keeps more. There is no `ルーターへ:` line: the
+  handlers are all equal and act themselves — what needs follow-up becomes
+  a plan edit, a task note, a decision or an escalation.
+
+### The router with review off
+
+With `delivery = "scratch"` and `review` off (`ForkPorts.quiet`), the router
+(the Orchestrator row, on the top-level model) is sent nothing by DevHub:
+
+- **No summaries.** Handlers' summaries stay in the decision log; no
+  `routerSummaryMessage` is sent.
+- **No `devhub.init`.** init only said 「起動しました、board で現状を確認」:
+  every item that is due is raised on its own by the invariant and the
+  ladder (`task.needs_handling`, `item.unowned`, `agent.untasked`,
+  `gate.check`, …), and the whole-board look is the plan review's. So at
+  `assign` DevHub sends the first `timer.review_plan` at once, as an
+  ordinary scratch delivery (on `standard`), and nothing when no task is
+  open. `init_prompt` is not used in this mode (an explicit start prompt,
+  `orchestrator start --prompt`, still goes to the router: the person's own
+  act). Should a `devhub.init` still be dispatched (a router with no
+  session), it goes to a handler like any delivery.
+- **A handler that could not start or broke** is raised as 「DevHub の不具合:」
+  (`handler_start_failed` / `handler_failed`) and goes to the ladder — a
+  retry in a fresh handler, then the rule-based escalation — never to the
+  router; no hold for 「ルーターに回す」.
+- **The person's acts on the board** (`human.answered`,
+  `human.new_request`, hand-overs) go to handlers, as every delivery.
+
+Only what the person types in the router's own conversation reaches it,
+and it answers that itself (charter role `router`). Its launch is not
+deferred: an idle Claude Code session makes no API call until it is sent
+something, and with nothing sent it costs nothing; keeping it launched keeps
+the row, its pane and its conversation exactly as in the other modes.
 
 ### The decision log
 
@@ -2825,8 +2859,10 @@ session starts on the first profile of the list that is usable now. Each
 id must be a profile shown as a GUI (Claude or Codex), refused on load
 otherwise, as is a trait DevHub does not have. A profile carries its own
 kind, model, effort (Claude: `--model` / `--effort` in `args`; Codex:
-`-m` / `-c model_reasoning_effort=…`) and `env`. No model name is in
-DevHub: the routing is this table.
+`-m` or `-c model=…` / `-c model_reasoning_effort=…`) and `env`; what its
+`args` leave out comes from `[agents.claude]` / `[agents.codex]`, as for
+every session DevHub starts (`docs/agent-gui.md`, "Settings in the
+composer"). The routing is this table.
 
 | trait        | DevHub uses it for                                                                                                                                                   | unset                                                                          |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -2859,9 +2895,30 @@ moved) DevHub skips a profile whose provider (its kind):
 - is not installed (the reader's `cli_not_found`) or the profile cannot be
   resolved here (checked at each handler start).
 
+**Subscriptions before pay-per-use.** The pick is made in two passes over
+the whole chain — the trait's list, then each fallback trait's
+(`ultralight` → `light` → `standard`, `light` → `standard`, `deep` →
+`standard`):
+
+1. **Subscription pass:** the first profile usable on its own plan, by the
+   rules above. Claude's API key and extra usage do not count here.
+2. **Paid pass:** only when no profile of the chain is usable on its plan,
+   the first, in the same order, usable through a paid route — Claude via
+   the API key (`[claude] api_switch` on, a key readable, the hard monthly
+   limit allowing it) or Claude's extra usage (some left; not past a limit
+   stop still ahead), the two in `billingChoice`'s order
+   (`api_before_extra_usage`, [claude-billing.md](claude-billing.md)).
+
+So with `standard = ["claude-sonnet", "codex-sol"]` and Claude's plan out, a
+session starts on Codex's subscription; only with Codex out too does it start
+on Claude via the API key (or extra usage). Every fallback trait's plans are
+tried before any paid route. A one-profile chain keeps its order: plan, then
+API, then extra usage (`pickTierProfile`, `tierUsability.ts`).
+
 Overload and 429/529 errors that do not stop an agent at a usage limit are
 not seen. Every switch is logged (`[devhub] orchestrator tier light: a ->
-b`), and the Orchestrator row's tooltip says each trait's active profile.
+b`), and the Orchestrator row's tooltip says each trait's active profile,
+with `via API` or `extra usage` when the paid pass picked it.
 When no profile of the chain is usable, the delivery is held (nothing
 starts) until the earliest known reset, else five minutes, and one
 rule-based escalation (`tiers-exhausted`, kept while open) says which
@@ -3506,8 +3563,8 @@ Called by the orchestrator, `agent wait --any` also returns for:
 ```toml
 [orchestrator]
 root = "~/orchestrator"          # the folder it runs in (this is the default): its skills are this folder's
-model = "opus"                   # the orchestrator's own session (router, reviewer): its --model; absent: Claude's default. It always runs Claude Code (the command of your first Claude profile, else claude); unlisted delivery kinds run on it too
-effort = "high"                  # its --effort (low | medium | high | xhigh | max); absent: Claude's default
+model = "opus"                   # the orchestrator's own session (router, reviewer): its --model; absent: [agents.claude] model. It always runs Claude Code (the command of your first Claude profile, else claude); unlisted delivery kinds run on it too
+effort = "high"                  # its --effort (low | medium | high | xhigh | max); absent: [agents.claude] effort
 # [orchestrator.env]  CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" — every orchestrator session's environment (router, forks, scratch handlers)
 tier_limit_percent = 90         # a provider at or over this % of a usage window is skipped by the traits ("Traits")
 event_prompt = "/make-progress {EVENT}"   # absent: DevHub's default (below)
@@ -3676,7 +3733,8 @@ wherever a `<w>` is taken: `workspaces` lists it as `Orchestrator`
 (`"orchestrator": true` in `--json`), and `workspace status orchestrator`,
 `agent new --workspace orchestrator`, `agents --workspace orchestrator` and
 `link workspace orchestrator` reach it; its id and folder work too, and
-`issue assign --repo <root> --root` works in it when the root is a clone.
+`issue assign --workspace orchestrator --root` works in it when the root is
+a clone of the code repository.
 `workspace close orchestrator` is refused, as Scratch's is — the row has no
 close, and neither do `Cmd+Q W`, File ▸ Close Workspace or Vim's `:q` in its
 editor (`ORCHESTRATOR_CANNOT_CLOSE` in the model).
@@ -3692,8 +3750,8 @@ adds domain knowledge and never restates or overrides it (`main/orchestrator/orc
 `fork` — the router of `delivery = "fork"`, its forks (which must share its
 system prompt for the cache) and a Codex orchestrator: the only one told
 about forks and the fork subagent of an unforked delivery; `router` — the
-router of scratch handlers with `review` off (reads their summaries,
-handles itself what reaches it); `reviewer` — the router with
+router of scratch handlers with `review` off (is sent nothing by DevHub;
+answers only the person typing to it); `reviewer` — the router with
 `review = "on"`; `scratch` — a scratch handler (no fork, subagent or mode
 sections); `gate` — a scratch handler of `gate.check` alone (the gate
 rules, how to ask, no-hands-on-work, no background waits, the decision

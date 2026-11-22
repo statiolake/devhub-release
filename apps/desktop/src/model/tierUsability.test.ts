@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { pickTierProfile } from "./orchestratorSettings.js";
-import { offeredProfiles, unusableFrom } from "./tierUsability.js";
+import {
+  offeredProfiles,
+  tierUsability,
+  unusableFrom,
+  type UsabilityFacts,
+} from "./tierUsability.js";
 import { extraUsageRemaining, extraUsageRemains } from "./conversation.js";
 
 const base = { provider: "claude", threshold: 90, now: 1_000 };
@@ -146,5 +151,121 @@ describe("Claude's extra usage", () => {
       why: "a usage limit was hit",
       until: 9_000,
     });
+  });
+});
+
+describe("subscriptions before pay-per-use", () => {
+  const claudeOut: UsabilityFacts = {
+    ...base,
+    windows: [{ window: "5h", usedPercent: 100, resetsAt: 9_000 }],
+  };
+  const codexOut: UsabilityFacts = {
+    ...base,
+    provider: "codex",
+    windows: [{ window: "primary", usedPercent: 100, resetsAt: 8_000 }],
+  };
+  const codexFine: UsabilityFacts = { ...base, provider: "codex" };
+  const pick = (
+    tiers: Parameters<typeof pickTierProfile>[0],
+    facts: Record<string, UsabilityFacts>,
+    tier: Parameters<typeof pickTierProfile>[1] = "standard",
+  ) =>
+    pickTierProfile(tiers, tier, (id, pass) => tierUsability(facts[id]!, pass));
+  const list = { standard: ["claude", "codex"] };
+
+  it("takes Codex's subscription before Claude's API key or extra usage", () => {
+    expect(
+      pick(list, {
+        claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
+        codex: codexFine,
+      }),
+    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+  });
+
+  it("takes Codex when Claude has a key but the API is not allowed (limit reached, no credit)", () => {
+    // `viaApi` is billing's `apiUsable()`: false while the limit does not allow it.
+    expect(
+      pick(list, {
+        claude: { ...claudeOut, viaApi: false },
+        codex: codexFine,
+      }),
+    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+  });
+
+  it("goes to Claude via the API key when every plan is out", () => {
+    expect(
+      pick(list, {
+        claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
+        codex: codexOut,
+      }),
+    ).toEqual({
+      kind: "profile",
+      profile: "claude",
+      tier: "standard",
+      route: "api",
+    });
+  });
+
+  it("goes to extra usage without the API, or before it when so set", () => {
+    const facts = { codex: codexOut };
+    expect(
+      pick(list, {
+        ...facts,
+        claude: { ...claudeOut, viaApi: false, extraUsageRemains: true },
+      }),
+    ).toMatchObject({ profile: "claude", route: "extra-usage" });
+    expect(
+      pick(list, {
+        ...facts,
+        claude: {
+          ...claudeOut,
+          viaApi: true,
+          extraUsageRemains: true,
+          apiBeforeExtraUsage: false,
+        },
+      }),
+    ).toMatchObject({ profile: "claude", route: "extra-usage" });
+    expect(pick(list, { ...facts, claude: claudeOut })).toMatchObject({
+      kind: "exhausted",
+    });
+  });
+
+  it("tries every fallback trait's plans before any paid route", () => {
+    expect(
+      pick(
+        { light: ["claude"], standard: ["codex"] },
+        { claude: { ...claudeOut, viaApi: true }, codex: codexFine },
+        "light",
+      ),
+    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+    expect(
+      pick(
+        { light: ["claude"], standard: ["codex"] },
+        { claude: { ...claudeOut, viaApi: true }, codex: codexOut },
+        "light",
+      ),
+    ).toMatchObject({ profile: "claude", tier: "light", route: "api" });
+  });
+
+  it("keeps a single profile's order: plan, then API, then extra usage", () => {
+    const one = { standard: ["claude"] };
+    expect(pick(one, { claude: base })).toEqual({
+      kind: "profile",
+      profile: "claude",
+      tier: "standard",
+    });
+    expect(
+      pick(one, {
+        claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
+      }),
+    ).toMatchObject({ route: "api" });
+    expect(
+      pick(one, { claude: { ...claudeOut, extraUsageRemains: true } }),
+    ).toMatchObject({ route: "extra-usage" });
+    expect(
+      pick(one, {
+        claude: { ...claudeOut, extraUsageRemains: true, limitStops: [9_000] },
+      }),
+    ).toMatchObject({ kind: "exhausted" });
   });
 });

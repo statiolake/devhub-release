@@ -16,7 +16,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConfiguredAgentProfile } from "../../model/config.js";
-import type { SessionOwner } from "../../model/tokenReport.js";
+import type { ApiBilled, SessionOwner } from "../../model/tokenReport.js";
 import type { TokenCli } from "../../model/tokenTranscripts.js";
 import type { TokenQueryWire, TokenReportWire } from "../../ipc/tokenUsage.js";
 import {
@@ -61,6 +61,8 @@ export interface TokenUsage {
 		options?: { readonly remote?: "due" | "now"; readonly deadlineMs?: number },
 	): Promise<TokenReportWire>;
 	save(): Promise<void>;
+	/** DevHub's own API-billed cost from `from` to `to`, from what is read so far, starting the next reading (`TokenUsageService.apiBilledCost`). */
+	apiBilledCost(from: number, to: number, billed: ApiBilled): number;
 }
 
 const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
@@ -172,5 +174,7 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 			return service.report(query, ports.context());
 		},
 		save: () => service.save(),
+		apiBilledCost: (from, to, billed) =>
+			service.apiBilledCost(from, to, billed),
 	};
 }

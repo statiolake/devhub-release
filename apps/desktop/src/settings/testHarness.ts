@@ -11,6 +11,7 @@
  * that moves forward.
  */
 
+import { BUILT_IN_CLI_DEFAULTS } from "../model/cliDefaults";
 import type { SettingsConfig, SettingsSnapshot } from "../ipc/settings";
 import { SETTINGS_SCHEMA_VERSION } from "../ipc/settings";
 import {
@@ -67,8 +68,6 @@ export function testConfig(
       api_switch_five_hour: "ask",
       api_key_secret: undefined,
       api_key_env: undefined,
-      admin_key_secret: undefined,
-      admin_key_env: undefined,
       api_monthly_limit_usd: 0,
     },
     agents: {
@@ -78,6 +77,8 @@ export function testConfig(
       autoCompactBeforeCacheExpiry: true,
       autoCompactLeadSeconds: 60,
       autoCompactMinTokens: 100_000,
+      claude: BUILT_IN_CLI_DEFAULTS.claude,
+      codex: BUILT_IN_CLI_DEFAULTS.codex,
     },
     runtimes: {
       shell: "/bin/zsh",

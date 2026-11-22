@@ -236,11 +236,19 @@ describe("devhub --tell's arguments", () => {
 			editorOnly: false,
 		});
 		expect(
-			told("issue", "assign", "u", "--root", "--editor-only", "--repo", "~/r"),
+			told(
+				"issue",
+				"assign",
+				"u",
+				"--root",
+				"--editor-only",
+				"--repo",
+				"https://github.com/o/r",
+			),
 		).toEqual({
 			verb: "issue-assign",
 			url: "u",
-			repo: "~/r",
+			repo: "https://github.com/o/r",
 			place: "root",
 			editorOnly: true,
 		});

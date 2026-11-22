@@ -65,6 +65,14 @@ export default defineConfig({
     // a real tmux server drop their sockets in the shared `/tmp/tmux-<uid>/`
     // next to the developer's own, and tmux leaves a dead file there whenever
     // a server does not exit through `kill-server`. See the file.
+    // Node's own Web Storage stays off in the test workers. From Node 25 it is
+    // on by default and puts a `localStorage` getter on `globalThis` that, with
+    // no `--localstorage-file`, answers `undefined`; vitest's jsdom environment
+    // does not replace a global that is already there, so `window.localStorage`
+    // in a jsdom suite would be Node's empty one instead of jsdom's.
+    poolOptions: {
+      forks: { execArgv: ["--no-experimental-webstorage"] },
+    },
     globalSetup: [
       fileURLToPath(new URL("./test/tmuxSockets.ts", import.meta.url)),
     ],

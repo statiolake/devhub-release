@@ -24,6 +24,7 @@ import type {
 } from "../../model/conversation.js";
 import type { ConversationEventBatch } from "../../ipc/conversation.js";
 import type { AgentId } from "../../model/domain.js";
+import type { ClaudeStarted } from "../../model/cliDefaults.js";
 import type { AppErrorWire } from "../../ipc/appShell.js";
 import type { CacheKeepSettings } from "../agent/conversation/cacheKeeper.js";
 import type { ConversationFacts } from "../agent/conversation/conversation.js";
@@ -62,6 +63,8 @@ export interface OpenSpec {
 	readonly clientVersion: string;
 	/** Codex: the thread the profile's arguments resume. */
 	readonly resumeThreadId: string | undefined;
+	/** Claude: the model and effort its command line names (`claudeStarted`). */
+	readonly started: ClaudeStarted;
 	/**
 	 * The engine opens the host itself (an Agent on this machine): it asks
 	 * main where (`prepare-host`), then follows the journal and writes on its

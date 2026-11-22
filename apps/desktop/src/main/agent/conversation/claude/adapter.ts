@@ -80,6 +80,8 @@ import {
 	type Usage,
 	usedUpReset,
 	withRateLimits,
+	CREDIT_EXHAUSTED_NOTICE,
+	creditRefusal,
 } from "../../../../model/conversation.js";
 import {
 	ProtocolMismatch,
@@ -101,6 +103,7 @@ import {
 } from "../elicitation.js";
 import { todoPlan, toolTitle } from "../toolTitle.js";
 import { PromptCacheTracker } from "./promptCache.js";
+import type { ClaudeStarted } from "../../../../model/cliDefaults.js";
 import {
 	ASK_USER_QUESTION,
 	NO_TOOL_RESULT,
@@ -619,6 +622,8 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	constructor(
 		/** Names this boot of DevHub in the ids of its control requests, so none repeats across restarts. */
 		private readonly bootId: string,
+		/** What the command line starts the CLI on (`claudeStarted`). */
+		private readonly started: ClaudeStarted = {},
 	) {}
 
 	get transcript(): Transcript {
@@ -1185,15 +1190,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * has no effort levels DevHub could offer, and the effort says so.
 	 *
 	 * The effort is the one the session last said it runs at (`system/init`'s
-	 * `effort`, on a CLI that publishes it) or was set to here with `/effort`.
-	 * Claude says nothing else about it: an effort nothing named is whatever
-	 * the CLI resolves from `--effort`, `CLAUDE_CODE_EFFORT_LEVEL`, the saved
-	 * settings and the model's own default, and it stays unnamed.
+	 * `effort`, on a CLI that publishes it) or was set to here with `/effort`;
+	 * else the `--effort` its process was started with, which DevHub always
+	 * names (`model/cliDefaults.ts`) and which a process started again
+	 * resolves afresh to.
 	 */
 	private modelSettings(
 		reported: string | undefined,
-		effort: string | undefined,
+		named: string | undefined,
 	): Pick<SessionFacts, "model" | "effort"> {
+		const effort = named ?? this.started.effort;
 		const models = this.models ?? [];
 		const listed =
 			reported === undefined ? undefined : listedAs(models, reported);
@@ -1310,7 +1316,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 	 * A CLI started again on this session (a rewind, Restart session) keeps
 	 * its model — the transcript's (model-config, "Model on resume") — but
 	 * not an effort set with `/effort`, which `-p` applies to that process
-	 * only: it resolves the effort afresh, so the effort is unnamed again.
+	 * only: it starts on its `--effort` again.
 	 */
 	private forgetEffort(): void {
 		this.setSession(
@@ -1933,7 +1939,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				this.models = facts.models;
 				this.setSession({
 					...this.modelSettings(
-						this.current.session.model.current,
+						this.current.session.model.current ?? this.started.model,
 						this.current.session.effort.current,
 					),
 					mode: {
@@ -2284,9 +2290,15 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		} else if (line.error !== undefined) {
 			if (line.error === RATE_LIMITED && parent === null && when === "live")
 				this.limitAnswered = true;
+			const said = line.content
+				.flatMap((block) => (block.kind === "text" ? [block.text] : []))
+				.join(" ");
+			// No credit left: one fixed notice, which billing reads (`creditStop`).
 			this.notice(
 				"error",
-				`The API refused the request: ${line.error}`,
+				creditRefusal(line.error, said)
+					? CREDIT_EXHAUSTED_NOTICE
+					: `The API refused the request: ${line.error}`,
 				undefined,
 			);
 		}

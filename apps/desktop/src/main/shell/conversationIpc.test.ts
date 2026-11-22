@@ -70,7 +70,9 @@ function harness(defer?: (send: () => void) => void) {
 		readEmbedFile: unused,
 		embedSignature: unused,
 		openFile: unused,
-		cliDefaults: unused,
+		cliDefaults: () => {
+			throw new Error("not in this test");
+		},
 		setCliDefault: unused,
 		fail: (error) => error as Error,
 	};

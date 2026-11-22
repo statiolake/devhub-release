@@ -172,7 +172,7 @@ Every place DevHub starts a program at runtime, with its category:
 | `/bin/ps` | `taskManagerReading.ts` (this Mac's Task Manager) | macOS's own, by path |
 | `lsof` | `resume.ts` (Codex's open rollout files where there is no `/proc`) | macOS base system (`/usr/sbin/lsof`); Linux reads `/proc` |
 | `/usr/sbin/sysctl`, `/usr/bin/vm_stat` | `diagnostics/systemMemory.ts` | macOS's own memory readings |
-| `/usr/bin/security` | `secrets/secretStore.ts`, `agent/apiSpend.ts`, `agent/conversation/claude/sdkBridgeMain.ts` (the SDK backend reads the API key) | the macOS Keychain: DevHub's secret store on macOS, where the Claude API and Admin keys are kept (`devhub --tell secrets set`, `docs/claude-billing.md`) |
+| `/usr/bin/security` | `secrets/secretStore.ts`, `agent/apiKeySource.ts` (the key probe), `agent/conversation/claude/sdkBridgeMain.ts` (the SDK backend reads the API key) | the macOS Keychain: DevHub's secret store on macOS, where the Claude API key is kept (`devhub --tell secrets set`, `docs/claude-billing.md`) |
 | `/usr/bin/open -a DevHub.app` | `cli/install.ts`'s launch command | macOS's launcher, starting the app itself |
 | Electron's `shell.openExternal` / `openPath` | links, files | the system's handler for a URL or file, by design |
 

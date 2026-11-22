@@ -26,20 +26,6 @@ export function apiKeySource(
 	return undefined;
 }
 
-/** The source of the Admin API key (`cost_report`), the same way. */
-export function adminKeySource(
-	claude: Pick<ClaudeConfig, "admin_key_secret" | "admin_key_env">,
-	store: Pick<SecretStore, "locate">,
-): ApiKeySource | undefined {
-	return apiKeySource(
-		{
-			api_key_secret: claude.admin_key_secret,
-			api_key_env: claude.admin_key_env,
-		},
-		store,
-	);
-}
-
 /** A source, in words for a message (never the key). */
 export function describeSource(source: ApiKeySource): string {
 	switch (source.kind) {
@@ -104,9 +90,14 @@ export class KeyProbe {
 		| { readonly key: string; readonly at: number; readonly readable: boolean }
 		| undefined;
 
+	/** The last answer, kept across `invalidate`, so a change can be told. */
+	#said: { readonly key: string; readonly readable: boolean } | undefined;
+
 	constructor(
 		private readonly ports: KeyProbePorts,
 		private readonly now: () => number = Date.now,
+		/** The answer for a source changed (a key stored or removed, by any means). */
+		private readonly changed?: () => void,
 	) {}
 
 	readable(source: ApiKeySource): boolean {
@@ -121,6 +112,10 @@ export class KeyProbe {
 			return last.readable;
 		const readable = keyReadable(source, this.ports);
 		this.#last = { key, at: now, readable };
+		const said = this.#said;
+		this.#said = { key, readable };
+		if (said !== undefined && said.key === key && said.readable !== readable)
+			this.changed?.();
 		return readable;
 	}
 

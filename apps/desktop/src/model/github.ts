@@ -11,10 +11,14 @@
  * Nothing here talks to the network.
  */
 
-/** An Issue, as GitHub names one. */
-export interface IssueReference {
+/** A repository, as GitHub names one. */
+export interface RepositoryReference {
   readonly owner: string;
   readonly repository: string;
+}
+
+/** An Issue, as GitHub names one. */
+export interface IssueReference extends RepositoryReference {
   readonly number: number;
 }
 
@@ -63,6 +67,23 @@ export function parseGitHubItemUrl(url: string): GitHubItem | undefined {
     number: Number(number),
     kind: section === "pull" ? "pull" : "issue",
   };
+}
+
+/**
+ * `https://github.com/owner/repo`, and nothing else: a repository's own page
+ * (a trailing `/` or `.git` allowed), not one of its Issues or files.
+ */
+export function parseGitHubRepositoryUrl(
+  url: string,
+): RepositoryReference | undefined {
+  const match = new RegExp(
+    `^https?://(?:www\\.)?github\\.com/(${OWNER})/(${OWNER}?)(?:\\.git)?/?$`,
+    "u",
+  ).exec(url.trim());
+  if (!match) return undefined;
+  const [, owner, repository] = match;
+  if (!owner || !repository) return undefined;
+  return { owner, repository };
 }
 
 /**

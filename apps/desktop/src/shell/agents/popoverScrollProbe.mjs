@@ -9,8 +9,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { app, BrowserWindow } from "electron";
 
 const [page] = process.argv.slice(-1);
+// The window must keep drawing whatever lies over it. macOS reports a window
+// another one covers as occluded, and Chromium then stops producing its
+// frames: a wheel sent meanwhile scrolls nothing, which reads as "held still"
+// where that is asserted and as a failure where scrolling is.
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 640, height: 480, show: true });
+  const win = new BrowserWindow({
+    width: 640,
+    height: 480,
+    show: true,
+    webPreferences: { backgroundThrottling: false },
+  });
   const run = (code) => win.webContents.executeJavaScript(code);
   const state = () =>
     run(`(() => {
@@ -18,6 +29,9 @@ app.whenReady().then(async () => {
       const canvas = document.querySelector(".orchestrator-graph-canvas");
       const popover = document.querySelector(".orchestrator-graph-popover");
       const rect = canvas.getBoundingClientRect();
+      // What is measured on a page that is not drawn says nothing.
+      if (document.visibilityState !== "visible")
+        throw new Error("the page is " + document.visibilityState);
       return {
         pane: pane.scrollTop,
         popover: popover === null ? null : popover.scrollTop,
@@ -48,6 +62,11 @@ app.whenReady().then(async () => {
     })()`);
   try {
     await win.loadFile(page);
+    // Scrolled once the page is laid out with its stylesheets, not while it is
+    // still being parsed, where the pane may not scroll yet and keeps 0.
+    await run(
+      `document.querySelector(".orchestrator-graph").scrollTop = 200; true`,
+    );
     await sleep(300);
     const result = {};
     result.closed = await state();

@@ -560,6 +560,8 @@ export interface WorkspaceStateRecord {
    * (`hydrateModel`), so nothing needs migrating.
    */
   managed?: boolean;
+  /** The person opened it (`Workspace.pinned`); absent is not. */
+  pinned?: boolean;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
   /** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
@@ -1393,6 +1395,7 @@ export function hydrateModel(
         ),
     );
     workspace.setManaged(record.managed === true);
+    workspace.setPinned(record.pinned === true);
     return { record, where, workspace };
   });
   const scratch =
@@ -1605,6 +1608,7 @@ export function stateFromSnapshot(
       repository_id: workspace.repositoryId,
       last_agent_id: workspace.lastAgentId,
       ...(workspace.managed ? { managed: true } : {}),
+      ...(workspace.pinned ? { pinned: true } : {}),
       ...(workspace.sideTab === "browser"
         ? { side_tab: "browser" as const }
         : {}),

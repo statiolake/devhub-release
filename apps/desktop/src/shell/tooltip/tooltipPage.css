@@ -122,7 +122,7 @@ body {
   color: var(--primary);
   font-size: 11px;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* Cut short at the room main gave it: the last lines fade out at the box's
@@ -467,6 +467,24 @@ body {
   color: var(--danger);
 }
 
+/* DevHub's own tracking is an estimate: the fill is hatched, in its level's ink. */
+.tooltip-meter[data-estimate] .tooltip-meter-fill {
+  --estimate-ink: var(--secondary);
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--estimate-ink) 0 1.5px,
+    transparent 1.5px 3px
+  );
+}
+
+.tooltip-meter[data-estimate][data-level="near"] .tooltip-meter-fill {
+  --estimate-ink: var(--waiting);
+}
+
+.tooltip-meter[data-estimate][data-level="at"] .tooltip-meter-fill {
+  --estimate-ink: var(--danger);
+}
+
 .tooltip-meter[data-stale] {
   opacity: 0.5;
 }
@@ -480,4 +498,75 @@ body {
 .tooltip-meter-value[data-unknown] {
   color: var(--tertiary);
   font-weight: 400;
+}
+
+/* The API part's "(how…)": a link in the words under the bar, set as the
+   box's other links are. */
+.tooltip-meter-how {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+}
+
+.tooltip-meter-how:hover {
+  color: var(--primary);
+  text-decoration-color: currentColor;
+}
+
+.tooltip-meter[data-loading] .tooltip-meter-value {
+  color: var(--tertiary);
+}
+
+/* How to register a missing key, under the API bar: two short steps and the
+   command with its Copy button, in the box's own type and inks. */
+.tooltip-how {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+  color: var(--secondary);
+  font-size: 10px;
+}
+
+.tooltip-how-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tooltip-how-command code {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: var(--wash-strong);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  overflow-wrap: break-word;
+}
+
+.tooltip-how-copy {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+}
+
+.tooltip-how-copy:hover {
+  background: var(--wash-strong);
+}
+
+.tooltip-meter-how:focus-visible,
+.tooltip-how-copy:focus-visible,
+.tooltip-how .tooltip-line-link:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
 }

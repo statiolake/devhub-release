@@ -1159,7 +1159,6 @@ describe("devhub --tell, in the app", () => {
 			{
 				verb: "issue-assign",
 				url: "https://github.com/o/r/issues/123",
-				repo: "/src/r",
 				branch: "123-fix-login-timeout",
 				place: "worktree",
 				editorOnly: false,
@@ -1173,7 +1172,10 @@ describe("devhub --tell, in the app", () => {
 		);
 		expect(ports.calls[0]).toContain('"branch":"123-fix-login-timeout"');
 		expect(ports.calls[0]).toContain('"profile":"claude"');
-		expect(ports.calls[0]).toContain('"repo":"/src/r"');
+		// No --repo: the Issue's own repository, its clone the app's to find.
+		expect(ports.calls[0]).toContain(
+			'"repository":{"owner":"o","repository":"r"}',
+		);
 		expect(ports.queued).toEqual([["issue-agent", "only the backend"]]);
 		expect(answer.message).toContain("Agent issue-agent is taking");
 	});
@@ -3395,7 +3397,7 @@ const FULL_ASSIGN = [
 	"assign",
 	"https://github.com/o/r/issues/7",
 	"--repo",
-	"/src/r",
+	"https://github.com/o/r",
 	"--branch",
 	"7-fix",
 	"--profile",
@@ -3479,7 +3481,7 @@ describe("no --tell call opens a picker", () => {
 			ports.calls[0]!.slice("assign ".length),
 		) as IssueAssignRequest;
 		expect(assigned).toMatchObject({
-			repo: "/src/r",
+			repository: { owner: "o", repository: "r" },
 			branch: "7-fix",
 			place: "worktree",
 			profile: "claude",
@@ -3511,7 +3513,6 @@ describe("no --tell call opens a picker", () => {
 			),
 		).rejects.toThrow(
 			[
-				"--repo <path> is required: the clone of the code repository to work in",
 				"--branch <name> or --root is required: --branch NAME works in a worktree of NAME (made if need be), --root in the clone itself (with --branch, switched to NAME; without, as it is)",
 				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
 				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
@@ -3528,7 +3529,6 @@ describe("no --tell call opens a picker", () => {
 			];
 		};
 		for (const [line, said] of [
-			[without("--repo"), /^--repo <path> is required/u],
 			[without("--branch"), /^--branch <name> or --root is required/u],
 			[without("--profile"), /^--profile is required: claude, codex, cursor/u],
 			[
@@ -3569,7 +3569,7 @@ describe("no --tell call opens a picker", () => {
 			"assign",
 			"https://github.com/o/r/issues/7",
 			"--repo",
-			"/src/r",
+			"https://github.com/o/r",
 			"--branch",
 			"7-fix",
 			"--editor-only",
@@ -3619,7 +3619,7 @@ describe("no --tell call opens a picker", () => {
 					"assign",
 					"https://github.com/o/r/issues/7",
 					"--repo",
-					"/src/r",
+					"https://github.com/o/r",
 					"--root",
 					"--editor-only",
 					"--name",
@@ -3666,6 +3666,71 @@ describe("no --tell call opens a picker", () => {
 		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
 			"Could not read from remote repository.",
 		);
+	});
+
+	it("refuses an issue assign whose --repo is not a GitHub repository URL, and does nothing", async () => {
+		const { service, ports } = setup();
+		const at = FULL_ASSIGN.indexOf("--repo") + 1;
+		for (const repo of [
+			"~/src/r",
+			"/src/r",
+			"o/r",
+			"https://github.com/o/r/issues/7",
+		]) {
+			const line = [...FULL_ASSIGN];
+			line[at] = repo;
+			await expect(viaSocket(service, line, coordinator)).rejects.toThrow(
+				`--repo is a GitHub repository URL (https://github.com/OWNER/NAME), not ${JSON.stringify(repo)}`,
+			);
+		}
+		expect(ports.calls).toEqual([]);
+	});
+
+	it("passes --workspace on as the Workspace it names, on whatever machine it is", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({
+				id: "w-remote",
+				name: "r on devbox",
+				root: "/home/u/r",
+				machine: "ssh:devbox",
+				repositoryUrl: "https://github.com/o/r",
+			}),
+		];
+		const requests: IssueAssignRequest[] = [];
+		ports.assignIssue = (request) => {
+			requests.push(request);
+			return Promise.resolve({
+				workspaceId: "w-remote",
+				agentId: "issue-agent",
+			});
+		};
+		await viaSocket(
+			service,
+			[...FULL_ASSIGN, "--workspace", "w-remote"],
+			coordinator,
+		);
+		expect(requests[0]).toMatchObject({
+			repository: { owner: "o", repository: "r" },
+			workspace: "w-remote",
+		});
+	});
+
+	it("refuses a --workspace in another repository, naming both, and does nothing", async () => {
+		const { service, ports } = setup();
+		ports.spaces = [
+			workspace({ id: "w-other", repositoryUrl: "https://github.com/o/other" }),
+		];
+		await expect(
+			viaSocket(
+				service,
+				[...FULL_ASSIGN, "--workspace", "w-other"],
+				coordinator,
+			),
+		).rejects.toThrow(
+			"--workspace w-other is /src/app in https://github.com/o/other, not in https://github.com/o/r",
+		);
+		expect(ports.calls).toEqual([]);
 	});
 
 	it("needs --profile for a session two profiles could go on with", async () => {
@@ -6390,7 +6455,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 				"assign",
 				ISSUE,
 				"--repo",
-				"/src/r",
+				"https://github.com/o/r",
 				"--root",
 				"--profile",
 				"claude",
@@ -6429,7 +6494,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 				"assign",
 				ISSUE,
 				"--repo",
-				"/src/r",
+				"https://github.com/o/r",
 				"--root",
 				"--profile",
 				"cursor",
@@ -6452,7 +6517,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 					"assign",
 					ISSUE,
 					"--repo",
-					"/src/r",
+					"https://github.com/o/r",
 					"--root",
 					"--editor-only",
 					"--model",
@@ -6732,7 +6797,7 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			{
 				verb: "issue-assign",
 				url: "https://github.com/o/r/issues/123",
-				repo: "/src/r",
+				repo: "https://github.com/o/r",
 				branch: "123-fix",
 				place: "worktree",
 				editorOnly: false,
@@ -7490,7 +7555,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 					root: `/src/app_${worktree}`,
 					branch: worktree,
 					worktreeOf: "/src/app",
-					repositoryUrl: "https://github.com/o/app.git",
+					repositoryUrl: "https://github.com/o/app",
 					selected: false,
 					agents: [],
 				}),
@@ -7509,7 +7574,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const ports = new ClonePorts();
 		ports.spaces = ports.spaces.map((one) =>
 			one.id === "w1"
-				? { ...one, repositoryUrl: "https://github.com/o/app.git" }
+				? { ...one, repositoryUrl: "https://github.com/o/app" }
 				: one,
 		);
 		ports.conversations.get("aaaa1111-0000")!.pending = [];
@@ -7557,7 +7622,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
-			/links the Issue https:\/\/github\.com\/o\/app\/issues\/123: start its worker with issue assign.*--task 1 --repo \/src\/app --branch feature\/123-fix-login /u,
+			/links the Issue https:\/\/github\.com\/o\/app\/issues\/123: start its worker with issue assign.*--task 1 --repo https:\/\/github\.com\/o\/app --workspace w1 --branch feature\/123-fix-login /u,
 		);
 		expect(ports.calls.filter((one) => one.startsWith("create"))).toEqual([]);
 	});
@@ -7571,7 +7636,7 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await expect(
 			viaSocket(service, agentNew(task.id), coordinator),
 		).rejects.toThrow(
-			/--repo \/src\/app --branch feature\/9-kanban-fix-login /u,
+			/--repo https:\/\/github\.com\/o\/app --workspace w1 --branch feature\/9-kanban-fix-login /u,
 		);
 	});
 
@@ -7613,12 +7678,17 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		const { ports, service } = world();
 		const task = ports.service.newTask({ title: "Fix login", links: [ISSUE] });
 		const answer = await service.run(
-			assign(ISSUE, "/src/app", task.id, "feature/123-fix-login"),
+			assign(
+				ISSUE,
+				"https://github.com/o/app",
+				task.id,
+				"feature/123-fix-login",
+			),
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
 			url: ISSUE,
-			repo: "/src/app",
+			repository: { owner: "o", repository: "app" },
 			branch: "feature/123-fix-login",
 			place: "worktree",
 		});
@@ -7636,14 +7706,19 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		});
 		await service.run(
 			{
-				...assign(TRACKER, "/src/app", task.id, "feature/9-kanban-fix-login"),
+				...assign(
+					TRACKER,
+					"https://github.com/o/app",
+					task.id,
+					"feature/9-kanban-fix-login",
+				),
 				prompt: "go",
 			},
 			coordinator,
 		);
 		expect(assigned(ports)).toMatchObject({
 			url: TRACKER,
-			repo: "/src/app",
+			repository: { owner: "o", repository: "app" },
 			place: "worktree",
 		});
 		expect(ports.service.tasks()[0]!.links).toContain(TRACKER);
@@ -7661,12 +7736,17 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		await service.runQueued({
 			at: 0,
 			verb: "issue-assign",
-			command: assign(ISSUE, "/src/app", task.id, "feature/123-fix-login"),
+			command: assign(
+				ISSUE,
+				"https://github.com/o/app",
+				task.id,
+				"feature/123-fix-login",
+			),
 			caller: { ...coordinator },
 		});
 		expect(assigned(ports)).toMatchObject({
 			url: ISSUE,
-			repo: "/src/app",
+			repository: { owner: "o", repository: "app" },
 			branch: "feature/123-fix-login",
 			place: "worktree",
 		});
@@ -7737,7 +7817,7 @@ describe("the session context: live first, its defaults, its rules and its recor
 		};
 		ports.spaces = ports.spaces.map((one) =>
 			one.id === "w1"
-				? { ...one, repositoryUrl: "https://github.com/o/app.git" }
+				? { ...one, repositoryUrl: "https://github.com/o/app" }
 				: one,
 		);
 		const a = ports.service.newTask({ title: "A" });
@@ -7896,7 +7976,7 @@ describe("the session context: live first, its defaults, its rules and its recor
 		);
 		const call = ports.calls.find((one) => one.startsWith("assign "))!;
 		expect(JSON.parse(call.slice("assign ".length))).toMatchObject({
-			repo: "/src/app",
+			repository: { owner: "o", repository: "app" },
 		});
 	});
 });
@@ -7942,6 +8022,26 @@ describe("devhub --tell secrets", () => {
 		for (const answer of [set, listed, deleted])
 			expect(JSON.stringify(answer)).not.toContain(SECRET);
 		expect(kept.size).toBe(0);
+	});
+
+	it("tells the app after a set or a delete, so the key readers look again", async () => {
+		const { service, ports } = withStore();
+		const told: string[] = [];
+		Object.assign(ports, { secretsChanged: (name: string) => told.push(name) });
+		await service.run(
+			{ verb: "secrets-set", name: "anthropic-api-key", value: "v" },
+			undefined,
+		);
+		await service.run({ verb: "secrets-list" }, undefined);
+		await service.run(
+			{ verb: "secrets-delete", name: "nothing-here" },
+			undefined,
+		);
+		await service.run(
+			{ verb: "secrets-delete", name: "anthropic-api-key" },
+			undefined,
+		);
+		expect(told).toEqual(["anthropic-api-key", "anthropic-api-key"]);
 	});
 
 	it("asks for stdin, and never takes the value from the command line", () => {

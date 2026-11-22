@@ -93,6 +93,42 @@ function candidates(events: readonly WorkspacePickerEvent[]) {
 }
 
 describe("the workspace picker's search", () => {
+	it("offers the folders already open after every source, matching the query", async () => {
+		const known = join(root, "known");
+		const stray = join(root, "elsewhere", "stray");
+		await mkdir(join(known, "kept"), { recursive: true });
+		const events = await new Promise<WorkspacePickerEvent[]>((resolve) => {
+			const seen: WorkspacePickerEvent[] = [];
+			startWorkspacePicker(
+				configWith([directorySource("known", known)]),
+				"",
+				"op-1",
+				(event) => {
+					seen.push(event);
+					if (event.kind === "completed") resolve(seen);
+				},
+				undefined,
+				[stray, join(known, "kept")],
+			);
+		});
+		expect(candidates(events)).toEqual(
+			expect.arrayContaining([
+				{
+					path: stray,
+					sourceId: "open-workspaces",
+					sourceRank: 1,
+					missing: false,
+				},
+				{
+					path: join(known, "kept"),
+					sourceId: "known",
+					sourceRank: 0,
+					missing: false,
+				},
+			]),
+		);
+	});
+
 	it("tags every candidate with the source that named it and its rank", async () => {
 		const alpha = join(root, "alpha");
 		const beta = join(root, "beta");

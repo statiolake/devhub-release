@@ -656,14 +656,26 @@ export function sortRows(rows: readonly TokenRowWire[]): TokenRowWire[] {
 }
 
 /**
+ * Whether a request of `session` on `machine` at `at` was API-billed: the
+ * periods an Agent ran on API, each with the session it ran
+ * (`main/agent/claudeBilling.ts`).
+ */
+export type ApiBilled = (
+  machine: string,
+  session: string,
+  at: number,
+) => boolean;
+
+/**
  * The requests DevHub's own Agents ran on API billing between `from` and
- * `to`: each request of a session DevHub owns, at a time `billed` says that
- * Agent was on API (`[claude] api_switch`, `main/agent/claudeBilling.ts`).
+ * `to`: each Claude request whose session `billed` says was on API at its
+ * time (`[claude] api_switch`). The session is the period's own record, so a
+ * request counts whether or not its Agent is still open or was ever seen by
+ * a report.
  */
 export function apiBilledTotals(input: {
   readonly records: Iterable<IndexedRecord>;
-  readonly ownerOf: TokenReportInput["ownerOf"];
-  readonly billed: (agentId: string, at: number) => boolean;
+  readonly billed: ApiBilled;
   readonly from: number;
   readonly to: number;
 }): TokenTotalsWire {
@@ -671,12 +683,7 @@ export function apiBilledTotals(input: {
   for (const record of input.records) {
     if (record.at < input.from || record.at > input.to) continue;
     if (record.file.cli !== "claude") continue;
-    const owner = input.ownerOf(
-      record.file.machine,
-      record.file.cli,
-      record.file.session,
-    );
-    if (owner?.agentId === undefined || !input.billed(owner.agentId, record.at))
+    if (!input.billed(record.file.machine, record.file.session, record.at))
       continue;
     add(all, weigh(record));
   }

@@ -66,7 +66,7 @@ The subscription's windows are the scarce resource, and they reset, so they
 go first. Once Claude's 5-hour window is full, or the weekly one is at
 `api_switch_weekly_percent`:
 
-1. **The API key**, while this month's API spend is below the hard limit
+1. **The API key**, while DevHub's tracked API spend is below the hard limit
    and `api_before_extra_usage` is on (the default). The monthly credits
    expire unused at the end of each cycle; extra usage costs money.
 2. **Extra usage**, while the plan has some left: the CLI spends it by
@@ -76,30 +76,82 @@ go first. Once Claude's 5-hour window is full, or the weekly one is at
 
 ### The hard monthly limit
 
-`api_monthly_limit_usd` is a **hard limit** on the Console organization's API
-spend this month, read with the Admin key (`apiSpend.ts`, `apiAllowance`).
+`api_monthly_limit_usd` is a **hard limit** on **DevHub's tracked API spend**
+this month (`apiSpend.ts`, `apiAllowance`): the requests DevHub's own Claude
+Agents ran on the API (Agent SDK) backend, priced at list price
+(`model/tokenPrices.ts`). It counts **only DevHub's own use of the key**:
+anything else using the same key or organization is not counted, so leave
+room for it in the limit.
+
+Which requests those are is kept in `api-periods.json` (`claudeBilling.ts`):
+each stretch of time an Agent ran on API, with the **Claude session** it ran
+then (its machine and session id). A Claude request in the transcripts counts
+when its session has a period covering its time (`billedAt`,
+`apiBilledTotals`) — whether its Agent is still open, closed, or ever shown
+in the Task Manager. The session enters the period from the Agents' round,
+which reads each GUI Agent's session from its conversation: a period opens
+with the session its Agent was last seen running, a new session's period gets
+it at the next round (from the period's start), and a different session seen
+while a period is open (a `/clear`, say) closes it and opens the next on the
+new one. A closed Agent's open period ends when it goes. A period without a
+session — one written before periods carried it — bills nothing.
+
+The transcripts are read for the sum itself: each time the spend is summed
+(at most every 30 seconds, `ApiSpend`), the figure comes from what is read so
+far and a new reading starts, so new requests show within about a minute
+without the Task Manager open. The Task Manager's **API** total is the same
+sum over the same periods. A folder a reading fails on says so with its
+source in the Task Manager, as before.
+
+The month is the **calendar month in UTC** (`startOfMonthUtc`): the Console
+bills API usage by calendar month, and the plan's billing cycle is not
+something DevHub can read.
+
 Its default is **0**: DevHub never runs Claude on the API, even with
 `api_switch` on and a key registered. Nothing is assumed: set it to what your
 plan's monthly API credits (a Max plan's $100, say) or your budget allow.
 
 The API backend is chosen (the weekly switch, a 5-hour stop on `auto`,
-「API で続ける」 on `ask`, new sessions) only while the spend is **known and
-below** the limit (`billingChoice`, `main/agent/claudeBilling.ts`):
+「API で続ける」 on `ask`, new sessions, and the Orchestrator's tier choice by
+`apiUsable`) only while `api_switch` is on, the API key can be read, the limit
+is above 0 and the tracked spend is **below** it (`billingChoice`,
+`main/agent/claudeBilling.ts`):
 
-- **Limit 0**: never. Settings and the Usage widget say *API: off (monthly
-  limit $0)*.
-- **Spend unknown** — no Admin key, or the cost report refused or failed —
-  with a limit above 0: never, since a hard limit cannot be kept without the
-  spend. DevHub does not fall back to an estimate of its own requests. The
-  widget says *API: Unknown (Register Admin Key) — not used*, or the reason
-  (*Admin key refused*, *cost report failed*, …).
-- **Spend at the limit**: nothing switches to the API any more, Agents on it
-  go back to the subscription (the CLI, same session) at their next idle
-  point, a restart of an Agent recorded on API starts on the CLI, and one
-  notice says why, once, until the limit allows the API again.
+- **Limit 0**: never. Settings and the Usage popup say *limit reached ·
+  monthly limit $0*.
+- **Tracked spend at the limit**: nothing switches to the API any more,
+  Agents on it go back to the subscription (the CLI, same session) at their
+  next idle point, a restart of an Agent recorded on API starts on the CLI,
+  and one notice says why, once, until the limit allows the API again.
 
-The spend is the cost report's, read at most every 15 minutes and hours
-behind, so a month can end a little past the limit.
+The Admin API (the organization's cost report) is not used: many
+organizations cannot use it (it answers 403 or 404), and it lands hours late.
+
+### No credit left
+
+When a request on the API is refused because the organization has no credit
+left — a 400 `invalid_request_error` saying *Your credit balance is too low to
+access the Anthropic API…* (Claude Code: *Credit balance too low · Add
+funds: …*) — the adapter writes one fixed notice (`creditRefusal`,
+`CREDIT_EXHAUSTED_NOTICE`), the round reads it (`creditStop`), and the API is
+**unusable**: the allowance says no, Agents on it go back to the subscription
+when idle, no new session starts on it, the Orchestrator's `apiUsable` is
+false, and one notice says why. The Usage popup's API bar is full, solid red:
+*credit exhausted · API refused*.
+
+It clears (`ApiSpend.current`) when the month rolls over, when a request on
+the API succeeds again (the tracked spend rises), after **6 hours**
+(`CREDIT_RECHECK_MS`: the API is tried once more, and a refusal sets it
+again), or at once on `devhub --tell secrets set|delete`. A restart of
+DevHub also starts without it.
+
+### After `secrets set`
+
+`devhub --tell secrets set|delete` tells the app at once: the key probe
+forgets its answer, "no credit left" is re-checked, and the Usage popup and
+Settings' *Registered* redraw. A key added or removed by hand (the Keychain,
+the file) is seen within the probe's 30 seconds: the probe is asked every 30
+seconds while `api_switch` is on, and a changed answer redraws.
 
 ### What is detectable
 
@@ -113,7 +165,7 @@ behind, so a month can end a little past the limit.
   Agent is moved to the SDK and sent `[agents] resume_after_limit_message`
   so it goes on — at once when the week is out, and as
   `api_switch_five_hour` says for the 5-hour limit (asked, by default). A
-  stop moves it whatever the credit estimate says: there is nothing else to
+  stop moves it whatever the tracked spend says: there is nothing else to
   go on with.
 - **Not detectable:** the moment extra usage starts. The CLI says nothing
   before it spends extra usage, so a turn already running when its window
@@ -147,10 +199,18 @@ Code in `-p` stream-json mode then resumes the same file with what the SDK
 appended, each running a local command that needs no model. A model turn
 across the two needs a real key and has not been run in DevHub's tests.
 
-**Tiers.** With `api_switch` on and a key named, Claude's windows and limit
-stops do not make a Claude profile unusable to `[orchestrator.tiers]`
-(`viaApi`, `tierUsability.ts`): its sessions switch like any other. No extra
-profile is needed.
+**Tiers.** For `[orchestrator.tiers]` the order above runs across the
+trait's profiles, subscriptions first: every profile of the chain (fallback
+traits included) is tried on its own plan before any paid route, so a Claude
+tier session whose plan is out starts on, say, Codex's subscription rather
+than on the API key. Only when every plan is out does a Claude profile count
+as usable through the API key (`api_switch` on, a key readable, below the
+hard limit) or extra usage, in this order — the API first unless
+`api_before_extra_usage` is off (`tierUsability.ts`, Traits in
+[orchestrator.md](orchestrator.md)). The Orchestrator row's tooltip then
+says `via API` or `extra usage`. The person's own Claude Agents, which have
+no alternative profile, keep the order above unchanged. No extra profile is
+needed.
 
 ## The SDK backend
 
@@ -239,19 +299,18 @@ api_switch_weekly_percent = 80           # default 100: only an exhausted week
 api_switch_five_hour = "ask"             # the default; "auto" | "never"
 api_key_secret = "anthropic-api-key"     # or api_key_env = "DEVHUB_ANTHROPIC_API_KEY"
 api_before_extra_usage = true            # the default
-admin_key_secret = "anthropic-admin-key" # needed: the Console spend the limit is kept on
 api_monthly_limit_usd = 50               # hard limit; default 0 = never use the API
 ```
 
-Put the keys in DevHub's secret store once, piped in (never on the command
+Put the key in DevHub's secret store once, piped in (never on the command
 line, never printed):
 
 ```sh
 devhub --tell secrets set anthropic-api-key < api-key.txt
 devhub --tell secrets set anthropic-api-key   # elsewhere: paste, Enter, Ctrl-D
-pbpaste | devhub --tell secrets set anthropic-admin-key   # macOS
+pbpaste | devhub --tell secrets set anthropic-api-key     # macOS
 devhub --tell secrets list                                # names only
-devhub --tell secrets delete anthropic-admin-key
+devhub --tell secrets delete anthropic-api-key
 ```
 
 The store (`main/secrets/secretStore.ts`) is the login Keychain on macOS
@@ -279,51 +338,48 @@ The Task Manager shows **Extra usage this month**
 ([task-manager.md](task-manager.md#extra-usage-this-month)), and `devhub
 --tell usage` adds it to Claude's line.
 
-## Console API spend
+## API spend in the Usage popup
 
-Anthropic offers no API for the Console's credit balance. It offers the
-organization's cost: the Usage and Cost Analytics API (`GET
-/v1/organizations/analytics/cost`) and the legacy cost report (`GET
-/v1/organizations/cost_report`), with an Admin API key. With
-`admin_key_secret` (or `admin_key_env`) the Task Manager shows **Console API
-spend this month** — every key of the organization — and the limit less it
-([task-manager.md](task-manager.md#console-api-this-month)): the figure the
-hard limit above is kept on.
+While `api_switch` is on, the Usage popup (hover the Sidebar's Usage widget,
+bottom left) ends its Claude section with an **API** part, directly below the
+7-day bar (`main/agent/apiUsageLine.ts`,
+`shell/components/sidebar/apiUsage.ts`). With `api_switch` off there is no
+API part at all. Like the windows it is a heading, a bar with a percentage
+and a line under it; the bar is coloured as theirs are (75% and 90%).
 
-### In the Usage widget
+The percentage is `tracked spend / api_monthly_limit_usd`. DevHub's tracking
+is an estimate — the key may be used elsewhere too — so the fill is
+**hatched** (diagonal stripes, in the level's colour) and the value reads
+`~41%`. Its title and aria label say it counts only DevHub's own use of the
+key.
 
-The Sidebar's Usage widget (bottom left, `UsageLimits.tsx`) has an API line
-in the Claude section, from the same reading (`main/agent/apiUsageLine.ts`;
-no polling of its own):
-
-| State | Line |
+| State | Under the bar |
 | --- | --- |
-| No API key registered | `API: Unavailable` |
-| Limit $0 | `API: off (monthly limit $0)` |
-| Spend known | `API $23.40 / $100 (今月)`, `— limit reached` at the limit |
-| No Admin key | `API: Unknown (Register Admin Key) — not used` |
-| Refused or failed | `API: Unknown (Admin key refused) — not used`, … |
+| No API key registered | `unavailable · requires API key (how…)` |
+| Limit $0 | `limit reached · monthly limit $0` (bar full, solid red) |
+| No credit left | `credit exhausted · API refused` (bar full, solid red) |
+| Tracked spend | `~$4.10 / $100 this month (DevHub)`, `· limit reached` at the limit |
 
-*Unavailable* and *Register Admin Key* are buttons (click, Enter or Space):
-a small popover shows the command that registers the key — on macOS
-`pbpaste | devhub --tell secrets set <api_key_secret>` (or
-`anthropic-admin-key`), elsewhere the same without `pbpaste`, read from
-stdin (paste, Enter, Ctrl-D) — with a Copy button, where in the Console the
-key is made, and a link here. The line never carries a key.
+*(how…)* opens a small popover: a link to the Console page where the key is
+made (platform.claude.com/settings/keys), and the command that registers it —
+on macOS `pbpaste | devhub --tell secrets set <api_key_secret>`, elsewhere
+the same without `pbpaste`, read from stdin (paste, Enter, Ctrl-D) — with a
+Copy button. Tab, Enter and Space reach them; Escape closes it. Nothing in it
+is ever a key.
+
+The Task Manager's Tokens tab shows the same figure: **API this month
+(DevHub)** ([task-manager.md](task-manager.md#api-this-month-devhub)).
 
 ## Getting the keys
 
 There is no OAuth or CLI path that hands a third-party app such as DevHub an
 API key. Claude Code's own Console login creates one, but that flow is
 internal to Claude Code and DevHub does not reuse it. The person makes the
-keys in the Claude Console:
+key in the Claude Console:
 
 1. On claude.ai, **Settings > Billing > API credits**: link a Console
    organization to the plan, so the monthly credits land there.
 2. **API key** (`api_key_secret`): Console > Settings > **API keys**
    (platform.claude.com/settings/keys), in that linked organization.
-3. **Admin key** (`admin_key_secret`, only for the Console spend figure):
-   Console > Settings > **Admin keys**; it needs the Admin role.
-4. Store them: `pbpaste | devhub --tell secrets set anthropic-api-key`
-   (and `anthropic-admin-key`). The value is read from stdin and never
-   echoed.
+3. Store it: `pbpaste | devhub --tell secrets set anthropic-api-key`. The
+   value is read from stdin and never echoed.

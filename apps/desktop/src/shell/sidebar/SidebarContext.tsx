@@ -62,8 +62,6 @@ export interface SidebarValue {
   readonly closeWorkspace: (workspaceId: string) => void;
   /** Hand a destination a row named to the user's browser. */
   readonly openExternalUrl: (url: string) => void;
-  /** Put text on the clipboard (the Usage widget's register command); absent in some tests. */
-  readonly writeClipboard?: (text: string) => Promise<void>;
   /** Carry an Agent on in its other presentation (the row menu's Continue in …). */
   readonly continueAgent: (agentId: string) => void;
   /** Hand a failure to main. What arrived is never raised again. */
@@ -156,11 +154,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
-  const writeClipboard = useCallback(
-    (text: string) => bridge.writeClipboard(text),
-    [bridge],
-  );
-
   const continueAgent = useCallback(
     (agentId: string) => {
       void bridge.continueAgent(agentId).catch(reportFailure);
@@ -180,7 +173,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       board,
       closeWorkspace,
       openExternalUrl,
-      writeClipboard,
       continueAgent,
       reportFailure,
     }),
@@ -191,7 +183,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       closeWorkspace,
       dispatch,
       openExternalUrl,
-      writeClipboard,
       continueAgent,
       reportFailure,
       repositoryStatus,

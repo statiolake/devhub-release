@@ -15,6 +15,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	realpath,
 	rm,
 	stat,
 	writeFile,
@@ -263,7 +264,7 @@ describe.skipIf(TEST_NVIM === undefined)("a sync to a host", () => {
 	const there = (...parts: string[]) => join(host, ...parts);
 
 	beforeAll(async () => {
-		root = await mkdtemp(join(tmpdir(), "devhub-carry-host-"));
+		root = await realpath(await mkdtemp(join(tmpdir(), "devhub-carry-host-")));
 		host = join(root, "host");
 		await mkdir(there(".config", "nvim"), { recursive: true });
 		await writeFile(
@@ -520,7 +521,9 @@ describe.skipIf(
 	TEST_NVIM === undefined || process.env.DEVHUB_LAZY_NVIM === undefined,
 )("the guard against lazy.nvim itself", () => {
 	it("refuses update and sync and keeps build", async () => {
-		const root = await mkdtemp(join(tmpdir(), "devhub-carry-lazy-"));
+		const root = await realpath(
+			await mkdtemp(join(tmpdir(), "devhub-carry-lazy-")),
+		);
 		try {
 			const guard = join(root, "carry.lua");
 			const { carryGuardLua } = await import("./carryHost.js");

@@ -91,10 +91,17 @@ import {
   orchestratorRootProblem,
   projectRefProblem,
   promptProblem,
-  DELIVERY_EFFORTS,
   TIERS,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
+import {
+  CLAUDE_EFFORTS,
+  CLI_NAMES,
+  CLI_WORDS,
+  cliStartProblem,
+  type CliName,
+  type CliStart,
+} from "../model/cliDefaults";
 import { parseThemeSelection } from "../model/themes/selection";
 import { presentationsFor } from "../model/domain";
 import {
@@ -379,6 +386,19 @@ export function GeneralSection({
             }}
           />
         </Row>
+        {CLI_NAMES.map((cli) => (
+          <CliStartRows
+            key={cli}
+            cli={cli}
+            start={config.agents[cli]}
+            onChange={(start) => {
+              update({
+                ...config,
+                agents: { ...config.agents, [cli]: start },
+              });
+            }}
+          />
+        ))}
         <SwitchRow
           label="Resume after a limit"
           help="When a usage limit stops a GUI agent, send it the message below once the limit resets. The conversation says when, and Cancel there stops it."
@@ -522,7 +542,7 @@ export function GeneralSection({
         </Row>
         <SwitchRow
           label="API credits before extra usage"
-          help="While this month's API credit is estimated to remain (the monthly budget less the Console's spend), use the API key before the plan's extra usage, which costs money. Off: extra usage first, the API key once it is gone."
+          help="While DevHub's tracked API spend is below the monthly limit, use the API key before the plan's extra usage, which costs money. Off: extra usage first, the API key once it is gone."
           checked={config.claude.api_before_extra_usage}
           onChange={(api_before_extra_usage) => {
             update({
@@ -543,26 +563,12 @@ export function GeneralSection({
               "API key: variable",
               "Used when no secret is named. Not ANTHROPIC_API_KEY itself.",
             ],
-            [
-              "admin_key_secret",
-              "Admin key: secret name",
-              "An Admin API key, for the Task Manager's Console API spend this month (every key of the organization). Anthropic publishes no credit balance.",
-            ],
-            [
-              "admin_key_env",
-              "Admin key: variable",
-              "Used when no secret is named.",
-            ],
           ] as const
         ).map(([key, label, help]) => (
           <Row
             key={key}
             label={label}
-            help={
-              key === "api_key_secret" || key === "api_key_env"
-                ? `${help}${apiKeyStatus(runtime.claudeApiKey, config.claude[key] !== undefined)}`
-                : help
-            }
+            help={`${help}${apiKeyStatus(runtime.claudeApiKey, config.claude[key] !== undefined)}`}
           >
             <TextField
               label={label}
@@ -584,7 +590,7 @@ export function GeneralSection({
           label="Monthly API limit"
           help={
             config.claude.api_monthly_limit_usd > 0
-              ? "In USD, a hard limit. The API key is used only while this month's Console spend (read with the Admin key) is known and below it; at the limit Agents go back to the subscription when idle."
+              ? "In USD, a hard limit on DevHub's own tracked API spend this month (only DevHub's use of the key; use elsewhere is not counted). The API key is used only while it is below; at the limit Agents go back to the subscription when idle."
               : "In USD, a hard limit. Off (monthly limit $0): DevHub never runs Claude on the API, even with the API switch on and a key registered."
           }
         >
@@ -692,12 +698,12 @@ export function GeneralSection({
         </Row>
         <Row
           label="Model"
-          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, Claude's default. Handlers run on it too when no standard trait is set. Its environment is [orchestrator.env], edited in the TOML."
+          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Handlers run on it too when no standard trait is set. Its environment is [orchestrator.env], edited in the TOML."
         >
           <TextField
             label="Orchestrator model"
             value={config.orchestrator.model ?? ""}
-            placeholder="Claude's default"
+            placeholder={config.agents.claude.model}
             mono
             onCommit={(next) => {
               update({
@@ -712,14 +718,14 @@ export function GeneralSection({
         </Row>
         <Row
           label="Effort"
-          help="The --effort of the orchestrator's own session."
+          help="The --effort of the orchestrator's own session. Left as Agents', the Claude effort under Agents."
         >
           <Popup
             label="Orchestrator effort"
             value={config.orchestrator.effort ?? ""}
             options={[
-              ["", "Claude's default"],
-              ...DELIVERY_EFFORTS.map((one) => [one, one] as const),
+              ["", `Agents' (${config.agents.claude.effort})`],
+              ...CLAUDE_EFFORTS.map((one) => [one, one] as const),
             ]}
             onChange={(next) => {
               update({
@@ -1721,6 +1727,7 @@ export function AgentsSection({
               presentation: "default",
               hidden: false,
               description: "",
+              advisor: "",
             },
           ],
         });
@@ -1862,6 +1869,21 @@ export function AgentsSection({
                 }}
               />
             </Row>
+            {profile.kind === "claude" ? (
+              <Row
+                label="Advisor"
+                help="The model Claude's advisor tool consults, passed as --advisor (e.g. “opus” for a Sonnet worker). An --advisor in the arguments wins. Empty: no advisor."
+              >
+                <TextField
+                  label="Profile advisor"
+                  value={profile.advisor}
+                  placeholder="opus"
+                  onCommit={(advisor) => {
+                    replace({ ...profile, advisor });
+                  }}
+                />
+              </Row>
+            ) : null}
           </Group>
 
           <Group heading="Arguments">
@@ -2939,4 +2961,76 @@ function apiKeyStatus(
   return status === "registered"
     ? " Registered: yes."
     : " Registered: no — the switch stays on the subscription until a key is added (pbpaste | devhub --tell secrets set <name>).";
+}
+
+/**
+ * `[agents.<cli>]`: the model and effort every new session of `cli` starts
+ * on, unless the profile's own arguments name them (`model/cliDefaults.ts`).
+ */
+function CliStartRows({
+  cli,
+  start,
+  onChange,
+}: {
+  readonly cli: CliName;
+  readonly start: CliStart;
+  readonly onChange: (start: CliStart) => void;
+}) {
+  const words = CLI_WORDS[cli];
+  const flags =
+    cli === "claude"
+      ? "--model / --effort"
+      : "-c model= / -c model_reasoning_effort=";
+  const problem = (next: CliStart, key: "model" | "effort") =>
+    cliStartProblem(cli, next) === key
+      ? `${words} does not take ${JSON.stringify(next[key])} as its ${key}`
+      : undefined;
+  return (
+    <>
+      <Row
+        label={`${words} model`}
+        help={`The model every new ${words} session starts on. A profile whose arguments name one (${flags}) keeps its own. "Make default" in a conversation's model picker changes this.`}
+      >
+        <TextField
+          label={`${words} model`}
+          value={start.model}
+          mono
+          validate={(next) =>
+            problem({ ...start, model: next.trim() }, "model")
+          }
+          onCommit={(next) => {
+            onChange({ ...start, model: next.trim() });
+          }}
+        />
+      </Row>
+      <Row
+        label={`${words} effort`}
+        help={`The effort every new ${words} session starts on, unless its profile's arguments name one.`}
+      >
+        {cli === "claude" ? (
+          <Popup
+            label={`${words} effort`}
+            value={start.effort}
+            options={CLAUDE_EFFORTS.map((one) => [one, one] as const)}
+            onChange={(effort) => {
+              onChange({ ...start, effort });
+            }}
+          />
+        ) : (
+          <TextField
+            label={`${words} effort`}
+            value={start.effort}
+            mono
+            narrow
+            validate={(next) =>
+              problem({ ...start, effort: next.trim() }, "effort")
+            }
+            onCommit={(next) => {
+              onChange({ ...start, effort: next.trim() });
+            }}
+          />
+        )}
+      </Row>
+    </>
+  );
 }

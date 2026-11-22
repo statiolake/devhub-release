@@ -1837,6 +1837,44 @@ export function limitStop(
   return undefined;
 }
 
+/**
+ * The notice an adapter writes when the API refused a request because the
+ * organization has no credit left (`creditRefusal`): what `creditStop` reads.
+ */
+export const CREDIT_EXHAUSTED_NOTICE =
+  "The API refused the request: credit balance too low";
+
+/**
+ * Whether an API error is Anthropic's "no credit left": a 400
+ * `invalid_request_error` (the CLI says `invalid_request`, or
+ * `billing_error`) whose text says the credit balance is too low ("Your
+ * credit balance is too low to access the Anthropic API…", Claude Code's
+ * "Credit balance too low · Add funds: …").
+ */
+export function creditRefusal(error: string, text: string): boolean {
+  return (
+    /invalid_request|billing_error/u.test(error) &&
+    /credit balance/iu.test(text)
+  );
+}
+
+/**
+ * Whether the conversation's latest turn was refused for want of API credit:
+ * the credit notice is newer than any turn that completed.
+ */
+export function creditStop(transcript: Transcript): boolean {
+  const { entries } = transcript;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (parentOf(entry) !== null) continue;
+    if (entry.kind === "turn-end" && entry.outcome === "completed")
+      return false;
+    if (entry.kind === "notice" && entry.text === CREDIT_EXHAUSTED_NOTICE)
+      return true;
+  }
+  return false;
+}
+
 /** Whether the most recent turn ended in failure. False before any turn has ended. */
 export function lastTurnFailed(transcript: Transcript): boolean {
   for (let index = transcript.entries.length - 1; index >= 0; index -= 1) {

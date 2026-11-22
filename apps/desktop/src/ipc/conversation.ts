@@ -354,26 +354,19 @@ export interface ConversationApi {
 		range: FileRange | undefined,
 	): Promise<void>;
 	/**
-	 * The model and effort a new session of the Agent's CLI starts on, and
-	 * where each comes from (`model/cliDefaults.ts`); the effort for
-	 * `model`, a full model name, when it is known (Claude Code saves an
-	 * effort per model; Codex has one). `undefined` for a CLI whose defaults
-	 * DevHub does not read.
+	 * The model and effort a new session of the Agent's profile starts on,
+	 * and who says each (`model/cliDefaults.ts`). `undefined` for a CLI
+	 * DevHub starts on no model of its own.
 	 */
-	cliDefaults(
-		agentId: string,
-		model: string | undefined,
-	): Promise<CliDefaults | undefined>;
+	cliDefaults(agentId: string): Promise<CliDefaults | undefined>;
 	/**
 	 * Make `value` the default `which` of the Agent's CLI's new sessions, in
-	 * its user settings (`~/.claude/settings.json`, `~/.codex/config.toml`):
-	 * a Claude Code effort is saved for `model` when it is named.
-	 * The session that asked is not changed.
+	 * DevHub's `settings.toml` (`[agents.<cli>]`). The session that asked is
+	 * not changed.
 	 */
 	setCliDefault(
 		agentId: string,
 		which: "model" | "effort",
 		value: string,
-		model: string | undefined,
 	): Promise<void>;
 }

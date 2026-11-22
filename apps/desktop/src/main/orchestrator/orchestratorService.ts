@@ -665,6 +665,7 @@ export class OrchestratorService {
 							});
 						},
 						routeSummaries: () => !this.#reviewing(),
+						quiet: () => this.#quiet(),
 						summarized: (events, summary, _scratch, handler) => {
 							if (this.#reviewing()) this.#review(events, summary, handler);
 							const task = events
@@ -702,7 +703,9 @@ export class OrchestratorService {
 										: [`処理役: agent=${failure.agentId}`]),
 									`開始: ${new Date(failure.startedAt).toISOString()}`,
 								],
-								did: "配信はルーターに回した (失敗したものはしばらく置いてから)",
+								did: this.#quiet()
+									? "ルーターには回さず、梯子 (新しい処理役でもう一度、それでも動かなければルールのエスカレーション) に回した"
+									: "配信はルーターに回した (失敗したものはしばらく置いてから)",
 							});
 						},
 						cap: () =>
@@ -2136,9 +2139,10 @@ export class OrchestratorService {
 	 * (`timer.review_plan`), an event — re-check the order and the deadlines,
 	 * restructure, say what changed. No open task: nothing goes.
 	 */
-	#announceReview(now: number): void {
+	#announceReview(now: number, atStart = false): void {
 		const due = this.nextReviewAt;
-		if (due === undefined || due > now) return;
+		if (!atStart && (due === undefined || due > now)) return;
+		if (atStart && this.#mode.mode === "off") return;
 		this.#reviewAskedAt = now;
 		const open = this.#store()
 			.tasks()
@@ -2211,6 +2215,10 @@ export class OrchestratorService {
 		// `init` reads the board: the first review is an interval away.
 		this.#startedAt = this.#now();
 		if (initPrompt !== undefined) this.ports.deliver(agentId, initPrompt);
+		// Scratch, review off: the router hears nothing. init's one job, a
+		// look at the whole board, is the plan review's — it goes now, to a
+		// handler; the invariant raises each item that is due on its own.
+		else if (this.#quiet()) this.#announceReview(this.#now(), true);
 		else this.events.dispatch({ type: "devhub.init" });
 		// Requests sent while none ran: after init, each as the person's words.
 		this.#releaseRequests();
@@ -2347,6 +2355,15 @@ export class OrchestratorService {
 			text: `esc=${String(raised.id)}「${request.title}」 推奨: ${request.recommendation.text}`,
 		});
 		return raised;
+	}
+
+	/**
+	 * Scratch delivery with the review off: nothing goes to the router —
+	 * handlers do everything, and it answers only the person typing to it.
+	 */
+	#quiet(): boolean {
+		const settings = this.ports.settings();
+		return settings.review !== "on" && settings.delivery === "scratch";
 	}
 
 	/** `review = "on"` with scratch delivery: the router is the reviewer. */

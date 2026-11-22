@@ -127,6 +127,8 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return '`voice.model` is `"small"` or `"large-v3-turbo"`.';
     case "invalid_claude":
       return "`[claude]`: an `_env` key is a variable name other than ANTHROPIC_API_KEY; a `_secret` key is a secret name (lower case letters, digits, `.`, `_`, `-`; at most 64); `api_monthly_budget_usd` is above 0; `api_switch_weekly_percent` is a whole number from 1 to 100.";
+    case "invalid_cli_default":
+      return "`[agents.claude]` and `[agents.codex]`: `model` is one model name (an alias such as `opus`, or a full id); Claude's `effort` is low, medium, high, xhigh or max, and Codex's one lower-case word such as `medium`.";
     case "invalid_string":
       return "That value cannot contain a null character.";
     case "invalid_keybinding":

@@ -256,6 +256,8 @@ export interface WorkspaceSnapshot {
   readonly terminals: TerminalActivity;
   /** Whether the orchestrator manages it. See `Workspace.managed`. */
   readonly managed: boolean;
+  /** Whether the person opened it. See `Workspace.pinned`. */
+  readonly pinned: boolean;
   /** Its right area's tab (`model/sideArea.ts`). */
   readonly sideTab: SideTab;
 }
@@ -1388,6 +1390,10 @@ export class AppModel {
    * Putting it under management leaves its Agents as they are: which of
    * them the orchestrator is held to watch is said of each Agent.
    */
+  pinWorkspace(id: WorkspaceId): void {
+    if (this.requireWorkspace(id).setPinned(true)) this.bumpRevision();
+  }
+
   setWorkspaceManaged(id: WorkspaceId, managed: boolean): void {
     const workspace = this.requireWorkspace(id);
     let changed = workspace.setManaged(managed);
@@ -2493,6 +2499,7 @@ export class AppModel {
       lastAgentId: this.lastAgentIn(workspace.id),
       terminals: workspace.terminals.activity,
       managed: workspace.managed,
+      pinned: workspace.pinned,
       sideTab: this.sideTab(workspace.id),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,

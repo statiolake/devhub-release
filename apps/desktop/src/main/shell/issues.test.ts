@@ -15,7 +15,12 @@ import { defaultConfig, type Config } from "../../model/config.js";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import { localRuntime } from "../runtime/registry.js";
 import { runGit, type GitCommand } from "./git.js";
-import { findClones } from "./issues.js";
+import {
+	cloneForAssignment,
+	findClones,
+	type RepositoryCandidate,
+} from "./issues.js";
+import type { WorkspacePlaceWire } from "../../ipc/contract.js";
 import { CancellationToken } from "../terminal/ports.js";
 
 /**
@@ -257,5 +262,135 @@ describe("a lookup that is abandoned", () => {
 			new CancellationToken(),
 		);
 		expect(found.map((f) => f.place.path)).toEqual([main]);
+	});
+});
+
+describe("the clone issue assign works in", () => {
+	const WIDGET = { owner: "example", repository: "widget" };
+	const clone = (
+		place: WorkspacePlaceWire,
+		worktrees: readonly WorkspacePlaceWire[] = [],
+	): RepositoryCandidate => ({
+		place,
+		worktrees: worktrees.map((tree) => ({
+			place: tree,
+			branch: undefined,
+			isMainWorktree: false,
+		})),
+	});
+	const here = (path: string) => clone({ kind: "local", path });
+	const on = (host: string, path: string) => clone({ kind: "ssh", host, path });
+
+	it("is the one clone on this machine", () => {
+		expect(
+			cloneForAssignment(WIDGET, [here("/src/widget")], [], undefined),
+		).toEqual({
+			kind: "local",
+			path: "/src/widget",
+		});
+	});
+
+	it("is this machine's over a host's, when both have one", () => {
+		expect(
+			cloneForAssignment(
+				WIDGET,
+				[on("devbox", "/home/u/widget"), here("/src/widget")],
+				[],
+				undefined,
+			),
+		).toEqual({ kind: "local", path: "/src/widget" });
+	});
+
+	it("is the host's, its machine with it, when this machine has none", () => {
+		expect(
+			cloneForAssignment(
+				WIDGET,
+				[on("devbox", "/home/u/widget")],
+				[],
+				undefined,
+			),
+		).toEqual({ kind: "ssh", host: "devbox", path: "/home/u/widget" });
+	});
+
+	it("is the named Workspace's, on a host, over this machine's", () => {
+		const remote = clone(
+			{ kind: "ssh", host: "devbox", path: "/home/u/widget" },
+			[{ kind: "ssh", host: "devbox", path: "/home/u/widget_feature_1" }],
+		);
+		expect(
+			cloneForAssignment(
+				WIDGET,
+				[here("/src/widget"), remote],
+				[
+					{
+						id: "w-remote",
+						place: {
+							kind: "ssh",
+							host: "devbox",
+							path: "/home/u/widget_feature_1",
+						},
+					},
+				],
+				"w-remote",
+			),
+		).toEqual({ kind: "ssh", host: "devbox", path: "/home/u/widget" });
+	});
+
+	it("is refused when the named Workspace is in none of the clones", () => {
+		expect(() =>
+			cloneForAssignment(
+				WIDGET,
+				[here("/src/widget")],
+				[{ id: "w-x", place: { kind: "local", path: "/src/other" } }],
+				"w-x",
+			),
+		).toThrow(
+			"Workspace w-x (/src/other) is not in a clone of example/widget that git confirms.",
+		);
+	});
+
+	it("is refused, naming them and the Workspaces they are open in, when this machine has several — a host's is not taken instead", () => {
+		expect(() =>
+			cloneForAssignment(
+				WIDGET,
+				[
+					here("/src/widget"),
+					here("/other/widget"),
+					on("devbox", "/home/u/widget"),
+				],
+				[{ id: "w-1", place: { kind: "local", path: "/src/widget" } }],
+				undefined,
+			),
+		).toThrow(
+			"example/widget has 2 clones on this machine, and issue assign does not pick one: /src/widget (Workspace w-1), /other/widget (no open Workspace). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
+		);
+	});
+
+	it("is refused, naming them with their hosts, when only hosts have it and several do", () => {
+		expect(() =>
+			cloneForAssignment(
+				WIDGET,
+				[on("devbox", "/home/u/widget"), on("buildbox", "/srv/widget")],
+				[
+					{
+						id: "w-2",
+						place: { kind: "ssh", host: "devbox", path: "/home/u/widget" },
+					},
+					{
+						id: "w-3",
+						place: { kind: "ssh", host: "buildbox", path: "/srv/widget" },
+					},
+				],
+				undefined,
+			),
+		).toThrow(
+			/^example\/widget has 2 clones on SSH hosts, and issue assign does not pick one: devbox:\/home\/u\/widget \(Workspace w-2\), buildbox:\/srv\/widget \(Workspace w-3\)\./u,
+		);
+	});
+
+	it("is refused when there is none", () => {
+		expect(() => cloneForAssignment(WIDGET, [], [], undefined)).toThrow(
+			/^no clone of example\/widget was found/u,
+		);
 	});
 });

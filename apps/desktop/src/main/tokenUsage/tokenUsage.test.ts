@@ -8,7 +8,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TokenIndex, TOKEN_RETENTION_MS } from "../../model/tokenIndex.js";
 import {
 	canonicalModel,
@@ -622,6 +622,52 @@ describe("the report", () => {
 		expect(builder.series.reduce((a, b) => a + b, 0)).toBe(
 			builder.totals.total,
 		);
+	});
+});
+
+describe("DevHub's API spend", () => {
+	const billedFor =
+		(machine: string, session: string) =>
+		(m: string, s: string): boolean =>
+			m === machine && s === session;
+
+	it("reads the transcripts itself: no report asked for, no Agent seen running", async () => {
+		const machine = machineWithFixtures();
+		const service = serviceOn(machine);
+		const billed = billedFor("local", SESSION);
+		// What is read so far is nothing; the sum starts a reading.
+		expect(service.apiBilledCost(0, NOW, billed)).toBe(0);
+		await vi.waitFor(() => {
+			expect(service.apiBilledCost(0, NOW, billed)).toBeGreaterThan(0);
+		});
+		// Another session in the same time, or the same on another machine: none.
+		expect(service.apiBilledCost(0, NOW, billedFor("local", "other"))).toBe(0);
+		expect(service.apiBilledCost(0, NOW, billedFor("ssh:box", SESSION))).toBe(
+			0,
+		);
+	});
+
+	it("says the same figure in the Task Manager's report", async () => {
+		const service = serviceOn(machineWithFixtures());
+		await service.refresh();
+		const billed = billedFor("local", SESSION);
+		const report = service.report(
+			{ range: "days7", by: "agent" },
+			{
+				...context,
+				apiBilled: billed,
+				apiCredit: {
+					from: 0,
+					spendUsd: 0,
+					limitUsd: 10,
+					remainingUsd: 10,
+				},
+			},
+		);
+		expect(report.api?.devhub.cost).toBeCloseTo(
+			service.apiBilledCost(report.api!.from, NOW, billed),
+		);
+		expect(report.api?.devhub.cost).toBeGreaterThan(0);
 	});
 });
 

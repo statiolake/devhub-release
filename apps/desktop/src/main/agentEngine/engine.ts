@@ -238,7 +238,7 @@ export class ConversationEngine {
 			: this.#mainsHost(agentId);
 		const adapter: ProtocolAdapter =
 			spec.kind === "claude"
-				? new ClaudeAdapter(spec.bootId)
+				? new ClaudeAdapter(spec.bootId, spec.started)
 				: new CodexAdapter({
 						clientVersion: spec.clientVersion,
 						cwd: spec.cwd,

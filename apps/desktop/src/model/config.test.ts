@@ -2415,6 +2415,55 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
   });
 });
 
+describe("the model and effort new sessions start on, as [agents.claude] and [agents.codex] say", () => {
+  const source = (lines: string) =>
+    `version = ${String(CONFIG_SCHEMA_VERSION)}\n${lines}\n`;
+
+  it("names a concrete model and effort for each CLI when the file does not say", () => {
+    const { agents } = parseConfig(source(""));
+    for (const cli of ["claude", "codex"] as const) {
+      expect(agents[cli].model).not.toBe("");
+      expect(agents[cli].effort).not.toBe("");
+    }
+  });
+
+  it("reads each key, the other keeping its default, and writes them back as read", () => {
+    const text = source(
+      '[agents.claude]\neffort = "max"\n[agents.codex]\nmodel = "gpt-x"',
+    );
+    const config = parseConfig(text);
+    expect(config.agents.claude).toEqual({
+      model: defaultConfig().agents.claude.model,
+      effort: "max",
+    });
+    expect(config.agents.codex.model).toBe("gpt-x");
+    const saved = configOntoDocument(text, {
+      ...config,
+      agents: { ...config.agents, claude: { model: "haiku", effort: "low" } },
+    });
+    expect(parseConfig(saved).agents.claude).toEqual({
+      model: "haiku",
+      effort: "low",
+    });
+    expect(parseConfig(saved).agents.codex.model).toBe("gpt-x");
+  });
+
+  it("refuses an effort Claude does not take and a model that is not one word, naming the key", () => {
+    const effort = source('[agents.claude]\neffort = "ultra"');
+    expect(codeOf(() => parseConfig(effort))).toBe("invalid_cli_default");
+    expect(pathOf(() => parseConfig(effort))).toBe("agents.claude.effort");
+    const model = source('[agents.codex]\nmodel = "two words"');
+    expect(codeOf(() => parseConfig(model))).toBe("invalid_cli_default");
+    expect(pathOf(() => parseConfig(model))).toBe("agents.codex.model");
+  });
+
+  it("refuses a key it does not know", () => {
+    const text = source('[agents.claude]\nmodle = "opus"');
+    expect(codeOf(() => parseConfig(text))).toBe("unknown_key");
+    expect(pathOf(() => parseConfig(text))).toBe("agents.claude.modle");
+  });
+});
+
 describe("going on after a usage limit, as [agents] says", () => {
   const withAgents = (lines: string) =>
     `version = ${String(CONFIG_SCHEMA_VERSION)}\n[agents]\n${lines}\n`;

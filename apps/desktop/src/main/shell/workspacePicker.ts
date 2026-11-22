@@ -73,6 +73,15 @@ export function startWorkspacePicker(
 	 * day's folder and not two.
 	 */
 	now: () => Date = () => new Date(),
+	/**
+	 * The local folders open as Workspaces right now.
+	 *
+	 * A Workspace opened with "Other…" is in no source, so without these it
+	 * would be on the Sidebar and unreachable from this list until it was
+	 * closed. They are offered after every source (the rank past the last), so
+	 * a folder a source also names keeps the place Settings gave it.
+	 */
+	openFolders: readonly string[] = [],
 ): () => void {
 	const state: RunState = {
 		operationId,
@@ -106,7 +115,7 @@ export function startWorkspacePicker(
 	 * which one it belongs to is applied where the list is assembled: the first
 	 * source in Settings that names a path is the source it came from.
 	 */
-	const offerFrom = (source: WorkspaceSource, sourceRank: number) => {
+	const offerFrom = (sourceId: string, sourceRank: number) => {
 		const seen = new Set<string>();
 		return async (
 			path: string,
@@ -133,7 +142,7 @@ export function startWorkspacePicker(
 				searchText: path,
 				path,
 				score: value,
-				sourceId: source.id,
+				sourceId,
 				sourceRank,
 				missing,
 				worktree,
@@ -141,11 +150,16 @@ export function startWorkspacePicker(
 		};
 	};
 
+	const offerOpenFolders = async (): Promise<void> => {
+		const offer = offerFrom("open-workspaces", config.workspaceSources.length);
+		for (const path of openFolders) await offer(path, basename(path) || path);
+	};
+
 	const runSource = async (
 		source: WorkspaceSource,
 		sourceRank: number,
 	): Promise<void> => {
-		const offer = offerFrom(source, sourceRank);
+		const offer = offerFrom(source.id, sourceRank);
 		try {
 			if (source.type === "filesystem") {
 				await walkFilesystemSource(source, state, offer);
@@ -181,9 +195,10 @@ export function startWorkspacePicker(
 
 	// `map` hands `runSource` each source's index, which *is* its rank: the
 	// order of `workspace_sources` is the order the person wrote in Settings.
-	void Promise.all(
-		config.workspaceSources.map((source, rank) => runSource(source, rank)),
-	).then(() => {
+	void Promise.all([
+		...config.workspaceSources.map((source, rank) => runSource(source, rank)),
+		offerOpenFolders(),
+	]).then(() => {
 		if (state.cancelled) {
 			emit({ kind: "cancelled", operationId, sequence: next() });
 			return;

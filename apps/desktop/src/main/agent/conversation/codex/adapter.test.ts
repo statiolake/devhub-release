@@ -826,6 +826,36 @@ describe("a turn", () => {
 		});
 	});
 
+	it("shows the model a turn was rerouted to, until the next turn or a choice", () => {
+		const harness = ready();
+		const opened = harness.transcript.session.model.current;
+		harness.receive({
+			method: "model/rerouted",
+			params: {
+				threadId: "00000000-0000-7000-8000-00000000000a",
+				turnId: "turn-1",
+				fromModel: opened,
+				toModel: "gpt-5.5-mini",
+				reason: "highRiskCyberActivity",
+			},
+		});
+		expect(harness.transcript.session.model.current).toBe("gpt-5.5-mini");
+		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		expect(harness.transcript.session.model.current).toBe(opened);
+		harness.receive({
+			method: "model/rerouted",
+			params: {
+				threadId: "00000000-0000-7000-8000-00000000000a",
+				turnId: "turn-2",
+				fromModel: opened,
+				toModel: "gpt-5.5-mini",
+				reason: "highRiskCyberActivity",
+			},
+		});
+		harness.configure("model", opened!);
+		expect(harness.transcript.session.model.current).toBe(opened);
+	});
+
 	it("says when app-server does not start or steer a turn", () => {
 		const harness = ready();
 		harness.command({ kind: "send", text: "go", images: [], origin: "person" });

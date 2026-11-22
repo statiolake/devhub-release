@@ -656,17 +656,36 @@ code block has one in its header (a preview's copies what it draws; see
 "Previews").
 
 **Settings in the composer.** Model, Effort and Permissions sit under the
-message box at the same size as what you type. A value the CLI has not named
-yet says so instead of standing empty: Claude names its model only when the
-first turn starts (its `system/init`), so until then the model reads _Not
-known yet_. Claude's stream-json does not report the effort it runs at
-(`system/init` carries an `effort` only on hosts that publish it, and DevHub
-takes it when it does), so an effort nothing has chosen reads _CLI's
-default_: the level the CLI resolves from `--effort`,
-`CLAUDE_CODE_EFFORT_LEVEL`, the saved settings and the model's own default,
-which DevHub does not guess. Codex names its model and effort when the thread
-opens, and a model you pick here shows that model's default effort
-(`model/list`'s `defaultReasoningEffort`) until you choose one.
+message box at the same size as what you type. DevHub starts every Claude and
+Codex session on a model and an effort it names itself, so neither is left to
+the CLI's own default: Claude gets `--model` / `--effort`, Codex
+`-c model=…` / `-c model_reasoning_effort=…`. They come from
+`[agents.claude]` and `[agents.codex]` in `settings.toml` (`model`, `effort`;
+built in: `opus` / `medium` for Claude, `gpt-6.2-sol` / `medium` for Codex),
+and one rule decides between them and a profile: **what the Agent's command
+line already names wins, and `[agents.<cli>]` fills in what it leaves out.**
+The command line is the profile's `args` with a model given to the Agent
+(`agent new --model`) over them; a Codex profile's `-m` names its model too,
+and is handed on as `-c model=…`, which its app-server reads. A resumed
+session keeps the model it ran on and is given the effort only. The orchestrator's `[orchestrator] model` /
+`effort` are its command line in the same way.
+
+So the pickers show those values from the moment the CLI has answered its
+handshake; only before that does a value read _Not known yet_. Claude's
+effort is the `--effort` it was started on until the session itself says
+another (`system/init`'s `effort`, on CLIs that publish it) or one is chosen
+here, and a CLI started again (a rewind, Restart Session) is on its
+`--effort` again. Codex names its model and effort when the thread opens.
+
+**Defaults for new sessions.** Choosing a row changes this session only.
+The row new sessions of this Agent's profile start on carries a _Default_
+mark, and every other row a _Make default_ button (or Option-Return on the
+highlighted row), which writes it to `[agents.claude]` / `[agents.codex]` in
+DevHub's `settings.toml` and leaves this session where it is. DevHub does not
+read or write Claude Code's `settings.json` or Codex's `config.toml` for this.
+When the profile's own arguments name the setting, the mark and the button say
+so: they win for that profile, and a default saved then is for the others. A
+default that cannot be read or saved is reported like any failure.
 
 A model reads by the full name the session reports for it, in the list and
 as the current value alike: Claude's choices by the name each resolves to,

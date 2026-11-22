@@ -419,12 +419,44 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means: "Only contexts at least this large are compacted.",
         example: "150000",
       },
+      {
+        key: "agents.claude.model",
+        type: "string (an alias or a full model id)",
+        default: '"opus"',
+        means:
+          "The --model every new Claude Code session starts on; DevHub always names one, so nothing is left to Claude's own default. A profile whose args give --model (or an Agent started with one) keeps its own. A composer model picker's Make default writes it.",
+        example: '"sonnet"',
+      },
+      {
+        key: "agents.claude.effort",
+        type: '"low" | "medium" | "high" | "xhigh" | "max"',
+        default: '"medium"',
+        means:
+          "The --effort every new Claude Code session starts on, unless its profile's args give one. A resumed session keeps its own model and starts on this effort.",
+        example: '"high"',
+      },
+      {
+        key: "agents.codex.model",
+        type: "string",
+        default: '"gpt-6.2-sol"',
+        means:
+          "The model every new Codex session starts on (passed as -c model=…), unless its profile's args give -c model=.",
+        example: '"gpt-6.1-sol"',
+      },
+      {
+        key: "agents.codex.effort",
+        type: "string (a reasoning effort Codex takes)",
+        default: '"medium"',
+        means:
+          "Its reasoning effort (-c model_reasoning_effort=…), unless its profile's args give one.",
+        example: '"high"',
+      },
     ],
   },
   {
     header: "[claude]",
     docs: "docs/claude-billing.md",
-    note: "Never a key here: these name where the keys are (DevHub's secret store — the Keychain on macOS, a 0600 file elsewhere — filled with `devhub --tell secrets set <name>`, or an environment variable DevHub is started with). The order is the subscription first, then the API key (the Agent SDK backend, which the plan's monthly API credits cover) while this month's credit is estimated to remain, then the plan's extra usage, then the API key again. Getting the keys: there is no OAuth or CLI path that hands a third-party app an API key (Claude Code's own Console login is internal to Claude Code and not for reuse), so the person makes them in the Claude Console. First link a Console organization to the plan on claude.ai (Settings > Billing > API credits) so the monthly credits land there. API key (api_key_secret): Console > Settings > API keys (platform.claude.com/settings/keys), in that linked organization. Admin key (admin_key_secret, only for the Console spend figure): Console > Settings > Admin keys, which needs the Admin role. Then `pbpaste | devhub --tell secrets set anthropic-api-key` (and anthropic-admin-key); the value is read from stdin and never echoed.",
+    note: "Never a key here: these name where the keys are (DevHub's secret store — the Keychain on macOS, a 0600 file elsewhere — filled with `devhub --tell secrets set <name>`, or an environment variable DevHub is started with). The order is the subscription first, then the API key (the Agent SDK backend, which the plan's monthly API credits cover) while DevHub's tracked spend is below the monthly limit, then the plan's extra usage, then the API key again. Getting the keys: there is no OAuth or CLI path that hands a third-party app an API key (Claude Code's own Console login is internal to Claude Code and not for reuse), so the person makes them in the Claude Console. First link a Console organization to the plan on claude.ai (Settings > Billing > API credits) so the monthly credits land there. API key (api_key_secret): Console > Settings > API keys (platform.claude.com/settings/keys), in that linked organization. Then `pbpaste | devhub --tell secrets set anthropic-api-key`; the value is read from stdin and never echoed.",
     keys: [
       {
         key: "claude.api_switch",
@@ -455,7 +487,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "While this month's Console spend (read with the Admin key) is below api_monthly_limit_usd, use the API key before the plan's extra usage. false: extra usage first, the API key once it is off or used up, still only below the limit.",
+          "While DevHub's tracked API spend this month is below api_monthly_limit_usd, use the API key before the plan's extra usage. false: extra usage first, the API key once it is off or used up, still only below the limit.",
         example: "true",
       },
       {
@@ -475,27 +507,11 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         machine: true,
       },
       {
-        key: "claude.admin_key_secret",
-        type: "string",
-        means:
-          "The name of an Admin API key (sk-ant-admin…) in DevHub's secret store, for the Task Manager's Console API spend this month (the cost report: every key of the organization, in DevHub or not). Anthropic publishes no credit balance endpoint.",
-        example: '"anthropic-admin-key"',
-        machine: true,
-      },
-      {
-        key: "claude.admin_key_env",
-        type: "string (a variable name)",
-        means:
-          "The environment variable holding the Admin API key, when no secret is named.",
-        example: '"DEVHUB_ANTHROPIC_ADMIN_KEY"',
-        machine: true,
-      },
-      {
         key: "claude.api_monthly_limit_usd",
         type: "number >= 0 (USD)",
         default: "0",
         means:
-          "A hard monthly limit on the Console's API spend. 0: DevHub never runs Claude on the API, even with api_switch on and a key registered. Above 0: the API key is chosen (weekly switch, 5-hour auto and ask, new sessions) only while this month's spend, from the Admin key's cost report, is known and below it; unknown spend (no Admin key, refused) is no API. At the limit Agents on the API go back to the subscription when idle, with one notice. Set it to what your plan's credits or your budget allow; nothing is assumed.",
+          "A hard monthly limit on DevHub's tracked API spend: the requests DevHub's own Agents ran on the API backend this calendar month (UTC), at list price. It counts only DevHub's own use of the key; use elsewhere is not counted. 0: DevHub never runs Claude on the API, even with api_switch on and a key registered. Above 0: the API key is chosen (weekly switch, 5-hour auto and ask, new sessions) only while the tracked spend is below it, and not while the API reports the credit balance too low. At the limit Agents on the API go back to the subscription when idle, with one notice. Set it to what your plan's credits or your budget allow; nothing is assumed.",
         example: "50",
       },
     ],
@@ -560,6 +576,13 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means:
           "What work it suits, shown to the orchestrator in devhub --tell profiles.",
         example: '"cheap and fast: mechanical edits, lookups"',
+      },
+      {
+        key: "agent_profiles[].advisor",
+        type: "string (kind claude only)",
+        means:
+          "The model Claude's advisor tool consults, as --advisor <model> after the profile's args (an --advisor in args wins). For a Sonnet worker that asks Opus.",
+        example: '"opus"',
       },
     ],
   },
@@ -699,13 +722,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "orchestrator.model",
         type: "string",
-        means: "The orchestrator session's --model; unset: Claude's default.",
+        means:
+          "The orchestrator session's --model; unset: agents.claude.model.",
         example: '"opus"',
       },
       {
         key: "orchestrator.effort",
         type: '"low" | "medium" | "high" | "xhigh" | "max"',
-        means: "Its --effort; unset: Claude's default.",
+        means: "Its --effort; unset: agents.claude.effort.",
         example: '"high"',
       },
       {

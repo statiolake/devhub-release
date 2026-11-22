@@ -12,6 +12,7 @@
  * that is converted here, once.
  */
 
+import { claudeStarted } from "../../model/cliDefaults.js";
 import type { BillingAgent } from "../agent/claudeBilling.js";
 import {
 	sdkBackendCommand,
@@ -395,6 +396,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							kind === "codex"
 								? codexStructuredArgs(profile.args).resumeThreadId
 								: undefined,
+						started: claudeStarted(profile.args),
 						hostHere: machine === "local",
 					},
 					{
@@ -985,8 +987,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							agentId: id,
 							name: about.name,
 							status: reading.status,
-							local: machine === "local",
+							machine,
+							session: conversation.facts().sessionId,
 							limitStop: conversation.facts().observation.limitStop,
+							creditStop: conversation.facts().observation.creditStop === true,
 						});
 					send = (text) =>
 						conversation.command({
@@ -1207,7 +1211,7 @@ function adapterFor(
 ): ProtocolAdapter {
 	switch (profile.kind) {
 		case "claude":
-			return new ClaudeAdapter(context.bootId);
+			return new ClaudeAdapter(context.bootId, claudeStarted(profile.args));
 		case "codex":
 			return new CodexAdapter({
 				clientVersion: context.clientVersion,

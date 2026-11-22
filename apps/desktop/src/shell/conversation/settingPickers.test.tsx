@@ -50,7 +50,7 @@ function withSession(session: SessionFacts) {
 const picked = settingValue;
 
 describe("a session that has not named its settings yet", () => {
-  it("says the model and permissions are not known yet, and the effort is the Agent's default", () => {
+  it("says the model, effort and permissions are not known yet", () => {
     // Claude before its first turn: the handshake listed the choices, and
     // nothing has named the current ones.
     draw(
@@ -67,7 +67,7 @@ describe("a session that has not named its settings yet", () => {
     expect(effort).toHaveAttribute("data-unknown");
   });
 
-  it("names the effort's choices once the model is known, the default standing until one is chosen", () => {
+  it("names the effort's choices once the model is known", () => {
     draw(
       withSession({
         ...EMPTY_SESSION,
@@ -113,7 +113,7 @@ describe("a session that has not named its settings yet", () => {
     expect(screen.queryByRole("combobox", { name: "Effort" })).toBeNull();
   });
 
-  it("says an effort nothing named is the CLI's default, not a level", () => {
+  it("says an effort the Agent has not named yet is not known yet, and checks no level", () => {
     draw(
       withSession({
         ...EMPTY_SESSION,
@@ -124,11 +124,10 @@ describe("a session that has not named its settings yet", () => {
         },
       }),
     );
-    expect(picked("Effort")).toBe("CLI's default");
+    expect(picked("Effort")).toBe("Not known yet");
     expect(settingPicker("Effort").getAttribute("title")).toMatch(
-      /does not report/,
+      /has not answered yet/,
     );
-    // Nothing is checked: no level is known to be the current one.
     expect(
       openSetting("Effort").map((row) => row.getAttribute("aria-checked")),
     ).toEqual(["false"]);
@@ -343,32 +342,29 @@ describe("how a picker is drawn", () => {
   });
 });
 
-const CLAUDE = { cli: "claude", savedIn: "~/.claude/settings.json" } as const;
-
-describe("the CLI's defaults for new sessions", () => {
+describe("the defaults for new sessions", () => {
   const SESSION = {
     ...EMPTY_SESSION,
     model: {
       current: "opus",
       choices: [
-        { id: "default", label: "full-opus (default)", resolved: "full-opus" },
         { id: "opus", label: "full-opus (opus)", resolved: "full-opus" },
         { id: "haiku", label: "full-haiku (haiku)", resolved: "full-haiku" },
       ],
     },
     effort: {
-      current: undefined,
+      current: "medium",
       choices: ["low", "medium", "max"].map((id) => ({ id, label: id })),
     },
   };
 
-  function drawn(
-    defaults: CliDefaults = {
-      ...CLAUDE,
-      model: { source: "built-in" },
-      effort: { value: "medium", source: "built-in" },
-    },
-  ) {
+  const SETTINGS: CliDefaults = {
+    cli: "claude",
+    model: { value: "opus", source: "settings" },
+    effort: { value: "medium", source: "settings" },
+  };
+
+  function drawn(defaults: CliDefaults = SETTINGS) {
     const cliDefaults = vi.fn(() => Promise.resolve(defaults));
     const setCliDefault = vi.fn(() => Promise.resolve());
     draw(withSession(SESSION), fakeActions({ cliDefaults, setCliDefault }));
@@ -381,219 +377,129 @@ describe("the CLI's defaults for new sessions", () => {
         row.querySelector(".conversation-setting-default")?.textContent ?? "",
     );
 
-  it("says what an effort nothing named resolves to, asked for the session's model", async () => {
+  it("marks the default row and offers the others, saved in DevHub's settings", async () => {
     const { cliDefaults } = drawn();
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
+    const rows = openSetting("Model");
     await waitFor(() =>
-      expect(picked("Effort")).toBe(`${UNKNOWN_VALUE.effort} (medium)`),
+      expect(marks(rows)).toEqual(["Default", "Make default"]),
     );
-    expect(cliDefaults).toHaveBeenCalledWith("full-opus");
-    expect(settingPicker("Effort").getAttribute("title")).toMatch(
-      /resolves to medium \(Claude Code's own default\)/,
-    );
-  });
-
-  it("names the default model before the first turn, and asks the effort for it", async () => {
-    const cliDefaults = vi.fn((model?: string) =>
-      Promise.resolve<CliDefaults>({
-        ...CLAUDE,
-        model: { source: "built-in" },
-        effort: {
-          ...(model === undefined ? {} : { value: "medium" }),
-          source: "built-in",
-        },
-      }),
-    );
-    draw(
-      withSession({
-        ...SESSION,
-        model: {
-          current: undefined,
-          choices: [
-            {
-              id: "default",
-              label: "claude-opus-5-5[1m] (default)",
-              resolved: "claude-opus-5-5[1m]",
-            },
-            { id: "haiku", label: "haiku", resolved: "claude-haiku-4-5" },
-          ],
-        },
-      }),
-      fakeActions({ cliDefaults }),
-    );
-    await waitFor(() =>
-      expect(picked("Model")).toBe("Default (Opus 5.5 (1M))"),
-    );
-    await waitFor(() =>
-      expect(picked("Effort")).toBe(`${UNKNOWN_VALUE.effort} (medium)`),
-    );
-    expect(cliDefaults).toHaveBeenCalledWith("claude-opus-5-5[1m]");
-    expect(settingPicker("Model").getAttribute("title")).toMatch(
-      /new sessions start on claude-opus-5-5\[1m\] \(the account's default/,
-    );
-  });
-
-  it("names a default model the settings set, before the first turn", async () => {
-    draw(
-      withSession({
-        ...SESSION,
-        model: { ...SESSION.model, current: undefined },
-      }),
-      fakeActions({
-        cliDefaults: vi.fn(() =>
-          Promise.resolve<CliDefaults>({
-            ...CLAUDE,
-            model: { value: "haiku", source: "user" },
-            effort: { value: "high", source: "built-in" },
-          }),
-        ),
-      }),
-    );
-    await waitFor(() => expect(picked("Model")).toBe("Default (full-haiku)"));
-  });
-
-  it("marks the default row, the account's own when nothing set one, and offers the others", async () => {
-    drawn();
-    await waitFor(() => expect(picked("Effort")).toMatch(/medium/));
-    expect(marks(openSetting("Model"))).toEqual([
-      "Default",
-      "Make default",
-      "Make default",
-    ]);
+    expect(
+      rows[1]!.querySelector("[data-make-default]")!.getAttribute("title"),
+    ).toMatch(/\[agents\.claude\] in DevHub's settings\.toml/);
   });
 
   it("makes a row the default without changing the session, and reads the defaults again", async () => {
     const { cliDefaults, setCliDefault } = drawn();
-    await waitFor(() => expect(picked("Effort")).toMatch(/medium/));
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
+    await act(async () => {});
     const rows = openSetting("Effort");
     expect(marks(rows)).toEqual(["Make default", "Default", "Make default"]);
-    fireEvent.click(rows[0]!.querySelector("[data-make-default]")!);
-    expect(setCliDefault).toHaveBeenCalledWith("effort", "low", "full-opus");
-    await waitFor(() => expect(cliDefaults).toHaveBeenCalledTimes(2));
-    // max is a session's only: Claude's settings do not keep it.
+    // max is a level like any other: DevHub names it on the command line.
     const max = rows[2]!.querySelector("[data-make-default]")!;
-    expect(max).toHaveAttribute("aria-disabled", "true");
+    expect(max).not.toHaveAttribute("aria-disabled");
     fireEvent.click(max);
-    expect(setCliDefault).toHaveBeenCalledTimes(1);
+    expect(setCliDefault).toHaveBeenCalledWith("effort", "max");
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalledTimes(2));
+    expect(picked("Effort")).toBe("medium");
   });
 
   it("makes the highlighted row the default with Option-Return", async () => {
-    const { setCliDefault } = drawn();
-    await waitFor(() => expect(picked("Effort")).toMatch(/medium/));
+    const { cliDefaults, setCliDefault } = drawn();
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
+    await act(async () => {});
     settingPicker("Model").focus();
     key("Model", "ArrowDown");
     key("Model", "ArrowDown");
     expect(highlighted("Model")).toMatch(/^full-haiku/);
     fireEvent.keyDown(settingPicker("Model"), { key: "Enter", altKey: true });
-    expect(setCliDefault).toHaveBeenCalledWith("model", "haiku", undefined);
+    expect(setCliDefault).toHaveBeenCalledWith("model", "haiku");
   });
 
-  it("says when something above the user settings decides the default", async () => {
-    drawn({
-      ...CLAUDE,
-      model: { value: "haiku", source: "project" },
-      effort: { value: "medium", source: "built-in" },
+  it("says when the profile's own arguments name the setting", async () => {
+    const { cliDefaults } = drawn({
+      ...SETTINGS,
+      model: { value: "haiku", source: "profile" },
     });
-    await waitFor(() => expect(picked("Effort")).toMatch(/medium/));
-    const rows = openSetting("Model");
-    expect(marks(rows)).toEqual(["Make default", "Make default", "Default"]);
-    expect(
-      rows[2]!.querySelector("[data-default]")!.getAttribute("title"),
-    ).toMatch(/\.claude\/settings\.json/);
-    expect(
-      rows[0]!.querySelector("[data-make-default]")!.getAttribute("title"),
-    ).toMatch(/sets the default now/);
-  });
-});
-
-describe("a Codex Agent's defaults for new threads", () => {
-  const SESSION: SessionFacts = {
-    ...EMPTY_SESSION,
-    model: {
-      current: "gpt-b",
-      choices: [
-        { id: "gpt-a", label: "gpt-a", builtInDefault: true },
-        { id: "gpt-b", label: "gpt-b" },
-      ],
-    },
-    effort: {
-      current: "high",
-      choices: [
-        { id: "low", label: "low" },
-        { id: "medium", label: "medium", builtInDefault: true },
-        { id: "high", label: "high" },
-        { id: "xhigh", label: "xhigh" },
-      ],
-    },
-  };
-  const CODEX = { cli: "codex", savedIn: "~/.codex/config.toml" } as const;
-
-  /** Drawn, with the defaults read: the pickers offer them from here on. */
-  async function drawn(defaults: CliDefaults) {
-    const cliDefaults = vi.fn(() => Promise.resolve(defaults));
-    const setCliDefault = vi.fn(() => Promise.resolve());
-    draw(withSession(SESSION), fakeActions({ cliDefaults, setCliDefault }));
     await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
     await act(async () => {});
-    return { cliDefaults, setCliDefault };
-  }
+    const rows = openSetting("Model");
+    expect(marks(rows)).toEqual(["Make default", "Default"]);
+    expect(
+      rows[1]!.querySelector("[data-default]")!.getAttribute("title"),
+    ).toMatch(/profile's own arguments/);
+    expect(
+      rows[0]!.querySelector("[data-make-default]")!.getAttribute("title"),
+    ).toMatch(/names its own in its arguments/);
+  });
 
-  const marks = (rows: readonly HTMLElement[]) =>
-    rows.map(
-      (row) =>
-        row.querySelector(".conversation-setting-default")?.textContent ?? "",
+  it("reports defaults that cannot be read, and a default that cannot be saved", async () => {
+    const reportFailure = vi.fn();
+    const setCliDefault = vi.fn(() =>
+      Promise.reject(new Error("settings.toml was changed underneath")),
     );
-
-  it("marks Codex's own default model and effort when config.toml names none", async () => {
-    await drawn({
-      ...CODEX,
-      model: { source: "built-in" },
-      effort: { source: "built-in" },
-    });
-    expect(marks(openSetting("Model"))).toEqual(["Default", "Make default"]);
-    expect(marks(openSetting("Effort"))).toEqual([
-      "Make default",
-      "Default",
-      "Make default",
-      "Make default",
-    ]);
+    draw(
+      withSession(SESSION),
+      fakeActions({
+        cliDefaults: vi.fn(() => Promise.resolve(SETTINGS)),
+        setCliDefault,
+        reportFailure,
+      }),
+    );
+    await act(async () => {});
+    fireEvent.click(
+      openSetting("Model")[1]!.querySelector("[data-make-default]")!,
+    );
+    await waitFor(() =>
+      expect(reportFailure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: "settings.toml was changed underneath",
+        }),
+      ),
+    );
+    cleanup();
+    const unreadable = vi.fn();
+    draw(
+      withSession(SESSION),
+      fakeActions({
+        cliDefaults: vi.fn(() =>
+          Promise.reject(new Error("no Agent agent-1 is open")),
+        ),
+        reportFailure: unreadable,
+      }),
+    );
+    await waitFor(() =>
+      expect(unreadable).toHaveBeenCalledWith(
+        expect.objectContaining({ message: "no Agent agent-1 is open" }),
+      ),
+    );
   });
 
-  it("makes a model and an effort the default, in config.toml, and offers every effort", async () => {
-    const { setCliDefault } = await drawn({
-      ...CODEX,
-      model: { value: "gpt-a", source: "user" },
-      effort: { value: "low", source: "user" },
-    });
-    const models = openSetting("Model");
-    expect(marks(models)).toEqual(["Default", "Make default"]);
-    const make = models[1]!.querySelector("[data-make-default]")!;
-    expect(make.getAttribute("title")).toMatch(/in ~\/\.codex\/config\.toml/);
-    fireEvent.click(make);
-    expect(setCliDefault).toHaveBeenCalledWith("model", "gpt-b", undefined);
-    const efforts = openSetting("Effort");
-    expect(marks(efforts)).toEqual([
-      "Default",
-      "Make default",
-      "Make default",
-      "Make default",
-    ]);
-    // Codex keeps any level its model list offers, xhigh too.
-    const xhigh = efforts[3]!.querySelector("[data-make-default]")!;
-    expect(xhigh).not.toHaveAttribute("aria-disabled");
-    fireEvent.click(xhigh);
-    expect(setCliDefault).toHaveBeenCalledWith("effort", "xhigh", "gpt-b");
-  });
-
-  it("says when a -c override among the profile's arguments decides the default", async () => {
-    await drawn({
-      ...CODEX,
-      model: { value: "gpt-b", source: "argument" },
-      effort: { source: "built-in" },
-    });
+  it("marks a Codex default by its value", async () => {
+    const codex: SessionFacts = {
+      ...EMPTY_SESSION,
+      model: {
+        current: "gpt-b",
+        choices: [
+          { id: "gpt-a", label: "gpt-a", builtInDefault: true },
+          { id: "gpt-b", label: "gpt-b" },
+        ],
+      },
+    };
+    const cliDefaults = vi.fn(() =>
+      Promise.resolve<CliDefaults>({
+        cli: "codex",
+        model: { value: "gpt-b", source: "settings" },
+        effort: { value: "medium", source: "settings" },
+      }),
+    );
+    draw(withSession(codex), fakeActions({ cliDefaults }));
+    await waitFor(() => expect(cliDefaults).toHaveBeenCalled());
+    await act(async () => {});
     const rows = openSetting("Model");
     expect(marks(rows)).toEqual(["Make default", "Default"]);
     expect(
       rows[0]!.querySelector("[data-make-default]")!.getAttribute("title"),
-    ).toMatch(/arguments \(-c\) sets the default now/);
+    ).toMatch(/\[agents\.codex\]/);
   });
 });

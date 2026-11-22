@@ -177,10 +177,6 @@ function expandTellPaths(
 			return command.file === undefined
 				? command
 				: { ...command, file: expandPath(command.file, cwd, home) };
-		case "issue-assign":
-			return command.repo === undefined
-				? command
-				: { ...command, repo: expandPath(command.repo, cwd, home) };
 		case "orchestrator-start":
 			return command.root === undefined
 				? command
@@ -223,6 +219,7 @@ function expandTellPaths(
 			};
 		case "agents":
 		case "agent-new":
+		case "issue-assign":
 		case "agent-wait-many":
 		case "session-meta":
 			return command.workspace === undefined

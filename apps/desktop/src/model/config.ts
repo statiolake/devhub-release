@@ -70,6 +70,13 @@ import {
   type OrchestratorConfig,
   type OrchestratorTimerConfig,
 } from "./orchestratorSettings.js";
+import {
+  BUILT_IN_CLI_DEFAULTS,
+  CLI_NAMES,
+  cliStartProblem,
+  type CliName,
+  type CliStart,
+} from "./cliDefaults.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import {
   DEFAULT_MAC_OPTION_IS_META,
@@ -358,6 +365,11 @@ export interface ConfiguredAgentProfile {
    * (`devhub --tell profiles`) when it picks a worker's trait.
    */
   readonly description?: string;
+  /**
+   * The model Claude's server-side advisor tool consults (`--advisor`), for a
+   * `claude` profile: a Sonnet worker that asks Opus. Absent: no advisor.
+   */
+  readonly advisor?: string;
 }
 
 export interface AgentsConfig {
@@ -386,6 +398,13 @@ export interface AgentsConfig {
   readonly auto_compact_lead_seconds: number;
   /** The least context, in tokens, a conversation needs to be worth compacting (>= 0). */
   readonly auto_compact_min_tokens: number;
+  /**
+   * `[agents.claude]` / `[agents.codex]`: the model and effort every new
+   * session of that CLI starts on, unless the Agent's command line names
+   * its own (`model/cliDefaults.ts`).
+   */
+  readonly claude: CliStart;
+  readonly codex: CliStart;
 }
 
 /**
@@ -650,21 +669,17 @@ export interface ClaudeConfig {
   readonly api_switch_five_hour: "ask" | "auto" | "never";
   /** The weekly window's percentage at which a Claude Agent switches to the API key (1–100); the 5-hour switches at 100. */
   readonly api_switch_weekly_percent: number;
-  /** While this month's API credit is estimated to remain, use the API key before the plan's extra usage. */
+  /** While DevHub's tracked API spend is below the monthly limit, use the API key before the plan's extra usage. */
   readonly api_before_extra_usage: boolean;
   /** The name of the API key in DevHub's secret store (`devhub --tell secrets set <name>`). */
   readonly api_key_secret: string | undefined;
   /** The environment variable holding the API key, when no secret is named. */
   readonly api_key_env: string | undefined;
-  /** The name of an Admin API key in DevHub's secret store, for this month's Console API spend (`cost_report`). */
-  readonly admin_key_secret: string | undefined;
-  /** The environment variable holding the Admin API key, when no secret is named. */
-  readonly admin_key_env: string | undefined;
   /**
-   * The hard monthly limit on the Console's API spend, in USD. 0 (the
-   * default): DevHub never runs Claude on the API. Above 0: the API backend is
-   * chosen only while this month's spend (the Admin key's cost report) is
-   * known and below it.
+   * The hard monthly limit on DevHub's tracked API spend, in USD (its own
+   * Agents' API-billed requests this calendar month, UTC). 0 (the default):
+   * DevHub never runs Claude on the API. Above 0: the API backend is chosen
+   * only while the tracked spend is below it.
    */
   readonly api_monthly_limit_usd: number;
 }
@@ -676,8 +691,6 @@ export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
   api_switch_five_hour: "ask",
   api_key_secret: undefined,
   api_key_env: undefined,
-  admin_key_secret: undefined,
-  admin_key_env: undefined,
   api_monthly_limit_usd: 0,
 };
 
@@ -688,8 +701,6 @@ export const CLAUDE_CONFIG_KEYS = [
   "api_switch_five_hour",
   "api_key_secret",
   "api_key_env",
-  "admin_key_secret",
-  "admin_key_env",
   "api_monthly_limit_usd",
 ] as const;
 
@@ -954,6 +965,8 @@ export function defaultConfig(): Config {
       auto_compact_before_cache_expiry: true,
       auto_compact_lead_seconds: 60,
       auto_compact_min_tokens: 100_000,
+      claude: BUILT_IN_CLI_DEFAULTS.claude,
+      codex: BUILT_IN_CLI_DEFAULTS.codex,
     },
     claude: DEFAULT_CLAUDE_CONFIG,
     agentProfiles: defaultAgentProfiles(),
@@ -981,6 +994,7 @@ export type ValidationCode =
   | "invalid_mac_option_is_meta"
   | "invalid_voice_model"
   | "invalid_claude"
+  | "invalid_cli_default"
   | "invalid_keybinding"
   | "unknown_command"
   | "invalid_font_family"
@@ -1701,6 +1715,14 @@ function validateAgentProfiles(
     ) {
       fail("invalid_profile", `${prefix}.description`);
     }
+    if (
+      profile.advisor !== undefined &&
+      (profile.kind !== "claude" ||
+        profile.advisor.trim() === "" ||
+        profile.advisor.includes("\0"))
+    ) {
+      fail("invalid_profile", `${prefix}.advisor`);
+    }
     for (const [key, value] of Object.entries(profile.env)) {
       if (!isEnvironmentName(key)) {
         fail("invalid_environment_key", `${prefix}.env`);
@@ -1753,6 +1775,10 @@ export function validateConfig(config: Config): void {
   }
   const claudeKey = claudeProblem(config.claude);
   if (claudeKey !== undefined) fail("invalid_claude", `claude.${claudeKey}`);
+  for (const cli of CLI_NAMES) {
+    const key = cliStartProblem(cli, config.agents[cli]);
+    if (key !== undefined) fail("invalid_cli_default", `agents.${cli}.${key}`);
+  }
   validateAgentProfiles(config.agentProfiles);
   // Each trait names one of the profiles: reported here, not at the first
   // start. The orchestrator's side starts GUI agents only (Claude or Codex).
@@ -1812,7 +1838,7 @@ function claudeIsDefault(claude: ClaudeConfig): boolean {
 export function claudeProblem(
   claude: ClaudeConfig,
 ): (typeof CLAUDE_CONFIG_KEYS)[number] | undefined {
-  for (const key of ["api_key_env", "admin_key_env"] as const) {
+  for (const key of ["api_key_env"] as const) {
     const name = claude[key];
     if (
       name !== undefined &&
@@ -1820,7 +1846,7 @@ export function claudeProblem(
     )
       return key;
   }
-  for (const key of ["api_key_secret", "admin_key_secret"] as const) {
+  for (const key of ["api_key_secret"] as const) {
     const name = claude[key];
     if (name !== undefined && !isSecretName(name)) return key;
   }
@@ -2227,6 +2253,7 @@ function agentProfileFromTable(
       "presentation",
       "hidden",
       "description",
+      "advisor",
     ],
     prefix,
   );
@@ -2284,6 +2311,9 @@ function agentProfileFromTable(
       : {
           description: optionalString(table, "description", prefix, "").trim(),
         }),
+    ...(table["advisor"] === undefined
+      ? {}
+      : { advisor: optionalString(table, "advisor", prefix, "").trim() }),
   };
 }
 
@@ -2453,9 +2483,29 @@ export function interpretConfig(document: unknown): Config {
       "auto_compact_before_cache_expiry",
       "auto_compact_lead_seconds",
       "auto_compact_min_tokens",
+      ...CLI_NAMES,
     ],
     "agents",
   );
+  const cliStart = (cli: CliName): CliStart => {
+    const path = `agents.${cli}`;
+    const cliTable = requireTable(agentsTable[cli] ?? {}, path);
+    checkKeys(cliTable, ["model", "effort"], path);
+    return {
+      model: optionalString(
+        cliTable,
+        "model",
+        path,
+        defaults.agents[cli].model,
+      ),
+      effort: optionalString(
+        cliTable,
+        "effort",
+        path,
+        defaults.agents[cli].effort,
+      ),
+    };
+  };
 
   const runtimesTable = requireTable(table["runtimes"] ?? {}, "runtimes");
   checkKeys(
@@ -2538,8 +2588,6 @@ export function interpretConfig(document: unknown): Config {
     ),
     api_key_secret: claudeText("api_key_secret"),
     api_key_env: claudeText("api_key_env"),
-    admin_key_secret: claudeText("admin_key_secret"),
-    admin_key_env: claudeText("admin_key_env"),
     api_monthly_limit_usd: claudeLimit as number,
   };
 
@@ -2867,6 +2915,8 @@ export function interpretConfig(document: unknown): Config {
         defaults.agents.auto_compact_min_tokens,
         true,
       ),
+      claude: cliStart("claude"),
+      codex: cliStart("codex"),
     },
     claude,
     workspaceSources:
@@ -3004,6 +3054,8 @@ export function configDocument(config: Config): Record<string, TomlValue> {
         config.agents.auto_compact_before_cache_expiry,
       auto_compact_lead_seconds: config.agents.auto_compact_lead_seconds,
       auto_compact_min_tokens: config.agents.auto_compact_min_tokens,
+      claude: { ...config.agents.claude },
+      codex: { ...config.agents.codex },
     },
     // Absent while every key is its default; each unset key is left out.
     ...(claudeIsDefault(config.claude)
@@ -3034,6 +3086,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       ...(profile.description === undefined
         ? {}
         : { description: profile.description }),
+      ...(profile.advisor === undefined ? {} : { advisor: profile.advisor }),
     })),
   } as Record<string, TomlValue>;
 }

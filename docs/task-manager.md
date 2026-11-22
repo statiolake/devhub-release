@@ -298,33 +298,25 @@ when it was read. The figures are Anthropic's, from `get_usage`'s
 `rate_limits.extra_usage` (`GET /api/oauth/usage`), in the account's
 currency: every use of the plan, in DevHub or not. The band says it is not
 the Console's API credits. In DevHub's order it comes after the API key
-while this month's API credit is estimated to remain
+while DevHub's tracked API spend is below the monthly limit
 (`api_before_extra_usage`), and before it once the credit is used up.
 
-### Console API this month
+### API this month (DevHub)
 
-With anything set in `[claude]` (the API backend, an Admin key, a
-monthly limit above 0; [claude-billing.md](claude-billing.md)) the Tokens tab adds a band,
-**Console API this month**, from the first of the month (UTC):
+With the API backend on or a monthly limit above 0 (`[claude]`,
+[claude-billing.md](claude-billing.md)) the Tokens tab adds a band, **API
+this month (DevHub)**, from the first of the month (UTC):
 
-- **API spend this month**: the Console organization's API cost — every key
-  of it, in DevHub or not — from the Admin API's cost report
-  (`GET /v1/organizations/analytics/cost`, beta
-  `analytics-usage-cost-2026-08-24`, or the legacy
-  `/v1/organizations/cost_report`), read with the Admin key `[claude]`
-  names (`admin_key_secret` in DevHub's secret store, or `admin_key_env`),
-  at most every 15 minutes (`main/agent/apiSpend.ts`). It is spend before
-  credits, complete only to the report's `data_refreshed_at` (hours behind),
-  and the band says so: **it is not a balance**. Anthropic publishes no
-  endpoint for the Console's credit balance, the Max plan's monthly API
-  credits included. Without an Admin key, or when the request is refused,
-  the band says why there is no figure.
+- **API spend this month**: DevHub's own tracking (`main/agent/apiSpend.ts`)
+  — the requests its Agents ran on their Agent SDK backend (the periods
+  `claudeBilling.ts` keeps in `api-periods.json`), from the token accounting
+  above, at list price. It counts only DevHub's use of the key; use elsewhere
+  is not counted, and **it is not a balance**. When the API refused a request
+  for want of credit, the band says so.
 - **Remaining of limit**: the hard limit `api_monthly_limit_usd` less that
-  spend, when the limit is above 0. At or below 0 — or with no figure — the
-  API key is not used at all ([claude-billing.md](claude-billing.md)).
-- **DevHub on API** and its estimated cost: the requests DevHub's own Agents
-  ran on their Agent SDK backend (the periods `claudeBilling.ts` keeps in
-  `api-periods.json`), from the token accounting above, at list price.
+  spend, when the limit is above 0. At or below 0 the API key is not used at
+  all ([claude-billing.md](claude-billing.md)).
+- **DevHub on API**: the tokens of those requests.
 
 ### Incremental, and cheap to restart
 

@@ -233,10 +233,10 @@ devhub --tell status task=T|ITEM|A                    # one subject's whole stat
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
 devhub --tell issue actions                           # Issue actions: id, label, wording (and none)
-devhub --tell issue assign <url> --repo PATH --branch 123-fix-login-timeout|--root
+devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch 123-fix-login-timeout|--root
               --profile P --gui|--tui --action ID|none --managed|--unmanaged
               [--name N] [--prompt TEXT|-] [--meta K=V]... [--offline]   # Cmd+Q i
-devhub --tell issue assign <url> --repo PATH --branch NAME|--root --editor-only [--offline]
+devhub --tell issue assign <url> [--repo GITHUB-URL] [--workspace W] --branch NAME|--root --editor-only [--offline]
 devhub --tell agent read A [--last N] [--since CURSOR] [--full]   # a GUI agent's transcript, with a cursor; long entries clipped and marked
 devhub --tell agent read A --entry ID                 # one entry, whole (moves no cursor)
 devhub --tell agent send A TEXT|-                     # held until its turn ends, like the composer
@@ -269,7 +269,11 @@ on the workspace's machine, drawn with its pane (right of it, or under it
 beside the editor; never with the editor alone, and `visible` says so) — and
 print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it with
 (`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
-sheet does, with every answer given: the clone (`--repo`), a worktree of
+sheet does, with every answer given: the code repository (`--repo`, a
+GitHub repository URL; left out, the task's Workspace's, else the Issue's
+own), whose clone is the one on this machine, else the one on an SSH host
+open as a Workspace — several or none is refused with each clone and its
+Workspace id, and `--workspace W` names the one to use — a worktree of
 `--branch` or the clone itself (`--root`; with `--branch`, switched to it),
 the profile and its mode, and the Issue action (or `none`), whose wording
 is sent as the agent's first message with no review sheet. `--name` names
@@ -284,7 +288,7 @@ machine, and the command line takes it only with `--offline`.
 **No defaults on the command line.** A `--tell` command that starts or
 creates something takes every choice as a required argument — `agent new`:
 `--workspace`, `--profile`, `--gui|--tui`, `--managed|--unmanaged`; `issue
-assign`: `--repo`, `--branch|--root`, `--profile`, `--gui|--tui`,
+assign`: `--branch|--root`, `--profile`, `--gui|--tui`,
 `--action`, `--managed|--unmanaged` — because it is
 called by agents, and what an agent gets must not move with the person's
 settings or with which item is listed first. A call missing one does

@@ -542,6 +542,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		effort: undefined,
 		mode: undefined,
 	};
+	/**
+	 * The model the main thread's running turn was rerouted to
+	 * (`model/rerouted`), shown as the session's model in place of the one it
+	 * was asked for. It belongs to that turn: the next `turn/start` and a model
+	 * chosen here both drop it, and the turn that is rerouted again says so again.
+	 */
+	private rerouted: string | undefined;
 
 	// What the server said (from `received`).
 	private mainThread: string | undefined;
@@ -1142,6 +1149,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (method === "turn/start") {
 			// What a turn was started with is what the next one starts with too.
 			const params = message.params as TurnStartParams;
+			this.rerouted = undefined;
 			if (params.model != null) this.chosen.model = params.model;
 			if (params.effort != null) this.chosen.effort = params.effort;
 			const mode = MODES.find(
@@ -1565,6 +1573,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		const { thread } = opened;
 		this.mainThread = thread.id;
 		this.historyMode = thread.historyMode;
+		this.rerouted = undefined;
 		this.defaults = {
 			model: opened.model,
 			effort: opened.reasoningEffort ?? undefined,
@@ -1669,7 +1678,7 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	/** The session as DevHub knows it now, the choices not yet sent included. */
 	private sessionFacts(): SessionFacts {
-		const model = this.chosen.model ?? this.defaults?.model;
+		const model = this.rerouted ?? this.chosen.model ?? this.defaults?.model;
 		const { listing } = this;
 		const models = listing.state === "listed" ? listing.models : [];
 		const listed = models.find((candidate) => candidate.model === model);
@@ -3403,7 +3412,10 @@ export class CodexAdapter implements ProtocolAdapter {
 	 */
 	private choose(which: SettingName, id: string): void {
 		this.chosen[which] = id;
-		if (which === "model") this.chosen.effort = undefined;
+		if (which === "model") {
+			this.chosen.effort = undefined;
+			this.rerouted = undefined;
+		}
 	}
 
 	// -------------------------------------------------------------------------
@@ -3563,6 +3575,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		"thread/compacted": unused("the contextCompaction item says it"),
 		"model/rerouted": (params) => {
 			const reroute = rerouted(this.reader, params);
+			if (reroute.threadId === this.mainThread) {
+				this.rerouted = reroute.toModel;
+				this.publishSession();
+			}
 			this.notice(
 				"info",
 				`${reroute.fromModel} was rerouted to ${reroute.toModel} (${reroute.reason})`,

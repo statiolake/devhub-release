@@ -11,6 +11,7 @@
  * the shape, the defaults and the rules, and nothing reads the file here.
  */
 
+import { CLAUDE_EFFORTS } from "./cliDefaults.js";
 import { isSlug } from "./domain.js";
 import type { TomlValue } from "./tomlDocument.js";
 
@@ -23,12 +24,13 @@ export interface OrchestratorConfig {
   readonly root: string;
   /**
    * The model of the orchestrator's own session (the router, the reviewer):
-   * its one `--model`. Absent: Claude's default. The orchestrator always
+   * its one `--model`. Absent: `[agents.claude] model`, as for every Claude
+   * session DevHub starts (`model/cliDefaults.ts`). The orchestrator always
    * runs Claude Code; there is no profile of its own. It is also what a
    * handler runs on when `[orchestrator.tiers]` has no `standard`.
    */
   readonly model: string | undefined;
-  /** Its `--effort` (`DELIVERY_EFFORTS`); absent: Claude's default. */
+  /** Its `--effort` (`CLAUDE_EFFORTS`); absent: `[agents.claude] effort`. */
   readonly effort: string | undefined;
   /**
    * The environment of every orchestrator session (the router, forks and
@@ -120,15 +122,6 @@ export interface OrchestratorConfig {
   readonly timers: readonly OrchestratorTimerConfig[];
 }
 
-/** The efforts a Claude session takes (`--effort`). */
-export const DELIVERY_EFFORTS = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
-
 /**
  * The traits a profile is mapped to, cheapest first:
  *
@@ -179,7 +172,13 @@ export interface Unusable {
 
 export type TierPick =
   /** The first usable profile, of `tier` (the asked one or a fallback). */
-  | { readonly kind: "profile"; readonly profile: string; readonly tier: Tier }
+  | {
+      readonly kind: "profile";
+      readonly profile: string;
+      readonly tier: Tier;
+      /** Picked in the paid pass: the paid route it runs on. */
+      readonly route?: "api" | "extra-usage";
+    }
   /** No trait in the chain names a profile: the orchestrator's own launch. */
   | { readonly kind: "unset" }
   /** Every profile named is unusable now, each with why. */
@@ -194,23 +193,39 @@ export type TierPick =
     };
 
 /**
- * The profile a new session of `tier` starts on: the first usable of the
- * trait's list, then of each fallback's (`TIER_FALLBACK`). Evaluated at each
- * start; a running session is never moved.
+ * The profile a new session of `tier` starts on, subscriptions before
+ * pay-per-use, in two passes over the whole chain (the trait's list, then
+ * each fallback's, `TIER_FALLBACK`):
+ *
+ * 1. `subscription`: the first profile usable on its own plan;
+ * 2. `paid`: else the first usable through a paid route (Claude's API key
+ *    or extra usage, `tierUsability`), with the route.
+ *
+ * So every fallback trait's plans are tried before any paid route. Evaluated
+ * at each start; a running session is never moved.
  */
 export function pickTierProfile(
   tiers: OrchestratorTiers,
   tier: Tier,
-  unusable: (profile: string) => Unusable | undefined = () => undefined,
+  unusable: (
+    profile: string,
+    pass: "subscription" | "paid",
+  ) => Unusable | { readonly route: "api" | "extra-usage" } | undefined = () =>
+    undefined,
   chain: readonly Tier[] = TIER_FALLBACK[tier],
 ): TierPick {
-  const skipped: { profile: string; unusable: Unusable }[] = [];
-  for (const one of chain)
-    for (const profile of tiers[one] ?? []) {
-      const why = unusable(profile);
-      if (why === undefined) return { kind: "profile", profile, tier: one };
-      skipped.push({ profile, unusable: why });
-    }
+  let skipped: { profile: string; unusable: Unusable }[] = [];
+  for (const pass of ["subscription", "paid"] as const) {
+    skipped = [];
+    for (const one of chain)
+      for (const profile of tiers[one] ?? []) {
+        const why = unusable(profile, pass);
+        if (why === undefined) return { kind: "profile", profile, tier: one };
+        if ("route" in why)
+          return { kind: "profile", profile, tier: one, route: why.route };
+        skipped.push({ profile, unusable: why });
+      }
+  }
   if (skipped.length === 0) return { kind: "unset" };
   const untils = skipped.flatMap((one) =>
     one.unusable.until === undefined ? [] : [one.unusable.until],
@@ -551,7 +566,9 @@ export const ORCHESTRATOR_LAUNCH_ID = "devhub-orchestrator";
  * What the orchestrator's sessions run: Claude Code — the command of the
  * first Claude profile (where the person's Claude is), else `claude` —
  * with `--model` / `--effort` from `[orchestrator]` and its `env`, in
- * DevHub's conversation view. Nothing else of a profile is needed.
+ * DevHub's conversation view. Nothing else of a profile is needed: what
+ * `[orchestrator]` leaves out is filled in from `[agents.claude]` at the
+ * launch, as for every profile (`withCliDefaults`).
  */
 export function orchestratorLaunchProfile(
   config: Pick<OrchestratorConfig, "model" | "effort" | "env">,
@@ -646,7 +663,7 @@ export function orchestratorProblem(
   if (config.model !== undefined && config.model.trim() === "") return "model";
   if (
     config.effort !== undefined &&
-    !(DELIVERY_EFFORTS as readonly string[]).includes(config.effort)
+    !(CLAUDE_EFFORTS as readonly string[]).includes(config.effort)
   )
     return "effort";
   if (promptProblem(config.event_prompt)) return "event_prompt";

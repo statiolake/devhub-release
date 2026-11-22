@@ -47,7 +47,7 @@ export function fakeActions(
     runInBackground: vi.fn(() => Promise.resolve()),
     answer: vi.fn(() => Promise.resolve()),
     setSetting: vi.fn(() => Promise.resolve()),
-    // No CLI's defaults are known unless a test says so.
+    // No defaults for new sessions are offered unless a test says so.
     cliDefaults: vi.fn(() => Promise.resolve(undefined)),
     setCliDefault: vi.fn(() => Promise.resolve()),
     openResume: vi.fn(),

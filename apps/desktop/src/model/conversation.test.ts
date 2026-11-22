@@ -25,6 +25,9 @@ import {
   entryId,
   lastTurnFailed,
   limitStop,
+  CREDIT_EXHAUSTED_NOTICE,
+  creditRefusal,
+  creditStop,
   usedUpReset,
   type LimitStop,
   rateLimitWindowName,
@@ -1469,6 +1472,72 @@ describe("a rewind", () => {
       },
     ]);
     expect([...rewindTargets(more)]).toEqual(["u1", "u2"]);
+  });
+});
+
+describe("a request refused for want of API credit", () => {
+  const notice = (id: string, text: string): ConversationEvent => ({
+    type: "entry",
+    entry: {
+      kind: "notice",
+      id: entryId(id),
+      parent: null,
+      level: "error",
+      text,
+      raw: undefined,
+    },
+  });
+
+  it("is told by the error type and the credit balance words", () => {
+    expect(
+      creditRefusal(
+        "invalid_request",
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+      ),
+    ).toBe(true);
+    expect(
+      creditRefusal(
+        "invalid_request_error",
+        "Credit balance too low · Add funds: …",
+      ),
+    ).toBe(true);
+    expect(creditRefusal("rate_limit", "credit balance")).toBe(false);
+    expect(creditRefusal("invalid_request", "prompt is too long")).toBe(false);
+  });
+
+  it("stands until a turn completes", () => {
+    const refused = [
+      READY,
+      user("u1", "go"),
+      RUNNING,
+      notice("n1", CREDIT_EXHAUSTED_NOTICE),
+      turnEnd("t1", "failed"),
+      READY,
+    ];
+    expect(creditStop(fold(...refused))).toBe(true);
+    expect(
+      creditStop(
+        fold(
+          ...refused,
+          user("u2", "again"),
+          RUNNING,
+          turnEnd("t2", "completed"),
+          READY,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      creditStop(
+        fold(
+          READY,
+          user("u1", "go"),
+          RUNNING,
+          notice("n1", "The API refused the request: rate_limit"),
+          turnEnd("t1", "failed"),
+          READY,
+        ),
+      ),
+    ).toBe(false);
   });
 });
 

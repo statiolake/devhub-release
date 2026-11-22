@@ -15,6 +15,7 @@
  * replaced it has no such position.
  */
 
+import { BUILT_IN_CLI_DEFAULTS } from "../model/cliDefaults";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -263,6 +264,7 @@ describe("a collection of agent profiles", () => {
       presentation: "tui",
       hidden: false,
       description: "",
+      advisor: "",
     },
     {
       id: "claude",
@@ -274,6 +276,7 @@ describe("a collection of agent profiles", () => {
       presentation: "tui",
       hidden: false,
       description: "",
+      advisor: "",
     },
   ];
 
@@ -303,6 +306,7 @@ describe("a collection of agent profiles", () => {
             presentation: "tui",
             hidden: false,
             description: "",
+            advisor: "",
           },
         ],
       }),
@@ -368,6 +372,8 @@ describe("a collection of agent profiles", () => {
           autoCompactBeforeCacheExpiry: true,
           autoCompactLeadSeconds: 60,
           autoCompactMinTokens: 100_000,
+          claude: BUILT_IN_CLI_DEFAULTS.claude,
+          codex: BUILT_IN_CLI_DEFAULTS.codex,
         },
         agentProfiles: [
           { ...PROFILES[0]!, kind: "claude", presentation: "tui" },
@@ -419,7 +425,41 @@ describe("a collection of agent profiles", () => {
         autoCompactBeforeCacheExpiry: true,
         autoCompactLeadSeconds: 60,
         autoCompactMinTokens: 100_000,
+        claude: BUILT_IN_CLI_DEFAULTS.claude,
+        codex: BUILT_IN_CLI_DEFAULTS.codex,
       });
+    });
+  });
+
+  it("edits the model and effort new sessions start on, refusing what the CLI does not take", async () => {
+    const { saves } = await open("General", testConfig({}));
+    const model = screen.getByLabelText("Claude Code model");
+    expect(model).toHaveValue(BUILT_IN_CLI_DEFAULTS.claude.model);
+    fireEvent.change(model, { target: { value: "two words" } });
+    fireEvent.blur(model);
+    expect(model).toBeInvalid();
+    fireEvent.change(model, { target: { value: "sonnet" } });
+    fireEvent.blur(model);
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.claude.model).toBe("sonnet");
+    });
+    fireEvent.change(screen.getByLabelText("Claude Code effort"), {
+      target: { value: "max" },
+    });
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.claude).toEqual({
+        model: "sonnet",
+        effort: "max",
+      });
+    });
+    const codexEffort = screen.getByLabelText("Codex effort");
+    fireEvent.change(codexEffort, { target: { value: "HIGH" } });
+    fireEvent.blur(codexEffort);
+    expect(codexEffort).toBeInvalid();
+    fireEvent.change(codexEffort, { target: { value: "high" } });
+    fireEvent.blur(codexEffort);
+    await vi.waitFor(() => {
+      expect(saves.at(-1)?.agents.codex.effort).toBe("high");
     });
   });
 

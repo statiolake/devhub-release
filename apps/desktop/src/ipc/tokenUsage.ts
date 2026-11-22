@@ -146,32 +146,24 @@ export interface TokenSourceWire {
 }
 
 /**
- * What of the month's Anthropic API credit DevHub can say
- * (`main/agent/apiSpend.ts`). Anthropic offers no endpoint for the Console's
- * prepaid credit balance, so it is never a balance: it is the organization's
- * API spend this month from the Admin API's cost report, read with an Admin
- * key, and the hard limit `[claude] api_monthly_limit_usd` less it.
+ * The month's API spend as DevHub tracks it (`main/agent/apiSpend.ts`): the
+ * requests DevHub's own Agents ran on the API backend this calendar month
+ * (UTC), at list price. Only DevHub's own use of the key; use elsewhere is
+ * not counted. Never a balance.
  */
-export type ApiCreditWire =
-	| {
-			readonly kind: "spend";
-			/** The organization's API spend this month, in USD, before credits. */
-			readonly spendUsd: number;
-			readonly limitUsd?: number;
-			/** limit − spend. */
-			readonly remainingUsd?: number;
-			/** Where complete data ends (the report lags hours). */
-			readonly through?: number;
-			readonly readAt: number;
-	  }
-	| {
-			readonly kind: "unavailable";
-			/** Why there is no figure: no Admin key named, it could not be read, the API refused. */
-			readonly why: string;
-			readonly limitUsd?: number;
-	  };
+export interface ApiCreditWire {
+	/** The start of the month (UTC), ms. */
+	readonly from: number;
+	readonly spendUsd: number;
+	/** `[claude] api_monthly_limit_usd`. */
+	readonly limitUsd: number;
+	/** limit − spend. */
+	readonly remainingUsd: number;
+	/** The API refused a request for want of credit, at `at`: unusable until it clears. */
+	readonly exhausted?: { readonly at: number };
+}
 
-/** The API side of the month: the organization's spend, and DevHub's own Agents' API-billed requests. */
+/** The API side of the month: DevHub's tracked spend, and its Agents' API-billed requests. */
 export interface ApiMonthWire {
 	/** The start of the month (UTC), ms. */
 	readonly from: number;

@@ -5,6 +5,7 @@ import {
   issueNumberFromBranch,
   issueUrl,
   parseGitHubItemUrl,
+  parseGitHubRepositoryUrl,
   parseIssueUrl,
 } from "./github.js";
 
@@ -141,5 +142,33 @@ describe("the branch naming convention", () => {
     expect(issueNumberFromBranch("feature/128")).toBeUndefined();
     expect(issueNumberFromBranch("v2-rewrite")).toBeUndefined();
     expect(issueNumberFromBranch("release/2024")).toBeUndefined();
+  });
+});
+
+describe("a repository URL", () => {
+  it("names the repository, with or without a trailing / or .git", () => {
+    for (const url of [
+      "https://github.com/acme/app",
+      "https://github.com/acme/app/",
+      "https://github.com/acme/app.git",
+      " http://www.github.com/acme/app ",
+    ])
+      expect(parseGitHubRepositoryUrl(url)).toEqual({
+        owner: "acme",
+        repository: "app",
+      });
+  });
+
+  it("is nothing else: a path, an Issue, another host, a bare owner/name", () => {
+    for (const url of [
+      "~/src/app",
+      "/src/app",
+      "acme/app",
+      "https://github.com/acme/app/issues/1",
+      "https://gitlab.com/acme/app",
+      "https://github.com/acme",
+      "git@github.com:acme/app.git",
+    ])
+      expect(parseGitHubRepositoryUrl(url)).toBeUndefined();
   });
 });

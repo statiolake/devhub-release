@@ -16,11 +16,12 @@
 
 import type { Config } from "../../model/config.js";
 import { remoteIdentity, type RemoteIdentity } from "../../model/domain.js";
-import type { IssueReference } from "../../model/github.js";
+import type { RepositoryReference } from "../../model/github.js";
 import { baseName } from "../../model/worktrees.js";
-import type {
-	WorkspacePickerEvent,
-	WorkspacePlaceWire,
+import {
+	placeLabel,
+	type WorkspacePickerEvent,
+	type WorkspacePlaceWire,
 } from "../../ipc/contract.js";
 import { CancellationToken } from "../terminal/ports.js";
 import {
@@ -55,10 +56,12 @@ function placeKey(place: WorkspacePlaceWire): string {
 /** How many named-alike directories are worth asking git about. */
 const MAX_INSPECTED = 64;
 
-/** The remote identity an Issue's repository is reached at. */
-export function remoteForIssue(issue: IssueReference): RemoteIdentity {
+/** The remote identity a GitHub repository is reached at. */
+export function remoteForRepository(
+	repository: RepositoryReference,
+): RemoteIdentity {
 	return remoteIdentity(
-		`https://github.com/${issue.owner}/${issue.repository}.git`,
+		`https://github.com/${repository.owner}/${repository.repository}.git`,
 	);
 }
 
@@ -87,7 +90,7 @@ export function remoteForIssue(issue: IssueReference): RemoteIdentity {
 export async function findClones(
 	config: Config,
 	gitFor: (place: WorkspacePlaceWire) => Promise<GitCommand>,
-	issue: IssueReference,
+	repository: RepositoryReference,
 	openPlaces: readonly WorkspacePlaceWire[],
 	/**
 	 * The token that abandons this lookup.
@@ -100,7 +103,7 @@ export async function findClones(
 	 */
 	cancel: CancellationToken = new CancellationToken(),
 ): Promise<readonly RepositoryCandidate[]> {
-	const wanted = remoteForIssue(issue);
+	const wanted = remoteForRepository(repository);
 	// The sources walk *this* machine's disk, so what they find is on it. A
 	// Workspace that is already open may be anywhere, and it arrives with the
 	// machine it is on — which is what makes the git below the right git, and
@@ -109,11 +112,11 @@ export async function findClones(
 	const candidates = new Map<string, WorkspacePlaceWire>();
 	for (const place of [
 		...openPlaces,
-		...(await searchSources(config, issue.repository, cancel)).map(
+		...(await searchSources(config, repository.repository, cancel)).map(
 			(path): WorkspacePlaceWire => ({ kind: "local", path }),
 		),
 	]) {
-		if (!namesRepository(place.path, issue.repository)) continue;
+		if (!namesRepository(place.path, repository.repository)) continue;
 		candidates.set(placeKey(place), place);
 	}
 
@@ -162,6 +165,74 @@ export async function findClones(
 	// they already have.
 	cancel.check();
 	return found;
+}
+
+/** An open Workspace, by id, and where it is. */
+export interface OpenWorkspacePlace {
+	readonly id: string;
+	readonly place: WorkspacePlaceWire;
+}
+
+/**
+ * The clone `issue assign` works in, out of every clone `findClones` found of
+ * the repository: the one rule, so the command line never guesses.
+ *
+ * `named` (`--workspace`, an open Workspace's id) narrows the clones to the
+ * one that Workspace is in — its machine whatever it is, because the person
+ * named it. Then a clone on this Mac comes before one on an SSH host, and a
+ * host's is taken only when this Mac has none. Within that machine class
+ * there must be exactly one clone; several, or none at all, is a refusal
+ * naming them, never a pick — and never a fall back to the other class.
+ * Being an open Workspace's clone breaks no tie by itself: two of them can be
+ * open at once, and which one was opened last says nothing about which one
+ * the work belongs in. The refusal says how to name one instead.
+ *
+ * The place comes back as found, its machine with it.
+ */
+export function cloneForAssignment(
+	repository: RepositoryReference,
+	found: readonly RepositoryCandidate[],
+	open: readonly OpenWorkspacePlace[],
+	named: string | undefined,
+): WorkspacePlaceWire {
+	const name = `${repository.owner}/${repository.repository}`;
+	let candidates = found;
+	if (named !== undefined) {
+		const workspace = open.find((one) => one.id === named);
+		if (workspace === undefined)
+			throw new Error(`Workspace ${named} is not open.`);
+		const key = placeKey(workspace.place);
+		candidates = found.filter(
+			(clone) =>
+				placeKey(clone.place) === key ||
+				clone.worktrees.some((tree) => placeKey(tree.place) === key),
+		);
+		if (candidates.length === 0)
+			throw new Error(
+				`Workspace ${named} (${placeLabel(workspace.place)}) is not in a clone of ${name} that git confirms.`,
+			);
+	}
+	const local = candidates.filter((clone) => clone.place.kind === "local");
+	const chosen =
+		local.length > 0
+			? local
+			: candidates.filter((clone) => clone.place.kind === "ssh");
+	if (chosen.length === 0)
+		throw new Error(
+			`no clone of ${name} was found in the workspace sources or the open Workspaces: clone it, or open it as a Workspace (an SSH one is only seen while it is open).`,
+		);
+	if (chosen.length > 1) {
+		const listed = chosen.map((clone) => {
+			const holder = open.find(
+				(one) => placeKey(one.place) === placeKey(clone.place),
+			);
+			return `${placeLabel(clone.place)} (${holder === undefined ? "no open Workspace" : `Workspace ${holder.id}`})`;
+		});
+		throw new Error(
+			`${name} has ${String(chosen.length)} clones ${local.length > 0 ? "on this machine" : "on SSH hosts"}, and issue assign does not pick one: ${listed.join(", ")}. Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.`,
+		);
+	}
+	return chosen[0]!.place;
 }
 
 /**

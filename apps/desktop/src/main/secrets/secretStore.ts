@@ -1,7 +1,6 @@
 /**
  * DevHub's own store of secrets (`docs/claude-billing.md#where-the-key-is`):
- * the Anthropic API key for the Agent SDK backend, the Admin API key for the Task
- * Manager's API spend. The person puts a key in with the `devhub` command
+ * the Anthropic API key for the Agent SDK backend. The person puts a key in with the `devhub` command
  * (`devhub --tell secrets set <name>`, reading it from what is piped in) and
  * the settings name it (`[claude] api_key_secret = "<name>"`).
  *

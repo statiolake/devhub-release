@@ -309,60 +309,47 @@ export function ExtraUsageMonth({ report }: { report: TokenReportWire }) {
 }
 
 /**
- * The month's API side (`[claude]`): what Anthropic lets DevHub read — the
- * organization's API spend this month, never a credit balance, which no
- * endpoint gives — the hard limit less it, and the requests
- * DevHub's own Agents ran on API billing.
+ * The month's API side (`[claude]`): DevHub's own tracking of its API use
+ * this calendar month (UTC) — the requests its Agents ran on the API backend,
+ * at list price — and the hard limit less it. Only DevHub's use of the key;
+ * use elsewhere is not counted. Never a balance.
  */
 export function ApiMonth({ report }: { report: TokenReportWire }) {
   const api = report.api;
   if (api === undefined) return null;
   const { credit, devhub } = api;
   return (
-    <section className="tm-header tk-api" aria-label="API credit this month">
+    <section className="tm-header tk-api" aria-label="API spend this month">
       <div className="tm-header-top">
         <div className="tm-meter-caption">
-          <span className="tm-key">Console API this month</span>
+          <span className="tm-key">API this month (DevHub)</span>
           <span className="tm-figure">
             since {when(api.from, report.takenAt)}
           </span>
         </div>
         <span className="tm-of tk-source">
-          {credit.kind === "spend"
-            ? `The Console organization's spend, every key in DevHub or not, from the Admin API's cost report, before credits — not a balance, which Anthropic does not publish${credit.through === undefined ? "" : ` · complete to ${when(credit.through, report.takenAt)}`}`
-            : `No spend figure: ${credit.why}`}
+          {credit.exhausted === undefined
+            ? "DevHub's own tracking: its Agents' requests on the API key, at list price — use of the key elsewhere is not counted; not a balance"
+            : `The API refused a request ${when(credit.exhausted.at, report.takenAt)}: the credit balance is too low, so DevHub does not use the API`}
         </span>
       </div>
       <dl className="tk-figures">
-        {credit.kind === "spend" ? (
-          <Figure
-            label="API spend this month"
-            value={formatCost(credit.spendUsd)}
-            title="The organization's API cost this month, from the Admin API's cost report"
-          />
-        ) : (
-          <Figure label="API spend this month" value="—" title={credit.why} />
-        )}
-        {credit.limitUsd === undefined || credit.limitUsd <= 0 ? null : (
+        <Figure
+          label="API spend this month"
+          value={`~${formatCost(credit.spendUsd)}`}
+          title="DevHub's tracked API cost this month: its own Agents' API-billed requests at list price"
+        />
+        {credit.limitUsd <= 0 ? null : (
           <Figure
             label="Remaining of limit"
-            value={
-              credit.kind === "spend" && credit.remainingUsd !== undefined
-                ? formatCost(credit.remainingUsd)
-                : "—"
-            }
-            title={`[claude] api_monthly_limit_usd ${formatCost(credit.limitUsd)} less this month's spend: a hard limit. Once the spend reaches it, DevHub stops choosing the API key and moves Agents on it back to the subscription`}
+            value={formatCost(credit.remainingUsd)}
+            title={`[claude] api_monthly_limit_usd ${formatCost(credit.limitUsd)} less DevHub's tracked spend: a hard limit. Once the spend reaches it, DevHub stops choosing the API key and moves Agents on it back to the subscription`}
           />
         )}
         <Figure
           label="DevHub on API"
           value={formatTokens(devhub.total)}
           title="Tokens DevHub's own Agents ran on their Agent SDK backend (the API key) this month"
-        />
-        <Figure
-          label="DevHub est. API cost"
-          value={formatCost(devhub.cost)}
-          title="Estimated at list price, for the requests DevHub's Agents ran on API billing"
         />
       </dl>
     </section>

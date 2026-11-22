@@ -292,6 +292,8 @@ function toWireConfig(config: Config): SettingsConfigWire {
 				config.agents.auto_compact_before_cache_expiry,
 			autoCompactLeadSeconds: config.agents.auto_compact_lead_seconds,
 			autoCompactMinTokens: config.agents.auto_compact_min_tokens,
+			claude: { ...config.agents.claude },
+			codex: { ...config.agents.codex },
 		},
 		agentActions: config.agentActions.map((action) => ({
 			trigger: action.trigger,
@@ -312,6 +314,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			presentation: profile.presentation ?? "default",
 			hidden: profile.hidden === true,
 			description: profile.description ?? "",
+			advisor: profile.advisor ?? "",
 		})),
 	};
 }
@@ -468,6 +471,8 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 				wire.agents.autoCompactBeforeCacheExpiry,
 			auto_compact_lead_seconds: wire.agents.autoCompactLeadSeconds,
 			auto_compact_min_tokens: wire.agents.autoCompactMinTokens,
+			claude: { ...wire.agents.claude },
+			codex: { ...wire.agents.codex },
 		},
 		// The order is the order the window shows them in — the tree is where a
 		// person arranges these — so the position in this list is the `order`
@@ -495,6 +500,9 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			...(profile.description.trim() === ""
 				? {}
 				: { description: profile.description.trim() }),
+			...(profile.advisor.trim() === ""
+				? {}
+				: { advisor: profile.advisor.trim() }),
 		})),
 	};
 }

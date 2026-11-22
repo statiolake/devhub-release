@@ -2279,67 +2279,7 @@ body.is-resizing-rows {
   grid-column: 1;
 }
 
-/* Claude's API line: the whole row's width, one line, cut short at the end.
-   Its popover opens above the readout, inside the column's width. */
-.sidebar-usage {
-  position: relative;
-}
-
-.sidebar-usage-api .sidebar-usage-note {
-  grid-column: 1 / -1;
-}
-
-.sidebar-usage-api-button {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  text-decoration: underline dotted;
-}
-
-.sidebar-usage-api-button:focus-visible {
-  border-radius: 2px;
-  outline: 1px solid var(--secondary);
-}
-
-.sidebar-usage-popover {
-  position: absolute;
-  z-index: 5;
-  right: var(--space-2);
-  bottom: 100%;
-  left: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--wash-strong);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--secondary);
-  font-size: 11px;
-}
-
-.sidebar-usage-popover p {
-  margin: 0 0 var(--space-1);
-}
-
-.sidebar-usage-command {
-  display: block;
-  margin-bottom: var(--space-1);
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  user-select: text;
-}
-
-.sidebar-usage-popover-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
 /* The rail draws bars only, and a sign-in with no limits has none. */
-.sidebar[data-collapsed="true"] .sidebar-usage-api,
 .sidebar[data-collapsed="true"] .sidebar-usage-cli[data-planless] {
   display: none;
 }

@@ -17,45 +17,48 @@ function withApi(api: ApiMonthWire): TokenReportWire {
 }
 
 describe("the API month", () => {
-  it("shows this month's spend and the limit less it, said as spend, not a balance", () => {
+  it("shows DevHub's tracked spend and the limit less it, said as DevHub's own, not a balance", () => {
     const report = fixtureReport();
     render(
       <ApiMonth
         report={withApi({
           from: report.takenAt - 1_000,
           credit: {
-            kind: "spend",
+            from: report.takenAt - 1_000,
             spendUsd: 12.5,
             limitUsd: 50,
             remainingUsd: 37.5,
-            readAt: report.takenAt,
           },
-          devhub: { ...report.totals, total: 2_000_000, cost: 3.25 },
+          devhub: { ...report.totals, total: 2_000_000, cost: 12.5 },
         })}
       />,
     );
-    expect(screen.getByText("API spend this month")).toBeInTheDocument();
-    expect(screen.getByText("$12.50")).toBeInTheDocument();
+    expect(screen.getByText("API this month (DevHub)")).toBeInTheDocument();
+    expect(screen.getByText("~$12.50")).toBeInTheDocument();
     expect(screen.getByText("Remaining of limit")).toBeInTheDocument();
     expect(screen.getByText("$37.50")).toBeInTheDocument();
-    expect(screen.getByText("$3.25")).toBeInTheDocument();
-    expect(screen.getByText(/not a balance/u)).toBeInTheDocument();
+    expect(screen.getByText(/not counted; not a balance/u)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Admin|Console API/u);
   });
 
-  it("says why there is no figure when it cannot be obtained", () => {
+  it("says when the API refused for want of credit, and hides the limit at $0", () => {
     const report = fixtureReport();
     render(
       <ApiMonth
         report={withApi({
           from: report.takenAt - 1_000,
-          credit: { kind: "unavailable", why: "no Admin API key is named" },
+          credit: {
+            from: report.takenAt - 1_000,
+            spendUsd: 4,
+            limitUsd: 0,
+            remainingUsd: -4,
+            exhausted: { at: report.takenAt - 500 },
+          },
           devhub: report.totals,
         })}
       />,
     );
-    expect(
-      screen.getByText(/No spend figure: no Admin API key is named/u),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/credit balance is too low/u)).toBeInTheDocument();
     expect(screen.queryByText("Remaining of limit")).toBeNull();
   });
 });

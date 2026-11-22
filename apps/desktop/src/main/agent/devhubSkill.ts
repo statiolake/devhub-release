@@ -211,7 +211,7 @@ Full reference: \`devhub --tell help\`.
 **Pass every choice explicitly.** Commands that start something have no
 defaults: \`agent new\` needs \`--workspace\`, \`--profile\`, \`--gui\` or
 \`--tui\` and \`--managed\` or \`--unmanaged\`; \`issue assign\` needs
-\`--repo\`, \`--branch\` or \`--root\`, \`--profile\`, \`--gui\` or
+\`--branch\` or \`--root\`, \`--profile\`, \`--gui\` or
 \`--tui\`, \`--action\` and \`--managed\` or \`--unmanaged\`
 (\`--managed\`: the orchestrator manages the agent; anyone else starting one
 for the person passes \`--unmanaged\`). Run \`profiles\`
@@ -250,7 +250,7 @@ names an agent, yourself included.
 ## Hand a GitHub Issue (or PR) to a new agent
 
     devhub --tell issue actions
-    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --repo ~/src/REPO --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --unmanaged --name "123 login fix"
+    devhub --tell issue assign https://github.com/OWNER/REPO/issues/123 --branch 123-fix-login-timeout --profile claude --gui --action issue_assignment --unmanaged --name "123 login fix"
 
 - Read the Issue first (title/body, e.g. with \`gh issue view\`) and choose a
   short descriptive branch name: \`<number>-<a-few-words>\`, lowercase, words
@@ -260,15 +260,21 @@ names an agent, yourself included.
   linked to the item (meta \`issue=<its URL>\`, written by DevHub): an Issue
   and a pull request are the same kind of item to the orchestrator. An agent
   started another way is linked with \`agent meta A set issue <URL>\`.
-- \`--repo\` is the clone to work in (find it with \`workspaces\`, or ask the
-  person). \`--branch\` makes (or opens) a worktree of the branch;
+- The code repository is the Issue's own unless \`--repo
+  https://github.com/OWNER/NAME\` names another (a tracker's Issue whose
+  code is elsewhere; a task's Workspace supplies it for \`--task\`). DevHub
+  finds its clone: the one on this machine, else the one on an SSH host that
+  is an open Workspace. When there are several, or none, the call is refused
+  with each clone and the Workspace open on it: pick one with
+  \`--workspace W\` (any machine; it must be in that repository), opening it
+  first with \`workspace open <path>\` if no Workspace is. \`--branch\` makes (or opens) a worktree of the branch;
   \`--root\` works in the clone itself instead (with \`--branch\`: switched
   to it; alone: as it is).
 - \`--action\` is one of \`issue actions\` (or \`none\`: the agent is told
   nothing); its wording is sent as the new agent's first message.
 - \`--prompt "..."\` adds your own instructions for the new agent (scope,
-  constraints, what the person said). \`--editor-only\` (with \`--repo\` and
-  \`--branch\`/\`--root\` only) opens the editor without an agent.
+  constraints, what the person said). \`--editor-only\` (with \`--branch\`/\`--root\`,
+  \`--repo\` and \`--workspace\` only) opens the editor without an agent.
 - \`--name "..."\` names the new agent from the start, as \`agent new
   --name\` (left out: DevHub's own label).
 - With \`--branch\`, \`origin\` is fetched once, first. If that fetch fails
@@ -288,7 +294,7 @@ Then tell the person which agent took it (id, workspace, branch).
   with no Issue number in it: \`investigate-<a-few-words>\`.
 - From the orchestrator's side (a managed agent), one way per task: a task
   that links an Issue is started with \`issue assign <url> --task T --repo
-  <the clone of the code repository> --branch feature/<n>-<words>\`
+  <the code repository's GitHub URL> --branch feature/<n>-<words>\`
   (an Issue in a tracker repository still gets its worktree in the code
   repository, as \`feature/<n>-<tracker>-<words>\`)
   (\`agent new --task T\` is refused for it); a task with none with

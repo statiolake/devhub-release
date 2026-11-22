@@ -509,7 +509,7 @@ export interface UsageLimitsWire {
 		readonly note?: UsageNoteWire;
 		/** Claude's extra usage this month, as its usage endpoint last said it. */
 		readonly extraUsage?: ExtraUsageWire;
-		/** Claude only: the API line (`main/agent/apiUsageLine.ts`). */
+		/** Claude only, while `[claude] api_switch` is on: the Usage popup's API part (`main/agent/apiUsageLine.ts`). */
 		readonly api?: ApiUsageLineWire;
 		/**
 		 * How DevHub's own reader of this CLI's account is doing: when it last
@@ -536,7 +536,6 @@ export type UsageNoteWire = "no_plan_limits" | "cli_not_found";
  * platform, with the secret name `[claude]` names. Never the key.
  */
 export interface RegisterKeyWire {
-	readonly key: "api" | "admin";
 	readonly command: string;
 	/** The command reads the key from stdin: paste it, then Enter and Ctrl-D. */
 	readonly stdin?: boolean;
@@ -546,27 +545,28 @@ export interface RegisterKeyWire {
 }
 
 /**
- * The Usage widget's API line in the Claude section, by the hard monthly
- * limit `[claude] api_monthly_limit_usd` (`docs/claude-billing.md`).
+ * The API part of the Usage popup's Claude section, by the hard monthly limit
+ * `[claude] api_monthly_limit_usd` (`docs/claude-billing.md`). Sent only while
+ * `[claude] api_switch` is on. Figures and fixed words only, never a key.
  */
 export type ApiUsageLineWire =
-	/** No API key is registered: `API: Unavailable`, with how to add one. */
-	| { readonly kind: "unavailable"; readonly register: RegisterKeyWire }
-	/** The limit is $0: DevHub never runs Claude on the API. */
-	| { readonly kind: "off" }
-	/** This month's Console spend, against the limit. */
+	/** No API key is registered: how to add one. */
+	| { readonly kind: "no-api-key"; readonly register: RegisterKeyWire }
+	/** The limit is $0, a limit reached: DevHub never runs Claude on the API. */
+	| { readonly kind: "limit-zero" }
+	/**
+	 * The API refused a request for want of credit (at `at`): unusable until
+	 * the month rolls over, a request succeeds again, or the re-check time.
+	 */
+	| { readonly kind: "credit-exhausted"; readonly at: number }
+	/**
+	 * DevHub's tracked spend this month against the limit: only DevHub's own
+	 * use of the key, so an estimate (drawn hatched, `~`).
+	 */
 	| {
 			readonly kind: "spend";
 			readonly spendUsd: number;
 			readonly limitUsd: number;
-			/** The spend reached the limit: the API is not used. */
-			readonly reached?: boolean;
-	  }
-	/** No spend figure, so the API is not used: a short reason, and how to add the Admin key when that is it. */
-	| {
-			readonly kind: "unknown";
-			readonly reason: string;
-			readonly register?: RegisterKeyWire;
 	  };
 
 /**
@@ -1679,6 +1679,16 @@ export interface TooltipMeterLineWire {
 	readonly usedPercent?: number;
 	/** When the measure starts again from zero, epoch milliseconds; absent when not said. */
 	readonly resetsAt?: number;
+	/** The words under the bar in place of the reset: the API part's supplement. */
+	readonly note?: string;
+	/** Being read: the bar is empty and the value says so. */
+	readonly loading?: true;
+	/** An estimate: the fill is hatched and the value reads `~41%`. */
+	readonly estimate?: true;
+	/** What the bar shows, in words, for its title and aria label. */
+	readonly explain?: string;
+	/** A key is missing: a "(how…)" link after `note` opens how to register it. */
+	readonly register?: RegisterKeyWire;
 }
 
 /**
@@ -2155,8 +2165,6 @@ export interface SidebarBridge
 	 * listening".
 	 */
 	onMenuCommand(listener: (command: MenuCommand) => void): () => void;
-	/** Put text on the clipboard: the Usage widget's register command. */
-	writeClipboard(text: string): Promise<void>;
 	/** Put a modal on screen. Resolves to the id that closes it again. */
 	openModal(request: ModalRequest): Promise<string>;
 	/** Get rid of a workspace, whatever kind. **The one path**; see above. */

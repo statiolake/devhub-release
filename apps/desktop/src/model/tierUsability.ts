@@ -11,17 +11,23 @@
  * - an agent of that provider stopped at a usage limit, until the resume
  *   DevHub scheduled for it (`limitResume.ts`).
  *
- * With Claude's API backend on (`viaApi`, `[claude] api_switch` with a key
- * source named), Claude's subscription windows and limit stops do not make it
- * unusable: a session that would meet them runs on the Agent SDK backend with
- * the API key instead (`main/agent/claudeBilling.ts`). Its start problems
- * still do.
+ * Subscriptions come before pay-per-use. `pickTierProfile` asks in two
+ * passes over the whole chain: first `subscription`, where only the
+ * profile's own plan counts (`viaApi` and extra usage ignored); then
+ * `paid`, where Claude's paid routes count too:
  *
- * While Claude's extra usage remains (`extraUsageRemains`: enabled, and
- * under its monthly limit if one is set, as the usage endpoint last said),
- * a full window does not make Claude unusable either: Claude Code goes on,
- * past the plan's limit, on extra usage by itself. A limit stop still does:
- * it says extra usage did not cover that turn.
+ * - the API key (`viaApi`: `[claude] api_switch`, a key readable and the
+ *   hard monthly limit allowing it): windows and limit stops do not make it
+ *   unusable, the session runs on the Agent SDK backend
+ *   (`main/agent/claudeBilling.ts`);
+ * - extra usage (`extraUsageRemains`: enabled and under its monthly limit, as
+ *   the usage endpoint last said): a full window does not make it unusable,
+ *   Claude Code goes on past the plan's limit by itself. A limit stop still
+ *   does: it says extra usage did not cover that turn.
+ *
+ * Which of the two is taken follows `billingChoice`: the API first when
+ * `api_before_extra_usage` (the default), else extra usage first
+ * (`paidRouteFrom`). Start problems make a profile unusable in either pass.
  */
 
 import type { Unusable } from "./orchestratorSettings.js";
@@ -44,15 +50,60 @@ export interface UsabilityFacts {
   readonly viaApi?: boolean;
   /** Claude's extra usage covers what the plan's windows do not. */
   readonly extraUsageRemains?: boolean;
+  /** `[claude] api_before_extra_usage`; default true. */
+  readonly apiBeforeExtraUsage?: boolean;
 }
 
-export function unusableFrom(facts: UsabilityFacts): Unusable | undefined {
+/** A pass of `pickTierProfile`: the plans alone, then the paid routes too. */
+export type TierPass = "subscription" | "paid";
+/** A paid route a profile is usable through, past its plan. */
+export type PaidRoute = "api" | "extra-usage";
+
+/**
+ * Why the profile cannot start a session in `pass`; undefined: it can on its
+ * plan. In the `paid` pass, a profile usable only through a paid route gives
+ * that route (`paidRouteFrom`).
+ */
+export function tierUsability(
+  facts: UsabilityFacts,
+  pass: TierPass,
+): Unusable | { readonly route: PaidRoute } | undefined {
+  const own = unusableFrom(facts, "subscription");
+  if (own === undefined || pass === "subscription") return own;
+  if (facts.problem !== undefined || facts.cliNotFound === true) return own;
+  const route = paidRouteFrom(facts);
+  return route === undefined ? own : { route };
+}
+
+/**
+ * The paid route Claude would take past its plan now, in `billingChoice`'s
+ * order; undefined: none. Extra usage does not cover a limit stop still ahead.
+ */
+export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
+  const api = facts.viaApi === true;
+  const extra =
+    facts.extraUsageRemains === true &&
+    unusableFrom({ ...facts, windows: [] }, "subscription") === undefined;
+  if (api && facts.apiBeforeExtraUsage !== false) return "api";
+  if (extra) return "extra-usage";
+  return api ? "api" : undefined;
+}
+
+/**
+ * Why the profile cannot start a session now. `paid` (the default): through
+ * any route, its plan or a paid one; `subscription`: on its plan alone.
+ */
+export function unusableFrom(
+  facts: UsabilityFacts,
+  pass: TierPass = "paid",
+): Unusable | undefined {
   const { provider, now } = facts;
   if (facts.problem !== undefined) return { provider, why: facts.problem };
   if (facts.cliNotFound === true)
     return { provider, why: "its CLI is not installed" };
-  if (facts.viaApi === true) return undefined;
-  for (const window of facts.extraUsageRemains === true
+  const paid = pass === "paid";
+  if (paid && facts.viaApi === true) return undefined;
+  for (const window of paid && facts.extraUsageRemains === true
     ? []
     : (facts.windows ?? []))
     if (

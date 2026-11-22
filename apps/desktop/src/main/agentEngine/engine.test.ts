@@ -323,6 +323,7 @@ function wired(now: () => number = Date.now) {
 				bootId: "boot-a",
 				cwd: "/home/testuser/project",
 				clientVersion: "0.0.0-test",
+				started: {},
 				resumeThreadId: undefined,
 				hostHere: false,
 			},

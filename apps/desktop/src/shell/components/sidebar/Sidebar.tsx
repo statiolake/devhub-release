@@ -1579,8 +1579,6 @@ export function Sidebar({ snapshot }: SidebarProps) {
     usageLimits,
     closeWorkspace,
     retry,
-    writeClipboard,
-    openExternalUrl,
   } = useSidebar();
   const repositories = useMemo(
     () =>
@@ -2314,12 +2312,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
           )}
         </ul>
       </div>
-      <UsageLimits
-        limits={usageLimits}
-        copy={writeClipboard}
-        openUrl={openExternalUrl}
-        onFailure={reportFailure}
-      />
+      <UsageLimits limits={usageLimits} />
       {/* A rail has no width to set: it is exactly its glyph column, or — on a
           window with no title bar — exactly what the traffic lights need. The
           handle is absent rather than disabled, because a

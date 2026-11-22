@@ -17,7 +17,7 @@
  * word that cannot be read as another flag.
  */
 
-import { argumentValue } from "./claudeDefaults.js";
+import { argumentValue } from "./cliDefaults.js";
 
 /** Claude's aliases for its current models, cheapest first. */
 export const MODEL_ALIASES = ["haiku", "sonnet", "opus"] as const;

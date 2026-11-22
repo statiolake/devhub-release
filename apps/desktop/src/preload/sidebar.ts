@@ -32,7 +32,6 @@ import {
 	repositoryStatusBridge,
 	orchestratorBoardBridge,
 	usageLimitsBridge,
-	writeClipboard,
 } from "./bridge.js";
 
 const api: SidebarBridge = {
@@ -49,7 +48,6 @@ const api: SidebarBridge = {
 	closeWorkspace,
 	continueAgent,
 	openExternalUrl,
-	writeClipboard,
 	previewLayout,
 	focusSurface,
 

@@ -41,6 +41,8 @@ export interface SettingsAgentProfileWire {
 	readonly hidden: boolean;
 	/** `description`: what work it suits ("" for none), for the orchestrator. */
 	readonly description: string;
+	/** `advisor` ("" for none): a `claude` profile's `--advisor` model. */
+	readonly advisor: string;
 }
 
 /**
@@ -205,8 +207,6 @@ export interface SettingsConfigWire {
 		readonly api_switch_five_hour: "ask" | "auto" | "never";
 		readonly api_key_secret: string | undefined;
 		readonly api_key_env: string | undefined;
-		readonly admin_key_secret: string | undefined;
-		readonly admin_key_env: string | undefined;
 		readonly api_monthly_limit_usd: number;
 	};
 	readonly keybindings: SettingsKeybindingsWire;
@@ -282,6 +282,9 @@ export interface SettingsConfigWire {
 		readonly autoCompactBeforeCacheExpiry: boolean;
 		readonly autoCompactLeadSeconds: number;
 		readonly autoCompactMinTokens: number;
+		/** `[agents.claude]` / `[agents.codex]` (`model/cliDefaults.ts`). */
+		readonly claude: { readonly model: string; readonly effort: string };
+		readonly codex: { readonly model: string; readonly effort: string };
 	};
 	readonly agentProfiles: readonly SettingsAgentProfileWire[];
 	readonly agentActions: readonly SettingsAgentActionWire[];
@@ -456,6 +459,7 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_mac_option_is_meta"
 	| "invalid_voice_model"
 	| "invalid_claude"
+	| "invalid_cli_default"
 	| "invalid_keybinding"
 	| "unknown_command"
 	| "invalid_font_family"

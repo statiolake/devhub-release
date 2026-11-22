@@ -18,23 +18,17 @@
  * value. It is a select-only combobox: the keyboard stays on the button and
  * the arrows walk the rows (`aria-activedescendant`).
  *
- * # The CLI's defaults
+ * # The defaults for new sessions
  *
  * Choosing a row changes this session only. Beside the rows of the model
- * and the effort, the picker also says which one the CLI's *new* sessions
- * start on (`model/cliDefaults.ts`), with a mark at the row's right end,
- * and every other row has a button that makes it that default: the CLI's
- * own user settings are changed — Claude Code's `settings.json`, as its own
- * `/model` and `/effort` save them in a terminal; Codex's `config.toml`, as
- * its own model picker saves them — and this session is left where it is.
- * Option-Return does the same for the highlighted row. When something above
- * the user settings decides the default (the profile's arguments, the
- * environment, managed, local or project settings), the mark and the button
- * say so: a default saved then does not take effect until that is gone.
- *
- * An effort nothing named is the CLI's own, resolved when its process
- * started (Claude does not report it); it reads as the level that resolves
- * to — "CLI's default (medium)" — and where that came from is its hint.
+ * and the effort, the picker also says which one new sessions of this
+ * Agent's profile start on (`model/cliDefaults.ts`), with a mark at the
+ * row's right end, and every other row has a button that makes it that
+ * default: DevHub's own `[agents.<cli>]` in `settings.toml` is changed, and
+ * this session is left where it is. Option-Return does the same for the
+ * highlighted row. When the profile's own arguments name the setting, they
+ * win over `[agents.<cli>]`, and the mark and the button say so: a default
+ * saved then is for the other profiles.
  */
 
 import {
@@ -48,9 +42,7 @@ import {
 } from "react";
 import {
   CLI_WORDS,
-  sourceWords,
-  unsavableEffort,
-  userSettingsDecide,
+  savedIn,
   type CliDefault,
   type CliDefaults,
 } from "../../model/cliDefaults";
@@ -71,131 +63,60 @@ export const SETTING_LABELS: Readonly<Record<SettingName, string>> = {
 };
 
 /**
- * What a picker says while its session has not named its value and nothing
- * else tells it: permissions are not known yet (Claude names them only when
- * the first turn starts); a model is the default new sessions start on when
- * that is known (`defaultModelWords`), and only otherwise not known yet; and an effort nothing has chosen is the CLI's own default —
- * which Claude does not report, so it is said as that and not as a level.
+ * What a picker says while its session has not named its value: DevHub
+ * starts every session on a model and an effort it names, so only the
+ * moment before the CLI has answered is not known.
  */
 export const UNKNOWN_VALUE: Readonly<Record<SettingName, string>> = {
   model: "Not known yet",
-  effort: "CLI's default",
+  effort: "Not known yet",
   mode: "Not known yet",
 };
 
 const UNKNOWN_HINT: Readonly<Record<SettingName, string>> = {
-  model:
-    "No turn has started, and the Agent's handshake has not yet listed the account's default model, so which model it starts on is not known yet",
-  effort:
-    "No effort was chosen here, and the Agent does not report the one it runs at: it is the CLI's own, from --effort, its environment, its settings or the model's default",
+  model: "The Agent has not answered yet: its model shows once it has",
+  effort: "The Agent has not answered yet: its effort shows once it has",
   mode: "The Agent names its permissions when its first turn starts",
 };
 
-/** The settings that have a CLI's default for new sessions. */
+/** The settings that have a default for new sessions. */
 type DefaultName = "model" | "effort";
 
 function hasDefault(name: SettingName): name is DefaultName {
   return name === "model" || name === "effort";
 }
 
-/**
- * The row that is the CLI's default: the one of that value, else the one
- * that resolves to it; a value nothing set is the CLI's own default, which
- * Claude lists as the choice `default` and Codex marks (`builtInDefault`).
- */
+/** The row that is the default: the one of that value, else the one that resolves to it. */
 function defaultRow(
   rows: readonly SettingChoice[],
   known: CliDefault,
 ): SettingChoice | undefined {
-  if (known.value === undefined && known.source === "built-in")
-    return (
-      rows.find((row) => row.id === "default") ??
-      rows.find((row) => row.builtInDefault === true)
-    );
-  const value = known.value ?? "";
   return (
-    rows.find((row) => row.id === value) ??
-    rows.find((row) => row.resolved !== undefined && row.resolved === value)
+    rows.find((row) => row.id === known.value) ??
+    rows.find(
+      (row) => row.resolved !== undefined && row.resolved === known.value,
+    )
   );
 }
 
-/**
- * A model's short name, as a person says it: `claude-opus-5-5[1m]` is
- * "Opus 5.5 (1M)", `claude-haiku-4-5-20251001` "Haiku 4.5"; an alias or a
- * name of another shape is kept as it is.
- */
-export function shortModelName(model: string): string {
-  const long = model.endsWith("[1m]");
-  const name = long ? model.slice(0, -"[1m]".length) : model;
-  const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/u.exec(name);
-  if (match === null) return model;
-  const [, family = "", major = "", minor] = match;
-  const words = `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
-  return long ? `${words} (1M)` : words;
-}
-
-/**
- * The full name of the model new sessions start on: the default's row in
- * the handshake's list (its resolved model), else the value the settings
- * name; undefined when neither says — the account's default before the
- * handshake has listed it.
- */
-function defaultModelName(
-  setting: Setting,
-  known: CliDefault | undefined,
-): string | undefined {
-  if (known === undefined) return undefined;
-  const row = defaultRow(setting.choices, known);
-  return row?.resolved ?? known.value;
-}
-
-/**
- * What a model nothing named yet reads as: "Default (Opus 5.5 (1M))", the
- * model new sessions start on, or undefined when that is not known.
- */
-function defaultModelWords(
-  setting: Setting,
-  known: CliDefault | undefined,
-): string | undefined {
-  const name = defaultModelName(setting, known);
-  return name === undefined ? undefined : `Default (${shortModelName(name)})`;
-}
-
-/** Where a default comes from, in the words a hint says it. */
+/** Who says the default, in the words a hint says it. */
 function sourceSentence(offer: DefaultOffer): string {
-  return offer.known.source === "built-in"
-    ? `${CLI_WORDS[offer.defaults.cli]}'s own default`
-    : `set by ${sourceWords(offer.defaults, offer.known.source)}`;
+  return offer.known.source === "profile"
+    ? "set by the Agent profile's own arguments"
+    : `set in ${savedIn(offer.defaults.cli)}`;
 }
 
 /**
- * Why making a row the default would not take effect now — something above
- * the user settings decides it — or undefined when it would.
+ * Why making a row the default would not reach this profile's new sessions
+ * — its own arguments name the setting — or undefined when it would.
  */
 function shadowedBy(offer: DefaultOffer): string | undefined {
-  return userSettingsDecide(offer.known.source)
-    ? undefined
-    : `${sourceWords(offer.defaults, offer.known.source)} sets the default now, so new sessions keep that until it is gone`;
+  return offer.known.source === "profile"
+    ? `this Agent's profile names its own in its arguments, so its new sessions keep that; the default is for ${CLI_WORDS[offer.defaults.cli]}'s other profiles`
+    : undefined;
 }
 
-/** What a session's effort reads as while nothing named it: the level the CLI resolves. */
-function unknownEffort(known: CliDefault | undefined): string {
-  return known?.value === undefined
-    ? UNKNOWN_VALUE.effort
-    : `${UNKNOWN_VALUE.effort} (${known.value})`;
-}
-
-/** The full name of the session's model, as an effort is saved for it. */
-function modelName(session: SessionFacts): string | undefined {
-  const current = session.model.current;
-  if (current === undefined) return undefined;
-  return (
-    session.model.choices.find((choice) => choice.id === current)?.resolved ??
-    current
-  );
-}
-
-/** What a picker of a setting with a CLI's default is given of it. */
+/** What a picker of a setting with a default is given of it. */
 interface DefaultOffer {
   /** Both defaults, and which CLI's they are. */
   readonly defaults: CliDefaults;
@@ -203,23 +124,6 @@ interface DefaultOffer {
   readonly known: CliDefault;
   /** Make the row `id` the default. */
   readonly set: (id: string) => void;
-}
-
-/** The hint of a value nothing named: the CLI's default, and where it is from, when known. */
-function unknownHint(
-  name: SettingName,
-  offer: DefaultOffer | undefined,
-  setting: Setting,
-): string {
-  const known = offer?.known;
-  if (name === "model" && offer !== undefined && known !== undefined) {
-    const model = defaultModelName(setting, known);
-    if (model !== undefined)
-      return `No turn has started, so the Agent has not named its model yet: new sessions start on ${model} (${known.source === "built-in" ? `the account's default, as ${CLI_WORDS[offer.defaults.cli]}'s handshake lists it` : sourceSentence(offer)})`;
-  }
-  if (name !== "effort" || offer === undefined || known?.value === undefined)
-    return UNKNOWN_HINT[name];
-  return `No effort was chosen here, so the Agent runs at the CLI's own, which resolves to ${known.value} (${sourceSentence(offer)}). ${CLI_WORDS[offer.defaults.cli]} does not report it, so this is what it started with.`;
 }
 
 /** What the composer holds a picker by: a command that changes a setting opens it. */
@@ -285,12 +189,10 @@ function SettingWords({
   name,
   setting,
   labelId,
-  known,
 }: {
   readonly name: SettingName;
   readonly setting: Setting;
   readonly labelId?: string;
-  readonly known?: CliDefault | undefined;
 }) {
   return (
     <>
@@ -299,11 +201,7 @@ function SettingWords({
       </span>
       <span className="conversation-setting-value">
         {rowsOf(setting).find((row) => row.id === setting.current)?.label ??
-          (name === "effort"
-            ? unknownEffort(known)
-            : name === "model"
-              ? (defaultModelWords(setting, known) ?? UNKNOWN_VALUE.model)
-              : UNKNOWN_VALUE[name])}
+          UNKNOWN_VALUE[name]}
       </span>
     </>
   );
@@ -335,11 +233,11 @@ function SettingPicker({
           className="conversation-setting-face"
           title={settingTitle(
             name,
-            unknown ? unknownHint(name, offer, setting) : undefined,
+            unknown ? UNKNOWN_HINT[name] : undefined,
             setting.unchangeable,
           )}
         >
-          <SettingWords name={name} setting={setting} known={offer?.known} />
+          <SettingWords name={name} setting={setting} />
           {setting.unchangeable === undefined ? null : (
             <span className="conversation-setting-note">
               {setting.unchangeable}
@@ -389,13 +287,8 @@ function ChoosableSetting({
   const current = rows[currentIndex];
   const byDefault =
     offer === undefined ? undefined : defaultRow(rows, offer.known);
-  /** Why a row cannot be made the default, or undefined when it can. */
-  const notSavable = (row: SettingChoice): string | undefined =>
-    name === "effort" && offer !== undefined
-      ? unsavableEffort(offer.defaults.cli, row.id)
-      : undefined;
   const makeDefault = (row: SettingChoice) => {
-    if (offer === undefined || row === byDefault || notSavable(row)) return;
+    if (offer === undefined || row === byDefault) return;
     offer.set(row.id);
   };
 
@@ -437,7 +330,7 @@ function ChoosableSetting({
       !event.ctrlKey &&
       !event.shiftKey
     ) {
-      // Option-Return: the highlighted row becomes the CLI's default.
+      // Option-Return: the highlighted row becomes the default.
       event.preventDefault();
       const row = rows[highlighted ?? 0];
       if (row !== undefined) makeDefault(row);
@@ -500,10 +393,7 @@ function ChoosableSetting({
         title={
           open
             ? undefined
-            : settingTitle(
-                name,
-                unknown ? unknownHint(name, offer, setting) : current?.detail,
-              )
+            : settingTitle(name, unknown ? UNKNOWN_HINT[name] : current?.detail)
         }
         onClick={() => {
           button.current?.focus();
@@ -513,12 +403,7 @@ function ChoosableSetting({
         onKeyDown={onKeyDown}
         onBlur={close}
       >
-        <SettingWords
-          name={name}
-          setting={setting}
-          labelId={`${id}-label`}
-          known={offer?.known}
-        />
+        <SettingWords name={name} setting={setting} labelId={`${id}-label`} />
         <span className="conversation-setting-chevron">
           <ChevronDownIcon />
         </span>
@@ -565,18 +450,14 @@ function ChoosableSetting({
                   <span
                     role="button"
                     aria-label={`Make ${row.label} the default for new sessions`}
-                    aria-disabled={notSavable(row) !== undefined || undefined}
                     className="mac-caption conversation-setting-default"
                     data-make-default="true"
-                    title={
-                      notSavable(row) ??
-                      [
-                        `Make this the default for new sessions, in ${offer.defaults.savedIn}. This session is not changed. (⌥↩)`,
-                        shadowedBy(offer),
-                      ]
-                        .filter((each) => each !== undefined)
-                        .join(" — ")
-                    }
+                    title={[
+                      `Make this the default for new sessions, in ${savedIn(offer.defaults.cli)}. This session is not changed. (⌥↩)`,
+                      shadowedBy(offer),
+                    ]
+                      .filter((each) => each !== undefined)
+                      .join(" — ")}
                     onClick={(event) => {
                       event.stopPropagation();
                       makeDefault(row);
@@ -608,34 +489,24 @@ export function SettingPickers({
   const { cliDefaults, setCliDefault, reportFailure } =
     useConversationActions();
   const [defaults, setDefaults] = useState<CliDefaults | undefined>(undefined);
-  // Before the Agent names its model, an effort is the default model's.
-  const model =
-    modelName(session) ?? defaultModelName(session.model, defaults?.model);
   /** Counts the defaults' changes here, so a change is read back. */
   const [changes, setChanges] = useState(0);
   useEffect(() => {
     let current = true;
-    cliDefaults(model).then(
-      (read) => {
-        if (current) setDefaults(read);
-      },
-      // Defaults that can't be read are not offered; the session's own
-      // settings work as they did.
-      () => {
-        if (current) setDefaults(undefined);
-      },
-    );
+    cliDefaults().then((read) => {
+      if (current) setDefaults(read);
+    }, reportFailure);
     return () => {
       current = false;
     };
-  }, [cliDefaults, model, changes]);
+  }, [cliDefaults, reportFailure, changes]);
   const offer = (name: SettingName): DefaultOffer | undefined => {
     if (!hasDefault(name) || defaults === undefined) return undefined;
     return {
       defaults,
       known: defaults[name],
       set: (id) => {
-        setCliDefault(name, id, name === "effort" ? model : undefined).then(
+        setCliDefault(name, id).then(
           () => setChanges((count) => count + 1),
           reportFailure,
         );

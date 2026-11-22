@@ -347,11 +347,15 @@ import {
 	escalationWire,
 	type LiveAgent,
 } from "../orchestrator/orchestratorService.js";
-import { offeredProfiles, unusableFrom } from "../../model/tierUsability.js";
+import {
+	offeredProfiles,
+	type PaidRoute,
+	type TierPass,
+	tierUsability,
+} from "../../model/tierUsability.js";
 import {
 	API_BILLING_RECORDS,
 	ClaudeBilling,
-	adminKeySource,
 	apiKeySource,
 	type ApiBillingRecord,
 	type ApiPeriod,
@@ -360,6 +364,7 @@ import {
 } from "../agent/claudeBilling.js";
 import { sdkBridgeScript } from "../agent/conversation/claude/sdkBackend.js";
 import {
+	KEY_PROBE_TTL_MS,
 	KeyProbe,
 	addKeyHint,
 	localKeyProbePorts,
@@ -518,13 +523,10 @@ import {
 	type ClosedWorktreeRecord,
 } from "../../model/recentlyClosed.js";
 import {
-	readClaudeDefaults,
-	writeClaudeDefault,
-} from "../agent/conversation/claude/defaults.js";
-import {
-	readCodexDefaults,
-	writeCodexDefault,
-} from "../agent/conversation/codex/defaults.js";
+	cliDefaultsOf,
+	isCliName,
+	withCliDefaults,
+} from "../../model/cliDefaults.js";
 import { completionRefusal, refusalOf } from "./completionRefusal.js";
 import {
 	executableMissingMessage,
@@ -567,7 +569,7 @@ import {
 	type GitCommand,
 } from "./git.js";
 import { disposeWorktreeFolder, readWorktreeFolder } from "./worktreeFolder.js";
-import { findClones } from "./issues.js";
+import { cloneForAssignment, findClones } from "./issues.js";
 import {
 	postGraphQl,
 	readGitHubLogin,
@@ -1605,12 +1607,21 @@ export class AppController {
 				});
 			},
 			subscriptionBack: (since) => this.claudeSubscriptionBack(since),
-			// The hard monthly limit: 0, unknown spend or reached, no API.
+			// The hard monthly limit on DevHub's tracked spend: 0, reached, or
+			// no credit left, no API.
 			apiAllowance: () =>
 				apiAllowance(
 					this.config.claude.api_monthly_limit_usd,
 					this.apiSpend.current(),
 				),
+			creditExhausted: () => {
+				if (this.apiSpend.exhausted) return;
+				this.apiSpend.creditExhausted();
+				console.log(
+					"[devhub] [claude-billing] the API refused a request: the credit balance is too low",
+				);
+				this.usageLimitsChanged(this.usageLimits.wire());
+			},
 			extraUsageRemains: () =>
 				extraUsageRemains(
 					this.usageLimits.wire().clis.find((one) => one.cli === "claude")
@@ -1804,45 +1815,31 @@ export class AppController {
 				embedSignature(runtimeById(this.agentMachine(agentId)), path),
 			openFile: (agentId, path, selection) =>
 				this.openFromConversation(agentId, path, selection),
-			cliDefaults: async (agentId, model) => {
-				const place = this.cliAgentPlace(agentId);
-				switch (place.profile.kind) {
-					case "claude":
-						return readClaudeDefaults(
-							place.runtime,
-							place.profile,
-							place.root,
-							model,
-						);
-					case "codex":
-						return readCodexDefaults(place.runtime, place.profile);
-					default:
-						return undefined;
-				}
+			cliDefaults: (agentId) => {
+				const kind = this.coordinator.model.agent(agentId)?.profile.kind;
+				if (kind === undefined || !isCliName(kind)) return undefined;
+				return cliDefaultsOf(
+					kind,
+					this.agentProfileArgs(agentId),
+					this.config.agents[kind],
+				);
 			},
-			setCliDefault: async (agentId, which, value, model) => {
-				const place = this.cliAgentPlace(agentId);
-				switch (place.profile.kind) {
-					case "claude":
-						return writeClaudeDefault(
-							place.runtime,
-							place.profile,
-							which,
-							value,
-							model,
-						);
-					case "codex":
-						return writeCodexDefault(
-							place.runtime,
-							place.profile,
-							which,
-							value,
-						);
-					default:
-						throw new Error(
-							"Only a Claude Code or Codex Agent's defaults can be set from DevHub",
-						);
-				}
+			// A default is DevHub's: `[agents.<cli>]` in `settings.toml`.
+			setCliDefault: async (agentId, which, value) => {
+				const kind = this.coordinator.model.agent(agentId)?.profile.kind;
+				if (kind === undefined || !isCliName(kind))
+					throw new Error(
+						"Only a Claude Code or Codex Agent's defaults can be set from DevHub",
+					);
+				const loaded = this.settings.editing();
+				await this.settings.save(loaded.revision, {
+					...loaded.config,
+					agents: {
+						...loaded.config.agents,
+						[kind]: { ...loaded.config.agents[kind], [which]: value },
+					},
+				});
+				publishSettingsSnapshot();
 			},
 			// The person's own words to an Agent: the orchestrator watches them.
 			personSent: (agentId) => this.orchestrator?.personSent(agentId),
@@ -3175,6 +3172,23 @@ export class AppController {
 		this.pickerLookup?.cancel();
 		const cancel = new CancellationToken();
 		this.pickerLookup = cancel;
+		try {
+			return await this.deadlinedLookup(what, run, cancel);
+		} finally {
+			if (this.pickerLookup === cancel) this.pickerLookup = undefined;
+		}
+	}
+
+	/**
+	 * A lookup with the deadline `boundedLookup` puts on the sheet's, without
+	 * taking the sheet's place: the command line's own lookup must not cancel
+	 * a person's open Assign Issue sheet, nor wait on an SSH host forever.
+	 */
+	private async deadlinedLookup<T>(
+		what: string,
+		run: (cancel: CancellationToken) => Promise<T>,
+		cancel: CancellationToken = new CancellationToken(),
+	): Promise<T> {
 		// Which of the two ways this could end, because they are not the same
 		// thing to say. A deadline is DevHub giving up and owes the person a
 		// sentence; a person pressing Escape is not a failure and owes them
@@ -3204,7 +3218,6 @@ export class AppController {
 			throw namedFailure(error);
 		} finally {
 			clearTimeout(timer);
-			if (this.pickerLookup === cancel) this.pickerLookup = undefined;
 		}
 	}
 
@@ -4433,6 +4446,7 @@ export class AppController {
 		this.repositoryStatus.stop();
 		this.githubItems.stop();
 		this.usageReaders?.stop();
+		if (this.keyProbeTimer !== undefined) clearInterval(this.keyProbeTimer);
 		await this.tokenUsage?.save().catch(() => undefined);
 		// Quitting detaches clients and leaves every session — an Agent's as
 		// much as a terminal's. That is the point of putting them on the same
@@ -4609,9 +4623,7 @@ export class AppController {
 		const fallback = this.apiFallback;
 		const claudeSettings = this.config.claude;
 		const showsApi =
-			claudeSettings.api_switch ||
-			adminKeySource(claudeSettings, this.secrets) !== undefined ||
-			claudeSettings.api_monthly_limit_usd > 0;
+			claudeSettings.api_switch || claudeSettings.api_monthly_limit_usd > 0;
 		return {
 			...(claude?.extraUsage === undefined
 				? {}
@@ -4619,8 +4631,8 @@ export class AppController {
 			...(showsApi
 				? {
 						apiCredit: this.apiSpend.current(),
-						apiBilled: (agentId: string, at: number) =>
-							fallback?.billedAt(agentId, at) ?? false,
+						apiBilled: (machine: string, session: string, at: number) =>
+							fallback?.billedAt(machine, session, at) ?? false,
 					}
 				: {}),
 			tasks: tasks.map((task) => ({
@@ -4749,26 +4761,69 @@ export class AppController {
 		return this.#secrets;
 	}
 
-	/** This month's API spend, for the Task Manager (`apiSpend.ts`). */
+	/**
+	 * This month's API spend as DevHub tracks it (`apiSpend.ts`): the requests
+	 * of the sessions its Agents ran on API (the periods in `api-periods.json`)
+	 * at list price. Each sum starts the next reading of the transcripts.
+	 */
 	private readonly apiSpend = new ApiSpend({
-		source: () => adminKeySource(this.config.claude, this.secrets),
 		limit: () => this.config.claude.api_monthly_limit_usd,
-		log: (line) => console.log(`[devhub] ${line}`),
-		// A new reading: the Usage widget's API line redraws.
-		changed: () => this.usageLimitsChanged(this.usageLimits.wire()),
+		spend: (from, now) =>
+			this.tokenUsage?.apiBilledCost(
+				from,
+				now,
+				(machine, session, at) =>
+					this.apiFallback?.billedAt(machine, session, at) ?? false,
+			) ?? 0,
 	});
 
-	/** The readout with Claude's API line (`apiUsageLine.ts`). */
+	/** The Usage readout's API part, and Settings, redraw: a key came or went. */
+	private keyAnswerChanged(): void {
+		queueMicrotask(() => {
+			this.usageLimitsChanged(this.usageLimits.wire());
+			publishSettingsSnapshot();
+		});
+	}
+
+	/**
+	 * `secrets set|delete` succeeded: the key probe looks again now, "no
+	 * credit left" is re-checked (a new key may be another organization's),
+	 * and the Usage readout and Settings redraw.
+	 */
+	secretsChanged(): void {
+		this.keyProbe.invalidate();
+		this.apiSpend.recheck();
+		this.keyAnswerChanged();
+	}
+
+	/**
+	 * Ask the probe every `KEY_PROBE_TTL_MS` while the API switch is on, so a
+	 * key added or removed by hand (the Keychain, the file) redraws the API part
+	 * within the probe's window, without `secrets set`.
+	 */
+	private keyProbeTimer: ReturnType<typeof setInterval> | undefined;
+	private startKeyProbeTimer(): void {
+		this.keyProbeTimer ??= setInterval(() => {
+			if (!this.config.claude.api_switch) return;
+			this.claudeApiKeyRegistered();
+		}, KEY_PROBE_TTL_MS);
+		this.keyProbeTimer.unref?.();
+	}
+
+	/** The readout with Claude's API part (`apiUsageLine.ts`), while `api_switch` is on. */
 	private usageLimitsWire(limits: UsageLimitsWire): UsageLimitsWire {
 		const claude = this.config.claude;
+		if (!claude.api_switch) return limits;
+		const credit = this.apiSpend.current();
 		const api = apiUsageLine({
+			apiSwitch: claude.api_switch,
 			keyRegistered: this.claudeApiKeyRegistered(),
 			apiKeySecret: claude.api_key_secret,
-			adminKeySecret: claude.admin_key_secret,
 			limitUsd: claude.api_monthly_limit_usd,
-			credit: this.apiSpend.current(),
+			credit,
 			platform: process.platform,
 		});
+		if (api === undefined) return limits;
 		const has = limits.clis.some((one) => one.cli === "claude");
 		return {
 			...limits,
@@ -4785,6 +4840,8 @@ export class AppController {
 	/** Whether Claude's API key can be read now: cheap, cached briefly, never the key. */
 	private readonly keyProbe = new KeyProbe(
 		localKeyProbePorts(execFileSync, statSync),
+		Date.now,
+		() => this.keyAnswerChanged(),
 	);
 
 	/**
@@ -5097,6 +5154,7 @@ export class AppController {
 		this.drafts.prune();
 		this.limitResumes.prune();
 		this.apiBilling?.prune();
+		this.apiFallback?.follow(this.modelAgentIds());
 		// An Agent gone idle, or a box ticked, is when an automatic action may
 		// be due.
 		this.runAutomaticActions();
@@ -5647,6 +5705,7 @@ export class AppController {
 	 * settings file that would not parse has no profiles, and is already said.
 	 */
 	startUsageReaders(): void {
+		this.startKeyProbeTimer();
 		const config = this.config;
 		this.usageReaders = startUsageReaders({
 			profiles: config.agentProfiles,
@@ -6712,7 +6771,13 @@ export class AppController {
 		// launch that chose a model, its model in place of the profile's
 		// (`withModel`).
 		const given = [...configured.args, ...extraArgs];
-		const args = model === undefined ? given : withModel(given, model);
+		const chosen = model === undefined ? given : withModel(given, model);
+		const args = this.startArgs(
+			configured.kind,
+			chosen,
+			resume !== undefined,
+			configured.advisor,
+		);
 		const resolved = await resolveAgentProfile(
 			runtimeFor(location),
 			{
@@ -7988,23 +8053,39 @@ export class AppController {
 	}
 
 	/**
-	 * Where an Agent's CLI reads its settings: its machine, its profile and
-	 * its Workspace's root.
+	 * The arguments a session of a `kind` profile starts with: `args` and,
+	 * for Claude and Codex, what they leave out of `[agents.<cli>]`
+	 * (`withCliDefaults`), so every session is on a model and an effort
+	 * DevHub names. A resumed session keeps the model it ran on, so only its
+	 * effort is filled in.
 	 */
-	private cliAgentPlace(agentId: AgentId): {
-		readonly runtime: Runtime;
-		readonly profile: AgentProfile;
-		readonly root: string;
-	} {
+	private startArgs(
+		kind: string,
+		args: readonly string[],
+		resumes: boolean,
+		advisor: string | undefined,
+	): readonly string[] {
+		if (!isCliName(kind)) return args;
+		const start = this.config.agents[kind];
+		return withCliDefaults(kind, args, {
+			...(resumes ? { effort: start.effort } : start),
+			...(advisor === undefined ? {} : { advisor }),
+		});
+	}
+
+	/**
+	 * The arguments of the profile an Agent was started from, as configured:
+	 * what new sessions of it name before `[agents.<cli>]` fills the rest.
+	 */
+	private agentProfileArgs(agentId: AgentId): readonly string[] {
 		const agent = this.coordinator.model.agent(agentId);
-		const workspace = this.coordinator.model.workspaceForAgent(agentId);
-		if (agent === undefined || workspace === undefined)
-			throw new Error(`no Agent ${agentId} is open`);
-		return {
-			runtime: runtimeById(this.agentMachine(agentId)),
-			profile: agent.profile,
-			root: workspace.root,
-		};
+		if (agent === undefined) throw new Error(`no Agent ${agentId} is open`);
+		const configured = this.configuredProfile(agent.profile.id);
+		if (configured === undefined)
+			throw new Error(
+				`the profile ${agent.profile.id} this Agent was started from is no longer in the settings`,
+			);
+		return configured.args;
 	}
 
 	/**
@@ -9436,14 +9517,22 @@ export class AppController {
 				const pick = pickTierProfile(
 					this.config.orchestrator.tiers,
 					"ultralight",
-					(id) => this.profileUnusable(id),
+					(id, pass) => this.profileUnusable(id, pass),
 					["ultralight"],
 				);
 				if (pick.kind !== "profile") return undefined;
 				const profile = this.configuredProfile(pick.profile);
 				if (profile === undefined) return undefined;
 				const reply = await quickAsk(
-					profile,
+					{
+						...profile,
+						args: this.startArgs(
+							profile.kind,
+							profile.args,
+							false,
+							profile.advisor,
+						),
+					},
 					relatedPrompt(answer, candidates),
 					this.launchEnvironment,
 					homedir(),
@@ -9809,8 +9898,12 @@ export class AppController {
 	 * Task Manager's readings: the background reader and the agents'
 	 * `rate_limit_event` / `account/rateLimits/updated`), until its reset;
 	 * an agent of it stopped at a usage limit, until the resume is due.
+	 * In the `paid` pass, Claude's paid route past its plan (`tierUsability`).
 	 */
-	private profileUnusable(profileId: string): Unusable | undefined {
+	private profileUnusable(
+		profileId: string,
+		pass: TierPass,
+	): Unusable | { readonly route: PaidRoute } | undefined {
 		const profile = this.configuredProfile(profileId);
 		if (profile === undefined)
 			return { provider: "?", why: `no profile ${profileId}` };
@@ -9827,23 +9920,27 @@ export class AppController {
 				if (stopped?.at !== undefined && agent.profile.kind === provider)
 					limitStops.push(stopped.at);
 			}
-		return unusableFrom({
-			provider,
-			...(problem === undefined ? {} : { problem }),
-			cliNotFound: cli?.note === "cli_not_found",
-			windows: cli?.windows ?? [],
-			limitStops,
-			threshold: this.config.orchestrator.tier_limit_percent,
-			now,
-			// Claude Code goes on past a full window on extra usage, by itself.
-			extraUsageRemains:
-				provider === "claude" && extraUsageRemains(cli?.extraUsage),
-			// Claude goes on with the API key where its subscription is out.
-			viaApi:
-				provider === "claude" &&
-				this.config.claude.api_switch &&
-				this.claudeApiKeyRegistered() === true,
-		});
+		return tierUsability(
+			{
+				provider,
+				...(problem === undefined ? {} : { problem }),
+				cliNotFound: cli?.note === "cli_not_found",
+				windows: cli?.windows ?? [],
+				limitStops,
+				threshold: this.config.orchestrator.tier_limit_percent,
+				now,
+				// Claude Code goes on past a full window on extra usage, by itself.
+				extraUsageRemains:
+					provider === "claude" && extraUsageRemains(cli?.extraUsage),
+				// Claude goes on with the API key where its subscription is out,
+				// by billing's own test (`apiUsable`): `api_switch`, a key
+				// readable and the monthly limit allowing it (a limit above $0,
+				// DevHub's tracked spend below it, credit not exhausted).
+				viaApi: provider === "claude" && this.apiFallback?.apiUsable() === true,
+				apiBeforeExtraUsage: this.config.claude.api_before_extra_usage,
+			},
+			pass,
+		);
 	}
 
 	/** Each profile's start problem (not installed, …), as last checked. */
@@ -9877,12 +9974,14 @@ export class AppController {
 	 * logged and put on the board (`tiersActive`).
 	 */
 	private pickTier(tier: Tier): TierPick {
-		const pick = pickTierProfile(this.config.orchestrator.tiers, tier, (id) =>
-			this.profileUnusable(id),
+		const pick = pickTierProfile(
+			this.config.orchestrator.tiers,
+			tier,
+			(id, pass) => this.profileUnusable(id, pass),
 		);
 		const now =
 			pick.kind === "profile"
-				? `${pick.profile}${pick.tier === tier ? "" : ` (${pick.tier})`}`
+				? `${pick.profile}${pick.tier === tier ? "" : ` (${pick.tier})`}${pick.route === undefined ? "" : pick.route === "api" ? " via API" : " extra usage"}`
 				: pick.kind;
 		if (this.tierPicks.get(tier) !== now) {
 			const skipped = pick.kind === "exhausted" ? pick.skipped : [];
@@ -10597,6 +10696,7 @@ export class AppController {
 				};
 			},
 			secrets: this.secrets,
+			secretsChanged: () => this.secretsChanged(),
 			keyTrace: () => this.keyTrace(),
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
@@ -11014,9 +11114,9 @@ export class AppController {
 
 	/**
 	 * `--tell issue assign`: the Assign Issue sheet's steps, with the person's
-	 * choices given as arguments — the clone (or the first one found, the
-	 * sheet's top row), the branch (or the one the sheet would offer), then
-	 * the folder and the agent.
+	 * choices given as arguments — the repository (its clone the one rule's,
+	 * `cloneForAssignment`, on whichever machine it is), the branch, then the
+	 * folder and the agent.
 	 */
 	private async assignIssueFromCli(request: IssueAssignRequest): Promise<{
 		readonly workspaceId: string;
@@ -11024,14 +11124,38 @@ export class AppController {
 		readonly origin: "fetched" | "on-disk" | undefined;
 	}> {
 		// Everything is named (`tell/service.ts` refuses a call that leaves a
-		// choice open): no clone is searched for, no branch derived, no profile,
-		// mode or action taken from the settings or the first of a list. What
-		// the command line gets must not move when the settings do.
+		// choice open): no branch derived, no profile, mode or action taken
+		// from the settings or the first of a list, and the clone is the one
+		// rule's or a refusal. What the command line gets must not move when
+		// the settings do.
 		const config = this.config;
 		const item = parseGitHubItemUrl(request.url);
 		if (!item)
 			throw new Error("That is not a GitHub Issue or pull request URL.");
-		const clone: WorkspacePlaceWire = { kind: "local", path: request.repo };
+		// The clone is the one rule's (`cloneForAssignment`), out of every
+		// clone the Assign Issue sheet would list — the open Workspaces with
+		// their machines, so one on an SSH host is seen — and it keeps its
+		// machine from here to the folder and the agent.
+		const open = this.coordinator.model.workspaces.map((workspace) => ({
+			id: workspace.id,
+			place: workspace.location,
+		}));
+		const clone = cloneForAssignment(
+			request.repository,
+			await this.deadlinedLookup(
+				`${request.repository.owner}/${request.repository.repository}`,
+				(cancel) =>
+					findClones(
+						config,
+						(place) => this.gitCommand(runtimeFor(workspaceLocation(place))),
+						request.repository,
+						open.map((workspace) => workspace.place),
+						cancel,
+					),
+			),
+			open,
+			request.workspace,
+		);
 		// `origin` is fetched once, first, inside: a fetch that fails stops
 		// here with git's reason unless `--offline` said to go on from the copy
 		// on disk — the window's "Start from the copy on this machine".
@@ -11308,6 +11432,12 @@ export class AppController {
 		// idle one would not notice the setting turned on until too late.
 		this.conversationEngine?.settingsChanged();
 		this.agentWiring?.conversations.registry.reconsiderCacheKeeping();
+		// `[claude] api_switch` turned on shows the Usage popup's API part, and
+		// off takes it away: redrawn now, the spend read at once when unknown.
+		this.send(
+			CHANNELS.usageLimitsChanged,
+			this.usageLimitsWire(this.usageLimits.wire()),
+		);
 	}
 
 	//#endregion
@@ -11899,6 +12029,10 @@ export class AppController {
 				(pickerEvent: WorkspacePickerEvent) => {
 					this.send(CHANNELS.workspacePicker, pickerEvent);
 				},
+				undefined,
+				this.coordinator.model.workspaces.flatMap((workspace) =>
+					workspace.location.kind === "local" ? [workspace.location.path] : [],
+				),
 			);
 			return operationId;
 		});

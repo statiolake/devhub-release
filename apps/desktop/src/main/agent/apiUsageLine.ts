@@ -1,79 +1,60 @@
 /**
- * The Usage widget's API line in the Claude section (`ApiUsageLineWire`):
- * this month's Console spend against the hard limit
- * (`[claude] api_monthly_limit_usd`), or why there is none, with how to
- * register the missing key. Built from fixed words, the spend and the limit
- * only: never a key, never a response body.
+ * The API part of the Usage popup's Claude section (`ApiUsageLineWire`):
+ * DevHub's tracked API spend this month against the hard limit
+ * (`[claude] api_monthly_limit_usd`), or why the API is not used, with how to
+ * register a missing key. Only while `[claude] api_switch` is on. Built from
+ * fixed words, the spend and the limit only: never a key.
  */
 
 import type { ApiUsageLineWire, RegisterKeyWire } from "../../ipc/contract.js";
 import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
-import { spendProblem } from "./apiSpend.js";
 
 export const DEFAULT_API_KEY_SECRET = "anthropic-api-key";
-export const DEFAULT_ADMIN_KEY_SECRET = "anthropic-admin-key";
 
-/** How to put a key in DevHub's secret store, for this platform. */
+/** How to put the API key in DevHub's secret store, for this platform. */
 export function registerKey(
-	key: "api" | "admin",
 	secret: string | undefined,
 	platform: NodeJS.Platform,
 ): RegisterKeyWire {
-	const name =
-		secret ??
-		(key === "api" ? DEFAULT_API_KEY_SECRET : DEFAULT_ADMIN_KEY_SECRET);
+	const name = secret ?? DEFAULT_API_KEY_SECRET;
 	const mac = platform === "darwin";
 	return {
-		key,
 		command: mac
 			? `pbpaste | devhub --tell secrets set ${name}`
 			: `devhub --tell secrets set ${name}`,
 		// Plain stdin off macOS: no clipboard tool is bundled there.
 		...(mac ? {} : { stdin: true }),
-		console:
-			key === "api"
-				? "Console > Settings > API keys"
-				: "Console > Settings > Admin keys",
-		consoleUrl:
-			key === "api"
-				? "https://platform.claude.com/settings/keys"
-				: "https://platform.claude.com/settings/admin-keys",
+		console: "Console > Settings > API keys",
+		consoleUrl: "https://platform.claude.com/settings/keys",
 	};
 }
 
 export interface ApiLineFacts {
+	/** `[claude] api_switch`: off, there is no API part at all. */
+	readonly apiSwitch: boolean;
 	/** Whether the API key can be read (`KeyProbe`): undefined, none named. */
 	readonly keyRegistered: boolean | undefined;
 	readonly apiKeySecret: string | undefined;
-	readonly adminKeySecret: string | undefined;
 	readonly limitUsd: number;
 	readonly credit: ApiCreditWire;
 	readonly platform: NodeJS.Platform;
 }
 
-export function apiUsageLine(facts: ApiLineFacts): ApiUsageLineWire {
+export function apiUsageLine(
+	facts: ApiLineFacts,
+): ApiUsageLineWire | undefined {
+	if (!facts.apiSwitch) return undefined;
 	if (facts.keyRegistered !== true)
 		return {
-			kind: "unavailable",
-			register: registerKey("api", facts.apiKeySecret, facts.platform),
+			kind: "no-api-key",
+			register: registerKey(facts.apiKeySecret, facts.platform),
 		};
-	if (!(facts.limitUsd > 0)) return { kind: "off" };
-	const credit = facts.credit;
-	if (credit.kind === "spend")
-		return {
-			kind: "spend",
-			spendUsd: credit.spendUsd,
-			limitUsd: facts.limitUsd,
-			...(credit.spendUsd >= facts.limitUsd ? { reached: true } : {}),
-		};
-	const reason = spendProblem(credit.why);
+	if (!(facts.limitUsd > 0)) return { kind: "limit-zero" };
+	if (facts.credit.exhausted !== undefined)
+		return { kind: "credit-exhausted", at: facts.credit.exhausted.at };
 	return {
-		kind: "unknown",
-		reason,
-		...(reason === "Register Admin Key"
-			? {
-					register: registerKey("admin", facts.adminKeySecret, facts.platform),
-				}
-			: {}),
+		kind: "spend",
+		spendUsd: facts.credit.spendUsd,
+		limitUsd: facts.limitUsd,
 	};
 }

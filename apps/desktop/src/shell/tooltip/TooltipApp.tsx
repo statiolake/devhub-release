@@ -50,7 +50,14 @@
  * which is exactly what the per-page contract exists to make unspellable.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { devhub } from "./client";
 import { toAppError } from "../failure";
 import { isGitHubPage } from "../githubPage";
@@ -62,6 +69,7 @@ import {
   type GlyphName,
 } from "../components/sidebar/icons";
 import type {
+  RegisterKeyWire,
   TooltipFactLineWire,
   TooltipMeterLineWire,
 } from "../../ipc/contract";
@@ -137,7 +145,13 @@ export function TooltipApp() {
     // read at all.
     <div
       className="tooltip-box"
-      aria-hidden="true"
+      // Except where it holds something to act on that the row does not: the
+      // API part's "(how…)" and its Copy, which a reader must be able to reach.
+      aria-hidden={
+        lines.some((line) => line.kind === "meter" && line.register)
+          ? undefined
+          : "true"
+      }
       ref={measure}
       // The most the box may be, from main: the window less its margins. The
       // box wraps to this width and stops at this height, so what is measured
@@ -352,14 +366,20 @@ function MeterLine({
   readonly line: TooltipMeterLineWire;
   readonly now: number;
 }) {
+  const [how, setHow] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const stale = line.resetsAt !== undefined && line.resetsAt <= now;
-  const used = line.usedPercent;
+  const used = line.loading === true ? undefined : line.usedPercent;
+  const register = line.register;
   return (
     <div
       className="tooltip-meter"
       // History is not a warning: what was near its limit then is not now.
       data-level={stale ? "calm" : usageLevel(used)}
       data-stale={stale || undefined}
+      data-loading={line.loading === true || undefined}
+      data-estimate={line.estimate === true || undefined}
+      title={line.explain}
     >
       <div className="tooltip-meter-head">
         <span className="tooltip-meter-label">{line.label}</span>
@@ -367,18 +387,137 @@ function MeterLine({
           className="tooltip-meter-value"
           data-unknown={used === undefined || undefined}
         >
-          {used === undefined ? "not reported" : `${Math.round(used)}%`}
+          {line.loading === true
+            ? "…"
+            : used === undefined
+              ? line.note === undefined
+                ? "not reported"
+                : "—"
+              : `${line.estimate === true ? "~" : ""}${Math.round(used)}%`}
         </span>
       </div>
-      <div className="tooltip-meter-track">
+      <div
+        className="tooltip-meter-track"
+        role={line.explain === undefined ? undefined : "img"}
+        aria-label={line.explain}
+      >
         <div
           className="tooltip-meter-fill"
           style={{ width: `${Math.min(Math.max(used ?? 0, 0), 100)}%` }}
         />
       </div>
       <div className="tooltip-meter-reset">
-        {resetWords(line.resetsAt, now)}
+        {line.note ?? resetWords(line.resetsAt, now)}
+        {register === undefined ? null : (
+          <>
+            {" "}
+            <button
+              ref={opener}
+              type="button"
+              className="tooltip-meter-how"
+              aria-expanded={how}
+              onClick={() => setHow((was) => !was)}
+            >
+              (how…)
+            </button>
+          </>
+        )}
       </div>
+      {how && register !== undefined ? (
+        <RegisterHow
+          register={register}
+          onClose={() => {
+            setHow(false);
+            opener.current?.focus();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** The Console's own pages, the only other place this box leads. */
+function isConsolePage(url: string): boolean {
+  return url.startsWith("https://platform.claude.com/");
+}
+
+/**
+ * How to register a missing key: where the Console makes it, and the command
+ * that stores it, with a Copy button. Never the key. Escape closes it.
+ */
+function RegisterHow({
+  register,
+  onClose,
+}: {
+  readonly register: RegisterKeyWire;
+  readonly onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const first = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    first.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const name = "API key";
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+    }
+  };
+  return (
+    <div
+      className="tooltip-how"
+      role="dialog"
+      aria-label={`Register the ${name}`}
+      onKeyDown={onKeyDown}
+    >
+      <div className="tooltip-how-step">
+        1. Create an {name} in the{" "}
+        <a
+          ref={first}
+          className="tooltip-line-link"
+          href={register.consoleUrl}
+          onClick={(event) => {
+            event.preventDefault();
+            if (!isConsolePage(register.consoleUrl)) return;
+            void devhub()
+              .openExternalUrl(register.consoleUrl)
+              .catch((error: unknown) =>
+                devhub().raiseFailure(toAppError(error)),
+              );
+          }}
+        >
+          Console
+        </a>
+      </div>
+      <div className="tooltip-how-step">
+        2. Copy it, then run{register.stdin === true ? " and paste it" : ""}:
+      </div>
+      <div className="tooltip-how-command">
+        <code>{register.command}</code>
+        <button
+          type="button"
+          className="tooltip-how-copy"
+          onClick={() => {
+            void devhub()
+              .writeClipboard(register.command)
+              .then(
+                () => setCopied(true),
+                (error: unknown) => devhub().raiseFailure(toAppError(error)),
+              );
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {register.stdin === true ? (
+        <div className="tooltip-how-step">Then Enter and Ctrl-D.</div>
+      ) : null}
     </div>
   );
 }

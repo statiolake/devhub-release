@@ -53,7 +53,7 @@ describe.skipIf(layoutCommand === undefined)(
             `<link rel="stylesheet" href="${pathToFileURL(join(SRC, sheet)).href}">`,
         ).join(
           "",
-        )}</head><body style="margin:0"><div class="orchestrator-layer orchestrator-graph" style="height:400px;width:600px"><div class="orchestrator-graph-canvas" style="height:2000px;width:560px"></div></div><template><div class="orchestrator-graph-popover" role="dialog" tabindex="-1" style="left:20px;top:240px;width:300px;max-height:200px"><div class="orchestrator-popover-body">${lines(40)}</div></div></template><script>document.querySelector(".orchestrator-graph").scrollTop = 200;</script></body></html>`,
+        )}</head><body style="margin:0"><div class="orchestrator-layer orchestrator-graph" style="height:400px;width:600px"><div class="orchestrator-graph-canvas" style="height:2000px;width:560px"></div></div><template><div class="orchestrator-graph-popover" role="dialog" tabindex="-1" style="left:20px;top:240px;width:300px;max-height:200px"><div class="orchestrator-popover-body">${lines(40)}</div></div></template></body></html>`,
       );
       const [program, ...args] = layoutCommand!;
       const run = await promisify(execFile)(

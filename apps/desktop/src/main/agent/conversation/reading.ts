@@ -9,6 +9,7 @@
  */
 
 import {
+	creditStop,
 	limitStop,
 	conversationActivity,
 	conversationStatus,
@@ -36,6 +37,8 @@ export interface ConversationObservation {
 	readonly failure: AgentFailure | undefined;
 	/** Stopped at a usage limit (`limitStop`), with when it resets if the CLI said. */
 	readonly limitStop?: { readonly resetsAt: number | undefined };
+	/** The latest turn was refused for want of API credit (`creditStop`). */
+	readonly creditStop?: true;
 }
 
 const FAILURE_CODES: Readonly<
@@ -104,6 +107,7 @@ export function observeConversation(
 				? {}
 				: { limitStop: { resetsAt: stop.resetsAt } };
 		})(),
+		...(creditStop(transcript) ? { creditStop: true as const } : {}),
 		promptCache: promptCacheOf(
 			transcript.usage?.promptCache,
 			reading.autoCompactAt,

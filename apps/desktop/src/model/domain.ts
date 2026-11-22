@@ -1708,6 +1708,14 @@ export class Workspace {
    */
   private managedValue = false;
 
+  /**
+   * Whether the person opened this folder themselves (Cmd+F, the picker): a
+   * pinned Workspace is drawn among the person's rows until it is closed,
+   * whether or not the orchestrator also manages it. Kept in `state.json`
+   * (`pinned`).
+   */
+  private pinnedValue = false;
+
   clone(): Workspace {
     const copy = new Workspace(
       this.id,
@@ -1718,6 +1726,7 @@ export class Workspace {
     );
     copy.closeValue = this.closeValue;
     copy.managedValue = this.managedValue;
+    copy.pinnedValue = this.pinnedValue;
     copy.terminalPanes = this.terminalPanes.clone();
     for (const agent of this.agentList) {
       copy.agentList.push(agent.clone());
@@ -1777,6 +1786,18 @@ export class Workspace {
   setManaged(managed: boolean): boolean {
     if (this.managedValue === managed) return false;
     this.managedValue = managed;
+    return true;
+  }
+
+  /** Whether the person opened it. See `pinnedValue`. */
+  get pinned(): boolean {
+    return this.pinnedValue;
+  }
+
+  /** Mark it as opened by the person; whether anything changed. */
+  setPinned(pinned: boolean): boolean {
+    if (this.pinnedValue === pinned) return false;
+    this.pinnedValue = pinned;
     return true;
   }
 

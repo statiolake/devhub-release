@@ -203,10 +203,15 @@ export type TellCommand =
 			readonly verb: "issue-assign";
 			readonly url: string;
 			/**
-			 * A clone of the repository: its absolute path. Required — absent is
-			 * refused by the app (`tell/service.ts`) with the reason, not filled in.
+			 * `--repo`: the code repository's GitHub URL. Absent: the caller's
+			 * task's repository, else the Issue's own (`tell/service.ts`).
 			 */
 			readonly repo?: string;
+			/**
+			 * `--workspace`: the open Workspace whose clone of the repository to
+			 * work in, when there are several.
+			 */
+			readonly workspace?: string;
 			/** Required unless `place` is `root` (then: the clone as it is). */
 			readonly branch?: string;
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
@@ -979,19 +984,31 @@ agents
 issues
   issue actions                    the Issue actions Assign Issue offers: id,
                                    label and its wording
-  issue assign <url> --repo <path> --branch <name>|--root
+  issue assign <url> --branch <name>|--root
                --profile <p> --gui|--tui --action <id>|none
-               --managed|--unmanaged
+               --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
                [--task <t>] [--offline] [--model <m>] (all but [] required)
-  issue assign <url> --repo <path> --branch <name>|--root --editor-only
-               [--offline]
+  issue assign <url> --branch <name>|--root --editor-only
+               [--repo <github-url>] [--workspace <w>] [--offline]
                                    hand an Issue or pull request to a new
-                                   agent (Cmd+Q i): in the clone at --repo, in
-                                   a worktree of --branch (made if need be;
-                                   for a pull request, its own branch), or
-                                   with --root in the clone itself (--branch
-                                   too: switched to it; alone: as it is).
+                                   agent (Cmd+Q i): in a clone of the code
+                                   repository, in a worktree of --branch
+                                   (made if need be; for a pull request, its
+                                   own branch), or with --root in the clone
+                                   itself (--branch too: switched to it;
+                                   alone: as it is). The code repository is
+                                   --repo (https://github.com/OWNER/NAME),
+                                   else --task's (or your task's) Workspace's
+                                   repository, else the Issue's own. Its
+                                   clone is the one on this machine, else
+                                   the one on an SSH host (an open
+                                   Workspace); several on that machine, or
+                                   none, is refused with each clone and the
+                                   Workspace open on it. --workspace <w>
+                                   names the open Workspace whose clone to
+                                   use (on any machine); it must be in the
+                                   code repository.
                                    --action none tells the agent nothing;
                                    otherwise the action's wording is sent as
                                    its first message (no review sheet).
@@ -1000,11 +1017,10 @@ issues
                                    the open task that links the item, else
                                    to a new task linked to it (said in the
                                    answer); its meta issue=<URL> names the
-                                   item. --repo is the code repository
-                                   the work is in, which may be another
-                                   than the Issue's (a tracker's Issue):
-                                   then the agent is told the PR goes in
-                                   --repo and references owner/repo#n.
+                                   item. When the code repository is another
+                                   than the Issue's (a tracker's Issue), the
+                                   agent is told the PR goes in the code
+                                   repository and references owner/repo#n.
                                    --editor-only opens the editor and
                                    starts no agent. --name gives the agent
                                    its name from the start, as 'agent new
@@ -1774,6 +1790,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const flags = readFlags(rest, {
 				values: [
 					"--repo",
+					"--workspace",
 					"--branch",
 					"--profile",
 					"--tier",
@@ -1802,6 +1819,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const prompt = one(flags, "--prompt") ?? one(flags, "--prompt-extra");
 			const optional = {
 				repo: one(flags, "--repo"),
+				workspace: one(flags, "--workspace"),
 				branch: one(flags, "--branch"),
 				profile: one(flags, "--profile"),
 				tier: tierFlag(flags),

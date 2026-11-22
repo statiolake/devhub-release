@@ -49,9 +49,21 @@ describe("devhub --tell's words, as the app reads them", () => {
 			verb: "workspace-open",
 			path: "/home/d/src/app",
 		});
+		// --repo is a GitHub URL, never a path; --workspace may be one.
 		expect(
-			command(["issue", "assign", "u", "--repo", "app"]).command,
-		).toMatchObject({ repo: "/work/app" });
+			command([
+				"issue",
+				"assign",
+				"u",
+				"--repo",
+				"https://github.com/o/app",
+				"--workspace",
+				"./app",
+			]).command,
+		).toMatchObject({
+			repo: "https://github.com/o/app",
+			workspace: "/work/app",
+		});
 		expect(
 			command(["sessions", "--folder", "../tools"], "/work/app").command,
 		).toMatchObject({ verb: "sessions", folder: "/work/tools" });

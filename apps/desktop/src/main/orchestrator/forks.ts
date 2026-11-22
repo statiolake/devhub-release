@@ -278,7 +278,7 @@ export function scratchMessage(
 		`5. エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
 		STANDING_BLOCK,
 		NO_BACKGROUND_WAIT,
-		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残し、ルーターにも届ける)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。メインのオーケストレーター自身が知って動く必要があることだけ、最後に「ルーターへ: …」の 1 行で書く。',
+		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残す)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。ルーターに頼まず、あとで要ることも自分で手を打つ (計画・タスクのメモ・決定ログ・エスカレーション)。',
 	].join("\n");
 }
 
@@ -417,6 +417,13 @@ export interface ForkPorts {
 	 * no — the reviewer is sent review items instead). Absent: they do.
 	 */
 	readonly routeSummaries?: () => boolean;
+	/**
+	 * Nothing goes to the router (`delivery = "scratch"`, `review` off): no
+	 * summaries, `devhub.init` to a handler, and a handler that could not
+	 * start or broke goes to the ladder (`passEnded`) instead. The router
+	 * hears only the person typing in its own conversation. Absent: no.
+	 */
+	readonly quiet?: () => boolean;
 	/**
 	 * The router has no session to fork from (`NoRouterSession` from
 	 * `start`): DevHub has it make one — `init`, delivered to the router
@@ -726,7 +733,10 @@ export class ForkPool {
 	#cannot(orchestratorId: string, delivery: ForkDelivery): string | undefined {
 		if (!this.ports.enabled()) return "[orchestrator] fork_deliveries is off";
 		// The router's own start: there is no conversation to fork yet.
-		if (delivery.events.some((event) => event.type === "devhub.init"))
+		if (
+			this.ports.quiet?.() !== true &&
+			delivery.events.some((event) => event.type === "devhub.init")
+		)
 			return "init goes to the orchestrator itself";
 		if (delivery.texts.length === 0) return "nothing to deliver";
 		return this.ports.problem(orchestratorId);
@@ -1122,7 +1132,10 @@ export class ForkPool {
 						...(running.tier === undefined ? {} : { model: running.tier }),
 					},
 				);
-				if (this.ports.routeSummaries?.() === false) {
+				if (
+					this.ports.quiet?.() === true ||
+					this.ports.routeSummaries?.() === false
+				) {
 					this.pump();
 					this.ports.changed?.();
 					return;
@@ -1182,7 +1195,12 @@ export class ForkPool {
 			started: running.id !== undefined,
 			startedAt: running.startedAt,
 		});
-		if (now) this.#route(ended);
+		if (this.ports.quiet?.() === true) {
+			// Nothing to the router: the failure is raised (`failed`) and the
+			// ladder retries it in a fresh handler, then escalates.
+			if (ended.outcome.kind === "failed") ended.outcome.routed = true;
+			this.ports.passEnded?.(running.delivery.events);
+		} else if (now) this.#route(ended);
 		else if (ended.outcome.kind === "failed")
 			ended.outcome.hold = this.ports.setTimer?.(FAILED_HOLD_MS, () => {
 				this.#route(ended);
