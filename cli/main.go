@@ -16,6 +16,9 @@ import (
 
 func main() {
 	start := time.Now()
+	if len(os.Args) == 2 && os.Args[1] == HubCommand {
+		os.Exit(hubMain(os.Stdin, os.Stdout))
+	}
 	if isNvimName(os.Args[0]) {
 		os.Exit(nvimMain(executableDirectory(), os.Args[1:]))
 	}

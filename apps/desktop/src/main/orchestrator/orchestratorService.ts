@@ -92,6 +92,7 @@ import {
 	type NodeRef,
 	type PlanEdge,
 	type Ownership,
+	PlanError,
 } from "../../model/plan.js";
 import {
 	withdrawnMoved,
@@ -155,6 +156,8 @@ import {
 	type UsageOver,
 } from "./mode.js";
 import {
+	openLinks,
+	openLinkWords,
 	staleReasons,
 	staleWords,
 	type StaleItem,
@@ -206,6 +209,8 @@ export interface LiveAgent {
 	readonly stopping: boolean;
 	/** Its turn running is upkeep, not work (`isMaintenanceTurn`). */
 	readonly maintenance?: boolean;
+	/** A message to it waits to be sent (`AgentInjection.queued`): at work. */
+	readonly sending?: boolean;
 	/**
 	 * Which context a message sent to it now lands in (`contextKey` in
 	 * `model/conversation.ts`); absent when DevHub cannot tell (a terminal).
@@ -1393,8 +1398,25 @@ export class OrchestratorService {
 		);
 	}
 
-	/** A task's status as the board files it: 回答待ち and 待機 derived. */
+	/**
+	 * A task's status as the board files it, taken from its state
+	 * (`taskStateOf`), so the list a status files it in, the count and the
+	 * state a view draws can never disagree: 回答待ち and 待機 by the state,
+	 * everything else open is in progress.
+	 */
 	statusOf(task: Task): TaskStatus {
+		if (task.done !== undefined) return "done";
+		const state = this.taskStates().get(task.id);
+		if (state?.kind === "answer") return "answer";
+		if (state?.kind === "waiting") return "waiting";
+		return "in_progress";
+	}
+
+	/**
+	 * The raw facts `taskStateOf` is given (an open question, a gate); not
+	 * what a view says: that is `statusOf`, from the state.
+	 */
+	#factStatus(task: Task): TaskStatus {
 		return taskStatus(
 			task,
 			this.#store().escalationsOf(task.id),
@@ -1455,7 +1477,7 @@ export class OrchestratorService {
 			agents
 				.filter(
 					(one) =>
-						agentAtWork(one.status) &&
+						(agentAtWork(one.status) || one.sending === true) &&
 						!one.stopping &&
 						one.maintenance !== true,
 				)
@@ -1464,7 +1486,7 @@ export class OrchestratorService {
 		const ready = this.#store()
 			.tasks()
 			.filter((one) => one.done === undefined)
-			.filter((one) => this.statusOf(one) === "in_progress");
+			.filter((one) => this.#factStatus(one) === "in_progress");
 		const running = ready
 			.filter((one) => one.agents.some((agent) => working.has(agent.agentId)))
 			.map((one) => one.id);
@@ -1900,7 +1922,22 @@ export class OrchestratorService {
 		return out;
 	}
 
+	/**
+	 * `task done`: refused while the task links an Issue or pull request
+	 * that is open, or whose state DevHub has not read — worked out from the
+	 * links' states each time, here, the one way a task is completed
+	 * (`openLinks`). Work given up is unlinked first (`task unlink`), or its
+	 * Issue closed.
+	 */
 	completeTask(id: number, note: string | undefined): Task {
+		const task = this.#store().requireTask(id);
+		if (task.done === undefined) {
+			const open = openLinks(task.links, (key) => this.#linkItems().get(key));
+			if (open.length > 0)
+				throw new PlanError(
+					`task #${String(id)} は完了にできない: リンクに開いた Issue / PR がある (${open.map(openLinkWords).join("、")})。マージ / クローズを待つか、やめるならリンクを外す (task unlink ${String(id)} <URL>) か Issue を閉じてから task done`,
+				);
+		}
 		const done = this.#store().complete(id, note, this.#now());
 		this.#decide({
 			kind: "task.done",
@@ -2535,7 +2572,7 @@ export class OrchestratorService {
 				task.done !== undefined ||
 				router === undefined ||
 				task.queuedStart !== undefined ||
-				this.statusOf(task) !== "in_progress" ||
+				this.#factStatus(task) !== "in_progress" ||
 				this.#atWorkTasks().has(id)
 			) {
 				this.#routerHandles.delete(id);
@@ -3153,7 +3190,6 @@ export class OrchestratorService {
 		// The orchestrator's status may have moved: what waits for it may go.
 		this.events.flush();
 		this.#watchRouterHandles(this.#agents());
-		this.#checkUnqueued();
 		this.publish();
 	}
 
@@ -3365,7 +3401,7 @@ export class OrchestratorService {
 				.map((one) => ({
 					id: one.id,
 					title: one.title,
-					status: this.statusOf(one) as Exclude<TaskStatus, "done">,
+					status: this.#factStatus(one) as Exclude<TaskStatus, "done">,
 					links: one.links,
 					agents: [
 						...one.agents.map((agent) => agent.agentId),
@@ -3481,7 +3517,7 @@ export class OrchestratorService {
 				.agents()
 				.filter(
 					(one) =>
-						agentAtWork(one.status) &&
+						(agentAtWork(one.status) || one.sending === true) &&
 						!one.stopping &&
 						one.maintenance !== true,
 				)
@@ -3507,19 +3543,15 @@ export class OrchestratorService {
 		return this.#taskStates().states;
 	}
 
-	/** The states, and the open tasks in no queue (none: a DevHub bug). */
-	#taskStates(): {
-		readonly states: ReadonlyMap<number, TaskState>;
-		readonly unqueued: readonly number[];
-	} {
-		const unqueued: number[] = [];
+	/** Every task's state: total, a task none holds is 確認待ち. */
+	#taskStates(): { readonly states: ReadonlyMap<number, TaskState> } {
 		const run = this.#runCache ?? this.runQueue();
 		const queues = this.#queueFacts(true);
 		const starts = this.#startOrder(run);
 		const working = this.#atWorkTasks();
 		const out = new Map<number, TaskState>();
 		for (const task of this.#store().tasks()) {
-			const status = this.statusOf(task);
+			const status = this.#factStatus(task);
 			const startOrder = starts.get(task.id);
 			const eventOrder = queues.order.get(task.id);
 			const state = taskStateOf({
@@ -3531,55 +3563,9 @@ export class OrchestratorService {
 				...(eventOrder === undefined ? {} : { eventOrder }),
 				waiting: status === "waiting",
 			});
-			if (state === undefined) unqueued.push(task.id);
-			else out.set(task.id, state);
+			out.set(task.id, state);
 		}
-		return { states: out, unqueued };
-	}
-
-	/**
-	 * The defensive check, after every observation: an open task in no queue
-	 * — no agent at work, no handler, no question, no start, no delivery, no
-	 * gate — must not be. Read again once (the invariant and the queue just
-	 * moved); still so, it is a DevHub bug: escalated (`#anomaly`), and the
-	 * task enqueued at once (its `task.needs_handling`, `not_blocked`).
-	 */
-	#checkUnqueued(): void {
-		// No invariant read (no sources): nothing would enqueue it either.
-		if (this.ports.invariant === undefined) return;
-		if (this.#taskStates().unqueued.length === 0) return;
-		this.#watchInvariant();
-		this.events.flush();
-		const { unqueued } = this.#taskStates();
-		for (const id of unqueued) {
-			const task = this.#store().task(id);
-			if (task === undefined) continue;
-			this.events.dispatch(
-				{
-					type: "task.needs_handling",
-					subject: { kind: "task", task: { id, title: task.title } },
-					breach: {
-						clause: "needs_handling",
-						reasons: ["not_blocked"],
-						marks: { not_blocked: 1 },
-						detail:
-							"DevHub の不具合で、どのキューにもなかったので DevHub が入れ直した。実行できる: エージェントを付けて進めるか (agent new --task)、待つ形にするか、task done",
-					},
-				},
-				// DevHub's repair of its own bug: past saving's interval.
-				{ atOnce: true },
-			);
-			this.#anomaly({
-				kind: "unqueued",
-				subject: `task=${String(id)}`,
-				taskId: id,
-				what: "実行できるタスクがどのキューにもなかった (エージェントも、処理役も、エスカレーションも、起動の預けも、配信も、ゲートもない)",
-				evidence: [
-					`task=${String(id)}「${task.title}」 status=${this.statusOf(task)}`,
-				],
-				did: "task.needs_handling (not_blocked) を再キューイング済み",
-			});
-		}
+		return { states: out };
 	}
 
 	/**
@@ -3919,6 +3905,14 @@ export class OrchestratorService {
 	 * pull requests. Keeps since when each has been marked.
 	 */
 	#observeStale(): void {
+		this.#observeStaleWith(this.#linkItems());
+	}
+
+	/**
+	 * Every linked item's state DevHub has read, by URL key: the items of the
+	 * last GitHub reading and the agents' Workspace pull requests.
+	 */
+	#linkItems(): Map<string, StaleItem> {
 		const reading = this.#invariant.reading;
 		const items = new Map<string, StaleItem>();
 		for (const agent of this.#invariantAgents) {
@@ -3940,6 +3934,10 @@ export class OrchestratorService {
 				state: one.facts.state,
 				ref: `${one.facts.item.repo}#${String(one.facts.item.number)}`,
 			});
+		return items;
+	}
+
+	#observeStaleWith(items: ReadonlyMap<string, StaleItem>): void {
 		const now = this.#now();
 		const next = new Map<
 			number,
@@ -4443,7 +4441,9 @@ export class OrchestratorService {
 				resumable:
 					now === undefined &&
 					session !== undefined &&
-					(agent.kind === "claude" || agent.kind === "codex"),
+					(agent.kind === "claude" ||
+						agent.kind === "codex" ||
+						agent.kind === "opencode"),
 				...(agent.stoppedAt === undefined || now !== undefined
 					? {}
 					: { stoppedAt: agent.stoppedAt }),
@@ -4619,7 +4619,7 @@ export class OrchestratorService {
 		const run = this.#runCache ?? this.runQueue();
 		const position = run.queue.indexOf(task.id);
 		// Its state, by the one function (`taskStateOf`).
-		// None: done is `done`; a task in no queue has no state (a bug, repaired).
+		// Total: done is `done`, a task nothing holds is 確認待ち.
 		const place =
 			task.done !== undefined
 				? { kind: "done" as const }

@@ -708,6 +708,7 @@ import {
 	TERMINAL_CHANNELS,
 	terminalIdOfSurface,
 	workspaceTerminalPageId,
+	workspaceTerminalSurfaceKey,
 } from "../../ipc/terminal.js";
 import {
 	neovimMissingMessage,
@@ -1443,6 +1444,7 @@ export class AppController {
 			// every *other* machine, so that two profiles reaching one host stay
 			// apart. See `remoteCliBinDirectory`.
 			controlSocketPath: controlSocketPath(userDataPath),
+			installDevhubCommand: (host) => this.installDevhubCommand(host),
 			model: () => this.coordinator.model,
 		});
 		const terminalRuntimes = this.terminalsWiring.runtimes;
@@ -3228,6 +3230,9 @@ export class AppController {
 		const previous = this.state.tmux.effective_socket_name;
 		if (next === previous) return;
 
+		// The kept clients are on the old socket: let go of them, and the next
+		// layout keeps them again on the new one.
+		wiring.service.keep([]);
 		wiring.service.surfaces.detachAll();
 		const cancel = new CancellationToken();
 		const old = socketName(previous);
@@ -3370,11 +3375,11 @@ export class AppController {
 			repository = undefined;
 		}
 		const names =
-			kind === "claude" || kind === "codex"
+			kind === "claude" || kind === "codex" || kind === "opencode"
 				? this.sessionNames(kind)
 				: new Map<string, string>();
 		const known =
-			kind === "claude" || kind === "codex"
+			kind === "claude" || kind === "codex" || kind === "opencode"
 				? this.sessionMeta.known(kind)
 				: new Map<string, KnownSession>();
 		return {
@@ -3458,7 +3463,7 @@ export class AppController {
 		session: string,
 		name: string,
 	): void {
-		if (kind !== "claude" && kind !== "codex") return;
+		if (kind !== "claude" && kind !== "codex" && kind !== "opencode") return;
 		this.state.session_names = rememberSessionName(this.state.session_names, {
 			kind,
 			session,
@@ -3494,7 +3499,8 @@ export class AppController {
 		const swept = (this.sweptAgents ??= new Map());
 		for (const agent of agents) {
 			const kind = agent.profile.kind;
-			if (kind !== "claude" && kind !== "codex") continue;
+			if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
+				continue;
 			const resumed = resumedSession(kind, agent.profile.args);
 			const seen = swept.has(agent.id);
 			if (!seen && !agent.named && resumed !== undefined) {
@@ -3557,7 +3563,7 @@ export class AppController {
 		const agent = this.coordinator.model.agent(agentId);
 		const kind = agent?.profile.kind;
 		if (agent === undefined) return;
-		if (kind !== "claude" && kind !== "codex") return;
+		if (kind !== "claude" && kind !== "codex" && kind !== "opencode") return;
 		const kept = this.sessionMeta.resumedIn(agent, session);
 		if (kept !== undefined)
 			this.restoreSessionMeta(agentId, kept.meta, kept.managed);
@@ -3778,7 +3784,11 @@ export class AppController {
 		const wiring = this.agentWiring;
 		const agent = this.coordinator.model.agent(agentId);
 		if (wiring === undefined || agent === undefined) return undefined;
-		if (agent.profile.kind !== "claude" && agent.profile.kind !== "codex") {
+		if (
+			agent.profile.kind !== "claude" &&
+			agent.profile.kind !== "codex" &&
+			agent.profile.kind !== "opencode"
+		) {
 			return undefined;
 		}
 		try {
@@ -5242,18 +5252,27 @@ export class AppController {
 			layout.kind === "editor" || layout.kind === "split"
 				? this.editorKeyForSurfaceKey(layout.editorKey)
 				: undefined;
-		// The Workspace's terminal is its editor area, its page made the first
-		// time it is shown and kept, with every Neovim in it drawn over its
-		// pane.
+		// Every open Workspace's terminal keeps its client attached, shown or
+		// not (`terminal/keptClients.ts`): what runs is the Workspaces that are
+		// open, never which of them were once looked at. A page is made only
+		// while its terminal is on screen, and is handed that client.
+		this.terminalsWiring?.service.keep(
+			this.coordinator.model.workspaces
+				.filter((workspace) => workspace.close.kind !== "running")
+				.map((workspace) => workspaceTerminalSurfaceKey(workspace.id)),
+		);
+		this.neovimShown.clear();
+		// The Workspace's terminal is its editor area, with every Neovim in it
+		// drawn over its pane.
 		if (editorKey !== undefined) this.neovimShown.add(editorKey);
 		// The Orchestrator's Terminal tab: its Workspace's editor area, laid
-		// over the board's body (`LayoutState.boardTerminal`), made the first
-		// time the tab is shown and kept the same way.
+		// over the board's body (`LayoutState.boardTerminal`), while the tab
+		// is shown.
 		const boardTerminalKey = this.boardTerminalKey(snapshot);
 		if (boardTerminalKey !== undefined) this.neovimShown.add(boardTerminalKey);
 		// The right area's ターミナル beside a full Agent: its Workspace's
 		// editor area, the same page, laid in the area under its strip
-		// (`model/sideArea.ts`), made the first time it is shown and kept.
+		// (`model/sideArea.ts`), while it is shown.
 		const visibleSide =
 			snapshot.readiness === "ready" && layout.kind === "agent"
 				? this.coordinator.model.visibleSide()
@@ -6738,7 +6757,8 @@ export class AppController {
 		if (
 			resume !== undefined &&
 			configured.kind !== "claude" &&
-			configured.kind !== "codex"
+			configured.kind !== "codex" &&
+			configured.kind !== "opencode"
 		) {
 			return {
 				kind: "failed",
@@ -7420,6 +7440,37 @@ export class AppController {
 			},
 		);
 		return installed;
+	}
+
+	/**
+	 * Put the `devhub` command on a machine whose terminals are about to be
+	 * reached, and say so when it could not be.
+	 *
+	 * Its terminals are not refused for it: a pane without `devhub` is still a
+	 * shell on that machine. But it is never silent — the log gets the stack,
+	 * `devhub --metrics` the reason (`terminalLauncherFor`), and the person the
+	 * app's alert — because a pane where `devhub` is "command not found" for no
+	 * stated reason is the failure nobody goes looking for.
+	 */
+	private async installDevhubCommand(runtime: Runtime): Promise<void> {
+		let reason: string | undefined;
+		try {
+			reason = (await this.terminalLauncherFor(runtime)).unreachable;
+		} catch (error: unknown) {
+			console.error(
+				`[devhub] the devhub command on ${runtime.id} could not be installed`,
+				error instanceof Error ? error.stack : error,
+			);
+			reason = failureText(error);
+		}
+		if (reason === undefined) return;
+		console.error(`[devhub] the devhub command on ${runtime.id}: ${reason}`);
+		this.publishError(
+			withDetail(
+				errorWireAt("terminal_launcher_unavailable"),
+				`${runtime.id}: ${reason}`,
+			),
+		);
 	}
 
 	/**
@@ -9692,7 +9743,8 @@ export class AppController {
 			return workspace.agents.flatMap((agent): LiveTaskAgent[] => {
 				if (agent.managed !== true || agent.id === orchestrator) return [];
 				const kind = agent.profile.kind;
-				if (kind !== "claude" && kind !== "codex") return [];
+				if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
+					return [];
 				const session = this.sessionMeta.sessionKnown(agent.id);
 				const model = this.sessionMeta.modelOf(agent);
 				return [
@@ -9729,6 +9781,7 @@ export class AppController {
 					: workspace.label,
 				status: agent.status,
 				stopping: agent.controlState.kind !== "running",
+				...(agent.injection.queued > 0 ? { sending: true } : {}),
 				...(agent.maintenance === true ? { maintenance: true } : {}),
 				...(agent.contextKey === undefined
 					? {}
@@ -9859,6 +9912,7 @@ export class AppController {
 				// A maintenance turn is read at the status before it (the service).
 				status: agent.status,
 				stopping: agent.controlState.kind !== "running",
+				...(agent.injection.queued > 0 ? { sending: true } : {}),
 				...(agent.meta?.[ISSUE_LINK_KEY] === undefined
 					? {}
 					: { issue: agent.meta[ISSUE_LINK_KEY] }),
@@ -10927,7 +10981,7 @@ export class AppController {
 					session,
 					key,
 					value,
-					kind === "claude" || kind === "codex"
+					kind === "claude" || kind === "codex" || kind === "opencode"
 						? sessionNameOf(this.state.session_names, kind, session)
 						: undefined,
 				);
@@ -11593,13 +11647,10 @@ export class AppController {
 		return {
 			runtime,
 			git: git.value,
-			// The environment goes with the resolution. A path was looked up
-			// *here*, so this Mac's login environment is the one that found it and
-			// the one it should run in; a bare name will be looked up on the far
-			// end, and a PATH composed from this Mac names no directory over
-			// there — exporting it would replace the only PATH that can resolve
-			// anything with one that cannot.
-			environment: git.kind === "absolute_path" ? this.launchEnvironment : {},
+			// No environment: git runs in its machine's own
+			// (`runtime.environment()`, see `GitCommand.runtime`). A host
+			// resolves git to an absolute path too, so the shape of the
+			// resolution says nothing about which machine's HOME to use.
 		};
 	}
 

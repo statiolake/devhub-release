@@ -180,6 +180,8 @@ function cliName(snapshot: AppSnapshot, agentId: string): string {
       return "Claude";
     case "codex":
       return "Codex";
+    case "opencode":
+      return "OpenCode";
     default:
       return agent.profileKind;
   }

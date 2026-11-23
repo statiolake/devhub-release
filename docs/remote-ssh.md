@@ -21,6 +21,32 @@ unpacked from a tarball (`BundledToolDelivery`, `runtime/bundledTool.ts`),
 into `~/.devhub-server/devhub/<build>`. It needs no Node and no particular
 libc, so a musl host gets it too. Nothing has to be published for it.
 
+### One session for every command: the hub
+
+Each Agent on a host used to hold an SSH session for as long as it ran (the
+`tail -f` of its journal), and every command — a write to an Agent, a git
+poll — opened one more. One connection allows few sessions at once (sshd's
+`MaxSessions` is 10 by default; DevHub held itself to 6), so the sessions
+kept open crowded out the short ones: three Agents and three terminals on
+one host once left no command able to start for six minutes, and a message
+to an Agent waited for a slot that never came.
+
+So DevHub starts one `ssh <host> '<devhub>' __hub` per host, once the
+`devhub` command is installed there, and runs every command and every
+journal stream through it: the hub (`cli/hub.go`) starts each one as
+`/bin/sh -c <script>` in a process group of its own and frames its stdin,
+stdout, stderr and exit over its own stdin and stdout. On the app's side the
+frames are read where children are started — the process host — so an
+Agent's journal still never passes through main (`terminal/hubChild.ts`).
+Ten Agents or twenty are then one session, beside one per terminal.
+
+Until the hub is up, and for five minutes after one could not be started (a
+host whose `devhub` predates it, say), each command is an ssh session of its
+own, as before. A hub that goes away fails what it carried — a stream
+attaches again from where it was, as after any lost connection — and the
+next command starts another. `DEVHUB_HOST_HUB=0` in DevHub's environment
+turns it off.
+
 ## Everything a host is given comes from inside the app
 
 tmux, bash, Neovim, Node, ripgrep and fd reach a host the same way. The app

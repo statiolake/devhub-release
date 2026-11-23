@@ -534,14 +534,15 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "agent_profiles[].kind",
-        type: '"codex" | "claude" | "cursor" | "custom" (required)',
+        type: '"codex" | "claude" | "cursor" | "opencode" | "custom" (required)',
         means: "Which CLI it is.",
         example: '"claude"',
       },
       {
         key: "agent_profiles[].command",
         type: "string",
-        means: "The program; unset: the kind's (claude, codex, cursor-agent).",
+        means:
+          "The program; unset: the kind's (claude, codex, cursor-agent, opencode).",
         example: '"~/.local/bin/claude"',
         machine: true,
       },
@@ -559,7 +560,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "agent_profiles[].presentation",
-        type: '"tui" | "gui" (gui: claude and codex only)',
+        type: '"tui" | "gui" (gui: claude, codex and opencode only)',
         means: "Overrides [agents] default_presentation.",
         example: '"gui"',
       },

@@ -87,7 +87,20 @@ export interface AttachContext {
 	readonly plan: (launch: PtyLaunch) => PtyPlan | undefined;
 	/** Where the page is reached from the pty host. */
 	readonly route: HostedRoute;
+	/**
+	 * The session's place in the pty host's pool: its client is kept
+	 * whatever is on screen, and this page is handed it (`ptyHost/host.ts`).
+	 */
+	readonly pool?: string;
 }
+
+/** A pooled client to start with no page (`AttachmentManager.warm`). */
+export type WarmContext = Omit<
+	AttachContext,
+	"viewLabel" | "route" | "pool"
+> & {
+	readonly pool: string;
+};
 
 /**
  * A place in the in-flight ledger.
@@ -138,6 +151,17 @@ export interface HostedOpen {
 	 * (`ptyHost/control/popup.ts`), opened once per `display-popup`.
 	 */
 	readonly popupLaunch?: PtyLaunch;
+	/** The client's pool key (`AttachContext.pool`). */
+	readonly pool?: string;
+}
+
+/** A pooled client for the pty host to start with no page. */
+export interface HostedWarm {
+	readonly pool: string;
+	readonly surfaceKey: string;
+	readonly size: TerminalSize;
+	readonly launch: PtyLaunch;
+	readonly popupLaunch?: PtyLaunch;
 }
 
 /**
@@ -159,6 +183,10 @@ export interface HostedPtys {
 	readonly available: boolean;
 	open(spec: HostedOpen): Promise<number>;
 	stop(id: string, reason: ExitReason): void;
+	/** Start the pooled client if there is none. Absent: nothing is pooled. */
+	warmPool?(spec: HostedWarm): Promise<void>;
+	/** End the pooled client. */
+	coolPool?(pool: string): void;
 }
 
 export interface AttachmentManagerOptions {
@@ -414,6 +442,7 @@ export class AttachmentManager {
 				route,
 				launch: plan.launch,
 				...(popupLaunch === undefined ? {} : { popupLaunch }),
+				...(context.pool === undefined ? {} : { pool: context.pool }),
 			});
 		} catch (failure: unknown) {
 			entry.ended("childExited");
@@ -437,6 +466,50 @@ export class AttachmentManager {
 			surfaceKey: context.surfaceKey,
 			targetGeneration,
 		};
+	}
+
+	/**
+	 * Start `context`'s pooled client with no page, if there is none: it is
+	 * there for whichever page shows its session. Resolves once it runs; the
+	 * returned plan's `ended` is the caller's, for when it ends (`onPoolEnded`).
+	 */
+	async warm(context: WarmContext): Promise<PtyPlan> {
+		const hosted = this.hosted;
+		if (hosted?.warmPool === undefined || !hosted.available)
+			throw new TerminalFailure("pty_unavailable");
+		const full: AttachContext = {
+			...context,
+			viewLabel: "",
+			route: { page: {}, channelId: "" },
+		};
+		let plan: PtyPlan | undefined;
+		try {
+			plan = context.plan(this.launchOf(full));
+		} catch (failure: unknown) {
+			throw new TerminalFailure("pty_unavailable", { cause: failure });
+		}
+		if (plan === undefined) throw new TerminalFailure("pty_unavailable");
+		const popupLaunch = this.popupLaunchOf(full);
+		try {
+			await hosted.warmPool({
+				pool: context.pool,
+				surfaceKey: context.surfaceKey,
+				size: context.size,
+				launch: plan.launch,
+				...(popupLaunch === undefined ? {} : { popupLaunch }),
+			});
+		} catch (failure: unknown) {
+			plan.ended();
+			throw failure instanceof TerminalFailure
+				? failure
+				: new TerminalFailure("pty_unavailable", { cause: failure });
+		}
+		return plan;
+	}
+
+	/** End a pooled client. */
+	cool(pool: string): void {
+		this.hosted?.coolPool?.(pool);
 	}
 
 	/** A hosted client ended, as the pty host says (or because it did). */

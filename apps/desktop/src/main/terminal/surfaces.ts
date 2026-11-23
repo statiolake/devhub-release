@@ -32,6 +32,7 @@ import {
 	type WorkspaceTerminalTarget,
 } from "./ports.js";
 import { sessionMatches, type TmuxTerminalRuntime } from "./tmux.js";
+import type { PtyPlan } from "./pty.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 
 /**
@@ -172,6 +173,7 @@ export class TerminalSurfaces {
 					cwd: runtime.contextHome,
 					environment: runtime.tmuxEnv(),
 					size: request.size,
+					pool: poolKey(request.target, exact.name),
 				});
 				startupTrace(`terminal:client-started ${request.surfaceKey}`);
 				return receipt;
@@ -185,6 +187,58 @@ export class TerminalSurfaces {
 		} finally {
 			permit.release();
 		}
+	}
+
+	/**
+	 * Start `target`'s pooled client with no page, if there is none: the
+	 * session resolved (and made, if need be) as `attach` does, so whichever
+	 * page shows it later is handed a client that has been reading it all
+	 * along. Resolves with the plan whose `ended` is the caller's to call when
+	 * the client ends, and its pool key.
+	 */
+	async warm(
+		target: TerminalTarget,
+		surfaceKey: string,
+		size: TerminalSize,
+		cancel = new CancellationToken(),
+	): Promise<{ readonly pool: string; readonly plan: PtyPlan }> {
+		try {
+			const runtime = await this.runtimeFor(target.machine);
+			const release = await runtime.acquireOperation(cancel);
+			try {
+				const sessions = await runtime.ensureUnlocked(target, cancel);
+				const identity = runtime.targetIdentity(target, sessions);
+				const exact = sessions.find(
+					(session) =>
+						session.name === identity.sessionName &&
+						sessionMatches(session, identity),
+				);
+				if (!exact) throw new TerminalFailure("session_unavailable");
+				cancel.check();
+				const pool = poolKey(target, exact.name);
+				const plan = await this.attachments.warm({
+					surfaceKey,
+					target,
+					plan: (launch) => runtime.ptyPlan(launch),
+					file: runtime.tmuxPath(),
+					args: runtime.attachArgv(exact.name),
+					cwd: runtime.contextHome,
+					environment: runtime.tmuxEnv(),
+					size,
+					pool,
+				});
+				return { pool, plan };
+			} finally {
+				release();
+			}
+		} catch (failure: unknown) {
+			throw terminalFailureFromPort(failure);
+		}
+	}
+
+	/** End a pooled client (`warm`). */
+	cool(pool: string): void {
+		this.attachments.cool(pool);
 	}
 
 	/**
@@ -251,4 +305,12 @@ export class TerminalSurfaces {
 		const runtime = await this.runtimeFor(target.machine);
 		await runtime.closeTerminal(target, cancel);
 	}
+}
+
+/**
+ * One session's place in the pty host's pool: the machine, and the exact
+ * session `attach` resolved, so a session made again is a new place.
+ */
+export function poolKey(target: TerminalTarget, sessionName: string): string {
+	return `${target.machine}\u0000${sessionName}`;
 }

@@ -27,6 +27,7 @@ import type {
 	FromPtyHost,
 	OpenSpec,
 	PageToPtyHost,
+	WarmSpec,
 	PtyHostToPage,
 	ToPtyHost,
 } from "./protocol.js";
@@ -56,12 +57,24 @@ export interface PtyHostOptions {
 	readonly loadVt: () => Promise<LibGhosttyVt>;
 }
 
-interface Control {
-	readonly client: ControlClient;
+/** Which page a client is drawn on now, and the attachment it was given as. */
+interface Binding {
+	readonly id: string;
 	readonly page: number;
+	readonly channelId: string;
 	readonly surfaceKey: string;
 	readonly viewLabel: string;
 	readonly targetGeneration: number;
+}
+
+interface Control {
+	readonly client: ControlClient;
+	readonly surfaceKey: string;
+	/** Its place in the pool, if it is pooled: it outlives its pages. */
+	readonly pool: string | undefined;
+	binding: Binding | undefined;
+	/** The Neovims its panes run, so a page that comes later hears of them. */
+	readonly sockets: Map<number, { socket: string; cols: number; rows: number }>;
 }
 
 function failureOf(failure: unknown): TerminalResult<void> {
@@ -75,7 +88,10 @@ function failureOf(failure: unknown): TerminalResult<void> {
 export class PtyHost {
 	readonly #options: PtyHostOptions;
 	readonly #pages = new Map<number, Page>();
+	/** By the attachment each is bound as. */
 	readonly #controls = new Map<string, Control>();
+	/** Every pooled client, bound or not, by its pool key. */
+	readonly #pool = new Map<string, Control>();
 	#vt: Promise<LibGhosttyVt> | undefined;
 
 	constructor(options: PtyHostOptions) {
@@ -83,7 +99,8 @@ export class PtyHost {
 	}
 
 	get clientCount(): number {
-		return this.#controls.size;
+		const all = new Set([...this.#controls.values(), ...this.#pool.values()]);
+		return all.size;
 	}
 
 	receive(message: ToPtyHost, ports: readonly HostPort[] = []): void {
@@ -100,9 +117,20 @@ export class PtyHost {
 			case "open":
 				void this.#openControl(message.rid, message.spec);
 				return;
-			case "stop":
-				this.#controls.get(message.id)?.client.stop();
+			case "warm":
+				void this.#warm(message.rid, message.spec);
 				return;
+			case "cool":
+				this.#pool.get(message.pool)?.client.stop();
+				return;
+			case "stop": {
+				const control = this.#controls.get(message.id);
+				if (control === undefined) return;
+				// A pooled client is let go of, not ended: the attachment is.
+				if (control.pool !== undefined) this.#unbind(control);
+				else control.client.stop();
+				return;
+			}
 			case "key-trace":
 				this.#options.post({
 					type: "key-trace",
@@ -115,7 +143,8 @@ export class PtyHost {
 
 	/** Every client ends; used when the process is told to go. */
 	stopAll(): void {
-		for (const control of [...this.#controls.values()]) control.client.stop();
+		const all = new Set([...this.#controls.values(), ...this.#pool.values()]);
+		for (const control of all) control.client.stop();
 	}
 
 	#addPage(page: number, viewLabel: string, port: HostPort): void {
@@ -138,20 +167,84 @@ export class PtyHost {
 		this.#pages.delete(page);
 		entry.closed = true;
 		for (const control of [...this.#controls.values()]) {
-			if (control.page === page) control.client.stop();
+			if (control.binding?.page !== page) continue;
+			if (control.pool !== undefined) this.#unbind(control, false);
+			else control.client.stop();
 		}
 		entry.port.close();
 	}
 
 	/**
-	 * A tmux control client: its child on pipes, its panes' engines, its news
-	 * to the page's port. Its end is said to main.
+	 * A page's client: the pooled one for its session when there is one and
+	 * no other page has it — handed over with the whole picture — else a new
+	 * one, pooled if it has a pool key. Its end is said to main.
 	 */
 	async #openControl(rid: number, spec: OpenSpec): Promise<void> {
 		const page = this.#pages.get(spec.page);
 		const fail = (message: string) =>
 			this.#options.post({ type: "open-failed", rid, message });
 		if (page === undefined || page.closed) return fail("the page is gone");
+		const binding: Binding = {
+			id: spec.id,
+			page: spec.page,
+			channelId: spec.channelId,
+			surfaceKey: spec.surfaceKey,
+			viewLabel: page.viewLabel,
+			targetGeneration: spec.targetGeneration,
+		};
+		const pooled =
+			spec.pool === undefined ? undefined : this.#pool.get(spec.pool);
+		if (pooled !== undefined && pooled.binding === undefined) {
+			this.#bind(pooled, binding, spec.size);
+			this.#options.post({ type: "opened", rid });
+			return;
+		}
+		// Taken by another page (two windows on one Workspace): that page keeps
+		// it, and this one gets a client of its own, as before the pool.
+		const pool = pooled === undefined ? spec.pool : undefined;
+		const started = await this.#start({
+			surfaceKey: spec.surfaceKey,
+			size: spec.size,
+			launch: spec.launch,
+			...(spec.popupLaunch === undefined
+				? {}
+				: { popupLaunch: spec.popupLaunch }),
+			pool,
+		});
+		if (typeof started === "string") return fail(started);
+		if (started.binding !== undefined)
+			return fail("another page took it first");
+		if (page.closed) {
+			if (pool === undefined) started.client.stop();
+			return fail("the page is gone");
+		}
+		this.#bind(started, binding, spec.size, false);
+		this.#options.post({ type: "opened", rid });
+	}
+
+	/** A pooled client with no page: started now if there is none. */
+	async #warm(rid: number, spec: WarmSpec): Promise<void> {
+		if (this.#pool.has(spec.pool)) {
+			this.#options.post({ type: "opened", rid });
+			return;
+		}
+		const started = await this.#start({ ...spec, pool: spec.pool });
+		if (typeof started === "string") {
+			this.#options.post({ type: "open-failed", rid, message: started });
+			return;
+		}
+		started.client.orphan();
+		this.#options.post({ type: "opened", rid });
+	}
+
+	/** A client and its child, pooled under `pool` if given; a string says why not. */
+	async #start(spec: {
+		readonly surfaceKey: string;
+		readonly size: OpenSpec["size"];
+		readonly launch: OpenSpec["launch"];
+		readonly popupLaunch?: OpenSpec["popupLaunch"];
+		readonly pool: string | undefined;
+	}): Promise<Control | string> {
 		const { spawnPipes, loadVt } = this.#options;
 		let vt: LibGhosttyVt;
 		try {
@@ -159,16 +252,22 @@ export class PtyHost {
 			vt = await this.#vt;
 		} catch (failure: unknown) {
 			this.#vt = undefined;
-			return fail(failure instanceof Error ? failure.message : String(failure));
+			return failure instanceof Error ? failure.message : String(failure);
 		}
-		if (page.closed) return fail("the page is gone");
+		// Asked twice while the engine loaded: the first one's client is it.
+		if (spec.pool !== undefined) {
+			const already = this.#pool.get(spec.pool);
+			if (already !== undefined) return already;
+		}
 		let child: ControlProcess;
 		try {
 			child = spawnPipes(spec.launch);
 		} catch (failure: unknown) {
-			return fail(failure instanceof Error ? failure.message : String(failure));
+			return failure instanceof Error ? failure.message : String(failure);
 		}
 		const popupLaunch = spec.popupLaunch;
+		// Filled in once the client exists; its callbacks run after that.
+		const made: { control?: Control } = {};
 		const client = new ControlClient({
 			process: child,
 			vt,
@@ -187,54 +286,134 @@ export class PtyHost {
 			cols: spec.size.cols,
 			rows: spec.size.rows,
 			socket: (pane, socket, cols, rows) => {
-				this.#options.post({
-					type: "nvim-socket",
-					surfaceKey: spec.surfaceKey,
-					page: spec.page,
-					pane,
-					socket,
-					cols,
-					rows,
-				});
+				const control = made.control;
+				if (control === undefined) return;
+				control.sockets.set(pane, { socket, cols, rows });
+				this.#announce(control, pane);
 			},
 			post: (message) => {
-				if (page.closed) return;
+				const binding = made.control?.binding;
+				if (binding === undefined) return;
+				const page = this.#pages.get(binding.page);
+				if (page === undefined || page.closed) return;
 				page.port.postMessage({
 					type: "control",
-					channelId: spec.channelId,
-					attachmentId: spec.id,
+					channelId: binding.channelId,
+					attachmentId: binding.id,
 					last: message.kind === "ended",
 					message,
 				});
 			},
 			ended: (reason) => {
-				if (this.#controls.get(spec.id)?.client !== client) return;
-				this.#controls.delete(spec.id);
-				this.#options.post({
-					type: "ended",
-					id: spec.id,
-					reason: reason === "detached" ? "detached" : "eof",
-				});
+				const control = made.control;
+				if (control === undefined) return;
+				const exit = reason === "detached" ? "detached" : "eof";
+				const binding = control.binding;
+				if (binding !== undefined) {
+					control.binding = undefined;
+					if (this.#controls.get(binding.id) === control) {
+						this.#controls.delete(binding.id);
+						this.#options.post({ type: "ended", id: binding.id, reason: exit });
+					}
+				}
+				if (
+					control.pool !== undefined &&
+					this.#pool.get(control.pool) === control
+				) {
+					this.#pool.delete(control.pool);
+					this.#options.post({
+						type: "pool-ended",
+						pool: control.pool,
+						surfaceKey: control.surfaceKey,
+						reason: exit,
+					});
+				}
 			},
 		});
-		this.#controls.set(spec.id, {
+		const control: Control = {
 			client,
-			page: spec.page,
 			surfaceKey: spec.surfaceKey,
-			viewLabel: page.viewLabel,
-			targetGeneration: spec.targetGeneration,
+			pool: spec.pool,
+			binding: undefined,
+			sockets: new Map(),
+		};
+		made.control = control;
+		if (spec.pool !== undefined) this.#pool.set(spec.pool, control);
+		return control;
+	}
+
+	/** Draw `control` on a page from now on, with the whole picture. */
+	#bind(
+		control: Control,
+		binding: Binding,
+		size: OpenSpec["size"],
+		handedOver = true,
+	): void {
+		control.binding = binding;
+		this.#controls.set(binding.id, control);
+		if (handedOver) {
+			control.client.receive({
+				kind: "resize",
+				cols: size.cols,
+				rows: size.rows,
+			});
+			control.client.adopt();
+		}
+		for (const pane of control.sockets.keys()) this.#announce(control, pane);
+	}
+
+	/**
+	 * Its page let go of a pooled client: the attachment ends — said to main
+	 * and, if it is still there, to the page — and the client stays, drawn
+	 * nowhere, for the next page.
+	 */
+	#unbind(control: Control, tellPage = true): void {
+		const binding = control.binding;
+		if (binding === undefined) return;
+		control.binding = undefined;
+		if (this.#controls.get(binding.id) === control)
+			this.#controls.delete(binding.id);
+		const page = this.#pages.get(binding.page);
+		if (tellPage && page !== undefined && !page.closed) {
+			page.port.postMessage({
+				type: "control",
+				channelId: binding.channelId,
+				attachmentId: binding.id,
+				last: true,
+				message: { kind: "ended", reason: "detached" },
+			});
+		}
+		control.client.orphan();
+		this.#options.post({ type: "ended", id: binding.id, reason: "detached" });
+	}
+
+	/** Tell main of a Neovim in a pane of a client that is on a page. */
+	#announce(control: Control, pane: number): void {
+		const binding = control.binding;
+		const socket = control.sockets.get(pane);
+		if (binding === undefined || socket === undefined) return;
+		this.#options.post({
+			type: "nvim-socket",
+			surfaceKey: binding.surfaceKey,
+			page: binding.page,
+			pane,
+			socket: socket.socket,
+			cols: socket.cols,
+			rows: socket.rows,
 		});
-		this.#options.post({ type: "opened", rid });
 	}
 
 	#ownedControl(page: Page, request: ControlRequest): ControlClient {
 		const control = this.#controls.get(request.attachmentId);
+		const binding = control?.binding;
 		if (
 			control === undefined ||
-			this.#pages.get(control.page) !== page ||
-			control.surfaceKey !== request.surfaceKey ||
-			control.viewLabel !== page.viewLabel ||
-			control.targetGeneration !== request.targetGeneration
+			binding === undefined ||
+			binding.id !== request.attachmentId ||
+			this.#pages.get(binding.page) !== page ||
+			binding.surfaceKey !== request.surfaceKey ||
+			binding.viewLabel !== page.viewLabel ||
+			binding.targetGeneration !== request.targetGeneration
 		) {
 			throw new TerminalFailure("wrong_attachment");
 		}

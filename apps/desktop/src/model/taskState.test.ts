@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isUnconfirmed,
   taskStateOf,
   taskStateWords,
   type TaskStateFacts,
@@ -50,15 +51,16 @@ describe("a task's state", () => {
     );
   });
 
-  it("has no state when none of those holds (no 放置), and 完了 once done", () => {
-    expect(taskStateOf(none)).toBeUndefined();
-    expect(taskStateWords(taskStateOf(none))).toBe("");
+  it("is 確認待ち with no place when none of those holds (no 放置), and 完了 once done", () => {
+    expect(taskStateOf(none)).toEqual({ kind: "pending" });
+    expect(isUnconfirmed(taskStateOf(none))).toBe(true);
+    expect(taskStateWords(taskStateOf(none))).toBe("確認待ち");
     expect(taskStateOf({ ...none, done: true, atWork: true })?.kind).toBe(
       "done",
     );
   });
 
-  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機, then none", () => {
+  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機, then 確認待ち with no place", () => {
     const all: TaskStateFacts = {
       done: false,
       atWork: true,
@@ -75,7 +77,7 @@ describe("a task's state", () => {
       "queued",
       "pending",
       "waiting",
-      undefined,
+      "pending",
     ];
     const drop: (keyof TaskStateFacts)[] = [
       "atWork",
@@ -87,7 +89,7 @@ describe("a task's state", () => {
     ];
     let facts: TaskStateFacts = all;
     for (const [at, kind] of order.entries()) {
-      expect(taskStateOf(facts)?.kind).toBe(kind);
+      expect(taskStateOf(facts).kind).toBe(kind);
       const key = drop[at];
       if (key === undefined) break;
       const { [key]: _gone, ...rest } = facts;

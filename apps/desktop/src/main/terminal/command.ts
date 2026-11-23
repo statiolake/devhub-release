@@ -23,6 +23,7 @@ import {
 	type RuntimeLaunchContext,
 } from "./ports.js";
 import { RUN_HERE, type ChildError, type ChildRunner } from "./childRun.js";
+import type { HubRoute } from "./hubChild.js";
 
 export const MAX_OUTPUT_BYTES = 128 * 1024;
 export const MAX_STDERR_BYTES = 16 * 1024;
@@ -116,6 +117,8 @@ export interface CommandSpec {
 	 */
 	readonly cwd: string | undefined;
 	readonly env: Readonly<Record<string, string | undefined>>;
+	/** Through a host's hub instead of as `file` (`hubChild.ts`). */
+	readonly hub?: HubRoute;
 }
 
 /**
@@ -216,6 +219,7 @@ export function runBounded(
 				stderrBytes: limits.stderrBytes,
 				overflow: limits.overflow.kind,
 				streamOutput: onOutput !== undefined,
+				...(spec.hub === undefined ? {} : { hub: spec.hub }),
 			},
 			onOutput === undefined
 				? undefined

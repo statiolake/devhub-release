@@ -32,6 +32,7 @@ import type { ConversationEvent } from "../../model/conversation.js";
 import type { AgentId } from "../../model/domain.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { CodexAdapter } from "../agent/conversation/codex/adapter.js";
+import { OpenCodeAdapter } from "../agent/conversation/opencode/adapter.js";
 import {
 	AgentConversation,
 	hostOn,
@@ -239,12 +240,18 @@ export class ConversationEngine {
 		const adapter: ProtocolAdapter =
 			spec.kind === "claude"
 				? new ClaudeAdapter(spec.bootId, spec.started)
-				: new CodexAdapter({
-						clientVersion: spec.clientVersion,
-						cwd: spec.cwd,
-						resumeThreadId: spec.resumeThreadId,
-						developerInstructions: () => opened.instructions,
-					});
+				: spec.kind === "opencode"
+					? new OpenCodeAdapter({
+							clientVersion: spec.clientVersion,
+							cwd: spec.cwd,
+							resumeSessionId: spec.resumeThreadId,
+						})
+					: new CodexAdapter({
+							clientVersion: spec.clientVersion,
+							cwd: spec.cwd,
+							resumeThreadId: spec.resumeThreadId,
+							developerInstructions: () => opened.instructions,
+						});
 		const conversation = new AgentConversation(
 			host,
 			adapter,

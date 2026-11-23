@@ -250,7 +250,12 @@ export interface DateSource {
 
 export type WorkspaceSource = FilesystemSource | CommandSource | DateSource;
 
-export type AgentProfileKind = "codex" | "claude" | "cursor" | "custom";
+export type AgentProfileKind =
+  | "codex"
+  | "claude"
+  | "cursor"
+  | "opencode"
+  | "custom";
 
 /**
  * The program a known kind runs when the file does not name one.
@@ -895,6 +900,18 @@ export function defaultAgentProfiles(): ConfiguredAgentProfile[] {
       display_name: "Cursor",
       kind: "cursor",
       command: "cursor-agent",
+      args: [],
+      env: {},
+      presentation: undefined,
+    },
+    // OpenCode (`opencode`). Its manifest was written against captures of
+    // 1.19.6 (`agent/detect/opencodeScreens.fixture.ts`), so the row reads
+    // idle, working and waiting as the Claude and Codex rows do.
+    {
+      id: "opencode",
+      display_name: "OpenCode",
+      kind: "opencode",
+      command: "opencode",
       args: [],
       env: {},
       presentation: undefined,
@@ -2262,6 +2279,7 @@ function agentProfileFromTable(
     kind !== "codex" &&
     kind !== "claude" &&
     kind !== "cursor" &&
+    kind !== "opencode" &&
     kind !== "custom"
   ) {
     fail("invalid_profile_kind", `${prefix}.kind`);

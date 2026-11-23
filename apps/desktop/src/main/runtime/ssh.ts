@@ -48,6 +48,11 @@ import {
 } from "../terminal/command.js";
 import { CancellationToken, portFailure } from "../terminal/ports.js";
 import {
+	HUB_LOST,
+	HUB_UNAVAILABLE,
+	type HubRoute,
+} from "../terminal/hubChild.js";
+import {
 	openPty,
 	type Pty,
 	type PtyFactory,
@@ -145,6 +150,24 @@ const CONTROL_PERSIST = "10m";
  */
 const MUX_SESSION_LIMIT = 6;
 
+/** How long a host whose hub could not be started goes without one. */
+const HUB_RETRY_MS = 5 * 60_000;
+
+/** The `HUB_*` code a failure from a hub child carries, if any. */
+function hubFailureCode(failure: unknown): string | undefined {
+	for (let at: unknown = failure; at instanceof Error; at = at.cause) {
+		const code = (at as { code?: unknown }).code;
+		if (code === HUB_UNAVAILABLE || code === HUB_LOST) return code;
+	}
+	return undefined;
+}
+
+/**
+ * How many commands always run, however many long-lived sessions (ptys,
+ * Agent journals) hold the master's slots. See `MuxSessions#commandMayStart`.
+ */
+const COMMANDS_ALWAYS_SERVED = 2;
+
 /**
  * The sessions in flight through one host's ControlMaster.
  *
@@ -165,12 +188,17 @@ const MUX_SESSION_LIMIT = 6;
  * free — it may push the count over the limit — and holds it for its whole
  * life. The effect is that terminals and Agents are always served and execs
  * give way to them, which is the right order: one is a person waiting and the
- * other is a poll.
+ * other is a poll. Give way, not stop: a few commands always go, however many
+ * long-lived sessions there are (`#commandMayStart`), because the messages to
+ * an Agent and the reads of its state are commands too.
  */
 export class MuxSessions {
 	readonly #limit: number;
-	readonly #waiting: (() => void)[] = [];
+	readonly #waiting: ((release: () => void) => void)[] = [];
+	/** Every session open: the commands and the long-lived ones. */
 	#held = 0;
+	/** The commands among them (`acquire`). */
+	#commands = 0;
 
 	constructor(limit: number = MUX_SESSION_LIMIT) {
 		this.#limit = limit;
@@ -187,19 +215,45 @@ export class MuxSessions {
 	}
 
 	/** A slot, when there is one. Release exactly once, in a `finally`. */
-	async acquire(): Promise<() => void> {
-		if (this.#held >= this.#limit) {
-			await new Promise<void>((resolve) => this.#waiting.push(resolve));
+	acquire(): Promise<() => void> {
+		if (this.#waiting.length === 0 && this.#commandMayStart()) {
+			return Promise.resolve(this.#command());
 		}
-		return this.#hold();
+		// Counted in by the release that hands it the slot, not when it
+		// resumes, so a count read in between is already true.
+		return new Promise((resolve) => this.#waiting.push(resolve));
 	}
 
 	/** A slot now, free or not. See the class comment. */
 	take(): () => void {
-		return this.#hold();
+		return this.#hold(() => undefined);
 	}
 
-	#hold(): () => void {
+	/**
+	 * Whether one more command may go now.
+	 *
+	 * Under the limit, always; at or over it, still while fewer than
+	 * `COMMANDS_ALWAYS_SERVED` commands are in flight. Long-lived sessions
+	 * take their slot without asking and keep it — six of them (three Agents'
+	 * journals and three terminals) once filled the limit, and every command
+	 * after that waited for one of them to close: six and a half minutes in
+	 * which no message reached an Agent and no reply was read. A command over
+	 * the limit that sshd does refuse is retried off the master
+	 * (`isMuxFailure`), which is slower; one that never starts is a host that
+	 * looks dead.
+	 */
+	#commandMayStart(): boolean {
+		return this.#held < this.#limit || this.#commands < COMMANDS_ALWAYS_SERVED;
+	}
+
+	#command(): () => void {
+		this.#commands += 1;
+		return this.#hold(() => {
+			this.#commands -= 1;
+		});
+	}
+
+	#hold(onRelease: () => void): () => void {
 		this.#held += 1;
 		let released = false;
 		return () => {
@@ -208,7 +262,11 @@ export class MuxSessions {
 			if (released) return;
 			released = true;
 			this.#held -= 1;
-			this.#waiting.shift()?.();
+			onRelease();
+			// Hand on every slot that is free now, in order.
+			while (this.#waiting.length > 0 && this.#commandMayStart()) {
+				this.#waiting.shift()?.(this.#command());
+			}
 		};
 	}
 }
@@ -239,6 +297,12 @@ const REPOSITORY_POLL_MS = 60 * 1000;
 export interface SshRuntimeOptions {
 	/** The host as a person wrote it: usually an alias from `~/.ssh/config`. */
 	readonly host: string;
+	/**
+	 * Run commands and streams through the host's hub (`terminal/hubChild.ts`):
+	 * one ssh session for all of them. Off, or until the hub is up, each is an
+	 * ssh session of its own.
+	 */
+	readonly hub?: boolean;
 	/**
 	 * The directory the control socket is created under, already length-checked.
 	 *
@@ -517,6 +581,20 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	#muxFallbacks = 0;
 	/** The `-L` forwards this runtime is holding, by their far end's path. */
 	readonly #forwards = new Map<string, HeldForward>();
+	/**
+	 * The host's hub: not asked for, being made ready, ready to route through,
+	 * or off until a time (it could not be started, and plain ssh is used).
+	 */
+	#hub:
+		| { readonly kind: "disabled" }
+		| { readonly kind: "idle" }
+		| { readonly kind: "preparing" }
+		| {
+				readonly kind: "ready";
+				readonly launch: HubRoute["launch"];
+				readonly release: () => void;
+		  }
+		| { readonly kind: "off"; readonly until: number };
 	#controlDirectoryMade: Promise<unknown> | undefined;
 
 	constructor(options: SshRuntimeOptions) {
@@ -543,6 +621,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			node: options.node,
 		};
 		this.#neovimConfig = options.neovimConfig;
+		this.#hub = options.hub === true ? { kind: "idle" } : { kind: "disabled" };
 		if (!fitsControlPath(this.#controlDirectory)) {
 			throw new Error(
 				`the ssh control socket ${controlPathOf(this.#controlDirectory)} is ` +
@@ -613,6 +692,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		controlDirectory: string | undefined,
 		script: string,
 		request: ExecRequest,
+		hub?: HubRoute,
 	): Promise<ExecResult> {
 		return runBounded(
 			{
@@ -622,6 +702,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				// caller's `cwd` is a `cd` in the script, on the other machine.
 				cwd: undefined,
 				env: this.#localEnvironment,
+				...(hub === undefined ? {} : { hub }),
 			},
 			request.deadline,
 			request.cancel,
@@ -642,6 +723,36 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		const startedAt = Date.now();
 		this.#recentExecs.record();
 		let result: ExecResult;
+		const route = this.#hubRoute(script);
+		if (route !== undefined) {
+			try {
+				result = await this.#send(
+					this.#controlDirectory,
+					script,
+					request,
+					route,
+				);
+			} catch (failure: unknown) {
+				this.#record(startedAt);
+				if (hubFailureCode(failure) === HUB_UNAVAILABLE) {
+					// Never ran: the same command, on an ssh session of its own.
+					this.#hubFailed(failure);
+					return this.run(request);
+				}
+				this.#connected = false;
+				this.lastFailure = describeFailure(failure);
+				throw failure;
+			}
+			this.#record(startedAt);
+			this.#markConnected();
+			if (result.code === 127) {
+				const stderr = result.stderr.toString("utf8");
+				if (stderr.includes(SCRIPT_MARKER)) {
+					throw portFailure("unavailable", { detail: lastLine(stderr) });
+				}
+			}
+			return result;
+		}
 		// Queued behind the other commands on this master, because sshd counts
 		// sessions per connection and refuses the one over its limit. See
 		// `MuxSessions`.
@@ -735,11 +846,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			cwd: request.cwd,
 			env: { ...login, ...request.env },
 		});
+		// A control client on pipes goes through the hub when there is one:
+		// the pty host's hub, one session for all of this host's terminals.
+		const hub = request.pipes === true ? this.#hubRoute(script) : undefined;
 		// A pty holds a session for as long as it is open, so it holds a slot
 		// for as long as it is open. It takes one without waiting — see
 		// `MuxSessions` — because a person pressed a key and an exec did not.
 		// Idempotent already (`MuxSessions`), as `PtyPlan.ended` must be.
-		const release = this.#sessions.take();
+		const release = hub === undefined ? this.#sessions.take() : () => undefined;
 		return {
 			launch: {
 				file: this.#sshPath,
@@ -758,6 +872,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				pixelHeight: request.pixelHeight,
 				env: this.#localEnvironment,
 				...(request.pipes === true ? { pipes: true } : {}),
+				...(hub === undefined ? {} : { hub }),
 			},
 			ended: release,
 		};
@@ -870,6 +985,11 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	protected override async streamLaunch(script: string): Promise<StreamLaunch> {
 		await this.#ensureControlDirectory();
 		activityCounters.record(COUNTER.process(`${this.id}/stream`));
+		const hub = this.#hubRoute(script);
+		if (hub !== undefined) {
+			// No session of its own: the hub's one carries it.
+			return { file: this.#sshPath, args: [], cwd: undefined, env: {}, hub };
+		}
 		const release = this.#sessions.take();
 		return {
 			file: this.#sshPath,
@@ -888,6 +1008,70 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			refusal: (end) =>
 				clientFailure(this.#host, { ...end, stdout: Buffer.alloc(0) }),
 		};
+	}
+
+	/**
+	 * The hub route for `script`, when the hub is ready; `undefined` otherwise
+	 * — and the first call starts making it ready, without waiting for it:
+	 * installing the hub's `devhub` is itself commands on this host, and they
+	 * go the plain way meanwhile.
+	 */
+	#hubRoute(script: string): HubRoute | undefined {
+		const hub = this.#hub;
+		if (hub.kind === "ready") {
+			return {
+				key: `${this.id} ${this.#controlDirectory}`,
+				launch: hub.launch,
+				script,
+			};
+		}
+		if (
+			hub.kind === "idle" ||
+			(hub.kind === "off" && Date.now() >= hub.until)
+		) {
+			this.#hub = { kind: "preparing" };
+			void this.#prepareHub();
+		}
+		return undefined;
+	}
+
+	async #prepareHub(): Promise<void> {
+		const program = await this.devhubProgram();
+		if (program.kind !== "resolved") {
+			console.warn(
+				`[devhub] ${this.id}: no hub (${program.reason}); one ssh session per command`,
+			);
+			this.#hub = { kind: "off", until: Date.now() + HUB_RETRY_MS };
+			return;
+		}
+		this.#hub = {
+			kind: "ready",
+			launch: {
+				file: this.#sshPath,
+				args: [
+					...sshOptionArgv(this.#controlDirectory),
+					"-T",
+					this.#host,
+					"--",
+					`exec ${shellQuote(program.path)} __hub`,
+				],
+				env: this.#localEnvironment,
+			},
+			// The hub's own session, held for as long as it is routed through.
+			release: this.#sessions.take(),
+		};
+	}
+
+	/** The hub could not be started: plain ssh, and another try later. */
+	#hubFailed(failure: unknown): void {
+		const hub = this.#hub;
+		if (hub.kind !== "ready") return;
+		hub.release();
+		this.#hub = { kind: "off", until: Date.now() + HUB_RETRY_MS };
+		console.warn(
+			`[devhub] ${this.id}: the hub is not available (${describeFailure(failure)}); ` +
+				`one ssh session per command for ${String(HUB_RETRY_MS / 60_000)} minutes`,
+		);
 	}
 
 	/** Take away every forward this runtime is holding, and forget them. */

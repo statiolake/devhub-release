@@ -263,8 +263,9 @@ names an agent, yourself included.
 - The code repository is the Issue's own unless \`--repo
   https://github.com/OWNER/NAME\` names another (a tracker's Issue whose
   code is elsewhere; a task's Workspace supplies it for \`--task\`). DevHub
-  finds its clone: the one on this machine, else the one on an SSH host that
-  is an open Workspace. When there are several, or none, the call is refused
+  finds its clone: the one already open as a Workspace (this machine or an
+  SSH host alike), else, with none open, the one on this machine, else one
+  on an SSH host. When there are several, or none, the call is refused
   with each clone and the Workspace open on it: pick one with
   \`--workspace W\` (any machine; it must be in that repository), opening it
   first with \`workspace open <path>\` if no Workspace is. \`--branch\` makes (or opens) a worktree of the branch;

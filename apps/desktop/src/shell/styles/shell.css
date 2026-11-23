@@ -165,6 +165,36 @@
   color: var(--primary);
 }
 
+/* Keep awake is a switch, not a view: when on, the button itself is lit —
+   an accent wash and the cup filled — so on and off differ at a glance and
+   not only by a shade of ink. */
+.title-bar-keep-awake {
+  width: auto;
+  gap: 5px;
+  padding: 0 7px;
+}
+
+.title-bar-keep-awake-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  /* One width for both wordings, centred: toggling must not move the bar. */
+  display: inline-block;
+  width: 9ch;
+  text-align: center;
+}
+
+.title-bar-keep-awake[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent, currentcolor) 22%, transparent);
+  color: var(--accent, var(--primary));
+}
+
+.title-bar-keep-awake[aria-pressed="true"] svg path:first-child {
+  fill: currentcolor;
+  fill-opacity: 0.35;
+}
+
 /*
  * The one hairline: where the chrome stops and the content begins.
  *

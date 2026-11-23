@@ -761,9 +761,8 @@ export interface TaskPlanWire {
 	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
 	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機 (完了 for a
-	 * done task, not drawn). What every view says. Absent: none — a
-	 * runnable task in no queue, a DevHub bug that is escalated and repaired
-	 * (`taskStateOf`), never drawn as a state.
+	 * done task, not drawn). What every view says; total: a runnable task
+	 * nothing holds is 確認待ち with no place.
 	 */
 	readonly place?: TaskState;
 	/** Its predecessors. */

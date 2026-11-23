@@ -35,16 +35,11 @@ body {
 }
 
 button,
+input,
+textarea,
 select {
   text-autospace: inherit;
   text-spacing-trim: inherit;
-}
-
-input,
-textarea,
-[contenteditable]:not([contenteditable="false"]) {
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 .tm-window {

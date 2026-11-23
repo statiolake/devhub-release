@@ -270,6 +270,8 @@ describe("restarting a terminal Agent", () => {
 				expect.anything(),
 				expect.objectContaining({ kind }),
 				4242,
+				"auto",
+				expect.any(String),
 			);
 			expect(respawnAgent).toHaveBeenCalledWith(
 				{

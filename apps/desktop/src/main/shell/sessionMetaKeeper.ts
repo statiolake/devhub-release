@@ -317,7 +317,9 @@ export class SessionMetaKeeper {
 }
 
 function cliKind(kind: string): SessionNameKind | undefined {
-	return kind === "claude" || kind === "codex" ? kind : undefined;
+	return kind === "claude" || kind === "codex" || kind === "opencode"
+		? kind
+		: undefined;
 }
 
 /** What the sweep compares to tell an Agent's pairs or name changed. */

@@ -100,6 +100,7 @@ export function openByteStream(
 						args: launch.args,
 						cwd: launch.cwd,
 						env: launch.env,
+						...(launch.hub === undefined ? {} : { hub: launch.hub }),
 					},
 					sink,
 				);

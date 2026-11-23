@@ -4089,10 +4089,8 @@ button.conversation-background-line:hover {
   overflow-wrap: break-word;
   pointer-events: none;
   white-space: pre-wrap;
-  /* Set as the field is (a field has no text spacing: `tokens.css`), so the
-     tint stays under the name it marks. */
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
+  /* Inherits the page's text spacing, as the field does, so the tint stays
+     under the name it marks. */
 }
 
 .conversation-composer-backdrop .conversation-skill {

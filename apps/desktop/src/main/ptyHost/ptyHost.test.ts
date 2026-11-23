@@ -204,7 +204,14 @@ function world() {
 		hosted: client,
 	});
 	client.onEnded((id, reason) => manager.hostedEnded(id, reason));
-	const attach = async (page: FakePage, channelId = "c1", file = "/tmux") => {
+	const poolEnded: string[] = [];
+	client.onPoolEnded((pool) => poolEnded.push(pool));
+	const attach = async (
+		page: FakePage,
+		channelId = "c1",
+		file = "/tmux",
+		pool?: string,
+	) => {
 		const permit = manager.beginAttach(
 			TARGET,
 			SURFACE,
@@ -228,11 +235,29 @@ function world() {
 				environment: {},
 				size: { cols: 80, rows: 24, pixelWidth: 0, pixelHeight: 0 },
 				route: { page, channelId },
+				...(pool === undefined ? {} : { pool }),
 			});
 		} finally {
 			permit.release();
 		}
 	};
+	const warm = (pool: string, file = "/tmux") =>
+		manager.warm({
+			surfaceKey: SURFACE,
+			target: TARGET,
+			plan: (planned) => ({
+				launch: { ...planned, file: planned.pipes ? file : planned.file },
+				ended: () => {
+					if (planned.pipes) plansEnded.push(`warm ${file}`);
+				},
+			}),
+			file,
+			args: ["attach-session", "-t", "ws"],
+			cwd: "/",
+			environment: {},
+			size: { cols: 120, rows: 40, pixelWidth: 0, pixelHeight: 0 },
+			pool,
+		});
 	return {
 		children,
 		hosts,
@@ -240,6 +265,8 @@ function world() {
 		client,
 		manager,
 		attach,
+		warm,
+		poolEnded,
 		logs,
 		endedByItself,
 		plansEnded,
@@ -443,5 +470,98 @@ describe("when the pty host ends", () => {
 			w.advance(40_000);
 		}
 		expect(w.client.available).toBe(true);
+	});
+});
+
+describe("the pool: one client per session, whatever is on screen", () => {
+	it("keeps a pooled client when its page goes, and hands it to the next page", async () => {
+		const w = world();
+		const first = new FakePage(1);
+		await w.attach(first, "c1", "/tmux", "local ws");
+		expect(w.children).toHaveLength(1);
+		w.client.pageGone(first);
+		await settle();
+		// The page went; the client did not.
+		expect(w.children[0]!.killed).toBe(false);
+		const second = new FakePage(2);
+		const receipt = await w.attach(second, "c2", "/tmux", "local ws");
+		await settle();
+		// The same child, now drawn on the second page.
+		expect(w.children).toHaveLength(1);
+		expect(
+			await second.control({
+				...identity(receipt),
+				message: { kind: "ack", seq: 0 },
+			}),
+		).toEqual({ ok: true, value: undefined });
+	});
+
+	it("starts a warmed client with no page, and gives it to the first page that shows it", async () => {
+		const w = world();
+		await w.warm("local ws");
+		expect(w.children).toHaveLength(1);
+		const page = new FakePage(1);
+		await w.attach(page, "c1", "/tmux", "local ws");
+		await settle();
+		expect(w.children).toHaveLength(1);
+		// Warming again starts nothing more.
+		await w.warm("local ws");
+		expect(w.children).toHaveLength(1);
+	});
+
+	it("moves the client to a second page on the same surface, and tells the first", async () => {
+		// One attachment per surface, as before the pool (`replaceSurface`):
+		// the newer page has it, and the client is not started twice.
+		const w = world();
+		const first = new FakePage(1);
+		await w.attach(first, "c1", "/tmux", "local ws");
+		await w.attach(new FakePage(2), "c2", "/tmux", "local ws");
+		await settle();
+		expect(w.children).toHaveLength(1);
+		expect(first.news.get("c1")?.at(-1)).toEqual({
+			kind: "ended",
+			reason: "detached",
+		});
+	});
+
+	it("lets go of a pooled client on a detach without ending it", async () => {
+		const w = world();
+		const page = new FakePage(1);
+		const receipt = await w.attach(page, "c1", "/tmux", "local ws");
+		w.manager.detach({ ...identity(receipt), viewLabel: "1" });
+		await settle();
+		expect(w.children[0]!.killed).toBe(false);
+		// The attachment ended, and with it its plan; the client is still there.
+		expect(w.plansEnded).toEqual(["/tmux"]);
+		await w.attach(new FakePage(2), "c2", "/tmux", "local ws");
+		expect(w.children).toHaveLength(1);
+	});
+
+	it("ends a pooled client when it is cooled, and says so", async () => {
+		const w = world();
+		await w.warm("local ws");
+		w.manager.cool("local ws");
+		await settle();
+		expect(w.children[0]!.killed).toBe(true);
+		w.children[0]!.end();
+		await settle();
+		expect(w.poolEnded).toContain("local ws");
+	});
+
+	it("says a pooled client ended when its session did", async () => {
+		const w = world();
+		await w.warm("local ws");
+		w.children[0]!.end();
+		await settle();
+		expect(w.poolEnded).toEqual(["local ws"]);
+	});
+
+	it("still ends an unpooled client with its page, as before", async () => {
+		const w = world();
+		const page = new FakePage(1);
+		await w.attach(page);
+		w.client.pageGone(page);
+		await settle();
+		expect(w.children[0]!.killed).toBe(true);
 	});
 });

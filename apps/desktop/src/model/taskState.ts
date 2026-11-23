@@ -17,12 +17,12 @@
  * - 待機 (`waiting`): behind a gate (a lane gate too) or a predecessor task;
  * - 完了 (`done`): internal only, not drawn.
  *
- * There is no 放置. A runnable task in no queue — none of the above — is
- * not a state: it is undefined. The invariant reads it (its own line left
- * out) as `task.needs_handling` (`not_blocked`), and that line is queued in
- * the same step, so the task goes straight to 確認待ち. Seen by a view, it
- * is a DevHub bug (`orchestratorService`'s anomalies): escalated, and the
- * task enqueued.
+ * There is no 放置, and no separate confirmation queue to forget a task
+ * in. A runnable task that none of the above holds is itself what is to be
+ * confirmed: the function answers 確認待ち with no place (`order` absent),
+ * so a task can never be in no state. The invariant reads that answer
+ * (`isUnconfirmed`, its own line left out) as `task.needs_handling`
+ * (`not_blocked`). Nothing checks "is it in a queue" any more.
  *
  * Precedence, when several hold: 処理中 > 確認中 > 回答待ち > 処理待ち >
  * 確認待ち > 待機. A deadline's risk (遅れ気味 / 間に合わない /
@@ -36,7 +36,7 @@ export type TaskState =
   | { readonly kind: "checking" }
   | { readonly kind: "answer" }
   | { readonly kind: "queued"; readonly order: number }
-  | { readonly kind: "pending"; readonly order: number }
+  | { readonly kind: "pending"; readonly order?: number }
   | { readonly kind: "waiting" }
   | { readonly kind: "done" };
 
@@ -60,11 +60,10 @@ export interface TaskStateFacts {
 }
 
 /**
- * The one function that decides a task's state. Undefined: a runnable
- * task in no queue, with no agent at work, gate or escalation on it — what
- * must be enqueued at once (see above), never a state.
+ * The one function that decides a task's state. Total: a runnable task
+ * nothing else holds is 確認待ち with no place (see above).
  */
-export function taskStateOf(facts: TaskStateFacts): TaskState | undefined {
+export function taskStateOf(facts: TaskStateFacts): TaskState {
   if (facts.done) return { kind: "done" };
   if (facts.atWork) return { kind: "processing" };
   if (facts.handling) return { kind: "checking" };
@@ -74,7 +73,16 @@ export function taskStateOf(facts: TaskStateFacts): TaskState | undefined {
   if (facts.eventOrder !== undefined)
     return { kind: "pending", order: facts.eventOrder };
   if (facts.waiting) return { kind: "waiting" };
-  return undefined;
+  return { kind: "pending" };
+}
+
+/**
+ * 確認待ち held by nothing but being runnable (no delivery of it waits): the
+ * task is what is to be confirmed, and the invariant says it
+ * (`not_blocked`).
+ */
+export function isUnconfirmed(state: TaskState): boolean {
+  return state.kind === "pending" && state.order === undefined;
 }
 
 /** The words of each state, as every view says them. */
@@ -92,7 +100,8 @@ export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
 export function taskStateWords(state: TaskState | undefined): string {
   if (state === undefined) return "";
   const word = TASK_STATE_WORDS[state.kind];
-  return state.kind === "queued" || state.kind === "pending"
+  return (state.kind === "queued" || state.kind === "pending") &&
+    state.order !== undefined
     ? `${word} ${String(state.order)}`
     : word;
 }

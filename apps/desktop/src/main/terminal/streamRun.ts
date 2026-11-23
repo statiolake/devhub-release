@@ -20,6 +20,7 @@ import { Buffer } from "node:buffer";
 import { spawn, type ChildProcess } from "node:child_process";
 
 import { cleanSpawnArgs } from "./cleanSpawn.js";
+import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
 import type { ChildError } from "./childRun.js";
 
 /** How much of a stream's stderr is kept: the end of it, where a reason is. */
@@ -31,6 +32,8 @@ export interface StreamSpawn {
 	readonly args: readonly string[];
 	readonly cwd: string | undefined;
 	readonly env: Readonly<Record<string, string | undefined>>;
+	/** Run on a host through its hub instead (`hubChild.ts`; `ChildRequest.hub`). */
+	readonly hub?: HubRoute;
 }
 
 /**
@@ -74,23 +77,30 @@ export interface StreamRunner {
  * it is its own process group, and it is over when its pipes are — `close`,
  * not `exit`: a descendant still holding stdout is still writing to it.
  */
-export function runStreamHere(
-	launch: StreamSpawn,
-	sink?: StreamSink,
-): StreamRun {
-	// Nothing of this process's open but its stdio (`cleanSpawn.ts`).
+function spawnStreamHere(launch: StreamSpawn): ChildProcess {
 	const program = cleanSpawnArgs(
 		launch.file,
 		launch.args,
 		launch.cwd,
 		launch.env,
 	);
-	const child: ChildProcess = spawn(program.file, [...program.args], {
+	return spawn(program.file, [...program.args], {
 		cwd: launch.cwd,
 		env: launch.env as NodeJS.ProcessEnv,
 		stdio: ["pipe", "pipe", "pipe"],
 		detached: true,
 	});
+}
+
+export function runStreamHere(
+	launch: StreamSpawn,
+	sink?: StreamSink,
+): StreamRun {
+	// Nothing of this process's open but its stdio (`cleanSpawn.ts`).
+	const child: ChildProcess | HubChild =
+		launch.hub === undefined
+			? spawnStreamHere(launch)
+			: spawnThroughHub(launch.hub, "pipe");
 	/** Its pipes are closed, so its group id may already belong to another. */
 	let closed = false;
 	let sinkOpen = sink !== undefined;
@@ -148,8 +158,13 @@ export function runStreamHere(
 		stdout: read(),
 		exit,
 		kill() {
+			if (closed) return;
+			// Through a hub there is no pid here: the hub ends the group there.
+			if (child.pid === undefined) {
+				if (launch.hub !== undefined) child.kill("SIGTERM");
+				return;
+			}
 			const pid = child.pid;
-			if (pid === undefined || closed) return;
 			try {
 				// The group, and even when the leader has exited: the program may
 				// have started children of its own (a `tail` beside a watchdog),

@@ -219,6 +219,8 @@ function machines(): {
 	a: FakeMachine;
 	b: FakeMachine;
 	runtimes: TerminalRuntimes;
+	/** The machines whose `devhub` command was asked for, in order. */
+	installs: string[];
 } {
 	const a = new FakeMachine("local", "", "/home/here", {
 		PATH: "/opt/here/bin:/usr/bin",
@@ -230,6 +232,7 @@ function machines(): {
 		"/home/there",
 		{ PATH: "/opt/there/bin:/usr/bin", LANG: "C.UTF-8" },
 	);
+	const installs: string[] = [];
 	return {
 		a,
 		b,
@@ -238,7 +241,11 @@ function machines(): {
 			effectiveSocketName: "devhub",
 			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
+			installDevhubCommand: async (host) => {
+				installs.push(host.id);
+			},
 		}),
+		installs,
 	};
 }
 
@@ -309,6 +316,42 @@ describe("one tmux adapter per machine", () => {
 		expect(there.tmuxEnv()["LANG"]).toBe("C.UTF-8");
 		expect(there.tmuxEnv()["TMPDIR"]).toBeUndefined();
 		expect(there.tmuxEnv()["TERM"]).toBe("xterm-256color");
+	});
+
+	/**
+	 * The directory every pane on a host has in front of its PATH holds the
+	 * `devhub` that reaches DevHub only once it has been installed there, so
+	 * the install comes with the adapter: a host reached for its terminals
+	 * and nothing else (no Agent there) still gets its `devhub`.
+	 */
+	it("installs a host's devhub command before its panes can exist", async () => {
+		const { a, b, installs } = machines();
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const runtimes = new TerminalRuntimes({
+			settings: { config: defaultConfig() },
+			effectiveSocketName: "devhub",
+			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
+			controlSocketPath: "/home/here/.devhub/control.sock",
+			installDevhubCommand: async (host) => {
+				installs.push(host.id);
+				await gate;
+			},
+		});
+		await runtimes.for(a);
+		let built = false;
+		const there = runtimes.for(b).then(() => {
+			built = true;
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+		// This Mac's `devhub` is the person's own: nothing is installed here.
+		expect(installs).toEqual(["ssh:build.example.com"]);
+		expect(built).toBe(false);
+		release();
+		await there;
+		expect(built).toBe(true);
 	});
 
 	/**
@@ -461,6 +504,7 @@ describe("an adapter for a machine with no tmux", () => {
 			effectiveSocketName: "devhub",
 			userTmuxConfigPath: "/home/here/.config/devhub/tmux.conf",
 			controlSocketPath: "/home/here/.devhub/control.sock",
+			installDevhubCommand: async () => {},
 		});
 		const adapter = await runtimes.for(b);
 		// Not a new predicate: the sentence `RuntimeExecutable.unavailable`

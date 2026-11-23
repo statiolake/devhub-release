@@ -271,8 +271,9 @@ print the handle (`tmux` binary, `-S` socket, session, pane) an agent drives it 
 (`send-keys -l`, `capture-pane -p`). See `docs/window-and-pages.md`. `issue assign` does what the Assign Issue
 sheet does, with every answer given: the code repository (`--repo`, a
 GitHub repository URL; left out, the task's Workspace's, else the Issue's
-own), whose clone is the one on this machine, else the one on an SSH host
-open as a Workspace — several or none is refused with each clone and its
+own), whose clone is the one it is already open in as a Workspace (on
+this machine or an SSH host alike), else, with none open, the one on this
+machine, else the one on an SSH host — several or none is refused with each clone and its
 Workspace id, and `--workspace W` names the one to use — a worktree of
 `--branch` or the clone itself (`--root`; with `--branch`, switched to it),
 the profile and its mode, and the Issue action (or `none`), whose wording

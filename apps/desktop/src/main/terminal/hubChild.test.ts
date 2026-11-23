@@ -1,0 +1,177 @@
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { runChildHere, type ChildRequest } from "./childRun.js";
+import {
+	encodeFrame,
+	FrameReader,
+	HUB_LOST,
+	HUB_UNAVAILABLE,
+	type HubRoute,
+} from "./hubChild.js";
+import { runStreamHere } from "./streamRun.js";
+
+const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
+
+/** Go is a build dependency of the app (`scripts/build-devhub-cli.mjs`). */
+function haveGo(): boolean {
+	try {
+		execFileSync("go", ["version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+describe("frames", () => {
+	it("are read back whole, however the bytes are cut", () => {
+		const bytes = Buffer.concat([
+			encodeFrame(11, 3, Buffer.from("hello")),
+			encodeFrame(13, 3, Buffer.from('{"code":0}')),
+			encodeFrame(3, 4),
+		]);
+		const reader = new FrameReader();
+		const frames = [];
+		for (let at = 0; at < bytes.byteLength; at += 3)
+			frames.push(...reader.push(bytes.subarray(at, at + 3)));
+		expect(
+			frames.map((frame) => [frame.type, frame.id, frame.payload.toString()]),
+		).toEqual([
+			[11, 3, "hello"],
+			[13, 3, '{"code":0}'],
+			[3, 4, ""],
+		]);
+	});
+});
+
+describe.runIf(haveGo())("children through a real hub", () => {
+	let dir = "";
+	let devhub = "";
+	let routes = 0;
+
+	beforeAll(() => {
+		dir = mkdtempSync(join(tmpdir(), "devhub-hub-"));
+		devhub = join(dir, "devhub");
+		execFileSync("go", ["build", "-o", devhub, "."], {
+			cwd: CLI,
+			env: { ...process.env, CGO_ENABLED: "0" },
+			stdio: "ignore",
+		});
+	}, 120_000);
+	afterAll(() => {
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	/** A hub of its own per test: the hub is what is under test. */
+	const route = (script: string, launch?: HubRoute["launch"]): HubRoute => ({
+		key: `test ${String(++routes)}`,
+		launch: launch ?? { file: devhub, args: ["__hub"], env: process.env },
+		script,
+	});
+
+	const request = (hub: HubRoute, stdin?: string): ChildRequest => ({
+		file: "unused",
+		args: [],
+		cwd: undefined,
+		env: {},
+		stdin: stdin === undefined ? undefined : Buffer.from(stdin),
+		stdoutBytes: 1 << 20,
+		stderrBytes: 1 << 20,
+		overflow: "truncate",
+		streamOutput: false,
+		hub,
+	});
+
+	it("runs a command and answers with what it said and how it ended", async () => {
+		const outcome = await runChildHere(
+			request(route("printf out; printf err >&2; exit 3")),
+		).outcome;
+		expect(outcome.kind).toBe("closed");
+		if (outcome.kind !== "closed") return;
+		expect(Buffer.from(outcome.stdout).toString()).toBe("out");
+		expect(Buffer.from(outcome.stderr).toString()).toBe("err");
+		expect(outcome.code).toBe(3);
+	});
+
+	it("hands a command its stdin", async () => {
+		const outcome = await runChildHere(request(route("cat"), "secret")).outcome;
+		expect(
+			outcome.kind === "closed" && Buffer.from(outcome.stdout).toString(),
+		).toBe("secret");
+	});
+
+	it("carries many children on one hub at once", async () => {
+		const shared = route("");
+		const outcomes = await Promise.all(
+			Array.from(
+				{ length: 20 },
+				(_, n) =>
+					runChildHere(
+						request({ ...shared, script: `sleep 0.2; echo ${String(n)}` }),
+					).outcome,
+			),
+		);
+		expect(
+			outcomes.map((one) =>
+				one.kind === "closed"
+					? Buffer.from(one.stdout).toString().trim()
+					: one.kind,
+			),
+		).toEqual(Array.from({ length: 20 }, (_, n) => String(n)));
+	});
+
+	it("streams until killed, and the kill ends it over there", async () => {
+		const run = runStreamHere({
+			file: "unused",
+			args: [],
+			cwd: undefined,
+			env: {},
+			hub: route("while :; do echo tick; sleep 0.05; done"),
+		});
+		const reader = run.stdout[Symbol.asyncIterator]();
+		const first = await reader.next();
+		expect(Buffer.from(first.value as Uint8Array).toString()).toContain("tick");
+		run.kill();
+		// Drain what was already on the way; the end follows.
+		void (async () => {
+			for (;;) if ((await reader.next()).done) return;
+		})();
+		const exit = await run.exit;
+		expect(exit.kind).toBe("closed");
+		if (exit.kind === "closed") expect(exit.signal ?? exit.code).not.toBe(0);
+	});
+
+	it("fails a child with HUB_UNAVAILABLE when the hub cannot be started", async () => {
+		const outcome = await runChildHere(
+			request(
+				route("true", { file: "/bin/sh", args: ["-c", "exit 2"], env: {} }),
+			),
+		).outcome;
+		expect(outcome.kind).toBe("spawn-error");
+		if (outcome.kind === "spawn-error")
+			expect(outcome.error.code).toBe(HUB_UNAVAILABLE);
+	});
+
+	it("fails the children it carried with HUB_LOST when the hub goes", async () => {
+		const marker = join(dir, "hub-pid");
+		// A hub that writes its pid, so the test can end it under its children.
+		const hub = route("", {
+			file: "/bin/sh",
+			args: ["-c", `echo $$ > '${marker}'; exec '${devhub}' __hub`],
+			env: process.env,
+		});
+		const running = runChildHere(request({ ...hub, script: "sleep 30" }));
+		await new Promise((done) => setTimeout(done, 300));
+		const pid = Number(execFileSync("cat", [marker]).toString("utf8").trim());
+		process.kill(pid, "SIGKILL");
+		const outcome = await running.outcome;
+		expect(outcome.kind).toBe("spawn-error");
+		if (outcome.kind === "spawn-error")
+			expect(outcome.error.code).toBe(HUB_LOST);
+	});
+});

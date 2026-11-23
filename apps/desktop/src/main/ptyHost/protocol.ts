@@ -33,6 +33,21 @@ export interface OpenSpec {
 	readonly launch: PtyLaunch;
 	/** What its popups are opened as (`control/popup.ts`), in a pty. */
 	readonly popupLaunch?: PtyLaunch;
+	/**
+	 * The client's place in the pool (`host.ts`): one client per session,
+	 * kept whatever is on screen and handed to whichever page shows it.
+	 * Absent: the page's own client, ended with it.
+	 */
+	readonly pool?: string;
+}
+
+/** A pooled client with no page yet: started so that it is there. */
+export interface WarmSpec {
+	readonly pool: string;
+	readonly surfaceKey: string;
+	readonly size: TerminalSize;
+	readonly launch: PtyLaunch;
+	readonly popupLaunch?: PtyLaunch;
 }
 
 export type ToPtyHost =
@@ -42,6 +57,10 @@ export type ToPtyHost =
 	| { readonly type: "page"; readonly page: number; readonly viewLabel: string }
 	| { readonly type: "page-gone"; readonly page: number }
 	| { readonly type: "open"; readonly rid: number; readonly spec: OpenSpec }
+	/** Start the pooled client if there is none; answered `opened`/`open-failed`. */
+	| { readonly type: "warm"; readonly rid: number; readonly spec: WarmSpec }
+	/** End the pooled client: its session is going, or nothing wants it. */
+	| { readonly type: "cool"; readonly pool: string }
 	| {
 			readonly type: "stop";
 			readonly id: string;
@@ -63,6 +82,13 @@ export type FromPtyHost =
 	| {
 			readonly type: "ended";
 			readonly id: string;
+			readonly reason: ExitReason;
+	  }
+	/** A pooled client ended (its session did, or it was cooled). */
+	| {
+			readonly type: "pool-ended";
+			readonly pool: string;
+			readonly surfaceKey: string;
 			readonly reason: ExitReason;
 	  }
 	/**

@@ -47,6 +47,12 @@ import { decodeLine, Reader, threadListResponse } from "./codex/decode.js";
 import type { ThreadListParams } from "./codex/protocol/v2/ThreadListParams.js";
 import type { ThreadSourceKind } from "./codex/protocol/v2/ThreadSourceKind.js";
 import { failureText } from "../../../model/wire.js";
+import {
+	opencodePaneSession,
+	opencodePastSessions,
+	opencodePreview,
+	parseOpencodeListing,
+} from "./opencode/sessions.js";
 
 /** One earlier session, as the resume picker lists it. */
 export interface PastSession {
@@ -149,7 +155,10 @@ export interface PreviewLine {
 	readonly text: string;
 }
 
-type ResumableKind = Extract<AgentProfile["kind"], "claude" | "codex">;
+type ResumableKind = Extract<
+	AgentProfile["kind"],
+	"claude" | "codex" | "opencode"
+>;
 
 /** How each CLI's terminal mode is told to go on with a session. */
 export function resumeArgs(
@@ -161,6 +170,10 @@ export function resumeArgs(
 			return ["--resume", session];
 		case "codex":
 			return ["resume", session];
+		case "opencode":
+			// The TUI's own `--session`; a GUI Agent's host takes it out of
+			// `acp`'s argv, and the adapter names the session in the handshake.
+			return ["--session", session];
 		default:
 			throw new Error(`a ${kind} Agent has no sessions to resume`);
 	}
@@ -218,6 +231,14 @@ function sessionArgumentsAt(
 			if (arg !== "resume") return 0;
 			if (next === "--last") return 2;
 			return withValue;
+		case "opencode":
+			// The TUI's `--session <id>`, `--continue` and `--fork`, and the
+			// cut a rewind starts a GUI Agent's host on (`OPENCODE_FORK_ARG`).
+			if (["--continue", "-c", "--fork"].includes(arg)) return 1;
+			if (arg.startsWith("--session=")) return 1;
+			if (arg === "--session" || arg === "-s") return withValue;
+			if (arg === OPENCODE_FORK_ARG) return 3;
+			return 0;
 		default:
 			throw new Error(`a ${kind} Agent has no sessions to pick`);
 	}
@@ -228,11 +249,19 @@ export function resumedSession(
 	kind: AgentProfile["kind"],
 	args: readonly string[],
 ): string | undefined {
-	if (kind !== "claude" && kind !== "codex") return undefined;
+	if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
+		return undefined;
 	const session = args.at(-1);
 	if (args.length < 2 || session === undefined) return undefined;
 	return args.at(-2) === resumeArgs(kind, session)[0] ? session : undefined;
 }
+
+/**
+ * The argument a rewind of an OpenCode GUI Agent starts its host on, before
+ * the session and the message to cut it at: `guiAgentCli` forks the session
+ * there before `opencode acp` starts.
+ */
+export const OPENCODE_FORK_ARG = "--devhub-fork-at";
 
 /** A Codex launch's argv in `app-server` mode, and the thread it resumes. */
 export function codexStructuredArgs(args: readonly string[]): {
@@ -272,12 +301,19 @@ export async function listPastSessions(
 	const listed =
 		kind === "claude"
 			? await listClaudeSessions(runtime, profile, cwd, scope, repository)
-			: await listCodexSessions(runtime, profile, {
-					cwd,
-					scope,
-					sourceKinds: undefined,
-					repository,
-				});
+			: kind === "opencode"
+				? opencodePastSessions(
+						await listOpencode(runtime, profile, cwd),
+						cwd,
+						repository?.worktrees.map((worktree) => worktree.path) ?? [],
+						LISTED,
+					)
+				: await listCodexSessions(runtime, profile, {
+						cwd,
+						scope,
+						sourceKinds: undefined,
+						repository,
+					});
 	const placed =
 		repository === undefined
 			? listed
@@ -399,6 +435,18 @@ export async function previewPastSession(
 		throw new Error(`${JSON.stringify(id)} is not a session id`);
 	}
 	const kind = resumableKind(profile.kind);
+	if (kind === "opencode") {
+		return opencodePreview(
+			await opencodeCommand(
+				runtime,
+				profile,
+				cwd,
+				["export", id],
+				`DevHub could not export OpenCode session ${id}`,
+			),
+			PREVIEWED,
+		).map(shortened);
+	}
 	const answer = await askMachine(
 		runtime,
 		`DevHub could not read the end of session ${id}`,
@@ -561,7 +609,8 @@ export async function codexHome(
  *   the threads it is writing — with its modification time and first line
  *   (`session_meta`: the thread's id and what started it). Every process
  *   looked at is a `proc` record too (its command), and what could not be
- *   looked at a `note`, so that a pane with no thread says what was there.
+ *   looked at a `note`, so that a pane with no thread says what was there;
+ * - `opencode`: only the `proc` records, for `opencodePaneSession`.
  *
  * Each record is a header line — kind, pid, modification time, path (a
  * `proc`'s command, a `note`'s text), by tabs — and the file's first line
@@ -608,6 +657,7 @@ fi
 printf '%s\\n' "$tree" | while read -r pid comm; do
 	printf 'proc\\t%s\\t\\t%s\\n\\n' "$pid" "$comm"
 done
+[ "$kind" = opencode ] && exit 0
 rollouts() { awk -v p="$1" '/\\/rollout-[^\\/]*\\.jsonl$/ { print p "\\t" $0 }'; }
 if [ -d /proc/self/fd ] && [ "$files" != lsof ]; then
 	open=$(printf '%s\\n' "$tree" | while read -r pid comm; do
@@ -754,6 +804,10 @@ async function paneRecords(
  * Nothing of it is kept: each ask looks again, so a thread that was not open
  * yet a moment ago is found the next time.
  *
+ * OpenCode: the session of the Agent's directory (`directory`) written last,
+ * while an OpenCode runs in the pane (`opencodePaneSession`): OpenCode keeps
+ * no record of which session a running TUI is in.
+ *
  * `files` = `lsof` reads open files with `lsof` (as on macOS) where there is
  * `/proc` too; for its tests.
  */
@@ -762,8 +816,27 @@ export async function terminalSession(
 	profile: SessionProfile,
 	panePid: number,
 	files: "auto" | "lsof" = "auto",
+	directory?: string,
 ): Promise<string> {
-	if (resumableKind(profile.kind) === "claude") {
+	const kind = resumableKind(profile.kind);
+	if (kind === "opencode") {
+		if (directory === undefined) {
+			throw new Error(
+				"an OpenCode terminal's session is told by its directory",
+			);
+		}
+		const records = await paneRecords(runtime, "opencode", panePid, "", files);
+		const cwd = await runtime.realpath(directory);
+		return opencodePaneSession(
+			records
+				.filter((record) => record.kind === "proc")
+				.map((record) => record.path),
+			await listOpencode(runtime, profile, cwd),
+			cwd,
+			`pane pid ${String(panePid)}${runtime.where}`,
+		);
+	}
+	if (kind === "claude") {
 		const sessions = `${await claudeConfigDirectory(runtime, profile)}/sessions`;
 		const [outermost] = await paneRecords(runtime, "claude", panePid, sessions);
 		if (outermost === undefined) {
@@ -943,6 +1016,66 @@ function askMachine(
 
 /** How many sessions a listing offers. */
 const LISTED = 50;
+
+// ---------------------------------------------------------------------------
+// OpenCode.
+
+/**
+ * `opencode <args>` run in `cwd` with the profile's environment, as its
+ * stdout: OpenCode's documented commands are how its sessions are read.
+ */
+async function opencodeCommand(
+	runtime: Runtime,
+	profile: SessionProfile,
+	cwd: string,
+	args: readonly string[],
+	what: string,
+): Promise<string> {
+	const answer = await askMachine(
+		runtime,
+		what,
+	)({
+		argv: [profile.command, ...args],
+		cwd,
+		env: {
+			...(await runtime.environment()),
+			...Object.fromEntries(profile.env),
+		},
+		deadline: OperationDeadline.in(30_000),
+		cancel: new CancellationToken(),
+		limits: {
+			stdoutBytes: 64 * 1024 * 1024,
+			stderrBytes: 64 * 1024,
+			overflow: {
+				kind: "fail",
+				failure: () => new Error(`${what}: it printed more than DevHub reads`),
+			},
+		},
+	});
+	if (answer.code !== 0) {
+		throw new SessionsUnreadable(
+			`${what}${runtime.where}: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+		);
+	}
+	return answer.stdout.toString("utf8");
+}
+
+/** The sessions of the project `cwd` is in (`opencode session list`). */
+async function listOpencode(
+	runtime: Runtime,
+	profile: SessionProfile,
+	cwd: string,
+): Promise<ReturnType<typeof parseOpencodeListing>> {
+	return parseOpencodeListing(
+		await opencodeCommand(
+			runtime,
+			profile,
+			cwd,
+			["session", "list", "--format", "json"],
+			"opencode did not list its sessions",
+		),
+	);
+}
 
 // ---------------------------------------------------------------------------
 // Claude.

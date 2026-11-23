@@ -41,7 +41,12 @@ export type AgentControlStateWire =
 			readonly kind: "stop-failed";
 			readonly diagnostic: CloseDiagnosticWire;
 	  };
-export type AgentProfileKindWire = "codex" | "claude" | "cursor" | "custom";
+export type AgentProfileKindWire =
+	| "codex"
+	| "claude"
+	| "cursor"
+	| "opencode"
+	| "custom";
 /**
  * How an Agent is shown: its CLI's own screen in a terminal, or DevHub's
  * conversation view. Mirrors `AgentPresentation`.
@@ -439,6 +444,12 @@ export type AppErrorCodeWire =
 	 */
 	| "terminal_socket_unusable"
 	/**
+	 * The `devhub` command could not be put on a machine, or cannot reach
+	 * DevHub from there: its panes have no `devhub`. The detail names the
+	 * machine and why.
+	 */
+	| "terminal_launcher_unavailable"
+	/**
 	 * The state file was from an older DevHub and moving it forward changed
 	 * something the person did not do — a Workspace merged into another,
 	 * Agents removed. Nothing failed; it is said because it happened without
@@ -566,6 +577,8 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 		"The terminal session DevHub needs is not the one that is there.",
 	terminal_socket_path_too_long: "The terminal socket path is too long.",
 	terminal_socket_unusable: "DevHub cannot use the terminal socket.",
+	terminal_launcher_unavailable:
+		"The devhub command is not available in this machine's terminals.",
 	api_billing_switched: "A Claude Agent's billing changed.",
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	input_source_unavailable:

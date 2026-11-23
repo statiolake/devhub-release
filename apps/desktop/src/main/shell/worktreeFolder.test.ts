@@ -34,8 +34,7 @@ import {
 const command: GitCommand = {
 	runtime: localRuntime(),
 	git: "git",
-	environment: {
-		...process.env,
+	addedEnvironment: {
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_SYSTEM: "/dev/null",
 		GIT_AUTHOR_NAME: "DevHub Test",

@@ -176,7 +176,8 @@ function decodeRecord(entry: unknown): SessionMetaRecord | undefined {
   if (typeof entry !== "object" || entry === null) return undefined;
   const { kind, session, meta, managed, model, name, named, at } =
     entry as Record<string, unknown>;
-  if (kind !== "claude" && kind !== "codex") return undefined;
+  if (kind !== "claude" && kind !== "codex" && kind !== "opencode")
+    return undefined;
   if (typeof session !== "string" || !SESSION_ID.test(session))
     return undefined;
   if (typeof at !== "number" || !Number.isFinite(at)) return undefined;

@@ -17,9 +17,10 @@
  * process the child happens to be a child of.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 import { cleanSpawnArgs } from "./cleanSpawn.js";
+import { spawnThroughHub, type HubChild, type HubRoute } from "./hubChild.js";
 
 /** What to run, as plain data: it crosses to the process host as it is. */
 export interface ChildRequest {
@@ -35,6 +36,11 @@ export interface ChildRequest {
 	readonly overflow: "truncate" | "fail";
 	/** Whether the caller wants each chunk as it arrives (`onOutput`). */
 	readonly streamOutput: boolean;
+	/**
+	 * Run on a host through its hub (`hubChild.ts`) instead of as `file`:
+	 * `file` and `args` are then not started.
+	 */
+	readonly hub?: HubRoute;
 }
 
 /** How a run ended. */
@@ -79,6 +85,21 @@ function childError(error: NodeJS.ErrnoException): ChildError {
  * The child is its own process group, so a provider that forks (tmux does)
  * can be terminated as a whole rather than leaving a descendant holding a pipe.
  */
+function spawnHere(request: ChildRequest): ChildProcess {
+	const program = cleanSpawnArgs(
+		request.file,
+		request.args,
+		request.cwd,
+		request.env,
+	);
+	return spawn(program.file, [...program.args], {
+		cwd: request.cwd,
+		env: request.env as NodeJS.ProcessEnv,
+		stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+		detached: true,
+	});
+}
+
 export function runChildHere(
 	request: ChildRequest,
 	onOutput?: (chunk: Uint8Array) => void,
@@ -86,18 +107,13 @@ export function runChildHere(
 	// Started with nothing of this process's open but its stdio
 	// (`cleanSpawn.ts`): what it starts in turn — the tmux server — lives far
 	// longer than this process's descriptors should.
-	const program = cleanSpawnArgs(
-		request.file,
-		request.args,
-		request.cwd,
-		request.env,
-	);
-	const child = spawn(program.file, [...program.args], {
-		cwd: request.cwd,
-		env: request.env as NodeJS.ProcessEnv,
-		stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-		detached: true,
-	});
+	const child: ChildProcess | HubChild =
+		request.hub === undefined
+			? spawnHere(request)
+			: spawnThroughHub(
+					request.hub,
+					request.stdin === undefined ? "none" : "pipe",
+				);
 	// Both are pipes by construction, three lines above. If they are not, the
 	// child is not the child this function was asked to run and there is
 	// nothing to read: say so rather than reading nothing for the whole budget

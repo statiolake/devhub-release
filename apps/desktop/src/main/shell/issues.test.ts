@@ -33,8 +33,7 @@ import { CancellationToken } from "../terminal/ports.js";
 const GIT: GitCommand = {
 	runtime: localRuntime(),
 	git: "git",
-	environment: {
-		...process.env,
+	addedEnvironment: {
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_SYSTEM: "/dev/null",
 	},
@@ -349,7 +348,70 @@ describe("the clone issue assign works in", () => {
 		);
 	});
 
-	it("is refused, naming them and the Workspaces they are open in, when this machine has several — a host's is not taken instead", () => {
+	it("is the host's clone open as a Workspace, over this machine's that is not", () => {
+		const remote = clone(
+			{ kind: "ssh", host: "devbox", path: "/home/u/widget" },
+			[{ kind: "ssh", host: "devbox", path: "/home/u/widget_feature_1" }],
+		);
+		expect(
+			cloneForAssignment(
+				WIDGET,
+				[here("/src/widget"), remote],
+				[
+					{
+						id: "w-remote",
+						place: {
+							kind: "ssh",
+							host: "devbox",
+							path: "/home/u/widget_feature_1",
+						},
+					},
+				],
+				undefined,
+			),
+		).toEqual({ kind: "ssh", host: "devbox", path: "/home/u/widget" });
+	});
+
+	it("is the one open clone, however many of its worktrees are open", () => {
+		const local = clone({ kind: "local", path: "/src/widget" }, [
+			{ kind: "local", path: "/src/widget_feature_1" },
+		]);
+		expect(
+			cloneForAssignment(
+				WIDGET,
+				[local, here("/other/widget")],
+				[
+					{ id: "w-1", place: { kind: "local", path: "/src/widget" } },
+					{
+						id: "w-2",
+						place: { kind: "local", path: "/src/widget_feature_1" },
+					},
+				],
+				undefined,
+			),
+		).toEqual({ kind: "local", path: "/src/widget" });
+	});
+
+	it("is refused, naming them and their Workspaces, when it is open in several clones", () => {
+		expect(() =>
+			cloneForAssignment(
+				WIDGET,
+				[here("/src/widget"), on("devbox", "/home/u/widget")],
+				[
+					{ id: "w-1", place: { kind: "local", path: "/src/widget" } },
+					{
+						id: "w-2",
+						place: { kind: "ssh", host: "devbox", path: "/home/u/widget" },
+					},
+				],
+				undefined,
+			),
+		).toThrow(
+			"example/widget is open as a Workspace in 2 clones, and issue assign does not pick one: /src/widget (Workspace w-1), devbox:/home/u/widget (Workspace w-2). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
+		);
+	});
+
+	it("is refused, naming them, when none is open and this machine has several — a host's is not taken instead", () => {
 		expect(() =>
 			cloneForAssignment(
 				WIDGET,
@@ -358,33 +420,24 @@ describe("the clone issue assign works in", () => {
 					here("/other/widget"),
 					on("devbox", "/home/u/widget"),
 				],
-				[{ id: "w-1", place: { kind: "local", path: "/src/widget" } }],
+				[],
 				undefined,
 			),
 		).toThrow(
-			"example/widget has 2 clones on this machine, and issue assign does not pick one: /src/widget (Workspace w-1), /other/widget (no open Workspace). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
+			"example/widget has 2 clones on this machine, and issue assign does not pick one: /src/widget (no open Workspace), /other/widget (no open Workspace). Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.",
 		);
 	});
 
-	it("is refused, naming them with their hosts, when only hosts have it and several do", () => {
+	it("is refused, naming them with their hosts, when none is open, only hosts have it and several do", () => {
 		expect(() =>
 			cloneForAssignment(
 				WIDGET,
 				[on("devbox", "/home/u/widget"), on("buildbox", "/srv/widget")],
-				[
-					{
-						id: "w-2",
-						place: { kind: "ssh", host: "devbox", path: "/home/u/widget" },
-					},
-					{
-						id: "w-3",
-						place: { kind: "ssh", host: "buildbox", path: "/srv/widget" },
-					},
-				],
+				[],
 				undefined,
 			),
 		).toThrow(
-			/^example\/widget has 2 clones on SSH hosts, and issue assign does not pick one: devbox:\/home\/u\/widget \(Workspace w-2\), buildbox:\/srv\/widget \(Workspace w-3\)\./u,
+			/^example\/widget has 2 clones on SSH hosts, and issue assign does not pick one: devbox:\/home\/u\/widget \(no open Workspace\), buildbox:\/srv\/widget \(no open Workspace\)\./u,
 		);
 	});
 

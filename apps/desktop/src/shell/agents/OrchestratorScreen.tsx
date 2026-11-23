@@ -984,10 +984,28 @@ const PlanGraphView = memo(function PlanGraphView({
       </svg>
       {graph.nodes.map((node) => {
         const flags = nodeFlags(node);
+        const nodeTask =
+          node.taskId === undefined ? undefined : tasks.get(node.taskId);
         const body = (
           <>
             <span className="orchestrator-node-head">
               <span className="orchestrator-node-id">{node.label}</span>
+              {/* Its agents' work states, as the sidebar draws them: seen
+                  here without opening it (the popover's pills jump). */}
+              {(nodeTask?.agents ?? [])
+                .filter((one) => one.live && one.status !== undefined)
+                .map((one) => (
+                  <span
+                    key={one.agentId}
+                    className="orchestrator-node-agent"
+                    title={`${one.name}: ${one.status}`}
+                  >
+                    <StatusMark
+                      status={one.status as AgentStatus}
+                      unread={undefined}
+                    />
+                  </span>
+                ))}
               <span className="orchestrator-node-state">
                 {nodeStateWords(node)}
               </span>
@@ -1306,6 +1324,10 @@ function GraphPopover({
       scroller.removeEventListener("scroll", onScroll);
     };
   }, [entry, node.ref]);
+  /** Placed once: from then on a pane with no size is a page away. */
+  const placed = useRef(false);
+  /** Focus goes in once, when it opens: a later re-place must not take it. */
+  const focused = useRef(false);
   const right = node.x + NODE_WIDTH + 10;
   const [place, setPlace] = useState({
     left: right,
@@ -1317,37 +1339,60 @@ function GraphPopover({
     const element = box.current;
     const pane = element?.closest<HTMLElement>(".orchestrator-graph");
     const canvas = element?.parentElement;
-    if (!element || !pane || !canvas) return;
-    // What the pane shows, in the diagram's own coordinates.
-    const shown = pane.getBoundingClientRect();
-    const origin = canvas.getBoundingClientRect();
-    const view = {
-      left: shown.left - origin.left + 8,
-      right: shown.right - origin.left - 8,
-      top: shown.top - origin.top + 8,
-      bottom: shown.bottom - origin.top - 8,
+    if (!element || !pane || !canvas) return undefined;
+    const lay = (focus: boolean) => {
+      // What the pane shows, in the diagram's own coordinates.
+      const shown = pane.getBoundingClientRect();
+      // A pane not laid out (its page hidden, or not yet sized) shows nothing to
+      // place by: measured now the popover would be a sliver, kept after the
+      // page comes back. The pane's resize places it again.
+      if (placed.current && (shown.width <= 16 || shown.height <= 16)) return;
+      placed.current = true;
+      const origin = canvas.getBoundingClientRect();
+      const view = {
+        left: shown.left - origin.left + 8,
+        right: shown.right - origin.left - 8,
+        top: shown.top - origin.top + 8,
+        bottom: shown.bottom - origin.top - 8,
+      };
+      const width = Math.max(
+        Math.min(280, view.right - view.left),
+        Math.min(POPOVER_WIDTH, view.right - view.left),
+      );
+      const maxHeight = Math.max(160, view.bottom - view.top);
+      // Right of the node; else left of it; else over it, inside the view.
+      const left =
+        right + width <= view.right
+          ? right
+          : node.x - 10 - width >= view.left
+            ? node.x - 10 - width
+            : Math.max(view.left, view.right - width);
+      // Measured at the size it is about to take, so its foot stays shown.
+      element.style.width = `${width}px`;
+      element.style.maxHeight = `${maxHeight}px`;
+      const height = Math.min(element.offsetHeight, maxHeight);
+      const top = Math.max(view.top, Math.min(node.y, view.bottom - height));
+      setPlace({ left, top, width, maxHeight });
+      // Only the first placement takes focus. A board update that moves the
+      // node or widens the canvas places it again: that must not pull focus
+      // from the answer being typed (to the body or a pill, which a space presses).
+      if (focus && !focused.current) {
+        focused.current = true;
+        element
+          .querySelector<HTMLElement>("textarea, button, [tabindex]")
+          ?.focus({ preventScroll: true });
+      }
     };
-    const width = Math.max(
-      Math.min(280, view.right - view.left),
-      Math.min(POPOVER_WIDTH, view.right - view.left),
-    );
-    const maxHeight = Math.max(160, view.bottom - view.top);
-    // Right of the node; else left of it; else over it, inside the view.
-    const left =
-      right + width <= view.right
-        ? right
-        : node.x - 10 - width >= view.left
-          ? node.x - 10 - width
-          : Math.max(view.left, view.right - width);
-    // Measured at the size it is about to take, so its foot stays shown.
-    element.style.width = `${width}px`;
-    element.style.maxHeight = `${maxHeight}px`;
-    const height = Math.min(element.offsetHeight, maxHeight);
-    const top = Math.max(view.top, Math.min(node.y, view.bottom - height));
-    setPlace({ left, top, width, maxHeight });
-    element.querySelector<HTMLElement>("textarea, button, [tabindex]")?.focus({
-      preventScroll: true,
+    lay(true);
+    // The pane gone and come back (another page, the window resized): the
+    // popover is placed in what the pane shows now.
+    const watch = new ResizeObserver(() => {
+      lay(false);
     });
+    watch.observe(pane);
+    return () => {
+      watch.disconnect();
+    };
   }, [node.y, node.x, right, canvasWidth]);
   useEffect(() => {
     const away = (event: MouseEvent) => {
@@ -2080,7 +2125,11 @@ function QuestionDetails({
         </details>
       </div>
       <div className="orchestrator-popover-answer">
-        <AnswerComposer escalation={question} onAnswered={onAnswered} />
+        <AnswerComposer
+          key={question.id}
+          escalation={question}
+          onAnswered={onAnswered}
+        />
         <button
           type="button"
           className="orchestrator-popover-open"

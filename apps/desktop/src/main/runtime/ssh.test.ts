@@ -1611,6 +1611,62 @@ describe("the sessions in flight through one master", () => {
 		expect(sessions.held).toBe(0);
 	});
 
+	it("still runs commands when long-lived sessions fill the limit", async () => {
+		// Three Agents' journals and three terminals once held all six slots,
+		// and every command — the messages to the Agents among them — waited
+		// six and a half minutes for one of them to close.
+		const sessions = new MuxSessions(6);
+		const longLived = Array.from({ length: 6 }, () => sessions.take());
+		const settle = () => new Promise<void>((done) => setImmediate(done));
+		const started: number[] = [];
+		const releases: (() => void)[] = [];
+		const commands = [1, 2, 3].map(async (n) => {
+			const release = await sessions.acquire();
+			started.push(n);
+			releases.push(release);
+		});
+		await settle();
+		// Two go however full the master is; the third waits for one of them.
+		expect(started).toEqual([1, 2]);
+		expect(sessions.waiting).toBe(1);
+		// A long-lived session closing does not let a third command past: the
+		// master is still at its limit.
+		longLived[0]?.();
+		await settle();
+		expect(started).toEqual([1, 2]);
+		releases[0]?.();
+		await Promise.all(commands);
+		expect(started).toEqual([1, 2, 3]);
+		for (const release of [...releases, ...longLived]) release();
+		expect(sessions.held).toBe(0);
+		expect(sessions.waiting).toBe(0);
+	});
+
+	it("lets a queued command through when a long-lived session closing frees a slot", async () => {
+		const sessions = new MuxSessions(3);
+		const longLived = [sessions.take(), sessions.take()];
+		const settle = () => new Promise<void>((done) => setImmediate(done));
+		const first = await Promise.all([sessions.acquire(), sessions.acquire()]);
+		let third = false;
+		const queued = sessions.acquire().then((release) => {
+			third = true;
+			return release;
+		});
+		await settle();
+		expect(third).toBe(false);
+		// Four held of three: one closing still leaves the master at its limit.
+		longLived[0]?.();
+		await settle();
+		expect(third).toBe(false);
+		// The second takes it below, and the queued command goes.
+		longLived[1]?.();
+		await settle();
+		expect(third).toBe(true);
+		(await queued)();
+		for (const release of first) release();
+		expect(sessions.held).toBe(0);
+	});
+
 	it("counts a slot given back twice as given back once", () => {
 		// A pty's exit can be reported more than once, and a release that ran
 		// twice would quietly let two extra sessions onto the connection.

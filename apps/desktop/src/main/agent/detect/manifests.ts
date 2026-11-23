@@ -6,6 +6,7 @@
  * `src/detect/manifests/codex.toml` (version 2026.08.09.1) and
  * `src/detect/manifests/cursor.toml` (version 2026.08.03.1), licensed under the
  * Apache License, Version 2.0. See `distribution/THIRD-PARTY-NOTICES.txt`.
+ * The OpenCode manifest is DevHub's own; herdr has none.
  *
  * They are TypeScript rather than TOML on purpose. herdr's manifests are data
  * because herdr updates them from a server at runtime; DevHub does not, so a
@@ -559,6 +560,57 @@ export const CURSOR: Manifest = {
 };
 
 /**
+ * OpenCode (`opencode`).
+ *
+ * DevHub's own, written against captures of 1.19.6
+ * (`opencodeScreens.fixture.ts`). Nothing here reads the title: OpenCode sets
+ * it to the last tool it ran and leaves it there after the turn.
+ *
+ * The idle rule asks for the prompt box drawn empty (or showing its
+ * placeholder) right above its bottom border, with the footer's
+ * `ctrl+p commands` and without `esc interrupt`. A draft in the box, a menu
+ * over it, or a permission card in its place matches nothing, so the row reads
+ * `?` and the injection queue does not type over it.
+ */
+export const OPENCODE: Manifest = {
+	id: "opencode",
+	version: "2026.11.23.1",
+	rules: [
+		{
+			id: "permission_card",
+			state: "blocked",
+			priority: 300,
+			region: bottomNonEmptyLines(12),
+			visibleBlocker: true,
+			contains: ["permission required", "allow once", "reject"],
+		},
+		{
+			id: "interrupt_footer_working",
+			state: "working",
+			priority: 200,
+			region: bottomNonEmptyLines(2),
+			visibleWorking: true,
+			contains: ["esc interrupt"],
+		},
+		{
+			id: "empty_prompt_box_idle",
+			state: "idle",
+			priority: 100,
+			region: bottomNonEmptyLines(8),
+			visibleIdle: true,
+			contains: ["ctrl+p commands"],
+			regex: [
+				/┃[ \t]*\n[ \t]*┃(?:[ \t]*|[ \t]+Ask anything…[^\n]*)\n[ \t]*┃[ \t]*\n[ \t]*┃[ \t]+\S[^\n]*·[^\n]*\n[ \t]*╹▀/u,
+			],
+			not: [
+				{ contains: ["esc interrupt"] },
+				{ contains: ["permission required"] },
+			],
+		},
+	],
+};
+
+/**
  * The manifest for a profile kind, or nothing.
  *
  * Nothing is the answer for `custom`, and it is a permanent one: a profile that
@@ -570,5 +622,6 @@ export function manifestFor(kind: string): Manifest | undefined {
 	if (kind === "claude") return CLAUDE;
 	if (kind === "codex") return CODEX;
 	if (kind === "cursor") return CURSOR;
+	if (kind === "opencode") return OPENCODE;
 	return undefined;
 }

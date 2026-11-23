@@ -779,6 +779,7 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "tmux_session_conflict":
     case "terminal_socket_path_too_long":
     case "terminal_socket_unusable":
+    case "terminal_launcher_unavailable":
       return "terminal";
     default:
       return "app";
@@ -813,6 +814,9 @@ export function errorWireAt(
     code === "neovim_config_incomplete" ||
     code === "terminal_needs_agent" ||
     code === "terminal_needs_agent_view" ||
+    // Installed once per machine per run: there is no later attempt for a
+    // button to start, and the detail says what to fix.
+    code === "terminal_launcher_unavailable" ||
     // Pressing the chord again is the retry, and it goes further back.
     code === "closed_not_reopened" ||
     // The link is the person's to open again; trying again here leads to

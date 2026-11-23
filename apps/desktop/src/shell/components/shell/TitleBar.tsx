@@ -232,7 +232,7 @@ export function TitleBar({
       <div className="title-bar-trailing">
         <button
           type="button"
-          className="title-bar-button"
+          className="title-bar-button title-bar-keep-awake"
           aria-label="Keep Awake"
           aria-pressed={keepAwake}
           title={
@@ -245,6 +245,9 @@ export function TitleBar({
           }}
         >
           <KeepAwakeMark />
+          <span className="title-bar-keep-awake-label">
+            {keepAwake ? "Awake ON" : "Awake OFF"}
+          </span>
         </button>
         <button
           type="button"

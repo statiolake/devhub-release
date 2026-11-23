@@ -143,7 +143,7 @@ describe("parsing", () => {
     ).toBe("invalid_type");
   });
 
-  it("offers the three agents DevHub knows how to start", () => {
+  it("offers the four agents DevHub knows how to start", () => {
     expect(
       defaultConfig().agentProfiles.map((profile) => [
         profile.id,
@@ -156,6 +156,7 @@ describe("parsing", () => {
       // A screen manifest now, so a kind of its own — and a command that is
       // deliberately not the kind's name, because `cursor` is the editor.
       ["cursor", "cursor", "cursor-agent"],
+      ["opencode", "opencode", "opencode"],
     ]);
   });
 

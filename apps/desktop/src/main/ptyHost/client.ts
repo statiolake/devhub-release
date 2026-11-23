@@ -34,7 +34,11 @@ import {
 } from "../../ipc/terminal.js";
 import { electron } from "../electron.js";
 import { APP_ROOT } from "../shell/appRoot.js";
-import type { HostedOpen, HostedPtys } from "../terminal/attachments.js";
+import type {
+	HostedOpen,
+	HostedPtys,
+	HostedWarm,
+} from "../terminal/attachments.js";
 import type { FromPtyHost, ToPtyHost } from "./protocol.js";
 
 export const MAX_RESTARTS = 3;
@@ -139,6 +143,9 @@ export class PtyHostClient implements HostedPtys {
 	/** Every client the host of this generation was asked to start and has not ended. */
 	readonly #clients = new Set<string>();
 	readonly #ended = new Set<(id: string, reason: ExitReason) => void>();
+	readonly #poolEnded = new Set<
+		(pool: string, surfaceKey: string, reason: ExitReason) => void
+	>();
 	readonly #sockets = new Set<NeovimSocketListener>();
 	#nextRequest = 1;
 	#nextPage = 1;
@@ -271,6 +278,10 @@ export class PtyHostClient implements HostedPtys {
 					});
 				return;
 			}
+			case "pool-ended":
+				for (const listener of this.#poolEnded)
+					listener(message.pool, message.surfaceKey, message.reason);
+				return;
 			case "ended":
 				if (!this.#clients.delete(message.id)) return;
 				for (const listener of this.#ended)
@@ -297,6 +308,8 @@ export class PtyHostClient implements HostedPtys {
 		for (const id of clients) {
 			for (const listener of this.#ended) listener(id, "detached");
 		}
+		// The pool went with the host: whoever keeps it warm starts it again.
+		for (const listener of this.#poolEnded) listener("*", "*", "detached");
 		const pages = [...this.#ports.entries()];
 		this.#ports.clear();
 		for (const [page, port] of pages) {
@@ -381,9 +394,36 @@ export class PtyHostClient implements HostedPtys {
 					...(spec.popupLaunch === undefined
 						? {}
 						: { popupLaunch: spec.popupLaunch }),
+					...(spec.pool === undefined ? {} : { pool: spec.pool }),
 				},
 			});
 		});
+	}
+
+	/** Start a pooled client with no page, if the host has none for `pool`. */
+	warmPool(spec: HostedWarm): Promise<void> {
+		if (!this.available) {
+			return Promise.reject(new TerminalFailure("host_restarted"));
+		}
+		const host = this.#hostNow();
+		const rid = this.#nextRequest++;
+		return new Promise<void>((resolve, reject) => {
+			this.#pending.set(rid, { resolve: () => resolve(), reject });
+			host.postMessage({ type: "warm", rid, spec });
+		});
+	}
+
+	/** End a pooled client. */
+	coolPool(pool: string): void {
+		this.#host?.postMessage({ type: "cool", pool });
+	}
+
+	/** A pooled client ended: its session did, it was cooled, or the host went. */
+	onPoolEnded(
+		listener: (pool: string, surfaceKey: string, reason: ExitReason) => void,
+	): () => void {
+		this.#poolEnded.add(listener);
+		return () => this.#poolEnded.delete(listener);
 	}
 
 	stop(id: string, reason: ExitReason): void {

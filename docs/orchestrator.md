@@ -400,6 +400,12 @@ is, what it is about, who works on it and what is next.
   with it. `task edit T --memo` replaces it.
 - **Done** once the orchestrator completes it (`task done T [--note]`); an
   open question on it is withdrawn with it (`タスク完了で取り下げ`).
+  **Refused while it links an open Issue or pull request** — or one whose
+  state DevHub has not read yet: worked out from the links' states each
+  time, in the one place a task is completed, and the refusal names each
+  such link. Work given up (a duplicate, merged into another, not done) is
+  unlinked first (`task unlink T <URL>`) or its Issue closed, never
+  completed silently.
 
 **Its status is derived, never stored** — one of three while it is open,
 plus done:
@@ -729,10 +735,13 @@ state, never a state.
   run or queued (処理中 / 処理待ち), a gate or an edge (待機), an escalation
   (回答待ち), the task done, or another enqueue until the ladder's
   escalation lands — so no runnable task is ever in no queue.
-- **The defensive check** (`#checkUnqueued`, after every observation): a
-  runnable task found in no queue all the same has no state on any view,
-  and is a DevHub bug: escalated (「DevHub の不具合: …」, below) and its
-  line enqueued at once.
+- **No check for "in no queue"**: the state is computed, not stored
+  (`taskStateOf`, total). A runnable task nothing holds is 確認待ち with
+  no place — the one to confirm — so it can never be in no state, and
+  there is no bug to raise. An agent with a message still to send
+  (`AgentInjection.queued`) is at work, though idle: the first seconds
+  after a start are 処理中, not a gap. The status a list files a task
+  under and every count are read from the same state, so they agree.
 - **Deliveries are held while the task is 処理中** (`ForkPool.pump`,
   `holds`): a delivery about a task whose agent works stays in the event
   queue and goes to a handler only once its agents stop, so 処理中 and
@@ -2298,7 +2307,7 @@ is refused with what it does read.
   resolved.
 - **Never swallow** (the person: 「なんかおかしいことあったら握り潰さずルール
   ベースのエスカレとして挙げて」). What DevHub finds wrong in itself — a runnable
-  task in no queue, a handler that could not start or ended abnormally, a
+  handler that could not start or ended abnormally, a
   queued start that failed to launch, a rule-based escalation that could
   not be raised — is never only logged: it is a rule-based escalation
   titled 「DevHub の不具合: …」 (rule `devhub-bug <kind> <subject>`): what

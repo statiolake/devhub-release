@@ -192,7 +192,7 @@ describe("git", () => {
 		const runtime = new RecordingRuntime();
 		runtime.answer = { ...runtime.answer, stdout: Buffer.from("main\n") };
 		const branch = await runGit(
-			{ runtime, git: "/opt/git", environment: { PATH: "/nowhere" } },
+			{ runtime, git: "/opt/git" },
 			["rev-parse", "--abbrev-ref", "it's HEAD"],
 			{ cwd: "/srv/app" },
 		);
@@ -207,7 +207,9 @@ describe("git", () => {
 			"it's HEAD",
 		]);
 		expect(runtime.execs[0]?.cwd).toBe("/srv/app");
-		expect(runtime.execs[0]?.env).toEqual({ PATH: "/nowhere" });
+		// The machine's own environment, asked of the runtime: the caller
+		// hands git none of its own.
+		expect(runtime.execs[0]?.env).toEqual({ PATH: "/fake/bin" });
 	});
 
 	it("still says what git said when git refused", async () => {
@@ -219,9 +221,9 @@ describe("git", () => {
 			stderr: Buffer.from("warning: nothing\nfatal: Repository not found\n"),
 		};
 		await expect(
-			runGit({ runtime, git: "git", environment: {} }, ["fetch"]),
+			runGit({ runtime, git: "git" }, ["fetch"]),
 		).rejects.toMatchObject({
-			wire: { summary: "fatal: Repository not found" },
+			wire: { summary: "fatal: Repository not found (local: git fetch)" },
 		});
 	});
 });

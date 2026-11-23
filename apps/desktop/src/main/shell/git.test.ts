@@ -23,6 +23,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/wire.js";
 import { localRuntime } from "../runtime/registry.js";
+import type { ExecRequest, ExecResult, Runtime } from "../runtime/runtime.js";
+import { PortFailure } from "../terminal/ports.js";
 import {
 	ensureWorktree,
 	fetchOriginFirst,
@@ -44,8 +46,7 @@ import {
 const command: GitCommand = {
 	runtime: localRuntime(),
 	git: "git",
-	environment: {
-		...process.env,
+	addedEnvironment: {
 		// A repository made in a test belongs to nobody, so it must not read the
 		// machine's own identity or hooks.
 		GIT_CONFIG_GLOBAL: "/dev/null",
@@ -1062,7 +1063,10 @@ describe("an assignment's fetch: once, first", () => {
 			command: {
 				...command,
 				git: script,
-				environment: { ...command.environment, DEVHUB_GIT_LOG: record },
+				addedEnvironment: {
+					...command.addedEnvironment,
+					DEVHUB_GIT_LOG: record,
+				},
 			},
 			log: async () =>
 				(await readFile(record, "utf8"))
@@ -1191,5 +1195,159 @@ describe("an assignment's fetch: once, first", () => {
 			cwd: repository,
 		});
 		expect(head.trim()).toBe(master.trim());
+	});
+});
+
+describe("the environment git runs in", () => {
+	/** A host with its own login environment, keeping what it is asked. */
+	function host(
+		answer: (request: ExecRequest) => ExecResult | Promise<ExecResult>,
+	): { runtime: Runtime; seen: ExecRequest[] } {
+		const seen: ExecRequest[] = [];
+		const runtime = {
+			id: "ssh:example-host",
+			where: " on example-host",
+			environment: () =>
+				Promise.resolve({ HOME: "/home/u", PATH: "/usr/local/bin:/usr/bin" }),
+			exec: async (request: ExecRequest) => {
+				seen.push(request);
+				return answer(request);
+			},
+		} as unknown as Runtime;
+		return { runtime, seen };
+	}
+
+	const ok = (stdout = ""): ExecResult => ({
+		code: 0,
+		signal: null,
+		stdout: Buffer.from(stdout),
+		stderr: Buffer.from(""),
+	});
+	const refused = (stderr: string): ExecResult => ({
+		code: 128,
+		signal: null,
+		stdout: Buffer.from(""),
+		stderr: Buffer.from(stderr),
+	});
+	const NO_USERNAME =
+		"fatal: could not read Username for 'https://github.com': No such device or address";
+
+	it("is the host's own for a host's git, even one resolved to an absolute path", async () => {
+		const { runtime, seen } = host(() => ok());
+		await runGit({ runtime, git: "/usr/bin/git" }, ["fetch", "origin"]);
+		expect(seen).toHaveLength(1);
+		expect(seen[0]!.argv).toEqual(["/usr/bin/git", "fetch", "origin"]);
+		// The host's HOME, so its ~/.gitconfig and credential helper are read.
+		expect(seen[0]!.env).toEqual({
+			HOME: "/home/u",
+			PATH: "/usr/local/bin:/usr/bin",
+		});
+	});
+
+	it("is this machine's own for git here", async () => {
+		const runtime = localRuntime();
+		const printed = await runGit({ runtime, git: "git" }, [
+			"config",
+			"--get",
+			"--default",
+			"none",
+			"devhub.unset",
+		]);
+		expect(printed.trim()).toBe("none");
+	});
+
+	it("lays what a caller adds over the machine's own, and nothing else", async () => {
+		const { runtime, seen } = host(() => ok());
+		await runGit(
+			{
+				runtime,
+				git: "/usr/bin/git",
+				addedEnvironment: { GIT_TERMINAL_PROMPT: "0" },
+			},
+			["status"],
+		);
+		expect(seen[0]!.env).toEqual({
+			HOME: "/home/u",
+			PATH: "/usr/local/bin:/usr/bin",
+			GIT_TERMINAL_PROMPT: "0",
+		});
+	});
+
+	it("says, for a host's git that failed, which machine and what it ran", async () => {
+		const { runtime } = host(() => refused(`${NO_USERNAME}\n`));
+		await expect(
+			runGit({ runtime, git: "/usr/bin/git" }, ["fetch", "origin"], {
+				cwd: "/home/u/devhub",
+			}),
+		).rejects.toThrow(
+			`${NO_USERNAME} (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)`,
+		);
+	});
+
+	it("names what was added, never its value", async () => {
+		const { runtime } = host(() => refused("fatal: nope\n"));
+		const failure = await runGit(
+			{
+				runtime,
+				git: "/usr/bin/git",
+				addedEnvironment: { GIT_ASKPASS: "/secret/path" },
+			},
+			["fetch"],
+		).catch((error: unknown) => error as NamedFailure);
+		expect((failure as NamedFailure).wire.summary).toBe(
+			"fatal: nope (ssh:example-host: /usr/bin/git fetch, with GIT_ASKPASS added)",
+		);
+		expect(JSON.stringify((failure as NamedFailure).wire)).not.toContain(
+			"/secret/path",
+		);
+	});
+
+	it("says which machine for git here too", async () => {
+		const runtime = {
+			id: "local",
+			where: "",
+			environment: () => Promise.resolve({}),
+			exec: () => Promise.resolve(refused("fatal: Repository not found\n")),
+		} as unknown as Runtime;
+		await expect(
+			runGit({ runtime, git: "/usr/bin/git" }, ["fetch", "origin"], {
+				cwd: "/Users/u/devhub",
+			}),
+		).rejects.toThrow(
+			"fatal: Repository not found (local: /usr/bin/git fetch origin in /Users/u/devhub)",
+		);
+	});
+
+	it("says which machine for a git that never answered", async () => {
+		const { runtime } = host(() => {
+			throw new PortFailure("timed_out");
+		});
+		await expect(
+			runGit({ runtime, git: "/usr/bin/git" }, ["fetch", "origin"], {
+				cwd: "/home/u/devhub",
+				timeoutMs: 5000,
+			}),
+		).rejects.toThrow(
+			"git fetch did not answer in 5s. (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)",
+		);
+	});
+
+	it("puts the machine and command in a failed fetch's question, as git_fetch_failed", async () => {
+		const { runtime, seen } = host((request) =>
+			request.argv[1] === "remote"
+				? ok("https://github.com/someone/devhub.git\n")
+				: refused(`${NO_USERNAME}\n`),
+		);
+		const failure = await fetchOriginFirst(
+			{ runtime, git: "/usr/bin/git" },
+			"/home/u/devhub",
+		).catch((error: unknown) => error as NamedFailure);
+		expect(failure).toBeInstanceOf(NamedFailure);
+		expect((failure as NamedFailure).wire).toMatchObject({
+			code: "git_fetch_failed",
+			summary: `The latest changes could not be fetched: ${NO_USERNAME} (ssh:example-host: /usr/bin/git fetch origin in /home/u/devhub)`,
+		});
+		// Every git of the fetch ran in the host's environment.
+		for (const request of seen) expect(request.env?.["HOME"]).toBe("/home/u");
 	});
 });

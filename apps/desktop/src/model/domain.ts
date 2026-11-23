@@ -497,6 +497,7 @@ export const AGENT_PROFILE_KINDS = [
   "codex",
   "claude",
   "cursor",
+  "opencode",
   "custom",
 ] as const;
 export type AgentProfileKind = (typeof AGENT_PROFILE_KINDS)[number];
@@ -523,14 +524,17 @@ export function agentPresentation(raw: string): AgentPresentation {
 /**
  * The presentations a kind can have.
  *
- * GUI needs a structured protocol to read, and only Claude and Codex have one.
+ * GUI needs a structured protocol to read, and only Claude, Codex and
+ * OpenCode (`opencode acp`) have one.
  * A Cursor or custom profile is a terminal whatever it asks for, so asking for
  * anything else is refused rather than quietly shown as a terminal.
  */
 export function presentationsFor(
   kind: AgentProfileKind,
 ): readonly AgentPresentation[] {
-  return kind === "claude" || kind === "codex" ? ["tui", "gui"] : ["tui"];
+  return kind === "claude" || kind === "codex" || kind === "opencode"
+    ? ["tui", "gui"]
+    : ["tui"];
 }
 
 export function validDisplayName(value: string): boolean {
@@ -826,7 +830,7 @@ export function agentLeadingText(agent: {
  * `"terminal"` for a GUI Agent, `"gui"` for a terminal Claude or Codex Agent.
  *
  * **The one place that decides it**, for the Sidebar's row menu. Only a
- * running Agent whose CLI has both presentations (Claude and Codex) has a way
+ * running Agent whose CLI has both presentations (Claude, Codex, OpenCode) has a way
  * across; a failed Agent's recovery is the failure's own (the Agent pane's
  * Continue in terminal). Whether the Agent is idle is not asked: main asks
  * first when it is not (`Coordinator.askAbout`).
@@ -840,7 +844,9 @@ export function agentContinuation(agent: {
   if (
     agent.failure !== undefined ||
     agent.controlState.kind !== "running" ||
-    (agent.profileKind !== "claude" && agent.profileKind !== "codex")
+    (agent.profileKind !== "claude" &&
+      agent.profileKind !== "codex" &&
+      agent.profileKind !== "opencode")
   ) {
     return undefined;
   }
@@ -860,7 +866,7 @@ export function agentContinuation(agent: {
  * is its tmux pane's process replaced (`respawn-pane -k`) by the same CLI
  * resuming the session it is in — the pane, its session and the Agent's row
  * stay. So it is refused for a terminal Agent whose CLI has no sessions DevHub
- * can resume (anything but Claude and Codex), where DevHub cannot reach the
+ * can resume (anything but Claude, Codex and OpenCode), where DevHub cannot reach the
  * host now, and where DevHub has stopped reading the journal — it would stop
  * at the same line again, since a replay reads the journal from the start.
  * Every other Agent can be restarted, and a CLI that stopped itself
@@ -882,7 +888,8 @@ export function agentRestart(agent: {
   if (
     agent.presentation !== "gui" &&
     agent.profileKind !== "claude" &&
-    agent.profileKind !== "codex"
+    agent.profileKind !== "codex" &&
+    agent.profileKind !== "opencode"
   ) {
     return {
       kind: "refused",

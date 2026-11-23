@@ -1,0 +1,255 @@
+{
+	"info": {
+		"id": "ses_df906bfe6ffebZDh5KFJeuhI23",
+		"slug": "clever-tiger",
+		"projectID": "728d047b703423b3ec334e6ae3087101cefe4aa7",
+		"directory": "/home/user/project",
+		"path": "project",
+		"title": "ONE-word reply request",
+		"agent": "build",
+		"model": {
+			"id": "big-pickle",
+			"providerID": "opencode"
+		},
+		"version": "1.19.6",
+		"summary": {
+			"additions": 0,
+			"deletions": 0,
+			"files": 0
+		},
+		"cost": 0,
+		"tokens": {
+			"input": 8470,
+			"output": 7,
+			"reasoning": 27,
+			"cache": {
+				"read": 7680,
+				"write": 0
+			}
+		},
+		"time": {
+			"created": 1795413327897,
+			"updated": 1795413348660
+		}
+	},
+	"messages": [
+		{
+			"info": {
+				"role": "user",
+				"time": {
+					"created": 1795413327953
+				},
+				"agent": "build",
+				"model": {
+					"providerID": "opencode",
+					"modelID": "big-pickle"
+				},
+				"summary": {
+					"diffs": []
+				},
+				"id": "msg_206f940510015eAyRzkTNCuzQk",
+				"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23"
+			},
+			"parts": [
+				{
+					"type": "text",
+					"text": "Reply with just the word ONE.",
+					"id": "prt_206f94074001rY2HzkBOwaAOfM",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f940510015eAyRzkTNCuzQk"
+				}
+			]
+		},
+		{
+			"info": {
+				"parentID": "msg_206f940510015eAyRzkTNCuzQk",
+				"role": "assistant",
+				"mode": "build",
+				"agent": "build",
+				"path": {
+					"cwd": "/home/user/project",
+					"root": "/home/user"
+				},
+				"cost": 0,
+				"tokens": {
+					"total": 8077,
+					"input": 8057,
+					"output": 3,
+					"reasoning": 17,
+					"cache": {
+						"write": 0,
+						"read": 0
+					}
+				},
+				"modelID": "big-pickle",
+				"providerID": "opencode",
+				"time": {
+					"created": 1795413328089,
+					"completed": 1795413339184
+				},
+				"finish": "stop",
+				"id": "msg_206f940d9001eO7067Rw4Uj110",
+				"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23"
+			},
+			"parts": [
+				{
+					"snapshot": "a5aea7f2a15a051a8081fc45c266b7dae01a029a",
+					"type": "step-start",
+					"id": "prt_206f9687e001P9QqlJ1JRkrwVT",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f940d9001eO7067Rw4Uj110"
+				},
+				{
+					"type": "reasoning",
+					"text": "The user asks: \"Reply with just the word ONE.\" Need reply exactly ONE.",
+					"time": {
+						"start": 1795413338262,
+						"end": 1795413338535
+					},
+					"id": "prt_206f96896001RNupOqEFyLHKmH",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f940d9001eO7067Rw4Uj110"
+				},
+				{
+					"type": "text",
+					"text": "ONE",
+					"time": {
+						"start": 1795413338569,
+						"end": 1795413338586
+					},
+					"id": "prt_206f969c9001t97ue3S9aXP85P",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f940d9001eO7067Rw4Uj110"
+				},
+				{
+					"reason": "stop",
+					"snapshot": "a5aea7f2a15a051a8081fc45c266b7dae01a029a",
+					"type": "step-finish",
+					"tokens": {
+						"total": 8077,
+						"input": 8057,
+						"output": 3,
+						"reasoning": 17,
+						"cache": {
+							"write": 0,
+							"read": 0
+						}
+					},
+					"cost": 0,
+					"id": "prt_206f96b8a001Z9KZXBlZ0s44eZ",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f940d9001eO7067Rw4Uj110"
+				}
+			]
+		},
+		{
+			"info": {
+				"role": "user",
+				"time": {
+					"created": 1795413339625
+				},
+				"agent": "build",
+				"model": {
+					"providerID": "opencode",
+					"modelID": "big-pickle"
+				},
+				"summary": {
+					"diffs": []
+				},
+				"id": "msg_206f96de9001CLj9JaJcAk0IeG",
+				"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23"
+			},
+			"parts": [
+				{
+					"type": "text",
+					"text": "Reply with just the word TWO.",
+					"id": "prt_206f96dea0012d1JdvIzM8Tj4b",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f96de9001CLj9JaJcAk0IeG"
+				}
+			]
+		},
+		{
+			"info": {
+				"parentID": "msg_206f96de9001CLj9JaJcAk0IeG",
+				"role": "assistant",
+				"mode": "build",
+				"agent": "build",
+				"path": {
+					"cwd": "/home/user/project",
+					"root": "/home/user"
+				},
+				"cost": 0,
+				"tokens": {
+					"total": 8107,
+					"input": 413,
+					"output": 4,
+					"reasoning": 10,
+					"cache": {
+						"write": 0,
+						"read": 7680
+					}
+				},
+				"modelID": "big-pickle",
+				"providerID": "opencode",
+				"time": {
+					"created": 1795413339639,
+					"completed": 1795413348651
+				},
+				"finish": "stop",
+				"id": "msg_206f96df7001KzOrYsViZBcRDf",
+				"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23"
+			},
+			"parts": [
+				{
+					"snapshot": "a5aea7f2a15a051a8081fc45c266b7dae01a029a",
+					"type": "step-start",
+					"id": "prt_206f98f83001UX5PjikhQKN1F9",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f96df7001KzOrYsViZBcRDf"
+				},
+				{
+					"type": "reasoning",
+					"text": "The user wants just the word TWO. Simple.",
+					"time": {
+						"start": 1795413348295,
+						"end": 1795413348382
+					},
+					"id": "prt_206f98fc7001LOkWqtXUgMqedQ",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f96df7001KzOrYsViZBcRDf"
+				},
+				{
+					"type": "text",
+					"text": "TWO",
+					"time": {
+						"start": 1795413348406,
+						"end": 1795413348418
+					},
+					"id": "prt_206f99036001M7SvtzD4JxTEJh",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f96df7001KzOrYsViZBcRDf"
+				},
+				{
+					"reason": "stop",
+					"snapshot": "a5aea7f2a15a051a8081fc45c266b7dae01a029a",
+					"type": "step-finish",
+					"tokens": {
+						"total": 8107,
+						"input": 413,
+						"output": 4,
+						"reasoning": 10,
+						"cache": {
+							"write": 0,
+							"read": 7680
+						}
+					},
+					"cost": 0,
+					"id": "prt_206f990c20016Ac1cFUxP31kuh",
+					"sessionID": "ses_df906bfe6ffebZDh5KFJeuhI23",
+					"messageID": "msg_206f96df7001KzOrYsViZBcRDf"
+				}
+			]
+		}
+	]
+}

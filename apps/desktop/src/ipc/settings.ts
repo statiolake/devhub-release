@@ -22,6 +22,7 @@ export type SettingsAgentProfileKindWire =
 	| "codex"
 	| "claude"
 	| "cursor"
+	| "opencode"
 	| "custom";
 
 export interface SettingsAgentProfileWire {

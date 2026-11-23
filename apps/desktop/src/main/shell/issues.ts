@@ -173,19 +173,31 @@ export interface OpenWorkspacePlace {
 	readonly place: WorkspacePlaceWire;
 }
 
+/** The open Workspaces in a clone: its main checkout or one of its worktrees. */
+function openIn(
+	clone: RepositoryCandidate,
+	open: readonly OpenWorkspacePlace[],
+): readonly OpenWorkspacePlace[] {
+	const keys = new Set([
+		placeKey(clone.place),
+		...clone.worktrees.map((tree) => placeKey(tree.place)),
+	]);
+	return open.filter((one) => keys.has(placeKey(one.place)));
+}
+
 /**
  * The clone `issue assign` works in, out of every clone `findClones` found of
  * the repository: the one rule, so the command line never guesses.
  *
- * `named` (`--workspace`, an open Workspace's id) narrows the clones to the
- * one that Workspace is in — its machine whatever it is, because the person
- * named it. Then a clone on this Mac comes before one on an SSH host, and a
- * host's is taken only when this Mac has none. Within that machine class
- * there must be exactly one clone; several, or none at all, is a refusal
- * naming them, never a pick — and never a fall back to the other class.
- * Being an open Workspace's clone breaks no tie by itself: two of them can be
- * open at once, and which one was opened last says nothing about which one
- * the work belongs in. The refusal says how to name one instead.
+ * `named` (`--workspace`, an open Workspace's id) is the clone that Workspace
+ * is in — its machine whatever it is, because the person named it.
+ *
+ * Without it, a clone the repository is already open in as a Workspace — on
+ * this machine or on an SSH host alike — is where the work goes: exactly one
+ * such clone is taken (however many of its worktrees are open), several are
+ * a refusal naming each with its Workspaces. Only when none is open does the
+ * search of this machine count: a clone here comes before one on an SSH
+ * host, and exactly one is taken; several, or none, is a refusal.
  *
  * The place comes back as found, its machine with it.
  */
@@ -196,42 +208,42 @@ export function cloneForAssignment(
 	named: string | undefined,
 ): WorkspacePlaceWire {
 	const name = `${repository.owner}/${repository.repository}`;
-	let candidates = found;
+	const how =
+		"Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.";
+	const describe = (clone: RepositoryCandidate): string => {
+		const holders = openIn(clone, open);
+		return `${placeLabel(clone.place)} (${holders.length === 0 ? "no open Workspace" : `Workspace ${holders.map((one) => one.id).join(", ")}`})`;
+	};
 	if (named !== undefined) {
 		const workspace = open.find((one) => one.id === named);
 		if (workspace === undefined)
 			throw new Error(`Workspace ${named} is not open.`);
-		const key = placeKey(workspace.place);
-		candidates = found.filter(
-			(clone) =>
-				placeKey(clone.place) === key ||
-				clone.worktrees.some((tree) => placeKey(tree.place) === key),
-		);
-		if (candidates.length === 0)
+		const its = found.find((clone) => openIn(clone, [workspace]).length > 0);
+		if (its === undefined)
 			throw new Error(
 				`Workspace ${named} (${placeLabel(workspace.place)}) is not in a clone of ${name} that git confirms.`,
 			);
+		return its.place;
 	}
-	const local = candidates.filter((clone) => clone.place.kind === "local");
+	const opened = found.filter((clone) => openIn(clone, open).length > 0);
+	if (opened.length === 1) return opened[0]!.place;
+	if (opened.length > 1)
+		throw new Error(
+			`${name} is open as a Workspace in ${String(opened.length)} clones, and issue assign does not pick one: ${opened.map(describe).join(", ")}. ${how}`,
+		);
+	const local = found.filter((clone) => clone.place.kind === "local");
 	const chosen =
 		local.length > 0
 			? local
-			: candidates.filter((clone) => clone.place.kind === "ssh");
+			: found.filter((clone) => clone.place.kind === "ssh");
 	if (chosen.length === 0)
 		throw new Error(
 			`no clone of ${name} was found in the workspace sources or the open Workspaces: clone it, or open it as a Workspace (an SSH one is only seen while it is open).`,
 		);
-	if (chosen.length > 1) {
-		const listed = chosen.map((clone) => {
-			const holder = open.find(
-				(one) => placeKey(one.place) === placeKey(clone.place),
-			);
-			return `${placeLabel(clone.place)} (${holder === undefined ? "no open Workspace" : `Workspace ${holder.id}`})`;
-		});
+	if (chosen.length > 1)
 		throw new Error(
-			`${name} has ${String(chosen.length)} clones ${local.length > 0 ? "on this machine" : "on SSH hosts"}, and issue assign does not pick one: ${listed.join(", ")}. Name one with --workspace <id>; for a clone with no open Workspace, devhub --tell workspace open <path> opens one first and --workspace then picks it.`,
+			`${name} has ${String(chosen.length)} clones ${local.length > 0 ? "on this machine" : "on SSH hosts"}, and issue assign does not pick one: ${chosen.map(describe).join(", ")}. ${how}`,
 		);
-	}
 	return chosen[0]!.place;
 }
 

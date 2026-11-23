@@ -14,6 +14,7 @@
  * native module present.
  */
 
+import type { HubRoute } from "./hubChild.js";
 import { createRequire } from "node:module";
 
 /** The parts of node-pty's surface DevHub uses. */
@@ -83,6 +84,11 @@ export interface PtyLaunch {
 	 * that wraps the launch (an SSH host) opens no terminal for it either.
 	 */
 	readonly pipes?: boolean;
+	/**
+	 * A `pipes` client run through its host's hub instead of as `file`
+	 * (`hubChild.ts`): one ssh session for all of a host's terminals.
+	 */
+	readonly hub?: HubRoute;
 }
 
 /** The narrow PTY the attachment logic owns. */

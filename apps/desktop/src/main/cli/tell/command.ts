@@ -1001,11 +1001,13 @@ issues
                                    --repo (https://github.com/OWNER/NAME),
                                    else --task's (or your task's) Workspace's
                                    repository, else the Issue's own. Its
-                                   clone is the one on this machine, else
-                                   the one on an SSH host (an open
-                                   Workspace); several on that machine, or
-                                   none, is refused with each clone and the
-                                   Workspace open on it. --workspace <w>
+                                   clone is the one already open as a
+                                   Workspace (this machine or an SSH host
+                                   alike); with none open, the one on this
+                                   machine, else one on an SSH host.
+                                   Several, or none, is refused with each
+                                   clone and the Workspace open on it.
+                                   --workspace <w>
                                    names the open Workspace whose clone to
                                    use (on any machine); it must be in the
                                    code repository.

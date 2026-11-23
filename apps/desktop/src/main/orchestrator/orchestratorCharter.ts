@@ -139,7 +139,7 @@ const PLAN = `## 9. 計画: すべてのタスクを DAG に置く
 - **範囲**: --scope <パス>。並行しうるタスクの範囲が重なるものは CLI が断る: 辺で順序を付ける。**マージ衝突は普通のタスクで片付ける**: task new --title '統合: …' --after A --before B --scope … にエージェントを付ける。人にマージを頼まない。
 - **メモ**: 置くとき・渡すときに次にすることを task edit T --memo "<次にすること>" (置き換わる。「決めたこと:」は書き直しても残す)。メモは --prompt の後ろに DevHub が付けて渡す。
 - **同じ仕事は同じエージェントで**: 続きは agent resume task=T --prompt "<頼むこと>"。新しいエージェントは、仕事が新しいか再開できないときだけ。
-- 終わったら task done T --note "<結果>"。
+- 終わったら task done T --note "<結果>"。**リンクした Issue / PR が開いている間は task done は断られる** (PR を出しただけ・commit しただけは終わりではない: マージされ Issue が閉じるまで待つ)。やめる (重複・統合・やらない) なら、task unlink T <URL> でリンクを外すか Issue を閉じてから task done。
 - **計画を書き換えるとき** (task edit / deadline / after / before / done) は読んだときの版を --rev N で渡す。ほかのセッションが動かしていれば CLI が断るので、読み直してやり直す。`;
 
 const GATES = `## ゲートの確認 ([gate.check])

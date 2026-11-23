@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { ownedSpawnArgs } from "../terminal/cleanSpawn.js";
 import { openPty, type PtyLaunch } from "../terminal/pty.js";
+import { spawnThroughHub, type HubRoute } from "../terminal/hubChild.js";
 import type { ControlProcess } from "./control/controlClient.js";
 import { LibGhosttyVt } from "./vt/libghosttyVt.js";
 import { PtyHost, type HostPort } from "./host.js";
@@ -39,7 +40,48 @@ const clients = new Set<ChildProcess>();
  * client go when it does (`native/execClean.c`) — and such a client stayed
  * attached, at its size, after the host was gone.
  */
+/** A control client through its host's hub: no ssh of its own. */
+function spawnThroughHubPipes(
+	launch: PtyLaunch & { hub: HubRoute },
+): ControlProcess {
+	const child = spawnThroughHub(launch.hub, "pipe");
+	let exited = false;
+	const exitListeners: ((code?: number) => void)[] = [];
+	const exit = (code?: number): void => {
+		if (exited) return;
+		exited = true;
+		for (const listener of exitListeners) listener(code);
+	};
+	child.on("close", (code: number | null) => exit(code ?? undefined));
+	child.on("error", (error: Error) => {
+		console.error("[devhub] tmux control client:", error.message);
+		exit(undefined);
+	});
+	child.stderr.on("data", (chunk: Buffer) => {
+		console.error("[devhub] tmux control client:", chunk.toString().trimEnd());
+	});
+	child.stdin?.on("error", () => undefined);
+	return {
+		write: (text) => {
+			if (!exited) child.stdin?.write(text);
+		},
+		onData: (listener) => {
+			child.stdout.on("data", (chunk: Buffer) =>
+				listener(new Uint8Array(chunk)),
+			);
+		},
+		onExit: (listener) => {
+			exitListeners.push(listener);
+		},
+		kill: () => {
+			child.kill("SIGTERM");
+		},
+	};
+}
+
 function spawnPipes(launch: PtyLaunch): ControlProcess {
+	if (launch.hub !== undefined)
+		return spawnThroughHubPipes({ ...launch, hub: launch.hub });
 	const owned = ownedSpawnArgs(
 		launch.file,
 		launch.args,

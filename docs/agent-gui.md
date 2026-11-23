@@ -7,8 +7,9 @@ shows its status and unread mark, injections reach it through the same queue,
 and Stop and close work as they do for a terminal Agent. What changes is what
 runs inside the session and what the Agents page draws for it.
 
-Only Claude Code and Codex can be GUI Agents, because only they have a
-structured mode to talk to. Cursor and custom profiles are always terminals.
+Only Claude Code, Codex and OpenCode can be GUI Agents, because only they
+have a structured mode to talk to. Cursor and custom profiles are always
+terminals.
 
 ## Choosing a terminal or a GUI
 
@@ -59,7 +60,25 @@ profile's own arguments first and its own flags after them, so a
   and a JSON-RPC handshake over stdio: `initialize`, `initialized`,
   `account/read`, `thread/start` (or `thread/resume`), `model/list`.
 
-`main/agent/conversation/claude/argv.ts` and `codex/argv.ts` hold these. The
+- **OpenCode**:
+
+      <command> acp <profile args>
+
+  the [Agent Client Protocol](https://agentclientprotocol.com) (version 1),
+  JSON-RPC 2.0 over stdio: `initialize`, then `session/new` (or
+  `session/resume` after a restart or a rewind, `session/load` for a
+  `/resume` and for a launch that resumes). `acp` takes no session on its
+  command line: a resumed launch's `--session <id>` (the TUI's own flag) is
+  taken out of `acp`'s argv and named in the handshake instead. A message
+  is a `session/prompt`, an interrupt `session/cancel`, the model
+  `session/set_config_option` and the agent (Build, Plan) `session/set_mode`.
+  DevHub offers the CLI no files and no terminals: OpenCode reads, writes and
+  runs commands itself, and asks DevHub only for permission. The profile's
+  arguments follow `acp`, so they are `acp`'s options (`--pure`,
+  `--log-level`), not the TUI's.
+
+`main/agent/conversation/claude/argv.ts` and `codex/argv.ts` hold these
+(OpenCode's is in `hostCommand.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
 ## Why this is fine to use with your own subscription
@@ -1153,6 +1172,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    and is reported as any other. Stopped with no conversation, the pill is
    disabled. (Before, a stopped agent's pill did nothing, and the
    popover's was not a button.)
+
 2. **ターミナル** — the orchestrator's folder's terminal.
 
 In the strip they stand グラフ, ターミナル (the arrows cycle between them);
@@ -1648,6 +1668,23 @@ How each CLI takes turns back:
   later, the version that has `--resume-drops-turn`; an older CLI has no
   Rewind. If your message was the first one, there is nothing to resume, and
   the CLI starts a fresh session instead, with a new session id.
+- **OpenCode**: ACP has no request that takes turns back, but OpenCode's own
+  server does: `POST /session/<id>/fork` with a `messageID` copies everything
+  before that message into a new session (documented in OpenCode's server
+  API; checked against opencode 1.19.6). So the host stops the CLI and, before
+  `opencode acp` starts again, runs `opencode serve` on loopback for a moment,
+  with a password of its own (`OPENCODE_SERVER_PASSWORD`, never in an argv),
+  forks the session there with `curl`, and stops it (`OPENCODE_FORK_SCRIPT`
+  in `hostCommand.ts`). Its first line says the new session
+  (`devhub_forked`), and the adapter goes on with it by `session/resume`, so
+  nothing is replayed twice. The session cut is left as it was, and stays in
+  the picker. ACP names the replies of a live turn but not your message
+  itself, so the cut is made at the reply's `parentID`: a message has Rewind
+  once OpenCode's first reply to it has arrived (a message read back from a
+  session has it at once). Rewinding to your first message begins a new
+  session instead, as Claude does. When the fork fails (no `curl` on the
+  Agent's machine, the server not starting), a notice says why, nothing is
+  dropped, and the CLI goes on with the session as it was.
 
 The host writes a line of DevHub's own, `devhub_rewind`, into the journal
 between the old CLI's output and the new one's. A DevHub that restarts reads
@@ -1751,13 +1788,15 @@ nothing else:
   sheet when the conversation broke (the host was lost, a protocol mismatch,
   or the CLI refused to start).
 - It starts a terminal Agent from the same profile, resuming the same
-  session: `claude --resume <session id>`, or `codex resume <thread id>`.
+  session: `claude --resume <session id>`, `codex resume <thread id>`, or
+  `opencode --session <session id>`.
 - It selects that Agent, and stops the GUI one once the new one is running.
 - If the conversation has no session yet, it is refused with the reason. If
   the new Agent fails to launch, the GUI Agent keeps running.
 - When the Agent is not idle, it asks first (below).
 
-**Continue in GUI** is the mirror, for a terminal Claude or Codex Agent: the
+**Continue in GUI** is the mirror, for a terminal Claude, Codex or OpenCode
+Agent: the
 same floating button in the same place, the top right corner of its pane (the
 bottom right is where the pane says what became of a message DevHub queued
 for the Agent, from an Issue assignment or the Agent actions sheet: what it
@@ -1899,13 +1938,25 @@ Agent (below) has that Agent go on with another session.
 
 **The agent picker.** New Agent's rows are "New Claude Session", "New Codex
 Session", … — one per profile, in the settings' order — and under them the
-earlier sessions of each Claude or Codex profile that ran in the folder the
+earlier sessions of each Claude, Codex or OpenCode profile that ran in the folder the
 Agent is for: "Claude Session: …", "Codex Session: …", newest first across
 profiles, each with its title (the precedence below), how long ago it last
 changed, and the git branch it was on when the CLI recorded one (Claude's
 `gitBranch`, Codex's `gitInfo.branch`). A session two profiles of one kind
 both list is offered once, under the first. Cursor and custom profiles keep no
 sessions DevHub can list, so they have their New row only.
+
+OpenCode's sessions are read with its own documented commands, on the
+folder's machine, with the profile's program and environment:
+`opencode session list --format json` run in the folder (the sessions of the
+project it belongs to, each with the directory it ran in, of which those of
+the Workspace's checkouts are offered) and, for the preview,
+`opencode export <session>` (its messages' text parts). OpenCode records no
+git branch for a session, so its rows have none. A terminal OpenCode's
+session — for Continue in GUI and a terminal restart — is the session of the
+Workspace's folder written last, taken only while an OpenCode runs in the
+Agent's pane: OpenCode keeps no record of which session a running TUI shows.
+With two OpenCode terminals in one folder, the one written to last is taken.
 
 - **Which folder.** The Workspace's own: its root, on its machine. A sibling
   worktree of the same repository is not included, because a session is its
@@ -2112,7 +2163,7 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   to start: after signing in, **Try again** on the pane's failure sheet (or
   Restart Session) starts the CLI again, and the new CLI's start lifts the
   stop. The same session goes on.
-- A **terminal Agent** (Claude or Codex in its tmux pane) is restarted too,
+- A **terminal Agent** (Claude, Codex or OpenCode in its tmux pane) is restarted too,
   by the same command, the same row menu item and the same chord. Its pane's
   process is replaced in place (`tmux respawn-pane -k` on its `ag-<id>`
   session), so the Agent's row, its session, its pane and the view attached to
@@ -2120,7 +2171,7 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
   profile's command, arguments and variables as a launch runs them, resuming
   the session the CLI is in now — read from the pane's own processes, as
   Continue in GUI reads it: Claude with `--resume <session id>`, Codex with
-  `resume <thread id>`, in place of any session the profile's arguments or its
+  `resume <thread id>`, OpenCode with `--session <session id>`, in place of any session the profile's arguments or its
   first launch picked. A CLI DevHub cannot tell the session of (Codex before
   its first turn, a Claude too old to keep its record, a pane with no CLI left
   in it) is not restarted: the restart is refused with that reason, and
@@ -2268,6 +2319,64 @@ and changes it for this session.
     fixtures written by hand from the vendored protocol types (multi-agent v2
     subagents from the 0.158.0 sources). Expect a
     protocol-mismatch notice where the real CLI differs.
+- **OpenCode** (opencode 1.19.6, ACP protocol version 1):
+  - Captured without an OpenCode account, on the free model the CLI offers to
+    anyone, with `HOME` in a scratch directory
+    (`opencode/fixtures/*.capture.ndjson`; how, in its `README.md`). The
+    adapter is tested against those captures for:
+    - the handshake, and the model, agent (mode) and slash commands a session
+      offers;
+    - streamed thinking and text;
+    - a command, a read and an edit, each with the permission OpenCode asked,
+      allowed once or refused;
+    - a turn cancelled while it ran;
+    - `session/set_mode`;
+    - `session/load` replaying a session, and `session/resume` going on with
+      it from a second CLI (Restart session);
+    - `session/resume` of a session that is gone.
+  - The terminal screens the OpenCode profile's status is read from are
+    captures of the same version (`agent/detect/opencodeScreens.fixture.ts`).
+  - **Read from the ACP specification only, not checked**: what needs an
+    account. That is how a refusal for want of sign-in reads (taken to be
+    ACP's `auth_required`, or an error whose words say so, and shown with
+    `opencode auth login`), a prompt the provider refuses (OpenCode Go's usage
+    limits among them: shown as a failed turn with the provider's words, with
+    no Sidebar usage-limit meter and no going on after the limit), plan
+    entries, and a `thought_level` setting (drawn as Effort). Expect a notice
+    where the real CLI differs.
+  - Checked against the real CLI as well (`rewind*.capture.ndjson`,
+    `session-*.json`): `opencode session list` and `opencode export` as the
+    picker reads them, and a rewind — the fork the host makes with
+    `opencode serve`, the CLI going on with it, and a fork that failed. ACP's
+    own `session/list` and `session/fork` answer too, but DevHub does not
+    need them: the listing is read without starting `acp`, and ACP's fork
+    takes no message to cut at.
+  - Offered for OpenCode as for Claude and Codex: the earlier sessions in
+    New Agent and Assign Issue (with their preview), `/resume`, `/restart`,
+    Rewind, Continue in terminal and Continue in GUI, a terminal Agent's
+    Restart Session, the session's name and metadata kept for the picker, and
+    reopening a closed Agent on its session. `/compact` is OpenCode's own
+    (ACP's prompt runs it), sent as written.
+  - **Not offered for OpenCode, because neither ACP nor OpenCode's CLI has a
+    way to do it:**
+    - The MCP panel (`/mcp`). ACP has no request for MCP servers' status, and
+      OpenCode does not report them over it; DevHub hands `acp` no servers of
+      its own, and OpenCode connects those of its own configuration. Manage
+      them with `opencode mcp list`, `opencode mcp auth <server>` in a
+      terminal.
+    - Background tasks, and moving a call to the background (Ctrl+B): ACP
+      has no notion of either.
+    - Messages to a subagent: OpenCode's subagents are sessions of their own,
+      and ACP has no request that writes to one.
+    - The usage-limit meter in the Sidebar and going on after a usage limit:
+      ACP reports a session's context and cost (`usage_update`), shown under
+      the composer, but no rate-limit windows. OpenCode Go's limits reach
+      DevHub only as a refused turn.
+    - A message sent into a running turn: ACP takes one prompt at a time, so
+      it is held until the turn ends.
+    - Token usage reports (the Tasks screen's Tokens view): DevHub reads them
+      from Claude's and Codex's own session files; OpenCode's sessions are in
+      its database, which DevHub does not read.
 - **SSH Agents** have not been checked on a real remote host.
 
 ## Usage limits in the Sidebar

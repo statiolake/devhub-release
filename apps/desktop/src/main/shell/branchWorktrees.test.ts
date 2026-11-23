@@ -26,8 +26,7 @@ import { repositoryWorktrees, resumeFolder } from "./sessionWorktree.js";
 const command: GitCommand = {
 	runtime: localRuntime(),
 	git: "git",
-	environment: {
-		...process.env,
+	addedEnvironment: {
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_SYSTEM: "/dev/null",
 		GIT_AUTHOR_NAME: "DevHub Test",
@@ -54,7 +53,7 @@ async function commitOn(branch: string, seconds: number): Promise<void> {
 	// The committer date is what `--sort=-committerdate` reads.
 	const dated: GitCommand = {
 		...command,
-		environment: { ...command.environment, GIT_COMMITTER_DATE: date },
+		addedEnvironment: { ...command.addedEnvironment, GIT_COMMITTER_DATE: date },
 	};
 	await runGit(dated, ["commit", "-m", branch, "--date", date], {
 		cwd: join(parent, "tmp"),

@@ -14,8 +14,6 @@
  *   `--nvim-grid-font`), and the browser's `code, kbd, pre, samp`: code
  *   blocks, inline code, diffs, command output, the permission prompt's
  *   command, Neovim's DOM text on its grid;
- * - the fields a person types into (`input`, `textarea`, a contenteditable
- *   composer): the caret and an IME's composition stay on the characters;
  * - paths and URLs drawn as text or links.
  *
  * Whether the spacing is actually drawn is `autospace.test.ts`'s, in
@@ -74,9 +72,6 @@ const MONO_FACE =
 // sets.
 const CODE_ELEMENT = /(?:^|[\s>+~])(?:code|kbd|pre|samp)(?:[:[.][^,]*)?$/;
 
-const FIELDS =
-  'input, textarea, [contenteditable]:not([contenteditable="false"])';
-
 const ROOTS = [
   { file: "shell/styles/tokens.css", selector: ":root" },
   { file: "settings/settings.css", selector: "body" },
@@ -101,19 +96,20 @@ describe("text spacing", () => {
     expect(controls).toMatch(/font:\s*inherit;/);
     expect(controls).toMatch(INHERITED);
     for (const file of ["settings/settings.css", "taskManager/taskManager.css"])
-      expect(ruleFor(read(file), "button, select")).toMatch(INHERITED);
+      expect(ruleFor(read(file), "button, input, textarea, select")).toMatch(
+        INHERITED,
+      );
   });
 
-  it("is turned off in every field a person types into", () => {
+  it("is left on in the fields a person types into", () => {
     for (const { file } of ROOTS)
-      expect(ruleFor(read(file), FIELDS), file).toMatch(OFF);
-    // The composer's tint, drawn behind its field in the field's metrics.
-    expect(
-      ruleFor(
-        read("shell/conversation/conversation.css"),
-        ".conversation-composer-backdrop",
-      ),
-    ).toMatch(OFF);
+      expect(
+        rules(read(file)).filter(
+          (rule) =>
+            /\b(input|textarea)\b/.test(rule.selector) && OFF.test(rule.body),
+        ),
+        file,
+      ).toEqual([]);
   });
 
   it("is turned off by every rule that sets a monospace face, and for code", () => {

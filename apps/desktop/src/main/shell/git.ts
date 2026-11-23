@@ -66,7 +66,7 @@ export function fetchFailure(reason: string): NamedFailure {
 	);
 }
 
-/** The git binary DevHub resolved, where it runs, and what it runs in. */
+/** The git binary DevHub resolved, and where it runs. */
 export interface GitCommand {
 	/**
 	 * The machine the repository is on.
@@ -75,10 +75,22 @@ export interface GitCommand {
 	 * the same fact as *which* `git`: the binary was resolved on that machine
 	 * and means nothing on any other. Sixteen callers pass a `GitCommand`
 	 * around and not one of them has to know there is a question here.
+	 *
+	 * It is also where git's environment comes from: `runtime.environment()`,
+	 * this Mac's launch environment here and the host's login environment
+	 * there (`Runtime.environment`). A caller never hands git a machine's
+	 * environment, so this Mac's HOME and PATH cannot reach a host's git and
+	 * hide its ~/.gitconfig — its credential helper with it, which is how a
+	 * fetch on a host once failed with "could not read Username".
 	 */
 	readonly runtime: Runtime;
 	readonly git: string;
-	readonly environment: Readonly<Record<string, string | undefined>>;
+	/**
+	 * What this git needs on top of its machine's own environment, said by
+	 * whoever needs it — a test's identity, a log hook. Never a machine's
+	 * whole environment; that is the runtime's.
+	 */
+	readonly addedEnvironment?: Readonly<Record<string, string>>;
 }
 
 export interface GitRunOptions {
@@ -133,6 +145,10 @@ export async function runGit(
 	options: GitRunOptions = {},
 ): Promise<string> {
 	const timeoutMs = options.timeoutMs ?? LOCAL_TIMEOUT_MS;
+	const env = {
+		...(await command.runtime.environment()),
+		...command.addedEnvironment,
+	};
 	let answer;
 	try {
 		answer = await command.runtime.exec({
@@ -141,13 +157,13 @@ export async function runGit(
 			// the runtime quotes it back into one; here `spawn` never split it.
 			argv: [command.git, ...args],
 			cwd: options.cwd,
-			env: command.environment,
+			env,
 			deadline: OperationDeadline.in(timeoutMs),
 			cancel: options.cancel ?? new CancellationToken(),
 			limits: GIT_LIMITS,
 		});
 	} catch (failure: unknown) {
-		throw gitDidNotAnswer(failure, args, timeoutMs);
+		throw gitDidNotAnswer(failure, command, args, options.cwd, timeoutMs);
 	}
 	if (answer.code === 0) return answer.stdout.toString("utf8");
 	// git says why on stderr and DevHub has nothing to add: passing its own
@@ -155,12 +171,33 @@ export async function runGit(
 	// "Repository not found", and only one of those can be acted on.
 	const said = answer.stderr.toString("utf8").trim().split("\n").at(-1)?.trim();
 	throw workspaceFailure(
-		said && said.length > 0
+		(said && said.length > 0
 			? said
 			: answer.signal
 				? `git ${args[0] ?? ""} was stopped (${answer.signal}).`
-				: `git ${args[0] ?? ""} failed (exit ${String(answer.code ?? "unknown")}).`,
+				: `git ${args[0] ?? ""} failed (exit ${String(answer.code ?? "unknown")}).`) +
+			ranAt(command, args, options.cwd),
 	);
+}
+
+/**
+ * Where a git that failed ran and what it was: the machine (`local`,
+ * `ssh:<host>`), the binary and arguments, the folder, and the names (never
+ * the values) of anything DevHub added to that machine's environment.
+ *
+ * Said for every failure, here as much as on a host, because git's own
+ * sentence never says which machine it is from — "could not read Username"
+ * reads the same from a Mac without `gh` on its PATH and from a host whose
+ * ~/.gitconfig was not read — and "which git, where, in what" is the first
+ * question such a failure leaves.
+ */
+function ranAt(
+	command: GitCommand,
+	args: readonly string[],
+	cwd: string | undefined,
+): string {
+	const added = Object.keys(command.addedEnvironment ?? {});
+	return ` (${command.runtime.id}: ${[command.git, ...args].join(" ")}${cwd === undefined ? "" : ` in ${cwd}`}${added.length === 0 ? "" : `, with ${added.join(", ")} added`})`;
 }
 
 /**
@@ -174,7 +211,9 @@ export async function runGit(
  */
 function gitDidNotAnswer(
 	failure: unknown,
+	command: GitCommand,
 	args: readonly string[],
+	cwd: string | undefined,
 	timeoutMs: number,
 ): unknown {
 	if (!(failure instanceof PortFailure)) return failure;
@@ -185,14 +224,16 @@ function gitDidNotAnswer(
 	if (failure.code === "cancelled") return failure;
 	if (failure.code === "timed_out") {
 		return workspaceFailure(
-			`git ${args[0] ?? ""} did not answer in ${String(Math.round(timeoutMs / 1000))}s.`,
+			`git ${args[0] ?? ""} did not answer in ${String(Math.round(timeoutMs / 1000))}s.` +
+				ranAt(command, args, cwd),
 		);
 	}
 	// The cause is the system's own complaint — "spawn git ENOENT" — which is
 	// exactly what this used to report and exactly what names the fix.
 	const cause = failure.cause;
 	return workspaceFailure(
-		failureText(cause instanceof Error ? cause : failure),
+		failureText(cause instanceof Error ? cause : failure) +
+			ranAt(command, args, cwd),
 	);
 }
 
@@ -215,7 +256,10 @@ async function ask(
 		return (await runGit(command, args, { cwd, cancel })).trim();
 	} catch (error: unknown) {
 		if (!(error instanceof NamedFailure)) throw error;
-		return /not a git repository|does not exist|No such file/iu.test(
+		// Git stops looking for a repository at a mount point (on Linux, a
+		// folder under a tmpfs /tmp, say) and says so instead of "not a git
+		// repository": it is the same fact.
+		return /not a git repository|Stopping at filesystem boundary|does not exist|No such file/iu.test(
 			failureText(error),
 		)
 			? undefined

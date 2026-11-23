@@ -36,7 +36,7 @@ function world(
 		items?: ItemFacts[];
 		managed?: boolean;
 		/** WORKER as the first reading finds it (a restart restoring it). */
-		worker?: { status: string; maintenance?: boolean };
+		worker?: { status: string; maintenance?: boolean; sending?: boolean };
 		/** A clock for timers (`run.pass`); absent: none (told at once). */
 		timers?: boolean;
 		/** The person's messages, as `personMessages` reads them. */
@@ -63,6 +63,8 @@ function world(
 		startQueued?: (task: number, start: QueuedStart) => Promise<string>;
 		/** `[orchestrator] events`; absent: every type. */
 		events?: string[];
+		/** Fork handlers (`fork_deliveries` on); absent: the router takes every delivery. */
+		forks?: ConstructorParameters<typeof OrchestratorService>[0]["forks"];
 		/** Told each agent whose background work DevHub stops. */
 		stopBackground?: (agentId: string) => void;
 		/** `[orchestrator.tiers]`; absent: none. */
@@ -119,6 +121,7 @@ function world(
 		settings: () => ({
 			...DEFAULT_ORCHESTRATOR,
 			events: options.events ?? ["*"],
+			...(options.forks === undefined ? {} : { fork_deliveries: true }),
 			event_prompt: options.prompt ?? "{EVENT}",
 			auto_off: options.autoOff ?? { ...DEFAULT_AUTO_OFF, enabled: false },
 			...(options.tiers === undefined ? {} : { tiers: options.tiers }),
@@ -135,6 +138,7 @@ function world(
 					}),
 		}),
 		startProblem: () => undefined,
+		...(options.forks === undefined ? {} : { forks: options.forks }),
 		deliver: (agent, text) => {
 			to.push({ agent, text });
 			sent.push(withoutStanding(text));
@@ -160,23 +164,22 @@ function world(
 			),
 		invariant: () => ({
 			items: invariant.items,
-			agents: agents.map(
-				(agent): InvariantAgent => ({
-					id: agent.id,
-					name: agent.name,
-					ws: agent.workspaceLabel,
-					workspaceId: agent.workspaceId,
-					managed: invariant.managed.has(agent.id),
-					status: agent.status,
-					stopping: agent.stopping,
-					...(invariant.links.has(agent.id)
-						? { issue: invariant.links.get(agent.id)! }
-						: {}),
-					...(invariant.pulls.has(agent.id)
-						? { pull: invariant.pulls.get(agent.id)! }
-						: {}),
-				}),
-			),
+			agents: agents.map((agent): InvariantAgent => ({
+				id: agent.id,
+				name: agent.name,
+				ws: agent.workspaceLabel,
+				workspaceId: agent.workspaceId,
+				managed: invariant.managed.has(agent.id),
+				status: agent.status,
+				stopping: agent.stopping,
+				...(agent.sending === true ? { sending: true } : {}),
+				...(invariant.links.has(agent.id)
+					? { issue: invariant.links.get(agent.id)! }
+					: {}),
+				...(invariant.pulls.has(agent.id)
+					? { pull: invariant.pulls.get(agent.id)! }
+					: {}),
+			})),
 		}),
 		...(options.conversation === undefined
 			? {}
@@ -373,7 +376,14 @@ describe("a task", () => {
 			markdown: BODY,
 		});
 		expect(two.id).toBe(one.id + 1);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		// The answer just given is still with a handler (確認中 outranks
+		// 回答待ち): the status and the list follow that one state.
+		const state = run.service.taskStates().get(task.id);
+		expect(state?.kind).toBe("checking");
+		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
+			"in_progress",
+		);
+		expect(run.service.wire().answer).toEqual([]);
 		run.service.withdraw(two.id, "不要になった");
 		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
 			"in_progress",
@@ -710,6 +720,33 @@ describe("the person talking to an agent directly: a rule-based escalation, not 
 
 const H = 3_600_000;
 const MIN = 60_000;
+
+describe("task done with a link still open", () => {
+	it("is refused, naming the open link, until it closes or is unlinked", () => {
+		const run = world({ items: [issue()] });
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.later(1_000);
+		expect(() => run.service.completeTask(task.id, "PR を出した")).toThrow(
+			/完了にできない.*Issue acme\/app#123 が開いている.*task unlink/u,
+		);
+		expect(run.service.task(task.id)?.done).toBeUndefined();
+		run.invariant.items = [issue({ state: "closed" })];
+		run.later(1_000);
+		expect(run.service.completeTask(task.id, "済み").done).toBeDefined();
+	});
+
+	it("is refused for a link not read yet, and allowed once it is unlinked", () => {
+		const run = world({ items: [] });
+		const url = "https://github.com/acme/app/pull/9";
+		const task = run.service.newTask({ title: "やめる", links: [url] });
+		run.later(1_000);
+		expect(() => run.service.completeTask(task.id, "重複")).toThrow(
+			/pull\/9 は状態がまだ読めていない/u,
+		);
+		run.service.unlinkTask(task.id, [url]);
+		expect(run.service.completeTask(task.id, "重複").done).toBeDefined();
+	});
+});
 
 describe("a task whose links all closed (task.needs_handling: links_closed)", () => {
 	it("says which closed at its onset, once — never re-sent — and stops once an open Issue is linked", () => {
@@ -2778,33 +2815,127 @@ describe("a runnable task always says where it stands", () => {
 	});
 });
 
+describe("a task's state is computed from the facts, by the one function (Issue #36)", () => {
+	const bugs = (run: ReturnType<typeof world>) =>
+		run.service
+			.escalations()
+			.filter((one) => one.rule?.startsWith("devhub-bug unqueued") === true);
+	/** The counts the header and the lists draw, from the one state. */
+	const consistent = (run: ReturnType<typeof world>) => {
+		const wire = run.service.wire();
+		const states = run.service.taskStates();
+		const of = (kind: string) =>
+			[...states].filter(([, state]) => state.kind === kind).map(([id]) => id);
+		expect(wire.answer.map((one) => one.id).sort()).toEqual(
+			of("answer").sort(),
+		);
+		expect(wire.waiting.map((one) => one.id).sort()).toEqual(
+			of("waiting").sort(),
+		);
+		expect(wire.inProgressTasks).toBe(wire.inProgress.length);
+		expect([...(wire.plan?.run?.running ?? [])].sort()).toEqual(
+			of("processing").sort(),
+		);
+		expect([...(wire.plan?.run?.pending ?? [])].sort()).toEqual(
+			of("pending").sort(),
+		);
+	};
+
+	it("right after a start: an idle agent with its first message still to send is at work, no bug, whenever it is read", () => {
+		const run = world({
+			worker: { status: "idle", sending: true },
+			events: ["*", "!task.needs_handling"],
+		});
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observe();
+		run.later(5_000);
+		expect(run.service.taskStates().get(task.id)).toEqual({
+			kind: "processing",
+		});
+		expect(bugs(run)).toHaveLength(0);
+		consistent(run);
+	});
+
+	it("an agent whose sending stalls forever is not a bug either: with nothing at work the task is 確認待ち, the one to confirm", () => {
+		const run = world({ events: ["*", "!task.needs_handling"] });
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "idle");
+		run.later(600_000);
+		expect(bugs(run)).toHaveLength(0);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("pending");
+		consistent(run);
+	});
+
+	it("right after a rule's escalation is withdrawn, the task is in a state and no bug is raised", () => {
+		const run = world({ worker: { status: "working" } });
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			recommendation: REC,
+			taskId: task.id,
+			title: "ルール",
+			markdown: BODY,
+		});
+		run.service.withdraw(one.id, "取り下げ");
+		run.later(120_000);
+		expect(run.service.taskStates().get(task.id)).toEqual({
+			kind: "processing",
+		});
+		expect(bugs(run)).toHaveLength(0);
+		consistent(run);
+	});
+
+	it("a task at work with a question open is 処理中 in the list and the count alike (status = state)", () => {
+		const run = world({ worker: { status: "working" } });
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.raise({
+			recommendation: REC,
+			taskId: task.id,
+			title: "問い",
+			markdown: BODY,
+		});
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
+		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
+			"in_progress",
+		);
+		expect(run.service.wire().answer).toEqual([]);
+		consistent(run);
+	});
+
+	it("counts and lists agree across a mix of tasks", () => {
+		const run = world({ worker: { status: "working" } });
+		const a = run.service.newTask({ title: "A" });
+		run.service.bindTask(a.id, [WORKER]);
+		const b = run.service.newTask({ title: "B" });
+		run.service.raise({
+			recommendation: REC,
+			taskId: b.id,
+			title: "問い",
+			markdown: BODY,
+		});
+		run.service.newTask({ title: "C" });
+		consistent(run);
+	});
+});
+
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
 	const bugs = (run: ReturnType<typeof world>) =>
 		run.service
 			.escalations()
 			.filter((one) => one.title.startsWith("DevHub の不具合"));
 
-	it("raises a runnable task in no queue once, and enqueues it at once", () => {
-		// Its line filtered out: nothing would ever enqueue it.
+	it("never raises a runnable task nothing holds: it is 確認待ち, the one to confirm, not a bug", () => {
+		// Its line filtered out: nothing queues it, and it is still a state.
 		const run = world({ events: ["*", "!task.needs_handling"] });
 		const task = run.service.newTask({ title: "A" });
 		run.service.bindTask(task.id, [WORKER]);
 		run.status(WORKER, "idle");
-		expect(bugs(run)).toHaveLength(1);
-		const [bug] = bugs(run);
-		expect(bug!.taskId).toBe(task.id);
-		expect(bug!.rule).toBe(`devhub-bug unqueued task=${String(task.id)}`);
-		expect(bug!.recommendation?.reversible).toBe(true);
-		expect(bug!.question.markdown).toContain("再キューイング済み");
-		// The defensive enqueue was made (the filter then had it).
-		expect(
-			run.service.events
-				.recent(50)
-				.some(
-					(one) =>
-						one.event.type === "task.needs_handling" && one.fate === "filtered",
-				),
-		).toBe(true);
+		expect(bugs(run)).toHaveLength(0);
+		expect(run.service.taskStates().get(task.id)).toEqual({ kind: "pending" });
+		expect(run.service.wire().plan?.run?.pending).toEqual([task.id]);
 	});
 
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -2842,6 +2973,177 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		]);
 		expect(bugs(run)[0]!.question.markdown).toContain("no such profile");
 	});
+
+	it("is never left in no queue when a handler's act made its waiting line stale and its agent stayed idle", async () => {
+		// The agent is on an SSH host whose sending stalled: the handler's
+		// nudge never sets it working, so it stays idle.
+		const started: string[] = [];
+		const ends = new Map<string, (summary: string) => void>();
+		const run: ReturnType<typeof world> = world({
+			forks: {
+				problem: () => undefined,
+				forkable: () => true,
+				start: () => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					});
+					return Promise.resolve(id);
+				},
+				finished: (id) =>
+					new Promise((resolve) => {
+						ends.set(id, resolve as (summary: string) => void);
+					}),
+				close: () => undefined,
+			},
+		});
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		await settle();
+		expect(started).toHaveLength(1);
+		// A second line about the task waits behind the first handler.
+		run.service.events.dispatch(
+			{
+				type: "task.needs_handling",
+				subject: { kind: "task", task: { id: task.id, title: "A" } },
+				breach: {
+					clause: "needs_handling",
+					reasons: ["not_blocked"],
+					marks: { not_blocked: 1 },
+				},
+			},
+			{ atOnce: true },
+		);
+		// The first handler nudges the agent (it stays idle) and ends.
+		run.later(1_000);
+		run.service.handlerActed({ tasks: [task.id] });
+		run.status(started[0]!, "working");
+		run.status(started[0]!, "idle");
+		ends.get(started[0]!)!("nudged");
+		await settle();
+		await settle();
+		run.later(1_000);
+		await settle();
+		expect(bugs(run)).toEqual([]);
+		expect(run.service.taskStates().has(task.id)).toBe(true);
+	});
+
+	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])(
+		"never finds a runnable task in no queue with fork handlers on, across random work, handler passes and failures (seed %i)",
+		async (first) => {
+			let seed = first;
+			const random = (n: number) => {
+				seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+				return (seed >> 8) % n;
+			};
+			const started: string[] = [];
+			const ends = new Map<
+				string,
+				{ done: (text: string) => void; fail: (why: Error) => void }
+			>();
+			const run: ReturnType<typeof world> = world({
+				forks: {
+					problem: () => undefined,
+					forkable: () => true,
+					start: () => {
+						if (random(5) === 0)
+							return Promise.reject(new Error("ssh stalled"));
+						const id = `f${String(started.length)}${"0".repeat(30)}`;
+						started.push(id);
+						run.agents.push({
+							id,
+							name: "fork",
+							workspaceId: "w",
+							workspaceLabel: "w",
+							status: "idle",
+							stopping: false,
+						});
+						return Promise.resolve(id);
+					},
+					finished: (id) =>
+						new Promise((done, fail) => {
+							ends.set(id, { done, fail });
+						}),
+					close: () => undefined,
+				},
+			});
+			const tasks = [run.service.newTask({ title: "A" }).id];
+			run.service.bindTask(tasks[0]!, [WORKER]);
+			const live = () => started.filter((id) => ends.has(id));
+			for (let step = 0; step < 200; step++) {
+				const open = tasks.filter(
+					(id) => run.service.task(id)?.done === undefined,
+				);
+				switch (random(9)) {
+					case 0:
+						run.status(WORKER, "working");
+						break;
+					case 1:
+						run.status(WORKER, "idle");
+						break;
+					case 2: {
+						const id = live()[random(Math.max(1, live().length))];
+						if (id === undefined) break;
+						const end = ends.get(id)!;
+						ends.delete(id);
+						run.status(id, "working");
+						run.status(id, "idle");
+						if (random(4) === 0) end.fail(new Error("gone"));
+						else end.done("did");
+						break;
+					}
+					case 3: {
+						const id = open[random(Math.max(1, open.length))];
+						if (id !== undefined) run.service.handlerActed({ tasks: [id] });
+						break;
+					}
+					case 4:
+						if (tasks.length < 3)
+							tasks.push(run.service.newTask({ title: `T${String(step)}` }).id);
+						break;
+					case 5: {
+						const id = open[random(Math.max(1, open.length))];
+						if (id === undefined) break;
+						run.service.events.dispatch(
+							{
+								type: "task.needs_handling",
+								subject: { kind: "task", task: { id, title: "x" } },
+								breach: {
+									clause: "needs_handling",
+									reasons: ["not_blocked"],
+									marks: { not_blocked: 1 },
+								},
+							},
+							{ atOnce: true },
+						);
+						break;
+					}
+					case 6:
+						run.status(ORCH, random(2) === 0 ? "working" : "idle");
+						break;
+					default:
+						run.later(random(4) * 60_000);
+				}
+				await settle();
+				run.later(0);
+				await settle();
+				expect(
+					bugs(run)
+						.filter((b) => b.rule?.startsWith("devhub-bug unqueued") === true)
+						.map((b) => b.title),
+					`step ${String(step)}`,
+				).toEqual([]);
+			}
+		},
+	);
 
 	it("raises nothing on an ordinary run: work, a question answered, the mode switched", async () => {
 		const run = world();

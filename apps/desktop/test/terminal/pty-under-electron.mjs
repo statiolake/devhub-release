@@ -39,7 +39,10 @@ import {
   terminalEnvironment,
 } from "../../out/test-terminal/main/terminal/pty.js";
 import { AttachmentManager } from "../../out/test-terminal/main/terminal/attachments.js";
-import { TerminalSurfaces } from "../../out/test-terminal/main/terminal/surfaces.js";
+import {
+  TerminalSurfaces,
+  poolKey,
+} from "../../out/test-terminal/main/terminal/surfaces.js";
 import { TmuxTerminalRuntime } from "../../out/test-terminal/main/terminal/tmux.js";
 import {
   CancellationToken,
@@ -299,7 +302,10 @@ test(
         // The page acks each pane frame once it has it, as the surface does
         // once it has painted one.
         if (data.message.kind === "pane" && identity !== undefined)
-          void toHost({ ...identity, message: { kind: "ack", seq: data.message.seq } });
+          void toHost({
+            ...identity,
+            message: { kind: "ack", seq: data.message.seq },
+          });
       });
       // Main's side of the host, reduced to what the ledger asks of it.
       let rid = 1;
@@ -385,7 +391,9 @@ test(
         ...identity,
         message: {
           kind: "bytes",
-          bytes: new TextEncoder().encode("printf 'DEVHUB_PTY_''ROUNDTRIP\\n'\r"),
+          bytes: new TextEncoder().encode(
+            "printf 'DEVHUB_PTY_''ROUNDTRIP\\n'\r",
+          ),
         },
       });
       assert.deepEqual(typed, { ok: true, value: undefined });
@@ -434,7 +442,11 @@ test(
       assert.equal(surfaces.attachmentCount, 0);
       hostEnd.close();
       await sleep(50);
-      assert.equal(host.clientCount, 0);
+      // The page is gone and its session's client is kept, for the next page
+      // that shows it (`ptyHost/host.ts`'s pool); cooling it is what ends it.
+      assert.equal(host.clientCount, 1);
+      host.receive({ type: "cool", pool: poolKey(SCRATCH_TARGET, "scratch") });
+      await waitFor(() => host.clientCount === 0, "the pooled client's end");
     });
   },
 );

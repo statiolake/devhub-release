@@ -173,6 +173,8 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 				fd: profile.fd,
 				node: profile.node,
 				neovimConfig: profile.neovimConfig,
+				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
+				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});
 			SSH.set(location.host, runtime);
 			return runtime;

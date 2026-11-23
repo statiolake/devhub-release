@@ -90,7 +90,7 @@
    * space is in the text, so a copy carries none. Inherited by everything;
    * what is set on a cell grid or must keep its characters where they are
    * opts out with `no-autospace` and `space-all`: every monospace rule
-   * (`--font-mono`, `--nvim-grid-font`), the fields a person types into, and
+   * (`--font-mono`, `--nvim-grid-font`), and
    * paths and URLs (`autospace.test.ts` holds the list). */
   text-autospace: normal;
   text-spacing-trim: trim-start;
@@ -875,16 +875,6 @@ select {
   color: inherit;
   text-autospace: inherit;
   text-spacing-trim: inherit;
-}
-
-/* Except in a field the person types into: there the spacing would move the
-   caret off where the characters are, and an IME's composition would jump
-   as it turned into Japanese. What is typed is set as typed. */
-input,
-textarea,
-[contenteditable]:not([contenteditable="false"]) {
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 /* The browser sets these in its own `monospace`, which is not the terminal's

@@ -233,13 +233,17 @@ export function agentEntriesOf(
 /**
  * The session an Agent comes back as, or why it cannot come back.
  *
- * Only Claude and Codex keep sessions DevHub can resume; an Agent of another
+ * Only Claude, Codex and OpenCode keep sessions DevHub can resume; an Agent of another
  * CLI, or one whose CLI had not named its session yet, has none.
  */
 export function resumableSession(
   agent: ClosedAgentRecord,
 ): { kind: "session"; session: string } | { kind: "none"; why: string } {
-  if (agent.profile_kind !== "claude" && agent.profile_kind !== "codex") {
+  if (
+    agent.profile_kind !== "claude" &&
+    agent.profile_kind !== "codex" &&
+    agent.profile_kind !== "opencode"
+  ) {
     return {
       kind: "none",
       why: `“${agent.display_name}” ran a ${agent.profile_kind} CLI, which keeps no session DevHub can resume.`,

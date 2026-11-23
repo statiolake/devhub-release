@@ -107,7 +107,27 @@ window.devhub = {
   escalationEmbedSignature: () => Promise.resolve(null),
 } as unknown as typeof window.devhub;
 
+/** The panes' resize observers, which a test fires by hand. */
+const observed: { element: Element; run: () => void }[] = [];
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    readonly #run: () => void;
+    constructor(run: () => void) {
+      this.#run = run;
+    }
+    observe(element: Element) {
+      observed.push({ element, run: this.#run });
+    }
+    disconnect() {
+      for (let at = observed.length - 1; at >= 0; at -= 1)
+        if (observed[at]!.run === this.#run) observed.splice(at, 1);
+    }
+  },
+);
+
 afterEach(() => {
+  observed.length = 0;
   cleanup();
   resumeAgent.mockReset();
   forgetEntryStates();
@@ -635,6 +655,60 @@ describe("a question, drawn as the conversation draws a message", () => {
     // A press outside it, with no picture open, still closes it.
     fireEvent.mouseDown(boardSection());
     expect(popover()).toBeNull();
+  });
+
+  it("leaves the answer being typed alone when the board changes under its popover", () => {
+    motion(true);
+    const view = (board: OrchestratorBoardWire) => (
+      <AgentsValueProvider
+        value={
+          {
+            board,
+            dispatch: vi.fn().mockResolvedValue(undefined),
+            reportFailure,
+          } as unknown as AgentsValue
+        }
+      >
+        <OrchestratorBoard
+          snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshot}
+        />
+      </AgentsValueProvider>
+    );
+    // jsdom lays nothing out: give the pane a size, as a window has.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 900,
+        bottom: 700,
+        width: 900,
+        height: 700,
+        toJSON: () => ({}),
+      });
+    const { rerender } = render(view({ ...BOARD, answer: [TASK] }));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    const popover = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    )!;
+    const field = popover.querySelector<HTMLTextAreaElement>("textarea")!;
+    field.focus();
+    fireEvent.change(field, { target: { value: "途中まで書いた答え" } });
+    // New asking tasks arrive (a poll, a new escalation): the diagram grows.
+    const more = [2, 3, 4, 5].map((id) =>
+      askingTask(id, { title: `別件 ${String(id)}` }),
+    );
+    rerender(view({ ...BOARD, answer: [...more, TASK] }));
+    const after = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    );
+    expect(after).toBe(popover);
+    expect(after!.querySelector("textarea")).toBe(field);
+    expect(field.value).toBe("途中まで書いた答え");
+    expect(document.activeElement).toBe(field);
+    rect.mockRestore();
   });
 
   it("is typeset as the conversation is: the CJK–Latin spacing on the thread, the quick replies and the answer", () => {
@@ -2816,5 +2890,39 @@ describe("a popover while the board keeps updating", () => {
       popover.querySelector('[title="https://github.com/acme/app/issues/5"]'),
     ).toBe(chip);
     expect(popover.querySelector(".conversation-path-link")).toBe(path);
+  });
+});
+
+describe("a node's popover when its page was away", () => {
+  it("is placed again, not left a sliver, once the pane has its size back", () => {
+    motion(true);
+    mount({ ...BOARD, answer: [askingTask(9, {})] }, []);
+    const pane = document.querySelector<HTMLElement>(".orchestrator-graph")!;
+    const rect = (width: number, height: number) =>
+      vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON: () => ({}),
+      });
+    // The page is away: the pane has no size when the popover is placed.
+    rect(0, 0);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="9"]')!);
+    const popover = document.querySelector<HTMLElement>(
+      ".orchestrator-graph-popover",
+    )!;
+    expect(popover).not.toBeNull();
+    // Back: the pane is whole, and tells so.
+    rect(1000, 700);
+    for (const one of observed.filter((o) => o.element === pane)) one.run();
+    // Placed in what the pane shows now: its height, not the 160px floor a
+    // pane with no size left it at.
+    expect(popover.style.maxHeight).toBe("684px");
+    expect(popover.style.width).toBe("600px");
   });
 });

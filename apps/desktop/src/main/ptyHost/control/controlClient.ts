@@ -557,6 +557,30 @@ export class ControlClient {
 		}
 	}
 
+	/**
+	 * Handed to a page (`ptyHost/host.ts`'s pool): none of an earlier page's
+	 * frames are counted as in flight, and this one is sent the whole picture
+	 * — layout, every shown pane, an open popup, prompt or menu — as a page
+	 * coming back on screen is.
+	 */
+	adopt(): void {
+		if (this.#ended) return;
+		this.#acked = this.#seq;
+		this.#clearAckStall();
+		this.receive({ kind: "visible", visible: true });
+	}
+
+	/**
+	 * Its page is gone, and the client stays: its panes are still fed, so the
+	 * next page is handed a current picture, but nothing is drawn meanwhile.
+	 */
+	orphan(): void {
+		if (this.#ended) return;
+		this.receive({ kind: "visible", visible: false });
+		this.#acked = this.#seq;
+		this.#clearAckStall();
+	}
+
 	/** Detach and end. */
 	stop(): void {
 		if (this.#ended) return;

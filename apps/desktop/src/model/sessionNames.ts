@@ -23,11 +23,11 @@
 /** How many sessions' names are remembered. The oldest is forgotten first. */
 export const SESSION_NAMES_LIMIT = 200;
 
-export type SessionNameKind = "claude" | "codex";
+export type SessionNameKind = "claude" | "codex" | "opencode";
 
 export interface SessionNameRecord {
   kind: SessionNameKind;
-  /** Claude's session id, Codex's thread id. */
+  /** Claude's session id, Codex's thread id, OpenCode's session id. */
   session: string;
   /** The name the person gave the Agent. */
   name: string;
@@ -84,7 +84,7 @@ export function decodeSessionNames(value: unknown): SessionNameRecord[] {
   for (const entry of value as unknown[]) {
     if (typeof entry !== "object" || entry === null) continue;
     const { kind, session, name, at } = entry as Record<string, unknown>;
-    if (kind !== "claude" && kind !== "codex") continue;
+    if (kind !== "claude" && kind !== "codex" && kind !== "opencode") continue;
     if (typeof session !== "string" || !SESSION_ID.test(session)) continue;
     if (typeof name !== "string" || name.trim().length === 0) continue;
     if (typeof at !== "number" || !Number.isFinite(at)) continue;

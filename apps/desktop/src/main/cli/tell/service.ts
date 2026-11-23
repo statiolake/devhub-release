@@ -1080,7 +1080,11 @@ const REAL_CLOCK: TellClock = {
 
 const WAIT_POLL_MS = 500;
 /** The CLIs whose sessions DevHub lists and resumes (`resume.ts`). */
-const RESUMABLE_KINDS: ReadonlySet<string> = new Set(["claude", "codex"]);
+const RESUMABLE_KINDS: ReadonlySet<string> = new Set([
+	"claude",
+	"codex",
+	"opencode",
+]);
 const DEFAULT_READ_LAST = 20;
 /** The longest a transcript line gets in text: a tool's output is a summary. */
 const LINE_LIMIT = 2000;
@@ -5389,7 +5393,7 @@ export class TellService {
 			throw new Error(
 				`${token}'s agent ${agent.name} (${agent.agentId}) stopped before its CLI named a session, so there is no conversation to go on with: start a new agent for it (agent new --task ${String(target.task.id)}).`,
 			);
-		if (agent.kind !== "claude" && agent.kind !== "codex")
+		if (!RESUMABLE_KINDS.has(agent.kind ?? ""))
 			throw new Error(
 				`${token}'s agent ${agent.name} ran ${agent.kind ?? "a CLI"}, whose sessions DevHub cannot resume: start a new agent for it.`,
 			);

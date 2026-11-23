@@ -40,7 +40,7 @@ import {
 	runtimeById,
 	runtimeIdFor,
 } from "../runtime/registry.js";
-import type { RuntimeId } from "../runtime/runtime.js";
+import type { Runtime, RuntimeId } from "../runtime/runtime.js";
 import { TerminalRuntimes } from "./terminalRuntimes.js";
 import { registerTerminalAdapter } from "./adapters.js";
 import { failureText } from "../../model/wire.js";
@@ -145,6 +145,8 @@ export interface TerminalWiringOptions {
 	readonly userTmuxConfigPath: string;
 	/** This DevHub's control socket, which tags what it owns on other machines. */
 	readonly controlSocketPath: string;
+	/** `TerminalRuntimesOptions.installDevhubCommand`. */
+	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
 	/** The live model, for turning a workspace id into its canonical root. */
 	readonly model: () => AppModel;
 	/**
@@ -179,6 +181,7 @@ export function wireTerminals(options: TerminalWiringOptions): TerminalWiring {
 		effectiveSocketName: options.effectiveSocketName,
 		userTmuxConfigPath: options.userTmuxConfigPath,
 		controlSocketPath: options.controlSocketPath,
+		installDevhubCommand: options.installDevhubCommand,
 	});
 	const runtimeFromId = async (
 		machine: RuntimeId,

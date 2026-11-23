@@ -6,7 +6,7 @@
  *
  * Each sample is drawn twice: as DevHub draws it, and inside a wrapper that
  * turns the spacing off (`text-autospace: no-autospace`). Where it is on, the
- * first is wider; where it is off — a code span, the composer's field — the
+ * first is wider; where it is off — a code span — the
  * two are the same width.
  */
 import { describe, expect, it } from "vitest";
@@ -28,8 +28,13 @@ const SAMPLES: Record<string, (text: string) => string> = {
 };
 
 /** Where the spacing is drawn, and where it is not. */
-const SPACED = ["sidebar row", "transcript paragraph", "chip"];
-const UNSPACED = ["code span", "composer field"];
+const SPACED = [
+  "sidebar row",
+  "transcript paragraph",
+  "chip",
+  "composer field",
+];
+const UNSPACED = ["code span"];
 
 const SHEETS = [
   "shell/styles/tokens.css",
@@ -44,7 +49,7 @@ const SHEETS = [
 describe.skipIf(layoutCommand === undefined)(
   "the space between Japanese and Latin, laid out",
   () => {
-    it("is drawn in a Sidebar row, a transcript paragraph and a chip, and not in code or the composer", async () => {
+    it("is drawn in a Sidebar row, a transcript paragraph and a chip, in the composer's field, and not in code", async () => {
       const { samples, log } = await layOut(
         "autospace",
         SHEETS,

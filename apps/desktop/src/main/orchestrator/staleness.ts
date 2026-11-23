@@ -71,3 +71,46 @@ export function staleWords(reason: StaleReason): string {
 			return `Issue ${reason.ref} はクローズ済み`;
 	}
 }
+
+/** A link that holds its task open: its item is open, or not read yet. */
+export interface OpenLink {
+	readonly state: "open" | "unknown";
+	/** `acme/app#9`, when read. */
+	readonly ref?: string;
+	readonly kind?: "issue" | "pr";
+	readonly url: string;
+}
+
+/**
+ * The Issue / pull request links that keep a task from being done (`task
+ * done`), in link order: each whose item is open, or whose state DevHub has
+ * not read (it may be open). Links that are no GitHub item are not counted.
+ */
+export function openLinks(
+	links: readonly string[],
+	item: (urlKey: string) => StaleItem | undefined,
+): OpenLink[] {
+	const open: OpenLink[] = [];
+	const seen = new Set<string>();
+	for (const link of links) {
+		const key = itemLinkKey(link);
+		if (key === undefined || seen.has(key)) continue;
+		seen.add(key);
+		const read = item(key);
+		if (read === undefined) open.push({ state: "unknown", url: link.trim() });
+		else if (read.state === "open")
+			open.push({
+				state: "open",
+				ref: read.ref,
+				kind: read.kind,
+				url: link.trim(),
+			});
+	}
+	return open;
+}
+
+/** An open link in words, as the refused `task done` says it. */
+export function openLinkWords(link: OpenLink): string {
+	if (link.state === "unknown") return `${link.url} は状態がまだ読めていない`;
+	return `${link.kind === "issue" ? "Issue" : "PR"} ${link.ref ?? link.url} が開いている`;
+}

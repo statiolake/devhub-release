@@ -1805,6 +1805,7 @@ export function AgentsSection({
                   ["codex", "Codex"],
                   ["claude", "Claude"],
                   ["cursor", "Cursor"],
+                  ["opencode", "OpenCode"],
                   ["custom", "Other (no status)"],
                 ]}
                 onChange={(kind) => {

@@ -62,6 +62,17 @@ export interface TerminalRuntimesOptions {
 	 * put two `devhub` scripts at one name. See `remoteCliBinDirectory`.
 	 */
 	readonly controlSocketPath: string;
+	/**
+	 * Put DevHub's `devhub` command on a machine that is not this one: the
+	 * shim in `remoteCliBinDirectory`, which every pane there has in front of
+	 * its PATH, and the control socket it reaches DevHub through.
+	 *
+	 * Awaited before the machine's adapter exists, so no pane there is created
+	 * before the command it is told it has. It does not reject: a machine
+	 * whose command could not be put there still gets its terminals, and the
+	 * failure is reported by whoever installs it (`terminalLauncherFor`).
+	 */
+	readonly installDevhubCommand: (host: Runtime) => Promise<void>;
 }
 
 export class TerminalRuntimes {
@@ -154,6 +165,13 @@ export class TerminalRuntimes {
 		const environment = await host.environment();
 		const searchPath = environment["PATH"] ?? "";
 		const configuredShell = config.runtimes.shell;
+		// Not an input of the adapter but a precondition of its panes: the
+		// PATH below names the directory this writes. Alongside the questions
+		// rather than after them, so it costs no round trip of its own.
+		const devhubCommand =
+			host.id === "local"
+				? Promise.resolve()
+				: this.#options.installDevhubCommand(host);
 		const [home, scratch, tmux, shell] = await Promise.all([
 			host.home(),
 			host.scratchDirectory(),
@@ -163,6 +181,7 @@ export class TerminalRuntimes {
 			host.tmuxProgram(),
 			host.resolveProgram(configuredShell, searchPath),
 		]);
+		await devhubCommand;
 		return new TmuxTerminalRuntime({
 			context: { home: await canonicalHome(host, home), environment },
 			tmux:

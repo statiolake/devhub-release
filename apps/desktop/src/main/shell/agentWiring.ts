@@ -29,6 +29,7 @@ import { AgentScreenFreshness } from "../agent/screenFreshness.js";
 import { AgentSessions } from "../agent/sessions.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
 import { CodexAdapter } from "../agent/conversation/codex/adapter.js";
+import { OpenCodeAdapter } from "../agent/conversation/opencode/adapter.js";
 import {
 	AgentConversation,
 	hostOn,
@@ -381,7 +382,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		if (existing !== undefined) return existing;
 		const engine = options.engine;
 		if (engine?.available === true) {
-			if (profile.kind !== "claude" && profile.kind !== "codex")
+			if (
+				profile.kind !== "claude" &&
+				profile.kind !== "codex" &&
+				profile.kind !== "opencode"
+			)
 				throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 			const kind = profile.kind;
 			return registry.open(agentId, () =>
@@ -395,7 +400,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						resumeThreadId:
 							kind === "codex"
 								? codexStructuredArgs(profile.args).resumeThreadId
-								: undefined,
+								: kind === "opencode"
+									? resumedSession(kind, profile.args)
+									: undefined,
 						started: claudeStarted(profile.args),
 						hostHere: machine === "local",
 					},
@@ -1101,6 +1108,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				runtime,
 				agent.profile,
 				await sessions.panePid(machine, agentId, workspace.id),
+				"auto",
+				workspace.root,
 			);
 		} catch (failure: unknown) {
 			console.warn(
@@ -1218,6 +1227,12 @@ function adapterFor(
 				cwd: context.cwd,
 				resumeThreadId: codexStructuredArgs(profile.args).resumeThreadId,
 				developerInstructions: context.developerInstructions,
+			});
+		case "opencode":
+			return new OpenCodeAdapter({
+				clientVersion: context.clientVersion,
+				cwd: context.cwd,
+				resumeSessionId: resumedSession("opencode", profile.args),
 			});
 		default:
 			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);

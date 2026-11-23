@@ -6,7 +6,7 @@
  * keep it from being said.
  */
 import { describe, expect, it } from "vitest";
-import { taskStateOf } from "../../model/taskState.js";
+import { isUnconfirmed, taskStateOf } from "../../model/taskState.js";
 import {
 	readInvariant,
 	type InvariantAgent,
@@ -204,14 +204,14 @@ describe("a runnable task nobody moves", () => {
 					"waiting",
 				];
 				const first = holds.indexOf(true);
-				expect(state?.kind).toBe(first < 0 ? undefined : kinds[first]);
-				// No state once a delivery about it is queued (or handled):
+				expect(state.kind).toBe(first < 0 ? "pending" : kinds[first]);
+				// Not unconfirmed once a delivery about it is queued (or handled):
 				// 確認待ち (確認中) or higher.
 				if (facts.eventOrder !== undefined || facts.handling)
-					expect(state).toBeDefined();
+					expect(isUnconfirmed(state)).toBe(false);
 				// not_blocked is said exactly when it is in no queue (its own
 				// line left out); the PR reasons whatever the state.
-				const exempt = state !== undefined;
+				const exempt = !isUnconfirmed(state);
 				const reasons = reading.tasks.get(one.id)?.reasons ?? [];
 				expect(
 					reasons.includes("not_blocked"),

@@ -41,7 +41,7 @@ import {
 	type QuietLane,
 } from "../../model/orchestratorSettings.js";
 import { agentAtWork } from "../../model/domain.js";
-import { taskStateOf } from "../../model/taskState.js";
+import { isUnconfirmed, taskStateOf } from "../../model/taskState.js";
 import type { TaskStatus } from "../../model/tasks.js";
 import {
 	breachWords,
@@ -160,6 +160,8 @@ export interface InvariantAgent {
 	/** working, background, waiting, idle, error, unknown. */
 	readonly status: string;
 	readonly stopping: boolean;
+	/** A message to it waits to be sent: at work, though idle. */
+	readonly sending?: boolean;
 	/** Its meta `issue=`: the item it was started on. */
 	readonly issue?: string;
 	/** Its Workspace's pull request, as the Sidebar has it. */
@@ -413,7 +415,9 @@ export function itemLinkKey(link: string): string | undefined {
 
 /** At work, by the one rule (`agentAtWork`), and not stopping. */
 function atWork(agent: InvariantAgent): boolean {
-	return !agent.stopping && agentAtWork(agent.status);
+	return (
+		!agent.stopping && (agentAtWork(agent.status) || agent.sending === true)
+	);
 }
 
 /** `repo#123`: the repository and the number. */
@@ -528,7 +532,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const resolve: string[] = [];
 		const marks: Record<string, number> = {};
 		let inFlight: string | undefined;
-		if (state === undefined) {
+		if (isUnconfirmed(state)) {
 			reasons.push("not_blocked");
 			marks["not_blocked"] = 1;
 			// Past the free slots it is said too: nobody moves a task by its

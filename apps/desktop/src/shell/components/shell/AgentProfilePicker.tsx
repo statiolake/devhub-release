@@ -112,7 +112,11 @@ export interface AgentProfilePickerProps {
 }
 
 /** The kinds whose CLI keeps sessions DevHub can list and resume. */
-const RESUMABLE: readonly AgentProfileKindWire[] = ["claude", "codex"];
+const RESUMABLE: readonly AgentProfileKindWire[] = [
+  "claude",
+  "codex",
+  "opencode",
+];
 
 /** The row that opens the folder without an agent. */
 const OPEN_EDITOR_ROW = "devhub:open-editor";
@@ -456,6 +460,8 @@ function kindLabel(kind: AgentProfileKindWire): string {
     // other two do — it goes to `?` instead.
     case "cursor":
       return "Cursor — busy and waiting only";
+    case "opencode":
+      return "OpenCode";
     case "custom":
       return "Other — no status detection";
   }
