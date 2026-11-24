@@ -142,7 +142,7 @@ class Workflow(unittest.TestCase):
 	def test_builds_every_target_on_a_runner_of_its_own(self) -> None:
 		for target, runner in (
 			("darwin-arm64", "macos-15"),
-			("linux-x64", "ubuntu-latest"),
+			("linux-x64", "ubuntu-24.04"),
 			("linux-arm64", "ubuntu-24.04-arm"),
 		):
 			with self.subTest(target=target):
@@ -163,6 +163,41 @@ class Workflow(unittest.TestCase):
 			with self.subTest(script=script):
 				self.assertNotIn(f"scripts/{script} ${{{{", nightly)
 		self.assertEqual(nightly.count("gh release create"), 1)
+
+
+class BaselineTest(unittest.TestCase):
+	def test_avx_is_flagged_on_x86(self):
+		import check_baseline_cpu as c
+
+		listing = (
+			"  1:\tvmovdqu (%rax),%ymm0\n"
+			"  2:\tvmovdqu (%rax),%xmm0\n"  # AVX at 128 bits
+			"  3:\tvpxor %xmm1,%xmm1,%xmm1\n"
+			"  4:\tshlx %rax,%rbx,%rcx\n"  # BMI2
+			"  5:\tmovdqu (%rax),%xmm0\n"  # SSE2: baseline
+			"  6:\tverw %ax\n"
+			"  7:\tvmcall\n"
+		)
+		self.assertEqual(len(c.baseline_violations(listing, "x86_64")), 4)
+
+	def test_lse_is_flagged_on_aarch64(self):
+		import check_baseline_cpu as c
+
+		listing = "  1:\tldaddal w1, w2, [x0]\n  2:\tcasal w1, w2, [x0]\n  3:\tldxr w1, [x0]\n"
+		self.assertEqual(len(c.baseline_violations(listing, "aarch64")), 2)
+
+	def test_flags_pin_the_baseline(self):
+		import build_tmux as t
+
+		self.assertIn("-march=x86-64 ", t.BASELINE_CFLAGS["x86_64"])
+		self.assertIn("-march=armv8-a ", t.BASELINE_CFLAGS["aarch64"])
+
+	def test_tools_workflow_checks_on_the_baseline(self):
+		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
+		self.assertIn("scripts/check_baseline_cpu.py", workflow)
+		self.assertIn("--disasm", workflow)
+		# Ubuntu 26.04's GCC and musl libc.a default to x86-64-v3 (AVX2).
+		self.assertNotIn("runner: ubuntu-latest", workflow)
 
 
 if __name__ == "__main__":

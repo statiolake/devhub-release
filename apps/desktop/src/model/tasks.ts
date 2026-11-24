@@ -244,6 +244,15 @@ function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
   };
 }
 
+/**
+ * The deadline a task gets when it is made with no place in the plan (no
+ * deadline of its own nor a task after it that has one): the person's
+ * request from the board's +, a task `issue assign` makes for an item. No
+ * task is ever unplaced; the orchestrator moves this one to the real time
+ * (`task deadline`) once it knows it.
+ */
+export const DEFAULT_DEADLINE_MS = 7 * 24 * 3_600_000;
+
 export const MEMO_LIMIT = 500;
 export const REQUEST_LIMIT = 20_000;
 export const TASK_AGENTS_MAX = 8;

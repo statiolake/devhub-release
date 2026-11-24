@@ -15,7 +15,7 @@ import {
 	type Satisfier,
 } from "../../model/gateConditions.js";
 import type { InvariantAgent, ItemFacts, PullFacts } from "./invariant.js";
-import { tasksFromJson } from "../../model/tasks.js";
+import { DEFAULT_DEADLINE_MS, tasksFromJson } from "../../model/tasks.js";
 import { isOpen, latestAgentOf } from "../../model/escalations.js";
 import { OrchestratorService, type LiveAgent } from "./orchestratorService.js";
 
@@ -960,7 +960,10 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 
 	it("meets an external gate only when the orchestrator passes it", async () => {
 		const run = world();
-		const task = run.service.newTask({ title: "Bob の返事の後" });
+		const task = run.service.newTask({
+			title: "Bob の返事の後",
+			deadline: run.clock.now + 60 * 24 * H,
+		});
 		const gate = run.service.newGate({
 			conditions: [{ kind: "external", what: "Bob の返事" }],
 			by: { kind: "party", name: "human: Bob" },
@@ -1024,14 +1027,10 @@ describe("the plan: unplaced and scope conflicts refused, deadlines at risk, sta
 			/期限|deadline/u,
 		);
 		const task = run.service.newTask({ title: "A" });
-		// Made by the service itself (a request): flagged, never a line.
-		expect(run.service.taskWire(task).plan.unplaced).toBe(true);
-		run.later(61_000);
-		expect(run.sent.join("\n")).not.toContain("[plan.unplaced]");
+		// Made by the service itself (a request): placed by the default deadline.
+		expect(run.service.taskWire(task).plan.unplaced).toBeUndefined();
+		expect(task.deadline?.at).toBe(run.clock.now + DEFAULT_DEADLINE_MS);
 		run.service.setDeadline(task.id, run.clock.now + 48 * H);
-		expect(
-			run.service.taskWire(run.service.task(task.id)!).plan.unplaced,
-		).toBeUndefined();
 		// A task before it is placed by the deadline after it.
 		expect(
 			run.service.placementProblem({ title: "前段", before: ["t1"] }),
@@ -1055,6 +1054,20 @@ describe("the plan: unplaced and scope conflicts refused, deadlines at risk, sta
 				deadline: run.clock.now + 72 * H,
 			}),
 		).toBeUndefined();
+	});
+
+	it("never makes an unplaced task from the person's request: it gets the default deadline (#45)", async () => {
+		const run = world();
+		const made = run.service.request("ログインを直して\n詳しくは…");
+		expect(made.deadline?.at).toBe(run.clock.now + DEFAULT_DEADLINE_MS);
+		expect(run.service.taskWire(made).plan.unplaced).toBeUndefined();
+		// One placed by a task after it keeps no deadline of its own.
+		const before = run.service.newTask({
+			title: "前段",
+			before: [taskRef(made.id)],
+		});
+		expect(before.deadline).toBeUndefined();
+		expect(run.service.taskWire(before).plan.latestFinish?.from).toBe(made.id);
 	});
 
 	it("arms one timer for the moment a deadline falls behind, nudges then, and asks the person once it passes", async () => {
@@ -1222,7 +1235,7 @@ describe("escalations: yes in any order", () => {
 		expect(run.service.wire().answer.map((one) => one.id)).toEqual([task.id]);
 		expect(run.sent.join("\n")).not.toContain("escalation.withdrawn");
 		await run.service.answer(one.id, "はい");
-		expect(run.service.task(task.id)!.deadline).toBeUndefined();
+		expect(run.service.task(task.id)!.deadline).toEqual(task.deadline);
 		expect(run.sent.join("\n")).toContain(
 			"esc=1 「はい」\n前提が変わっていた (task=1 が変わった (rev 1 → 2)): 何も実行していない。",
 		);
@@ -1248,7 +1261,7 @@ describe("escalations: yes in any order", () => {
 		expect(run.service.escalation(one.id)?.withdrawn?.stale).toEqual([
 			"branch fix/login の先頭を読めない",
 		]);
-		expect(run.service.task(task.id)!.deadline).toBeUndefined();
+		expect(run.service.task(task.id)!.deadline).toEqual(task.deadline);
 		const told = run.sent.join("\n");
 		expect(told).toContain(
 			"esc=1 「はい」\n前提が変わっていた (branch fix/login の先頭を読めない): 何も実行していない。人の答えは聞いたときの状態に対するもの。",

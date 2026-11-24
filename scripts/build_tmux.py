@@ -89,6 +89,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# The baseline CPU flags and the instruction check (issue #52).
+from check_baseline_cpu import BASELINE_CFLAGS, disasm_violations  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Every target DevHub's tools release carries (`build_tools.py`). The two
@@ -222,6 +227,21 @@ def top_level_dir(os_name: str, arch: str) -> str:
 	`~/.devhub-server/tmux/<version>/` and know what it got.
 	"""
 	return f"devhub-tmux-{os_name}-{arch}"
+
+
+def check_baseline(binary: Path, os_name: str) -> None:
+	"""Refuse a Linux binary holding an instruction a baseline CPU lacks (SIGILL)."""
+	machine = platform.machine()
+	if os_name != "linux" or machine not in BASELINE_CFLAGS:
+		return
+	bad = disasm_violations(binary, machine)
+	if bad:
+		raise SystemExit(
+			f"{binary} contains instructions beyond the baseline CPU "
+			f"({len(bad)}, first: {bad[0]!r}). It would die with SIGILL on an old "
+			"host (e.g. a Celeron without AVX)."
+		)
+	print("  baseline CPU instructions only")
 
 
 def host_target() -> str:
@@ -375,6 +395,11 @@ def build_env(os_name: str, prefix: Path) -> dict[str, str]:
 	env["PKG_CONFIG_LIBDIR"] = str(prefix / "lib" / "pkgconfig")
 	env["CPPFLAGS"] = f"-I{prefix / 'include'}"
 	env["LDFLAGS"] = f"-L{prefix / 'lib'}"
+	if os_name == "linux":
+		# Say the CPU, never inherit it: the binary runs on whatever host the
+		# person has, a NAS with no AVX included. An explicit -march also beats
+		# a CFLAGS the runner or a toolchain default would otherwise supply.
+		env["CFLAGS"] = BASELINE_CFLAGS.get(platform.machine(), "-O2")
 	if os_name == "darwin":
 		# The oldest macOS the app runs on (Electron's floor), not the build
 		# machine's: a binary built on this year's macOS otherwise refuses an
@@ -619,6 +644,7 @@ def verify(staged: Path, os_name: str, version: str) -> None:
 	"""
 	binary = staged / "bin" / "tmux"
 	check_static(binary, os_name)
+	check_baseline(binary, os_name)
 
 	reported = subprocess.run(
 		[str(binary), "-V"], capture_output=True, text=True, check=True

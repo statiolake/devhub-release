@@ -3,16 +3,16 @@
 	"nameLong": "DevHub",
 	"applicationName": "devhub",
 	"serverDataFolderName": ".devhub-server",
-	"toolsVersion": "2",
+	"toolsVersion": "3",
 	"toolsDownloadUrls": {
-		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-2/devhub-tools-2-darwin-arm64.tar.gz",
-		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-2/devhub-tools-2-linux-arm64.tar.gz",
-		"linux-x64": "https://github.com/statiolake/devhub/releases/download/tools-2/devhub-tools-2-linux-x64.tar.gz"
+		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-darwin-arm64.tar.gz",
+		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-linux-arm64.tar.gz",
+		"linux-x64": "https://github.com/statiolake/devhub/releases/download/tools-3/devhub-tools-3-linux-x64.tar.gz"
 	},
 	"toolsDownloadSha256": {
-		"darwin-arm64": "d645d7f3eb8cade3e9b647d8497eac51185637255a8041baaa29f7903743b76e",
-		"linux-arm64": "acc38be9310749c312a1b74868bb2b8dc53e5260fca7fccd5be691f8e69db483",
-		"linux-x64": "ac122105cfacdb042ce6567f4462dc0911d7a198f718b48f3825041f29b45edf"
+		"darwin-arm64": "54f6ee6e953217dd55a32458c96fd7d1daa4351019d0cf00c503050f52f230c4",
+		"linux-arm64": "c7eb1df567db5627afc34d61d44bf80340bbf1a53c236a1edeed6514a7caaf15",
+		"linux-x64": "4fddb2213dfd3a7f0b3632eb0327e0aa5b163a0c023cf0a2e772f7522252e06a"
 	},
 	"tmuxVersion": "3.7c",
 	"bashVersion": "5.3.20",

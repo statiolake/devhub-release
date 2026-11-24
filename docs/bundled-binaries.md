@@ -49,6 +49,20 @@ the speech model, below.
   `tools-<toolsVersion>`. Each asset is `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz`,
   and `SHA256SUMS` sits beside them. The release is versioned on its own
   (`toolsVersion`, in `apps/desktop/product.json`).
+- **For the oldest CPU of each architecture.** A Linux binary goes to
+  whatever host the person has, an old NAS included, so tmux and bash are
+  compiled for baseline x86-64 (`-march=x86-64 -mtune=generic`: SSE2, no
+  AVX) and baseline ARMv8.0-A (no LSE atomics), stated in
+  `scripts/check_baseline_cpu.py` (`BASELINE_CFLAGS`) and never left to the
+  toolchain's default. tools-2 was built on a runner whose GCC defaulted to
+  `-march=x86-64-v3`, and its bash and tmux died of SIGILL on a Celeron
+  J4025 (issue #52). So the linux-x64 tools build on `ubuntu-24.04`, not
+  `ubuntu-latest`, and the release refuses a binary that does not start
+  under `qemu-x86_64 -cpu qemu64` / `qemu-aarch64 -cpu cortex-a53` or that
+  holds any AVX/BMI or LSE instruction (`check_baseline_cpu.py --disasm`).
+  CI starts every upstream host tool the same way on each architecture's
+  own runner (`ci.yml`, `baseline-cpu`). Upstream's are not disassembled:
+  Node and Neovim pick their AVX code at run time by asking the CPU.
 - **Upstream, where it distributes well.** Neovim from Neovim's releases. Node
   from nodejs.org's official LTS tarballs, for Linux hosts only. ripgrep and
   fd from their static musl releases.
@@ -216,4 +230,6 @@ the packaged layout and runs it with an empty environment, requires every
 host tool for both Linux architectures in `out/host-tools` and matching its
 manifest, and requires
 `out/tmux/bin/tmux`, runs it, and checks that the app's tmux server is that
-binary and that a pane's `tmux` runs it.
+binary and that a pane's `tmux` runs it. `scripts/check_baseline_cpu.py`
+starts every Linux binary on a baseline CPU (`tools.yml` for tmux and bash,
+`ci.yml`'s `baseline-cpu` for everything in `out/host-tools`).

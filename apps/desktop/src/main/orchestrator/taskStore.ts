@@ -54,6 +54,7 @@ import {
 	autoLinkTask,
 	linkTask,
 	observedAgent,
+	DEFAULT_DEADLINE_MS,
 	planOf,
 	setDeadline,
 	tasksFromJson,
@@ -511,6 +512,10 @@ export class TaskStore {
 		);
 		if (request.deadline !== undefined)
 			file = deadlineIn(file, id, request.deadline, now);
+		// The one place a task is made: whatever made it (`task new`, the
+		// person's request, `issue assign`), it is never unplaced.
+		else if (planOf(file).unplaced().includes(id))
+			file = deadlineIn(file, id, now + DEFAULT_DEADLINE_MS, now);
 		this.#commit(file);
 		return this.requireTask(id);
 	}

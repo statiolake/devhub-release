@@ -73,8 +73,13 @@ jobs:
         include:
           - target: darwin-arm64
             runner: macos-15
+          # Not ubuntu-latest: Ubuntu 26.04's GCC defaults to
+          # -march=x86-64-v3 and its musl-tools' libc.a is built so, which
+          # made tools-2's bash and tmux die of SIGILL on CPUs without AVX
+          # (issue #52). 24.04's are baseline x86-64; the check below fails
+          # the build if a runner ever brings AVX in again.
           - target: linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - target: linux-arm64
             runner: ubuntu-24.04-arm
     steps:
@@ -91,10 +96,17 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools build-essential patch
+          sudo apt-get install -y --no-install-recommends musl-tools build-essential patch qemu-user
 
       - name: Build the tools tarball
         run: scripts/build_tools.py ${{ matrix.target }} --out-dir dist
+
+      # Each binary starts under qemu on the oldest CPU of its architecture
+      # (x86-64 without AVX, ARMv8.0 without LSE), and none holds an
+      # instruction beyond it (scripts/check_baseline_cpu.py).
+      - name: Check every binary runs on a baseline CPU
+        if: runner.os == 'Linux'
+        run: scripts/check_baseline_cpu.py --disasm dist/*.tar.gz
 
       - name: Hand the tarball to the publishing job
         uses: actions/upload-artifact@v4

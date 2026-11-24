@@ -69,6 +69,45 @@ jobs:
       - name: devhub command (gofmt, go vet, go test in cli/)
         run: pnpm run test:cli
 
+  # Every Linux binary DevHub sends to SSH hosts (tmux, bash, Neovim, Node,
+  # ripgrep, fd) starts on the oldest CPU of its architecture: x86-64 without
+  # AVX, ARMv8.0 without LSE (issue #52). On a native runner for each, so the
+  # glibc-linked ones (Neovim, Node) run with a real loader under qemu.
+  baseline-cpu:
+    name: "Test: host tools run on a baseline CPU (${{ matrix.target }})"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        with:
+          install: "false"
+
+      - name: Install qemu-user
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+
+      - name: Fetch the bundled binaries (build:binaries)
+        run: node apps/desktop/scripts/fetch-binaries.mjs
+
+      - name: Start each one on the baseline CPU
+        run: scripts/check_baseline_cpu.py apps/desktop/out/host-tools/${{ matrix.target }}
+
   # The desktop app's tests on the platform it ships for: vitest, and the
   # terminal tests that load node-pty in DevHub's own Electron.
   test-desktop:

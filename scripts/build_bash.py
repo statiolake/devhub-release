@@ -57,6 +57,7 @@ from build_tmux import (
 	TARGETS,
 	Source,
 	build_env,
+	check_baseline,
 	check_static,
 	check_tool_layout,
 	fetch,
@@ -218,6 +219,7 @@ def verify(staged: Path, os_name: str, version: str) -> None:
 	"""Static, runs, and is the version that was pinned — before it goes anywhere."""
 	binary = staged / "bin" / "bash"
 	check_static(binary, os_name)
+	check_baseline(binary, os_name)
 	reported = subprocess.run(
 		[str(binary), "--version"], capture_output=True, text=True, check=True
 	).stdout.splitlines()

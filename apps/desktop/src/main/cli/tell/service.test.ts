@@ -3474,6 +3474,26 @@ describe("no --tell call opens a picker", () => {
 		for (const id of asking) expect(ids).toContain(id);
 	});
 
+	it("never makes an unplaced task: task new refuses one, issue assign's own task gets the default deadline (#45)", async () => {
+		const { service, ports } = setup();
+		await expect(
+			viaSocket(
+				service,
+				["task", "new", "--title", "置き場なし", UNPLACED],
+				coordinator,
+			),
+		).rejects.toThrow(/task new refused: it has no place in the plan/u);
+		expect(ports.service.tasks()).toHaveLength(0);
+		// A managed assign with no --task makes the item's task itself.
+		await viaSocket(service, FULL_ASSIGN, coordinator);
+		const made = ports.service.tasks();
+		expect(made.map((one) => one.title)).toEqual(["o/r#7"]);
+		expect(made[0]!.deadline?.at).toBeGreaterThan(0);
+		expect(ports.orchestrator.tasks().map((one) => one.plan.unplaced)).toEqual([
+			undefined,
+		]);
+	});
+
 	it("passes every choice of issue assign through, and none it was not given", async () => {
 		const { service, ports } = setup();
 		await viaSocket(service, FULL_ASSIGN, coordinator);
@@ -6255,7 +6275,7 @@ describe("a task's memo, and resuming the agent that did the work", () => {
 		const task = worked(ports, "指摘を直させてから人にレビューを頼む");
 		const board = await viaSocket(service, ["board"], self);
 		expect(board.message).toMatch(
-			/ {2}task=1 (?:確認中|確認待ち \d+) 「ログイン修正」 △ not_blocked\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n(?: {4}(?:plan|unplaced): .*\n)* {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
+			/ {2}task=1 (?:確認中|確認待ち \d+) 「ログイン修正」 △ not_blocked\n {4}links: .*\n {4}agents: 128 login fix \(dddd4444, stopped, resumable\)\n(?: {4}(?:plan|unplaced|deadline): .*\n)* {4}memo \(\d+\/\d+ \d\d:\d\d\): 指摘を直させてから人にレビューを頼む/u,
 		);
 		// An agent shows its task and the task's memo.
 		withAgent(ports, "aaaa1111-0000", {});
@@ -7118,6 +7138,7 @@ describe("the reviewer's tools: a handler's actions kept, reverted, corrected", 
 	it("keeps each change a handler makes, and reverts what can be undone, listing the rest", async () => {
 		const { service, ports } = world();
 		const by = (args: string[]) => viaSocket(service, args, handler);
+		const deadline = ports.service.task(1)!.deadline;
 		await by(["task", "order", "2", "1"]);
 		await by(["task", "deadline", "1", "2026-12-01"]);
 		const gate = await by([
@@ -7178,7 +7199,7 @@ describe("the reviewer's tools: a handler's actions kept, reverted, corrected", 
 			coordinator,
 		);
 		expect(ports.service.runQueue().queue.slice(0, 2)).not.toEqual([2, 1]);
-		expect(ports.service.task(1)!.deadline).toBeUndefined();
+		expect(ports.service.task(1)!.deadline).toEqual(deadline);
 		expect(
 			ports.service
 				.gates()
