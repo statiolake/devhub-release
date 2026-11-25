@@ -334,8 +334,8 @@ plan's extra usage: `is_enabled`, `monthly_limit`, `used_credits`,
 `utilization`, `currency`, amounts in cents (`decodeUsage`), Anthropic's
 figures for every use of the plan. Extra usage **remains** while it is
 enabled and under its monthly limit, if one is set (`extraUsageRemains`).
-The Task Manager shows **Extra usage this month**
-([task-manager.md](task-manager.md#extra-usage-this-month)), and `devhub
+The Token Manager shows **Extra usage this month**
+([token-manager.md](token-manager.md#extra-usage-this-month)), and `devhub
 --tell usage` adds it to Claude's line.
 
 ## API spend in the Usage popup

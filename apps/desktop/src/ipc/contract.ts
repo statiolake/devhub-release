@@ -630,6 +630,16 @@ export interface AgentOrchestrationWire {
 	 * (`no_task`, a managed agent bound to no open task).
 	 */
 	readonly needsAction?: string;
+	/**
+	 * The orchestrator answers for it (bound to an open task, or managed):
+	 * its pane shows the direct-mode banner.
+	 */
+	readonly orchestrated?: true;
+	/**
+	 * Direct mode: the person talks with it themselves, and the
+	 * orchestrator may not cut in (`OrchestratorService.setDirect`).
+	 */
+	readonly direct?: true;
 }
 
 /** A task's status, as the board files it (`model/tasks.ts`). */
@@ -760,9 +770,9 @@ export interface TaskPlanWire {
 	readonly queue?: { readonly position: number; readonly scheduled: boolean };
 	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
-	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機 (完了 for a
+	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 (完了 for a
 	 * done task, not drawn). What every view says; total: a runnable task
-	 * nothing holds is 確認待ち with no place.
+	 * nothing holds (in no queue) is 放置, which the sweep enqueues.
 	 */
 	readonly place?: TaskState;
 	/** Its predecessors. */
@@ -952,10 +962,15 @@ export interface TaskWire {
 	 */
 	readonly queuedStart?: {
 		readonly at: number;
-		readonly verb: "agent-new" | "issue-assign" | "agent-resume";
+		readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
 		readonly profile?: string;
 		readonly prompt?: string;
 	};
+	/**
+	 * Pinned by the person (`Task.pinned`): it goes as in full whatever the
+	 * mode, past every cap, and counts toward them.
+	 */
+	readonly pinned?: true;
 	/** Made from the person's request: their words; `sentAt` once delivered. */
 	readonly request?: {
 		readonly text: string;
@@ -1239,6 +1254,8 @@ export interface OrchestratorBoardWire {
 			readonly queued?: readonly number[];
 			/** The tasks 確認待ち: a delivery about each waits in the event queue. */
 			readonly pending?: readonly number[];
+			/** The tasks 放置: in no queue (a moment at most; longer, a DevHub bug). */
+			readonly neglected?: readonly number[];
 			/**
 			 * Every open task in the plan order (`task order`): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.
@@ -1319,6 +1336,11 @@ export interface OrchestratorActionsBridge {
 	 * Resolves with the agent now running it.
 	 */
 	resumeAgent(agentId: string): Promise<string>;
+	/**
+	 * Direct mode on or off for an agent the orchestrator manages (its
+	 * pane's banner): the person's own act.
+	 */
+	setAgentDirect(agentId: string, on: boolean): Promise<void>;
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
 	startOrchestrator(): Promise<void>;
 	/** Full, saving or off (`main/orchestrator/mode.ts`): the person's choice. */
@@ -1334,6 +1356,11 @@ export interface OrchestratorActionsBridge {
 	 * in a native dialog.
 	 */
 	dropOrchestratorFork(key: string): Promise<void>;
+	/**
+	 * A node's pin (`TaskWire.pinned`): its deliveries and its start go as
+	 * in full whatever the mode, past every cap, and count toward them.
+	 */
+	setOrchestratorTaskPinned(task: number, pinned: boolean): Promise<void>;
 	/** The board's +: a 待機 task from the person's words, sent to the orchestrator. */
 	sendOrchestratorRequest(text: string): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
@@ -2931,6 +2958,15 @@ export interface TaskManagerPageBridge extends PageBridge {
 }
 
 /**
+ * The Token Manager window's failure contract — `token-manager.html`.
+ *
+ * What it *does* is on `window.devhubTokenManager` (`ipc/tokenManager.ts`).
+ */
+export interface TokenManagerPageBridge extends PageBridge {
+	onNativeError(listener: (error: AppError) => void): () => void;
+}
+
+/**
  * Channel names, for every page there is.
  *
  * Requests are `invoke`/`handle`, except the eight that answer nothing and
@@ -3083,10 +3119,12 @@ export const CHANNELS = {
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
 	resumeAgent: "devhub:resume-agent",
+	setAgentDirect: "devhub:set-agent-direct",
 	startOrchestrator: "devhub:start-orchestrator",
 	setOrchestratorMode: "devhub:set-orchestrator-mode",
 	routeOrchestratorFork: "devhub:route-orchestrator-fork",
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
+	setOrchestratorTaskPinned: "devhub:set-orchestrator-task-pinned",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	focusOrchestratorHalf: "devhub:focus-orchestrator-half",

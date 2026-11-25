@@ -338,6 +338,11 @@ export interface ForkPorts {
 	/** How many handlers may run at once now (saving runs fewer). Absent: `FORK_CAP`. */
 	readonly cap?: () => number;
 	/**
+	 * Whether a delivery is about a pinned task (`Task.pinned`): it starts
+	 * past the cap, and counts toward it. Absent: none is.
+	 */
+	readonly pinned?: (events: readonly OrchestratorEvent[]) => boolean;
+	/**
 	 * Whether a delivery that waited has gone stale before it starts (its
 	 * subject is no longer so, or another handler handled it after it was
 	 * queued at `queuedAt`): it is dropped, and `dropped` is told. Absent:
@@ -743,22 +748,30 @@ export class ForkPool {
 	}
 
 	/**
-	 * Start what may start now: up to `FORK_CAP`, oldest first, each whose
-	 * subjects no running fork (nor an older waiting delivery) is on, while
-	 * the router is not in a turn.
+	 * Start what may start now: up to `FORK_CAP` (a pinned task's past it),
+	 * oldest first, each whose subjects no running fork (nor an older
+	 * waiting delivery) is on, while the router is not in a turn.
 	 */
 	pump(): void {
 		if (this.#heldUntil !== undefined && this.#now() < this.#heldUntil) return;
 		const blocked: ReadonlySet<string>[] = this.#running.map(
 			(one) => one.subjects,
 		);
+		const pinned = (one: Waiting) =>
+			this.ports.pinned?.(one.delivery.events) === true;
 		for (let at = 0; at < this.#queue.length; ) {
-			if (this.#running.length >= (this.ports.cap?.() ?? FORK_CAP)) return;
 			const next = this.#queue[at]!;
+			// A pinned task's delivery starts past the cap, and takes a place
+			// in it while it waits: the rest get what is left.
+			const capped =
+				!pinned(next) &&
+				this.#running.length + this.#queue.filter(pinned).length >=
+					(this.ports.cap?.() ?? FORK_CAP);
 			// A scratch session forks nothing and holds nothing back: it runs
 			// beside any other, on the same subject too — a stale plan edit
 			// is refused by its `--rev`, and it reads again.
 			if (
+				capped ||
 				this.ports.holds?.(next.subjects) === true ||
 				(!next.scratch &&
 					(blocked.some((subjects) => overlaps(subjects, next.subjects)) ||

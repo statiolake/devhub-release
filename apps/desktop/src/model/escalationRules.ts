@@ -94,6 +94,7 @@ import {
   setDeadline,
   withEdges,
   withoutEmptyGates,
+  type Task,
   type TasksFile,
 } from "./tasks.js";
 
@@ -234,6 +235,8 @@ export interface RaiseOptions {
    * escalation waits after it instead of being refused.
    */
   readonly autoAfter?: boolean;
+  /** A done task the file no longer holds (its record): still a task. */
+  readonly closedTask?: (id: number) => Task | undefined;
 }
 
 /** The file with escalation `request` registered (see the module), and it. */
@@ -243,7 +246,9 @@ export function raiseEscalation(
   now: number,
   options: RaiseOptions = {},
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
-  const task = file.tasks.find((one) => one.id === request.taskId);
+  const task =
+    file.tasks.find((one) => one.id === request.taskId) ??
+    options.closedTask?.(request.taskId);
   if (task === undefined)
     refuse(`there is no task #${String(request.taskId)}.`);
   if (task.done !== undefined)
@@ -251,19 +256,30 @@ export function raiseEscalation(
       `task #${String(task.id)} is done: an escalation is about open work.`,
     );
   for (const id of request.about ?? [])
-    if (!file.tasks.some((one) => one.id === id))
+    if (
+      !file.tasks.some((one) => one.id === id) &&
+      options.closedTask?.(id) === undefined
+    )
       refuse(`--about: there is no task #${String(id)}.`);
   const made = createEscalation(file.nextEscalation, request, now);
   const footprint = footprintOf(file, request);
   const after = new Set(made.after ?? []);
-  for (const id of after) {
+  // One closed already (no longer held, its id given before: ids go in
+  // order) is answered or withdrawn: nothing to wait for, so it is
+  // satisfied — the question is asked on its own.
+  for (const id of [...after]) {
     const dep = file.escalations.find((one) => one.id === id);
-    if (dep === undefined || !isPending(dep))
-      refuse(
-        `--after esc=${String(id)}: ${dep === undefined ? "there is no such escalation" : `it is ${escalationState(dep)} already`}; a question after a closed one is asked on its own.`,
-      );
+    if (dep !== undefined && isPending(dep)) continue;
+    if (dep !== undefined || (id >= 1 && id < file.nextEscalation))
+      after.delete(id);
+    else refuse(`--after esc=${String(id)}: there is no such escalation.`);
   }
+  // Direct mode's escalation decides nothing — the person talks with the
+  // agent meanwhile — so it overlaps no question, nor any it.
+  const holdsDirect = (rule: string | undefined) =>
+    rule?.startsWith("direct-mode ") === true;
   for (const other of file.escalations.filter(isPending)) {
+    if (holdsDirect(made.rule) || holdsDirect(other.rule)) continue;
     const shared = overlapWords(footprint, footprintOfEscalation(other));
     if (shared.length === 0) continue;
     if (irreversible(made) || irreversible(other))
@@ -292,8 +308,9 @@ export function raiseEscalation(
     waiting || !holdsGatesOff(made)
       ? { file, released: [] }
       : releaseGates(file, made.taskId, now);
+  const { after: _asked, ...unordered } = made;
   const escalation: Escalation = {
-    ...made,
+    ...unordered,
     footprint,
     ...(after.size === 0 ? {} : { after: [...after].sort((a, b) => a - b) }),
     premise: {
@@ -417,13 +434,15 @@ export function activateWaiting(file: TasksFile, now: number): TasksFile {
     const deps = (one.after ?? []).map((id) =>
       escalations.find((other) => other.id === id),
     );
-    const gone = deps.find(
+    // One no longer held was withdrawn: an answered one leaves `after`
+    // as it closes (`withoutClosed`).
+    const goneAt = deps.findIndex(
       (dep) => dep === undefined || escalationState(dep) === "withdrawn",
     );
-    if (gone !== undefined || deps.some((dep) => dep === undefined)) {
+    if (goneAt >= 0) {
       escalations[index] = withdrawEscalation(
         one,
-        `前提の質問 esc=${String(gone?.id ?? "?")} が取り下げられたので取り下げ`,
+        `前提の質問 esc=${String((one.after ?? [])[goneAt] ?? "?")} が取り下げられたので取り下げ`,
         now,
       );
       continue;

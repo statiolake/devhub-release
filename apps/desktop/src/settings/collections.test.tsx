@@ -28,7 +28,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsConfig } from "../ipc/settings";
 import { MATCH_CHOICES } from "./rules";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./testHarness";
+import {
+  testClient,
+  testConfig,
+  TEST_SAVE_DELAY_MS,
+  TEST_SAVE_QUIET_MS,
+} from "./testHarness";
 
 afterEach(cleanup);
 
@@ -68,7 +73,7 @@ const WITH_DATED: SettingsConfig["workspaceSources"] = [
 
 async function open(section: string, config: SettingsConfig) {
   const { saves, resets, client } = testClient(config);
-  render(<SettingsApp client={client} />);
+  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
   fireEvent.click(await screen.findByRole("tab", { name: section }));
   return { saves, resets };
 }
@@ -212,7 +217,7 @@ describe("a collection of workspace sources", () => {
     // The bug this pins: Add used to append "" to the list, so the debounced
     // save asked DevHub to accept an empty exclusion — refused, with a notice
     // about a value nobody had typed, before the person reached the keyboard.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
 
     fireEvent.change(blank, { target: { value: "dist" } });
@@ -236,7 +241,7 @@ describe("a collection of workspace sources", () => {
     fireEvent.blur(screen.getByLabelText("New skipped name"));
 
     expect(screen.queryByLabelText("New skipped name")).not.toBeInTheDocument();
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(saves).toEqual([]);
   });
 

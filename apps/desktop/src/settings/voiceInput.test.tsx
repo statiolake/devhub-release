@@ -20,7 +20,7 @@ import type {
   VoiceSetupWire,
 } from "../ipc/voice";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./testHarness";
+import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
 
 afterEach(() => {
   cleanup();
@@ -77,7 +77,12 @@ function fakeVoice(initial: VoiceSetupWire): VoiceSetupApi {
 async function open(setup: VoiceSetupWire) {
   const voice = fakeVoice(setup);
   const { client } = testClient(testConfig());
-  render(<SettingsApp client={{ ...client, voice }} />);
+  render(
+    <SettingsApp
+      client={{ ...client, voice }}
+      saveDelayMs={TEST_SAVE_DELAY_MS}
+    />,
+  );
   const toggle = await screen.findByRole("checkbox", { name: "音声入力" });
   return { voice, toggle };
 }

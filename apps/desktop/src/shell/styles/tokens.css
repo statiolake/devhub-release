@@ -193,6 +193,8 @@
   /* System-adjacent semantics: orange and red as macOS renders them. */
   --waiting: light-dark(#b25000, #ff9f0a);
   --danger: light-dark(#c0392f, #ff6961);
+  /* Yellow, as macOS renders it: what the person pinned. */
+  --pinned: light-dark(#9a7400, #ffd60a);
 
   /* Agent status ink.
    *

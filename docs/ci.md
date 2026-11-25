@@ -103,7 +103,8 @@ The `devhub` command a host is given is not a release: it is built from
 Every binary the app bundles and does not compile itself is fetched by one
 step, `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`): the tools
 release, Neovim, Node, ripgrep and fd, each pinned in `apps/desktop/product.json`
-by URL and sha256. It unpacks this machine's Neovim, tmux and bash into
+by URL and sha256 (the tools release is downloaded with `gh`, so the
+workflows set `GH_TOKEN`). It unpacks this machine's Neovim, tmux and bash into
 `out/nvim`, `out/tmux` and `out/bash`, and keeps every Linux host's tools,
 compressed, in `out/host-tools`. The downloads are cached in
 `~/.cache/devhub/downloads`, which `setup-node-pnpm` restores (keyed on

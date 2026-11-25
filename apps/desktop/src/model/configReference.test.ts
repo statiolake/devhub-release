@@ -179,6 +179,46 @@ describe("the /devhub-config reference", () => {
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
   });
 
+  it("explains blocking_lanes in full: what it does, matching, where the names come from, an example, and the lane rule", () => {
+    const text = configSkillText("/x/bin/devhub");
+    const line = text
+      .split("\n")
+      .find((one) => one.startsWith("- `blocking_lanes = "))!;
+    expect(line).toBeDefined();
+    expect(line).toContain(
+      "A card in a blocking lane takes cmd: and external: gates only",
+    );
+    expect(line).toContain("ignoring case and surrounding space");
+    expect(line).toContain("Status on a GitHub Project");
+    expect(line).toContain("copy the column titles");
+    expect(line).toContain(
+      'Example: blocking_lanes = ["Waiting on review", "Blocked"].',
+    );
+    expect(line).toContain(
+      "a card in a quiet lane takes cmd:, external:, time: and lane-left:",
+    );
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator]\nblocking_lanes = ["Blocked"]\n',
+      ).ok,
+    ).toBe(true);
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator]\nblocking_lanes = "Blocked"\n',
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("explains in_progress_lane: the move before a start, the refusal, and the token's project scope", () => {
+    const line = configSkillText("/x/bin/devhub")
+      .split("\n")
+      .find((one) => one.startsWith("- `in_progress_lane = "))!;
+    expect(line).toContain("before work on its task starts or resumes");
+    expect(line).toContain("the start is refused");
+    expect(line).toContain("gh auth refresh -s project");
+    expect(line).toContain('Example: in_progress_lane = "In Progress".');
+  });
+
   it("says under [orchestrator] that DevHub owns orchestration and the root's skill only adds domain knowledge", () => {
     const text = configSkillText("/x/bin/devhub");
     const section = text.slice(text.indexOf("### [orchestrator] "));

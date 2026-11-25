@@ -194,6 +194,8 @@ export interface InvariantTask {
 	 * of it is queued: 処理待ち (`taskStateOf`).
 	 */
 	readonly startOrder?: number;
+	/** 処理中 by the queue book (an admitted start too); absent: read off its agents. */
+	readonly atWork?: boolean;
 	/**
 	 * A handler (fork or scratch) is on a delivery about it now, other than
 	 * its own `task.needs_handling` line: 確認中.
@@ -205,7 +207,7 @@ export interface InvariantTask {
 	 */
 	readonly eventOrder?: number;
 	/**
-	 * Gates before it that wait only on its own work (`Plan.selfHeld`),
+	 * Gates before it whose satisfier is its own work (`Plan.selfHeld`),
 	 * which hold nothing: said on its line, so nobody waits for them.
 	 */
 	readonly voidGates?: readonly number[];
@@ -519,7 +521,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// the task waits on (a gate, a question): they are its own work's.
 		const state = taskStateOf({
 			done: false,
-			atWork: on.some(atWork),
+			atWork: task.atWork ?? on.some(atWork),
 			handling: task.handling === true,
 			answer: task.status === "answer",
 			...(task.startOrder === undefined ? {} : { startOrder: task.startOrder }),
@@ -572,7 +574,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				}。もう要らなければ task done ${id} --note "<結果か理由>"${parked === undefined ? "" : `。${laneHint(id, parked)}`}${
 					task.voidGates === undefined || task.voidGates.length === 0
 						? ""
-						: `。自分にアサインされたものを待つゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: それを動かすのは自分なので待たずに進める)`
+						: `。満たす者 (--by) がこのタスクかその後のタスクのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 待っても誰も満たさないので待たずに進める)`
 				}。解決: 担当のどれかが作業中になるか、起動を預けるか、ゲートかエスカレーションで待つ形にするか、タスクが完了する`,
 			);
 		}
@@ -670,16 +672,29 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			...(task.escalations.length === 0 ? {} : { escalated: true }),
 		});
 	}
-	// The items: in the population, and no open task links them.
+	// The items: in the population, and no open task links them. Each
+	// task's links read once: by item key, the tasks that link it (in the
+	// tasks' order).
+	const linkers = new Map<string, Set<number>>();
+	tasks.forEach((task, index) => {
+		for (const link of task.links) {
+			const key = itemLinkKey(link);
+			if (key === undefined) continue;
+			const set = linkers.get(key);
+			if (set === undefined) linkers.set(key, new Set([index]));
+			else set.add(index);
+		}
+	});
 	for (const [key, item] of byKey) {
 		// An Issue and its linked pull requests are one unit: a task linking
 		// any of them owns all.
 		const unit = new Set([key, ...(item.linked ?? [])]);
-		const linking = tasks
-			.filter((task) =>
-				task.links.some((link) => unit.has(itemLinkKey(link) ?? "")),
-			)
-			.map((task) => task.id);
+		const indexes = new Set<number>();
+		for (const one of unit)
+			for (const index of linkers.get(one) ?? []) indexes.add(index);
+		const linking = [...indexes]
+			.sort((a, b) => a - b)
+			.map((index) => tasks[index]!.id);
 		const population = inPopulation(item);
 		const own = agents.some(
 			(agent) =>
@@ -868,6 +883,12 @@ export class InvariantWatch {
 		tasks: new Map(),
 		known: false,
 	};
+	/**
+	 * The reading's subjects by what their events are about (`subjectOf`):
+	 * the reading itself, keyed as `#find` looks it up, made with it and
+	 * replaced with it — not one scan of every subject per event asked of.
+	 */
+	#bySubject = new Map<string, NeedsActionSubject>();
 
 	constructor(private readonly ports: InvariantWatchPorts) {}
 
@@ -883,6 +904,12 @@ export class InvariantWatch {
 	observe(reading: InvariantReading): void {
 		const now = this.ports.now();
 		this.#reading = reading;
+		this.#bySubject = new Map();
+		for (const one of reading.needsAction) {
+			const subject = subjectOf(eventOf(one));
+			// The first, as a scan in order would find.
+			if (!this.#bySubject.has(subject)) this.#bySubject.set(subject, one);
+		}
 		const keys = new Set(reading.needsAction.map((one) => one.key));
 		for (const key of [...this.#episodes.keys()])
 			if (!keys.has(key)) this.#episodes.delete(key);
@@ -925,10 +952,7 @@ export class InvariantWatch {
 
 	#find(event: OrchestratorEvent): NeedsActionSubject | undefined {
 		if (!isState(event)) return undefined;
-		const subject = subjectOf(event);
-		return this.#reading.needsAction.find(
-			(candidate) => subjectOf(eventOf(candidate)) === subject,
-		);
+		return this.#bySubject.get(subjectOf(event));
 	}
 
 	/**

@@ -210,6 +210,8 @@ export interface ChordHost {
 	previewColorTheme(): void;
 	/** The Task Manager window, or away with it when it is in front. */
 	openTaskManager(): void;
+	/** The Token Manager window, or away with it when it is in front. */
+	openTokenManager(): void;
 	/** Put the `devhub` launcher on the PATH, and say where it went. */
 	installCli(): void;
 	/** Start the pty host afresh; every terminal attaches again. */
@@ -398,6 +400,9 @@ function perform(
 			return;
 		case "open-task-manager":
 			host.openTaskManager();
+			return;
+		case "open-token-manager":
+			host.openTokenManager();
 			return;
 		case "install-cli":
 			host.installCli();

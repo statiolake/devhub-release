@@ -867,6 +867,9 @@ function nodeStateWords(node: {
 /** The flags a node has room for beside its state; the rest are a count. */
 const FLAGS_SHOWN = 2;
 
+/** The pin's word: the popover's first flag. */
+const PIN_WORD = "ピン留め";
+
 /** One beat of a node's ripple awaiting an answer (orchestrator.css). */
 const RIPPLE_MS = 2400;
 
@@ -1009,13 +1012,15 @@ const PlanGraphView = memo(function PlanGraphView({
               <span className="orchestrator-node-state">
                 {nodeStateWords(node)}
               </span>
-              {/* Two fit beside the state: the rest are a count, said
-                  whole in the node's label and tooltip. */}
+              {/* Two beside the state, each cut with an ellipsis when the
+                  width runs out (never hidden whole), then the rest as a
+                  count that always shows; all said in the tooltips. */}
               {flags.slice(0, FLAGS_SHOWN).map((one) => (
                 <span
                   key={one.word}
                   className="orchestrator-node-flag"
                   data-tone={one.tone}
+                  title={one.word}
                 >
                   {one.word}
                 </span>
@@ -1051,8 +1056,8 @@ const PlanGraphView = memo(function PlanGraphView({
           </>
         );
         const style = {
-          left: node.x,
-          top: node.y,
+          // A task's node is placed by its slot (below), a gate by itself.
+          ...(node.taskId === undefined ? { left: node.x, top: node.y } : {}),
           ...(node.state === "answer"
             ? { "--ripple-delay": rippleDelay(ripples.current, node.ref) }
             : {}),
@@ -1109,25 +1114,36 @@ const PlanGraphView = memo(function PlanGraphView({
             {body}
           </div>
         ) : (
-          <button
+          // A task's node and its pin, side by side in one place: a button
+          // holds no other button. The pin shows when it is on, or while
+          // the node is pointed at (as a close button does).
+          <div
             key={node.ref}
-            type="button"
-            className="orchestrator-node"
-            data-task-id={task.id}
-            data-state={node.state}
-            data-stalled={node.stalled || undefined}
-            data-risk={node.risk}
-            data-unplaced={node.unplaced || undefined}
-            style={style}
-            aria-label={label}
-            data-ref={node.ref}
-            {...light}
-            aria-haspopup="dialog"
-            aria-expanded={pop === node.ref}
-            onClick={toggle}
+            className="orchestrator-node-slot"
+            data-pinned={node.pinned}
+            style={{ left: node.x, top: node.y }}
           >
-            {body}
-          </button>
+            <button
+              type="button"
+              className="orchestrator-node"
+              data-task-id={task.id}
+              data-state={node.state}
+              data-stalled={node.stalled || undefined}
+              data-risk={node.risk}
+              data-unplaced={node.unplaced || undefined}
+              data-pinned={node.pinned}
+              style={style}
+              aria-label={label}
+              data-ref={node.ref}
+              {...light}
+              aria-haspopup="dialog"
+              aria-expanded={pop === node.ref}
+              onClick={toggle}
+            >
+              {body}
+            </button>
+            <PinToggle task={task} className="orchestrator-node-pin" />
+          </div>
         );
       })}
       {popNode === undefined ? null : (
@@ -1220,7 +1236,7 @@ function nodeFlags(
     // A gate on its own PR or Issue holds nothing: said, so nobody waits.
     ...(node.voidGates === undefined
       ? []
-      : [{ word: "自分待ちのゲートは無効", tone: "warning" }]),
+      : [{ word: "自分のタスクが満たすゲートは無効", tone: "warning" }]),
   ];
 }
 
@@ -1628,6 +1644,53 @@ function taskPlaceWords(task: TaskWire): string {
  * and pull requests on rows of their own, the rest as chips — what is
  * before and after it (each a way there), and its recent history.
  */
+/**
+ * A task's pin, on and off: pinned, its deliveries and its start go as in
+ * full whatever the mode, past every cap, and count toward them.
+ */
+/**
+ * The pin of a task: on a node a mark at its corner, in a popover a button
+ * with words. Both turn it on and off the same way.
+ */
+function PinToggle({
+  task,
+  className,
+}: {
+  readonly task: TaskWire;
+  readonly className: "orchestrator-node-pin" | "orchestrator-popover-pin";
+}) {
+  const reportFailure = useAgentsPart("reportFailure");
+  const pinned = task.pinned === true;
+  const words = pinned ? "ピン留め中 — 外す" : "ピン留めする";
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-pressed={pinned}
+      aria-label={words}
+      title={`${words}: ピン留めしたタスクは、モード (Off / Saving) や同時実行の上限にかかわらずイベントが届き、起動します。上限の数には入ります。`}
+      onClick={() => {
+        void devhub()
+          .setOrchestratorTaskPinned(task.id, !pinned)
+          .catch(reportFailure);
+      }}
+    >
+      {className === "orchestrator-node-pin" ? <PinMark /> : words}
+    </button>
+  );
+}
+
+function PinMark() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+      <path
+        d="M5 1h6v1.5l-1 1V7l2 2v1.5H8.75V15h-1.5v-4.5H4V9l2-2V3.5l-1-1Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 function TaskFacts({
   task,
   nodes,
@@ -1673,6 +1736,14 @@ function TaskFacts({
             ? ""
             : ` · 見積 ${task.plan.estimate}`}
         </dd>
+        {task.done === undefined ? (
+          <>
+            <dt>ピン</dt>
+            <dd>
+              <PinToggle task={task} className="orchestrator-popover-pin" />
+            </dd>
+          </>
+        ) : null}
         {task.queuedStart === undefined ? null : (
           <>
             <dt>処理待ち</dt>
@@ -1809,7 +1880,11 @@ function TaskDetails({
   readonly onOpen: () => void;
   readonly onFocusAgent: (agentId: string) => void;
 }) {
-  const flags = nodeFlags(node);
+  // The person's pin first: it is why this node runs past the caps.
+  const flags = [
+    ...(node.pinned === true ? [{ word: PIN_WORD, tone: "pinned" }] : []),
+    ...nodeFlags(node),
+  ];
   return (
     <div className="orchestrator-popover-body">
       <h3 className="orchestrator-popover-title">

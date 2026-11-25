@@ -169,6 +169,7 @@ function host(zoomActs = true) {
 		openLog: record("openLog"),
 		previewColorTheme: record("previewColorTheme"),
 		openTaskManager: record("openTaskManager"),
+		openTokenManager: record("openTokenManager"),
 		installCli: record("installCli"),
 		restartTerminals: record("restartTerminals"),
 		openCommandPalette: record("openCommandPalette"),

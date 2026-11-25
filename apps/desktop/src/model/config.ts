@@ -748,7 +748,7 @@ export interface Config {
   readonly orchestrator: OrchestratorConfig;
   /** `[agents]`: what holds for every profile unless the profile says otherwise. */
   readonly agents: AgentsConfig;
-  /** `[claude]`: the API-key fallback and the API spend the Task Manager shows. */
+  /** `[claude]`: the API-key fallback and the API spend the Token Manager shows. */
   readonly claude: ClaudeConfig;
   readonly agentProfiles: readonly ConfiguredAgentProfile[];
   readonly agentActions: readonly ConfiguredAgentAction[];
@@ -2857,6 +2857,19 @@ export function interpretConfig(document: unknown): Config {
         if (value === undefined) return DEFAULT_ORCHESTRATOR.tier_limit_percent;
         if (typeof value !== "number")
           fail("invalid_type", "orchestrator.tier_limit_percent");
+        return value;
+      })(),
+      blocking_lanes: optionalStringArray(
+        orchestratorTable,
+        "blocking_lanes",
+        "orchestrator",
+        [],
+      ),
+      in_progress_lane: (() => {
+        const value = orchestratorTable["in_progress_lane"];
+        if (value === undefined) return undefined;
+        if (typeof value !== "string")
+          fail("invalid_type", "orchestrator.in_progress_lane");
         return value;
       })(),
       github: {

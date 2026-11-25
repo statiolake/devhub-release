@@ -346,10 +346,15 @@ export function useOrchestratorBoard(
   useEffect(() => {
     let active = true;
     // The newest wins: a read answered after a push is older than the push.
+    // Main pushes a board only when it changed, each with a new revision;
+    // one the page holds already (the read answered with the revision it
+    // has) keeps the board it has, so nothing draws again for it.
     const apply = (next: OrchestratorBoardWire) => {
       if (active)
         setBoard((current) =>
-          next.revision >= current.revision ? next : current,
+          next.revision > current.revision || current === EMPTY_BOARD
+            ? next
+            : current,
         );
     };
     const dispose = bridge.onOrchestratorBoard(apply);

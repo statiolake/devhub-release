@@ -1408,6 +1408,8 @@
    Awaiting an answer is not the edge: it is a glow around the node and a
    ripple going out from it (below), under any of these. */
 .orchestrator-node {
+  /* The emphasis: the answer's glow and ripple, the hover's edge. */
+  --node-call: var(--accent);
   --node-ink: var(--secondary);
   --node-edge: var(--line);
   --node-edge-width: 1px;
@@ -1435,7 +1437,7 @@
 }
 
 .orchestrator-node[data-state="answer"] {
-  --node-ink: var(--accent);
+  --node-ink: var(--node-call);
 }
 
 .orchestrator-node[data-state="processing"],
@@ -1448,7 +1450,9 @@
   --node-ink: var(--status-waiting);
 }
 
-/* No state: a DevHub bug being repaired (`taskStateOf`), no word. */
+/* 放置: in no queue. The sweep enqueues it at once; seen for longer, it is a
+   DevHub bug (`taskStateOf`). No state at all likewise. */
+.orchestrator-node[data-state="neglected"],
 .orchestrator-node[data-state="none"] {
   --node-ink: var(--danger);
 }
@@ -1473,6 +1477,15 @@
   --node-edge-width: 1.5px;
 }
 
+/* Pinned by the person: every emphasis in yellow, the edge always drawn,
+   so the pin reads from across the diagram (it overrides the danger's
+   edge; the danger's flag still says it). */
+.orchestrator-node[data-pinned] {
+  --node-call: var(--pinned);
+  --node-edge: var(--pinned);
+  --node-edge-width: 1.5px;
+}
+
 .orchestrator-board .orchestrator-node:hover,
 .orchestrator-board .orchestrator-node:focus-visible {
   --node-edge: var(--focus-ring);
@@ -1481,7 +1494,60 @@
   box-shadow:
     inset 0 0 0 var(--node-edge-width) var(--node-edge),
     var(--node-glow),
-    0 1px 6px color-mix(in srgb, var(--focus-ring) 18%, transparent);
+    0 1px 6px color-mix(in srgb, var(--node-edge) 18%, transparent);
+}
+
+.orchestrator-board .orchestrator-node[data-pinned]:hover,
+.orchestrator-board .orchestrator-node[data-pinned]:focus-visible {
+  --node-edge: var(--pinned);
+  --node-edge-width: 2px;
+}
+
+/* A task's place on the diagram: its node, and its pin over the node's
+   top right corner. The pin is there when it is on; off, it shows while
+   the node is pointed at or the pin has the keyboard, in grey, as a close
+   button does. */
+.orchestrator-node-slot {
+  position: absolute;
+  width: 156px;
+  height: 60px;
+}
+
+/* The head gives the pin its corner: no flag runs under it. */
+.orchestrator-node-slot .orchestrator-node-head {
+  margin-right: 12px;
+}
+
+.orchestrator-node-pin {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--tertiary);
+  opacity: 0;
+}
+
+.orchestrator-node-slot:hover .orchestrator-node-pin,
+.orchestrator-node-pin:focus-visible {
+  opacity: 1;
+}
+
+.orchestrator-node-pin:hover {
+  background: var(--wash);
+  color: var(--secondary);
+}
+
+.orchestrator-node-pin[aria-pressed="true"] {
+  color: var(--pinned);
+  opacity: 1;
 }
 
 /* Awaiting the person's answer: a soft glow, and a ripple that leaves the
@@ -1495,14 +1561,14 @@
 .orchestrator-node[data-state="answer"] {
   /* Blur only, no spread: a soft light with no edge of its own, never a
      second line around the node. */
-  --node-glow: 0 0 14px color-mix(in srgb, var(--accent) 30%, transparent);
+  --node-glow: 0 0 14px color-mix(in srgb, var(--node-call) 30%, transparent);
 }
 
 .orchestrator-node[data-state="answer"]::after {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 0 0 1.5px var(--accent);
+  box-shadow: 0 0 0 1.5px var(--node-call);
   content: "";
   opacity: 0;
   pointer-events: none;
@@ -1533,9 +1599,8 @@
 .orchestrator-node-head {
   display: flex;
   min-width: 0;
-  /* One line, whatever it carries: flags past the width are cut at the
-     node's edge, never wrapped into the title's room (the label says
-     them all). */
+  /* One line, whatever it carries, never wrapped into the title's room:
+     the flags give way to the width with an ellipsis, the rest stays. */
   overflow: hidden;
   align-items: center;
   gap: 6px;
@@ -1545,6 +1610,13 @@
 
 .orchestrator-node-head > * {
   flex: none;
+}
+
+.orchestrator-node-head > .orchestrator-node-flag:not([data-tone="quiet"]) {
+  flex: 0 1 auto;
+  min-width: 2.6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .orchestrator-node-id {
@@ -1592,6 +1664,11 @@
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
   text-underline-offset: 2px;
+}
+
+.orchestrator-node-flag[data-tone="pinned"] {
+  background: color-mix(in srgb, var(--pinned) 16%, transparent);
+  color: var(--pinned);
 }
 
 .orchestrator-node-flag[data-tone="warning"] {
@@ -1801,6 +1878,13 @@
   overscroll-behavior: contain;
 }
 
+/* But not what lies inside the question's text — a code snippet, a table,
+   a long line scrolling sideways: a wheel over it that it cannot use itself
+   goes on to the body around it, which holds the end. */
+.orchestrator-popover-scroll * {
+  overscroll-behavior: auto;
+}
+
 .orchestrator-popover-question {
   display: flex;
   min-height: 0;
@@ -2000,6 +2084,28 @@
   color: var(--secondary);
   font: inherit;
   font-size: 11.5px;
+}
+
+.orchestrator-popover-pin {
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.orchestrator-popover-pin[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--pinned) 16%, transparent);
+  color: var(--pinned);
+  box-shadow: none;
+}
+
+.orchestrator-popover-pin:hover {
+  background: var(--wash);
+  color: var(--primary);
 }
 
 .orchestrator-popover-open:hover {

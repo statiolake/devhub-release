@@ -88,6 +88,8 @@ function runtimeSources(): string[] {
 			else if (
 				path.endsWith(".ts") &&
 				!path.endsWith(".test.ts") &&
+				// A suite several test files run (`runtime.contract.suite.ts`).
+				!path.endsWith(".suite.ts") &&
 				// A CLI's screens, as data: what Codex prints, not what DevHub runs.
 				!path.endsWith(".fixture.ts")
 			) {

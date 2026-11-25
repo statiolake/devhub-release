@@ -50,8 +50,12 @@ export function describeSource(source: ApiKeySource): string {
  * - the variable: set, and not blank.
  */
 export interface KeyProbePorts {
-	/** `security`'s exit: 0, the item is there. Its output is never read. */
-	readonly keychainHas: (service: string) => boolean;
+	/**
+	 * `security`'s exit: 0, the item is there. Its output is never read. On
+	 * the Mac it is a child process waited for without blocking main (a
+	 * Keychain call can take a second): the answer comes later.
+	 */
+	readonly keychainHas: (service: string) => boolean | Promise<boolean>;
 	readonly fileStat: (
 		path: string,
 	) => { readonly mode: number; readonly size: number } | undefined;
@@ -61,11 +65,13 @@ export interface KeyProbePorts {
 export function keyReadable(
 	source: ApiKeySource,
 	ports: KeyProbePorts,
-): boolean {
+): boolean | Promise<boolean> {
 	try {
 		switch (source.kind) {
-			case "keychain":
-				return ports.keychainHas(source.service);
+			case "keychain": {
+				const has = ports.keychainHas(source.service);
+				return typeof has === "boolean" ? has : has.catch(() => false);
+			}
 			case "file": {
 				const stat = ports.fileStat(source.path);
 				return stat !== undefined && (stat.mode & 0o077) === 0 && stat.size > 0;
@@ -84,6 +90,10 @@ export const KEY_PROBE_TTL_MS = 30_000;
 /**
  * `keyReadable`, kept for `KEY_PROBE_TTL_MS` per source: asked every round
  * and at each launch, so the Keychain is asked at most twice a minute.
+ *
+ * An answer that comes later (the Keychain, `localKeyProbePorts`) never holds
+ * main up: until it comes, `readable` says the previous answer (no, before
+ * the first), one question at a time, and `changed` is called when it differs.
  */
 export class KeyProbe {
 	#last:
@@ -110,8 +120,32 @@ export class KeyProbe {
 			now - last.at < KEY_PROBE_TTL_MS
 		)
 			return last.readable;
-		const readable = keyReadable(source, this.ports);
-		this.#last = { key, at: now, readable };
+		const before =
+			this.#said !== undefined && this.#said.key === key
+				? this.#said.readable
+				: false;
+		if (this.#asking === key) return before;
+		const answer = keyReadable(source, this.ports);
+		if (typeof answer === "boolean") return this.#answered(key, now, answer);
+		this.#asking = key;
+		const generation = ++this.#generation;
+		void answer.then((readable) => {
+			if (this.#asking === key) this.#asking = undefined;
+			// Forgotten meanwhile (`invalidate`): the next question is the one that counts.
+			if (generation !== this.#generation) return;
+			this.#last = { key, at: this.now(), readable };
+			this.#said = { key, readable };
+			if (readable !== before) this.changed?.();
+		});
+		return before;
+	}
+
+	/** The question being asked now, for which source. */
+	#asking: string | undefined;
+	#generation = 0;
+
+	#answered(key: string, at: number, readable: boolean): boolean {
+		this.#last = { key, at, readable };
 		const said = this.#said;
 		this.#said = { key, readable };
 		if (said !== undefined && said.key === key && said.readable !== readable)
@@ -122,32 +156,36 @@ export class KeyProbe {
 	/** Forget the answer: the bridge just failed to read the key, or one was stored. */
 	invalidate(): void {
 		this.#last = undefined;
+		this.#asking = undefined;
+		this.#generation += 1;
 	}
 }
 
-/** The probe's ports on this Mac. */
+/** The probe's ports on this Mac: `security` run as a child, never waited for on main's thread. */
 export function localKeyProbePorts(
-	execFileSync: (
+	execFile: (
 		file: string,
 		args: readonly string[],
-		options: { readonly stdio: "ignore"; readonly timeout: number },
+		options: { readonly timeout: number },
+		callback: (error: Error | null) => void,
 	) => unknown,
 	statSync: (path: string) => { readonly mode: number; readonly size: number },
 	environment: Readonly<Record<string, string | undefined>> = process.env,
 ): KeyProbePorts {
 	return {
-		keychainHas: (service) => {
-			try {
-				execFileSync(
-					"/usr/bin/security",
-					["find-generic-password", "-s", service],
-					{ stdio: "ignore", timeout: 5_000 },
-				);
-				return true;
-			} catch {
-				return false;
-			}
-		},
+		keychainHas: (service) =>
+			new Promise<boolean>((resolve) => {
+				try {
+					execFile(
+						"/usr/bin/security",
+						["find-generic-password", "-s", service],
+						{ timeout: 5_000 },
+						(error) => resolve(error === null),
+					);
+				} catch {
+					resolve(false);
+				}
+			}),
 		fileStat: (path) => {
 			try {
 				const stat = statSync(path);

@@ -112,7 +112,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"再送はない",
 			"task order",
 			"max_running",
-			"回答待ちのタスクは枠を取らない",
+			"回答待ちでも作業中なら枠を取る",
 			"処理待ちとして DevHub が預かる",
 			"task unqueue T",
 			"「今は扱わない」は忘れる元なので選べない",

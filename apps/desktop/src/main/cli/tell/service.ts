@@ -617,6 +617,8 @@ export interface TellPorts {
 	notify(text: string): void;
 	/** The last keys and where each went, every process's ring merged. */
 	keyTrace?(): Promise<string>;
+	/** Main's CPU profile for `seconds`, written to a file (`diagnostics/cpuProfile.ts`); its path. */
+	cpuProfile?(seconds: number): Promise<{ path: string; samples: number }>;
 	/**
 	 * The Sidebar's usage readout as it stands, each window with when it was
 	 * last seen (`usageLimits.ts`). Reads nothing from a CLI.
@@ -828,7 +830,11 @@ export interface TellOrchestratorPorts {
 	/** A running handler's context, from its delivery (`sessionContext.ts`). */
 	forkContext?(agentId: string): SessionContext | undefined;
 	/** Every task, done ones included, oldest first. */
-	tasks(): readonly TaskWire[];
+	/**
+	 * The tasks the store holds (the open ones); `all`: the done ones too,
+	 * from the decision log (`task show`, `task list --all`).
+	 */
+	tasks(all?: boolean): readonly TaskWire[];
 	newTask(request: TellNewTask): TaskWire;
 	editTask(
 		id: number,
@@ -872,6 +878,19 @@ export interface TellOrchestratorPorts {
 	queueStart(task: number, start: QueuedStart): { readonly replaced: boolean };
 	/** `task unqueue T`: whether a start was held. */
 	unqueueStart(task: number): boolean;
+	/**
+	 * The one gate every start of work on a task goes through
+	 * (`OrchestratorService.admit`, by the queue book): admitted, it holds
+	 * its slot; held, the start is queued (処理待ち). Absent: the board's
+	 * `scheduled` (tests of the CLI alone).
+	 */
+	admit?(task: number, via: string): boolean;
+	/**
+	 * Before a start of work on `task` (`via`): its items in a blocking lane
+	 * moved to the in-progress lane (`OrchestratorService.leaveBlockingLane`);
+	 * throws, in words, when that cannot be done. Absent: nothing moved.
+	 */
+	leaveBlockingLane?(task: number, via: string): Promise<void>;
 	/** `task gate wait`: checked, not met yet — what was checked. */
 	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
@@ -893,7 +912,10 @@ export interface TellOrchestratorPorts {
 	/** The decision log (`orchestrator/decisions.ts`); undefined: none kept. */
 	decisions?(): DecisionLog | undefined;
 	completeTask(id: number, note: string | undefined): TaskWire;
-	/** Every escalation, answered and withdrawn ones included. */
+	/**
+	 * Every escalation: the open ones, and the answered and withdrawn ones
+	 * from the decision log.
+	 */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
 	/** `escalation edit ID --agent A`: its contact agent (full id). */
@@ -1056,6 +1078,17 @@ export interface TellCaller {
 	 */
 	readonly context?: SessionContext;
 }
+
+/** The verbs that act on an agent: refused to the orchestrator in direct mode. */
+const DIRECT_GUARDED: ReadonlySet<TellCommand["verb"]> = new Set([
+	"agent-send",
+	"agent-interrupt",
+	"agent-answer",
+	"agent-stop",
+	"agent-restart",
+	"agent-resume",
+	"agent-rename",
+]);
 
 /** What an outside caller with no `--as` is, in `TellMemory` and in answers. */
 export const OUTSIDE_LABEL = "external";
@@ -1460,6 +1493,8 @@ export class TellService {
 		const context = this.#fromQueue ? undefined : this.sessionContext();
 		const verdict = context === undefined ? undefined : judge(context, command);
 		if (verdict?.refusal !== undefined) throw new Error(verdict.refusal);
+		const direct = this.#fromQueue ? undefined : this.directRefusal(command);
+		if (direct !== undefined) throw new Error(direct);
 		this.#context =
 			context === undefined || isReadOnly(command)
 				? undefined
@@ -1740,7 +1775,7 @@ export class TellService {
 							command.full === true,
 						);
 			case "agent-send":
-				return this.send(command.agent, command.text);
+				return this.send(command.agent, command.text, command);
 			case "agent-interrupt":
 				return this.interrupt(command.agent);
 			case "agent-requests":
@@ -1781,6 +1816,15 @@ export class TellService {
 				const text =
 					(await this.ports.keyTrace?.()) ?? "No key trace in this DevHub.";
 				return { message: text, data: { trace: text } };
+			}
+			case "debug-cpu-profile": {
+				if (this.ports.cpuProfile === undefined)
+					throw new Error("this DevHub cannot take a CPU profile.");
+				const { path, samples } = await this.ports.cpuProfile(command.seconds);
+				return {
+					message: `Main's CPU profile (${String(command.seconds)} s, ${String(samples)} samples): ${path}`,
+					data: { path, seconds: command.seconds, samples },
+				};
 			}
 			case "notify":
 				this.ports.notify(command.text);
@@ -2206,6 +2250,48 @@ export class TellService {
 		return agent?.managed === true;
 	}
 
+	/**
+	 * Direct mode (`OrchestratorService.setDirect`): the person talks to an
+	 * agent the orchestrator manages, and asked not to be cut in on. The
+	 * orchestrator's side may not act on that agent (it may still read
+	 * it); the agent itself may not escalate to the orchestrator, nor
+	 * write to it: the person is in front of it. Anyone else is as ever.
+	 */
+	private directRefusal(command: TellCommand): string | undefined {
+		const states = this.ports.orchestrator.board().agentStates;
+		const inDirect = (id: string | undefined) =>
+			id !== undefined && states[id]?.direct === true;
+		const self =
+			this.caller?.paneless === true ? undefined : this.caller?.agentId;
+		if (inDirect(self)) {
+			if (command.verb === "escalation-new")
+				return "the person is talking with you directly (direct mode): ask them here, in your reply, instead of escalating. Escalations reopen once they leave direct mode.";
+			if (
+				command.verb === "agent-send" &&
+				this.agentIdOf(command.agent) ===
+					this.ports.orchestrator.board().orchestratorAgentId
+			)
+				return "the person is talking with you directly (direct mode): tell them, in your reply, not the orchestrator.";
+		}
+		if (!DIRECT_GUARDED.has(command.verb)) return undefined;
+		if (!this.callerIsOrchestratorSide()) return undefined;
+		const c = command as unknown as Record<string, unknown>;
+		const named = c["agent"] ?? c["session"];
+		if (typeof named !== "string") return undefined;
+		const target = this.agentIdOf(named);
+		if (!inDirect(target)) return undefined;
+		return `agent ${named} is in direct mode: the person is talking with it themselves and asked the orchestrator not to cut in. Read it (agent read) if you need to, but do not send, answer, interrupt, stop, restart or resume it; its escalation (人が手動で対応中) closes when they are done.`;
+	}
+
+	/** `name`'s agent id, or undefined when it names none running. */
+	private agentIdOf(name: string): string | undefined {
+		try {
+			return this.agent(name).id;
+		} catch {
+			return undefined;
+		}
+	}
+
 	/** Whether the caller is a fork of the orchestrator's session, acting for it. */
 	private callerIsFork(): boolean {
 		const id = this.caller?.agentId;
@@ -2247,7 +2333,9 @@ export class TellService {
 	}
 
 	private task(id: number): TaskWire {
-		const found = this.ports.orchestrator.tasks().find((one) => one.id === id);
+		const found = this.ports.orchestrator
+			.tasks(true)
+			.find((one) => one.id === id);
 		if (found === undefined)
 			throw new Error(
 				`there is no task #${String(id)}. Run 'devhub --tell task list'.`,
@@ -2431,7 +2519,7 @@ export class TellService {
 	/** `task plan`: the DAG as text. */
 	private planAnswer(all: boolean): TellAnswer {
 		const board = this.ports.orchestrator.board();
-		const tasks = this.ports.orchestrator.tasks();
+		const tasks = this.ports.orchestrator.tasks(all);
 		return {
 			message: planText(tasks, board, this.clock.now(), all),
 			// `task plan --json` (docs/orchestrator.md, "The plan as data"):
@@ -2447,6 +2535,7 @@ export class TellService {
 						rev: one.rev,
 						status: one.status,
 						plan: one.plan,
+						...(one.pinned === true ? { pinned: true } : {}),
 						agents: one.agents.map((agent) => ({
 							id: agent.agentId,
 							name: agent.name,
@@ -2494,7 +2583,7 @@ export class TellService {
 
 	private listTasks(all: boolean): TellAnswer {
 		const tasks = this.ports.orchestrator
-			.tasks()
+			.tasks(all)
 			.filter((one) => all || one.status !== "done");
 		return {
 			message:
@@ -2538,10 +2627,14 @@ export class TellService {
 			throw new Error(
 				"escalation answer is DevHub's handler's or router's, answering for the person: a worker raises its question (escalation new) and waits for the answer.",
 			);
-		const one = this.escalation(command.id);
+		// One closed and gone from the log too is the service's to answer
+		// "already closed".
+		const one = this.ports.orchestrator
+			.escalations()
+			.find((each) => each.id === command.id);
 		const markdown =
 			command.yes === true
-				? (one.recommendation?.option ?? YES_REPLY)
+				? (one?.recommendation?.option ?? YES_REPLY)
 				: (command.option ?? "");
 		const done = await port(command.id, markdown, {
 			agentId,
@@ -2551,7 +2644,7 @@ export class TellService {
 		const id = `#${String(done.escalation.id)} 「${done.escalation.title}」`;
 		if (done.outcome === "unchanged")
 			return {
-				message: `${id} is ${done.escalation.state} already: nothing changed.`,
+				message: `${id} is already closed (${done.escalation.state}): nothing changed.`,
 				data: done.escalation,
 			};
 		if (done.outcome === "stale")
@@ -2842,7 +2935,10 @@ export class TellService {
 				agent === undefined
 					? "No orchestrator is running."
 					: `orchestrator: ${agent.name} (${agent.id}), ${agent.status}${agent.presentation === "gui" ? "" : ", terminal"}`,
-				`tasks: 回答待ち ${String(counts.answer)}, 処理中 ${String(counts.inProgress)}, 待機 ${String(counts.waiting)}`,
+				// The same counts as `task plan`'s header: the queue book's.
+				board.plan.run === undefined
+					? `tasks: 回答待ち ${String(counts.answer)}, 待機 ${String(counts.waiting)}`
+					: `tasks: ${runWords(board.plan.run)} · 回答待ち ${String(counts.answer)} · 待機 ${String(counts.waiting)}`,
 				`${modeLine(board.mode ?? "off", board.autoSaving)}${board.held > 0 ? ` (${String(board.held)} pending)` : ""}`,
 				githubPollingLine(board),
 			].join("\n"),
@@ -3755,9 +3851,23 @@ export class TellService {
 		return log;
 	}
 
-	/** Whether a start of `task` is held for a slot rather than made now. */
-	private held(task: TaskWire | undefined): boolean {
-		return task !== undefined && !this.#fromQueue && slotsFull(task);
+	/**
+	 * Whether a start of `task` is held for a slot rather than made now: by
+	 * the one gate (`admit`), whatever the path (`via`). A queued start
+	 * being carried out was admitted already.
+	 */
+	private async held(
+		task: TaskWire | undefined,
+		via: string,
+	): Promise<boolean> {
+		if (task === undefined || this.#fromQueue || task.status === "done")
+			return false;
+		// No worker works on an item in a blocking lane: moved out first, or
+		// the start is refused (`leaveBlockingLane`).
+		await this.ports.orchestrator.leaveBlockingLane?.(task.id, via);
+		const admit = this.ports.orchestrator.admit;
+		if (admit === undefined) return slotsFull(task);
+		return !admit.call(this.ports.orchestrator, task.id, via);
 	}
 
 	/**
@@ -3769,7 +3879,7 @@ export class TellService {
 		task: TaskWire,
 		command: Extract<
 			TellCommand,
-			{ verb: "agent-new" | "issue-assign" | "agent-resume" }
+			{ verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send" }
 		>,
 		profile: string | undefined,
 		prompt: string | undefined,
@@ -3838,7 +3948,7 @@ export class TellService {
 			missing.push(this.useIssueAssign(task!, issue, command));
 		refuseMissing(missing);
 		let workspace = this.workspace(command.workspace!);
-		if (this.held(task))
+		if (await this.held(task, "agent new --task"))
 			return this.queued(task!, command, profile!.id, command.prompt);
 		// From the orchestrator's side an agent never works in a clone's main
 		// checkout: a repository workspace is replaced by a worktree of its own
@@ -3992,7 +4102,7 @@ export class TellService {
 			);
 		if (given !== undefined) waitingProblem(given, missing);
 		refuseMissing(missing);
-		if (this.held(given))
+		if (await this.held(given, "issue assign --task"))
 			return this.queued(given!, command, profile?.id, command.prompt);
 		// Under management: asked for, or started from the orchestrator's side.
 		const managed = command.managed === true || this.callerIsOrchestratorSide();
@@ -4337,8 +4447,30 @@ export class TellService {
 		};
 	}
 
-	private async send(name: string, text: string): Promise<TellAnswer> {
+	private async send(
+		name: string,
+		text: string,
+		command?: Extract<TellCommand, { verb: "agent-send" }>,
+	): Promise<TellAnswer> {
 		const agent = this.agent(name);
+		// An instruction sets an agent to work: through the one gate, as any
+		// start (project-items#50). Its task holding a slot already passes.
+		const task =
+			command === undefined
+				? undefined
+				: this.ports.orchestrator
+						.tasks()
+						.find(
+							(one) =>
+								one.status !== "done" &&
+								one.agents.some((bound) => bound.agentId === agent.id),
+						);
+		if (
+			command !== undefined &&
+			task !== undefined &&
+			(await this.held(task, "agent send"))
+		)
+			return this.queued(task, command, undefined, text);
 		if (agent.presentation === "gui") {
 			const conversation = await this.guiConversation(agent);
 			await conversation.submit(text);
@@ -5373,9 +5505,14 @@ export class TellService {
 		if (target.task.status !== "done" && command.byPerson !== true)
 			waitingProblem(target.task, waiting);
 		if (waiting.length > 0) throw new Error(`${waiting[0]!}.`);
-		// The person's own resume is never held: it may take the run queue
-		// over its limit.
-		if (command.byPerson !== true && this.held(target.task))
+		// Every resume goes through the one gate, the person's own too
+		// (project-items#50): held, it starts when a slot frees, as theirs.
+		if (
+			await this.held(
+				target.task,
+				command.byPerson === true ? "the person's resume" : "agent resume",
+			)
+		)
 			return this.queued(
 				target.task,
 				command,
@@ -7273,6 +7410,9 @@ export function runWords(
 		`処理中 ${String(run.running.length)}/${String(run.limit)}`,
 		`処理待ち ${String((run.queued ?? []).length)}`,
 		`確認待ち ${String((run.pending ?? []).length)}`,
+		...((run.neglected ?? []).length === 0
+			? []
+			: [`放置 ${String(run.neglected!.length)}`]),
 	].join(" · ");
 }
 
@@ -7301,6 +7441,11 @@ function planLines(task: TaskWire, now: number): string[] {
 			: [
 					`plan: ${plan.state === "waiting" ? `waiting on ${pending.map((one) => one.words).join(", ")}` : plan.state}${plan.estimate === undefined ? "" : `, estimate ${plan.estimate}`}${plan.scope === undefined ? "" : `, scope ${plan.scope.join(" ")}`}`,
 				]),
+		...(task.pinned === true
+			? [
+					"ピン留め (by the person): its deliveries and its start go as in full whatever the mode, past every cap, and count toward them — drive it to the end",
+				]
+			: []),
 		...(task.queuedStart === undefined
 			? []
 			: [
@@ -7402,7 +7547,7 @@ export function planText(
 						: "";
 			const risk =
 				task.plan.risk === undefined ? "" : ` ⚠ ${RISK_WORDS[task.plan.risk]}`;
-			return `${mark} task=${String(task.id)} ${taskStateWords(task.plan.place)} 「${task.title}」 rev ${String(task.rev)}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}`;
+			return `${mark} task=${String(task.id)} ${taskStateWords(task.plan.place)} 「${task.title}」 rev ${String(task.rev)}${task.plan.estimate === undefined ? "" : ` [${task.plan.estimate}]`}${deadline}${risk}${task.plan.unplaced === true ? " · 未配置" : ""}${task.pinned === true ? " · ピン留め" : ""}`;
 		}
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;

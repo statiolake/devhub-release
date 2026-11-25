@@ -1,7 +1,7 @@
 /**
  * The Tokens view's wire: who used how many tokens, as main adds them up
- * (`model/tokenReport.ts`) for the Task Manager's Tokens tab and for
- * `devhub --tell usage --by …`. See `docs/task-manager.md`, "Tokens".
+ * (`model/tokenReport.ts`) for the Token Manager window and for
+ * `devhub --tell usage --by …`. See `docs/token-manager.md`.
  *
  * A report carries both views at once — the raw counts and the cache-aware,
  * price-weighted ones — so switching between them asks main for nothing.
@@ -206,8 +206,8 @@ export interface TokenReportWire {
 }
 
 export const TOKEN_USAGE_CHANNELS = {
-	report: "devhub-task-manager:tokens",
-	copy: "devhub-task-manager:tokens-copy",
+	report: "devhub-token-manager:tokens",
+	copy: "devhub-token-manager:tokens-copy",
 } as const;
 
 /** Tokens as the view writes them: 1,234 · 12.3K · 4.56M · 1.2B. */

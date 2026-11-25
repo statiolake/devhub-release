@@ -51,16 +51,17 @@ describe("a task's state", () => {
     );
   });
 
-  it("is 確認待ち with no place when none of those holds (no 放置), and 完了 once done", () => {
-    expect(taskStateOf(none)).toEqual({ kind: "pending" });
+  it("is 放置 when none of those holds (in no queue), and 完了 once done", () => {
+    expect(taskStateOf(none)).toEqual({ kind: "neglected" });
     expect(isUnconfirmed(taskStateOf(none))).toBe(true);
-    expect(taskStateWords(taskStateOf(none))).toBe("確認待ち");
+    expect(isUnconfirmed(taskStateOf({ ...none, eventOrder: 1 }))).toBe(false);
+    expect(taskStateWords(taskStateOf(none))).toBe("放置");
     expect(taskStateOf({ ...none, done: true, atWork: true })?.kind).toBe(
       "done",
     );
   });
 
-  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機, then 確認待ち with no place", () => {
+  it("follows 処理中 > 確認中 > 回答待ち > 処理待ち > 確認待ち > 待機, then 放置", () => {
     const all: TaskStateFacts = {
       done: false,
       atWork: true,
@@ -77,7 +78,7 @@ describe("a task's state", () => {
       "queued",
       "pending",
       "waiting",
-      "pending",
+      "neglected",
     ];
     const drop: (keyof TaskStateFacts)[] = [
       "atWork",

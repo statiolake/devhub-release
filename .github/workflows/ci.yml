@@ -37,6 +37,8 @@ concurrency:
 
 env:
   CI: "true"
+  # `build:binaries` downloads the tools release with `gh`.
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
   # Everything in `pnpm run check` that does not need macOS: formatting, lint,

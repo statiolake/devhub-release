@@ -34,8 +34,11 @@ under DevHub's own Electron, the script tests and the app smoke test (under
 stage installs what the tests need (system packages, the test user, tmux,
 `pnpm install`, npm's Electron, the desktop build) and is quick once done.
 Name stages to run only those (`scripts/test-local.sh --no-provision vitest
-pty`; `--help` lists them). The `stability` stage is the visual-stability
-suite ([docs/visual-stability.md](docs/visual-stability.md)): the app under
+pty`; `--help` lists them). It runs its tests on one worker, since other
+agents test on the same machine at once, beside a second for the few files
+that mostly wait on a real tmux, ssh or Neovim (`apps/desktop/vite.config.ts`). The `stability` stage (about an
+hour, so not in a bare run; start it with `pnpm test:stability`) is the
+visual-stability suite ([docs/visual-stability.md](docs/visual-stability.md)): the app under
 Xvfb, each scenario recorded frame by frame and checked for anything drawn
 in an intermediate form; run it after a change to how something is drawn
 (`apps/desktop/test/stability/run.sh --only picker` for one scenario), and

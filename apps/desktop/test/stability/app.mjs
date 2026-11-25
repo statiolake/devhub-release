@@ -159,6 +159,12 @@ export async function startApp(
     env,
     socket,
     port,
+    cliPath: cliBinary(),
+    cliEnv: {
+      ...env,
+      DEVHUB_CONTROL_SOCKET: socket,
+      DEVHUB_LAUNCH_COMMAND: '["/bin/false"]',
+    },
     /** `devhub <args>` from `cwd`, as a person types it. */
     cli(args, cwd) {
       return execFileSync(cliBinary(), args, {

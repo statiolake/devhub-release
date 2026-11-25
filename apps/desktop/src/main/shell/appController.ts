@@ -14,6 +14,7 @@
  * happens to be current.
  */
 
+import { startPerfProbe } from "../orchestrator/perfProbe.js";
 import {
 	formatContext,
 	type SessionContext,
@@ -24,7 +25,7 @@ import { startupTrace } from "../diagnostics/startupTrace.js";
 import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
 	existsSync,
 	readFileSync,
@@ -303,7 +304,8 @@ import { InvariantViolation } from "../../model/invariant.js";
 import { HostLinkFailure } from "../agent/conversation/hostLink.js";
 import { ConversationStopped } from "../agent/conversation/failures.js";
 import { appearanceMode } from "./appearanceMode.js";
-import { mainLogPath } from "../diagnostics/mainLog.js";
+import { logDirectoryFor, mainLogPath } from "../diagnostics/mainLog.js";
+import { captureCpuProfile } from "../diagnostics/cpuProfile.js";
 import {
 	orchestratorViewWire,
 	shellTitleFor,
@@ -740,6 +742,11 @@ import {
 	taskManagerWindowContents,
 	taskManagerWindowIsFocused,
 } from "./taskManagerWindow.js";
+import {
+	openTokenManagerWindow,
+	tokenManagerWindowContents,
+	tokenManagerWindowIsFocused,
+} from "./tokenManagerWindow.js";
 import { takeTaskReading } from "./taskManagerReading.js";
 import {
 	startTokenUsage,
@@ -2269,7 +2276,9 @@ export class AppController {
 			? settingsWindowContents()
 			: taskManagerWindowIsFocused()
 				? taskManagerWindowContents()
-				: shellWindow().focusTarget();
+				: tokenManagerWindowIsFocused()
+					? tokenManagerWindowContents()
+					: shellWindow().focusTarget();
 		if (!contents || contents.isDestroyed()) return;
 		contents.openDevTools({ mode: "detach" });
 	}
@@ -2509,6 +2518,9 @@ export class AppController {
 			},
 			openTaskManager: () => {
 				openTaskManagerWindow();
+			},
+			openTokenManager: () => {
+				openTokenManagerWindow();
 			},
 			installCli: () => {
 				void this.installCli().catch(report);
@@ -4449,6 +4461,7 @@ export class AppController {
 		// runtime was slow to let go.
 		markCleanShutdown(this.state);
 		await this.saveState();
+		this.orchestrator?.flushStore();
 		this.agentReconcilers.stop();
 		this.terminalActivity.stop();
 		this.stopWatchingWake?.();
@@ -4513,6 +4526,7 @@ export class AppController {
 				...[
 					{ contents: settingsWindowContents(), name: "Settings" },
 					{ contents: taskManagerWindowContents(), name: "Task Manager" },
+					{ contents: tokenManagerWindowContents(), name: "Token Manager" },
 				].flatMap(({ contents, name }) =>
 					contents ? [{ pid: contents.getOSProcessId(), name }] : [],
 				),
@@ -4532,8 +4546,8 @@ export class AppController {
 	}
 
 	/**
-	 * Who used how many tokens (`main/tokenUsage/`): the Task Manager's
-	 * Tokens tab, and `devhub --tell usage --by …`.
+	 * Who used how many tokens (`main/tokenUsage/`): the Token Manager
+	 * window, and `devhub --tell usage --by …`.
 	 */
 	tokenReport(
 		query: TokenQueryWire,
@@ -4617,7 +4631,9 @@ export class AppController {
 
 	/** What a token report needs of the app besides the index. */
 	private tokenReportContext(): TokenReportContext {
-		const tasks = this.orchestrator?.tasks() ?? [];
+		// Every task, the done ones in the decision log too: past sessions
+		// are counted against the task they were for.
+		const tasks = this.orchestrator?.tasksWithClosed() ?? [];
 		const orchestratorId = this.orchestrator?.orchestratorAgentId;
 		const named = this.workspaceLabels();
 		const claude = this.usageLimits
@@ -4849,7 +4865,7 @@ export class AppController {
 	private apiFallback: ClaudeBilling | undefined;
 	/** Whether Claude's API key can be read now: cheap, cached briefly, never the key. */
 	private readonly keyProbe = new KeyProbe(
-		localKeyProbePorts(execFileSync, statSync),
+		localKeyProbePorts(execFile, statSync),
 		Date.now,
 		() => this.keyAnswerChanged(),
 	);
@@ -5132,7 +5148,7 @@ export class AppController {
 	 */
 	private projectionChanged(): void {
 		refreshMenu();
-		this.syncOrchestrator();
+		this.syncOrchestratorSoon();
 		// An Agent nobody has read yet is the window asking to be looked at,
 		// and it is a fact about the projection like the menu and the title —
 		// so it is answered here, where everything that follows the projection
@@ -9433,10 +9449,13 @@ export class AppController {
 		this.orchestrator = new OrchestratorService({
 			store,
 			decisions: DecisionLog.at(join(userDataPath, "devhub")),
+			// The model's Workspaces, read directly: no snapshot per lookup.
 			workspaceAt: (machine, folder) =>
-				this.tellWorkspaces().find(
+				this.coordinator.model.workspaces.find(
 					(one) =>
-						one.machine === machine &&
+						(one.location.kind === "ssh"
+							? `ssh:${one.location.host}`
+							: "local") === machine &&
 						one.root.replace(/\/+$/u, "") === folder.replace(/\/+$/u, ""),
 				)?.id,
 			agents: () => this.liveAgents(),
@@ -9480,6 +9499,10 @@ export class AppController {
 					(agent.status === "working" || agent.injection.queued > 0)
 				);
 			},
+			// A start moves its item out of a blocking lane first, with the
+			// poll's own token and client.
+			moveLane: (url, project, lane) =>
+				this.githubItems.moveToLane(url, project, lane),
 			invariant: () => ({
 				items: this.githubItems.items(),
 				agents: this.invariantAgents(),
@@ -9676,6 +9699,21 @@ export class AppController {
 							: [],
 				);
 			},
+			// The seen ladder's request escalation carries the last
+			// orchestrator transcript of the task (Issue #48).
+			transcript: async (agentId) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				const entries = conversation?.entries() ?? [];
+				if (entries.length === 0) return undefined;
+				return entries
+					.slice(-40)
+					.map((one) => {
+						const text =
+							"text" in one && typeof one.text === "string" ? one.text : "";
+						return `[${one.kind}] ${text}`.slice(0, 2_000);
+					})
+					.join("\n");
+			},
 			// An answer delivered in its event is read: `agent wait --any`
 			// (the orchestrator's `TellMemory`) stops reporting it.
 			acknowledged: (agentId, id) => {
@@ -9686,6 +9724,9 @@ export class AppController {
 			},
 		});
 		this.orchestrator.observeUsage(this.usageLimits.wire());
+		// Dev only (`DEVHUB_ORCH_PERF=1`): main's event-loop lag and the
+		// orchestrator's time per projection, on the log.
+		startPerfProbe((line) => console.log(line));
 		this.syncOrchestrator();
 		this.adoptTaskAgents(store);
 	}
@@ -9768,26 +9809,21 @@ export class AppController {
 
 	/** Every agent, as the board reads it. */
 	private liveAgents(): readonly LiveAgent[] {
-		const snapshot = this.coordinator.snapshot();
-		return snapshot.workspaces.flatMap((workspace) =>
-			workspace.agents.map((agent) => ({
-				id: agent.id,
-				name: agent.displayName,
-				workspaceId: workspace.id,
-				workspaceLabel: this.coordinator.model.workspace(workspace.id)
-					? workspace.id === snapshot.scratchWorkspaceId
-						? "Scratch"
-						: workspace.label
-					: workspace.label,
-				status: agent.status,
-				stopping: agent.controlState.kind !== "running",
-				...(agent.injection.queued > 0 ? { sending: true } : {}),
-				...(agent.maintenance === true ? { maintenance: true } : {}),
-				...(agent.contextKey === undefined
-					? {}
-					: { contextKey: agent.contextKey }),
-			})),
-		);
+		// From the model directly: never the whole snapshot (it is read on
+		// every projection, several times).
+		return this.coordinator.model.agentRoster().map((agent) => ({
+			id: agent.id,
+			name: agent.name,
+			workspaceId: agent.workspaceId,
+			workspaceLabel: agent.workspaceLabel,
+			status: agent.status,
+			stopping: agent.stopping,
+			...(agent.queued > 0 ? { sending: true } : {}),
+			...(agent.maintenance ? { maintenance: true } : {}),
+			...(agent.contextKey === undefined
+				? {}
+				: { contextKey: agent.contextKey }),
+		}));
 	}
 
 	/**
@@ -9795,6 +9831,22 @@ export class AppController {
 	 * that agent is there. An orchestrator that has gone (stopped, exited) is
 	 * released, so the row offers to start one again.
 	 */
+	/**
+	 * `syncOrchestrator` once per turn of the event loop, however many
+	 * projections the turn sent: a burst of them (agents' statuses moving
+	 * together) is one projection to the orchestrator, read at its end.
+	 */
+	private syncOrchestratorSoon(): void {
+		if (this.orchestratorSyncDue) return;
+		this.orchestratorSyncDue = true;
+		setImmediate(() => {
+			this.orchestratorSyncDue = false;
+			this.syncOrchestrator();
+		});
+	}
+
+	private orchestratorSyncDue = false;
+
 	private syncOrchestrator(): void {
 		const service = this.orchestrator;
 		if (service === undefined) return;
@@ -10297,10 +10349,7 @@ export class AppController {
 				handlerActed: (acts) => this.orchestrator?.handlerActed(acts),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
-				tasks: () => {
-					const o = orchestrator();
-					return o.tasks().map((task) => o.taskWire(task));
-				},
+				tasks: (all) => orchestrator().taskWires(all),
 				newTask: (request) => {
 					const o = orchestrator();
 					return o.taskWire(o.newTask(request));
@@ -10337,6 +10386,9 @@ export class AppController {
 				orderQueue: (ids) => orchestrator().orderQueue(ids),
 				queueStart: (task, start) => orchestrator().queueStart(task, start),
 				unqueueStart: (task) => orchestrator().unqueueStart(task),
+				admit: (task, via) => orchestrator().admit(task, via),
+				leaveBlockingLane: (task, via) =>
+					orchestrator().leaveBlockingLane(task, via),
 				waitGate: (id, note) => {
 					const o = orchestrator();
 					return o.gateWire(o.waitGate(id, note));
@@ -10373,7 +10425,8 @@ export class AppController {
 						? undefined
 						: { ...found, task: o.taskWire(found.task) };
 				},
-				escalations: () => orchestrator().escalations().map(escalationWire),
+				escalations: () =>
+					orchestrator().escalationsWithClosed().map(escalationWire),
 				acknowledge: (id) => {
 					orchestrator().acknowledge(id);
 				},
@@ -10752,6 +10805,12 @@ export class AppController {
 			secrets: this.secrets,
 			secretsChanged: () => this.secretsChanged(),
 			keyTrace: () => this.keyTrace(),
+			cpuProfile: async (seconds) => {
+				const userDataPath = this.userDataPath;
+				if (userDataPath === undefined)
+					throw new Error("DevHub has no user-data folder yet");
+				return captureCpuProfile(logDirectoryFor(userDataPath), seconds);
+			},
 			tokens: (query) =>
 				this.tokenReport(query, { remote: "now", deadlineMs: 20_000 }),
 			notify: (text) => {
@@ -12451,6 +12510,16 @@ export class AppController {
 				}
 			},
 		);
+		// Direct mode, from an agent's banner: the person's act.
+		handle(CHANNELS.setAgentDirect, (_event, agentId: unknown, on: unknown) => {
+			try {
+				if (typeof agentId !== "string" || typeof on !== "boolean")
+					throw new Error("direct mode names an agent and on or off");
+				this.requireOrchestrator().setDirect(agentId, on);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		// A task's stopped agent clicked: `agent resume <id>`'s path, as the
 		// person's act (never refused for the run queue), then jumped to.
 		handle(CHANNELS.resumeAgent, async (_event, agentId: unknown) => {
@@ -12523,6 +12592,16 @@ export class AppController {
 			}
 			orchestrator.dropFork(key, words);
 		});
+		handle(
+			CHANNELS.setOrchestratorTaskPinned,
+			(_event, task: unknown, pinned: unknown) => {
+				if (!Number.isSafeInteger(task) || typeof pinned !== "boolean")
+					throw namedFailure(
+						new Error("a pin names a task by its number, and on or off"),
+					);
+				this.requireOrchestrator().setPinned(task as number, pinned);
+			},
+		);
 		handle(CHANNELS.restartOrchestrator, async (_event, clean: unknown) => {
 			await this.restartOrchestratorFromWindow(clean === true);
 		});

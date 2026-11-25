@@ -16,11 +16,11 @@
     "build": "pnpm run clean && pnpm run build:main && pnpm run build:devhub-cli && pnpm run build:preload && pnpm run build:native && pnpm run build:binaries && pnpm run build:nvim-lua && pnpm run build:shell",
     "typecheck": "tsgo -p tsconfig.main.json --noEmit && tsgo -p tsconfig.preload.json --noEmit && tsgo -p tsconfig.shell.json --noEmit && tsgo -p tsconfig.test.json --noEmit",
     "typecheck:tsc": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.shell.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint/ .",
     "test": "pnpm run build:devhub-cli && pnpm run build:binaries && vitest run && pnpm run test:pty",
     "test:pty": "test/terminal/run-under-electron.sh && test/browser/run-under-electron.sh",
-    "fmt": "prettier --write src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
-    "fmt:check": "prettier --check src scripts test/stability index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html package.json vite.config.ts eslint.config.js",
+    "fmt": "prettier --write src scripts test/stability test/perf index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html token-manager.html package.json vite.config.ts eslint.config.js",
+    "fmt:check": "prettier --check --cache src scripts test/stability test/perf index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html token-manager.html package.json vite.config.ts eslint.config.js",
     "build:preload": "node scripts/build-preloads.mjs"
   },
   "dependencies": {

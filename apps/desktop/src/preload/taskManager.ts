@@ -2,7 +2,7 @@
  * The Task Manager window's bridge — `task-manager.html`.
  *
  * Two globals, as Settings has: `window.devhubTaskManager` is everything the
- * window is for (`ipc/taskManager.ts`) — a snapshot, and the four things a row
+ * window is for (`ipc/taskManager.ts`) — a snapshot, and the things a row
  * can do — and `window.devhub` only the failure contract every DevHub page
  * has. It reaches no projection, no workspaces and no modal layer.
  */
@@ -16,12 +16,6 @@ import {
 	type TaskRevealWire,
 	type TaskSnapshotWire,
 } from "../ipc/taskManager.js";
-import {
-	TOKEN_USAGE_CHANNELS,
-	type TokenQueryWire,
-	type TokenReportWire,
-	type TokenView,
-} from "../ipc/tokenUsage.js";
 import { on, pageBridge } from "./bridge.js";
 
 const devhub: TaskManagerPageBridge = {
@@ -45,13 +39,6 @@ const devhubTaskManager: TaskManagerApi = {
 		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.kill, pid) as Promise<boolean>,
 	copy: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.copy) as Promise<void>,
 	close: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.close) as Promise<void>,
-	tokens: (query: TokenQueryWire) =>
-		ipcRenderer.invoke(
-			TOKEN_USAGE_CHANNELS.report,
-			query,
-		) as Promise<TokenReportWire>,
-	copyTokens: (query: TokenQueryWire, view: TokenView) =>
-		ipcRenderer.invoke(TOKEN_USAGE_CHANNELS.copy, query, view) as Promise<void>,
 };
 
 contextBridge.exposeInMainWorld("devhub", devhub);

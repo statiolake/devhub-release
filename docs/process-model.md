@@ -67,6 +67,23 @@ and which come next.
 - **State.** every model change asks for a save; a save serialises the
   whole model and fsyncs on main.
 
+## Capturing main's CPU profile
+
+When DevHub is slow, `devhub --tell debug cpu-profile [seconds]` (10 by
+default, 1 to 120) records main's thread with Node's own inspector, in
+process — no port is opened and nothing leaves the machine — and prints the
+path of the `.cpuprofile` it wrote, in the log folder (`DevHub: Open Log`'s
+folder; on a Mac `~/Library/Application Support/DevHub/logs/`). Run it while
+the slowness is happening and send the file; Chrome DevTools' Performance
+panel or speedscope opens it (`diagnostics/cpuProfile.ts`). Off until asked,
+one at a time.
+
+`apps/desktop/test/perf/load.mjs` is the load it is checked against here:
+the app from a checkout under Xvfb, the orchestrator in full mode with 20
+tasks, fake Claude and Codex Agents streaming at the real rate
+(`fake-claude-stream.mjs`, `fake-codex-stream.mjs`), main's thread CPU read
+from `/proc`, and the same command for the profile.
+
 ## How it was measured
 
 Linux, Xvfb, a source run of the worktree build (Electron 43.7.7, tmux 3.7c

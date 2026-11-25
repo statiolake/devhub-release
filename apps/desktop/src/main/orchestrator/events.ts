@@ -214,6 +214,16 @@ export type OrchestratorEvent =
 			 * (`task plan`), so nothing goes stale while the line waits.
 			 */
 			readonly changed: readonly string[];
+			/**
+			 * The open gates (at most `REVIEW_GATES_MAX`): each one's id, how
+			 * long it has stood, and what it waits on, by whom, before what —
+			 * each to be asked whether it is still the right wait.
+			 */
+			readonly gates?: readonly {
+				readonly id: number;
+				readonly age: string;
+				readonly words: string;
+			}[];
 	  }
 	| {
 			readonly type: "timer.elapsed";
@@ -378,6 +388,12 @@ export interface StateEvent {
 	 * ended with this still holding and nothing moved. Its line says so.
 	 */
 	readonly retry?: true;
+	/**
+	 * The seen ladder's second look (`OrchestratorService.#sweep`): the task
+	 * was seen once and is still 放置. Its line asks why nothing was started
+	 * or escalated, to recover, or to escalate why not (`PROMPTED_WORDS`).
+	 */
+	readonly prompted?: true;
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -680,12 +696,18 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 export const RETRY_WORDS =
 	"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (人に中継しない。人に聞くのは取り返しのつかない判断だけ)";
 
+/** The seen ladder's second look, on its line (`StateEvent.prompted`). */
+export const PROMPTED_WORDS =
+	"一度見たのにまだ放置のまま (起動を預けることもエスカレーションもなかった)。なぜ起動もエスカレーションもしなかったかを確かめ、回復できるなら直して動かすこと。できないなら、その理由をエスカレーションで人に上げること";
+
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
 	const words =
-		event.retry === true
-			? `${RETRY_WORDS}。${breachLine(event.breach)}`
-			: breachLine(event.breach);
+		event.prompted === true
+			? `${PROMPTED_WORDS}。${breachLine(event.breach)}`
+			: event.retry === true
+				? `${RETRY_WORDS}。${breachLine(event.breach)}`
+				: breachLine(event.breach);
 	// Several gates: each is named on its own line below.
 	if (event.type === "gate.check") return { head: [], summary: words };
 	return {
@@ -770,7 +792,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.review_plan":
 			return {
 				head: [],
-				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、待ち行列を先にやるべき順に並べ替え (task order T1 T2 …)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く`,
+				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、待ち行列を先にやるべき順に並べ替え (task order T1 T2 …)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く`,
 			};
 		case "timer.elapsed":
 			return {
@@ -1064,6 +1086,11 @@ export interface EventDelivery {
 	 */
 	readonly rank?: (event: OrchestratorEvent) => number;
 	/**
+	 * Whether an event is about a pinned task (`Task.pinned`): it goes as in
+	 * full whatever the mode (`modeOf`). Absent: none is.
+	 */
+	readonly pinned?: (event: OrchestratorEvent) => boolean;
+	/**
 	 * Whether a pending event still needs attention, read off live state just
 	 * before it goes. False: it is dropped as `dropped-stale`. Absent:
 	 * everything does.
@@ -1151,6 +1178,14 @@ export class EventDispatcher {
 		return this.#mode;
 	}
 
+	/**
+	 * The mode `event` goes in: a pinned task's goes as in full whatever the
+	 * mode is (`docs/orchestrator.md`, "Pinned tasks"); the rest in the mode.
+	 */
+	#modeOf(event: OrchestratorEvent): OrchestratorMode {
+		return this.delivery.pinned?.(event) === true ? "full" : this.#mode;
+	}
+
 	/** What is pending: the person's held words, then one event per subject. */
 	held(): readonly OrchestratorEvent[] {
 		return [
@@ -1173,10 +1208,18 @@ export class EventDispatcher {
 				(event) => !subjects.has(subjectOf(event)),
 			),
 		];
-		// Saving: in the order they will go (`#ranked`).
-		return this.#mode === "saving"
-			? this.#ranked(all.map((event) => ({ event }))).map((one) => one.event)
-			: all;
+		// Saving: in the order they will go — a pinned task's at once, then
+		// the rest by rank (`#ranked`).
+		if (this.#mode !== "saving") return all;
+		const atOnce = all.filter((event) => this.#modeOf(event) === "full");
+		return [
+			...atOnce,
+			...this.#ranked(
+				all
+					.filter((event) => !atOnce.includes(event))
+					.map((event) => ({ event })),
+			).map((one) => one.event),
+		];
 	}
 
 	/**
@@ -1249,7 +1292,7 @@ export class EventDispatcher {
 		// Only an answer came this far with nobody to tell.
 		if (orchestrator === undefined) return entry;
 		// Off: the timers are off too. What comes due now is not sent later.
-		if (this.paused) {
+		if (this.#modeOf(event) === "off") {
 			const left = offDrops(event);
 			if (left === undefined) {
 				entry.fate = "dropped";
@@ -1283,7 +1326,7 @@ export class EventDispatcher {
 		// The orchestrator's own wake-up: at its time, alone, in any mode on.
 		// While off, a task that may no longer be needed goes alone too.
 		if (
-			this.paused
+			this.#modeOf(entry.event) === "off"
 				? goesWhileOff(entry.event) === "at_once"
 				: onTime(entry.event)
 		) {
@@ -1467,6 +1510,31 @@ export class EventDispatcher {
 		});
 	}
 
+	/**
+	 * The periodic sweep's enqueue (`docs/orchestrator.md`, "The sweep"):
+	 * each event goes into the queue as a line of its own, unless a line of
+	 * its subject already waits there (the queue merges per subject anyway).
+	 * Its edge counts as said, so the standing line is not sent twice. The
+	 * mode is the queue's to apply (off holds the line, saving ranks it);
+	 * nothing here thins it. How many went in.
+	 */
+	enqueue(events: readonly OrchestratorEvent[]): number {
+		let added = 0;
+		for (const event of events) {
+			const subject = subjectOf(event);
+			if (this.#lines.some((line) => line.subject === subject)) continue;
+			this.#markSaid([event], this.#now());
+			const entry = this.dispatch(event);
+			if (
+				entry.fate !== "dropped" &&
+				entry.fate !== "filtered" &&
+				entry.fate !== "dropped-stale"
+			)
+				added += 1;
+		}
+		return added;
+	}
+
 	/** The standing lines that went: each edge is told, and when. */
 	#markSaid(events: readonly OrchestratorEvent[], now: number): void {
 		for (const event of events)
@@ -1534,14 +1602,28 @@ export class EventDispatcher {
 		this.#timer?.cancel();
 		this.#timer = undefined;
 		const released = this.#human.length > 0 ? this.#releaseHuman() : 0;
-		if (this.paused) {
+		// Off holds everything but a pinned task's lines.
+		if (
+			this.paused &&
+			!this.#lines.some((line) => this.#modeOf(line.entry.event) !== "off") &&
+			!this.#due(this.#standing(), this.#now()).some(
+				(event) => this.#modeOf(event) !== "off",
+			)
+		) {
 			if (released > 0) this.delivery.changed?.();
 			return 0;
 		}
 		const agentId = this.delivery.orchestrator();
 		if (agentId === undefined) {
-			if (this.#lines.length === 0) return 0;
-			for (const line of this.#lines.splice(0)) line.entry.fate = "dropped";
+			// Nobody to tell: what would go now is dropped; off's hold stays.
+			const gone = this.#lines.filter(
+				(line) => this.#modeOf(line.entry.event) !== "off",
+			);
+			if (gone.length === 0) return 0;
+			for (const line of gone) {
+				this.#lines.splice(this.#lines.indexOf(line), 1);
+				line.entry.fate = "dropped";
+			}
 			this.delivery.changed?.();
 			return 0;
 		}
@@ -1554,21 +1636,34 @@ export class EventDispatcher {
 		}
 		this.#dropStale(now);
 		const all = this.#standing();
-		let standing = this.#due(all, now);
-		let going = [...this.#lines];
+		// What goes now: each line in its own mode (`#modeOf`) — off holds it.
+		let standing = this.#due(all, now).filter(
+			(event) => this.#modeOf(event) !== "off",
+		);
+		let going = this.#lines.filter(
+			(line) => this.#modeOf(line.entry.event) !== "off",
+		);
 		// Saving: a priority queue with an interval — what bypasses it goes
 		// now, and of the rest only the top (by its task's plan rank), once
 		// per `saving_interval`.
 		let waitMs: number | undefined;
 		if (this.#mode === "saving") {
 			const bypass = going.filter(
-				(line) => line.atOnce === true || savingBypass(line.entry.event),
+				(line) =>
+					line.atOnce === true ||
+					savingBypass(line.entry.event) ||
+					this.#modeOf(line.entry.event) === "full",
+			);
+			const pinnedStanding = standing.filter(
+				(event) => this.#modeOf(event) === "full",
 			);
 			const ranked = this.#ranked([
 				...going
 					.filter((line) => !bypass.includes(line))
 					.map((line) => ({ line, event: line.entry.event })),
-				...standing.map((event) => ({ line: undefined, event })),
+				...standing
+					.filter((event) => !pinnedStanding.includes(event))
+					.map((event) => ({ line: undefined, event })),
 			]);
 			const wait =
 				this.#lastSavingAt === undefined
@@ -1577,7 +1672,10 @@ export class EventDispatcher {
 			const top = wait <= 0 ? ranked[0] : undefined;
 			if (top !== undefined) this.#lastSavingAt = now;
 			going = [...bypass, ...(top?.line === undefined ? [] : [top.line])];
-			standing = top !== undefined && top.line === undefined ? [top.event] : [];
+			standing = [
+				...pinnedStanding,
+				...(top !== undefined && top.line === undefined ? [top.event] : []),
+			];
 			if (ranked.length > (top === undefined ? 0 : 1))
 				waitMs = Math.max(
 					1_000,
@@ -1622,7 +1720,9 @@ export class EventDispatcher {
 		// Saving: the rest at the interval's end. Edges past the line cap are
 		// still due: they go with the next batch.
 		if (waitMs !== undefined) this.#retry(waitMs);
-		else if (this.#mode !== "saving" && this.#due(all, now).length > 0)
+		else if (
+			this.#due(all, now).some((event) => this.#modeOf(event) === "full")
+		)
 			this.#retry(0);
 		else this.#armResend(all, now);
 		return standing.length;
@@ -1752,11 +1852,17 @@ export class EventDispatcher {
 		// Saving: what bypasses its queue, then the queue's top — and when.
 		let at: number | undefined;
 		if (this.#mode === "saving") {
-			const bypass = live
-				.filter(
-					(line) => line.atOnce === true || savingBypass(line.entry.event),
-				)
-				.map((line) => line.entry.event);
+			const bypass = [
+				...live
+					.filter(
+						(line) =>
+							line.atOnce === true ||
+							savingBypass(line.entry.event) ||
+							this.#modeOf(line.entry.event) === "full",
+					)
+					.map((line) => line.entry.event),
+				...due.filter((event) => this.#modeOf(event) === "full"),
+			];
 			const ranked = this.#ranked(
 				going
 					.filter((event) => !bypass.includes(event))
@@ -1916,3 +2022,18 @@ export function eventsMessage(
 }
 
 export { EVENT_JSON_PLACEHOLDER, EVENT_PLACEHOLDER };
+
+/**
+ * The plan review's open gates, and the question it asks of each: not
+ * whether it is met, but whether it is still the right wait.
+ */
+export function reviewGatesWords(
+	gates: readonly {
+		readonly id: number;
+		readonly age: string;
+		readonly words: string;
+	}[],
+): string {
+	if (gates.length === 0) return "";
+	return `開いているゲート: ${gates.map((one) => `gate=${String(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}。**ゲートごとに、満たされたかではなく、まだ待つのが正しいかを問う**: 待たずに進められないか・分けて一部を進められないか、待つ相手は正しいか (アイテムは実際に止めている人にアサインされているか、blocking レーンにいる理由はまだあるか)、計画が変わった・別の形で済んだなどで古くなっていないか。合わなければ外すか付け替え (task gate remove G / task gate new)、理由を決定ログに残す (decisions add --task T "<理由>"。あなたが付けたゲートはあなたが外してよい)。`;
+}

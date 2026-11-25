@@ -79,6 +79,7 @@
  * | (palette only)              | `open_log`                |
  * | (palette only)              | `preview_color_theme`     |
  * | (palette only)              | `open_task_manager`       |
+ * | (palette only)              | `open_token_manager`      |
  * | (palette only)              | `install_cli`             |
  * | (palette only)              | `restart_terminals`       |
  * | (palette only)              | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` |
@@ -347,14 +348,15 @@
  * cannot be on a key and missing from the palette. A command may also be
  * *palette only* — no default key — when it already has a gesture somewhere
  * else and a chord for it would take a key some other command wants — or is
- * rare enough not to be worth a key. Ten are today, and
+ * rare enough not to be worth a key. Eleven are today, and
  * `PALETTE_ONLY_COMMANDS` names them so that a command cannot lose its key by
  * accident: `focus_sidebar`, whose `S` was taken for a while and is left
  * unbound now (a click on a row is its other gesture), `open_log`, which
  * is for the moment something went wrong, `open_recently_closed`, the
  * picker over what `Cmd+Q Shift+T` reopens one at a time,
  * `preview_color_theme`, `open_task_manager`, which is for the moment
- * the Mac is slow, `install_cli`, which is run once per install,
+ * the Mac is slow, `open_token_manager`, which is for the question of who used the
+ * tokens, `install_cli`, which is run once per install,
  * `restart_terminals`, which is for terminals that have stopped, and the
  * Orchestrator's three modes, which the board header also sets. (Back and Forward were
  * once palette only too; they are `Cmd+Q H` / `L` now, see below.)
@@ -455,6 +457,7 @@ export type CommandId =
   | "open_log"
   | "preview_color_theme"
   | "open_task_manager"
+  | "open_token_manager"
   | "install_cli"
   | "restart_terminals"
   | "orchestrator_request"
@@ -912,6 +915,15 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // Who used how many tokens, in a window of its own
+    // (`docs/token-manager.md`). Palette only: see `PALETTE_ONLY_COMMANDS`.
+    id: "open_token_manager",
+    label: "Token Manager",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
     // Puts the `devhub` launcher on the PATH (`main/cli/install.ts`), the
     // way VS Code's "Shell Command: Install 'code' command in PATH" does.
     // DevHub's and not a workbench's, so it is there whichever editor a
@@ -1052,6 +1064,7 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "open_recently_closed",
   "preview_color_theme",
   "open_task_manager",
+  "open_token_manager",
   "install_cli",
   "restart_terminals",
   "orchestrator_full",

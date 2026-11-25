@@ -146,6 +146,7 @@ describe("the registry itself", () => {
       "open_recently_closed",
       "preview_color_theme",
       "open_task_manager",
+      "open_token_manager",
       "install_cli",
       "restart_terminals",
       "orchestrator_full",

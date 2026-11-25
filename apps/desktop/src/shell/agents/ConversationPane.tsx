@@ -64,7 +64,13 @@ export function ConversationPane({
   /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
   readonly apiAsk?: AgentWire["apiAsk"];
 }) {
-  const { reportFailure: reportAppFailure, repositoryStatus } = useAgents();
+  const {
+    reportFailure: reportAppFailure,
+    repositoryStatus,
+    board,
+  } = useAgents();
+  // A page with no board (a pane drawn alone): none.
+  const orchestration = board?.agentStates[agentId];
   const reportFailure = useLiveFailure(reportAppFailure);
   const row = repositoryStatus.workspaces.find(
     (entry) => entry.workspaceId === workspaceId,
@@ -183,6 +189,14 @@ export function ConversationPane({
             devhub()
               .conversation.answerApiAsk(agentId, choice)
               .catch(reportFailure)
+          }
+        />
+      ) : null}
+      {orchestration?.orchestrated === true && !hidden ? (
+        <DirectModeBanner
+          direct={orchestration.direct === true}
+          toggle={(on) =>
+            devhub().setAgentDirect(agentId, on).catch(reportFailure)
           }
         />
       ) : null}
@@ -461,6 +475,47 @@ export function ApiAskBanner({
         onClick={() => answer("wait")}
       >
         待つ
+      </button>
+    </div>
+  );
+}
+
+/**
+ * An Agent the orchestrator manages: said at the top of its conversation,
+ * with the switch for direct mode (`OrchestratorService.setDirect`). On —
+ * switched, or by writing to it — the orchestrator may not cut in and the
+ * task waits on the person; off, or the escalation answered, it goes on.
+ */
+export function DirectModeBanner({
+  direct,
+  toggle,
+}: {
+  readonly direct: boolean;
+  readonly toggle: (on: boolean) => void;
+}) {
+  return (
+    <div className="conversation-direct" data-direct={direct}>
+      <span className="direct-note">
+        {direct
+          ? "直接対話モード: オーケストレーターからの指示を止めています。"
+          : "このエージェントはオーケストレーターにより管理されています。"}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        className="direct-switch"
+        aria-checked={direct}
+        title={
+          direct
+            ? "オフにすると「人が手動で対応中」のエスカレーションを取り下げ、通常の作業に戻ります。エスカレーションに答えてもオフになります。"
+            : "オンにすると「人が手動で対応中」のエスカレーションが出て、オーケストレーターはこのエージェントに指示できなくなります。直接入力しても自動でオンになります。"
+        }
+        onClick={() => toggle(!direct)}
+      >
+        <span className="direct-switch-track">
+          <span className="direct-switch-thumb" />
+        </span>
+        オーケストレーターからの指示を抑制する
       </button>
     </div>
   );

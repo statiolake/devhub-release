@@ -27,6 +27,10 @@
  *   `offDrops`). A time gate is the plan's, not a timer: it is met when its
  *   time comes in every mode, and what it frees waits as state does.
  *
+ * **A pinned task** (`Task.pinned`) goes as in full whatever the mode:
+ * past off's hold, saving's interval and every cap, counted toward the
+ * caps (`docs/orchestrator.md`, "Pinned tasks").
+ *
  * **Off at every launch.** Nothing of the mode is written anywhere: a DevHub
  * that starts is off until the person turns it on (or starts an
  * orchestrator, which asks for it to run).

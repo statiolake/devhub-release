@@ -30,6 +30,20 @@ describe("devhub --tell's arguments", () => {
 		expect(TELL_USAGE).toContain("debug keys");
 	});
 
+	it("reads debug cpu-profile, its seconds bounded", () => {
+		expect(told("debug", "cpu-profile")).toEqual({
+			verb: "debug-cpu-profile",
+			seconds: 10,
+		});
+		expect(told("debug", "cpu-profile", "30")).toEqual({
+			verb: "debug-cpu-profile",
+			seconds: 30,
+		});
+		expect(refusal("debug", "cpu-profile", "500")).toContain("cpu-profile");
+		expect(refusal("debug", "cpu-profile", "0")).toContain("cpu-profile");
+		expect(TELL_USAGE).toContain("debug cpu-profile");
+	});
+
 	it("takes --json before the subcommand", () => {
 		expect(parseTellArguments(["--json", "agents"])).toEqual({
 			kind: "tell",
@@ -799,7 +813,7 @@ describe("devhub --tell task gate", () => {
 				"--after",
 				"2",
 				"--until",
-				"changed:acme/web#123",
+				"external:Bob の返事",
 				"--until",
 				"cmd:'curl -fsS https://x/health' every=10m",
 				"--until",
@@ -814,10 +828,7 @@ describe("devhub --tell task gate", () => {
 			before: ["t3"],
 			after: ["t2"],
 			until: [
-				{
-					kind: "changed",
-					item: "https://github.com/acme/web/issues/123",
-				},
+				{ kind: "external", what: "Bob の返事" },
 				{
 					kind: "cmd",
 					command: "curl -fsS https://x/health",
@@ -874,17 +885,21 @@ describe("devhub --tell task gate", () => {
 	it("refuses an unknown kind with the list, a bad item, a short interval, a gate that holds nothing", () => {
 		const gate = (...rest: string[]) =>
 			refusal("task", "gate", "new", "--before", "3", ...rest);
-		expect(gate("--until", "deployed:x")).toMatch(/It takes changed:, .*cmd:/u);
-		expect(gate("--until", "changed:#12")).toMatch(
+		expect(gate("--until", "deployed:x")).toMatch(
+			/It takes cmd:, .*external:/u,
+		);
+		expect(gate("--until", "changed:acme/web#12")).toMatch(/changed: is gone/u);
+		expect(gate("--until", "checks-passed:acme/web#12")).toMatch(/is gone/u);
+		expect(gate("--until", "lane-left:#12")).toMatch(
 			/not an Issue or a pull request/u,
 		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(/at least 1m/u);
 		expect(gate("--until", "time:soon")).toMatch(/ISO date/u);
 		expect(gate("--until", "task-done:7")).toMatch(/an edge of the plan/u);
 		expect(gate()).toMatch(/needs --until/u);
-		expect(
-			refusal("task", "gate", "new", "--until", "changed:acme/web#1"),
-		).toMatch(/needs --before/u);
+		expect(refusal("task", "gate", "new", "--until", "cmd:true")).toMatch(
+			/needs --before/u,
+		);
 	});
 });
 

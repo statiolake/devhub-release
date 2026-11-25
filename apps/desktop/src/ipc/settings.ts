@@ -255,6 +255,10 @@ export interface SettingsConfigWire {
 			readonly from: string;
 			readonly until: string;
 		};
+		/** `blocking_lanes`: the lanes a gate may wait in. */
+		readonly blockingLanes: readonly string[];
+		/** `in_progress_lane`: where a start moves an item out of a blocking lane. */
+		readonly inProgressLane: string | undefined;
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;

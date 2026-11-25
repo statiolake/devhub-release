@@ -2424,3 +2424,85 @@ body.is-resizing-rows {
   font-variant-numeric: tabular-nums;
   color: var(--accent, currentColor);
 }
+
+/* An Agent the orchestrator manages (`DirectModeBanner`): a band at the
+   top of its conversation, the direct-mode switch at its end. Always one
+   line: the band never grows in the pane's column, and in a narrow pane its
+   note is cut with an ellipsis — left to shrink as it likes, the note went
+   down to one CJK glyph wide and stood half the pane tall. */
+.conversation-direct {
+  display: flex;
+  flex: none;
+  white-space: nowrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  color: var(--secondary);
+  font-size: 11px;
+  border-bottom: 1px solid var(--wash);
+}
+
+.direct-note {
+  overflow: hidden;
+  flex: 1 1 0;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.conversation-direct[data-direct="true"] {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.direct-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.direct-switch:hover {
+  background: var(--wash);
+}
+
+.direct-switch:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.direct-switch-track {
+  position: relative;
+  width: 26px;
+  height: 15px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
+}
+
+.direct-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+  transition: transform var(--motion-fast, 120ms) var(--ease-standard, ease);
+}
+
+.direct-switch[aria-checked="true"] .direct-switch-track {
+  background: var(--accent);
+}
+
+.direct-switch[aria-checked="true"] .direct-switch-thumb {
+  transform: translateX(11px);
+}

@@ -54,6 +54,8 @@ export function testConfig(
       forkDeliveries: true,
       delivery: "fork",
       review: "off",
+      blockingLanes: [],
+      inProgressLane: undefined,
       githubProjects: [],
       githubInterval: "90s",
       githubQuietLanes: [],
@@ -238,3 +240,11 @@ export function testClient(initial: SettingsConfig): {
   };
   return { saves, resets, client };
 }
+
+/**
+ * The debounced save's delay under test, and how long a test waits to see
+ * that nothing was saved: the window's own 400 ms, scaled down so a suite is
+ * not a series of real debounces.
+ */
+export const TEST_SAVE_DELAY_MS = 50;
+export const TEST_SAVE_QUIET_MS = 150;

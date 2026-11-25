@@ -1,9 +1,9 @@
 /**
- * The Task Manager's Tokens tab: who used how many tokens.
+ * The Token Manager's page: who used how many tokens.
  *
  * Main adds the transcripts up (`model/tokenReport.ts`); this draws one
- * report, asked for again every `TOKENS_REFRESH_MS` while the tab is shown and
- * the window visible — each ask reads only what the transcripts gained since
+ * report, asked for again every `TOKENS_REFRESH_MS` while the window is
+ * visible — each ask reads only what the transcripts gained since
  * the last (`main/tokenUsage/`).
  *
  * Three choices, each a radio group the arrow keys move along: the range
@@ -40,7 +40,7 @@ import {
   type TokenRowWire,
   type TokenView,
 } from "../ipc/tokenUsage";
-import type { TaskManagerApi } from "../ipc/taskManager";
+import type { TokenManagerApi } from "../ipc/tokenManager";
 import { extraUsageRemaining } from "../model/conversation";
 import { modelLabel } from "../model/tokenPrices";
 import {
@@ -53,7 +53,7 @@ import {
   type VisibleTokenRow,
 } from "./tokenRows";
 
-/** How often the shown tab asks again. */
+/** How often the visible window asks again. */
 export const TOKENS_REFRESH_MS = 5_000;
 
 const RANGES: readonly { key: TokenRangeKind; label: string }[] = [
@@ -154,12 +154,12 @@ function Segmented<K extends string>({
 }
 
 /**
- * Reports while the tab is shown and the window visible: one now (and at
+ * Reports while the window is visible: one now (and at
  * every change of the query), the next `TOKENS_REFRESH_MS` after the last
  * answered.
  */
 function useTokenReports(
-  api: TaskManagerApi,
+  api: TokenManagerApi,
   query: TokenQueryWire,
   onError: (error: unknown) => void,
 ): { report: TokenReportWire | undefined; loading: boolean } {
@@ -654,7 +654,7 @@ export function TokensView({
   onClose,
   toolbar,
 }: {
-  client: TaskManagerApi;
+  client: TokenManagerApi;
   onError: (error: unknown) => void;
   onClose: () => void;
   /** Where the view's own tools go: the window's toolbar. */

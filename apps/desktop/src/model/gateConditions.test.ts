@@ -22,19 +22,13 @@ const condition = (text: string): GateCondition =>
 const read = condition;
 
 describe("a gate's conditions (task gate new --until)", () => {
-  it("reads changed: and the checks, by owner/repo#N or URL, as its canonical URL", () => {
-    expect(condition("changed:acme/web#123")).toEqual({
-      kind: "changed",
-      item: "https://github.com/acme/web/issues/123",
-    });
-    expect(
-      condition("changed:https://github.com/acme/web/pull/7/files"),
-    ).toEqual({ kind: "changed", item: "https://github.com/acme/web/pull/7" });
-    for (const kind of ["checks-passed", "checks-failed"])
-      expect(condition(`${kind}:acme/web#7`)).toEqual({
-        kind,
-        item: "https://github.com/acme/web/pull/7",
-      });
+  it("refuses changed: and the checks: a change to an item is notified, not waited on", () => {
+    for (const text of [
+      "changed:acme/web#123",
+      "checks-passed:acme/web#7",
+      "checks-failed:acme/web#7",
+    ])
+      expect(() => condition(text)).toThrow(/is gone\. A change to an Issue/u);
   });
 
   it("refuses the old one-outcome kinds, and reads them back from the file as changed:", () => {
@@ -47,7 +41,7 @@ describe("a gate's conditions (task gate new --until)", () => {
     ]) {
       expect(() => condition(`${kind}:acme/web#7`)).toThrow(
         new RegExp(
-          `${kind}: is gone\\. An Issue or a pull request is waited on by changed:<item>`,
+          `${kind}: is gone\\. A change to an Issue or a pull request`,
           "u",
         ),
       );
@@ -130,31 +124,33 @@ describe("a gate's conditions (task gate new --until)", () => {
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /not a gate condition\. It takes changed:, checks-passed:, checks-failed:, cmd:, time:, external:, lane-left:/u,
+      /not a gate condition\. It takes cmd:, time:, external:, lane-left:/u,
     );
     // Another task is an edge, not a condition.
     expect(refused("task-done:7")).toMatch(/an edge of the plan: task after/u);
     expect(refused("external:")).toMatch(/says what is waited for/u);
-    expect(refused("changed:")).toMatch(/needs an item/u);
-    expect(refused("changed:web#1")).toMatch(/not an Issue or a pull request/u);
-    expect(
-      refused("checks-passed:https://github.com/acme/web/issues/3"),
-    ).toMatch(/is an Issue, not a pull request/u);
+    expect(refused("lane-left:")).toMatch(/needs an item/u);
+    expect(refused("lane-left:web#1")).toMatch(
+      /not an Issue or a pull request/u,
+    );
     expect(refused("cmd:true every=30s")).toMatch(/at least 1m/u);
     expect(refused("cmd:true every=soon")).toMatch(/not a duration/u);
     expect(refused("cmd:''")).toMatch(/needs a command/u);
   });
 
   it("says each the way a line and the card do", () => {
-    expect(conditionWords(condition("changed:acme/web#123"))).toBe(
-      "changed acme/web#123",
-    );
-    expect(conditionShort(condition("changed:acme/web#123"))).toBe(
-      "#123 が変わったら",
-    );
-    expect(conditionShort(condition("checks-passed:acme/web#7"))).toBe(
-      "#7 の checks が通ったら",
-    );
+    const stored: GateCondition = {
+      kind: "changed",
+      item: "https://github.com/acme/web/issues/123",
+    };
+    expect(conditionWords(stored)).toBe("changed acme/web#123");
+    expect(conditionShort(stored)).toBe("#123 が変わったら");
+    expect(
+      conditionShort({
+        kind: "checks-passed",
+        item: "https://github.com/acme/web/pull/7",
+      }),
+    ).toBe("#7 の checks が通ったら");
     expect(conditionWords(condition("cmd:'make check' every=2h"))).toBe(
       "cmd 'make check' every=2h",
     );
@@ -203,7 +199,7 @@ describe("a gate's conditions (task gate new --until)", () => {
 
   it("is read back from the file, and what does not read is left out", () => {
     const kept = [
-      condition("changed:acme/web#123"),
+      condition("lane-left:acme/web#123"),
       condition("cmd:'make check' every=5m"),
       condition("time:2026-11-20T09:00"),
       condition("external:'Bob'"),
@@ -236,15 +232,15 @@ describe("a gate's conditions (task gate new --until)", () => {
   });
 
   it("says where each target opens, and nothing for a command or a time", () => {
-    expect(conditionUrls(condition("changed:acme/web#9"))).toEqual([
-      "https://github.com/acme/web/issues/9",
-    ]);
     expect(conditionUrls(condition("lane-left:acme/web#9"))).toEqual([
       "https://github.com/acme/web/issues/9",
     ]);
-    expect(conditionUrls(condition("checks-failed:acme/web#9"))).toEqual([
-      "https://github.com/acme/web/pull/9/checks",
-    ]);
+    expect(
+      conditionUrls({
+        kind: "checks-failed",
+        item: "https://github.com/acme/web/pull/9",
+      }),
+    ).toEqual(["https://github.com/acme/web/pull/9/checks"]);
     expect(
       conditionUrls(
         condition("external:'Bob の返事 https://slack.com/archives/C1/p2'"),

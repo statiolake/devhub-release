@@ -241,6 +241,7 @@ export type ChordEffect =
 	| { readonly kind: "open-log" }
 	| { readonly kind: "preview-color-theme" }
 	| { readonly kind: "open-task-manager" }
+	| { readonly kind: "open-token-manager" }
 	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
 	| { readonly kind: "install-cli" }
 	| { readonly kind: "restart-terminals" }
@@ -615,6 +616,9 @@ export function resolveChord(
 
 		case "open_task_manager":
 			return { kind: "open-task-manager" };
+
+		case "open_token_manager":
+			return { kind: "open-token-manager" };
 
 		case "install_cli":
 			return { kind: "install-cli" };

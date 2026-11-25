@@ -42,6 +42,10 @@ import {
 	applyTaskManagerPalette,
 	installTaskManagerWindow,
 } from "./taskManagerWindow.js";
+import {
+	applyTokenManagerPalette,
+	installTokenManagerWindow,
+} from "./tokenManagerWindow.js";
 import { commandOf } from "./taskManagerReading.js";
 import { refreshMenu } from "./menu.js";
 import { startControlServer } from "../cli/controlServer.js";
@@ -154,6 +158,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		shellWindowIfCreated()?.applyPalette(next);
 		applySettingsWindowPalette(next);
 		applyTaskManagerPalette(next);
+		applyTokenManagerPalette(next);
 		controller.publishTheme(next);
 		// The Agent panes' colours are part of the appearance, so every pane
 		// learns them the way it learns an edited setting.
@@ -321,6 +326,10 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		signal: (pid) => {
 			process.kill(pid, "SIGTERM");
 		},
+	});
+
+	installTokenManagerWindow({
+		preloadPath: join(preloadDirectory, "tokenManager.js"),
 		tokens: (query) => controller.tokenReport(query),
 	});
 

@@ -108,6 +108,20 @@ export interface OrchestratorConfig {
    * the window resets. Default `DEFAULT_TIER_LIMIT_PERCENT` (90).
    */
   readonly tier_limit_percent: number;
+  /**
+   * The project lanes (Status names) a gate may wait in
+   * (`blockingLaneOf`): a gate may be added only when what it waits on is
+   * assigned to someone other than the person, or is in one of these.
+   * Matched by name, ignoring case and surrounding space. Default none.
+   */
+  readonly blocking_lanes: readonly string[];
+  /**
+   * The lane (Status name) DevHub moves an item to before work on its task
+   * starts or resumes while it is in a blocking lane
+   * (`OrchestratorService.leaveBlockingLane`); unset: such a start is
+   * refused. Needs a token with the `project` scope.
+   */
+  readonly in_progress_lane: string | undefined;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
   /**
@@ -279,6 +293,18 @@ export interface OrchestratorGitHubConfig {
    * on GitHub still matches, else by name.
    */
   readonly quiet_lanes: readonly QuietLane[];
+}
+
+/**
+ * The blocking lane `lanes` (an item's Status names, as read) puts it in,
+ * if any: one of `blocking` by name, ignoring case and surrounding space.
+ */
+export function blockingLaneOf(
+  lanes: readonly string[],
+  blocking: readonly string[],
+): string | undefined {
+  const want = new Set(blocking.map((one) => one.trim().toLowerCase()));
+  return lanes.find((one) => want.has(one.trim().toLowerCase()));
 }
 
 /** A lane of a registered Project the person keeps quiet. */
@@ -615,6 +641,8 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   review: "off",
   tiers: {},
   tier_limit_percent: DEFAULT_TIER_LIMIT_PERCENT,
+  blocking_lanes: [],
+  in_progress_lane: undefined,
   github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL, quiet_lanes: [] },
   auto_off: DEFAULT_AUTO_OFF,
   timers: [],
@@ -636,6 +664,8 @@ export const ORCHESTRATOR_KEYS = [
   "review",
   "tiers",
   "tier_limit_percent",
+  "blocking_lanes",
+  "in_progress_lane",
   "github",
   "auto_off",
   "timers",
@@ -692,6 +722,13 @@ export function orchestratorProblem(
     config.tier_limit_percent > 100
   )
     return "tier_limit_percent";
+  if (config.blocking_lanes.some((one) => one.trim() === ""))
+    return "blocking_lanes";
+  if (
+    config.in_progress_lane !== undefined &&
+    config.in_progress_lane.trim() === ""
+  )
+    return "in_progress_lane";
   if (config.github.projects.some((one) => projectRefProblem(one)))
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
@@ -1008,6 +1045,10 @@ export function orchestratorDocument(
   if (tiers.length > 0) document["tiers"] = Object.fromEntries(tiers);
   if (config.tier_limit_percent !== DEFAULT_TIER_LIMIT_PERCENT)
     document["tier_limit_percent"] = config.tier_limit_percent;
+  if (config.blocking_lanes.length > 0)
+    document["blocking_lanes"] = [...config.blocking_lanes];
+  if (config.in_progress_lane !== undefined)
+    document["in_progress_lane"] = config.in_progress_lane;
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];

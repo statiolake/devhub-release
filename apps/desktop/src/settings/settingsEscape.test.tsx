@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingsClient } from "./client";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./testHarness";
+import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -25,7 +25,7 @@ async function settings() {
   const harness = testClient(testConfig());
   const close = vi.fn(() => Promise.resolve());
   const client: SettingsClient = { ...harness.client, close };
-  render(<SettingsApp client={client} />);
+  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
   await screen.findByRole("tablist", { name: "Settings sections" });
   return { close };
 }

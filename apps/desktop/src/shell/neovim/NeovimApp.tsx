@@ -89,7 +89,7 @@ import {
 } from "./painter";
 import { CompletionMenu } from "../completion/CompletionMenu";
 import { TabStrip } from "./TabStrip";
-import { InlineImages, Toasts } from "./DecorationViews";
+import { InlineImages, ProgressMark, Toasts } from "./DecorationViews";
 import {
   GuiViews,
   InlineCards,
@@ -1247,15 +1247,23 @@ export function NeovimSurface({
         ? // Ambient status: over the windows, under every float
           // (`NeovimEditor.ambient`).
           createPortal(
-            <Toasts
-              toasts={decorations.toasts}
-              dismiss={dismiss}
-              bottom={toastBottom(editor, boxes, decorations.pager)}
-              right={toastRight(editor, boxes)}
-              surface={editor.surface()}
-              cell={editor.cellMetrics()}
-              fontSize={editor.font().size}
-            />,
+            <>
+              <RunningWindow
+                editor={editor}
+                boxes={boxes}
+                busy={nvim?.busy === true}
+                pager={decorations.pager}
+              />
+              <Toasts
+                toasts={decorations.toasts}
+                dismiss={dismiss}
+                bottom={toastBottom(editor, boxes, decorations.pager)}
+                right={toastRight(editor, boxes)}
+                surface={editor.surface()}
+                cell={editor.cellMetrics()}
+                fontSize={editor.font().size}
+              />
+            </>,
             editor.ambient(),
           )
         : null}
@@ -1496,6 +1504,51 @@ function Cmdline({
       {searching && typingCount !== "" ? (
         <span className="nvim-cmdline-count">{countLabel(typingCount)}</span>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * While Neovim is busy (`busy_start`: `:w !sh`, `:!cmd` waiting on its
+ * shell) the window the result will come in is already there, where the
+ * pager opens (across the editor, its bottom on the status line's top, the
+ * float's ground and rule) with the command as its title: a turning ring
+ * and "Running..." in the UI face. The result then takes its place (the
+ * pager opens over it), or, with none, it goes at `busy_stop`.
+ */
+function RunningWindow({
+  editor,
+  boxes,
+  busy,
+  pager,
+}: {
+  readonly editor: NeovimEditor;
+  readonly boxes: readonly GridBox[];
+  readonly busy: boolean;
+  readonly pager: number | undefined;
+}) {
+  if (!busy || pager !== undefined) return null;
+  const cell = editor.cellMetrics();
+  return (
+    <div
+      className="nvim-running"
+      role="status"
+      style={{
+        left: 0,
+        width: editor.areaSize().width,
+        bottom: toastBottom(editor, boxes, undefined),
+        height: 3 * cell.height,
+        lineHeight: `${String(cell.height)}px`,
+        fontSize: editor.font().size,
+      }}
+    >
+      <div className="nvim-running-title">
+        {editor.state.lastCommand ?? "Running"}
+      </div>
+      <div className="nvim-running-body">
+        <span>Running...</span>
+        <ProgressMark progress={{ percent: undefined, done: false }} />
+      </div>
     </div>
   );
 }

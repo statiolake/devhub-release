@@ -39,6 +39,8 @@ concurrency:
 
 env:
   CI: "true"
+  # `build:binaries` downloads the tools release with `gh`.
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
   # A minute of a Linux runner to decide whether to spend the macOS ones.

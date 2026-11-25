@@ -106,9 +106,11 @@ export interface ConversationIpcOptions {
 	/**
 	 * The person sent an Agent a message from its composer: the one door that
 	 * is theirs alone (`agent send` and the injections submit elsewhere). The
-	 * orchestrator watches it (`OrchestratorService.personSent`).
+	 * orchestrator watches it (`OrchestratorService.personSent`). What it
+	 * returns goes before their words, in the same message (direct mode's
+	 * notice).
 	 */
-	readonly personSent?: (agentId: AgentId) => void;
+	readonly personSent?: (agentId: AgentId) => string | undefined;
 	/** The app's one conversion of a failure into what crosses IPC. */
 	readonly fail: (error: unknown) => Error;
 	/**
@@ -373,9 +375,13 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 		switch (request.kind) {
 			case "set-setting":
 				return conversation.configure(request.which, request.id);
-			case "submit":
-				options.personSent?.(agentId);
-				return conversation.submit(request.text, request.images);
+			case "submit": {
+				const notice = options.personSent?.(agentId);
+				return conversation.submit(
+					notice === undefined ? request.text : `${notice}\n\n${request.text}`,
+					request.images,
+				);
+			}
 			case "start-editing-pending":
 				return conversation.startEditingPending(request.pending);
 			case "edit-pending":

@@ -457,6 +457,20 @@ const YOUR_TURN: ReadonlySet<AgentStatus> = new Set([
   "error",
 ]);
 
+/** One Agent as `AppModel.agentRoster` reads it. */
+export interface RosterAgent {
+  readonly id: AgentId;
+  readonly name: string;
+  readonly workspaceId: WorkspaceId;
+  readonly workspaceLabel: string;
+  readonly status: AgentStatus;
+  readonly stopping: boolean;
+  /** Messages waiting to be typed into it. */
+  readonly queued: number;
+  readonly maintenance: boolean;
+  readonly contextKey?: string;
+}
+
 export class AppModel {
   private readonly workspaceList: Workspace[] = [];
   private readonly repositoryMap = new Map<RepositoryId, Repository>();
@@ -989,6 +1003,32 @@ export class AppModel {
 
   get workspaces(): readonly Workspace[] {
     return this.workspaceList;
+  }
+
+  /**
+   * Every Agent's name, Workspace label and run facts, read off the model
+   * directly: what the orchestrator reads on every projection, without
+   * building the whole snapshot (layout, history, every Workspace's
+   * fields) for it. The names and labels are the snapshot's own.
+   */
+  agentRoster(): readonly RosterAgent[] {
+    const labels = this.labels();
+    return this.workspaceList.flatMap((workspace) => {
+      const label = labels.get(workspace.id)!;
+      return workspace.agents.map((agent) => ({
+        id: agent.id,
+        name: agentLabelFor(agent, workspace.agents),
+        workspaceId: workspace.id,
+        workspaceLabel: label,
+        status: agent.status,
+        stopping: agent.controlState.kind !== "running",
+        queued: agent.injection.queued,
+        maintenance: agent.maintenance,
+        ...(agent.contextKey === undefined
+          ? {}
+          : { contextKey: agent.contextKey }),
+      }));
+    });
   }
 
   restoreSidebar(width: number, collapsed: boolean): boolean {
@@ -2485,9 +2525,10 @@ export class AppModel {
   }
 
   private workspaceSnapshots(): WorkspaceSnapshot[] {
+    const labels = this.labels();
     return this.workspaceList.map((workspace) => ({
       id: workspace.id,
-      label: this.labelFor(workspace),
+      label: labels.get(workspace.id)!,
       location: workspace.location,
       root: workspace.root,
       key: workspace.key,
@@ -2532,8 +2573,9 @@ export class AppModel {
   }
 
   /**
-   * The shortest label that tells two Workspaces apart: the folder name, and
-   * only as much of the path above it as the collision needs.
+   * Every Workspace's label, by id, in one pass: the shortest that tells it
+   * apart — the folder name, and only as much of the path above it as the
+   * collision needs.
    *
    * Scratch is called Scratch, and this is the one place that says so: the
    * Sidebar's entry 0, the window title and the picker all read the label.
@@ -2543,48 +2585,77 @@ export class AppModel {
    * The Orchestrator row's Workspace is called Orchestrator by the same rule
    * (`orchestratorWorkspaceId`), while it is that.
    */
-  private labelFor(
-    workspace: Workspace,
+  private labels(
     orchestrator: WorkspaceId | undefined = this.orchestratorWorkspaceId,
-  ): string {
-    if (workspace.id === this.scratchId) return SCRATCH_NAME;
-    if (workspace.id === orchestrator) return ORCHESTRATOR_NAME;
-    const basename = rootBasename(workspace.root);
-    const collisions = this.workspaceList.filter(
-      (candidate) =>
-        candidate.id !== this.scratchId &&
-        candidate.id !== orchestrator &&
-        rootBasename(candidate.root) === basename,
-    );
-    if (collisions.length === 1) {
-      return basename;
-    }
-    const parents = rootParentComponents(workspace.root);
-    for (let depth = 1; depth <= parents.length; depth += 1) {
-      const suffix = parents.slice(0, depth).join("/");
-      const matching = collisions.filter((candidate) => {
-        const candidateParents = rootParentComponents(candidate.root);
-        return (
-          candidateParents.length >= depth &&
-          candidateParents.slice(0, depth).join("/") === suffix
-        );
-      }).length;
-      if (matching === 1) {
-        return `${basename} — ${parents.slice(0, depth).reverse().join("/")}`;
+  ): ReadonlyMap<WorkspaceId, string> {
+    const out = new Map<WorkspaceId, string>();
+    // One pass: the rows grouped by folder name; only a group of two or
+    // more needs the path above it, and only among themselves.
+    const byBasename = new Map<string, Workspace[]>();
+    for (const workspace of this.workspaceList) {
+      if (workspace.id === this.scratchId) out.set(workspace.id, SCRATCH_NAME);
+      else if (workspace.id === orchestrator)
+        out.set(workspace.id, ORCHESTRATOR_NAME);
+      else {
+        const basename = rootBasename(workspace.root);
+        const group = byBasename.get(basename);
+        if (group === undefined) byBasename.set(basename, [workspace]);
+        else group.push(workspace);
       }
     }
-    // The last resort has to be *unique*, and a path stopped being unique when
-    // a folder could be on another machine: `/src/api` on two hosts collides
-    // through every depth above and arrives here twice. The place, spelled out,
-    // is the thing that differs.
-    return `${basename} — ${locationLabel(workspace.location)}`;
+    for (const [basename, collisions] of byBasename) {
+      if (collisions.length === 1) {
+        out.set(collisions[0]!.id, basename);
+        continue;
+      }
+      const parentsOf = new Map(
+        collisions.map((one) => [one.id, rootParentComponents(one.root)]),
+      );
+      for (const workspace of collisions)
+        out.set(
+          workspace.id,
+          collisionLabel(workspace, basename, collisions, parentsOf),
+        );
+    }
+    return out;
   }
+}
+
+/**
+ * `workspace`'s label among the Workspaces sharing its folder name: as much
+ * of the path above it as tells it apart, else its place spelled out.
+ */
+function collisionLabel(
+  workspace: Workspace,
+  basename: string,
+  collisions: readonly Workspace[],
+  parentsOf: ReadonlyMap<WorkspaceId, readonly string[]>,
+): string {
+  const parents = parentsOf.get(workspace.id)!;
+  for (let depth = 1; depth <= parents.length; depth += 1) {
+    const suffix = parents.slice(0, depth).join("/");
+    const matching = collisions.filter((candidate) => {
+      const candidateParents = parentsOf.get(candidate.id)!;
+      return (
+        candidateParents.length >= depth &&
+        candidateParents.slice(0, depth).join("/") === suffix
+      );
+    }).length;
+    if (matching === 1) {
+      return `${basename} — ${parents.slice(0, depth).reverse().join("/")}`;
+    }
+  }
+  // The last resort has to be *unique*, and a path stopped being unique when
+  // a folder could be on another machine: `/src/api` on two hosts collides
+  // through every depth above and arrives here twice. The place, spelled out,
+  // is the thing that differs.
+  return `${basename} — ${locationLabel(workspace.location)}`;
 }
 
 /**
  * The shortest name that tells two Agents in one Workspace apart.
  *
- * The same rule as `labelFor` one level down, and for the same reason: a name
+ * The same rule as `labels` one level down, and for the same reason: a name
  * is as long as the collision makes it and no longer. The ordinal exists to
  * separate siblings — "Codex 1" from "Codex 2" — so a Workspace holding one
  * Codex has nothing to separate, and the number is a character every row of

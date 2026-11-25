@@ -117,6 +117,21 @@ describe("the charter, by role", () => {
 		expect(charterFor("fork")).toContain("エージェントが止まったら理由を読み");
 	});
 
+	it("asks of every gate whether it is still right, in the gates and in the plan review", () => {
+		for (const role of CHARTER_ROLES) {
+			const text = charterFor(role);
+			expect(text).toContain("**ゲートはいつも見直す**");
+			expect(text).toContain("まだ待つのが正しいか");
+			if (role !== "gate")
+				expect(text).toContain(
+					"ゲートを付けられるのは、タスクのカードがすべて blocking_lanes か quiet_lanes のレーンにあるときだけ",
+				);
+		}
+		expect(ORCHESTRATOR_CHARTER).toContain(
+			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
+		);
+	});
+
 	it("keeps the key rules in every handler's and the reviewer's", () => {
 		for (const role of CHARTER_ROLES) {
 			const text = charterFor(role);

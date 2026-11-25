@@ -75,3 +75,35 @@ describe("a key stored or deleted is seen at once", () => {
 		expect(changed.count).toBe(1);
 	});
 });
+
+describe("a Keychain answer that comes later never holds main up", () => {
+	it("says the previous answer until it comes, asks once at a time, and says when it changed", async () => {
+		let asked = 0;
+		let answer = (_: boolean) => undefined as void;
+		let changed = 0;
+		const probe = new KeyProbe(
+			{
+				keychainHas: () => {
+					asked += 1;
+					return new Promise<boolean>((resolve) => {
+						answer = resolve;
+					});
+				},
+				fileStat: () => undefined,
+				environment: {},
+			},
+			() => NOW,
+			() => {
+				changed += 1;
+			},
+		);
+		expect(probe.readable(SOURCE)).toBe(false);
+		expect(probe.readable(SOURCE)).toBe(false);
+		expect(asked).toBe(1);
+		answer(true);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(changed).toBe(1);
+		expect(probe.readable(SOURCE)).toBe(true);
+		expect(asked).toBe(1);
+	});
+});

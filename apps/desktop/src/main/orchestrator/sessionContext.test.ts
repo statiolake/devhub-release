@@ -81,6 +81,26 @@ describe("a delivery's context", () => {
 		] as unknown as OrchestratorEvent[];
 		expect(deliveryContext("fork-3", events)).toEqual(gateCheck);
 	});
+	it("is a gate-check of each of several gates, read back from its variable", () => {
+		const events = ["g4", "g6"].map((node) => ({
+			type: "gate.check",
+			subject: { kind: "plan", node, key: node },
+		})) as unknown as OrchestratorEvent[];
+		const context = deliveryContext("fork-3", events);
+		expect(context).toEqual({
+			role: "gate-check",
+			gates: [4, 6],
+			delivery: "fork-3",
+		});
+		expect(parseContext(formatContext(context))).toEqual(context);
+		for (const id of [4, 6])
+			expect(judge(context, cmd({ verb: "task-gate-pass", id }))).toEqual({
+				also: false,
+			});
+		expect(
+			judge(context, cmd({ verb: "task-gate-wait", id: 7 })).refusal,
+		).toMatch(/own gate only: gate=7/u);
+	});
 	it("names no task when the delivery is about several", () => {
 		const events = [
 			{ type: "human.new_request", task },

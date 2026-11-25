@@ -57,6 +57,7 @@ describe("the plan review's schedule", () => {
 					stopping: false,
 				},
 			],
+			gateRule: () => false,
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
@@ -197,6 +198,7 @@ describe("external gates: gate.check", () => {
 					stopping: false,
 				},
 			],
+			gateRule: () => false,
 			settings: () => ({
 				...DEFAULT_ORCHESTRATOR,
 				event_prompt: "{EVENT}",
@@ -277,6 +279,7 @@ describe("the person's requests", () => {
 					stopping: false,
 				},
 			],
+			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
 			deliver: (_agent, text) => sent.push(withoutStanding(text)),
@@ -336,6 +339,7 @@ describe("the person's requests", () => {
 							},
 						]
 					: [],
+			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
 			deliver: (_agent, text) => sent.push(withoutStanding(text)),

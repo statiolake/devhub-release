@@ -92,6 +92,32 @@ app.whenReady().then(async () => {
     }
     await sleep(600);
     result.keys = await state();
+    // A code snippet in a question's text: a wheel over it scrolls the
+    // text, as one beside it does (#67).
+    await run(`(() => {
+      document.querySelector(".orchestrator-graph-popover").remove();
+      const lines = Array.from({ length: 40 }, (_, i) => "<p>line " + i + "</p>").join("");
+      const code = (header) => '<div class="conversation-code"><div class="conversation-code-header"><span>js</span></div><pre><code>' + Array.from({ length: 3 }, (_, i) => "x".repeat(300) + i).join("\\n") + "</code></pre></div>";
+      const box = document.createElement("div");
+      box.className = "orchestrator-graph-popover";
+      box.setAttribute("style", "left:20px;top:240px;width:300px;max-height:200px");
+      box.innerHTML = '<div class="orchestrator-popover-question"><div class="orchestrator-popover-scroll conversation-selectable conversation-typeset" tabindex="0"><div class="orchestrator-entry-body conversation-markdown">' + code() + lines + "</div></div></div>";
+      document.querySelector(".orchestrator-graph-canvas").append(box);
+      return true; })()`);
+    await sleep(300);
+    result.snippet = {};
+    for (const part of [
+      ".conversation-code-header",
+      ".conversation-code pre",
+    ]) {
+      await run(
+        `document.querySelector(".orchestrator-popover-scroll").scrollTop = 0; true`,
+      );
+      await wheel(await point(part, 20, 6));
+      result.snippet[part] = await run(
+        `document.querySelector(".orchestrator-popover-scroll").scrollTop`,
+      );
+    }
     // Closed: the diagram scrolls again, from where it was.
     await run(
       `document.querySelector(".orchestrator-graph-popover").remove(); true`,

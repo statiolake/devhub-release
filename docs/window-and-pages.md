@@ -114,6 +114,7 @@ role.)
 | the questions         | `picker.html`        | every sheet DevHub stops on, over every view                                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
 | Task Manager          | `task-manager.html`  | its own window: what each Workspace and Agent costs (           [task-manager.md](task-manager.md))                        | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
+| Token Manager         | `token-manager.html` | its own window: who used how many tokens ([token-manager.md](token-manager.md))                        | `TOKEN_USAGE_CHANNELS` and `TOKEN_MANAGER_CHANNELS`, plus the failure contract every page has                                                                                                                                                                                                                      |
 
 Every one of them also has `raiseFailure` and `onTheme`, which is what "a
 DevHub page" means.
@@ -726,7 +727,7 @@ picker. Every command there has an id, a label, a category (`Navigate`, `View`,
 rebound key reads as the person's own. A command may be palette only — no
 default key — when it already has a gesture elsewhere or is rare:
 `focus_sidebar`, `open_log`, `open_recently_closed`, `preview_color_theme`,
-`open_task_manager` and `install_cli` (**DevHub: Install 'devhub' command in
+`open_task_manager`, `open_token_manager` and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
 has) are today (`PALETTE_ONLY_COMMANDS`).
 `navigate_back` and `navigate_forward` are `Cmd+Q H` / `Cmd+Q L` (Vim's left and
@@ -868,7 +869,7 @@ following a link is, so it is an entry of its own, and Back from it is the
 board it was opened from.
 
 **History is per window**, as a browser's is per tab. DevHub has one main
-window; Settings and the Task Manager are windows of their own with no places
+window; Settings, the Task Manager and the Token Manager are windows of their own with no places
 in them, and are not in it. It is per session: the state file says where the
 window opens, and Back starts there.
 
@@ -973,7 +974,7 @@ name (`AppModel.leaveOrchestratorView`). A file's ‹ is the same, to the tree.
   over, taking it with them.
 - **tmux windows and panes** are the terminal's own arrangement inside one
   place, with their own last-window keys; they are not in DevHub's history.
-- **Settings and the Task Manager** are windows, not pages of this one.
+- **Settings, the Task Manager and the Token Manager** are windows, not pages of this one.
 
 ### Keys, buttons, gestures and motion
 

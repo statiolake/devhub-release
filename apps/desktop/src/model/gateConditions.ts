@@ -70,14 +70,7 @@ const OLD_ITEM_KINDS = [
 ] as const;
 
 /** Every kind a gate takes, as a refusal lists them. */
-export const GATE_KINDS = [
-  "changed",
-  ...GATE_ITEM_KINDS,
-  "cmd",
-  "time",
-  "external",
-  "lane-left",
-] as const;
+export const GATE_KINDS = ["cmd", "time", "external", "lane-left"] as const;
 
 /**
  * What of an item a `changed:` condition compares, as read: everything
@@ -251,14 +244,17 @@ export function parseGateCondition(
       refuse("lane-left: needs an item (lane-left:owner/repo#N, or its URL).");
     return { kind: "lane-left", item: laneItemUrl(rest) };
   }
-  if (kind === "changed") {
-    if (rest.trim() === "")
-      refuse("changed: needs an item (changed:owner/repo#N, or its URL).");
-    return { kind: "changed", item: gateItemUrl(rest, "changed") };
-  }
+  if (
+    kind === "changed" ||
+    kind === "checks-passed" ||
+    kind === "checks-failed"
+  )
+    refuse(
+      `--until ${JSON.stringify(text)}: ${kind}: is gone. A change to an Issue or a pull request (a comment, a review, checks, a merge) is notified as it is, with or without a gate: do not wait for it. A gate is cmd:, external:, time: (a card in a quiet lane) or lane-left:.`,
+    );
   if ((OLD_ITEM_KINDS as readonly string[]).includes(kind))
     refuse(
-      `--until ${JSON.stringify(text)}: ${kind}: is gone. An Issue or a pull request is waited on by changed:<item>, met by any change to it — closed, merged, a review of any kind, a comment, a thread, a push, a label, its lane — and what changed is said when it is met: then decide whether to wait again. One outcome alone (approved, merged) could be waited for for ever.`,
+      `--until ${JSON.stringify(text)}: ${kind}: is gone. A change to an Issue or a pull request (closed, merged, a review) is notified as it is, with or without a gate: do not wait for it.`,
     );
   if (kind === "task-done")
     refuse(
@@ -280,16 +276,8 @@ export function parseGateCondition(
       );
     return { kind: "cmd", command: unquoted, everyMs };
   }
-  if ((GATE_ITEM_KINDS as readonly string[]).includes(kind)) {
-    if (rest.trim() === "")
-      refuse(`${kind}: needs an item (${kind}:owner/repo#N).`);
-    return {
-      kind: kind as GateItemKind,
-      item: gateItemUrl(rest, kind as GateItemKind),
-    };
-  }
   refuse(
-    `--until ${JSON.stringify(text)}: not a gate condition. It takes ${GATE_KINDS.map((one) => `${one}:`).join(", ")} (e.g. changed:acme/web#123, cmd:'curl -fsS https://…' every=10m, time:2026-11-20T09:00, external:'Bob の返事').`,
+    `--until ${JSON.stringify(text)}: not a gate condition. It takes ${GATE_KINDS.map((one) => `${one}:`).join(", ")} (e.g. cmd:'curl -fsS https://…' every=10m, time:2026-11-20T09:00, external:'Bob の返事').`,
   );
 }
 

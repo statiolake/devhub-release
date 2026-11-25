@@ -32,6 +32,8 @@ export interface SessionContext {
 	readonly task?: number;
 	readonly escalation?: number;
 	readonly gate?: number;
+	/** A gate-check delivery's gates when it names several: each is its own. */
+	readonly gates?: readonly number[];
 	/** An Issue's or a pull request's URL. */
 	readonly item?: string;
 	/** The delivery a handler is handling (its fork key). */
@@ -54,6 +56,9 @@ export function formatContext(context: SessionContext): string {
 			? []
 			: [`esc=${String(context.escalation)}`]),
 		...(context.gate === undefined ? [] : [`gate=${String(context.gate)}`]),
+		...(context.gates === undefined || context.gates.length < 2
+			? []
+			: [`gates=${context.gates.join(",")}`]),
 		...(context.item === undefined ? [] : [`item=${context.item}`]),
 		...(context.delivery === undefined ? [] : [`delivery=${context.delivery}`]),
 	].join(" ");
@@ -81,11 +86,17 @@ export function parseContext(
 	const gate = number("gate");
 	const item = fields.get("item");
 	const delivery = fields.get("delivery");
+	const gatesText = fields.get("gates");
+	const gates =
+		gatesText !== undefined && /^\d+(,\d+)*$/u.test(gatesText)
+			? gatesText.split(",").map(Number)
+			: undefined;
 	return {
 		role,
 		...(task === undefined ? {} : { task }),
 		...(escalation === undefined ? {} : { escalation }),
 		...(gate === undefined ? {} : { gate }),
+		...(gates === undefined ? {} : { gates }),
 		...(item === undefined ? {} : { item }),
 		...(delivery === undefined ? {} : { delivery }),
 	};
@@ -107,6 +118,9 @@ export function contextWords(
 			? undefined
 			: `esc=${String(context.escalation)}`,
 		context.gate === undefined ? undefined : `gate=${String(context.gate)}`,
+		context.gates === undefined || context.gates.length < 2
+			? undefined
+			: `gates=${context.gates.join(",")}`,
 		context.item,
 	].filter((one) => one !== undefined);
 	const head = [context.role, ...subject].join(" ");
@@ -276,7 +290,9 @@ export function judge(
 	const otherEscalations = subjects.escalations.filter(
 		(one) => one !== context.escalation,
 	);
-	const otherGates = subjects.gates.filter((one) => one !== context.gate);
+	const otherGates = subjects.gates.filter(
+		(one) => one !== context.gate && !(context.gates ?? []).includes(one),
+	);
 	const also =
 		otherTasks.length > 0 ||
 		otherEscalations.length > 0 ||
@@ -426,6 +442,8 @@ export function deliveryContext(
 	const escalation = only(escalations);
 	const gate = only(gates);
 	const item = only(items);
+	const checking =
+		events.length > 0 && events.every((one) => one.type === "gate.check");
 	return {
 		role:
 			events.length > 0 && events.every((one) => one.type === "gate.check")
@@ -434,6 +452,7 @@ export function deliveryContext(
 		...(task === undefined ? {} : { task }),
 		...(escalation === undefined ? {} : { escalation }),
 		...(gate === undefined ? {} : { gate }),
+		...(checking && gates.size > 1 ? { gates: [...gates] } : {}),
 		...(item === undefined ? {} : { item }),
 		delivery,
 	};

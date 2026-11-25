@@ -21,7 +21,12 @@ import { FONT_FAMILY_RULE } from "../model/fontFamily";
 import { terminalFontStack } from "../shell/terminal/theme";
 import { SettingsApp } from "./SettingsApp";
 import type { SettingsClient } from "./client";
-import { testClient, testConfig } from "./testHarness";
+import {
+  testClient,
+  testConfig,
+  TEST_SAVE_DELAY_MS,
+  TEST_SAVE_QUIET_MS,
+} from "./testHarness";
 
 afterEach(() => {
   cleanup();
@@ -41,7 +46,7 @@ function harness(terminalFontFamily = "SF Mono") {
 }
 
 async function openFontField(client: SettingsClient) {
-  render(<SettingsApp client={client} />);
+  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
   // General, not Terminal: the field styles the Agent pane, which is the one
   // text surface DevHub still draws for itself.
   fireEvent.click(await screen.findByRole("tab", { name: "General" }));
@@ -85,7 +90,7 @@ describe("the agent pane font family field", () => {
       type(field, step);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
     expect(screen.getByText(/Not applied yet/)).toBeInTheDocument();
   });
@@ -97,7 +102,7 @@ describe("the agent pane font family field", () => {
     type(field, "");
     fireEvent.blur(field);
 
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
     expect(screen.getByRole("alert")).toHaveTextContent(FONT_FAMILY_RULE);
     // The refusal is visible and the typing is kept — nothing is silently
@@ -143,7 +148,7 @@ describe("the agent pane font family field", () => {
     type(field, "Menl");
     fireEvent.keyDown(field, { key: "Escape" });
 
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, TEST_SAVE_QUIET_MS));
     expect(families()).toEqual([]);
     expect(screen.getByLabelText("Agent pane font family")).toHaveValue(
       "SF Mono",

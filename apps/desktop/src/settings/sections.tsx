@@ -1048,6 +1048,44 @@ export function GeneralSection({
           }}
         />
         <Row
+          label="Blocking lanes"
+          help="Project lanes (Status names, as the board's columns show them; comma-separated) where a task may wait. A gate may be added only when what it waits on is assigned to someone other than you, or is in one of these lanes. Matched ignoring case."
+        >
+          <TextField
+            label="Orchestrator blocking lanes"
+            value={config.orchestrator.blockingLanes.join(", ")}
+            placeholder="Waiting on review, Blocked"
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  blockingLanes: splitList(next),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="In-progress lane"
+          help="Where DevHub moves an item in a blocking lane before work on its task starts or resumes (a Status name). Unset: such a start is refused. Needs the gh token's project scope (gh auth refresh -s project)."
+        >
+          <TextField
+            label="Orchestrator in-progress lane"
+            value={config.orchestrator.inProgressLane ?? ""}
+            placeholder="In Progress"
+            onCommit={(next) => {
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  inProgressLane: next.trim() === "" ? undefined : next.trim(),
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
           label="GitHub Projects"
           help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated (none: the population is empty). DevHub only reads them."
         >

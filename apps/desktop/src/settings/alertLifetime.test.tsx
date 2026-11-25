@@ -36,6 +36,7 @@ import {
   testClient,
   testConfig,
   testSnapshot,
+  TEST_SAVE_DELAY_MS,
 } from "./testHarness";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -73,7 +74,7 @@ function harness({ refuse = false }: { refuse?: boolean } = {}) {
       };
     },
   };
-  render(<SettingsApp client={client} />);
+  render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
   return {
     saves: base.saves,
     /** What the next save is refused with. */
@@ -192,7 +193,7 @@ describe("a key DevHub no longer reads", () => {
         ],
       }),
     };
-    render(<SettingsApp client={client} />);
+    render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
 
     // The whole answer to "I set that and nothing happened": the key, why it
     // is ignored, and what becomes of it.
@@ -250,7 +251,7 @@ describe("a failure that began in the Settings window", () => {
   it("is drawn in the Settings window, beside the refusals and not in them", async () => {
     const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
-    render(<SettingsApp client={client} />);
+    render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
     await screen.findByRole("tab", { name: "Terminal" });
 
     act(() => {
@@ -273,7 +274,7 @@ describe("a failure that began in the Settings window", () => {
   it("is the person's to put away, like every other alert DevHub draws", async () => {
     const bridge = stubShellBridge();
     const { client } = testClient(testConfig());
-    render(<SettingsApp client={client} />);
+    render(<SettingsApp client={client} saveDelayMs={TEST_SAVE_DELAY_MS} />);
     await screen.findByRole("tab", { name: "Terminal" });
 
     act(() => {

@@ -1069,6 +1069,12 @@ the prompt and the band, `main/editor/neovimMessages.ts` is the Lua).
   command line's rows stay for typing. A message of more than four lines
   nobody typed for (a plugin's trace) shows its first four and how many
   more, `:messages` having all of it.
+- **A shell command running** (`:w !sh`, `:!cmd`: Neovim's `busy_start`)
+  puts up the window its result will come in, where the pager opens (across
+  the editor, its bottom on the status line's top, the float's ground): the
+  command its title, a turning ring and "Running..." in the UI face. The
+  pager takes its place when the result comes; with none, it goes at
+  `busy_stop` (`RunningWindow`, `NeovimApp.tsx`). Nothing of it is monospace.
 - **Repeats collapse** — undo's and redo's reports, a quickfix step, a
   completion's count and `wildlist` say where something is now, so each
   replaces the one before: one line that changes, not a column of them.

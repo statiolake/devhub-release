@@ -330,7 +330,7 @@ function ToastView({
  * arc turning once in 1.2 s when there is no percentage; a check in
  * `DiagnosticOk` when done, the one change of state worth a colour.
  */
-function ProgressMark({
+export function ProgressMark({
   progress,
 }: {
   readonly progress: NonNullable<Toast["progress"]>;

@@ -776,6 +776,132 @@ export interface ProjectSeen {
 	readonly title?: string;
 }
 
+// --- writing a lane ---------------------------------------------------------------
+
+/** The Project items of the Issue or pull request at a URL, with each Project's Status field. */
+export const LANE_ITEMS_QUERY = `query($url: URI!) {
+  resource(url: $url) {
+    ... on Issue { projectItems(first: 50) { nodes { ...laneItem } } }
+    ... on PullRequest { projectItems(first: 50) { nodes { ...laneItem } } }
+  }
+}
+fragment laneItem on ProjectV2Item {
+  id
+  project {
+    id
+    number
+    owner { ... on Organization { login } ... on User { login } }
+    field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
+  }
+}`;
+
+/** Sets one item's Status (a single-select option). */
+export const LANE_MOVE_MUTATION = `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) {
+    projectV2Item { id }
+  }
+}`;
+
+/** What a refused write says: the token's scope, when that is why. */
+function laneErrorWords(errors: readonly GraphQlError[]): string {
+	const said = errors.map((one) => one.message ?? "").join("; ");
+	return errors.some(
+		(one) =>
+			one.type === "INSUFFICIENT_SCOPES" ||
+			one.type === "FORBIDDEN" ||
+			/scope|permission|access/iu.test(one.message ?? ""),
+	)
+		? `${said} (the gh token needs the project scope to move a card: gh auth refresh -s project)`
+		: said;
+}
+
+/**
+ * Moves the item at `url` to the lane named `lane` (its Status option, by
+ * name ignoring case) on the Project `project` (`OWNER/NUMBER`), with
+ * `post` and `token`: GitHub's `updateProjectV2ItemFieldValue`. Throws, in
+ * words, when it is not on that Project, the Project has no Status field
+ * or no such option, or GitHub refuses (the token needs `project`).
+ */
+export async function moveItemToLane(
+	post: GitHubSourcePorts["post"],
+	token: string,
+	url: string,
+	project: string,
+	lane: string,
+): Promise<void> {
+	const ref = parseProjectRef(project);
+	if (ref === undefined) throw new Error(`${project} is not OWNER/NUMBER`);
+	const read = await post(
+		{ query: LANE_ITEMS_QUERY, variables: { url } },
+		token,
+	);
+	if (
+		read.errors !== undefined &&
+		read.errors !== null &&
+		read.errors.length > 0
+	)
+		throw new Error(
+			`GitHub refused to read ${url}'s Projects: ${laneErrorWords(read.errors)}`,
+		);
+	const resource = (read.data as Json | undefined)?.["resource"] as
+		| Json
+		| null
+		| undefined;
+	const nodes =
+		((resource?.["projectItems"] as Json | undefined)?.["nodes"] as
+			| (Json | null)[]
+			| undefined) ?? [];
+	const node = nodes.find((one) => {
+		const board = one?.["project"] as Json | undefined;
+		const owner = (board?.["owner"] as Json | undefined)?.["login"];
+		return (
+			typeof owner === "string" &&
+			owner.toLowerCase() === ref.owner.toLowerCase() &&
+			board?.["number"] === ref.number
+		);
+	});
+	if (node === undefined || node === null)
+		throw new Error(
+			`${url} is not on the Project ${project}, as GitHub reads it now`,
+		);
+	const board = node["project"] as Json;
+	const field = board["field"] as Json | null | undefined;
+	const options = (field?.["options"] as Json[] | undefined) ?? [];
+	if (field === undefined || field === null || typeof field["id"] !== "string")
+		throw new Error(
+			`the Project ${project} has no Status field (a single select) DevHub can set`,
+		);
+	const option = options.find(
+		(one) =>
+			typeof one["name"] === "string" &&
+			one["name"].trim().toLowerCase() === lane.trim().toLowerCase(),
+	);
+	if (option === undefined)
+		throw new Error(
+			`the Project ${project}'s Status has no lane 「${lane}」 (its lanes: ${options.map((one) => String(one["name"])).join(", ")})`,
+		);
+	const moved = await post(
+		{
+			query: LANE_MOVE_MUTATION,
+			variables: {
+				project: board["id"],
+				item: node["id"],
+				field: field["id"],
+				option: option["id"],
+			},
+		},
+		token,
+	);
+	if (
+		moved.errors !== undefined &&
+		moved.errors !== null &&
+		moved.errors.length > 0
+	)
+		throw new Error(
+			`GitHub refused to move ${url}: ${laneErrorWords(moved.errors)}`,
+		);
+}
+
 export class GitHubItemSource {
 	#mode: GitHubPolling = "idle";
 	#inFlight: Promise<void> | undefined;
@@ -819,6 +945,22 @@ export class GitHubItemSource {
 	#offCursor = 0;
 
 	constructor(private readonly ports: GitHubSourcePorts) {}
+
+	/**
+	 * Moves the item at `url` to `lane` on `project` (`moveItemToLane`),
+	 * with the poll's own token and client. Throws, in words.
+	 */
+	async moveToLane(url: string, project: string, lane: string): Promise<void> {
+		const credentials = await this.ports.token();
+		if ("problem" in credentials) throw new Error(credentials.problem);
+		await moveItemToLane(
+			this.ports.post,
+			credentials.token,
+			url,
+			project,
+			lane,
+		);
+	}
 
 	#now(): number {
 		return (this.ports.now ?? Date.now)();

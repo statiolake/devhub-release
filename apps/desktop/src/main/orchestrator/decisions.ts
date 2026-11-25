@@ -15,6 +15,8 @@
  * it in memory is instant. Read once at start; appended line by line.
  */
 
+import type { Escalation } from "../../model/escalations.js";
+import type { Task } from "../../model/tasks.js";
 import type { SessionContext } from "./sessionContext.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,8 +26,8 @@ export interface Decision {
 	readonly at: number;
 	/**
 	 * What kind of record: `person.words`, `person.request`,
-	 * `escalation.question`, `escalation.answer`, `plan.order`,
-	 * `plan.deadline`, `plan.gate`, `task.done`, `delivery.summary`,
+	 * `escalation.question`, `escalation.answer`, `escalation.closed`, `plan.order`,
+	 * `plan.deadline`, `plan.gate`, `task.done`, `task.closed`, `delivery.summary`,
 	 * `decision` (added by a session).
 	 */
 	readonly kind: string;
@@ -45,6 +47,21 @@ export interface Decision {
 	 */
 	readonly context?: SessionContext;
 	readonly also?: true;
+	/**
+	 * `escalation.closed`: the escalation as it closed — the question as
+	 * shown, its options and recommendation, the answer as given and who
+	 * gave it (the person, or a handler with its reason, cited decision and
+	 * undo), or how it was withdrawn. The store keeps only open ones; this
+	 * is the record of past questions and answers.
+	 */
+	readonly closed?: Escalation;
+	/**
+	 * `task.closed`: the done task as it left the store — its title, links,
+	 * agents and their sessions, its met gates, when and how it was done.
+	 * The store keeps the open tasks (and a done one an open node still
+	 * reads); this is the record of the finished ones (`task show`).
+	 */
+	readonly closedTask?: Task;
 }
 
 /**
@@ -80,6 +97,10 @@ export interface DecisionQuery {
 }
 
 export const DECISIONS_FILE = "decisions.jsonl";
+/** The kind of the record an escalation leaves when it closes. */
+export const CLOSED_KIND = "escalation.closed";
+/** The kind of the record a done task leaves when it leaves the store. */
+export const TASK_CLOSED_KIND = "task.closed";
 /** The most a record's text keeps. */
 const TEXT_MAX = 4000;
 
@@ -129,6 +150,10 @@ export class DecisionLog {
 			...(decision.of === undefined ? {} : { of: decision.of }),
 			...(decision.context === undefined ? {} : { context: decision.context }),
 			...(decision.also === true ? { also: true as const } : {}),
+			...(decision.closed === undefined ? {} : { closed: decision.closed }),
+			...(decision.closedTask === undefined
+				? {}
+				: { closedTask: decision.closedTask }),
 		};
 		this.#records.push(record);
 		if (this.file !== undefined) {
@@ -148,6 +173,24 @@ export class DecisionLog {
 		return this.#records.some(
 			(one) => one.kind === "review.revert" && one.of === id,
 		);
+	}
+
+	/** Every `escalation.closed` record, oldest first: the closed escalations. */
+	closedEscalations(): readonly Escalation[] {
+		const out: Escalation[] = [];
+		for (const one of this.#records)
+			if (one.kind === CLOSED_KIND && one.closed !== undefined)
+				out.push(one.closed);
+		return out;
+	}
+
+	/** Every `task.closed` record, oldest first: the done tasks let go. */
+	closedTasks(): readonly Task[] {
+		const out: Task[] = [];
+		for (const one of this.#records)
+			if (one.kind === TASK_CLOSED_KIND && one.closedTask !== undefined)
+				out.push(one.closedTask);
+		return out;
 	}
 
 	show(id: number): Decision | undefined {

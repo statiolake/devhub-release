@@ -24,7 +24,7 @@ import {
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS } from "../model/commands";
 import { SettingsApp } from "./SettingsApp";
-import { testClient, testConfig } from "./testHarness";
+import { testClient, testConfig, TEST_SAVE_DELAY_MS } from "./testHarness";
 
 afterEach(cleanup);
 
@@ -32,7 +32,9 @@ async function open(chords: Record<string, string> = {}) {
   const harness = testClient(
     testConfig({ keybindings: { prefix: "Cmd+q", chords } }),
   );
-  render(<SettingsApp client={harness.client} />);
+  render(
+    <SettingsApp client={harness.client} saveDelayMs={TEST_SAVE_DELAY_MS} />,
+  );
   fireEvent.click(await screen.findByRole("tab", { name: "Keyboard" }));
   return harness;
 }

@@ -1,0 +1,30 @@
+/**
+ * One Node worker for many test files, its process put back between them.
+ *
+ * The Node files share a worker (`vite.config.ts`) so that each does not pay
+ * for a worker of its own. What a fresh worker gave a file for free is given
+ * here instead: when the file ends, the environment variables and any global
+ * or stub it set are put back as the file found them. (A worker thread has no
+ * working directory of its own to change: `process.chdir` throws in one.)
+ */
+
+import { afterAll, vi } from "vitest";
+
+const env = { ...process.env };
+const globals = new Set(Reflect.ownKeys(globalThis));
+
+afterAll(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  for (const key of Object.keys(process.env)) {
+    if (!(key in env)) delete process.env[key];
+  }
+  Object.assign(process.env, env);
+  for (const key of Reflect.ownKeys(globalThis)) {
+    // vitest's own (`__vitest_worker__` and the like) are its business.
+    if (globals.has(key) || String(key).startsWith("__")) continue;
+    Reflect.deleteProperty(globalThis, key);
+  }
+});

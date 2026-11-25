@@ -198,12 +198,19 @@ export interface Task {
    * replaces it, `task unqueue` and `task done` drop it.
    */
   readonly queuedStart?: QueuedStart;
+  /**
+   * Pinned by the person (`docs/orchestrator.md`, "Pinned tasks"): its
+   * deliveries and its start go as in full whatever the mode — past off's
+   * hold, saving's interval and every cap — and still count toward the
+   * caps. `task done` drops it.
+   */
+  readonly pinned?: true;
 }
 
 /** A start held for a slot: the command as asked, whole. */
 export interface QueuedStart {
   readonly at: number;
-  readonly verb: "agent-new" | "issue-assign" | "agent-resume";
+  readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
   /** The `devhub --tell` command, parsed, every flag in it. */
   readonly command: Readonly<Record<string, unknown>>;
   /** Who asked (`TellCaller`): the command runs as theirs. */
@@ -213,7 +220,12 @@ export interface QueuedStart {
   readonly prompt?: string;
 }
 
-const QUEUED_VERBS = ["agent-new", "issue-assign", "agent-resume"] as const;
+const QUEUED_VERBS = [
+  "agent-new",
+  "issue-assign",
+  "agent-resume",
+  "agent-send",
+] as const;
 
 /** A queued start read back; undefined when it does not read. */
 function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
@@ -267,6 +279,24 @@ function refuse(message: string): never {
  * The status the board files it under (see the module's doc): `waiting`
  * is the plan's (`Plan.taskState`), handed in.
  */
+/**
+ * Escalations by their task, each list in the order given (oldest first):
+ * made once by a pass that asks of every task (the book, the invariant's
+ * reading, the board), so the pass is linear rather than every task times
+ * every escalation. Made and dropped with the pass; never kept.
+ */
+export function escalationsByTask(
+  escalations: readonly Escalation[],
+): ReadonlyMap<number, readonly Escalation[]> {
+  const byTask = new Map<number, Escalation[]>();
+  for (const one of escalations) {
+    const list = byTask.get(one.taskId);
+    if (list === undefined) byTask.set(one.taskId, [one]);
+    else list.push(one);
+  }
+  return byTask;
+}
+
 export function taskStatus(
   task: Task,
   escalations: readonly Escalation[],
@@ -611,7 +641,8 @@ export function completeTask(
   openOnly(task);
   const checked = checkNote(note);
   // A start held for it is dropped with it: a done task starts nothing.
-  const { queuedStart: _dropped, ...rest } = task;
+  // Nor is it pinned: there is nothing left to push through.
+  const { queuedStart: _dropped, pinned: _pinned, ...rest } = task;
   return substantive(
     {
       ...rest,
@@ -854,6 +885,9 @@ function taskFrom(value: unknown, index: number): Task {
       : {}),
     ...historyFrom(value["history"]),
     ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
+    ...(!isRecord(done) && value["pinned"] === true
+      ? { pinned: true as const }
+      : {}),
   };
 }
 

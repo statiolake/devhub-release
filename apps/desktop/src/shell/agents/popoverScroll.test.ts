@@ -23,6 +23,7 @@ const SHEETS = [
   "shell/styles/tokens.css",
   "shell/styles/shell.css",
   "shell/agents/agentsPage.css",
+  "shell/conversation/conversation.css",
   "shell/agents/orchestrator.css",
 ];
 
@@ -87,6 +88,10 @@ describe.skipIf(layoutCommand === undefined)(
       expect(wheelAtPopoverBottom!.pane).toBe(200);
       expect(wheelOutside!.pane).toBe(200);
       expect(keys!.pane).toBe(200);
+      // A wheel over a code snippet in the text scrolls the text (#67).
+      const snippet = result["snippet"] as unknown as Record<string, number>;
+      expect(snippet[".conversation-code-header"]).toBeGreaterThan(0);
+      expect(snippet[".conversation-code pre"]).toBeGreaterThan(0);
       // Closing moves nothing, and the diagram scrolls again.
       expect(result["reclosed"]!.pane).toBe(200);
       expect(result["reclosed"]!.canvas).toEqual(closed!.canvas);

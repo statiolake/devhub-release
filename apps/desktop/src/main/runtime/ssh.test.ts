@@ -42,8 +42,8 @@ import { errorWire, failureText, NamedFailure } from "../../model/wire.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
-import { describeRuntimeContract } from "./runtime.contract.test.js";
-import { describeHostLink } from "../agent/conversation/hostLink.test.js";
+import { describeRuntimeContract } from "./runtime.contract.suite.js";
+import { describeHostLink } from "../agent/conversation/hostLink.suite.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import {
 	chooseControlDirectory,

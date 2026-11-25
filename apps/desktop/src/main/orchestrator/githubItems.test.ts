@@ -1,6 +1,8 @@
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
+	LANE_MOVE_MUTATION,
+	moveItemToLane,
 	GitHubItemSource,
 	githubQuery,
 	ITEMS_PER_PAGE,
@@ -1043,5 +1045,101 @@ describe("an Issue in a tracker repository and its pull request in a code reposi
 			assignedToMe: true,
 			assignedVia: url(3, "pull"),
 		});
+	});
+});
+
+describe("moving a card to a lane (moveItemToLane)", () => {
+	const URL = "https://github.com/acme/app/issues/7";
+	const reading = {
+		data: {
+			resource: {
+				projectItems: {
+					nodes: [
+						{
+							id: "PVTI_other",
+							project: { id: "PVT_x", number: 7, owner: { login: "else" } },
+						},
+						{
+							id: "PVTI_1",
+							project: {
+								id: "PVT_1",
+								number: 7,
+								owner: { login: "Acme" },
+								field: {
+									id: "F_status",
+									options: [
+										{ id: "o_blocked", name: "Blocked" },
+										{ id: "o_doing", name: "In Progress" },
+									],
+								},
+							},
+						},
+					],
+				},
+			},
+		},
+	};
+
+	it("reads the item's Project and Status, then sets the option by name, ignoring case", async () => {
+		const asked: { query: string; variables: unknown }[] = [];
+		await moveItemToLane(
+			(body) => {
+				asked.push(body);
+				return Promise.resolve(asked.length === 1 ? reading : { data: {} });
+			},
+			"t",
+			URL,
+			"acme/7",
+			"in progress",
+		);
+		expect(asked[1]).toEqual({
+			query: LANE_MOVE_MUTATION,
+			variables: {
+				project: "PVT_1",
+				item: "PVTI_1",
+				field: "F_status",
+				option: "o_doing",
+			},
+		});
+		expect(asked[1]!.query).toContain("updateProjectV2ItemFieldValue");
+	});
+
+	it("says why it cannot: not on the Project, no such lane, the token's scope", async () => {
+		const once = (answer: unknown) => () => Promise.resolve(answer as never);
+		await expect(
+			moveItemToLane(once(reading), "t", URL, "acme/8", "In Progress"),
+		).rejects.toThrow(/is not on the Project acme\/8/u);
+		await expect(
+			moveItemToLane(once(reading), "t", URL, "acme/7", "Done"),
+		).rejects.toThrow(
+			/has no lane 「Done」 \(its lanes: Blocked, In Progress\)/u,
+		);
+		let calls = 0;
+		await expect(
+			moveItemToLane(
+				() => {
+					calls += 1;
+					return Promise.resolve(
+						calls === 1
+							? reading
+							: {
+									errors: [
+										{
+											type: "INSUFFICIENT_SCOPES",
+											message:
+												"Your token has not been granted the required scopes",
+										},
+									],
+								},
+					);
+				},
+				"t",
+				URL,
+				"acme/7",
+				"In Progress",
+			),
+		).rejects.toThrow(
+			/needs the project scope to move a card: gh auth refresh -s project/u,
+		);
 	});
 });

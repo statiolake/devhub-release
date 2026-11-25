@@ -36,6 +36,8 @@ describe("the task store on disk", () => {
 			},
 			2,
 		);
+		// Written once the burst is over (`TASKS_WRITE_DELAY_MS`), or now.
+		store.flush();
 		const again = TaskStore.load(dir).store;
 		expect(again.tasks().map((one) => one.title)).toEqual(["A"]);
 		expect(again.escalations()).toHaveLength(1);

@@ -97,6 +97,7 @@ describe("where input makes a place for Back and Forward", () => {
 			"tooltip.html",
 			"settings.html",
 			"task-manager.html",
+			"token-manager.html",
 		]) {
 			expect(isDestinationSurface(`${SHELL_ORIGIN}/${page}`)).toBe(false);
 		}

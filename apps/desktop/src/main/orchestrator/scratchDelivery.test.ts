@@ -234,6 +234,8 @@ describe("the decision log", () => {
 		svc.completeTask(task.id, "PR をマージ済み");
 		expect(decisions.search({ limit: 50 }).map((one) => one.kind)).toEqual([
 			"task.done",
+			// The done task left the store: its record, whole.
+			"task.closed",
 			"escalation.answer",
 			"plan.order",
 			"plan.deadline",

@@ -319,7 +319,17 @@ function socketQuestion(preflight: SettingsSocketPreflightWire): {
 
 // -------------------------------------------------------------------- app
 
-export function SettingsApp({ client }: { readonly client?: SettingsClient }) {
+/** How long the debounced save waits for a burst of changes to end. */
+export const SAVE_DELAY_MS = 400;
+
+export function SettingsApp({
+  client,
+  saveDelayMs = SAVE_DELAY_MS,
+}: {
+  readonly client?: SettingsClient;
+  /** A test's shorter debounce; the window always runs on `SAVE_DELAY_MS`. */
+  readonly saveDelayMs?: number;
+}) {
   const transportRef = useRef<SettingsClient>(null);
   transportRef.current ??= client ?? createSettingsClient();
   const transport = transportRef.current;
@@ -525,7 +535,7 @@ export function SettingsApp({ client }: { readonly client?: SettingsClient }) {
         settle(saving);
         adopt(answer.value);
       })();
-    }, 400);
+    }, saveDelayMs);
   };
 
   /**

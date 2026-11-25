@@ -204,7 +204,7 @@ describe("a runnable task nobody moves", () => {
 					"waiting",
 				];
 				const first = holds.indexOf(true);
-				expect(state.kind).toBe(first < 0 ? "pending" : kinds[first]);
+				expect(state.kind).toBe(first < 0 ? "neglected" : kinds[first]);
 				// Not unconfirmed once a delivery about it is queued (or handled):
 				// 確認待ち (確認中) or higher.
 				if (facts.eventOrder !== undefined || facts.handling)

@@ -27,6 +27,7 @@ const PAGES = [
   "shell/pane/main.tsx",
   "settings/SettingsApp.tsx",
   "taskManager/TaskManagerApp.tsx",
+  "tokenManager/TokenManagerApp.tsx",
 ] as const;
 
 function stylesheets(directory: string): readonly string[] {

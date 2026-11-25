@@ -749,6 +749,21 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: "85",
       },
       {
+        key: "orchestrator.blocking_lanes",
+        type: "array of string (Project Status names)",
+        default: "[]",
+        means:
+          'The lanes in which the orchestrator may make a task wait. A gate (task gate new) may be added only for a task whose linked Issues and pull requests are all in one of these lanes or in a quiet lane ([orchestrator.github] quiet_lanes); otherwise it is refused, and the orchestrator keeps working or escalates instead of waiting. A card in a blocking lane takes cmd: and external: gates only, so that what is waited for is clear (no time: clock gate, no lane-left:); a card in a quiet lane takes cmd:, external:, time: and lane-left:. A change to an Issue or pull request (changed:, checks-*:) is not waited on: it is notified as it is. A lane is the item\'s Status on a GitHub Project (the column it sits in on the board, or the Status field\'s option in the table view), as DevHub reads it for the Projects in [orchestrator.github] projects; to find the names, open the board and copy the column titles. Matched by name, ignoring case and surrounding space, on any Project the item is on. A card GitHub has not been read for yet is refused. Checked only when the gate is added: a gate already there stays when the card leaves the lane. Example: blocking_lanes = ["Waiting on review", "Blocked"].',
+        example: '["Waiting on review", "Blocked"]',
+      },
+      {
+        key: "orchestrator.in_progress_lane",
+        type: "string (a Project Status name)",
+        means:
+          "Where DevHub moves an Issue or pull request before work on its task starts or resumes while the item is in one of blocking_lanes: no worker works on an item in a blocking lane, so every start (agent new / issue assign --task, agent resume, agent send to an idle worker, a queued start, your own resume) first sets the item's Status on that Project to this lane, which meets the gates that waited on it leaving the lane, logs the move, and then starts. Unset, or the move fails, the start is refused, saying why. The option is matched by name, ignoring case, on the item's Project. Needs the gh token to have the project scope (gh auth refresh -s project); read:project only reads. Example: in_progress_lane = \"In Progress\".",
+        example: '"In Progress"',
+      },
+      {
         key: "orchestrator.event_prompt",
         type: "string containing {EVENT} (or {EVENT_JSON})",
         means:

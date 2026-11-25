@@ -62,6 +62,8 @@ function world(
 		mode?: "full" | "saving" | "off";
 		/** Offered each delivery first (a fork); true: it took it. */
 		forward?: (texts: readonly string[]) => boolean;
+		/** Which events are about a pinned task. */
+		pinned?: (event: OrchestratorEvent) => boolean;
 	} = {},
 ) {
 	const sent: string[] = [];
@@ -90,6 +92,7 @@ function world(
 			: { forward: (_agent, texts) => options.forward!(texts) }),
 		...(options.relevant === undefined ? {} : { relevant: options.relevant }),
 		...(options.standing === undefined ? {} : { standing: options.standing }),
+		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
 		now: () => state.now,
 		setTimer: (ms, run) => {
 			const timer = { at: state.now + ms, run };
@@ -242,6 +245,35 @@ describe("an event's line", () => {
 		expect(request).toContain(
 			"既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい",
 		);
+	});
+
+	it("lists the open gates in the plan review, with their age and condition, and asks whether each is still right", () => {
+		const line = eventLine(
+			{
+				type: "timer.review_plan",
+				open: 1,
+				changed: ["task=7 完了"],
+				gates: [
+					{
+						id: 3,
+						age: "2日",
+						words: "#9 が変わったら, by carol, task=7 の前",
+					},
+				],
+			},
+			now,
+		);
+		expect(line).toContain(
+			"開いているゲート: gate=3 (2日前から; #9 が変わったら, by carol, task=7 の前)。",
+		);
+		expect(line).toContain("満たされたかではなく、まだ待つのが正しいかを問う");
+		expect(line).toContain("待つ相手は正しいか");
+		expect(line).toContain("古くなっていないか");
+		expect(line).toContain("理由を決定ログに残す");
+		// None open: no list, no prompt.
+		expect(
+			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
+		).not.toContain("開いているゲート");
 	});
 
 	it("says the plan review short: why it is due, and to read the plan itself rather than carry it", () => {
@@ -973,6 +1005,50 @@ describe("turning events on", () => {
 		]);
 	});
 
+	it("off sends a pinned task's lines at once, as full does, and holds the rest; turning on does not say them again", () => {
+		const standing = { now: [] as OrchestratorEvent[] };
+		const { dispatcher, sent } = world({
+			mode: "off",
+			standing: () => standing.now,
+			pinned: (event) =>
+				event.type === "task.needs_handling" &&
+				event.subject.kind === "task" &&
+				event.subject.task.id === 7,
+		});
+		standing.now = [needsActionIssue(), needsActionTask()];
+		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		expect(sent).toEqual([
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+		]);
+		sent.length = 0;
+		dispatcher.resume();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toContain("custom.a");
+		expect(sent[0]).toContain("item.unowned");
+		expect(sent[0]).not.toContain("task.needs_handling");
+	});
+
+	it("saving sends a pinned task's line past its interval", () => {
+		const standing = { now: [needsActionIssue()] as OrchestratorEvent[] };
+		const { dispatcher, sent } = world({
+			mode: "saving",
+			standing: () => standing.now,
+			pinned: (event) =>
+				event.type === "task.needs_handling" &&
+				event.subject.kind === "task" &&
+				event.subject.task.id === 7,
+		});
+		dispatcher.flush();
+		expect(sent).toHaveLength(1);
+		sent.length = 0;
+		// Within the interval: the pinned task's goes; nothing else would.
+		standing.now = [needsActionIssue(), needsActionTask()];
+		dispatcher.dispatch({ type: "custom.a", text: "a" });
+		expect(sent).toEqual([
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+		]);
+	});
+
 	it("off sends nothing", () => {
 		const { dispatcher, sent } = world({
 			mode: "saving",
@@ -1113,5 +1189,40 @@ describe("the router's own deliveries", () => {
 		expect(raw.find((one) => one.startsWith("esc=3"))).not.toContain(
 			STANDING_BLOCK,
 		);
+	});
+});
+
+describe("the sweep's enqueue (Issue #48)", () => {
+	it("puts a line said before into the queue again, and sends it once", () => {
+		const standing = [needsActionTask()];
+		const run = world({ standing: () => standing });
+		run.dispatcher.flush();
+		expect(run.sent).toHaveLength(1);
+		// Said: the standing line is not due again by itself.
+		run.dispatcher.flush();
+		expect(run.sent).toHaveLength(1);
+		// The sweep finds the task 放置 and enqueues its line.
+		expect(run.dispatcher.enqueue(standing)).toBe(1);
+		expect(run.sent).toHaveLength(2);
+		expect(run.sent[1]).toMatch(/\[task\.needs_handling\] task=7/u);
+		// Not doubled by the standing line.
+		run.dispatcher.flush();
+		expect(run.sent).toHaveLength(2);
+	});
+
+	it("holds the line while off, in the queue (確認待ち), and never drops it", () => {
+		const run = world({ mode: "off" });
+		expect(run.dispatcher.enqueue([needsActionTask()])).toBe(1);
+		expect(run.sent).toHaveLength(0);
+		expect(run.dispatcher.queued().map((event) => event.type)).toEqual([
+			"task.needs_handling",
+		]);
+	});
+
+	it("merges a second enqueue of the same subject into the line waiting", () => {
+		const run = world({ mode: "off" });
+		run.dispatcher.enqueue([needsActionTask()]);
+		expect(run.dispatcher.enqueue([needsActionTask()])).toBe(0);
+		expect(run.dispatcher.queued()).toHaveLength(1);
 	});
 });

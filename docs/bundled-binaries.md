@@ -48,7 +48,11 @@ the speech model, below.
   linux-arm64 on native runners and publishes them as one release,
   `tools-<toolsVersion>`. Each asset is `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz`,
   and `SHA256SUMS` sits beside them. The release is versioned on its own
-  (`toolsVersion`, in `apps/desktop/product.json`).
+  (`toolsVersion`, in `apps/desktop/product.json`). The repository can be
+  private, so the build downloads these assets with `gh release download`,
+  not from the URL: it needs the `gh` CLI, logged in (`gh auth login`) or
+  with `GH_TOKEN` set, and ends with the reason when it is not. It never
+  falls back to an anonymous download.
 - **For the oldest CPU of each architecture.** A Linux binary goes to
   whatever host the person has, an old NAS included, so tmux and bash are
   compiled for baseline x86-64 (`-march=x86-64 -mtune=generic`: SSE2, no

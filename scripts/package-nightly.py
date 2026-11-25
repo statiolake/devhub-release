@@ -280,7 +280,7 @@ NODE_BUILTINS = set(
 
 def ignore_tests(directory: str, names: list[str]) -> set[str]:
 	"""Everything a running app never reads: tests, and nested installs."""
-	drop = {n for n in names if n.endswith((".test.js", ".test.d.ts", ".map"))}
+	drop = {n for n in names if n.endswith((".test.js", ".test.d.ts", ".suite.js", ".suite.d.ts", ".map"))}
 	drop |= {n for n in names if n in ("test", "tests", "test-terminal", "node_modules", ".git")}
 	return drop
 

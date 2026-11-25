@@ -1388,3 +1388,37 @@
 .neovim-surface.neovim-thicken .nvim-cmdline-count {
   -webkit-font-smoothing: auto;
 }
+
+/* The window a shell command's result will come in, put up when Neovim is
+   busy (`busy_start`) where the pager opens: the float's ground, a solid
+   rule of its own colour, the command as its title. The words are the UI
+   face, not the grid's: nothing here is code. */
+.nvim-running {
+  position: absolute;
+  z-index: var(--nvim-band-cmdline);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--float-ground);
+  color: var(--float-ink);
+  border: 1px solid var(--float-line);
+  border-radius: var(--float-radius);
+  box-shadow: var(--float-shadow);
+  font-family: var(--nvim-ui-font);
+  --nvim-toast-msg: var(--float-ink);
+  pointer-events: none;
+}
+
+.nvim-running-title {
+  padding: 0 1ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.6;
+}
+
+.nvim-running-body {
+  display: flex;
+  align-items: baseline;
+  padding: 0 1ch;
+}

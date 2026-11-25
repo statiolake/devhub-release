@@ -37,6 +37,7 @@ export type ShellWindowKind =
 	| "shell"
 	| "settings"
 	| "taskManager"
+	| "tokenManager"
 	| "toasts"
 	| "picker"
 	| "sidebar"
@@ -49,7 +50,8 @@ export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
 	shell: "DevHub",
 	settings: "DevHub Settings",
 	taskManager: "DevHub Task Manager",
-	// Every one of these but `shell`, `settings` and `taskManager` is a view inside the shell
+	tokenManager: "DevHub Token Manager",
+	// Every one of these but `shell`, `settings`, `taskManager` and `tokenManager` is a view inside the shell
 	// window rather than a window of its own, so nothing displays them. They
 	// are here so a page can set a title unconditionally instead of branching
 	// on whether it is the kind of page that has one.

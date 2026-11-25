@@ -49,6 +49,7 @@ let lastSocket = "";
 async function startNvim(
 	env: NodeJS.ProcessEnv = process.env,
 	extra: readonly string[] = [],
+	connection: { readonly timeoutMs?: number } = {},
 ): Promise<NeovimClient> {
 	const sockets = makeSocketDir("nvim-ui");
 	directories.push(sockets);
@@ -63,7 +64,7 @@ async function startNvim(
 		if (existsSync(socket)) {
 			try {
 				lastSocket = socket;
-				return await NeovimClient.connect(socket);
+				return await NeovimClient.connect(socket, connection);
 			} catch {
 				// Not listening yet.
 			}
@@ -2014,6 +2015,15 @@ describe.skipIf(NVIM === undefined)("DevHub as a real Neovim's UI", () => {
 	});
 });
 
+describe.skipIf(NVIM === undefined)("a shell command's busy state", () => {
+	it("is busy while `:w !sleep` runs, then not", async () => {
+		const h = await attached();
+		h.ui.call("nvim_input", [":w !sleep 2<CR>"]);
+		await h.until((s) => s.busy, "busy_start");
+		await h.until((s) => !s.busy, "busy_stop");
+	}, 15_000);
+});
+
 describe.skipIf(NVIM === undefined)("an attach for a pane's Neovim", () => {
 	const sink: NeovimUiSink = {
 		redraw: () => undefined,
@@ -2042,12 +2052,16 @@ describe.skipIf(NVIM === undefined)("an attach for a pane's Neovim", () => {
 	});
 
 	it("waits for a Neovim still running its config as long as it is told to", async () => {
-		// A config that holds Neovim past a request's usual 5 s: it answers
-		// nothing, fast calls included, until it is done.
-		const client = await startNvim({ ...process.env, TMUX_PANE: "%7" }, [
-			"--cmd",
-			"lua vim.uv.sleep(6500)",
-		]);
+		// A config that holds Neovim past a request's usual timeout: it
+		// answers nothing, fast calls included, until it is done. The
+		// connection's timeout is 1 s here rather than the 5 s of
+		// NEOVIM_REQUEST_TIMEOUT_MS, so that outlasting it is 1.5 s of the
+		// test and not 6.5.
+		const client = await startNvim(
+			{ ...process.env, TMUX_PANE: "%7" },
+			["--cmd", "lua vim.uv.sleep(1500)"],
+			{ timeoutMs: 1_000 },
+		);
 		const ui = new NeovimUi(client, clipboard);
 		await ui.attach(sink, 60, 20, undefined, "%7", 20_000);
 		expect(await client.request("nvim_list_uis", [])).toHaveLength(1);

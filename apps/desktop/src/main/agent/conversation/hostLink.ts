@@ -30,6 +30,7 @@ import {
 	SENT_LOG_SCRIPT,
 	STREAM_EXIT,
 	STREAM_NAME,
+	STREAM_POLL_TENTHS,
 	STREAM_SCRIPT,
 	WRITE_EXIT,
 	WRITE_SCRIPT,
@@ -204,17 +205,28 @@ export class HostLink {
 	readonly #runtime: HostRuntime;
 	readonly #directory: string;
 	readonly #writeTimeoutMs: number;
+	readonly #pollTenths: number;
 	/** The last write, so that the next one starts after it. */
 	#writes: Promise<unknown> = Promise.resolve();
 
 	constructor(
 		runtime: HostRuntime,
 		stateDirectory: string,
-		options: { readonly writeTimeoutMs?: number } = {},
+		options: {
+			readonly writeTimeoutMs?: number;
+			/** `STREAM_SCRIPT`'s `$3`: how often the stream looks for the host's start and end. */
+			readonly pollTenths?: number;
+		} = {},
 	) {
 		this.#runtime = runtime;
 		this.#directory = stateDirectory;
 		this.#writeTimeoutMs = options.writeTimeoutMs ?? HOST_WRITE_TIMEOUT_MS;
+		this.#pollTenths = options.pollTenths ?? STREAM_POLL_TENTHS;
+		if (!Number.isSafeInteger(this.#pollTenths) || this.#pollTenths < 1) {
+			throw new Error(
+				`${String(this.#pollTenths)} is not a poll interval in tenths`,
+			);
+		}
 	}
 
 	get stateDirectory(): string {
@@ -248,6 +260,7 @@ export class HostLink {
 				STREAM_NAME,
 				this.#directory,
 				String(fromOffset),
+				String(this.#pollTenths),
 			],
 			cancel,
 		});

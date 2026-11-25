@@ -24,7 +24,9 @@
  * Nothing is downloaded at runtime. An SSH host gets what this step put in
  * the app.
  *
- * Downloads are cached under `~/.cache/devhub/downloads/` (`$XDG_CACHE_HOME`)
+ * The tools release is downloaded with `gh release download` (the repository
+ * is private; an anonymous URL answers 404), so `gh` must be installed and
+ * logged in, or `GH_TOKEN` set. Downloads are cached under `~/.cache/devhub/downloads/` (`$XDG_CACHE_HOME`)
  * and checked against the pin every time, so a build with a warm cache needs
  * no network.
  *
@@ -36,7 +38,7 @@
  * it (`scripts/package-nightly.py` checks the manifest).
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -106,7 +108,8 @@ async function asset(tool, platform) {
   const path = join(cache, `${tool}-${version}-${platform}-${basename(url)}`);
   if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
   console.log(`${LABEL}: ${url}`);
-  const bytes = await download(LABEL, url);
+  const bytes =
+    tool === "tools" ? releaseAsset(url) : await download(LABEL, url);
   if (sha256(bytes) !== pin) {
     fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
   }
@@ -114,6 +117,59 @@ async function asset(tool, platform) {
   writeFileSync(`${path}.part`, bytes);
   renameSync(`${path}.part`, path);
   return path;
+}
+
+/**
+ * The bytes of one asset of DevHub's own tools release, through `gh`. The
+ * repository can be private, where an anonymous download of the release URL
+ * answers 404, so the URL in `product.json` only names the asset: its
+ * repository, tag and file. `gh` brings the login (or `GH_TOKEN`). No `gh`,
+ * or one not logged in, ends the build and says so; nothing falls back to
+ * the anonymous URL.
+ */
+function releaseAsset(url) {
+  const named = url.match(
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/u,
+  );
+  if (named === null) fail(`${url} is not a GitHub release asset URL`);
+  const [, repo, tag, file] = named;
+  const probe = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
+  if (probe.error?.code === "ENOENT") {
+    fail(
+      `the gh CLI is not installed; it downloads ${file} from ${repo}'s ` +
+        "release (https://cli.github.com/)",
+    );
+  }
+  if (probe.status !== 0) {
+    fail(
+      `gh is not logged in (run \`gh auth login\`, or set GH_TOKEN), so ` +
+        `${file} cannot be downloaded from ${repo}:\n${probe.stderr}${probe.stdout}`,
+    );
+  }
+  const directory = join(cache, `gh-${process.pid}`);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  try {
+    execFileSync(
+      "gh",
+      [
+        "release",
+        "download",
+        tag,
+        "--repo",
+        repo,
+        "--pattern",
+        file,
+        "--dir",
+        directory,
+        "--clobber",
+      ],
+      { stdio: "inherit" },
+    );
+    return readFileSync(join(directory, file));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 function localTool(platform) {

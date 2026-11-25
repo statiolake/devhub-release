@@ -146,7 +146,18 @@ export interface TaskStoreIo {
 	readonly read: (path: string) => string;
 	readonly write: (path: string, text: string) => void;
 	readonly moveAside: (path: string, to: string) => void;
+	/**
+	 * When the file is written after a change: a burst of changes (an
+	 * agent's turns flipping, a projection that brings several entries up to
+	 * date) is one write, `TASKS_WRITE_DELAY_MS` after the first, not one
+	 * whole-file serialisation and write each on main's thread. Absent: at
+	 * once (tests that read the file back).
+	 */
+	readonly later?: (write: () => void) => void;
 }
+
+/** A change waits at most this long to be written (`flush` writes it at once: quit). */
+export const TASKS_WRITE_DELAY_MS = 500;
 
 const DISK: TaskStoreIo = {
 	exists: existsSync,
@@ -158,6 +169,9 @@ const DISK: TaskStoreIo = {
 		renameSync(temporary, path);
 	},
 	moveAside: renameSync,
+	later: (write) => {
+		setTimeout(write, TASKS_WRITE_DELAY_MS).unref();
+	},
 };
 
 export const TASKS_FILE = "orchestrator-tasks.json";
@@ -180,10 +194,8 @@ const RETIRED_FILES = [
 ];
 
 /**
- * Refused: a gate in `ids` that waits only on the work it holds
- * (`Plan.selfHeld`). Waiting is always on someone else; a task's own pull
- * request or Issue moving is already its own rules' (task.maybe_done,
- * auto-linking, task.idle), so it stays runnable and is driven.
+ * Refused: a gate in `ids` whose satisfier is the task it holds or one
+ * after it (`Plan.selfHeld`): it would hold nothing.
  */
 function refuseSelfHeld(
 	file: TasksFile,
@@ -195,24 +207,186 @@ function refuseSelfHeld(
 		const why = plan.selfHeld(id);
 		if (why !== undefined)
 			throw new PlanError(
-				`gate=${String(id)} would deadlock: ${why}. A gate waits on someone else: an Issue or pull request not assigned to you (or its checks) is a fair wait, one assigned to you is not, nor is the task it holds or one after it as its satisfier. Leave the task runnable: what is yours to move is said by the task's own state (task.needs_handling), and its agent drives it. Nothing was changed.`,
+				`gate=${String(id)} would deadlock: ${why}. Name who else makes it true (--by). Nothing was changed.`,
 			);
 	}
+}
+
+/**
+ * The gate rule (`Plan.gateRefusal`), for gates in `ids` being added or
+ * put before more work: a gate waits only on an Issue or pull request
+ * assigned to someone other than the person, or in a blocking lane.
+ */
+export function refuseGates(
+	file: TasksFile,
+	ids: readonly number[],
+	ownership?: Ownership,
+): void {
+	const plan = planOf(file, ownership);
+	for (const id of ids) {
+		const why = plan.gateRefusal(id);
+		if (why !== undefined) throw new PlanError(gateRuleWords(id, why));
+	}
+}
+
+/** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
+export function gateRuleWords(id: number, why: string): string {
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task whose cards (Issues and pull requests) are all in a blocking lane ([orchestrator] blocking_lanes) or a quiet lane ([orchestrator.github] quiet_lanes). A blocking lane takes cmd: and external: gates only (what is waited for must be clear; no clock); a quiet lane takes cmd:, external:, time: and lane-left:. A change to an Issue or pull request is notified as it is: it is not waited on. Otherwise do not wait: keep the task runnable and keep working on it, or escalate (task.escalate) only if the next step is irreversible. Nothing was changed.`;
 }
 
 /** A lane gate's satisfier when none is named: the person, who moves the card. */
 export const LANE_SATISFIER: Satisfier = { kind: "party", name: "human" };
 
+/**
+ * Where the store's closed escalations go (`OrchestratorService`: the
+ * decision log). Once one is set, the store keeps only the pending
+ * escalations: each one that closes is recorded here and removed, in the
+ * same change.
+ */
+export interface ClosedEscalations {
+	/** Each escalation that closed, as it closed; called before it leaves. */
+	record(closed: readonly Escalation[]): void;
+	/** Task `taskId`'s closed escalations, oldest first. */
+	of(taskId: number): readonly Escalation[];
+}
+
+/**
+ * `file` without its closed escalations. A waiting one's `after` loses
+ * those that were answered (satisfied); a withdrawn one stays named, so
+ * `activateWaiting` withdraws what rested on it, as before.
+ */
+export function withoutClosed(file: TasksFile): {
+	readonly file: TasksFile;
+	readonly closed: readonly Escalation[];
+} {
+	const closed = file.escalations.filter((one) => !isPending(one));
+	if (closed.length === 0) return { file, closed };
+	const answered = new Set(
+		closed.filter((one) => one.answer !== undefined).map((one) => one.id),
+	);
+	return {
+		closed,
+		file: {
+			...file,
+			escalations: file.escalations
+				.filter(isPending)
+				.map((one) =>
+					one.after === undefined || !one.after.some((id) => answered.has(id))
+						? one
+						: afterWithout(one, answered),
+				),
+		},
+	};
+}
+
+function afterWithout(
+	one: Escalation,
+	answered: ReadonlySet<number>,
+): Escalation {
+	const after = one.after!.filter((id) => !answered.has(id));
+	if (after.length > 0) return { ...one, after };
+	const { after: _gone, ...rest } = one;
+	return rest;
+}
+
+/**
+ * Where the store's done tasks go (`OrchestratorService`: the decision
+ * log). Once one is set, a done task nothing open still reads is recorded
+ * here and removed, in the same change (`withoutDone`).
+ */
+export interface ClosedTasks {
+	/** Each done task let go, as it was; called before it leaves. */
+	record(done: readonly Task[]): void;
+	/** Done task `id` from the record, once it has left. */
+	of(id: number): Task | undefined;
+}
+
+/**
+ * `file` without the done tasks nothing open reads any more. A done task
+ * stays while an open task or a gate comes after it (its finish is what
+ * frees them: `freedBy`, a gate's armed time), while a gate names it or
+ * one of its agents as its satisfier, or while a question is still pending
+ * on it. A task let go takes its edges and its place in the queue with it:
+ * an edge from it was satisfied, one into it ends at something finished.
+ */
+export function withoutDone(file: TasksFile): {
+	readonly file: TasksFile;
+	readonly closed: readonly Task[];
+} {
+	const open = new Set<number>();
+	for (const one of file.tasks) if (one.done === undefined) open.add(one.id);
+	if (open.size === file.tasks.length) return { file, closed: [] };
+	const kept = new Set<number>();
+	for (const edge of file.edges)
+		if (
+			isTaskRef(edge.from) &&
+			(!isTaskRef(edge.to) || open.has(refId(edge.to)))
+		)
+			kept.add(refId(edge.from));
+	const satisfierAgents = new Set<string>();
+	for (const gate of file.gates)
+		if (gate.by.kind === "task") kept.add(gate.by.task);
+		else if (gate.by.kind === "agent") satisfierAgents.add(gate.by.agentId);
+	for (const one of file.escalations) if (isPending(one)) kept.add(one.taskId);
+	const closed = file.tasks.filter(
+		(one) =>
+			one.done !== undefined &&
+			!kept.has(one.id) &&
+			!one.agents.some((agent) => satisfierAgents.has(agent.agentId)),
+	);
+	if (closed.length === 0) return { file, closed };
+	const gone = new Set(closed.map((one) => one.id));
+	const held = (ref: NodeRef) => !isTaskRef(ref) || !gone.has(refId(ref));
+	return {
+		closed,
+		file: {
+			...file,
+			tasks: file.tasks.filter((one) => !gone.has(one.id)),
+			edges: file.edges.filter((edge) => held(edge.from) && held(edge.to)),
+			...(file.queue === undefined
+				? {}
+				: { queue: file.queue.filter((id) => !gone.has(id)) }),
+		},
+	};
+}
+
 export class TaskStore {
 	#file: TasksFile;
+	/** Where closed escalations go; unset, they stay (a store on its own: tests). */
+	#closed: ClosedEscalations | undefined;
+
+	/**
+	 * Closed escalations recorded in `history` and removed from now on —
+	 * those in the file already too, once, now.
+	 */
+	keepClosedIn(history: ClosedEscalations): void {
+		this.#closed = history;
+		if (this.#file.escalations.some((one) => !isPending(one)))
+			this.#commit(this.#file);
+	}
+
+	/** Where done tasks go; unset, they stay (a store on its own: tests). */
+	#done: ClosedTasks | undefined;
+
+	/**
+	 * Done tasks recorded in `history` and removed from now on, once
+	 * nothing open reads them (`withoutDone`) — those in the file already
+	 * too, once, now.
+	 */
+	keepDoneIn(history: ClosedTasks): void {
+		this.#done = history;
+		if (withoutDone(this.#file).closed.length > 0) this.#commit(this.#file);
+	}
 	/** Which items are the person's, as GitHub was last read. */
 	#assignedToMe: Ownership | undefined;
 
-	/** Where the self-held rule reads assignment and units from (`Plan.selfHeld`). */
+	/** Where the gate rule reads assignment, units and lanes from (`Plan.gateRefusal`). */
 	setAssignment(ownership: Ownership): void {
 		this.#assignedToMe = ownership;
 	}
 	readonly #listeners = new Set<() => void>();
+	/** A change not written yet; written by the write `later` holds, or `flush`. */
+	#unwritten = false;
 
 	private constructor(
 		private readonly path: string | undefined,
@@ -257,6 +431,7 @@ export class TaskStore {
 				io.moveAside(path, aside);
 				const store = new TaskStore(path, io, converted.file);
 				store.#commit(converted.file);
+				store.flush();
 				return {
 					store,
 					refused: undefined,
@@ -314,6 +489,7 @@ export class TaskStore {
 		const file = migrateOldFiles(old as OldFiles, now);
 		const store = new TaskStore(path, io, file);
 		store.#commit(file);
+		store.flush();
 		for (const at of [
 			...found,
 			...RETIRED_FILES.map((name) => join(folder, name)).filter((at) =>
@@ -342,8 +518,29 @@ export class TaskStore {
 		return this.#file.escalations;
 	}
 
+	/**
+	 * Task `id`: held, or done and let go, from its record (`keepDoneIn`).
+	 * `tasks()` is the held ones alone: what every pass over the board reads.
+	 */
 	task(id: number): Task | undefined {
-		return this.#file.tasks.find((one) => one.id === id);
+		return this.#file.tasks.find((one) => one.id === id) ?? this.closedTask(id);
+	}
+
+	/**
+	 * Done task `id`, let go of: ids are given in order (`nextTask`), so one
+	 * below the counter that the store no longer holds was done and removed.
+	 */
+	closedTask(id: number): Task | undefined {
+		if (
+			this.#done === undefined ||
+			!Number.isInteger(id) ||
+			id < 1 ||
+			id >= this.#file.nextTask
+		)
+			return undefined;
+		return this.#file.tasks.some((one) => one.id === id)
+			? undefined
+			: this.#done.of(id);
 	}
 
 	/** The one with `id`, or the sentence that says there is none. */
@@ -364,9 +561,25 @@ export class TaskStore {
 		const found = this.escalation(id);
 		if (found === undefined)
 			throw new EscalationError(
-				`there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
+				this.wasClosed(id)
+					? `esc=${String(id)} is already closed: nothing changed (its question and answer are in the decision log: decisions search esc=${String(id)}).`
+					: `there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
 		return found;
+	}
+
+	/**
+	 * Whether `id` was an escalation that is closed now: ids are given in
+	 * order (`nextEscalation`), so one below the counter that the store no
+	 * longer holds was closed and removed.
+	 */
+	wasClosed(id: number): boolean {
+		return (
+			Number.isInteger(id) &&
+			id >= 1 &&
+			id < this.#file.nextEscalation &&
+			!this.#file.escalations.some((one) => one.id === id && isPending(one))
+		);
 	}
 
 	/** A task's escalations, oldest first. */
@@ -429,10 +642,13 @@ export class TaskStore {
 		const open = this.#file.tasks
 			.filter((one) => one.done === undefined)
 			.map((one) => one.id);
-		const placed = (this.#file.queue ?? []).filter((id) => open.includes(id));
+		const isOpen = new Set(open);
+		const placed = new Set(
+			(this.#file.queue ?? []).filter((id) => isOpen.has(id)),
+		);
 		return [
-			...new Set(placed),
-			...open.filter((id) => !placed.includes(id)).sort((a, b) => a - b),
+			...placed,
+			...open.filter((id) => !placed.has(id)).sort((a, b) => a - b),
 		];
 	}
 
@@ -510,6 +726,12 @@ export class TaskStore {
 			],
 			now,
 		);
+		// A gate put before the new task is checked as one added.
+		refuseGates(
+			file,
+			(request.after ?? []).filter((one) => !isTaskRef(one)).map(refId),
+			this.#assignedToMe,
+		);
 		if (request.deadline !== undefined)
 			file = deadlineIn(file, id, request.deadline, now);
 		// The one place a task is made: whatever made it (`task new`, the
@@ -558,6 +780,26 @@ export class TaskStore {
 		this.#replace({ ...task, queuedStart: start });
 	}
 
+	/**
+	 * The person's pin on task `id` (`Task.pinned`): set or taken off. Not
+	 * a change of its substance: no rev.
+	 */
+	setPinned(id: number, pinned: boolean): void {
+		const task = this.requireTask(id);
+		if (!pinned) {
+			if (task.pinned === undefined) return;
+			const { pinned: _dropped, ...rest } = task;
+			this.#replace(rest);
+			return;
+		}
+		if (task.done !== undefined)
+			throw new PlanError(
+				`task #${String(id)} is done: there is nothing to pin.`,
+			);
+		if (task.pinned === true) return;
+		this.#replace({ ...task, pinned: true });
+	}
+
 	markDeadlineEscalated(id: number, escalation: number): void {
 		const task = this.task(id);
 		if (task?.deadline === undefined) return;
@@ -568,16 +810,39 @@ export class TaskStore {
 	}
 
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
-	addEdges(edges: readonly PlanEdge[], now: number): void {
+	addEdges(requested: readonly PlanEdge[], now: number): void {
+		// After a done task let go of: satisfied already, nothing to hold.
+		// Before one: refused, as before any done task.
+		const letGo = (ref: NodeRef) =>
+			isTaskRef(ref) && this.closedTask(refId(ref)) !== undefined;
+		for (const edge of requested)
+			if (letGo(edge.to))
+				throw new PlanError(
+					`task #${String(refId(edge.to))} is done: nothing can come before it now.`,
+				);
+		const edges = requested.filter((edge) => !letGo(edge.from));
+		if (edges.length === 0) return;
 		const file = withEdges(this.#file, edges, now);
 		refuseGatesOnAsked(this.#file, file);
-		// A gate put before a task (or a task after one) may not wait on
-		// that task's own work.
+		// A gate put before a task (or a task after one) may not have that
+		// task's own work as its satisfier.
 		refuseSelfHeld(
 			file,
 			file.gates
 				.filter((one) => this.#selfHeldNow(one.id) === undefined)
 				.map((one) => one.id),
+			this.#assignedToMe,
+		);
+		// A gate put before more work is checked as one added.
+		refuseGates(
+			file,
+			[
+				...new Set(
+					edges
+						.filter((one) => !isTaskRef(one.from))
+						.map((one) => refId(one.from)),
+				),
+			],
 			this.#assignedToMe,
 		);
 		this.#commit(file);
@@ -686,6 +951,7 @@ export class TaskStore {
 		);
 		refuseGatesOnAsked(this.#file, file);
 		refuseSelfHeld(file, [id], this.#assignedToMe);
+		refuseGates(file, [id], this.#assignedToMe);
 		this.#commit(file);
 		return gate;
 	}
@@ -959,7 +1225,14 @@ export class TaskStore {
 		id: number,
 		among?: (agent: TaskAgent) => boolean,
 	): TaskAgentPick | undefined {
-		return pickTaskAgent(this.requireTask(id), this.#file.escalations, among);
+		const closed = this.#closed?.of(id) ?? [];
+		return pickTaskAgent(
+			this.requireTask(id),
+			closed.length === 0
+				? this.#file.escalations
+				: [...closed, ...this.#file.escalations],
+			among,
+		);
 	}
 
 	// --- escalations ---------------------------------------------------------------
@@ -970,12 +1243,10 @@ export class TaskStore {
 		now: number,
 		options: RaiseOptions = {},
 	): Escalation {
-		const { file, escalation } = raiseEscalation(
-			this.#file,
-			request,
-			now,
-			options,
-		);
+		const { file, escalation } = raiseEscalation(this.#file, request, now, {
+			...options,
+			closedTask: (id) => this.closedTask(id),
+		});
 		this.#commit(file);
 		return escalation;
 	}
@@ -993,6 +1264,7 @@ export class TaskStore {
 		/** Answered by DevHub's handler or router for the person: recorded on it. */
 		by?: EscalationAnsweredBy,
 	): { readonly escalation: Escalation; readonly outcome: AnswerOutcome } {
+		this.requireEscalation(id);
 		const result = answerInFile(this.#file, id, markdown, now, heads);
 		if (result.outcome.kind === "unchanged")
 			return { escalation: result.escalation, outcome: result.outcome };
@@ -1094,6 +1366,8 @@ export class TaskStore {
 	}
 
 	#replace(next: Task): Task {
+		// A done task let go is its record's now: nothing is written back.
+		if (!this.#file.tasks.some((one) => one.id === next.id)) return next;
 		this.#commit({
 			...this.#file,
 			tasks: this.#file.tasks.map((one) => (one.id === next.id ? next : one)),
@@ -1104,14 +1378,48 @@ export class TaskStore {
 	#commit(file: TasksFile): void {
 		// A gate that holds nothing goes the moment it does, whatever made it
 		// so (a task done, an edge removed, a question releasing it).
-		const next: TasksFile = {
+		let next: TasksFile = {
 			...withoutEmptyGates(file, latestMoment(file), this.#file),
 			version: TASKS_FILE_VERSION,
 		};
-		if (this.path !== undefined)
-			this.io.write(this.path, `${JSON.stringify(next, null, 1)}\n`);
+		// Closed ones go to their record and leave: the store holds the
+		// questions still asked, the decision log the past ones.
+		if (this.#closed !== undefined) {
+			const pruned = withoutClosed(next);
+			if (pruned.closed.length > 0) {
+				this.#closed.record(pruned.closed);
+				next = pruned.file;
+			}
+		}
+		// Done tasks nothing open reads go to their record and leave: the
+		// store holds the work still open.
+		if (this.#done !== undefined) {
+			const pruned = withoutDone(next);
+			if (pruned.closed.length > 0) {
+				this.#done.record(pruned.closed);
+				next = pruned.file;
+			}
+		}
 		this.#file = next;
+		if (this.path !== undefined) {
+			if (this.io.later === undefined) this.flush(true);
+			else if (!this.#unwritten) {
+				this.#unwritten = true;
+				this.io.later(() => this.flush());
+			}
+		}
 		for (const listener of this.#listeners) listener();
+	}
+
+	/**
+	 * Write the latest file now if a change is waiting (DevHub quitting:
+	 * nothing is lost). The file is the store as it stands, so a burst
+	 * written once ends exactly where writing each change would have.
+	 */
+	flush(force = false): void {
+		if (this.path === undefined || (!force && !this.#unwritten)) return;
+		this.#unwritten = false;
+		this.io.write(this.path, `${JSON.stringify(this.#file, null, 1)}\n`);
 	}
 }
 

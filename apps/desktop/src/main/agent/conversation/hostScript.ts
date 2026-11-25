@@ -206,9 +206,15 @@ export const STREAM_EXIT = {
 /** How long a stream waits for a host that has not written its `pid` yet. */
 export const HOST_START_SECONDS = 30;
 
+/** How often a stream looks for its host's start and end: once a second. */
+export const STREAM_POLL_TENTHS = 10;
+
 /**
  * Follow the journal from a byte offset. `$1` is the state directory, `$2`
- * the number of bytes already read.
+ * the number of bytes already read, `$3` how often the two waits below look,
+ * in tenths of a second (`STREAM_POLL_TENTHS`; the tests look more often, so
+ * that a host's start and end are not each a second of every test). The
+ * start wait stays `HOST_START_SECONDS` long whatever the interval.
  *
  * `tail -f` is the follower, and it is fast where it can be (kqueue on macOS,
  * inotify on GNU) and a one-second poll on busybox. Beside it runs a watchdog,
@@ -231,7 +237,11 @@ export const HOST_START_SECONDS = 30;
 export const STREAM_SCRIPT = `set -u
 D=$1
 N=$2
+T=\${3:-${STREAM_POLL_TENTHS}}
 say() { printf 'devhub-agent-stream: %s\\n' "$*" >&2; }
+# A whole second is said as one: a \`sleep\` that takes no fraction still takes it.
+if [ $((T % 10)) -eq 0 ]; then P=$((T / 10)); else P=$((T / 10)).$((T % 10)); fi
+nap() { sleep "$P" 2>/dev/null || sleep 1; }
 n=0
 while [ ! -f "$D/pid" ]; do
   [ -d "$D" ] || { say "there is no host state at $D"; exit ${STREAM_EXIT.stateMissing}; }
@@ -240,9 +250,9 @@ while [ ! -f "$D/pid" ]; do
     exit ${STREAM_EXIT.notStarted}
   fi
   n=$((n + 1))
-  [ "$n" -le ${HOST_START_SECONDS} ] ||
+  [ $((n * T)) -le $((${HOST_START_SECONDS} * 10)) ] ||
     { say "the host in $D did not start within ${HOST_START_SECONDS} seconds"; exit ${STREAM_EXIT.notStarted}; }
-  sleep 1
+  nap
 done
 pid=$(cat "$D/pid") || { say "the host's pid in $D cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
 s=$(wc -c <"$D/out") || { say "the journal $D/out cannot be read"; exit ${STREAM_EXIT.stateMissing}; }
@@ -263,7 +273,7 @@ while :; do
     { say "the journal $D/out went from $last to $s bytes: it was truncated or replaced"; stop ${STREAM_EXIT.truncated}; }
   last=$s
   kill -0 "$t" 2>/dev/null || { say "tail stopped following $D/out"; stop ${STREAM_EXIT.tailStopped}; }
-  sleep 1
+  nap
 done
 `;
 

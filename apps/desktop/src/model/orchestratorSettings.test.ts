@@ -12,6 +12,7 @@ const interpretConfig = (document: Record<string, unknown>) =>
 import {
   DEFAULT_ORCHESTRATOR,
   autoOffDue,
+  blockingLaneOf,
   nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
   eventAllowed,
@@ -218,6 +219,47 @@ describe("[orchestrator] settings", () => {
     expect(configDocument(defaultConfig())["orchestrator"]).toEqual({
       event_prompt: DEFAULT_ORCHESTRATOR.event_prompt,
     });
+  });
+
+  it("reads the blocking lanes, none by default, writes them back, and matches them by name ignoring case", () => {
+    expect(defaultConfig().orchestrator.blocking_lanes).toEqual([]);
+    const config = interpretConfig({
+      orchestrator: { blocking_lanes: ["Waiting on review", "Blocked"] },
+    });
+    expect(config.orchestrator.blocking_lanes).toEqual([
+      "Waiting on review",
+      "Blocked",
+    ]);
+    expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
+    expect(configDocument(config)["orchestrator"]).toMatchObject({
+      blocking_lanes: ["Waiting on review", "Blocked"],
+    });
+    expect(() =>
+      interpretConfig({ orchestrator: { blocking_lanes: "Blocked" } }),
+    ).toThrow();
+    expect(() =>
+      interpretConfig({ orchestrator: { blocking_lanes: [1] } }),
+    ).toThrow();
+    expect(
+      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, blocking_lanes: [" "] }),
+    ).toBe("blocking_lanes");
+    expect(defaultConfig().orchestrator.in_progress_lane).toBeUndefined();
+    const moving = interpretConfig({
+      orchestrator: { in_progress_lane: "In Progress" },
+    });
+    expect(moving.orchestrator.in_progress_lane).toBe("In Progress");
+    expect(configDocument(moving)["orchestrator"]).toMatchObject({
+      in_progress_lane: "In Progress",
+    });
+    expect(() =>
+      interpretConfig({ orchestrator: { in_progress_lane: 1 } }),
+    ).toThrow();
+    expect(
+      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, in_progress_lane: " " }),
+    ).toBe("in_progress_lane");
+    expect(blockingLaneOf([" blocked "], ["Blocked"])).toBe(" blocked ");
+    expect(blockingLaneOf(["In Progress"], ["Blocked"])).toBeUndefined();
+    expect(blockingLaneOf(["Blocked"], [])).toBeUndefined();
   });
 
   it("reads the quiet lanes, by name or with the option's id, and writes them back as they were", () => {

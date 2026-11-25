@@ -38,7 +38,16 @@
 #               docs/visual-stability.md): the app from this checkout under
 #               xvfb-run, each scenario recorded frame by frame at 6x and 1x
 #               CPU throttling and checked for intermediate forms. Fetches
-#               its pinned Neovim plugins on first use.             test-stability
+#               its pinned Neovim plugins on first use. About an hour, so
+#               NOT in a bare run: name it or `pnpm test:stability`. test-stability
+#
+# The test stages run on one worker (vitest's --maxWorkers=1, go's -p 1):
+# other agents run their own suites on the same machine at the same time, so
+# the run is made short by what it waits for, not by taking more cores. fmt
+# and lint keep a cache (node_modules/.cache) and look again only at what
+# changed. vitest runs its files in three shared workers rather than one
+# per file, and puts back between files what a file can leave behind
+# (apps/desktop/vite.config.ts, testFiles()).
 #
 # Under root, the test stages run as the unprivileged user `devhub-test`
 # (created by `provision`): tests that make a directory unwritable and expect a
@@ -53,6 +62,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OS="$(uname -s)"
 ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app stability)
+# stability takes about an hour, so a bare run leaves it out; name it
+# (`pnpm test:stability`) to run it.
+DEFAULT_STAGES=(provision fmt lint typecheck vitest pty scripts cli app)
 
 STOP=0
 NO_PROVISION=0
@@ -72,7 +84,7 @@ for arg in "$@"; do
 	esac
 done
 if [ ${#STAGES[@]} -eq 0 ]; then
-	STAGES=("${ALL_STAGES[@]}")
+	STAGES=("${DEFAULT_STAGES[@]}")
 	[ "$NO_PROVISION" = 1 ] && STAGES=("${STAGES[@]:1}")
 fi
 
@@ -310,7 +322,19 @@ provision() {
 stage_vitest() {
 	prepare_test_user || return 1
 	(cd apps/desktop && pnpm run build:devhub-cli && pnpm run build:binaries) || return 1
-	(cd apps/desktop && as_test_user node_modules/.bin/vitest run)
+	# Two runs side by side, each on one worker: the files that mostly wait on
+	# a real tmux, ssh, git or Neovim (the `waiting` project,
+	# apps/desktop/vite.config.ts) beside everything else, which computes.
+	local vitest=(node_modules/.bin/vitest run --pool=threads --maxWorkers=1 --minWorkers=1 --reporter=default --reporter=json)
+	(cd apps/desktop && as_test_user "${vitest[@]}" --project waiting --outputFile.json="$LOG_DIR/vitest-waiting.json") >"$LOG_DIR/vitest-waiting.log" 2>&1 &
+	local waiting=$!
+	(cd apps/desktop && as_test_user "${vitest[@]}" --project node --project mocked --project page --outputFile.json="$LOG_DIR/vitest.json")
+	local rest=$?
+	wait "$waiting"
+	local waited=$?
+	echo "--- the waiting project ($LOG_DIR/vitest-waiting.log)"
+	cat "$LOG_DIR/vitest-waiting.log"
+	[ "$rest" -eq 0 ] && [ "$waited" -eq 0 ]
 }
 
 stage_pty() {
@@ -330,8 +354,8 @@ stage_scripts() {
 stage_cli() {
 	prepare_test_user || return 1
 	(cd cli && test -z "$(gofmt -l .)") || { (cd cli && gofmt -l .); return 1; }
-	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go vet ./...) || return 1
-	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go test -count=1 ./...)
+	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go vet -p 1 ./...) || return 1
+	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go test -p 1 -count=1 ./...)
 }
 
 stage_app() {

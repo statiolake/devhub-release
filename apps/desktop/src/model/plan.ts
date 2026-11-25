@@ -88,6 +88,7 @@ import {
   type GateCondition,
   type Satisfier,
 } from "./gateConditions.js";
+import { blockingLaneOf } from "./orchestratorSettings.js";
 
 // --- the pieces ------------------------------------------------------------------
 
@@ -164,8 +165,8 @@ export interface Gate {
 /**
  * Whether `gate` is a lane gate: its conditions are `lane-left:` (a card
  * the person parked in a quiet lane, `gateConditions.ts`). Never stalled,
- * never asked about, and not released by an escalation; its conditions
- * are the self-held rule's one exception.
+ * never asked about, and not released by an escalation; the gate rule
+ * allows it by its card's lane alone (`gateRefusal`).
  */
 export function isLaneGate(gate: Pick<Gate, "conditions">): boolean {
   return gate.conditions.some((one) => one.kind === "lane-left");
@@ -213,10 +214,35 @@ export interface PlanInput {
     | { readonly keys: readonly string[] }
     | { readonly unknown: string }
     | undefined;
+  /**
+   * The item at `key` as GitHub was last read: its assignees' logins
+   * (undefined: not read) and its lanes (Status names) on the Projects it
+   * is on. Undefined: not read.
+   */
+  readonly itemFacts?: (key: string) =>
+    | {
+        readonly assignees?: readonly string[];
+        readonly lanes: readonly string[];
+      }
+    | undefined;
+  /** `[orchestrator] blocking_lanes`: where a gate may wait. */
+  readonly blockingLanes?: () => readonly string[];
+  /** Whether the item at `key` is in a quiet lane (`quiet_lanes`). */
+  readonly inQuietLane?: (key: string) => boolean;
+  /** False: the gate rule is not applied (a test's world with no board). */
+  readonly gateRule?: () => boolean;
 }
 
-/** What the self-held rule reads from GitHub: assignment and the items' units. */
-export type Ownership = Pick<PlanInput, "assignedToMe" | "linkedTo">;
+/** What the gate rule reads from GitHub and settings (`Plan.gateRefusal`). */
+export type Ownership = Pick<
+  PlanInput,
+  | "assignedToMe"
+  | "linkedTo"
+  | "itemFacts"
+  | "blockingLanes"
+  | "inQuietLane"
+  | "gateRule"
+>;
 
 export class PlanError extends Error {
   override readonly name = "PlanError";
@@ -512,19 +538,10 @@ export class Plan {
   }
 
   /**
-   * Why gate `id` would deadlock, if it would: a condition on an Issue or
-   * pull request assigned to the person (or that pull request's checks,
-   * which follow it) — they move it themselves, so waiting on it waits
-   * forever — or a satisfier that is the task it holds or one after it.
-   * Whether a task links the item does not matter (the person: 「pr や
-   * issue の変化を待つゲート、issue のアサインが自分にないときは許容しよう。
-   * 自分にあるアサインされたのを待つのだけはデッドロックだから禁止」):
-   * someone else's Issue or pull request is a legitimate wait. An item not
-   * read yet is accepted, and the gate holds nothing from the read that
-   * finds it assigned (the task is runnable, and driven as such) — and
-   * holds again if it is unassigned. A `lane-left:` condition keeps its own
-   * rules: it waits on the person moving a card. Its satisfier is still
-   * checked.
+   * Why gate `id` would deadlock, if it would: a satisfier that is the task
+   * it holds or one after it. Read whenever the plan is (a gate like that
+   * holds nothing, `satisfied`); what a gate may wait on is checked once,
+   * when it is added (`gateRefusal`).
    */
   selfHeld(id: number): string | undefined {
     const known = (this.#selfHeld ??= new Map()).get(id);
@@ -549,39 +566,73 @@ export class Plan {
           ? `its satisfier (--by task=${String(gate.by.task)}) is the task it holds`
           : `its satisfier (--by task=${String(gate.by.task)}) comes after the task it holds (task=${String(refId(after))})`;
     }
+    return undefined;
+  }
+
+  /**
+   * Why gate `id` may not be added, if it may not (the gate rule; the
+   * person: 「外部ゲートをつけられるのは、自分以外の誰かにタスクのアサインを
+   * 変更した or 設定で指定したblocking_lanesにあるときのみ可能とする」,
+   * then: every gate on an Issue or pull request, whatever its kind). Each
+   * of its conditions on an Issue or pull request must be on one that, as GitHub was last read, is
+   * assigned to someone other than the person — its unit (the Issue and
+   * the pull requests linked to it, as GitHub says, and a task's pull
+   * requests with its Issues) has assignees and none of them is the
+   * person — or is in a blocking lane (`[orchestrator] blocking_lanes`,
+   * `blockingLaneOf`) on any Project. A lane gate (`lane-left:`) is
+   * allowed by the lane alone: it parks a card, and its assignee is not
+   * what it waits on. A condition on no item (`cmd:`, `time:`,
+   * `external:`) is not the rule's: it may be added freely. Unknown facts (not read, links not given
+   * in full) refuse. Checked when a gate is added or put before more work,
+   * never after: a gate the rule held for stays.
+   */
+  gateRefusal(id: number): string | undefined {
+    const gate = this.#gates.get(id);
+    if (gate === undefined || gate.satisfied !== undefined) return undefined;
+    // Nothing wired to read cards from (no GitHub source): no rule to apply.
+    if (this.input.itemFacts === undefined || this.input.gateRule?.() === false)
+      return undefined;
+    for (const condition of gate.conditions)
+      if (condition.kind === "changed" || condition.kind.startsWith("checks"))
+        return `${condition.kind}: is gone: a change to an Issue or pull request is notified as it is, not waited on`;
+    // The cards it holds: those of the tasks after it, and the one a lane
+    // gate names.
+    const keys = new Set<string>();
+    for (const after of this.succs(gateRef(id))) {
+      if (!isTaskRef(after)) continue;
+      for (const link of this.#tasks.get(refId(after))?.links ?? []) {
+        const key = itemKey(link);
+        if (key !== undefined) keys.add(key);
+      }
+    }
+    for (const condition of gate.conditions)
+      if (condition.kind === "lane-left") {
+        const key = itemKey(condition.item);
+        if (key !== undefined) keys.add(key);
+      }
+    if (keys.size === 0)
+      return "it holds no Issue or pull request (the task has no card linked): a gate is added only for a card in a blocking or quiet lane";
+    const blocking = this.input.blockingLanes?.() ?? [];
+    let allQuiet = true;
+    for (const key of keys) {
+      const facts = this.input.itemFacts?.(key);
+      if (facts === undefined)
+        return `it waits for ${key}, which GitHub has not been read for yet: its lane is not known`;
+      const quiet = this.input.inQuietLane?.(key) === true;
+      if (!quiet) allQuiet = false;
+      if (!quiet && blockingLaneOf(facts.lanes, blocking) === undefined)
+        return `${key} is in neither a blocking lane nor a quiet lane (its lanes: ${facts.lanes.join(", ") || "none"}; blocking_lanes: ${blocking.join(", ") || "none"})`;
+    }
     for (const condition of gate.conditions) {
-      // A card leaving a quiet lane keeps its own rules.
-      if (!("item" in condition) || condition.kind === "lane-left") continue;
-      const key = itemKey(condition.item);
-      if (key === undefined) continue;
-      if (this.input.assignedToMe?.(key) === true)
-        return `it waits on ${condition.item}, which is assigned to you: you move it yourself, so waiting on it is a deadlock`;
-      // An Issue and the pull requests linked to it are one unit: GitHub's
-      // links, and the task's pull requests with its Issues.
-      const linked = this.input.linkedTo?.(key);
-      const unit = new Set(
-        linked !== undefined && "keys" in linked ? linked.keys : [],
-      );
-      for (const task of this.#tasks.values())
-        if (
-          task.done === undefined &&
-          (task.links ?? []).some((one) => itemKey(one) === key)
-        )
-          for (const one of task.links ?? []) {
-            // The task's pull requests with its Issues, not Issue with Issue.
-            const other = itemKey(one);
-            if (
-              other !== undefined &&
-              other.includes("/pull/") !== key.includes("/pull/")
-            )
-              unit.add(other);
-          }
-      unit.delete(key);
-      for (const other of unit)
-        if (this.input.assignedToMe?.(other) === true)
-          return `it waits on ${condition.item}, which is one unit with ${other} (an Issue and the pull requests linked to it are one), assigned to you: you move it yourself, so waiting on it is a deadlock`;
-      if (linked !== undefined && "unknown" in linked)
-        return `it waits on ${condition.item}, whose linked Issues and pull requests are not known (${linked.unknown}): one of them may be assigned to you, so it is refused until GitHub reads them`;
+      const ok =
+        condition.kind === "cmd" ||
+        condition.kind === "external" ||
+        (allQuiet &&
+          (condition.kind === "time" || condition.kind === "lane-left"));
+      if (!ok)
+        return allQuiet
+          ? `${condition.kind}: is not allowed`
+          : `${condition.kind}: is not allowed for a card in a blocking lane: only cmd: and external: (what is waited for must be clear); time: and lane-left: only for a card in a quiet lane`;
     }
     return undefined;
   }

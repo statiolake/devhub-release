@@ -925,6 +925,9 @@ describe("the commands that need nothing at all", () => {
 		expect(run("open_task_manager", nothing)).toEqual({
 			kind: "open-task-manager",
 		});
+		expect(run("open_token_manager", nothing)).toEqual({
+			kind: "open-token-manager",
+		});
 		expect(run("install_cli", nothing)).toEqual({ kind: "install-cli" });
 		expect(run("restart_terminals", nothing)).toEqual({
 			kind: "restart-terminals",
@@ -1151,7 +1154,10 @@ describe("the order every cycle walks", () => {
 		return [scratch, ...rows].flatMap((workspace): NavigationContext[] => [
 			{ kind: "workspace", workspaceId: workspace.id },
 			...workspace.agents.map(
-				(one): NavigationContext => ({ kind: "agent", agentId: one.id }),
+				(one): NavigationContext => ({
+					kind: "agent",
+					agentId: one.id,
+				}),
 			),
 		]);
 	}

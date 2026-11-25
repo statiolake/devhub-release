@@ -1572,3 +1572,30 @@ describe("managed: one flag, for Agents and Workspaces", () => {
     expect(model.snapshot().revision).toBe(after);
   });
 });
+
+describe("the agent roster", () => {
+  it("names every Agent and its Workspace as the snapshot does, without building one", () => {
+    const model = modelWith([WS_A, "/tmp/a"], [WS_B, "/tmp/b"]);
+    model.addAgent(WS_A, AG_A, codex, "tui");
+    model.addAgent(WS_A, AG_B, codex, "tui");
+    model.addAgent(
+      model.scratchWorkspaceId,
+      agentId("550e8400-e29b-41d4-a716-4466554400a2"),
+      codex,
+      "tui",
+    );
+    const fromSnapshot = model.snapshot().workspaces.flatMap((workspace) =>
+      workspace.agents.map((agent) => ({
+        id: agent.id,
+        name: agent.displayName,
+        workspaceId: workspace.id,
+        workspaceLabel: workspace.label,
+        status: agent.status,
+        stopping: agent.controlState.kind !== "running",
+        queued: agent.injection.queued,
+        maintenance: agent.maintenance === true,
+      })),
+    );
+    expect(model.agentRoster()).toEqual(fromSnapshot);
+  });
+});

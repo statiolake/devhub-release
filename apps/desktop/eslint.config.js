@@ -48,7 +48,7 @@ export default tseslint.config(
   {
     // The visual-stability suite: a Node driver (test/stability/*.mjs), and
     // the recorder it injects into the app's pages, which runs in a browser.
-    files: ["test/stability/**/*.mjs"],
+    files: ["test/stability/**/*.mjs", "test/perf/**/*.mjs"],
     languageOptions: { globals: { ...globals.node } },
   },
   {

@@ -52,6 +52,10 @@ import {
 	type TokenView,
 } from "../../../ipc/tokenUsage.js";
 import { parseSince, parseUntil, type TokenSince } from "./tokens.js";
+import {
+	CPU_PROFILE_DEFAULT_SECONDS,
+	CPU_PROFILE_MAX_SECONDS,
+} from "../../diagnostics/cpuProfile.js";
 
 export type AgentWaitUntil = "idle" | "waiting" | "any";
 
@@ -403,6 +407,8 @@ export type TellCommand =
 	 * reaching a terminal.
 	 */
 	| { readonly verb: "debug-keys" }
+	/** Main's CPU profile for `seconds` (`diagnostics/cpuProfile.ts`), its path said. */
+	| { readonly verb: "debug-cpu-profile"; readonly seconds: number }
 	/**
 	 * Who used how many tokens (`tokens.ts`): `usage` with `--by`, `--since`,
 	 * `--until`, `--cache` or `--tokens`.
@@ -1092,6 +1098,10 @@ app
                                    (the page, the pty host, tmux's replies,
                                    main) - run it when keys stop reaching a
                                    terminal; keys are named, text is not kept
+  debug cpu-profile [seconds]      record main's CPU for seconds (10; 1-120)
+                                   and print the .cpuprofile's path (in the
+                                   log folder; nothing leaves the machine) -
+                                   run it while DevHub is slow, and send it
   notify <text>                    show a notification in DevHub
   link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
        | escalation <id> | orchestrator | session <session>
@@ -1233,11 +1243,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    refused when it is not in one, met when
                                    it leaves; alone on its gate, --by the
                                    person by default, never stalled).
-                                   An Issue or pull request assigned to
-                                   you (or its checks) is refused: you
-                                   move it, so waiting on it deadlocks;
-                                   one not assigned to you is a fair wait,
-                                   linked to the task or not.
+                                   A gate on an Issue or pull request (any
+                                   kind, its linked unit included) is
+                                   added only when it is assigned to
+                                   someone other than you, or is in a lane
+                                   of [orchestrator] blocking_lanes; a lane
+                                   gate only in such a lane. Gates on no
+                                   Issue or pull request are free.
                                    --by is required (a time
                                    alone is the clock's): agent=<a>,
                                    task=<t>, or a party ('human: review',
@@ -1900,9 +1912,25 @@ function parseVerb(args: readonly string[]): TellCommand {
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "board" };
 		case "debug": {
-			const [what] = positionals(readFlags(args.slice(1), NO_FLAGS), ["keys"]);
-			if (what !== "keys")
-				throw new Refusal(`debug takes keys; not ${String(what)}.`);
+			const flags = readFlags(args.slice(1), NO_FLAGS);
+			const what = flags.positional[0];
+			if (what === "cpu-profile") {
+				const rest = flags.positional.slice(1);
+				if (rest.length > 1)
+					throw new Refusal(`unexpected ${JSON.stringify(rest[1])}.`);
+				return {
+					verb: "debug-cpu-profile",
+					seconds:
+						rest[0] === undefined
+							? CPU_PROFILE_DEFAULT_SECONDS
+							: count(rest[0], "cpu-profile", 1, CPU_PROFILE_MAX_SECONDS),
+				};
+			}
+			const [keys] = positionals(flags, ["keys"]);
+			if (keys !== "keys")
+				throw new Refusal(
+					`debug takes keys or cpu-profile; not ${String(keys)}.`,
+				);
 			return { verb: "debug-keys" };
 		}
 		case "status": {
@@ -2802,7 +2830,7 @@ function parseGate(
 			const until = gateConditions(flags);
 			if (until.length === 0)
 				throw new Refusal(
-					"task gate new needs --until <condition> (changed:, checks-passed:, checks-failed:, cmd:, time:, external:, lane-left:).",
+					"task gate new needs --until <condition> (cmd:, time:, external:, lane-left:).",
 				);
 			if (before.length === 0)
 				throw new Refusal(

@@ -77,6 +77,8 @@ export interface GraphNode {
   /** Its deadline at risk. */
   readonly risk?: "behind" | "late" | "overdue";
   readonly unplaced: boolean;
+  /** Pinned by the person (`TaskWire.pinned`): goes as in full in any mode. */
+  readonly pinned?: true;
   /** Gates before it that wait only on its own work: they hold nothing. */
   readonly voidGates?: readonly number[];
   /** Its own deadline, else the latest finish derived for it. */
@@ -150,6 +152,7 @@ export function planGraph(
           ? { risk }
           : {}),
         unplaced: task.plan.unplaced === true,
+        ...(task.pinned === true ? { pinned: true as const } : {}),
         ...(task.plan.voidGates === undefined
           ? {}
           : { voidGates: task.plan.voidGates }),
