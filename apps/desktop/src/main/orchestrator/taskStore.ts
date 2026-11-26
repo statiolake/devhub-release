@@ -27,6 +27,8 @@
  * to one open task at most), writes and tells.
  */
 
+import type { TaskReview } from "../../model/reviewLoop.js";
+import type { LinkPlace } from "../../model/tasks.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -39,6 +41,7 @@ import {
 	EscalationError,
 	isPending,
 	resolveEscalation,
+	returnEscalation,
 	withdrawEscalation,
 	type Escalation,
 	type EscalationAnsweredBy,
@@ -102,6 +105,7 @@ import {
 } from "../../model/plan.js";
 import {
 	activateWaiting,
+	releaseScreened,
 	answerInFile,
 	raiseEscalation,
 	refuseGatesOnAsked,
@@ -214,8 +218,8 @@ function refuseSelfHeld(
 
 /**
  * The gate rule (`Plan.gateRefusal`), for gates in `ids` being added or
- * put before more work: a gate waits only on an Issue or pull request
- * assigned to someone other than the person, or in a blocking lane.
+ * put before more work: each task a gate holds is blocked by its cards, or
+ * has none; `changed:` only outside its own cards.
  */
 export function refuseGates(
 	file: TasksFile,
@@ -231,11 +235,37 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 export function gateRuleWords(id: number, why: string): string {
-	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task whose cards (Issues and pull requests) are all in a blocking lane ([orchestrator] blocking_lanes) or a quiet lane ([orchestrator.github] quiet_lanes). A blocking lane takes cmd: and external: gates only (what is waited for must be clear; no clock); a quiet lane takes cmd:, external:, time: and lane-left:. A change to an Issue or pull request is notified as it is: it is not waited on. Otherwise do not wait: keep the task runnable and keep working on it, or escalate (task.escalate) only if the next step is irreversible. Nothing was changed.`;
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (every card of its lane set — its Issues and pull requests, and what they reach — in a blocked lane ([orchestrator.github] blocked_lanes) or closed, at least one blocked) or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible. Nothing was changed.`;
 }
 
-/** A lane gate's satisfier when none is named: the person, who moves the card. */
-export const LANE_SATISFIER: Satisfier = { kind: "party", name: "human" };
+/** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
+export class DryRunPassed extends Error {
+	override readonly name = "DryRunPassed";
+}
+
+/** The ids of the stored gates with a `lane-left:` condition (gone: deleted on load). */
+function laneGateIds(parsed: unknown): number[] {
+	const gates =
+		typeof parsed === "object" && parsed !== null
+			? (parsed as Record<string, unknown>)["gates"]
+			: undefined;
+	if (!Array.isArray(gates)) return [];
+	return gates.flatMap((one: unknown) => {
+		if (typeof one !== "object" || one === null) return [];
+		const record = one as Record<string, unknown>;
+		const conditions = record["conditions"];
+		return Array.isArray(conditions) &&
+			conditions.some(
+				(each: unknown) =>
+					typeof each === "object" &&
+					each !== null &&
+					(each as Record<string, unknown>)["kind"] === "lane-left",
+			) &&
+			typeof record["id"] === "number"
+			? [record["id"]]
+			: [];
+	});
+}
 
 /**
  * Where the store's closed escalations go (`OrchestratorService`: the
@@ -439,6 +469,18 @@ export class TaskStore {
 				};
 			}
 			const file = tasksFromJson(parsed);
+			// Lane gates (`lane-left:`) are gone: a stored one is deleted.
+			const laneGates = laneGateIds(parsed);
+			if (laneGates.length > 0) {
+				const store = new TaskStore(path, io, file);
+				store.#commit(file);
+				store.flush();
+				return {
+					store,
+					refused: undefined,
+					migrated: `lane gates are gone: ${laneGates.map((id) => `gate=${String(id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
+				};
+			}
 			return { store: new TaskStore(path, io, file), refused: undefined };
 		} catch (error: unknown) {
 			if (
@@ -634,7 +676,7 @@ export class TaskStore {
 
 	/**
 	 * The plan order: every open task, once — the one priority list the run
-	 * queue, the graph's roots and saving's event queue read. What
+	 * queue and the graph's roots read. What
 	 * `task order` and `task new --rank-…` set first, then any open task not
 	 * placed yet (made before the list was kept), by id.
 	 */
@@ -800,6 +842,38 @@ export class TaskStore {
 		this.#replace({ ...task, pinned: true });
 	}
 
+	/**
+	 * Task `id`'s review loop (`Task.review`, `model/reviewLoop.ts`): set,
+	 * or dropped. Not a change of its substance: no rev.
+	 */
+	setReview(id: number, review: TaskReview | undefined): Task {
+		const task = this.requireTask(id);
+		if (review === undefined) {
+			if (task.review === undefined) return task;
+			const { review: _dropped, ...rest } = task;
+			return this.#replace(rest);
+		}
+		if (task.done !== undefined)
+			throw new PlanError(
+				`task #${String(id)} is done: its review loop is closed.`,
+			);
+		return this.#replace({ ...task, review });
+	}
+
+	/** What the bound agent `agentId` of task `id` was started for (`--purpose`). */
+	setAgentPurpose(id: number, agentId: string, purpose: string): void {
+		const task = this.task(id);
+		if (task === undefined) return;
+		const entry = task.agents.find((one) => one.agentId === agentId);
+		if (entry === undefined || entry.purpose === purpose) return;
+		this.#replace({
+			...task,
+			agents: task.agents.map((one) =>
+				one.agentId === agentId ? { ...one, purpose } : one,
+			),
+		});
+	}
+
 	markDeadlineEscalated(id: number, escalation: number): void {
 		const task = this.task(id);
 		if (task?.deadline === undefined) return;
@@ -896,29 +970,18 @@ export class TaskStore {
 		const conditions = request.conditions;
 		if (conditions.length === 0)
 			throw new GateConditionError(
-				"a gate needs what it waits for: --until <condition> (changed:, checks-passed:, cmd:, time:, external:).",
+				"a gate needs what it waits for: --until <condition> (cmd:, time:, external:, changed:).",
 			);
 		if (conditions.length > GATE_CONDITIONS_MAX)
 			throw new GateConditionError(
 				`a gate takes at most ${String(GATE_CONDITIONS_MAX)} --until (any of).`,
 			);
 		const timesOnly = conditions.every((one) => one.kind === "time");
-		const lanes = conditions.filter((one) => one.kind === "lane-left");
-		if (lanes.length > 0 && lanes.length < conditions.length)
-			throw new GateConditionError(
-				"lane-left: is a lane gate's alone: a gate waiting on cards leaving a quiet lane takes no other --until. Make the other wait a gate of its own.",
-			);
-		// A card leaves a quiet lane when the person moves it.
 		const by: Satisfier | undefined =
-			request.by ??
-			(timesOnly
-				? { kind: "clock" }
-				: lanes.length > 0
-					? LANE_SATISFIER
-					: undefined);
+			request.by ?? (timesOnly ? { kind: "clock" } : undefined);
 		if (by === undefined)
 			throw new GateConditionError(
-				"a gate names who satisfies it: --by agent=<id>, --by task=<t>, or a party outside DevHub (--by 'human: review', --by 'upstream maintainer'). Nobody driving it is what leaves work waiting for ever.",
+				"a gate names who satisfies it: --by agent=<id>, --by task=<t>, or a party outside DevHub (--by 'upstream maintainer'; never the person — ask them with an escalation). Nobody driving it is what leaves work waiting for ever.",
 			);
 		if (by.kind === "clock" && !timesOnly)
 			throw new GateConditionError(
@@ -1016,7 +1079,11 @@ export class TaskStore {
 			...this.#file,
 			gates: this.#file.gates.map((one) => (one.id === id ? next : one)),
 		};
-		if (edit.by !== undefined) refuseSelfHeld(file, [id], this.#assignedToMe);
+		if (edit.by !== undefined) {
+			refuseSelfHeld(file, [id], this.#assignedToMe);
+			const loop = planOf(file, this.#assignedToMe).satisfierLoop(id);
+			if (loop !== undefined) throw new PlanError(gateRuleWords(id, loop));
+		}
 		this.#commit(file);
 		return next;
 	}
@@ -1088,8 +1155,11 @@ export class TaskStore {
 		links: readonly string[],
 		labels: Readonly<Record<string, string>> | undefined,
 		now: number,
+		place?: LinkPlace,
 	): Task {
-		return this.#replace(linkTask(this.requireTask(id), links, labels, now));
+		return this.#replace(
+			linkTask(this.requireTask(id), links, labels, now, place),
+		);
 	}
 
 	/** DevHub's own link (`autoLinkTask`): no rev, nothing if nothing is new. */
@@ -1243,12 +1313,26 @@ export class TaskStore {
 		now: number,
 		options: RaiseOptions = {},
 	): Escalation {
-		const { file, escalation } = raiseEscalation(this.#file, request, now, {
-			...options,
-			closedTask: (id) => this.closedTask(id),
-		});
+		return this.raiseReplacing(request, now, options).escalation;
+	}
+
+	/** `raise`, with those it replaced (`--replaces`, `supersede`), withdrawn. */
+	raiseReplacing(
+		request: NewEscalation,
+		now: number,
+		options: RaiseOptions = {},
+	): {
+		readonly escalation: Escalation;
+		readonly withdrawn: readonly Escalation[];
+	} {
+		const { file, escalation, withdrawn } = raiseEscalation(
+			this.#file,
+			request,
+			now,
+			{ ...options, closedTask: (id) => this.closedTask(id) },
+		);
 		this.#commit(file);
-		return escalation;
+		return { escalation, withdrawn };
 	}
 
 	/**
@@ -1349,6 +1433,35 @@ export class TaskStore {
 		return next;
 	}
 
+	/** The router passes a worker's escalation to the person (`releaseScreened`). */
+	release(id: number, by: string, reason: string, now: number): Escalation {
+		const result = releaseScreened(this.#file, id, by, reason, now);
+		this.#commit(result.file);
+		return result.escalation;
+	}
+
+	/** The router sends a worker's escalation back to it (`returnEscalation`). */
+	sendBack(id: number, by: string, reason: string, now: number): Escalation {
+		const returned = returnEscalation(
+			this.requireEscalation(id),
+			by,
+			reason,
+			now,
+		);
+		this.#commit(
+			activateWaiting(
+				{
+					...this.#file,
+					escalations: this.#file.escalations.map((one) =>
+						one.id === id ? returned : one,
+					),
+				},
+				now,
+			),
+		);
+		return returned;
+	}
+
 	withdraw(id: number, note: string | undefined, now: number): Escalation {
 		const withdrawn = withdrawEscalation(this.requireEscalation(id), note, now);
 		this.#commit(
@@ -1375,7 +1488,29 @@ export class TaskStore {
 		return next;
 	}
 
+	/** Set while `dryRun` runs: the first write stops it, writing nothing. */
+	#dry = false;
+
+	/**
+	 * `fn` run as a check: every refusal it would give is thrown, and its
+	 * first write is not made (`DryRunPassed` stops it there). Whether it
+	 * got as far as writing. Synchronous only.
+	 */
+	dryRun(fn: () => void): boolean {
+		this.#dry = true;
+		try {
+			fn();
+			return false;
+		} catch (error: unknown) {
+			if (error instanceof DryRunPassed) return true;
+			throw error;
+		} finally {
+			this.#dry = false;
+		}
+	}
+
 	#commit(file: TasksFile): void {
+		if (this.#dry) throw new DryRunPassed();
 		// A gate that holds nothing goes the moment it does, whatever made it
 		// so (a task done, an edge removed, a question releasing it).
 		let next: TasksFile = {

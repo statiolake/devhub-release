@@ -7,7 +7,7 @@
  * — a toast, the session picker, a launch. A plain `Error` from this part of
  * main is kept for what DevHub did not expect, which is what the app shell's
  * catch-all title is for; a refusal written for the person thrown as one was
- * drawn as "The native app shell is unavailable." over its own words.
+ * drawn as "DevHub could not finish what it was doing." over its own words.
  *
  * Which kind a failure is decides only its title; the words that say what
  * happened are the raiser's, its detail.

@@ -1,17 +1,17 @@
 /**
- * DevHub's `ultralight` steps: one short natural-language question to the
- * `ultralight` trait's profile, as a one-shot CLI run with no session and
+ * DevHub's `quick_text` steps: one short natural-language question to the
+ * `quick_text` purpose's profile, as a one-shot CLI run with no session and
  * no tools to speak of — Claude Code's `-p`, Codex's `exec`. Today's one
  * use: which open escalations a person's worded answer touches
  * (`relatedPrompt`), so the `standard` handler is told of those only
  * (`OrchestratorService.answer`). Only an optimisation: any failure, or no
- * `ultralight` profile usable, and every open escalation goes instead.
+ * `quick_text` profile usable, and every open escalation goes instead.
  */
 
 import { execFile } from "node:child_process";
 import type { OtherEscalation } from "./events.js";
 
-/** The longest an `ultralight` step may take before it is given up on. */
+/** The longest a `quick_text` step may take before it is given up on. */
 export const QUICK_ASK_TIMEOUT_MS = 60_000;
 
 /** The part of a profile a one-shot run needs. */

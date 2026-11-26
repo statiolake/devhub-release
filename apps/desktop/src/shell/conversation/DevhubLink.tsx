@@ -15,7 +15,7 @@
  * with it, and a click goes where `navigate` says (`select_context` with
  * `reason: "explicit"`, the open-file routing, the board), never to the
  * system. A link that does not parse, or names nothing open — or a page with
- * no provider — is the author's text, as text, with a quiet 見つかりません.
+ * no provider — is the author's text, as text, with a quiet Not found.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -148,7 +148,7 @@ function Missing({
   return (
     <span className="devhub-link is-missing" data-href={href}>
       <span className="devhub-link-text">{children ?? href}</span>
-      <span className="devhub-link-missing">見つかりません</span>
+      <span className="devhub-link-missing">Not found</span>
     </span>
   );
 }
@@ -279,7 +279,7 @@ function SessionChip({
   return <Chip target={resolved.target} links={links} />;
 }
 
-/** A `devhub:` link in Markdown: a chip, or its text marked 見つかりません. */
+/** A `devhub:` link in Markdown: a chip, or its text marked Not found. */
 export function DevhubLink({
   href,
   children,

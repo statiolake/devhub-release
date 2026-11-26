@@ -86,10 +86,10 @@ describe("the plan review's schedule", () => {
 		return { run, sent, clock, later, reviews, store };
 	}
 
-	it("asks every half hour while a task is open in full, every two hours in saving", () => {
+	it("asks every half hour while a task is open, in full and saving alike", () => {
 		for (const [mode, every] of [
 			["full", 30 * MINUTE],
-			["saving", 120 * MINUTE],
+			["saving", 30 * MINUTE],
 		] as const) {
 			const { run, later, reviews, clock } = service(mode);
 			expect(run.nextReviewAt).toBe(clock.now + every);
@@ -183,85 +183,88 @@ describe("the plan review's schedule", () => {
 });
 
 describe("external gates: gate.check", () => {
-	it("asks the gates due together in one event, a line each, again every interval while unanswered, re-armed by an answer", () => {
-		const clock = { now: 0 };
-		const sent: string[] = [];
-		const run = new OrchestratorService({
-			store: TaskStore.inMemory(),
-			agents: () => [
-				{
-					id: "orch",
-					name: "orchestrator",
-					workspaceId: "w",
-					workspaceLabel: "w",
-					status: "idle",
-					stopping: false,
-				},
-			],
-			gateRule: () => false,
-			settings: () => ({
-				...DEFAULT_ORCHESTRATOR,
-				event_prompt: "{EVENT}",
-				events: ["*", "!timer.*", "!task.*"],
-			}),
-			invariant: () => ({ items: [], agents: [] }),
-			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
-			publish: () => undefined,
-			now: () => clock.now,
-			mode: "full",
-		});
-		run.assign("orch");
-		run.newTask({ title: "リリース" });
-		const external = (what: string, by: string) =>
-			run.newGate({
-				conditions: [{ kind: "external", what }],
-				by: { kind: "party", name: by },
-				before: [taskRef(1)],
-				expectMs: 30 * 24 * HOUR,
+	it.each(["full", "saving"] as const)(
+		"asks the gates due together in one event, a line each, again every interval while unanswered, re-armed by an answer (%s: the same timing)",
+		(mode) => {
+			const clock = { now: 0 };
+			const sent: string[] = [];
+			const run = new OrchestratorService({
+				store: TaskStore.inMemory(),
+				agents: () => [
+					{
+						id: "orch",
+						name: "orchestrator",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					},
+				],
+				gateRule: () => false,
+				settings: () => ({
+					...DEFAULT_ORCHESTRATOR,
+					event_prompt: "{EVENT}",
+					events: ["*", "!timer.*", "!task.*"],
+				}),
+				invariant: () => ({ items: [], agents: [] }),
+				startProblem: () => undefined,
+				deliver: (_agent, text) => sent.push(withoutStanding(text)),
+				publish: () => undefined,
+				now: () => clock.now,
+				mode,
 			});
-		// Armed at 0 and at 12 minutes: both fall due in the 30-minute slot.
-		external("Bob の承認", "human: Bob");
-		clock.now = 12 * MINUTE;
-		external("法務の OK", "human: legal");
-		const later = (ms: number) => {
-			clock.now += ms;
-			run.observe();
-			run.events.flush();
-		};
-		const checks = () => sent.filter((text) => text.includes("[gate.check]"));
-		later(17 * MINUTE);
-		expect(checks()).toHaveLength(0);
-		later(MINUTE + 1_000);
-		expect(checks()).toHaveLength(1);
-		const lines = checks()[0]!.split("\n");
-		expect(lines[0]).toMatch(
-			/^\[gate\.check\] — 外のこと \(DevHub からは見えないもの\) を待つゲート 2 件の確認の時期: 満たされていますか？ .*task gate pass G --note .*task gate wait G --note .*解決: /u,
-		);
-		expect(lines.slice(1)).toEqual([
-			expect.stringMatching(
-				/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: task=1。前回の確認: まだ一度もない。30分ごとに聞く。task gate pass 1 \/ task gate wait 1 --note "…"$/u,
-			),
-			expect.stringMatching(/^ {2}gate=2 「法務の OK」 by human: legal — /u),
-		]);
-		// gate 1 answered "still not": re-armed to its next slot (60m);
-		// gate 2 left unanswered: it stays due, and both go in the next one.
-		run.waitGate(1, "Slack を確認: まだ");
-		later(15 * MINUTE);
-		expect(checks()).toHaveLength(1);
-		later(15 * MINUTE);
-		expect(checks()).toHaveLength(2);
-		expect(checks()[1]).toContain("gate=1 「Bob の承認」");
-		expect(checks()[1]).toContain("「Slack を確認: まだ」");
-		expect(checks()[1]).toContain("gate=2 「法務の OK」");
-		expect(checks()[1]).toContain("前回の確認: まだ一度もない");
-		// Both answered: nothing more is asked.
-		run.passGate(2, "法務から OK");
-		run.waitGate(1, "まだ");
-		const count = checks().length;
-		later(20 * MINUTE);
-		expect(checks()).toHaveLength(count);
-	});
+			run.assign("orch");
+			run.newTask({ title: "リリース" });
+			const external = (what: string, by: string) =>
+				run.newGate({
+					conditions: [{ kind: "external", what }],
+					by: { kind: "party", name: by },
+					before: [taskRef(1)],
+					expectMs: 30 * 24 * HOUR,
+				});
+			// Armed at 0 and at 12 minutes: both fall due in the 30-minute slot.
+			external("Bob の承認", "human: Bob");
+			clock.now = 12 * MINUTE;
+			external("法務の OK", "human: legal");
+			const later = (ms: number) => {
+				clock.now += ms;
+				run.observe();
+				run.events.flush();
+			};
+			const checks = () => sent.filter((text) => text.includes("[gate.check]"));
+			later(17 * MINUTE);
+			expect(checks()).toHaveLength(0);
+			later(MINUTE + 1_000);
+			expect(checks()).toHaveLength(1);
+			const lines = checks()[0]!.split("\n");
+			expect(lines[0]).toMatch(
+				/^\[gate\.check\] — 外のこと \(DevHub からは見えないもの\) を待つゲート 2 件の確認の時期: 満たされていますか？ .*task gate pass G --note .*task gate wait G --note .*解決: /u,
+			);
+			expect(lines.slice(1)).toEqual([
+				expect.stringMatching(
+					/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: task=1。前回の確認: まだ一度もない。30分ごとに聞く。task gate pass 1 \/ task gate wait 1 --note "…"$/u,
+				),
+				expect.stringMatching(/^ {2}gate=2 「法務の OK」 by human: legal — /u),
+			]);
+			// gate 1 answered "still not": re-armed to its next slot (60m);
+			// gate 2 left unanswered: it stays due, and both go in the next one.
+			run.waitGate(1, "Slack を確認: まだ");
+			later(15 * MINUTE);
+			expect(checks()).toHaveLength(1);
+			later(15 * MINUTE);
+			expect(checks()).toHaveLength(2);
+			expect(checks()[1]).toContain("gate=1 「Bob の承認」");
+			expect(checks()[1]).toContain("「Slack を確認: まだ」");
+			expect(checks()[1]).toContain("gate=2 「法務の OK」");
+			expect(checks()[1]).toContain("前回の確認: まだ一度もない");
+			// Both answered: nothing more is asked.
+			run.passGate(2, "法務から OK");
+			run.waitGate(1, "まだ");
+			const count = checks().length;
+			later(20 * MINUTE);
+			expect(checks()).toHaveLength(count);
+		},
+	);
 });
 
 describe("the person's requests", () => {
@@ -298,7 +301,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`task=${String(made.id)} 人からの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`task=${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		expect(run.wire().inProgress).toEqual([
 			expect.objectContaining({

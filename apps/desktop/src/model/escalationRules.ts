@@ -18,6 +18,19 @@
  *   closed and nothing open overlaps it. Together, their actions must be
  *   acyclic. An irreversible one (force-push, delete, publish) may not
  *   overlap any other pending escalation at all.
+ * - **One per task.** At most one escalation is pending (shown, waiting
+ *   or screening) **on** a task — whose own task (`taskId`) it is. A second
+ *   question on it is refused: the two are combined into one, covering
+ *   both (an --option each, or one joint decision), raised with
+ *   `--replaces N` (N withdrawn as "merged into esc=M" in the same write).
+ *   DevHub's direct-conversation and DevHub-bug ones (`supersede`)
+ *   withdraw the pending ones on their task as stale ("superseded by
+ *   esc=M") and take their place — a bug one waits behind a direct
+ *   conversation or another bug instead; DevHub's other ones (`autoAfter`:
+ *   a ladder's end, a deadline, a completion report) wait behind the one
+ *   on their task. A file from before the rule may hold several on a
+ *   task: kept, never withdrawn for it; what is raised there next follows
+ *   the rule. Footprints still keep questions on different tasks apart.
  * - **Revalidation.** Its premise — each footprint task's `premiseRev` (its
  *   substance: title, scope, links, completion; never the plan's
  *   bookkeeping) when it was
@@ -33,9 +46,7 @@
  *   task is shown, the gates directly before the task stop holding it
  *   (`releaseGates`) — it waits on the answer, not on them. The gate's
  *   edge to the task goes, and the gate with it when the task was all it
- *   held; task edges stay. A lane gate (`lane-left:`) goes as any gate
- *   does (the person: 「せいかんゲートをのこしつづける特別扱いやめよう、
- *   これもつけられたらつけ、外れるときは外れよう」). While the question is
+ *   held; task edges stay. While the question is
  *   shown, no gate may be put directly before the task (`refuseGatesOnAsked`;
  *   the person: 「エスカレ出してるのにはゲートつけれて欲しくないなあ」):
  *   once it is answered or withdrawn, the orchestrator adds one again if
@@ -60,8 +71,10 @@
 import {
   EscalationError,
   answerEscalation,
+  TASK_DONE_RULE,
   createEscalation,
   escalationState,
+  screenEscalation,
   isOpen,
   isPending,
   isYes,
@@ -237,15 +250,78 @@ export interface RaiseOptions {
   readonly autoAfter?: boolean;
   /** A done task the file no longer holds (its record): still a task. */
   readonly closedTask?: (id: number) => Task | undefined;
+  /**
+   * `escalation new --replaces N`: pending esc=N is withdrawn ("merged
+   * into esc=M") and the new one raised in its place, in one write.
+   */
+  readonly replaces?: number;
+  /**
+   * DevHub's direct-conversation and DevHub-bug ones: the pending ones on
+   * its task are withdrawn as stale ("superseded by esc=M") and it takes
+   * their place (`supersedes`).
+   */
+  readonly supersede?: true;
+}
+
+/** The person talks with the task's agent directly (`direct-mode …`). */
+function isDirectModeRule(rule: string | undefined): boolean {
+  return rule?.startsWith("direct-mode ") === true;
+}
+
+function isBugRuleOf(rule: string | undefined): boolean {
+  return rule?.startsWith("devhub-bug ") === true;
+}
+
+/**
+ * Whether a superseding escalation with `rule` withdraws pending `other`
+ * on its task: a direct conversation withdraws every one (the person is
+ * there themselves); a DevHub bug every one but a direct conversation or
+ * another DevHub bug (it waits behind those).
+ */
+function supersedes(rule: string | undefined, other: Escalation): boolean {
+  if (isDirectModeRule(rule)) return true;
+  if (isBugRuleOf(rule))
+    return !isDirectModeRule(other.rule) && !isBugRuleOf(other.rule);
+  return false;
+}
+
+/** The note on one withdrawn by `--replaces`. */
+export function mergedNote(into: number): string {
+  return `esc=${String(into)} に統合して取り下げ (merged into esc=${String(into)})`;
+}
+
+/** The note on one a DevHub rule's escalation withdrew (`supersede`). */
+export function supersededNote(by: number, rule: string | undefined): string {
+  return `esc=${String(by)} に置き換えて DevHub が取り下げ (superseded by esc=${String(by)}${rule === undefined ? "" : `, ${rule}`})`;
+}
+
+/**
+ * The pending escalations **on** task `taskId`: those whose own task it is.
+ * At most one is pending per task (`raiseEscalation`); a file from before
+ * the rule may hold more, kept as they are.
+ */
+export function pendingOnTask(
+  file: TasksFile,
+  taskId: number,
+): readonly Escalation[] {
+  return file.escalations.filter(
+    (one) => one.taskId === taskId && isPending(one),
+  );
 }
 
 /** The file with escalation `request` registered (see the module), and it. */
 export function raiseEscalation(
-  file: TasksFile,
+  given: TasksFile,
   request: NewEscalation,
   now: number,
   options: RaiseOptions = {},
-): { readonly file: TasksFile; readonly escalation: Escalation } {
+): {
+  readonly file: TasksFile;
+  readonly escalation: Escalation;
+  /** Those it replaced (`replaces`, `supersede`), withdrawn. */
+  readonly withdrawn: readonly Escalation[];
+} {
+  let file = given;
   const task =
     file.tasks.find((one) => one.id === request.taskId) ??
     options.closedTask?.(request.taskId);
@@ -262,8 +338,63 @@ export function raiseEscalation(
     )
       refuse(`--about: there is no task #${String(id)}.`);
   const made = createEscalation(file.nextEscalation, request, now);
+  const id = file.nextEscalation;
+  // Withdrawn first, in this same write: the one it is merged with
+  // (`--replaces`), or, for a superseding one, the stale ones on its task.
+  const replaced = new Map<number, string>();
+  if (options.replaces !== undefined) {
+    const old = file.escalations.find((one) => one.id === options.replaces);
+    if (old === undefined || !isPending(old))
+      refuse(
+        `--replaces esc=${String(options.replaces)}: there is no pending escalation with that id.`,
+      );
+    if (isDirectModeRule(old.rule))
+      refuse(
+        `--replaces esc=${String(old.id)}: it is the person's direct conversation with the agent; only they close it.`,
+      );
+    replaced.set(old.id, mergedNote(id));
+  }
+  if (options.supersede === true)
+    for (const one of pendingOnTask(file, request.taskId))
+      if (supersedes(made.rule, one))
+        replaced.set(one.id, supersededNote(id, made.rule));
+  if (replaced.size > 0) {
+    const escalations = file.escalations.map((one) => {
+      const note = replaced.get(one.id);
+      if (note === undefined) return one;
+      return withdrawEscalation(
+        one,
+        note,
+        now,
+        options.supersede === true && options.replaces !== one.id
+          ? [note]
+          : undefined,
+      );
+    });
+    // What waited after one of them goes with it (`activateWaiting`).
+    file = activateWaiting({ ...file, escalations }, now);
+  }
+  const withdrawn = file.escalations.filter(
+    (one, index) =>
+      escalationState(one) === "withdrawn" &&
+      isPending(given.escalations[index]!),
+  );
   const footprint = footprintOf(file, request);
   const after = new Set(made.after ?? []);
+  // One per task: a second question on a task with one pending is refused
+  // — the two are combined into one — or, DevHub's own (`autoAfter`),
+  // waits behind it. A file from before the rule may hold several: kept.
+  for (const other of pendingOnTask(file, request.taskId)) {
+    if (options.autoAfter === true) {
+      after.add(other.id);
+      continue;
+    }
+    refuse(
+      isDirectModeRule(other.rule)
+        ? `task=${String(request.taskId)} already has an open escalation: esc=${String(other.id)}「${other.title}」 — the person is talking with its agent directly. One escalation per task: ask once they close it.`
+        : `task=${String(request.taskId)} already has an open escalation: esc=${String(other.id)}「${other.title}」. One escalation per task: combine them — one escalation that covers both questions (each with its own --option, or one joint decision). Raise it with --replaces ${String(other.id)} (withdraws esc=${String(other.id)} as merged into the new one, in the same step), or withdraw esc=${String(other.id)} first.`,
+    );
+  }
   // One closed already (no longer held, its id given before: ids go in
   // order) is answered or withdrawn: nothing to wait for, so it is
   // satisfied — the question is asked on its own.
@@ -276,8 +407,11 @@ export function raiseEscalation(
   }
   // Direct mode's escalation decides nothing — the person talks with the
   // agent meanwhile — so it overlaps no question, nor any it.
+  // A completion report too (project-items#49): "完了" closes the task and
+  // withdraws what is still open on it, so no order of answers breaks
+  // anything, and it must always reach the person's board.
   const holdsDirect = (rule: string | undefined) =>
-    rule?.startsWith("direct-mode ") === true;
+    rule?.startsWith("direct-mode ") === true || rule === TASK_DONE_RULE;
   for (const other of file.escalations.filter(isPending)) {
     if (holdsDirect(made.rule) || holdsDirect(other.rule)) continue;
     const shared = overlapWords(footprint, footprintOfEscalation(other));
@@ -302,7 +436,8 @@ export function raiseEscalation(
       return [branch.name, branch.head];
     }),
   );
-  const waiting = after.size > 0;
+  // Not shown yet: after others it depends on, or with the router to screen.
+  const waiting = after.size > 0 || made.screening !== undefined;
   // Shown now: its gates go first, and its premise is taken after.
   const released =
     waiting || !holdsGatesOff(made)
@@ -329,6 +464,58 @@ export function raiseEscalation(
       escalations: [...file.escalations, escalation],
     },
     escalation,
+    withdrawn,
+  };
+}
+
+/**
+ * The router passes screened escalation `id` to the person (`escalation
+ * release`): shown now, or `waiting` for its `after`. Its gates go first
+ * and its premise is taken now, as when a question is raised.
+ */
+export function releaseScreened(
+  file: TasksFile,
+  id: number,
+  by: string,
+  reason: string,
+  now: number,
+): { readonly file: TasksFile; readonly escalation: Escalation } {
+  const was = file.escalations.find((one) => one.id === id);
+  if (was === undefined) refuse(`there is no escalation #${String(id)}.`);
+  const passed = screenEscalation(was, by, reason, now);
+  let current: TasksFile = {
+    ...file,
+    escalations: file.escalations.map((one) => (one.id === id ? passed : one)),
+  };
+  if ((passed.after ?? []).length > 0) {
+    current = activateWaiting(current, now);
+  } else {
+    const footprint = footprintOfEscalation(passed);
+    const released = !holdsGatesOff(passed)
+      ? { file: current, released: [] }
+      : releaseGates(current, passed.taskId, now);
+    current = {
+      ...released.file,
+      escalations: released.file.escalations.map((one) =>
+        one.id === id
+          ? {
+              ...passed,
+              premise: {
+                tasks: revs(released.file, footprint),
+                branches: passed.premise?.branches ?? {},
+                at: now,
+              },
+              ...(released.released.length === 0
+                ? {}
+                : { gatesReleased: released.released }),
+            }
+          : one,
+      ),
+    };
+  }
+  return {
+    file: current,
+    escalation: current.escalations.find((one) => one.id === id)!,
   };
 }
 
@@ -620,11 +807,25 @@ export function answerInFile(
   readonly escalation: Escalation;
   readonly outcome: AnswerOutcome;
 } {
-  const one = file.escalations.find((candidate) => candidate.id === id);
-  if (one === undefined)
+  let found = file.escalations.find((candidate) => candidate.id === id);
+  if (found === undefined)
     refuse(
       `there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
     );
+  // The router answers a worker's question for the person before it is shown.
+  if (found.screening !== undefined) {
+    const { screening: _held, ...shown } = found;
+    void _held;
+    const unscreened: Escalation = shown;
+    found = unscreened;
+    file = {
+      ...file,
+      escalations: file.escalations.map((candidate) =>
+        candidate.id === id ? unscreened : candidate,
+      ),
+    };
+  }
+  const one = found;
   if (!isOpen(one))
     return {
       file,

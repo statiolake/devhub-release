@@ -40,6 +40,13 @@
  */
 
 import {
+  cardKey,
+  isPullKey,
+  NO_RELATIONS,
+  type CardRelation,
+  type ManualRelations,
+} from "./cardTree.js";
+import {
   EscalationError,
   checkLink,
   checkLinks,
@@ -56,6 +63,7 @@ import {
   type Escalation,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
+import { reviewFrom, type TaskReview } from "./reviewLoop.js";
 import {
   ESTIMATES,
   Plan,
@@ -102,6 +110,11 @@ export interface TaskAgent {
   /** The name was given by a person or the orchestrator (`--name`). */
   readonly named?: boolean;
   readonly profileId?: string;
+  /**
+   * What it was started for (`--purpose`), when the orchestrator's side
+   * started it: the review loop reads a solver as a deliverable's maker.
+   */
+  readonly purpose?: string;
   /** The CLI: only Claude's and Codex's sessions are resumed. */
   readonly kind?: string;
   /** The model it ran on over its profile's own (`agentModel.ts`). */
@@ -170,6 +183,11 @@ export interface Task {
   /** Issues, pull requests, anything: `https://` or `devhub:` links. */
   readonly links: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
+  /**
+   * Its cards' relations set by hand (`task link --under` / `--not-under`):
+   * they win over what GitHub says (`model/cardTree.ts`).
+   */
+  readonly relations?: ManualRelations;
   /** Oldest first; the last is the one `agent resume <task>` brings back. */
   readonly agents: readonly TaskAgent[];
   /** The one note: what the orchestrator means to do next with it. */
@@ -205,6 +223,11 @@ export interface Task {
    * caps. `task done` drops it.
    */
   readonly pinned?: true;
+  /**
+   * The review loop (`model/reviewLoop.ts`): its rounds, the reviewer,
+   * the verdicts. Absent: no round reported yet, default depth.
+   */
+  readonly review?: TaskReview;
 }
 
 /** A start held for a slot: the command as asked, whole. */
@@ -459,14 +482,78 @@ export function setDeadline(
   return bumped(deadline === undefined ? rest : { ...rest, deadline }, now);
 }
 
+/** Where `task link` puts a pull request in the task's tree. */
+export interface LinkPlace {
+  /** `--under <issue>`: under this Issue, and only it. */
+  readonly under?: string;
+  /** `--not-under <issue>`: a detected relation to this Issue taken off. */
+  readonly notUnder?: string;
+}
+
+function relationKey(link: string, want: "pr" | "issue"): string {
+  const key = cardKey(link);
+  if (key === undefined || isPullKey(key) !== (want === "pr"))
+    refuse(
+      `${JSON.stringify(link)} is not ${want === "pr" ? "a pull request" : "an Issue"} URL: --under and --not-under place a pull request under an Issue.`,
+    );
+  return key;
+}
+
+function withRelations(task: Task, relations: ManualRelations): Task {
+  const { relations: _old, ...rest } = task;
+  return relations.under.length === 0 && relations.notUnder.length === 0
+    ? rest
+    : { ...rest, relations };
+}
+
 export function linkTask(
   task: Task,
   links: readonly string[],
   labels: Readonly<Record<string, string>> | undefined,
   now: number,
+  place: LinkPlace = {},
 ): Task {
   if (links.length === 0) refuse("task link names at least one URL.");
-  return substantive({ ...task, ...checkLinks(links, labels, task) }, now);
+  let next: Task = task;
+  const relations = task.relations ?? NO_RELATIONS;
+  if (place.under !== undefined || place.notUnder !== undefined) {
+    if (links.length !== 1)
+      refuse("--under and --not-under place one pull request: name one.");
+    const pr = relationKey(links[0]!, "pr");
+    if (place.under !== undefined) {
+      const issue = relationKey(place.under, "issue");
+      next = withRelations(next, {
+        under: [
+          ...relations.under.filter((one) => one.pr !== pr),
+          { pr, issue },
+        ],
+        notUnder: relations.notUnder.filter((one) => one.pr !== pr),
+      });
+      // The Issue is the task's too: the pull request is under it.
+      next = { ...next, ...checkLinks([links[0]!, place.under], labels, next) };
+      return substantive(next, now);
+    }
+    const issue = relationKey(place.notUnder!, "issue");
+    next = withRelations(next, {
+      under: relations.under.filter(
+        (one) => !(one.pr === pr && one.issue === issue),
+      ),
+      notUnder: [
+        ...relations.notUnder.filter(
+          (one) => !(one.pr === pr && one.issue === issue),
+        ),
+        { pr, issue },
+      ],
+    });
+  } else {
+    // A plain link of a pull request puts it at the top, as GitHub says.
+    const keys = new Set(links.flatMap((one) => cardKey(one) ?? []));
+    next = withRelations(next, {
+      under: relations.under.filter((one) => !keys.has(one.pr)),
+      notUnder: relations.notUnder,
+    });
+  }
+  return substantive({ ...next, ...checkLinks(links, labels, next) }, now);
 }
 
 /**
@@ -487,14 +574,27 @@ export function unlinkTask(
   now: number,
 ): Task {
   const gone = new Set(links.map(checkLink));
+  const keys = new Set([...gone].flatMap((one) => cardKey(one) ?? []));
+  const relations = task.relations ?? NO_RELATIONS;
+  const related = (one: CardRelation) =>
+    keys.has(one.pr) || keys.has(one.issue);
   for (const one of gone)
-    if (!task.links.includes(one))
+    if (
+      !task.links.includes(one) &&
+      !task.links.some((link) => cardKey(link) === cardKey(one)) &&
+      ![...relations.under, ...relations.notUnder].some(related)
+    )
       refuse(`task #${String(task.id)} has no link ${one}.`);
-  const kept = task.links.filter((one) => !gone.has(one));
+  const kept = task.links.filter(
+    (one) => !gone.has(one) && !keys.has(cardKey(one) ?? ""),
+  );
   const labels = Object.fromEntries(
     Object.entries(task.linkLabels ?? {}).filter(([link]) => !gone.has(link)),
   );
-  const { linkLabels: _labels, ...rest } = task;
+  const { linkLabels: _labels, ...rest } = withRelations(task, {
+    under: relations.under.filter((one) => !related(one)),
+    notUnder: relations.notUnder,
+  });
   return substantive(
     {
       ...rest,
@@ -693,6 +793,7 @@ export function observedAgent(
     name: live.name,
     ...(live.named ? { named: true } : {}),
     profileId: live.profileId,
+    ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }),
     kind: live.kind,
     ...(live.model === undefined ? {} : { model: live.model }),
     presentation: live.presentation,
@@ -775,6 +876,7 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     name: typeof name === "string" ? name : agentId,
     ...(value["named"] === true ? { named: true } : {}),
     ...text("profileId"),
+    ...text("purpose"),
     ...text("kind"),
     ...text("model"),
     ...(presentation === "gui" || presentation === "tui"
@@ -849,6 +951,7 @@ function taskFrom(value: unknown, index: number): Task {
       strings(value["links"], `${where}'s links`),
       labelsFrom(value["linkLabels"], where),
     ),
+    ...relationsFrom(value["relations"]),
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
@@ -888,6 +991,9 @@ function taskFrom(value: unknown, index: number): Task {
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
       : {}),
+    ...(reviewFrom(value["review"]) === undefined
+      ? {}
+      : { review: reviewFrom(value["review"])! }),
   };
 }
 
@@ -1245,4 +1351,28 @@ function touch(file: TasksFile, edge: PlanEdge, now: number): TasksFile {
     ...file,
     tasks: file.tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one)),
   };
+}
+
+/** A task's manual relations read back; what does not read is left out. */
+function relationsFrom(value: unknown): { relations?: ManualRelations } {
+  if (!isRecord(value)) return {};
+  const list = (one: unknown): CardRelation[] =>
+    Array.isArray(one)
+      ? one.flatMap((each: unknown) =>
+          isRecord(each) &&
+          typeof each["pr"] === "string" &&
+          typeof each["issue"] === "string" &&
+          isPullKey(each["pr"]) &&
+          !isPullKey(each["issue"])
+            ? [{ pr: each["pr"], issue: each["issue"] }]
+            : [],
+        )
+      : [];
+  const relations = {
+    under: list(value["under"]),
+    notUnder: list(value["notUnder"]),
+  };
+  return relations.under.length === 0 && relations.notUnder.length === 0
+    ? {}
+    : { relations };
 }

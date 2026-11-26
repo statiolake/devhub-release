@@ -9,6 +9,7 @@ import type {
 } from "../ipc/settings";
 import type { SettingsPageBridge } from "../ipc/contract";
 import { pageBridge } from "../shell/bridge";
+import { describeFailure } from "../model/describeFailure";
 import type { ThemesClient } from "./ThemePreviewRow";
 import type { VoiceSetupApi } from "../ipc/voice";
 
@@ -82,14 +83,24 @@ export function createSettingsClient(
   };
 }
 
-const NATIVE_UNAVAILABLE: SettingsError = { code: "native_unavailable" };
+const SETTINGS_ERROR_CODES: ReadonlySet<string> = new Set<
+  SettingsError["code"]
+>([
+  "invalid_config",
+  "external_edit_conflict",
+  "invalid_file",
+  "runtime_unavailable",
+  "unexpected_failure",
+  "permission_denied",
+  "native_busy",
+  "native_timed_out",
+]);
 
+/** Only a code the window has words for: anything else is a cause to show. */
 function isSettingsError(value: unknown): value is SettingsError {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Partial<SettingsError>).code === "string"
-  );
+  if (typeof value !== "object" || value === null) return false;
+  const code = (value as Partial<SettingsError>).code;
+  return typeof code === "string" && SETTINGS_ERROR_CODES.has(code);
 }
 
 /**
@@ -116,5 +127,11 @@ export function parseSettingsTransportError(value: unknown): SettingsError {
       }
     }
   }
-  return NATIVE_UNAVAILABLE;
+  return {
+    code: "unexpected_failure",
+    detail: describeFailure(value).replace(
+      /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/u,
+      "",
+    ),
+  };
 }

@@ -76,27 +76,27 @@ function card(): HTMLElement {
 }
 
 describe("the mode control's card", () => {
-  it("shows the batch as it goes, monospace, and when", () => {
-    const at = Date.UTC(2026, 10, 5, 3, 5, 0);
+  it("shows each line as a delivery of its own, monospace, and when", () => {
     mount({
       held: 2,
       nextDelivery: {
         human: [],
-        batch:
-          "/make-progress [timer.elapsed] t\n[needs_action] issue=acme/app#1 — no_agent",
+        messages: [
+          "/make-progress [timer.elapsed] t",
+          "/make-progress [needs_action] issue=acme/app#1 — no_agent",
+        ],
         lines: 2,
         more: 0,
-        when: { kind: "at", at },
+        when: { kind: "now" },
       },
     });
     const box = card();
-    expect(box).toHaveTextContent(`Next delivery: at ${clockTime(at)}`);
-    expect(box).toHaveTextContent("Events, one message: 2 lines");
-    const text = within(box).getByText(/make-progress/u);
+    expect(box).toHaveTextContent("Next delivery: now");
+    expect(box).toHaveTextContent("Event 1 of 2, a delivery of its own");
+    expect(box).toHaveTextContent("Event 2 of 2, a delivery of its own");
+    const text = within(box).getByText(/timer\.elapsed/u);
     expect(text.tagName).toBe("PRE");
-    expect(text.textContent).toBe(
-      "/make-progress [timer.elapsed] t\n[needs_action] issue=acme/app#1 — no_agent",
-    );
+    expect(text.textContent).toBe("/make-progress [timer.elapsed] t");
   });
 
   it("shows the person's words each as its own message, paused", () => {
@@ -105,6 +105,7 @@ describe("the mode control's card", () => {
       held: 1,
       nextDelivery: {
         human: ["esc=1 「はい」", "esc=2 「いいえ」"],
+        messages: [],
         lines: 0,
         more: 0,
         when: { kind: "paused" },
@@ -117,18 +118,18 @@ describe("the mode control's card", () => {
     expect(box).toHaveTextContent("message 1 of 2");
     expect(box).toHaveTextContent("message 2 of 2");
     expect(box.querySelectorAll("pre")).toHaveLength(2);
-    expect(box).not.toHaveTextContent("Events, one message");
+    expect(box).not.toHaveTextContent("a delivery of its own");
   });
 
   it("says when there is nothing to send, and opens from the pending count too", () => {
-    mount({ nextDelivery: { human: [], lines: 0, more: 0 } });
+    mount({ nextDelivery: { human: [], messages: [], lines: 0, more: 0 } });
     expect(card()).toHaveTextContent("Nothing to send");
     cleanup();
     mount({
       held: 1,
       nextDelivery: {
         human: [],
-        batch: "x",
+        messages: ["x"],
         lines: 1,
         more: 3,
         when: { kind: "now" },
@@ -137,12 +138,14 @@ describe("the mode control's card", () => {
     fireEvent.focus(screen.getByText("1 pending"));
     const box = screen.getByRole("dialog", { name: "Next delivery" });
     expect(box).toHaveTextContent("Next delivery: now");
-    expect(box).toHaveTextContent("1 line, 3 more counted");
+    expect(box).toHaveTextContent(
+      "Event 1 of 1, a delivery of its own (3 more wait)",
+    );
   });
 
   it("closes a moment after the pointer leaves, and chooses a mode", () => {
     vi.useFakeTimers();
-    mount({ nextDelivery: { human: [], lines: 0, more: 0 } });
+    mount({ nextDelivery: { human: [], messages: [], lines: 0, more: 0 } });
     card();
     fireEvent.mouseLeave(events().parentElement!);
     act(() => {
@@ -202,7 +205,7 @@ describe("the mode control", () => {
         threshold: 80,
         resetsAt,
       },
-      nextDelivery: { human: [], lines: 0, more: 0 },
+      nextDelivery: { human: [], messages: [], lines: 0, more: 0 },
     });
     expect(screen.getByText("auto")).toBeInTheDocument();
     expect(card()).toHaveTextContent(
@@ -218,7 +221,7 @@ describe("the mode control", () => {
     mount({
       mode: "full",
       autoOff: { nextAt: at },
-      nextDelivery: { human: [], lines: 0, more: 0 },
+      nextDelivery: { human: [], messages: [], lines: 0, more: 0 },
     });
     expect(screen.queryByText(/に自動で Off/u)).toBeNull();
     expect(card()).toHaveTextContent(

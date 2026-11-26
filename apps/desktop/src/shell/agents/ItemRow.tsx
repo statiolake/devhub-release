@@ -15,6 +15,7 @@
  * Pure: the row's click, Enter and right-click are the caller's (`menu`),
  * so the layout test can draw it without the app around it.
  */
+import { Fragment } from "react";
 import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from "react";
 import type { TaskIssueWire, TaskPullWire } from "../../ipc/contract";
 import { Glyph, type GlyphName } from "../components/sidebar/icons";
@@ -39,18 +40,18 @@ export const CHECK_WORDS: Record<
   NonNullable<TaskPullWire["checks"]>,
   string
 > = {
-  passing: "CI 成功",
-  failing: "CI 失敗",
-  pending: "CI 実行中",
+  passing: "CI passing",
+  failing: "CI failing",
+  pending: "CI running",
 };
 
 export const ISSUE_REASON_WORDS: Record<
   NonNullable<TaskIssueWire["reason"]>,
   string
 > = {
-  completed: "完了",
-  not_planned: "見送り",
-  duplicate: "重複",
+  completed: "Completed",
+  not_planned: "Not planned",
+  duplicate: "Duplicate",
 };
 
 /** GitHub's mark for an Issue in its state: closed unfinished is skipped. */
@@ -244,22 +245,46 @@ export function ItemRowsView({
   readonly pulls: readonly TaskPullWire[];
   readonly menuFor?: (url: string) => ItemRowMenu;
 }) {
+  // The task's card tree (`model/cardTree.ts`): each Issue with the pull
+  // requests under it nested, then the pull requests under no Issue.
+  const top = pulls.filter(
+    (pull) =>
+      pull.under === undefined ||
+      !issues.some((issue) => issue.url === pull.under),
+  );
   return (
     <>
       {issues.length === 0 ? null : (
         <ul className="orchestrator-pulls" aria-label="Issues">
-          {issues.map((issue) => (
-            <IssueRowView
-              key={issue.url}
-              issue={issue}
-              menu={menuFor(issue.url)}
-            />
-          ))}
+          {issues.map((issue) => {
+            const under = pulls.filter((pull) => pull.under === issue.url);
+            return (
+              <Fragment key={issue.url}>
+                <IssueRowView issue={issue} menu={menuFor(issue.url)} />
+                {under.length === 0 ? null : (
+                  <li className="orchestrator-card-children">
+                    <ul
+                      className="orchestrator-pulls orchestrator-pulls-nested"
+                      aria-label={`Pull requests of ${issue.url}`}
+                    >
+                      {under.map((pull) => (
+                        <PullRowView
+                          key={pull.url}
+                          pull={pull}
+                          menu={menuFor(pull.url)}
+                        />
+                      ))}
+                    </ul>
+                  </li>
+                )}
+              </Fragment>
+            );
+          })}
         </ul>
       )}
-      {pulls.length === 0 ? null : (
+      {top.length === 0 ? null : (
         <ul className="orchestrator-pulls" aria-label="Pull requests">
-          {pulls.map((pull) => (
+          {top.map((pull) => (
             <PullRowView key={pull.url} pull={pull} menu={menuFor(pull.url)} />
           ))}
         </ul>

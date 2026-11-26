@@ -95,14 +95,14 @@ export function RequestButton({
         >
           <PopupOpen />
           <p className="orchestrator-request-hint">
-            オーケストレーターへの依頼。タスクとして登録されるまで、ボードの「依頼」に出ます。
+            オーケストレーターへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
           </p>
           <div className="conversation-composer-box orchestrator-request-box">
             <textarea
               ref={field}
               className="conversation-composer-input orchestrator-request-input"
               aria-label="Request"
-              placeholder="例: 請求書 CSV の文字化けを調べて直す"
+              placeholder="e.g. Find and fix the garbled text in the invoice CSV"
               rows={3}
               value={text}
               onChange={(event) => {

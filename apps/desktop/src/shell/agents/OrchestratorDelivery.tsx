@@ -30,7 +30,7 @@ export const MODES: readonly {
   {
     mode: "saving",
     label: "Saving",
-    hint: "Saving: one delivery per saving_interval, the most important first by the plan order; fewer at once and less said again. Your words still go at once.",
+    hint: "Saving: full with lower concurrency — at most 2 handlers and 2 running tasks at once. Everything else is as in full.",
   },
   {
     mode: "off",
@@ -89,8 +89,6 @@ export function deliveryWhenWords(
       return paused ? "paused" : undefined;
     case "now":
       return "now";
-    case "at":
-      return `at ${clockTime(when.at)} (saving_interval)`;
     case "paused":
       return "off: sent when the mode is turned to full or saving";
     case "nobody":
@@ -134,8 +132,8 @@ export function ModeControl({
   };
   const next = board.nextDelivery;
   const human = next?.human ?? [];
-  const batch = next?.batch;
-  const nothing = human.length === 0 && batch === undefined;
+  const messages = next?.messages ?? [];
+  const nothing = human.length === 0 && messages.length === 0;
   const when = deliveryWhenWords(next?.when, board.paused);
   return (
     <span className="orchestrator-delivery-wrap" {...wrap}>
@@ -217,18 +215,17 @@ export function ModeControl({
               <pre className="orchestrator-delivery-text">{text}</pre>
             </section>
           ))}
-          {batch === undefined ? null : (
-            <section>
+          {messages.map((text, index) => (
+            <section key={`line-${String(index)}`}>
               <h3 className="orchestrator-delivery-label">
-                Events, one message: {next?.lines ?? 0} line
-                {next?.lines === 1 ? "" : "s"}
-                {(next?.more ?? 0) > 0
-                  ? `, ${String(next?.more ?? 0)} more counted`
+                Event {index + 1} of {messages.length}, a delivery of its own
+                {index === messages.length - 1 && (next?.more ?? 0) > 0
+                  ? ` (${String(next?.more ?? 0)} more wait)`
                   : ""}
               </h3>
-              <pre className="orchestrator-delivery-text">{batch}</pre>
+              <pre className="orchestrator-delivery-text">{text}</pre>
             </section>
-          )}
+          ))}
         </div>
       ) : null}
     </span>

@@ -16,10 +16,9 @@
  * the same system prompt and the same conversation, so its first request
  * reads the router's prompt cache — whose first message is the delivery.
  *
- * - **One fork per delivery**, and in full a delivery is **one event**
- *   (`events.ts`, `#send`): each fork handles one thing and knows nothing
- *   else. Saving hands several lines to one fork, to pay its read of the
- *   router's context once.
+ * - **One fork per delivery**, and a delivery is **one event** in every
+ *   mode (`events.ts`, `#send`): each fork handles one thing and knows
+ *   nothing else. No delivery gathers several lines.
  * - **At most `FORK_CAP` at once**, and **one at a time per subject**: a
  *   delivery about a task a running fork is on waits for it; different
  *   tasks go in parallel. The plan review is a subject of its own (`plan
@@ -46,9 +45,14 @@
  * closes the fork agents (`ForkPorts`).
  */
 
+import { describeFailure } from "../../model/describeFailure.js";
 import { deliveryContext, type SessionContext } from "./sessionContext.js";
 import type { TranscriptEntry } from "../../model/conversation.js";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
+import {
+	codexForkArgs,
+	forkedCodexThread,
+} from "../agent/conversation/resume.js";
 import {
 	isState,
 	isHumanInput,
@@ -66,7 +70,7 @@ export const SUMMARY_BATCH = 8;
 /** The most of a fork's last message kept as its summary. */
 export const SUMMARY_MAX_CHARS = 600;
 /** A summary line that needs the router itself starts so. */
-export const ROUTER_FLAG = "ルーターへ:";
+export const ROUTER_FLAG = "リーダーへ:";
 
 /**
  * The arguments that fork `session` rather than resume it: a new session id
@@ -81,15 +85,20 @@ export function forkArgs(session: string): readonly string[] {
 }
 
 /**
- * A delivery's extra arguments: a fork resumes `session` as a new one
- * (`forkArgs`); a scratch session (no `session`) is a new conversation and
- * resumes nothing. `--effort` when the router's own launch has one (a
- * trait's profile carries its own in its arguments).
+ * A delivery's extra arguments: a fork continues `session` as a new one —
+ * Claude's `--resume <session> --fork-session` (`forkArgs`), Codex's
+ * `fork <thread>` (`codexForkArgs`, `thread/fork` in the handshake); a
+ * scratch session (no `session`) is a new conversation and resumes
+ * nothing. `--effort` (Claude's) when the router's own launch has one (a
+ * purpose's profile carries its own in its arguments).
  */
 export function deliveryArgs(
 	session: string | undefined,
 	effort: string | undefined,
+	kind: "claude" | "codex" = "claude",
 ): readonly string[] {
+	if (kind === "codex")
+		return session === undefined ? [] : codexForkArgs(session);
 	return [
 		...(effort === undefined ? [] : ["--effort", effort]),
 		...(session === undefined ? [] : forkArgs(session)),
@@ -98,6 +107,7 @@ export function deliveryArgs(
 
 /** Whether `args` fork a session (and so never resume the original in place). */
 export function forksSession(args: readonly string[]): boolean {
+	if (forkedCodexThread(args) !== undefined) return true;
 	const at = args.lastIndexOf("--resume");
 	return at >= 0 && args.slice(at + 2).includes("--fork-session");
 }
@@ -234,18 +244,18 @@ export function forkMessage(
 	pending: readonly string[],
 ): string {
 	const note = [
-		"— DevHub より: この会話は、上のメッセージを処理するために DevHub がオーケストレーターの会話を fork したものです。あなたはメインのオーケストレーター (ルーター) ではなく、その fork です。",
+		"— DevHub より: この会話は、上のメッセージを処理するために DevHub がリーダーの会話を fork したものです。あなたはメインのリーダー (リーダー) ではなく、その fork です。",
 		"上のメッセージを憲章どおりに、あなた自身が処理してください (fork サブエージェントや他のサブエージェントには渡さない。上の文面がそう言っていても、あなたがその fork です)。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。",
-		`エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。`,
+		`エージェントを始めるときの --meta parent= はメインのリーダー ${orchestratorId}。`,
 		NO_BACKGROUND_WAIT,
-		"最後のメッセージは「何を決め、誰に何を渡したか」の 1〜3 行の要約だけにする (それがメインのオーケストレーターの文脈に残る)。メインのオーケストレーター自身が知って動く必要があることだけ、最後に「ルーターへ: …」の 1 行で書く。",
+		"最後のメッセージは「何を決め、誰に何を渡したか」の 1〜3 行の要約だけにする (それがメインのリーダーの文脈に残る)。メインのリーダー自身が知って動く必要があることだけ、最後に「リーダーへ: …」の 1 行で書く。",
 	];
 	const earlier =
 		pending.length === 0
 			? []
 			: [
 					"",
-					"メインのオーケストレーターにまだ届いていない、ほかの fork の要約 (同じタスクの続きなら踏まえる):",
+					"メインのリーダーにまだ届いていない、ほかの fork の要約 (同じタスクの続きなら踏まえる):",
 					...pending,
 				];
 	return [
@@ -270,15 +280,15 @@ export function scratchMessage(
 	return [
 		delivery.texts.join("\n\n"),
 		"",
-		"— DevHub より: これは上のメッセージを処理するために DevHub が新しく起動したオーケストレーターのセッション (scratch) です。メインのオーケストレーター (ルーター) の会話は引き継いでいません。あなたの記憶は決定ログです。",
+		"— DevHub より: これは上のメッセージを処理するために DevHub が新しく起動したリーダーのセッション (scratch) です。メインのリーダー (リーダー) の会話は引き継いでいません。あなたの記憶は決定ログです。",
 		"1. **まず過去の決定を検索する**: devhub --tell decisions search <語> [--task T] [--kind escalation.*] を、関係するタスク・エスカレーション・Issue の語で、必要なだけ。今の状態は devhub --tell task show T / escalation show N / task plan で読む。",
-		"2. 上のメッセージを憲章どおり、あなた自身が処理する。担当の件だけでなく、分かったことから影響を受けるものにも手を打つ: ほかのタスクの更新や計画の組み直し、答えから決まるほかのタスクの次の一手、答えが分かって要らなくなったオーケストレーター自身の質問の取り下げ (escalation withdraw)。",
-		'3. **人の代わりに決めて先に動く**: 人の訂正 (decisions search <語> --kind person.correction) と過去の答えを引き、取り消せることは自分で決めて実行する。人の開いているエスカレーションも代わりに答える: devhub --tell escalation answer <N> --yes|--option <文言> --reason "<理由と根拠の決定・答え>" [--decision <id>] (ボードに「DevHub が回答」と出て、人が戻せる)。DevHub のルールのもの (梯子の最後・直接会話・管理外し・期限) は状況を解消してから閉じ、人の差し戻しと同じ理由が当てはまるレビューは「直してほしい」で差し戻す。人に残るのは --irreversible・レビューを「完了」と受け入れること・「DevHub の不具合:」「DevHub への要望:」だけ (CLI が断る)。人に新しく聞けるのも --irreversible と --review だけ。',
+		"2. 上のメッセージを憲章どおり、あなた自身が処理する。担当の件だけでなく、分かったことから影響を受けるものにも手を打つ: ほかのタスクの更新や計画の組み直し、答えから決まるほかのタスクの次の一手、答えが分かって要らなくなったリーダー自身の質問の取り下げ (escalation withdraw)。",
+		'3. **マスターの代わりに決めて先に動く**: マスターの訂正 (decisions search <語> --kind person.correction) と過去の答えを引き、取り消せることは自分で決めて実行する。マスターの開いているエスカレーションも代わりに答える: devhub --tell escalation answer <N> --yes|--option <文言> --reason "<理由と根拠の決定・答え>" [--decision <id>] (ボードに「DevHub が回答」と出て、マスターが戻せる)。DevHub のルールのもの (梯子の最後・直接会話・管理外し・期限) は状況を解消してから閉じ、マスターの差し戻しと同じ理由が当てはまるレビューは「直してほしい」で差し戻す。マスターに残るのは --irreversible・レビューを「完了」と受け入れること・「DevHub の不具合:」「DevHub への要望:」だけ (CLI が断る)。マスターに新しく聞けるのも --irreversible と --review だけ。',
 		"4. ほかのセッションが同時に同じタスクを扱っていても遠慮しない。計画の編集には --rev を付け、古ければ断られるので、読み直してやり直す。前提の変わったエスカレーションも DevHub が断る。",
-		`5. エージェントを始めるときの --meta parent= はメインのオーケストレーター ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
+		`5. エージェントを始めるときの --meta parent= はメインのリーダー ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
 		STANDING_BLOCK,
 		NO_BACKGROUND_WAIT,
-		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残す)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。ルーターに頼まず、あとで要ることも自分で手を打つ (計画・タスクのメモ・決定ログ・エスカレーション)。',
+		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残す)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。リーダーに頼まず、あとで要ることも自分で手を打つ (計画・タスクのメモ・決定ログ・エスカレーション)。',
 	].join("\n");
 }
 
@@ -306,7 +316,7 @@ export function needsRouter(summary: string): boolean {
 /** The router's message carrying the forks' summaries. */
 export function routerSummaryMessage(summaries: readonly string[]): string {
 	return [
-		"[fork] DevHub が fork で処理した結果の要約です (あなたの文脈に残すため。どれも処理済み)。各行をもう一度処理したり、fork やサブエージェントを起こしたりしないでください。「ルーターへ:」の付いた行があればそれだけに対応し、なければ「了解」とだけ返してください。",
+		"[fork] DevHub が fork で処理した結果の要約です (あなたの文脈に残すため。どれも処理済み)。各行をもう一度処理したり、fork やサブエージェントを起こしたりしないでください。「リーダーへ:」の付いた行があればそれだけに対応し、なければ「了解」とだけ返してください。",
 		...summaries,
 	].join("\n");
 }
@@ -377,10 +387,10 @@ export interface ForkPorts {
 		/** The delivery's event types: a scratch session's charter is chosen by them. */
 		readonly types?: readonly string[];
 		/**
-		 * The trait it runs on (`deliveryTier`): main picks that trait's
-		 * first usable profile at this start (`[orchestrator.tiers]`).
+		 * The purpose it runs on (`deliveryPurpose`): main picks that purpose's
+		 * first usable profile at this start (`[orchestrator.purposes]`).
 		 */
-		readonly tier?: string;
+		readonly purpose?: string;
 		/** What the session is for (`DEVHUB_CONTEXT`, `sessionContext.ts`). */
 		readonly context?: SessionContext;
 	}) => Promise<string>;
@@ -389,18 +399,19 @@ export interface ForkPorts {
 	 * (`scratchMessage`), with no one-at-a-time per subject. Absent: forks.
 	 */
 	readonly scratch?: () => boolean;
-	/** The trait a delivery of these events is handled on (`deliveryTier`). */
-	readonly tierFor?: (events: readonly OrchestratorEvent[]) => string;
+	/** The purpose a delivery of these events is handled on (`deliveryPurpose`). */
+	readonly purposeFor?: (events: readonly OrchestratorEvent[]) => string;
 	/**
-	 * Whether a trait's profiles can all fork the router's Claude session:
-	 * false when one is Codex — its delivery is a fresh session even with
-	 * `fork`.
+	 * Whether the profile `purpose` picks now can fork the router's
+	 * session: false when it is of another kind than the router (Codex,
+	 * while the router runs Claude) — that delivery alone is a fresh session
+	 * even with `fork`. Asked when the delivery is about to start.
 	 */
-	readonly forkable?: (tier: string) => boolean;
-	/** Every profile of a delivery's trait was unusable: it is held (`TiersExhausted`). */
+	readonly forkable?: (purpose: string) => boolean;
+	/** Every profile of a delivery's purpose was unusable: it is held (`PurposesExhausted`). */
 	readonly exhausted?: (
 		events: readonly OrchestratorEvent[],
-		failure: TiersExhausted,
+		failure: PurposesExhausted,
 	) => void;
 	/** A fork (or scratch session) started: said in `orchestrator events`. */
 	readonly started?: (view: ForkView) => void;
@@ -479,13 +490,13 @@ export class NoRouterSession extends Error {
 }
 
 /**
- * `start`'s refusal when no profile of the delivery's trait, nor of the
- * traits it falls back to, is usable now (every provider at its limit, not
+ * `start`'s refusal when no profile of the delivery's purpose, nor of the
+ * purposes it falls back to, is usable now (every provider at its limit, not
  * installed): the delivery is held, not failed, until `until` (the
  * earliest known reset) or `EXHAUSTED_RETRY_MS`.
  */
-export class TiersExhausted extends Error {
-	override readonly name = "TiersExhausted";
+export class PurposesExhausted extends Error {
+	override readonly name = "PurposesExhausted";
 	constructor(
 		message: string,
 		readonly until: number | undefined,
@@ -540,10 +551,15 @@ interface Waiting {
 	readonly queuedAt: number;
 	/** The person's words (or act): ahead of the rest in the queue. */
 	readonly person: boolean;
-	/** A fresh session, not a fork (`delivery = "scratch"`). */
-	readonly scratch: boolean;
-	/** The trait it runs on (`deliveryTier`). */
-	readonly tier?: string;
+	/**
+	 * A fresh session, not a fork: `delivery = "scratch"`, or the profile
+	 * its purpose picks cannot fork the router's session (`forkable`).
+	 * Decided again each time the queue is drained, so it follows the
+	 * profile picked for this delivery's start, not the purpose's list.
+	 */
+	scratch: boolean;
+	/** The purpose it runs on (`deliveryPurpose`). */
+	readonly purpose?: string;
 }
 
 interface Running extends Waiting {
@@ -606,7 +622,7 @@ export interface ForkView {
 	readonly person?: boolean;
 	/** A fresh session, not a fork. */
 	readonly scratch?: boolean;
-	/** The trait it runs on (`deliveryTier`). */
+	/** The purpose it runs on (`deliveryPurpose`). */
 	readonly model?: string;
 }
 
@@ -636,7 +652,7 @@ export class ForkPool {
 	#pendingFor: string | undefined;
 	#seq = 0;
 
-	/** Every trait exhausted: nothing starts before this (`#holdExhausted`). */
+	/** Every purpose exhausted: nothing starts before this (`#holdExhausted`). */
 	#heldUntil: number | undefined;
 
 	constructor(private readonly ports: ForkPorts) {}
@@ -711,12 +727,10 @@ export class ForkPool {
 		const { key, label } = forkSubject(delivery.events);
 		this.#seq += 1;
 		const person = delivery.events.some(isHumanInput);
-		const tier = this.ports.tierFor?.(delivery.events);
+		const purpose = this.ports.purposeFor?.(delivery.events);
 		const waiting: Waiting = {
-			scratch:
-				this.ports.scratch?.() === true ||
-				(tier !== undefined && this.ports.forkable?.(tier) === false),
-			...(tier === undefined ? {} : { tier }),
+			scratch: this.#scratchFor(purpose),
+			...(purpose === undefined ? {} : { purpose }),
 			key: `fork-${String(this.#seq)}`,
 			delivery,
 			orchestratorId,
@@ -761,6 +775,7 @@ export class ForkPool {
 			this.ports.pinned?.(one.delivery.events) === true;
 		for (let at = 0; at < this.#queue.length; ) {
 			const next = this.#queue[at]!;
+			next.scratch = this.#scratchFor(next.purpose);
 			// A pinned task's delivery starts past the cap, and takes a place
 			// in it while it waits: the rest get what is left.
 			const capped =
@@ -797,6 +812,20 @@ export class ForkPool {
 		}
 	}
 
+	/**
+	 * Whether a delivery on `purpose` starts as a fresh session now:
+	 * `delivery = "scratch"`, or the profile its purpose would pick now
+	 * cannot fork the router's session (a Codex one: the router runs
+	 * Claude). One profile of the list that cannot fork never makes the
+	 * others' deliveries scratch.
+	 */
+	#scratchFor(purpose: string | undefined): boolean {
+		return (
+			this.ports.scratch?.() === true ||
+			(purpose !== undefined && this.ports.forkable?.(purpose) === false)
+		);
+	}
+
 	#start(waiting: Waiting): void {
 		const running: Running = {
 			...waiting,
@@ -823,7 +852,7 @@ export class ForkPool {
 							types: waiting.delivery.events.map((event) => event.type),
 						}
 					: {}),
-				...(waiting.tier === undefined ? {} : { tier: waiting.tier }),
+				...(waiting.purpose === undefined ? {} : { purpose: waiting.purpose }),
 				context: deliveryContext(waiting.key, waiting.delivery.events),
 			})
 			.then(
@@ -849,7 +878,7 @@ export class ForkPool {
 				(failure: unknown) => {
 					if (running.requeued === true) return;
 					if (isNoRouterSession(failure) && this.#awaitSession(running)) return;
-					if (failure instanceof TiersExhausted) {
+					if (failure instanceof PurposesExhausted) {
 						this.#holdExhausted(running, failure);
 						return;
 					}
@@ -887,11 +916,11 @@ export class ForkPool {
 
 	/** A delivery that was running, back in its place in the queue. */
 	/**
-	 * No profile of the delivery's trait (nor its fallbacks) is usable now
-	 * (`TiersExhausted`): the delivery goes back to the head of the queue and
+	 * No profile of the delivery's purpose (nor its fallbacks) is usable now
+	 * (`PurposesExhausted`): the delivery goes back to the head of the queue and
 	 * nothing starts until the earliest reset, or `EXHAUSTED_RETRY_MS`.
 	 */
-	#holdExhausted(running: Running, failure: TiersExhausted): void {
+	#holdExhausted(running: Running, failure: PurposesExhausted): void {
 		this.#drop(running);
 		this.#putBack(running);
 		const now = this.#now();
@@ -922,7 +951,7 @@ export class ForkPool {
 			queuedAt: running.queuedAt,
 			person: running.person,
 			scratch: running.scratch,
-			...(running.tier === undefined ? {} : { tier: running.tier }),
+			...(running.purpose === undefined ? {} : { purpose: running.purpose }),
 		});
 		// Back in its place: the person's words first, then as they came.
 		this.#queue.sort(
@@ -1142,7 +1171,9 @@ export class ForkPool {
 						label: running.label,
 						agentId: id,
 						startedAt: running.startedAt,
-						...(running.tier === undefined ? {} : { model: running.tier }),
+						...(running.purpose === undefined
+							? {}
+							: { model: running.purpose }),
 					},
 				);
 				if (
@@ -1365,7 +1396,7 @@ function baseView(one: Waiting): {
 		queuedAt: one.queuedAt,
 		...(one.person ? { person: true } : {}),
 		...(one.scratch ? { scratch: true } : {}),
-		...(one.tier === undefined ? {} : { model: one.tier }),
+		...(one.purpose === undefined ? {} : { model: one.purpose }),
 	};
 }
 
@@ -1391,7 +1422,7 @@ function endedView(one: Ended): ForkView {
 }
 
 function words(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
+	return describeFailure(failure);
 }
 
 /** The tasks a delivery of these events is about (`forkSubjects`). */

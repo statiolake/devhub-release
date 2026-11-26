@@ -2131,3 +2131,11 @@
   display: inline-flex;
   align-items: center;
 }
+
+/* A pull request under its Issue in a task's card tree. */
+.orchestrator-card-children {
+  list-style: none;
+}
+.orchestrator-pulls-nested {
+  margin-left: 1.25em;
+}

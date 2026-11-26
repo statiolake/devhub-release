@@ -32,6 +32,7 @@ import { errorWire } from "../../../model/wire.js";
 import {
 	claudeHistory,
 	claudeHistoryLines,
+	codexForkArgs,
 	codexStructuredArgs,
 	listPastSessions,
 	parseCodexListing,
@@ -79,11 +80,32 @@ describe("the one spelling of a resume", () => {
 		expect(codexStructuredArgs(["-c", "a=b", "resume", "t1"])).toEqual({
 			args: ["-c", "a=b", "app-server"],
 			resumeThreadId: "t1",
+			forkThreadId: undefined,
 		});
 		expect(codexStructuredArgs(["-c", "a=b"])).toEqual({
 			args: ["-c", "a=b", "app-server"],
 			resumeThreadId: undefined,
+			forkThreadId: undefined,
 		});
+	});
+
+	it("becomes thread/fork for Codex's app-server: fork <thread>, as `codex fork` spells it", () => {
+		expect(codexForkArgs("t1")).toEqual(["fork", "t1"]);
+		expect(() => codexForkArgs("--last")).toThrow(/not a thread to fork/u);
+		expect(codexStructuredArgs(["-c", "a=b", ...codexForkArgs("t1")])).toEqual({
+			args: ["-c", "a=b", "app-server"],
+			resumeThreadId: undefined,
+			forkThreadId: "t1",
+		});
+		// The fork going on with its own thread (a restart, a rewind) no
+		// longer forks: the fork's arguments give way to the resume.
+		expect(
+			withSession(
+				"codex",
+				["-c", "a=b", "fork", "t1"],
+				resumeArgs("codex", "t2"),
+			),
+		).toEqual(["-c", "a=b", "resume", "t2"]);
 	});
 });
 

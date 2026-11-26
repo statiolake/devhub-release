@@ -172,7 +172,7 @@ export function megabytes(bytes: number): string {
 }
 
 export const NO_RECOGNISER =
-	"この DevHub には音声認識のプログラム（devhub-whisper）が入っていません。python3 scripts/build_whisper.py でビルドするか DEVHUB_WHISPER_DIR を設定して、DevHub を再起動してください。";
+	"This DevHub doesn't include the speech recognition program (devhub-whisper). Build it with python3 scripts/build_whisper.py or set DEVHUB_WHISPER_DIR, then restart DevHub.";
 
 /**
  * The short form of `setup` the composer draws: available, or why not and
@@ -190,7 +190,7 @@ export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
 		return {
 			available: false,
 			reason:
-				"音声入力はオフです。押すとオンにします（初回は音声認識モデルのダウンロードを確認します）。",
+				"Voice input is off. Press to turn it on (the first time, you're asked to confirm downloading the speech recognition model).",
 			step: { kind: "enable" },
 		};
 	}
@@ -200,14 +200,14 @@ export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
 		case "absent":
 			return {
 				available: false,
-				reason: `音声認識モデル（${model?.label ?? setup.model}）がまだありません。押すとダウンロードを確認します。`,
+				reason: `The speech recognition model (${model?.label ?? setup.model}) isn't downloaded yet. Press to confirm the download.`,
 				step: { kind: "download" },
 			};
 		case "downloading": {
 			const percent = downloadPercent(state.received, state.total);
 			return {
 				available: false,
-				reason: `音声認識モデルをダウンロードしています…${percent === undefined ? "" : ` ${String(percent)}%`}`,
+				reason: `Downloading the speech recognition model…${percent === undefined ? "" : ` ${String(percent)}%`}`,
 				step: {
 					kind: "downloading",
 					received: state.received,
@@ -218,13 +218,13 @@ export function voiceStatusOf(setup: VoiceSetupWire): VoiceStatus {
 		case "verifying":
 			return {
 				available: false,
-				reason: "ダウンロードした音声認識モデルを確認しています…",
+				reason: "Verifying the downloaded speech recognition model…",
 				step: { kind: "verifying" },
 			};
 		case "failed":
 			return {
 				available: false,
-				reason: `音声認識モデルをダウンロードできませんでした: ${state.reason} 押すと再試行します。`,
+				reason: `Couldn't download the speech recognition model: ${state.reason} Press to retry.`,
 				step: { kind: "retry" },
 			};
 	}

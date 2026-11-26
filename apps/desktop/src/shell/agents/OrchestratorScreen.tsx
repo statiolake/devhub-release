@@ -81,7 +81,10 @@ import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
 import { GitHubPill } from "./OrchestratorGitHub";
 import { popoverView } from "../../model/orchestratorView";
-import { TASK_STATE_WORDS, taskStateWords } from "../../model/taskState";
+import {
+  TASK_STATE_DISPLAY_WORDS,
+  taskStateDisplayWords,
+} from "../../model/taskState";
 import { findUrls } from "../../model/urlText";
 import { causeWords } from "../../model/escalations";
 import {
@@ -150,8 +153,8 @@ export type { BoardTab } from "./orchestratorMemory";
 
 /** The tabs, in their order on screen: the plan, the terminal. */
 const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
-  { tab: "graph", label: "グラフ" },
-  { tab: "terminal", label: "ターミナル" },
+  { tab: "graph", label: "Graph" },
+  { tab: "terminal", label: "Terminal" },
 ];
 
 export function OrchestratorBoard({
@@ -455,8 +458,8 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
     >
       <p className="orchestrator-lane-empty">
         {workspace === undefined
-          ? "オーケストレータのフォルダを開いています…"
-          : `${workspace.root} に接続しています…`}
+          ? "Opening the orchestrator's folder…"
+          : `${workspace.root} Connecting…`}
       </p>
     </div>
   );
@@ -699,6 +702,16 @@ function StackPage({
     // Not drawn: Back may land on another popover, which the pane follows.
     void dispatch({ type: "leave_orchestrator_view" }).catch(() => undefined);
   }, [dispatch]);
+  // An answer sent from a popover closes it for good: the entry is written
+  // over with the bare diagram. Closing as Back would land on the popover
+  // before it, when this one was moved to from another, and open that.
+  const closePopAnswered = useCallback(() => {
+    setPop(undefined);
+    void dispatch({
+      type: "show_orchestrator_view",
+      view: popoverView(undefined),
+    }).catch(() => undefined);
+  }, [dispatch]);
   // The task on the page over, as it was when it was opened; the board's
   // own copy of it is read live. It stays through a pop, so the view
   // slides out with what it showed.
@@ -795,19 +808,19 @@ function StackPage({
           <>
             {board.plan.run === undefined ? null : (
               <p className="orchestrator-graph-run" data-run="">
-                処理中 {board.plan.run.running.length}/{board.plan.run.limit}
-                {` · 処理待ち ${String((board.plan.run.queued ?? []).length)}`}
-                {` · 確認待ち ${String((board.plan.run.pending ?? []).length)}`}
+                Running {board.plan.run.running.length}/{board.plan.run.limit}
+                {` · Queued ${String((board.plan.run.queued ?? []).length)}`}
+                {` · Pending check ${String((board.plan.run.pending ?? []).length)}`}
                 {board.answer.length === 0 ? null : (
                   <>
                     {" · "}
                     <button
                       type="button"
                       className="orchestrator-graph-asking"
-                      title="回答待ちの最初のノードへ"
+                      title="Go to the first node needing an answer"
                       onClick={toAsking}
                     >
-                      回答待ち {String(board.answer.length)}
+                      Needs answer {String(board.answer.length)}
                     </button>
                   </>
                 )}
@@ -822,6 +835,7 @@ function StackPage({
               pop={reading ? undefined : pop}
               onPop={openPop}
               onClosePop={closePop}
+              onClosePopAnswered={closePopAnswered}
               entry={snapshot.historyEntry}
             />
           </>
@@ -835,7 +849,7 @@ function StackPage({
           leaving={!reading}
           base={taskBase(open, workspaces, board.start.root)}
           workspaces={workspaces}
-          backTo="グラフ"
+          backTo="Graph"
           onBack={back}
           onAnswered={answered}
           onFocusAgent={focusAgent}
@@ -851,11 +865,11 @@ function nodeStateWords(node: {
   readonly state: GraphNodeState;
   readonly place?: TaskWire["plan"]["place"];
 }): string {
-  if (node.state === "gate") return "ゲート";
+  if (node.state === "gate") return "Gate";
   if (node.state === "none") return "";
   return node.place === undefined
-    ? TASK_STATE_WORDS[node.state]
-    : taskStateWords(node.place);
+    ? TASK_STATE_DISPLAY_WORDS[node.state]
+    : taskStateDisplayWords(node.place);
 }
 
 /**
@@ -868,7 +882,7 @@ function nodeStateWords(node: {
 const FLAGS_SHOWN = 2;
 
 /** The pin's word: the popover's first flag. */
-const PIN_WORD = "ピン留め";
+const PIN_WORD = "Pinned";
 
 /** One beat of a node's ripple awaiting an answer (orchestrator.css). */
 const RIPPLE_MS = 2400;
@@ -900,6 +914,7 @@ const PlanGraphView = memo(function PlanGraphView({
   pop,
   onPop,
   onClosePop,
+  onClosePopAnswered,
   entry,
 }: {
   readonly board: OrchestratorBoardWire;
@@ -915,6 +930,8 @@ const PlanGraphView = memo(function PlanGraphView({
   readonly onPop: (ref: string) => void;
   /** Its own close (Esc, a click outside, the node again): as Back. */
   readonly onClosePop: () => void;
+  /** An answer sent from a popover: closed for good, not as Back. */
+  readonly onClosePopAnswered: () => void;
   /** The history entry on screen: the popover's scroll is kept per entry. */
   readonly entry: number | undefined;
 }) {
@@ -942,7 +959,7 @@ const PlanGraphView = memo(function PlanGraphView({
   if (graph.nodes.length === 0)
     return (
       <p className="orchestrator-lane-empty">
-        開いているタスクはありません。計画はここに図で出ます。
+        No open tasks. The plan is drawn here as a diagram.
       </p>
     );
   return (
@@ -1045,7 +1062,7 @@ const PlanGraphView = memo(function PlanGraphView({
                 {node.by !== undefined && node.due !== undefined ? " · " : ""}
                 {node.due === undefined
                   ? ""
-                  : `${node.kind === "gate" ? "予定 " : ""}${clockText(node.due)} · ${dueWords(node.due, now)}`}
+                  : `${node.kind === "gate" ? "Planned " : ""}${clockText(node.due)} · ${dueWords(node.due, now)}`}
               </span>
             ) : (
               // DevHub cannot check it: when it was last checked, and the next.
@@ -1182,7 +1199,7 @@ const PlanGraphView = memo(function PlanGraphView({
               onOpen={() => {
                 onOpen(popTask);
               }}
-              onAnswered={onClosePop}
+              onAnswered={onClosePopAnswered}
               onFocusAgent={onFocusAgent}
             />
           ) : (
@@ -1222,7 +1239,7 @@ function nodeFlags(
   return [
     // A gate past its expected time (`gate_overdue` on the tasks it holds).
     ...(node.kind === "gate" && node.stalled
-      ? [{ word: "予定超過", tone: "danger" }]
+      ? [{ word: "Past due", tone: "danger" }]
       : []),
     ...(node.risk === undefined
       ? []
@@ -1232,11 +1249,11 @@ function nodeFlags(
             tone: node.risk === "behind" ? "warning" : "danger",
           },
         ]),
-    ...(node.unplaced ? [{ word: "未配置", tone: "warning" }] : []),
+    ...(node.unplaced ? [{ word: "Unplaced", tone: "warning" }] : []),
     // A gate on its own PR or Issue holds nothing: said, so nobody waits.
     ...(node.voidGates === undefined
       ? []
-      : [{ word: "自分のタスクが満たすゲートは無効", tone: "warning" }]),
+      : [{ word: "A gate waiting on itself is invalid", tone: "warning" }]),
   ];
 }
 
@@ -1269,7 +1286,7 @@ function NodeLinks({
                     {ref.replace(/^g/u, "gate ").replace(/^t/u, "#")}
                   </span>
                 )}{" "}
-                (完了)
+                (done)
               </span>
             ) : (
               <button
@@ -1451,7 +1468,7 @@ function GraphPopover({
 
 /**
  * Words with every URL in them a link chip (`findUrls`, the conversation's
- * own detector): a gate's note, a met gate's record — 「待つものの対象とか
+ * own detector): a gate's note, a met gate's record — 「Waiting forの対象とか
  * url にできるのはして」.
  */
 function LinkedWords({ text }: { readonly text: string }) {
@@ -1526,7 +1543,7 @@ function GateDetails({
         <span className="orchestrator-card-id">gate {gate.id}</span>
         {gate.stalled === true ? (
           <span className="orchestrator-node-flag" data-tone="danger">
-            予定超過
+            Past due
           </span>
         ) : null}
       </h3>
@@ -1536,7 +1553,7 @@ function GateDetails({
         </p>
       )}
       <dl className="orchestrator-popover-facts">
-        <dt>待つもの</dt>
+        <dt>Waiting for</dt>
         <dd>
           <ul>
             {gate.conditions.map((one) => (
@@ -1552,42 +1569,42 @@ function GateDetails({
             ))}
           </ul>
         </dd>
-        <dt>満たす者</dt>
+        <dt>Satisfied by</dt>
         <dd>{gate.by}</dd>
         {gate.expectAt === undefined ? null : (
           <>
-            <dt>予定</dt>
+            <dt>Planned</dt>
             <dd>
               {clockText(gate.expectAt)} · {dueWords(gate.expectAt, now)}
-              {gate.stalled === true ? " (過ぎた)" : ""}
+              {gate.stalled === true ? " (passed)" : ""}
             </dd>
           </>
         )}
         {gate.check === undefined ? null : (
           <>
-            <dt>確認</dt>
+            <dt>Check</dt>
             <dd>
               {gate.check.lastAt === undefined
-                ? "まだ一度もない"
+                ? "Never yet"
                 : `${clockText(gate.check.lastAt)}${gate.check.lastNote === undefined ? "" : `「${gate.check.lastNote}」`}`}
               {gate.check.nextAt === undefined
                 ? ""
-                : ` → 次 ${clockText(gate.check.nextAt)}`}
+                : ` → next ${clockText(gate.check.nextAt)}`}
             </dd>
           </>
         )}
         {gate.after.length === 0 ? null : (
           <>
-            <dt>前</dt>
+            <dt>Before</dt>
             <dd>
               <NodeLinks refs={gate.after} nodes={nodes} onMove={onMove} />
             </dd>
           </>
         )}
-        <dt>待っているもの</dt>
+        <dt>Waiting on</dt>
         <dd>
           {gate.before.length === 0 ? (
-            "なし"
+            "none"
           ) : (
             <NodeLinks refs={gate.before} nodes={nodes} onMove={onMove} />
           )}
@@ -1635,7 +1652,7 @@ function queuedStartWords(start: NonNullable<TaskWire["queuedStart"]>): string {
 
 /** Where a task stands, in a word: its state, by the one function. */
 function taskPlaceWords(task: TaskWire): string {
-  return taskStateWords(task.plan.place);
+  return taskStateDisplayWords(task.plan.place);
 }
 
 /**
@@ -1661,14 +1678,14 @@ function PinToggle({
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const pinned = task.pinned === true;
-  const words = pinned ? "ピン留め中 — 外す" : "ピン留めする";
+  const words = pinned ? "Pinned — unpin" : "Pin";
   return (
     <button
       type="button"
       className={className}
       aria-pressed={pinned}
       aria-label={words}
-      title={`${words}: ピン留めしたタスクは、モード (Off / Saving) や同時実行の上限にかかわらずイベントが届き、起動します。上限の数には入ります。`}
+      title={`${words}: A pinned task gets its events and starts whatever the mode (Off / Saving) or the concurrency limit; it still counts toward the limit.`}
       onClick={() => {
         void devhub()
           .setOrchestratorTaskPinned(task.id, !pinned)
@@ -1728,40 +1745,57 @@ function TaskFacts({
   return (
     <>
       <AnsweredForYou task={task} />
+      <PassedByRouter task={task} />
       <dl className="orchestrator-popover-facts">
-        <dt>状態</dt>
+        <dt>State</dt>
         <dd>
           {taskPlaceWords(task)}
           {task.plan.estimate === undefined
             ? ""
-            : ` · 見積 ${task.plan.estimate}`}
+            : ` · estimate ${task.plan.estimate}`}
         </dd>
         {task.done === undefined ? (
           <>
-            <dt>ピン</dt>
+            <dt>Pin</dt>
             <dd>
               <PinToggle task={task} className="orchestrator-popover-pin" />
             </dd>
           </>
         ) : null}
+        {task.review === undefined ? null : (
+          <>
+            <dt>Review</dt>
+            <dd>
+              {task.reviewWords} · {task.review.depth}
+              {task.review.depthReason === undefined
+                ? ""
+                : ` (${task.review.depthReason})`}
+              {task.review.skipped === undefined
+                ? ""
+                : ` · skipped: ${task.review.skipped.reason}`}
+            </dd>
+          </>
+        )}
         {task.queuedStart === undefined ? null : (
           <>
-            <dt>処理待ち</dt>
+            <dt>Queued</dt>
             <dd>
-              {queuedStartWords(task.queuedStart)} — 実行枠が空き次第 DevHub
-              が起動します
+              {queuedStartWords(task.queuedStart)} — DevHub starts it as soon as
+              a run slot frees up
             </dd>
           </>
         )}
         {due === undefined ? null : (
           <>
-            <dt>{task.plan.deadline === undefined ? "最遅完了" : "期限"}</dt>
+            <dt>
+              {task.plan.deadline === undefined ? "Latest finish" : "Due"}
+            </dt>
             <dd>
               {clockText(due)} · {dueWords(due, now)}
               {task.plan.deadline !== undefined &&
               task.plan.latestFinish !== undefined &&
               task.plan.latestFinish.at !== task.plan.deadline.at
-                ? ` (最遅完了 ${clockText(task.plan.latestFinish.at)})`
+                ? ` (latest finish ${clockText(task.plan.latestFinish.at)})`
                 : ""}
               {task.plan.risk === undefined
                 ? ""
@@ -1771,13 +1805,13 @@ function TaskFacts({
         )}
         {task.needsAction === undefined ? null : (
           <>
-            <dt>要対応</dt>
+            <dt>Needs action</dt>
             <dd>{task.needsAction}</dd>
           </>
         )}
         {after.length === 0 ? null : (
           <>
-            <dt>前</dt>
+            <dt>Before</dt>
             <dd>
               <NodeLinks
                 refs={after}
@@ -1793,7 +1827,7 @@ function TaskFacts({
         )}
         {task.plan.before.length === 0 ? null : (
           <>
-            <dt>後</dt>
+            <dt>After</dt>
             <dd>
               <NodeLinks
                 refs={task.plan.before}
@@ -1806,7 +1840,7 @@ function TaskFacts({
       </dl>
       {task.memo === undefined ? null : (
         <div className="orchestrator-memo" aria-label="Memo">
-          <span className="orchestrator-task-label">メモ</span>
+          <span className="orchestrator-task-label">Note</span>
           <span className="orchestrator-entry-time">
             {span(now - task.memo.at)} ago
           </span>
@@ -1856,8 +1890,8 @@ function metWords(one: NonNullable<TaskWire["metGates"]>[number]): string {
     minute: "2-digit",
   });
   return one.emptied === true
-    ? `gate ${String(one.gate)} ${one.words} 空になったので削除 (${at})`
-    : `gate ${String(one.gate)} ${one.words} 満たされて削除 (${at}, ${one.how})`;
+    ? `gate ${String(one.gate)} ${one.words} removed as empty (${at})`
+    : `gate ${String(one.gate)} ${one.words} removed as satisfied (${at}, ${one.how})`;
 }
 
 /** Any task over the diagram, in full: its facts, and 開く for its view. */
@@ -1884,6 +1918,10 @@ function TaskDetails({
   const flags = [
     ...(node.pinned === true ? [{ word: PIN_WORD, tone: "pinned" }] : []),
     ...nodeFlags(node),
+    // The review loop: 実装中 / レビュー中 / 差し戻し N 回目 / レビュー OK.
+    ...(task.reviewWords === undefined || task.done !== undefined
+      ? []
+      : [{ word: task.reviewWords, tone: "review" }]),
   ];
   return (
     <div className="orchestrator-popover-body">
@@ -1916,7 +1954,7 @@ function TaskDetails({
         className="orchestrator-popover-open"
         onClick={onOpen}
       >
-        開く — 全体の表示
+        Open — full view
       </button>
     </div>
   );
@@ -1942,11 +1980,15 @@ function ReleasedGates({
   if (gates.length === 0) return null;
   return (
     <p className="orchestrator-released">
-      このエスカレーションで外したゲート:{" "}
+      Gates removed by this escalation:{" "}
       {gates.map((gate, index) => (
         <span
           key={gate.id}
-          title={gate.whole ? "計画から外した" : "このタスクの前から外した"}
+          title={
+            gate.whole
+              ? "removed from the plan"
+              : "removed from before this task"
+          }
         >
           {index === 0 ? "" : "、"}
           <Titled title={gate.words} id={`gate ${String(gate.id)}`} />
@@ -1971,32 +2013,58 @@ export function AnsweredForYou({ task }: { readonly task: TaskWire }) {
   return (
     <ul
       className="orchestrator-answered-for-you"
-      aria-label="DevHub が代わりに回答"
+      aria-label="DevHub answered on your behalf"
     >
       {answered.map((one) => {
         const by = one.answer!.by!;
         return (
           <li key={one.id} data-answered-by={by.kind}>
             <strong>
-              {by.kind === "router" ? "DevHub (ルーター)" : "DevHub (処理役)"}{" "}
-              が回答
+              {by.kind === "router" ? "リーダー" : "タスクリーダー"} answered
             </strong>
             : 「{one.title}」{" "}
             <span className="orchestrator-card-id">#{one.id}</span> →{" "}
             {one.answer!.markdown}
             <br />
-            理由: {by.reason}
+            Reason: {by.reason}
             {by.decision === undefined ? null : (
-              <> · 根拠: decision {by.decision}</>
+              <> · Basis: decision {by.decision}</>
             )}
-            {by.undo === undefined ? null : <> · 取り消し: {by.undo}</>}
+            {by.undo === undefined ? null : <> · Undo: {by.undo}</>}
             <span className="orchestrator-answered-for-you-note">
               {" "}
-              (違うならオーケストレーターに伝えれば戻せます)
+              (if that's wrong, tell the orchestrator to revert it)
             </span>
           </li>
         );
       })}
+    </ul>
+  );
+}
+
+/**
+ * The questions a worker wrote that the router read and passed to the
+ * person (`escalation release`): who passed them and why, so the person
+ * sees the question was screened first.
+ */
+export function PassedByRouter({ task }: { readonly task: TaskWire }) {
+  const passed = task.escalations.filter(
+    (one) => one.screened !== undefined && one.state !== "withdrawn",
+  );
+  if (passed.length === 0) return null;
+  return (
+    <ul
+      className="orchestrator-answered-for-you"
+      aria-label="Questions the router passed to the person"
+    >
+      {passed.map((one) => (
+        <li key={one.id} data-screened-by={one.screened!.by}>
+          <strong>Passed to the person by the router</strong>: “{one.title}”{" "}
+          <span className="orchestrator-card-id">#{one.id}</span>
+          <br />
+          Reason: {one.screened!.reason}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -2010,7 +2078,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
         data-cause="devhub"
         {...(escalation.rule === undefined ? {} : { title: escalation.rule })}
       >
-        DevHub が起票 (ルール
+        Filed by DevHub (rule
         {escalation.rule === undefined ? null : (
           <>
             : <RefWords text={escalation.rule} />
@@ -2025,7 +2093,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
       className="orchestrator-cause"
       data-cause={escalation.cause.kinds.join(" ")}
     >
-      起票のきっかけ: <RefWords text={causeWords(escalation.cause)} />
+      Filed because: <RefWords text={causeWords(escalation.cause)} />
     </p>
   );
 }
@@ -2034,7 +2102,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
  * A task's agent, as a pill: open, it jumps to it; stopped with a session
  * to go on with (再開できる), it is resumed — `agent resume <id>`'s path, the
  * person's own act, never refused for the run queue — and jumped to once
- * back (再開中… meanwhile; a second click does nothing); a failure stays
+ * back (Resuming… meanwhile; a second click does nothing); a failure stays
  * put and is reported. `onGone` is told when it navigates away (a popover
  * closes then).
  */
@@ -2101,10 +2169,10 @@ function AgentPill({
       {agent.live ? null : (
         <span className="orchestrator-chip-sub">
           {resuming
-            ? "再開中…"
+            ? "Resuming…"
             : agent.resumable
-              ? "停止 · 再開できる"
-              : "停止"}
+              ? "Stopped · resumable"
+              : "Stopped"}
         </span>
       )}
     </button>
@@ -2139,7 +2207,7 @@ function QuestionDetails({
     <div className="orchestrator-popover-question">
       <h3 className="orchestrator-popover-title">
         <span className="orchestrator-popover-heading">{question.title}</span>
-        <span className="orchestrator-card-id">質問 #{question.id}</span>
+        <span className="orchestrator-card-id">Question #{question.id}</span>
         <span className="orchestrator-popover-sub">
           {span(now - question.question.at)} ago
         </span>
@@ -2148,17 +2216,17 @@ function QuestionDetails({
         className="orchestrator-popover-scroll conversation-selectable conversation-typeset"
         // The keys scroll it (its body is long), as the full view's do.
         tabIndex={0}
-        aria-label={`質問 #${String(question.id)} の本文`}
+        aria-label={`Question #${String(question.id)}  body`}
       >
         {recommendation === undefined ? null : (
           <p className="orchestrator-popover-recommend">
-            推奨: {recommendation.text}
+            Recommended: {recommendation.text}
             {recommendation.reversible ? (
-              <span className="orchestrator-popover-sub"> · 元に戻せる</span>
+              <span className="orchestrator-popover-sub"> · reversible</span>
             ) : (
               <span className="orchestrator-chip is-irreversible">
                 {" "}
-                元に戻せない
+                irreversible
               </span>
             )}
           </p>
@@ -2185,7 +2253,7 @@ function QuestionDetails({
         </div>
         {/* The task's own facts, as any task's popover has them. */}
         <details className="orchestrator-popover-task">
-          <summary>タスク #{task.id} の詳細</summary>
+          <summary>Task #{task.id} details</summary>
           <TaskFacts
             task={task}
             nodes={nodes}
@@ -2210,7 +2278,7 @@ function QuestionDetails({
           className="orchestrator-popover-open"
           onClick={onOpen}
         >
-          開く — 全体の表示
+          Open — full view
         </button>
       </div>
     </div>
@@ -2225,21 +2293,21 @@ function shortClock(at: number, now: number): string {
   return `${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-/** A checked gate's meta line: `確認 10:12 → 次 10:42`. */
+/** A checked gate's meta line: `確認 10:12 → next 10:42`. */
 export function checkWords(
   check: NonNullable<GraphNode["check"]>,
   now: number,
 ): string {
   const last =
     check.lastAt === undefined
-      ? "未確認"
-      : `確認 ${shortClock(check.lastAt, now)}`;
+      ? "Unchecked"
+      : `checked ${shortClock(check.lastAt, now)}`;
   const next =
     check.nextAt === undefined
       ? ""
       : check.nextAt <= now
-        ? " → 次 確認待ち"
-        : ` → 次 ${shortClock(check.nextAt, now)}`;
+        ? " → next Pending check"
+        : ` → next ${shortClock(check.nextAt, now)}`;
   return `${last}${next}`;
 }
 
@@ -2251,16 +2319,16 @@ function gateTooltip(node: GraphNode, now: number): string | undefined {
     ...(node.by === undefined ? [] : [`by ${node.by}`]),
     ...(node.due === undefined
       ? []
-      : [`予定 ${clockText(node.due)} (${dueWords(node.due, now)})`]),
+      : [`planned ${clockText(node.due)} (${dueWords(node.due, now)})`]),
     ...(node.check === undefined
       ? []
       : [
           node.check.lastAt === undefined
-            ? "まだ確認していない"
-            : `前回の確認 ${clockText(node.check.lastAt)}${node.check.lastNote === undefined ? "" : `「${node.check.lastNote}」`}`,
+            ? "not checked yet"
+            : `last check ${clockText(node.check.lastAt)}${node.check.lastNote === undefined ? "" : `“${node.check.lastNote}”`}`,
           ...(node.check.nextAt === undefined
             ? []
-            : [`次の確認 ${clockText(node.check.nextAt)}`]),
+            : [`next check ${clockText(node.check.nextAt)}`]),
         ]),
   ].join("\n");
 }
@@ -2272,15 +2340,15 @@ function clockText(at: number): string {
   return `${String(date.getMonth() + 1)}/${String(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
-/** How far off a time is: `あと 3日`, `あと 5h`, `あと 20m`, `時刻を過ぎました`. */
+/** How far off a time is: `in 3d`, `in 5h`, `in 20m`, `Past the time`. */
 export function dueWords(dueAt: number, now: number): string {
   const ms = dueAt - now;
-  if (ms <= 0) return "時刻を過ぎました";
+  if (ms <= 0) return "Past the time";
   const minutes = Math.ceil(ms / 60_000);
-  if (minutes < 60) return `あと ${String(minutes)}m`;
+  if (minutes < 60) return `in ${String(minutes)}m`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `あと ${String(hours)}h`;
-  return `あと ${String(Math.round(hours / 24))}日`;
+  if (hours < 24) return `in ${String(hours)}h`;
+  return `in ${String(Math.round(hours / 24))}d`;
 }
 
 // --- one task -------------------------------------------------------------------
@@ -2393,7 +2461,7 @@ const TaskView = memo(function TaskView({
           className="orchestrator-back"
           onClick={onBack}
           aria-label={`Back to ${backTo}`}
-          title={`${backTo}に戻る (⎋)`}
+          title={`Back to ${backTo} (⎋)`}
         >
           <span aria-hidden="true">←</span> {backTo}
         </button>
@@ -2403,13 +2471,13 @@ const TaskView = memo(function TaskView({
           {task.needsAction === undefined ? null : (
             <span
               className="orchestrator-needs-mark"
-              title={`要対応: ${task.needsAction}`}
+              title={`Needs action: ${task.needsAction}`}
             >
               △ {task.needsAction}
             </span>
           )}
           <span className="orchestrator-state" data-state={task.status}>
-            {taskStateWords(task.plan.place)}
+            {taskStateDisplayWords(task.plan.place)}
           </span>
         </div>
         {task.metGates === undefined ? null : (
@@ -2423,12 +2491,12 @@ const TaskView = memo(function TaskView({
         )}
         {task.status !== "done" && task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
-            <span className="orchestrator-chip is-stale">古いかも</span>
+            <span className="orchestrator-chip is-stale">May be stale</span>
             {task.mayBeStale.reasons.join("; ")}
             <span className="orchestrator-reading-stale-note">
               {" "}
-              — DevHub が見たところ。オーケストレーターには task.needs_handling
-              (links_closed) で伝えます
+              — as DevHub sees it. The orchestrator is told via
+              task.needs_handling (links_closed).
             </span>
           </p>
         ) : null}
@@ -2484,7 +2552,7 @@ const TaskView = memo(function TaskView({
       >
         {task.plan.state === "waiting" ? (
           <div className="orchestrator-task-wait">
-            <span className="orchestrator-task-label">待機</span>
+            <span className="orchestrator-task-label">Waiting</span>
             {waitsOn(task).map((one, index) => (
               <span key={one.ref}>
                 {index === 0 ? "" : " / "}
@@ -2501,10 +2569,10 @@ const TaskView = memo(function TaskView({
         ) : null}
         {deadlineOf(task) === undefined || task.status === "done" ? null : (
           <div className="orchestrator-task-wait">
-            <span className="orchestrator-task-label">期限</span>
+            <span className="orchestrator-task-label">Due</span>
             {clockText(deadlineOf(task)!)} · {dueWords(deadlineOf(task)!, now)}
             {task.plan.deadline === undefined
-              ? " (後ろのタスクの期限から)"
+              ? " (from the Due of a later task)"
               : ""}
             {task.plan.risk === undefined
               ? ""
@@ -2513,7 +2581,7 @@ const TaskView = memo(function TaskView({
         )}
         {task.memo === undefined ? null : (
           <div className="orchestrator-memo" aria-label="Memo">
-            <span className="orchestrator-task-label">メモ</span>
+            <span className="orchestrator-task-label">Note</span>
             <span className="orchestrator-entry-time">
               {span(now - task.memo.at)} ago
             </span>
@@ -2529,10 +2597,10 @@ const TaskView = memo(function TaskView({
         {task.request === undefined ? null : (
           <article className="orchestrator-entry" data-role="human">
             <div className="orchestrator-entry-byline">
-              You · 依頼
+              You · request
               <span className="orchestrator-entry-time">
                 {span(now - task.request.at)} ago
-                {task.request.sentAt === undefined ? " · 送信待ち" : ""}
+                {task.request.sentAt === undefined ? " · waiting to send" : ""}
               </span>
             </div>
             <div className="orchestrator-entry-body">
@@ -2552,7 +2620,7 @@ const TaskView = memo(function TaskView({
             data-escalation-id={one.id}
           >
             <div className="orchestrator-entry-byline">
-              <span className="orchestrator-card-id">質問 #{one.id}</span>{" "}
+              <span className="orchestrator-card-id">Question #{one.id}</span>{" "}
               {one.title}
               <span className="orchestrator-entry-time">
                 {span(now - one.question.at)} ago
@@ -2579,15 +2647,15 @@ const TaskView = memo(function TaskView({
         ))}
         {task.done === undefined ? null : (
           <div className="orchestrator-closed-note">
-            完了 {span(now - task.done.at)} ago
+            Done {span(now - task.done.at)} ago
             {task.done.note === undefined ? "" : ` — ${task.done.note}`}
           </div>
         )}
         {questions.length === 0 && task.status !== "done" ? (
           <div className="orchestrator-closed-note">
             {task.status === "waiting"
-              ? "前のタスクやゲートを待っています。それが済むと実行できるようになります。"
-              : "処理中のタスクです。あなたに決めてほしいことがあれば、ここに質問が出ます。"}
+              ? "Waiting on earlier tasks or gates. It can run once they are done."
+              : "This task is in progress. If something needs your decision, a question appears here."}
           </div>
         ) : null}
       </div>
@@ -2877,7 +2945,7 @@ function AnswerComposer({
             }
             title={
               option === YES_REPLY || option === recommended?.option
-                ? `推奨: ${recommended?.text ?? ""}${recommended?.reversible === false ? " (元に戻せない)" : ""}`
+                ? `Recommended: ${recommended?.text ?? ""}${recommended?.reversible === false ? " (irreversible)" : ""}`
                 : undefined
             }
             disabled={sending}
@@ -3014,8 +3082,8 @@ function deadlineOf(task: TaskWire): number | undefined {
 const RISK_WORDS: Readonly<
   Record<NonNullable<TaskWire["plan"]["risk"]>, string>
 > = {
-  overdue: "期限超過",
-  late: "間に合わない",
-  behind: "遅れ気味",
-  scope_conflict: "範囲衝突",
+  overdue: "Overdue",
+  late: "Won't make it",
+  behind: "Running behind",
+  scope_conflict: "Scope conflict",
 };

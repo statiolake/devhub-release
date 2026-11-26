@@ -184,7 +184,7 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
   fireEvent.click(
     screen.getByRole("button", { name: /本番マイグレーション/u }),
   );
-  fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+  fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
   return answer();
 }
 

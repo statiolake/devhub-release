@@ -151,7 +151,7 @@ describe("what typing an answer draws again", () => {
   it("on a task's full page: neither the layout nor the Markdown", () => {
     render(page(base, snapshot()));
     fireEvent.click(screen.getByRole("button", { name: /task 2\b/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     const field = screen.getByRole("textbox", { name: "Your answer to #2" });
     reset();
     type(field, 30);

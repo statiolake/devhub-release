@@ -21,6 +21,7 @@ import {
 } from "../model/agentActions";
 import type { SettingsClient } from "./client";
 import { DEFAULT_ORCHESTRATOR_EVENTS } from "../model/orchestratorSettings";
+import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "../model/orchestratorPermissions";
 
 export function testConfig(
   patch: Partial<SettingsConfig> = {},
@@ -41,24 +42,23 @@ export function testConfig(
       model: undefined,
       effort: undefined,
       env: {},
-      tiers: {},
-      tierLimitPercent: 90,
+      purposes: {},
+      usageLimitPercent: 90,
       eventPrompt:
         "このイベントが発生したのでハンドリングしてください。{EVENT}",
       initPrompt: undefined,
       events: [...DEFAULT_ORCHESTRATOR_EVENTS],
+      permissions: [...DEFAULT_ORCHESTRATOR_PERMISSIONS],
       savingThreshold: 80,
-      savingInterval: "5m",
       maxRunning: 5,
       autoOff: { enabled: true, from: "20:00", until: "05:00" },
       forkDeliveries: true,
       delivery: "fork",
       review: "off",
-      blockingLanes: [],
-      inProgressLane: undefined,
       githubProjects: [],
       githubInterval: "90s",
       githubQuietLanes: [],
+      githubBlockedLanes: [],
       timers: [],
     },
     terminal: { macOptionIsMeta: false, remoteClipboardRead: true },
@@ -71,6 +71,8 @@ export function testConfig(
       api_key_secret: undefined,
       api_key_env: undefined,
       api_monthly_limit_usd: 0,
+      accounts: [],
+      api_keys: [],
     },
     agents: {
       defaultPresentation: "tui",

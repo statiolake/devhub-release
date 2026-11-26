@@ -115,8 +115,9 @@ describe("a refused save", () => {
     expect(errorMessage({ code: "external_edit_conflict" })).toContain(
       "Reload",
     );
-    expect(errorMessage({ code: "native_unavailable" })).toContain(
-      "lost its connection",
-    );
+    expect(
+      errorMessage({ code: "unexpected_failure", detail: "EACCES: denied" }),
+    ).toContain("EACCES: denied");
+    expect(errorMessage({ code: "unexpected_failure" })).toContain("report");
   });
 });

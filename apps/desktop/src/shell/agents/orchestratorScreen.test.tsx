@@ -150,7 +150,7 @@ function motion(reduce: boolean) {
 
 /** The グラフ tab chosen: the plan's diagram, its task nodes buttons. */
 function toGraph() {
-  fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
 }
 
 function boardSection(): HTMLElement {
@@ -239,7 +239,7 @@ const reportFailure = vi.fn();
  */
 function openFull(target: HTMLElement): void {
   fireEvent.click(target);
-  fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+  fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
 }
 
 function mount(
@@ -266,9 +266,9 @@ describe("the Orchestrator board", () => {
       "article.orchestrator-question",
     )!;
     expect(
-      within(question).getByText(/このエスカレーションで外したゲート/u),
+      within(question).getByText(/Gates removed by this escalation/u),
     ).toHaveTextContent(
-      "このエスカレーションで外したゲート: 「Bob の承認」 (gate 5)",
+      "Gates removed by this escalation: 「Bob の承認」 (gate 5)",
     );
   });
 
@@ -294,7 +294,7 @@ describe("the Orchestrator board", () => {
     expect(
       document.querySelector(".orchestrator-reading-met"),
     ).toHaveTextContent(
-      /gate 5 「Bob の承認」 満たされて削除 \(.*, passed by the orchestrator: OK\)/u,
+      /gate 5 「Bob の承認」 removed as satisfied \(.*, passed by the orchestrator: OK\)/u,
     );
   });
 
@@ -340,7 +340,7 @@ describe("the Orchestrator board", () => {
     mount();
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     const view = document.querySelector(".orchestrator-reading")!;
     // The answered question is kept (the orchestrator reads it), not drawn.
     expect(view).not.toHaveTextContent("A or B?");
@@ -353,7 +353,7 @@ describe("the Orchestrator board", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /本番マイグレーション/u }),
     );
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(
       document.querySelectorAll(".orchestrator-reading .orchestrator-question"),
     ).toHaveLength(1);
@@ -383,14 +383,14 @@ describe("the Orchestrator board", () => {
     });
     toGraph();
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     const view = document.querySelector<HTMLElement>(".orchestrator-reading")!;
     expect(within(view).getByLabelText("Memo")).toHaveTextContent(
       "CI が通ったらレビュー依頼",
     );
     expect(
       within(view).getByRole("button", { name: /retry-fix/u }),
-    ).toHaveTextContent("停止 · 再開できる");
+    ).toHaveTextContent("Stopped · resumable");
   });
 });
 
@@ -711,6 +711,107 @@ describe("a question, drawn as the conversation draws a message", () => {
     rect.mockRestore();
   });
 
+  describe("an answer sent from the graph popover", () => {
+    const mountPopover = () => {
+      motion(true);
+      const dispatch = vi.fn().mockResolvedValue(undefined);
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockReturnValue({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: 900,
+          bottom: 700,
+          width: 900,
+          height: 700,
+          toJSON: () => ({}),
+        });
+      render(
+        <AgentsValueProvider
+          value={
+            {
+              board: { ...BOARD, answer: [TASK] },
+              dispatch,
+              reportFailure,
+            } as unknown as AgentsValue
+          }
+        >
+          <OrchestratorBoard
+            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshot}
+          />
+        </AgentsValueProvider>,
+      );
+      fireEvent.click(
+        document.querySelector<HTMLElement>('[data-task-id="9"]')!,
+      );
+      const popover = () =>
+        document.querySelector<HTMLElement>(".orchestrator-graph-popover");
+      expect(popover()).not.toBeNull();
+      const field = popover()!.querySelector<HTMLTextAreaElement>("textarea")!;
+      fireEvent.change(field, { target: { value: "実行して" } });
+      return { popover, field, rect, dispatch };
+    };
+    const settle = () =>
+      act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+    it("closes the popover when sent with ⌘Enter", async () => {
+      const { popover, field, rect } = mountPopover();
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      await settle();
+      expect(answerEscalation).toHaveBeenCalledWith(
+        expect.anything(),
+        "実行して",
+      );
+      expect(popover()).toBeNull();
+      rect.mockRestore();
+    });
+
+    it("closes the popover when sent with the button, the same", async () => {
+      const { popover, rect } = mountPopover();
+      fireEvent.click(
+        popover()!.querySelector<HTMLElement>(".conversation-send")!,
+      );
+      await settle();
+      expect(popover()).toBeNull();
+      rect.mockRestore();
+    });
+
+    it("closes for good, not as Back to the popover before it", async () => {
+      const { field, rect, dispatch } = mountPopover();
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      await settle();
+      // Back could land on the popover this one was moved to from.
+      expect(dispatch).not.toHaveBeenCalledWith({
+        type: "leave_orchestrator_view",
+      });
+      expect(dispatch).toHaveBeenLastCalledWith({
+        type: "show_orchestrator_view",
+        view: { kind: "graph" },
+      });
+      rect.mockRestore();
+    });
+
+    it("stays open with the draft and the error when the send fails", async () => {
+      const { popover, field, rect } = mountPopover();
+      answerEscalation.mockImplementationOnce(() =>
+        Promise.reject(new Error("the orchestrator is gone")),
+      );
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      await settle();
+      expect(popover()).not.toBeNull();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "the orchestrator is gone",
+      );
+      expect(field.value).toBe("実行して");
+      rect.mockRestore();
+    });
+  });
+
   it("is typeset as the conversation is: the CJK–Latin spacing on the thread, the quick replies and the answer", () => {
     const thread = open();
     expect(thread).toHaveClass("conversation-typeset");
@@ -720,7 +821,9 @@ describe("a question, drawn as the conversation draws a message", () => {
 
   it("draws its attachments as a message's: a row of thumbnails under their captions, not a 添付 section", async () => {
     const thread = open();
-    const row = await within(thread).findByRole("group", { name: "添付" });
+    const row = await within(thread).findByRole("group", {
+      name: "Attachments",
+    });
     await waitFor(() => {
       expect(row.querySelectorAll(".conversation-image-open img")).toHaveLength(
         2,
@@ -734,7 +837,9 @@ describe("a question, drawn as the conversation draws a message", () => {
     expect(row.querySelector(".conversation-image-caption")).toHaveTextContent(
       "staging での再試行",
     );
-    expect(within(thread).queryByRole("heading", { name: "添付" })).toBeNull();
+    expect(
+      within(thread).queryByRole("heading", { name: "Attachments" }),
+    ).toBeNull();
     // Nothing mouse-only: the thumbnail is a button (Return opens it), and
     // Shift+F10 on it puts its menu up.
     const thumbnail = row.querySelector<HTMLElement>(
@@ -860,7 +965,7 @@ describe("a question that stands on its own", () => {
     taskId: 5,
     title: "決済リトライのタイムアウト延長をマージしてよいか",
     question: {
-      markdown: `## 背景\n\n決済が二重に失敗している。\n\n## 決めてほしいこと\n\n**マージしてよいか**\n\n## 人に聞く理由\n\n本番の挙動が変わる。\n\n## 添付\n\n**staging** — *shot.png*\n\n![staging](<${SHOT}>)`,
+      markdown: `## 背景\n\n決済が二重に失敗している。\n\n## 決めてほしいこと\n\n**マージしてよいか**\n\n## マスターに聞く理由\n\n本番の挙動が変わる。\n\n## 添付\n\n**staging** — *shot.png*\n\n![staging](<${SHOT}>)`,
       at: NOW - 60_000,
     },
     links: ["https://github.com/acme/pay/pull/1234"],
@@ -898,7 +1003,7 @@ describe("may be stale", () => {
     });
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
       "PR acme/pay#12 はマージ済み",
     );
@@ -913,7 +1018,7 @@ describe("opening an escalation and going back", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(document.querySelector(".orchestrator-reading")).not.toBeNull();
     expect(paneShape(boardSection())).toBe(before);
-    fireEvent.click(screen.getByRole("button", { name: "Back to グラフ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Graph" }));
     expect(paneShape(boardSection())).toBe(before);
   });
 
@@ -944,7 +1049,7 @@ describe("opening an escalation and going back", () => {
       "aria-hidden",
       "true",
     );
-    fireEvent.keyDown(screen.getByRole("button", { name: "Back to グラフ" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Back to Graph" }), {
       key: "Escape",
     });
     expect(stage).toHaveAttribute("data-nav", "pop");
@@ -962,7 +1067,7 @@ describe("opening an escalation and going back", () => {
     motion(true);
     mount();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Back to グラフ" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Back to Graph" }), {
       key: "Escape",
     });
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
@@ -1002,9 +1107,9 @@ describe("opening an escalation and going back", () => {
     mount();
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(document.querySelector(".orchestrator-thread")).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Back to グラフ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Graph" }));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "Your answer to #1" });
@@ -1153,9 +1258,9 @@ describe("the board in Back and Forward", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     // Named for the tab it goes back to.
     expect(
-      screen.getByRole("button", { name: "Back to グラフ" }),
-    ).toHaveTextContent("← グラフ");
-    fireEvent.click(screen.getByRole("button", { name: "Back to グラフ" }));
+      screen.getByRole("button", { name: "Back to Graph" }),
+    ).toHaveTextContent("← Graph");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Graph" }));
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
     expect(model.said().at(-1)).toEqual({
       type: "leave_orchestrator_view",
@@ -1273,18 +1378,18 @@ describe("the Terminal tab", () => {
   it("is the last tab, after the diagram, and there is no questions or Files tab", () => {
     mount();
     expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
-      "グラフ",
-      "ターミナル",
+      "Graph",
+      "Terminal",
     ]);
     expect(screen.queryByRole("tab", { name: /ファイル|質問/u })).toBeNull();
-    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
   });
 
   it("is chosen with a click, as the same place on another page: the entry on screen written over", () => {
     motion(true);
     const model = mountWithModel(BOARD, ORCH_WS);
-    fireEvent.click(tab("ターミナル"));
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(tab("Terminal"));
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
     const panel = screen.getByRole("tabpanel");
     expect(panel).toHaveAttribute("id", "orchestrator-panel-terminal");
     // The hole main lays the Workspace's terminal page into, and what it
@@ -1299,7 +1404,7 @@ describe("the Terminal tab", () => {
         drawn: true,
       },
     ]);
-    fireEvent.click(tab("グラフ"));
+    fireEvent.click(tab("Graph"));
     expect(document.querySelector(".orchestrator-graph")).not.toBeNull();
     expect(model.said().at(-1)).toEqual({
       type: "show_orchestrator_view",
@@ -1314,9 +1419,9 @@ describe("the Terminal tab", () => {
   it("is chosen again when clicked while shown, so main puts the keys back in it", () => {
     motion(true);
     const model = mountWithModel(BOARD, ORCH_WS);
-    fireEvent.click(tab("ターミナル"));
-    fireEvent.click(tab("ターミナル"));
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(tab("Terminal"));
+    fireEvent.click(tab("Terminal"));
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
     expect(model.said()).toEqual([
       {
         type: "show_orchestrator_view",
@@ -1330,16 +1435,16 @@ describe("the Terminal tab", () => {
       },
     ]);
     // The diagram shown is not chosen again: nothing there to give keys to.
-    fireEvent.click(tab("グラフ"));
-    fireEvent.click(tab("グラフ"));
+    fireEvent.click(tab("Graph"));
+    fireEvent.click(tab("Graph"));
     expect(model.said()).toHaveLength(3);
   });
 
   it("says it is opening the folder while the Orchestrator row has no Workspace", () => {
     mountWithModel();
-    fireEvent.click(tab("ターミナル"));
+    fireEvent.click(tab("Terminal"));
     expect(screen.getByRole("tabpanel")).toHaveTextContent(
-      "オーケストレータのフォルダを開いています",
+      "Opening the orchestrator's folder…",
     );
   });
 
@@ -1347,25 +1452,25 @@ describe("the Terminal tab", () => {
     motion(true);
     const model = mountWithModel(BOARD, ORCH_WS);
     expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
-      "グラフ",
-      "ターミナル",
+      "Graph",
+      "Terminal",
     ]);
     // The diagram opens by default.
-    expect(tab("グラフ")).toHaveAttribute("tabindex", "0");
-    expect(tab("ターミナル")).toHaveAttribute("tabindex", "-1");
-    tab("グラフ").focus();
-    fireEvent.keyDown(tab("グラフ"), { key: "ArrowRight" });
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
-    expect(tab("ターミナル")).toHaveFocus();
-    expect(tab("ターミナル")).toHaveAttribute("tabindex", "0");
-    fireEvent.keyDown(tab("ターミナル"), { key: "ArrowRight" });
-    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("グラフ"), { key: "End" });
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("ターミナル"), { key: "Home" });
-    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("グラフ"), { key: "ArrowLeft" });
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Graph")).toHaveAttribute("tabindex", "0");
+    expect(tab("Terminal")).toHaveAttribute("tabindex", "-1");
+    tab("Graph").focus();
+    fireEvent.keyDown(tab("Graph"), { key: "ArrowRight" });
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Terminal")).toHaveFocus();
+    expect(tab("Terminal")).toHaveAttribute("tabindex", "0");
+    fireEvent.keyDown(tab("Terminal"), { key: "ArrowRight" });
+    expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("Graph"), { key: "End" });
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("Terminal"), { key: "Home" });
+    expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("Graph"), { key: "ArrowLeft" });
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
     expect(model.said().map((one) => (one as { view?: unknown }).view)).toEqual(
       [
         { kind: "terminal" },
@@ -1384,14 +1489,14 @@ describe("the Terminal tab", () => {
     model.settle({ kind: "task", id: 1 }, 2);
     // Forward (or a file sent to the tab) onto the Terminal tab.
     model.move({ kind: "terminal" }, "forward", 3);
-    expect(tab("ターミナル")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveAttribute(
       "id",
       "orchestrator-panel-terminal",
     );
     // Back: the diagram, with the task's page over it, as the entry left it.
     model.move({ kind: "task", id: 1 }, "back", 2);
-    expect(tab("グラフ")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
     expect(
       screen.getByRole("textbox", { name: "Your answer to #1" }),
     ).toBeVisible();
@@ -1474,7 +1579,7 @@ describe("the answer composer", () => {
       ".orchestrator-composer",
       ".orchestrator-options",
     ]) {
-      screen.getByRole("button", { name: "Back to グラフ" }).focus();
+      screen.getByRole("button", { name: "Back to Graph" }).focus();
       expect(fireEvent.mouseDown(document.querySelector(selector)!)).toBe(
         false,
       );
@@ -1486,7 +1591,7 @@ describe("the answer composer", () => {
   it("a press on a quick reply does not take the keyboard into the field", () => {
     const field = open();
     const back = screen.getByRole("button", {
-      name: "Back to グラフ",
+      name: "Back to Graph",
     });
     back.focus();
     const reply = screen.getByRole("button", { name: "保留" });
@@ -1583,7 +1688,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
     motion(true);
     const screenNow = mountScreen();
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
-    fireEvent.click(screen.getByRole("button", { name: "Back to グラフ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Graph" }));
     screenNow.leave();
     screenNow.back();
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
@@ -1594,7 +1699,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
     const screenNow = mountScreen();
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     thread().scrollTop = 7;
     fireEvent.scroll(thread());
     screenNow.leave();
@@ -1642,7 +1747,7 @@ describe("leaving the Orchestrator screen and coming back", () => {
     const screenNow = mountScreen();
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     screenNow.leave();
     screenNow.back({ ...BOARD, inProgress: [] });
     expect(document.querySelector(".orchestrator-reading")).toBeNull();
@@ -1651,12 +1756,12 @@ describe("leaving the Orchestrator screen and coming back", () => {
   it("restores the tab", () => {
     motion(true);
     const screenNow = mountScreen();
-    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
     screenNow.leave();
     // Not only `sessionStorage`: the page's own memory for the session.
     window.sessionStorage.clear();
     screenNow.back();
-    expect(screen.getByRole("tab", { name: "ターミナル" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -1751,7 +1856,7 @@ describe("what the pane tells main, for the window's title", () => {
     expect(last()).toEqual({ kind: "board" });
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     expect(last()).toEqual({ kind: "task", id: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Back to グラフ" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Graph" }));
     expect(last()).toEqual({ kind: "board" });
     // Forward, as the model has it: the escalation again.
     model.move({ kind: "task", id: 1 }, "forward", 2);
@@ -1780,7 +1885,7 @@ describe("what the pane tells main, for the window's title", () => {
     const screenNow = mountScreen();
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /リトライ方針/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     screenNow.leave();
     reportOrchestratorView.mockClear();
     screenNow.back();
@@ -1828,14 +1933,14 @@ describe("Cmd+Q O: the conversation and the board", () => {
         .find((one) => one.getAttribute("aria-selected") === "true")
         ?.textContent;
     say("terminal");
-    expect(selected()).toBe("ターミナル");
+    expect(selected()).toBe("Terminal");
     expect(dispatch).toHaveBeenLastCalledWith({
       type: "show_orchestrator_view",
       view: { kind: "terminal" },
       drawn: true,
     });
     say("terminal");
-    expect(selected()).toBe("グラフ");
+    expect(selected()).toBe("Graph");
   });
 
   it("toggles a TUI orchestrator's terminal and the board, the board back where it was", () => {
@@ -1860,7 +1965,7 @@ describe("Cmd+Q O: the conversation and the board", () => {
     motion(true);
     const terminal = tuiPane();
     const model = mountWithModel(BOARD, ORCH_WS);
-    fireEvent.click(screen.getByRole("tab", { name: "ターミナル" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
     model.dispatch.mockClear();
     terminal.focus();
     say("toggle");
@@ -1874,7 +1979,7 @@ describe("Cmd+Q O: the conversation and the board", () => {
     // Main took the keys out of the tab's terminal (its own view) and asks
     // for the conversation by name.
     model.dispatch.mockClear();
-    screen.getByRole("tab", { name: "ターミナル" }).focus();
+    screen.getByRole("tab", { name: "Terminal" }).focus();
     say("conversation");
     expect(document.activeElement).toBe(terminal);
     expect(model.said()).toEqual([]);
@@ -1966,7 +2071,7 @@ describe("a question's view: its contact agent and its pull requests", () => {
     ).toBeNull();
     const pulls = screen.getByRole("list", { name: "Pull requests" });
     expect(within(pulls).getByRole("button")).toHaveTextContent(
-      "acme/app#7列 c を追加OpenCI 失敗+120 −8",
+      "acme/app#7列 c を追加OpenCI failing+120 −8",
     );
     // Not a pill as well.
     expect(
@@ -2039,7 +2144,7 @@ describe("the グラフ tab", () => {
         run: { running: [], queue: [], limit: 5, order: [1] },
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "回答待ち 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Needs answer 1" }));
     expect(
       screen.getByRole("button", {
         name: /#1 本番マイグレーションの実行承認/u,
@@ -2081,7 +2186,7 @@ describe("the グラフ tab", () => {
     });
     toGraph();
     expect(document.querySelector("[data-run]")).toHaveTextContent(
-      "処理中 1/5 · 処理待ち 1 · 確認待ち 2 · 回答待ち 1",
+      "Running 1/5 · Queued 1 · Pending check 2 · Needs answer 1",
     );
   });
 
@@ -2089,15 +2194,17 @@ describe("the グラフ tab", () => {
     mount(PLAN);
     toGraph();
     const node = (name: RegExp) => screen.getByRole("button", { name });
-    expect(node(/#1 本番マイグレーションの実行承認: 回答待ち/u)).toBeVisible();
-    expect(node(/#2 リトライ方針: 確認待ち 1/u)).toBeVisible();
-    expect(node(/#3 リリース: 待機、間に合わない/u)).toHaveAttribute(
+    expect(
+      node(/#1 本番マイグレーションの実行承認: Needs answer/u),
+    ).toBeVisible();
+    expect(node(/#2 リトライ方針: Pending check 1/u)).toBeVisible();
+    expect(node(/#3 リリース: Waiting、Won't make it/u)).toHaveAttribute(
       "data-risk",
       "late",
     );
     // A gate is not a place to go: a group, saying who satisfies it.
     const gate = screen.getByRole("button", {
-      name: /gate 1 #9 が変わったら: ゲート、予定超過/u,
+      name: /gate 1 #9 が変わったら: Gate、Past due/u,
     });
     expect(gate).toHaveTextContent("by upstream maintainer");
     expect(
@@ -2144,14 +2251,14 @@ describe("the グラフ tab", () => {
     toGraph();
     const gate = screen.getByRole("button", { name: /gate 1 「Bob の承認」/u });
     expect(gate.querySelector("[data-check]")).toHaveTextContent(
-      `確認 ${at(last)} → 次 ${at(next)}`,
+      `checked ${at(last)} → next ${at(next)}`,
     );
     expect(gate).toHaveAccessibleName(
-      new RegExp(`確認 ${at(last)} → 次 ${at(next)}`, "u"),
+      new RegExp(`checked ${at(last)} → next ${at(next)}`, "u"),
     );
     // The rest on hover: who, and what the last check found.
     expect(gate.getAttribute("title")).toContain("by human: Bob");
-    expect(gate.getAttribute("title")).toContain("「Slack: まだ返事なし」");
+    expect(gate.getAttribute("title")).toContain("“Slack: まだ返事なし”");
   });
 
   it("opens any task node as a popover, a place in Back and Forward: its facts, its rows, 開く for the full view", () => {
@@ -2202,7 +2309,7 @@ describe("the グラフ tab", () => {
     toGraph();
     dispatch.mockClear();
     const node = screen.getByRole("button", {
-      name: /#2 リトライ方針: 確認待ち 1/u,
+      name: /#2 リトライ方針: Pending check 1/u,
     });
     expect(node).toHaveAttribute("aria-haspopup", "dialog");
     fireEvent.click(node);
@@ -2216,8 +2323,8 @@ describe("the グラフ tab", () => {
     const popover = screen.getByRole("dialog", { name: /#2 リトライ方針/u });
     // A popup: the board's view goes over every view laid over it.
     expect(popupOpen()).toBe(true);
-    expect(popover).toHaveTextContent("確認待ち 1");
-    expect(popover).toHaveTextContent("状態確認待ち 1");
+    expect(popover).toHaveTextContent("Pending check 1");
+    expect(popover).toHaveTextContent("StatePending check 1");
     expect(popover.querySelector("strong")).toHaveTextContent("次");
     // Issues on rows of their own, above the pull requests; the rest chips.
     const lists = within(popover).getAllByRole("list", {
@@ -2255,7 +2362,7 @@ describe("the グラフ tab", () => {
     // 開く: the full view, from the diagram.
     fireEvent.click(node);
     dispatch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "show_orchestrator_view",
       view: { kind: "task", id: 2 },
@@ -2453,7 +2560,7 @@ describe("the グラフ tab", () => {
     fireEvent.click(screen.getByRole("button", { name: /#3 リリース/u }));
     const popover = screen.getByRole("dialog", { name: /#3 リリース/u });
     expect(popover).toHaveTextContent("リトライ方針 (#2)");
-    expect(popover).toHaveTextContent("#8 (完了)");
+    expect(popover).toHaveTextContent("#8 (done)");
     // The heading is the title, the id small beside it.
     expect(
       popover.querySelector(".orchestrator-popover-heading"),
@@ -2486,7 +2593,7 @@ describe("the グラフ tab", () => {
     const dispatch = mount(contactPlan({ live: true }));
     toGraph();
     const asking = screen.getByRole("button", {
-      name: /#1 本番マイグレーションの実行承認: 回答待ち/u,
+      name: /#1 本番マイグレーションの実行承認: Needs answer/u,
     });
     fireEvent.click(asking);
     const popover = screen.getByRole("dialog");
@@ -2524,25 +2631,25 @@ describe("the グラフ tab", () => {
     toGraph();
     fireEvent.click(
       screen.getByRole("button", {
-        name: /#1 本番マイグレーションの実行承認: 回答待ち/u,
+        name: /#1 本番マイグレーションの実行承認: Needs answer/u,
       }),
     );
     // The contact's pill, the first: the task's facts below have it too.
     const pill = within(screen.getByRole("dialog")).getAllByRole("button", {
       name: /payments-migration/u,
     })[0]!;
-    expect(pill).toHaveTextContent("停止 · 再開できる");
+    expect(pill).toHaveTextContent("Stopped · resumable");
     fireEvent.click(pill);
     fireEvent.click(pill);
     expect(resumeAgent).toHaveBeenCalledTimes(1);
     expect(resumeAgent).toHaveBeenCalledWith("a1");
-    expect(pill).toHaveTextContent("再開中…");
+    expect(pill).toHaveTextContent("Resuming…");
     await act(async () => {
       finish("resumed-agent");
       await Promise.resolve();
     });
     // Main jumped to it; the popover is the entry's, for Back.
-    expect(pill).toHaveTextContent("停止 · 再開できる");
+    expect(pill).toHaveTextContent("Stopped · resumable");
   });
 
   it("stays put and reports a failed resume", async () => {
@@ -2553,7 +2660,7 @@ describe("the グラフ tab", () => {
     toGraph();
     fireEvent.click(
       screen.getByRole("button", {
-        name: /#1 本番マイグレーションの実行承認: 回答待ち/u,
+        name: /#1 本番マイグレーションの実行承認: Needs answer/u,
       }),
     );
     // The contact's pill, the first: the task's facts below have it too.
@@ -2567,7 +2674,7 @@ describe("the グラフ tab", () => {
     });
     expect(reportFailure).toHaveBeenCalledWith(failure);
     expect(screen.getByRole("dialog")).toBeVisible();
-    expect(pill).toHaveTextContent("停止 · 再開できる");
+    expect(pill).toHaveTextContent("Stopped · resumable");
   });
 
   it("opens a node awaiting an answer as a popover over the diagram, answerable there; 開く goes to the full view, and Back to the diagram", async () => {
@@ -2576,7 +2683,7 @@ describe("the グラフ tab", () => {
     toGraph();
     dispatch.mockClear();
     const asking = screen.getByRole("button", {
-      name: /#1 本番マイグレーションの実行承認: 回答待ち/u,
+      name: /#1 本番マイグレーションの実行承認: Needs answer/u,
     });
     // It ripples in step with the others: a delay on the page's clock.
     expect(asking).toHaveAttribute("data-state", "answer");
@@ -2595,9 +2702,9 @@ describe("the グラフ tab", () => {
       name: /#1 本番マイグレーション/u,
     });
     expect(asking).toHaveAttribute("aria-expanded", "true");
-    expect(popover).toHaveTextContent("推奨");
+    expect(popover).toHaveTextContent("Recommended");
     // The whole body, by the full view's renderer: every section, its code.
-    const body = within(popover).getByLabelText("質問 #1 の本文");
+    const body = within(popover).getByLabelText("Question #1 body");
     expect(body).toHaveTextContent("背景");
     expect(body).toHaveTextContent("列を追加します。");
     expect(body.querySelector("code")?.textContent).toContain(
@@ -2605,7 +2712,7 @@ describe("the グラフ tab", () => {
     );
     // The gates asking took off the task, named.
     expect(body).toHaveTextContent(
-      "このエスカレーションで外したゲート: 「Bob の承認」 (gate 5)",
+      "Gates removed by this escalation: 「Bob の承認」 (gate 5)",
     );
     // The answer is pinned under the scrolled body, not in it.
     const answer = within(popover).getByRole("textbox", {
@@ -2629,15 +2736,15 @@ describe("the グラフ tab", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     // 開く: the full view, Back named for the diagram.
     fireEvent.click(asking);
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(dispatch).toHaveBeenCalledWith({
       type: "show_orchestrator_view",
       view: { kind: "task", id: 1 },
       reason: "explicit",
       drawn: true,
     });
-    const back = screen.getByRole("button", { name: "Back to グラフ" });
-    expect(back).toHaveTextContent("← グラフ");
+    const back = screen.getByRole("button", { name: "Back to Graph" });
+    expect(back).toHaveTextContent("← Graph");
     fireEvent.click(back);
     expect(document.querySelector(".orchestrator-graph")).not.toBeNull();
   });
@@ -2668,13 +2775,13 @@ describe("the グラフ tab", () => {
       }),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "起票のきっかけ: gate.check (gate 5 「Bob の承認」) — fork-12",
+      "Filed because: gate.check (gate 5 「Bob の承認」) — fork-12",
     );
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(
       document.querySelector(".orchestrator-reading .orchestrator-cause"),
     ).toHaveTextContent(
-      "起票のきっかけ: gate.check (gate 5 「Bob の承認」) — fork-12",
+      "Filed because: gate.check (gate 5 「Bob の承認」) — fork-12",
     );
   });
 
@@ -2706,7 +2813,7 @@ describe("the グラフ tab", () => {
     const popover = screen.getByRole("dialog", { name: /gate 1/u });
     expect(popover).toHaveTextContent("changed acme/app#9");
     expect(popover).toHaveTextContent("upstream maintainer");
-    expect(popover).toHaveTextContent("待っているものリリース (#3)");
+    expect(popover).toHaveTextContent("Waiting onリリース (#3)");
     // Its target is a link to the pull request.
     expect(
       within(popover).getByRole("button", { name: /app#9|acme\/app/u }),
@@ -2739,11 +2846,11 @@ describe("the グラフ tab", () => {
       (one) => one.textContent,
     );
     // Its state says its number; the deadline's risk stays a flag.
-    expect(chips).toEqual(["間に合わない", "未配置"]);
+    expect(chips).toEqual(["Won't make it", "Unplaced"]);
     expect(node.querySelector(".orchestrator-node-state")).toHaveTextContent(
-      "処理待ち 2",
+      "Queued 2",
     );
-    expect(node).toHaveAccessibleName(/処理待ち 2、間に合わない、未配置/u);
+    expect(node).toHaveAccessibleName(/Queued 2、Won't make it、Unplaced/u);
   });
 
   it("stacks the roots top to bottom in the plan order", () => {

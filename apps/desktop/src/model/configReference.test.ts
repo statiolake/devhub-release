@@ -53,7 +53,7 @@ function contextFor(key: string): {
       : ["command", "timeout_ms"].includes(leaf)
         ? { id: "c", type: "command", command: ["true"] }
         : { id: "f", type: "filesystem", path: "~/src" };
-  else if (key.startsWith("orchestrator.github.quiet_lanes[]."))
+  else if (/^orchestrator\.github\.(quiet|blocked)_lanes\[\]\./u.test(key))
     base = { project: "o/1", status: "Parked" };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
@@ -66,7 +66,7 @@ function documentWith(key: string, example: string): Record<string, unknown> {
   // Every file says its shape; DevHub refuses one that does not.
   const document: Record<string, unknown> = { version: 4 };
   // It must name a profile shown as a GUI.
-  if (key.startsWith("orchestrator.tiers."))
+  if (key.startsWith("orchestrator.purposes."))
     document["agents"] = { default_presentation: "gui" };
   let cursor: Record<string, unknown> | unknown[] = document;
   const parentDepth = path.length - 1;
@@ -179,44 +179,75 @@ describe("the /devhub-config reference", () => {
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
   });
 
-  it("explains blocking_lanes in full: what it does, matching, where the names come from, an example, and the lane rule", () => {
+  it("explains blocked_lanes in full: what it does, matching, where the names come from, an example, and the lane rule", () => {
     const text = configSkillText("/x/bin/devhub");
     const line = text
       .split("\n")
-      .find((one) => one.startsWith("- `blocking_lanes = "))!;
+      .find((one) => one.startsWith("- `blocked_lanes = "))!;
     expect(line).toBeDefined();
     expect(line).toContain(
-      "A card in a blocking lane takes cmd: and external: gates only",
+      "A gate (task gate new) may be added only for a blocked task or one with no card",
     );
-    expect(line).toContain("ignoring case and surrounding space");
+    expect(line).toContain("blocked_no_gate");
+    expect(line).toContain("Matched as quiet_lanes is");
     expect(line).toContain("Status on a GitHub Project");
     expect(line).toContain("copy the column titles");
     expect(line).toContain(
-      'Example: blocking_lanes = ["Waiting on review", "Blocked"].',
+      'Example: blocked_lanes = [{ project = "my-org/7", status = "Blocked" }].',
     );
-    expect(line).toContain(
-      "a card in a quiet lane takes cmd:, external:, time: and lane-left:",
-    );
+    expect(line).toContain("renamed from blocking_lanes, which is refused");
     expect(
       checkSettingsText(
-        'version = 4\n[orchestrator]\nblocking_lanes = ["Blocked"]\n',
+        'version = 4\n[orchestrator.github]\nblocked_lanes = [{ project = "my-org/7", status = "Blocked" }]\n',
       ).ok,
     ).toBe(true);
     expect(
       checkSettingsText(
-        'version = 4\n[orchestrator]\nblocking_lanes = "Blocked"\n',
+        'version = 4\n[orchestrator.github]\nblocked_lanes = ["Blocked"]\n',
       ).ok,
     ).toBe(false);
   });
 
-  it("explains in_progress_lane: the move before a start, the refusal, and the token's project scope", () => {
-    const line = configSkillText("/x/bin/devhub")
-      .split("\n")
-      .find((one) => one.startsWith("- `in_progress_lane = "))!;
-    expect(line).toContain("before work on its task starts or resumes");
-    expect(line).toContain("the start is refused");
-    expect(line).toContain("gh auth refresh -s project");
-    expect(line).toContain('Example: in_progress_lane = "In Progress".');
+  it("shows the two lane lists together in one example block under [orchestrator.github], one the check passes", () => {
+    const text = configSkillText("/x/bin/devhub");
+    const block = /```toml\n(\[orchestrator\.github\][\s\S]*?)```/u.exec(
+      text,
+    )?.[1];
+    expect(block).toBeDefined();
+    for (const list of ["quiet_lanes", "blocked_lanes"])
+      expect(block).toContain(`${list} = [`);
+    expect(checkSettingsText(`version = 4\n${block!}`).ok).toBe(true);
+  });
+
+  it("refuses the old keys in the check, saying where they moved", () => {
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator]\nblocking_lanes = ["Blocked"]\n',
+      ).problem,
+    ).toMatch(
+      /unknown_key at orchestrator\.blocking_lanes: moved to \[orchestrator\.github\] blocked_lanes/u,
+    );
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator.github]\nblocking_lanes = [{ project = "my-org/7", status = "Blocked" }]\n',
+      ).problem,
+    ).toMatch(
+      /unknown_key at orchestrator\.github\.blocking_lanes: renamed to blocked_lanes/u,
+    );
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',
+      ).problem,
+    ).toMatch(
+      /unknown_key at orchestrator\.in_progress_lane: removed: DevHub no longer moves cards/u,
+    );
+    expect(
+      checkSettingsText(
+        'version = 4\n[orchestrator.github]\nin_progress_lanes = [{ project = "my-org/7", status = "In Progress" }]\n',
+      ).problem,
+    ).toMatch(
+      /unknown_key at orchestrator\.github\.in_progress_lanes: removed: DevHub no longer moves cards/u,
+    );
   });
 
   it("says under [orchestrator] that DevHub owns orchestration and the root's skill only adds domain knowledge", () => {

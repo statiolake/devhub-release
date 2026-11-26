@@ -114,7 +114,7 @@ describe("the orchestrator's timers", () => {
 		]);
 		expect(
 			sent.find((one) => one.startsWith("[timer.elapsed] thread")),
-		).toContain("人が settings に置いたもの");
+		).toContain("マスターが settings に置いたもの");
 		expect(dispatcher.held()).toEqual([]);
 	});
 

@@ -22,7 +22,7 @@ const BODY = `## 背景
 ### 補足
 細かい話。
 
-## 人に聞く理由
+## マスターに聞く理由
 本番の挙動が変わるので、決めるのは人。
 
 \`\`\`md
@@ -120,7 +120,7 @@ describe("an escalation's brief", () => {
         generic: false,
       });
     const [problem] = briefProblems({
-      body: "## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n念のため",
+      body: "## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n念のため",
       links: [],
     });
     expect(problem).toMatch(/says nothing about why the person is asked/u);
@@ -128,7 +128,7 @@ describe("an escalation's brief", () => {
     expect(problem).toMatch(/cannot be undone[\s\S]*corrected later/u);
     expect(
       briefProblems({ body: "## 決めてほしいこと\nどう?", links: [] })[0],
-    ).toMatch(/no '## 人に聞く理由'[\s\S]*cannot be undone/u);
+    ).toMatch(/no '## マスターに聞く理由'[\s\S]*cannot be undone/u);
   });
 
   it("warns of what may lean on context the reader does not have", () => {
@@ -141,26 +141,48 @@ describe("an escalation's brief", () => {
     ).toEqual([]);
     const warnings = briefWarnings({
       title: "前回の件の続き",
-      body: "## 決めてほしいこと\n上記タスクで話した案でよいか\n\n## 人に聞く理由\n本番に届く\n\n`前回` (コードの中は数えない)",
+      body: "## 決めてほしいこと\n上記タスクで話した案でよいか\n\n## マスターに聞く理由\n本番に届く\n\n`前回` (コードの中は数えない)",
       links: [],
     });
-    expect(warnings).toHaveLength(3);
+    expect(warnings).toHaveLength(2);
     expect(warnings[0]).toMatch(/no '## 背景'/u);
     expect(warnings[1]).toMatch(/no '## 推奨'/u);
-    expect(warnings[2]).toMatch(
-      /^「前回」, 「上記タスク」 points outside this escalation/u,
-    );
+  });
+
+  it("refuses words that point outside the escalation, and options the body does not match", () => {
+    const body = (decision: string) =>
+      `## 背景\nb\n## 決めてほしいこと\n${decision}\n## マスターに聞く理由\n本番に届く\n## 推奨\n(b)`;
+    const problems = briefProblems({
+      title: "前回の件の続き",
+      body: body(
+        "上記タスクで話した案でよいか\n\n`前回` (コードの中は数えない)",
+      ),
+      links: [],
+    });
+    expect(problems).toEqual([
+      expect.stringMatching(
+        /^「前回」, 「上記タスク」 points outside this escalation/u,
+      ),
+    ]);
     expect(
-      briefWarnings({
-        body: "## 背景\nAs discussed earlier, x.\n## 推奨\ny",
+      briefProblems({
+        body: body("どれにするか\n- (a) 戻す\n- (b) 続ける\n- (c) 止める"),
         links: [],
+        options: ["完了", "直してほしい"],
       }),
-    ).toEqual([expect.stringMatching(/「As discussed earlier」/u)]);
+    ).toEqual([expect.stringMatching(/offers the choices \(a\) \(b\) \(c\)/u)]);
+    expect(
+      briefProblems({
+        body: body("どれにするか\n- (a) 戻す\n- (b) 続ける\n- (c) 止める"),
+        links: [],
+        options: ["(a) 戻す", "(b) 続ける", "(c) 止める"],
+      }),
+    ).toEqual([]);
   });
 
   it("takes a review's reason that names the review, and warns of a review with no evidence", () => {
     const review = (reason: string, more = "") =>
-      `## 背景\n検索画面を作った。\n\n## 決めてほしいこと\nこの成果物で完了としてよいか\n\n## 人に聞く理由\n${reason}\n\n## 推奨\n完了${more}`;
+      `## 背景\n検索画面を作った。\n\n## 決めてほしいこと\nこの成果物で完了としてよいか\n\n## マスターに聞く理由\n${reason}\n\n## 推奨\n完了${more}`;
     // A reason that only names the review is enough for a review, not for a question.
     expect(
       briefProblems({ body: review("レビュー"), links: [], review: true }),
@@ -219,7 +241,7 @@ describe("a line as plain text for a preview", () => {
   it("is what a question's decision line shows", () => {
     expect(
       decisionOf(
-        "## 決めてほしいこと\n本番の `invoices` に **retry_count** を足すか\n\n## 人に聞く理由\nx",
+        "## 決めてほしいこと\n本番の `invoices` に **retry_count** を足すか\n\n## マスターに聞く理由\nx",
       ),
     ).toBe("本番の invoices に retry_count を足すか");
   });

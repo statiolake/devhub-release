@@ -7,6 +7,7 @@
  * contract has exactly one place to be wrong.
  */
 
+import { describeFailure, scrubSecrets } from "./describeFailure.js";
 import { metaKeyProblem, metaValueProblem } from "./agentMeta.js";
 import { modelOf } from "./agentModel.js";
 import {
@@ -828,7 +829,7 @@ export function errorWireAt(
       : // Trying again reads the same file; what answers it is fixing the file.
         code === "settings_refused"
         ? ["open_settings"]
-        : code === "native_unavailable" ||
+        : code === "unexpected_failure" ||
             code === "persistence_degraded" ||
             code === "editor_unavailable" ||
             code === "editor_restart_exhausted"
@@ -877,7 +878,7 @@ export function settingsRefused(
 export function withDetail(error: AppErrorWire, detail: string): AppErrorWire {
   return detail.length === 0
     ? error
-    : { ...error, detail: truncateDetail(detail) };
+    : { ...error, detail: truncateDetail(scrubSecrets(detail)) };
 }
 
 export function withSummary(
@@ -935,7 +936,7 @@ export function failureText(failure: unknown): string {
       ? summary
       : `${summary} ${detail}`;
   }
-  return failure instanceof Error ? failure.message : String(failure);
+  return describeFailure(failure);
 }
 
 /**
@@ -943,37 +944,39 @@ export function failureText(failure: unknown): string {
  * itself when it is one, and the app shell's catch-all around it when it is
  * not.
  */
-export function namedFailure(failure: unknown): NamedFailure {
-  return failure instanceof NamedFailure
+export function namedFailure(failure: unknown, what?: string): NamedFailure {
+  const wire = errorWire(failure, what);
+  return failure instanceof NamedFailure && failure.wire === wire
     ? failure
-    : new NamedFailure(errorWire(failure));
+    : new NamedFailure(wire, { cause: failure });
 }
 
-export function nativeUnavailable(): AppErrorWire {
-  return errorWireAt("native_unavailable");
-}
+export { describeFailure, scrubSecrets };
 
 /**
  * Turn any failure into the stable algebra the App Shell renders.
  *
- * A `NamedFailure` is already in these words. Anything else is a broken
- * invariant, not a user-facing condition — it becomes `native_unavailable`
- * with its message as the detail, so it is visible rather than swallowed, and
- * the summary stays a sentence the reader can act on.
+ * A `NamedFailure` is already in these words. Anything else is a failure
+ * DevHub did not expect: it becomes `unexpected_failure`, titled with what
+ * failed when the caller says (`what`: "Refreshing GitHub items"), and always
+ * with the cause's own words as the detail — never a bare generic sentence.
  */
-export function errorWire(error: unknown): AppErrorWire {
-  if (error instanceof NamedFailure) return error.wire;
-  // The stack is for whoever is reading the log, and only there. On screen
-  // it is noise that displaces the sentence a reader could act on — and the
-  // frames name this app's own files, which is not something a person using
-  // it can do anything with.
-  if (error instanceof Error && error.stack !== undefined) {
-    console.error(error.stack);
+export function errorWire(error: unknown, what?: string): AppErrorWire {
+  if (error instanceof NamedFailure) {
+    if (what === undefined || error.wire.code !== "unexpected_failure")
+      return error.wire;
+    return withSummary(error.wire, `${what} failed.`);
   }
-  return withDetail(
-    errorWireAt("native_unavailable"),
-    error instanceof Error ? error.message : String(error),
+  // The stack is for whoever is reading the log, and only there. On screen
+  // it is noise that displaces the sentence a reader could act on.
+  if (error instanceof Error && error.stack !== undefined) {
+    console.error(scrubSecrets(error.stack));
+  }
+  const wire = withDetail(
+    errorWireAt("unexpected_failure"),
+    describeFailure(error),
   );
+  return what === undefined ? wire : withSummary(wire, `${what} failed.`);
 }
 
 /**

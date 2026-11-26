@@ -16,15 +16,13 @@ describe("DirectModeBanner", () => {
   it("says it is managed, with a short switch", () => {
     render(<DirectModeBanner direct={false} toggle={() => {}} />);
     expect(
-      screen.getByText(
-        "このエージェントはオーケストレーターにより管理されています。",
-      ),
+      screen.getByText("This agent is managed by the orchestrator."),
     ).toBeInTheDocument();
     const toggle = screen.getByRole("switch", {
-      name: "オーケストレーターからの指示を抑制する",
+      name: "Hold back the orchestrator’s instructions",
     });
     expect(toggle).toHaveAttribute("aria-checked", "false");
-    expect(toggle.getAttribute("title")).toMatch(/エスカレーション/);
+    expect(toggle.getAttribute("title")).toMatch(/escalation/);
   });
 
   it("says direct mode is on, and switches it off", () => {
@@ -32,7 +30,7 @@ describe("DirectModeBanner", () => {
     render(<DirectModeBanner direct toggle={toggle} />);
     expect(
       screen.getByText(
-        "直接対話モード: オーケストレーターからの指示を止めています。",
+        "Direct mode: instructions from the orchestrator are held back.",
       ),
     ).toBeInTheDocument();
     const button = screen.getByRole("switch");

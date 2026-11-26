@@ -1,14 +1,15 @@
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
-	LANE_MOVE_MUTATION,
-	moveItemToLane,
 	GitHubItemSource,
 	githubQuery,
 	ITEMS_PER_PAGE,
 	MAX_BACKOFF_MS,
+	fairPick,
 	MAX_LINKED_ITEMS,
+	MAX_WATCHED_PULLS,
 	nextDelay,
+	UNREAD_PASSES,
 	parseItem,
 	parseReading,
 	PROJECT_SCOPE_HINT,
@@ -39,6 +40,8 @@ interface Node {
 	closes?: number[];
 	/** Development links: the other side's URL. */
 	connected?: string[];
+	/** Development links taken off later (a DisconnectedEvent after the connect). */
+	disconnected?: string[];
 	/** GitHub gave no link fields (a partial answer). */
 	noLinks?: true;
 	/** Its repository's `owner/name` (else acme/app): a tracker's, say. */
@@ -85,9 +88,16 @@ function node(one: Node) {
 			? {}
 			: {
 					timelineItems: {
-						nodes: (one.connected ?? []).map((link) => ({
-							subject: { url: link },
-						})),
+						nodes: [
+							...(one.connected ?? []).map((link) => ({
+								__typename: "ConnectedEvent",
+								subject: { url: link },
+							})),
+							...(one.disconnected ?? []).map((link) => ({
+								__typename: "DisconnectedEvent",
+								subject: { url: link },
+							})),
+						],
 					},
 				}),
 		...(one.kind === "PullRequest" && one.noLinks !== true
@@ -214,7 +224,11 @@ function answerFrom(
 /** A source over `github`, with a clock and timers the test runs. */
 function world(
 	github: GitHub,
-	options: { projects?: string[]; linked?: string[] } = {},
+	options: {
+		projects?: string[];
+		linked?: string[];
+		random?: () => number;
+	} = {},
 ) {
 	const asked: { query: string; variables: Record<string, unknown> }[] = [];
 	const clock = { now: START };
@@ -247,6 +261,7 @@ function world(
 			};
 		},
 		now: () => clock.now,
+		random: options.random ?? (() => 0),
 	});
 	source.follow(true);
 	return {
@@ -557,12 +572,12 @@ describe("the GitHub items", () => {
 		);
 		const run = world({ assigned, pageSize: 2 });
 		expect(run.source.state().reading).toBe(
-			"searching the open items assigned to me, page 1",
+			"searching the open items assigned to me, page 1 (the first full pass is not done: card events wait for it)",
 		);
 		await run.next();
 		expect(run.source.items()).toBeUndefined();
 		expect(run.source.state().reading).toBe(
-			"searching the open items assigned to me, page 2",
+			"searching the open items assigned to me, page 2 (the first full pass is not done: card events wait for it)",
 		);
 		expect(run.delays.at(-1)).toBe(0);
 		await run.next();
@@ -790,8 +805,8 @@ function raw(
 	return { source };
 }
 
-describe("an Issue and the pull requests linked to it: one unit", () => {
-	it("counts assignment on either side for both, by Fixes #n or a Development link, and says the links unknown when GitHub did not give them", async () => {
+describe("an Issue and the pull requests related to it, as GitHub says", () => {
+	it("relates each side by Fixes #n or a Development link, keeps assignment per card, and drops a link disconnected since", async () => {
 		const run = world({
 			assigned: [
 				{ kind: "Issue", id: "I1", number: 1 },
@@ -808,36 +823,33 @@ describe("an Issue and the pull requests linked to it: one unit", () => {
 					id: "I4",
 					number: 4,
 					assignees: ["other"],
-					connected: [url(5, "pull")],
+					connected: [url(5, "pull"), url(7, "pull")],
+					disconnected: [url(7, "pull")],
 				},
 				{ kind: "PullRequest", id: "P5", number: 5 },
-				{ kind: "PullRequest", id: "P6", number: 6, noLinks: true },
 			],
 		});
 		await run.next();
 		const by = new Map(
 			run.source.items()!.map((one) => [one.item.number, one]),
 		);
+		// Assignment is the card's own: never carried over the relation.
 		expect(by.get(2)).toMatchObject({
-			assignedToMe: true,
-			assignedVia: url(1, "issues"),
-			linked: [url(1, "issues")],
+			assignedToMe: false,
+			related: [url(1, "issues")],
 		});
-		expect(by.get(1)).toMatchObject({
-			assignedToMe: true,
-			linked: [url(2, "pull")],
-		});
-		expect(by.get(1)?.assignedVia).toBeUndefined();
-		// Unlinked: its own assignment only.
-		expect(by.get(3)?.assignedToMe).toBe(false);
-		expect(by.get(3)?.linked).toBeUndefined();
-		// The Development link, read from the Issue's side.
+		expect(by.get(3)?.related).toBeUndefined();
+		// Connected, and one disconnected after: only the standing one.
 		expect(by.get(4)).toMatchObject({
-			assignedToMe: true,
-			assignedVia: url(5, "pull"),
+			assignedToMe: false,
+			related: [url(5, "pull")],
 		});
-		expect(by.get(6)?.linksUnknown).toMatch(/closingIssuesReferences unread/u);
-		expect(by.get(1)?.linksUnknown).toBeUndefined();
+	});
+
+	it("asks GitHub for the Development box's disconnects too", () => {
+		expect(githubQuery({ search: { after: null } }).query).toContain(
+			"itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT]",
+		);
 	});
 });
 
@@ -968,11 +980,13 @@ describe("the GitHub items, never silently unread", () => {
 		expect(reading.lanes.has("corp/2")).toBe(false);
 	});
 
-	it("says nothing is being read while suspended", () => {
+	it("says, while suspended before the first pass, that card events wait for it", () => {
 		const run = world({ assigned: [] });
 		run.source.follow(true, true);
 		expect(run.source.state()).toMatchObject({ mode: "suspended" });
-		expect(run.source.state().reading).toBeUndefined();
+		expect(run.source.state().reading).toBe(
+			"the first full pass is not done (off): card events wait for it",
+		);
 	});
 });
 
@@ -1010,7 +1024,7 @@ describe("the GitHub interval", () => {
 });
 
 describe("an Issue in a tracker repository and its pull request in a code repository", () => {
-	it("are one unit, by the pull request's closing reference or a Development link", async () => {
+	it("are related, by the pull request's closing reference or a Development link", async () => {
 		const TRACKER = "https://github.com/acme/kanban/issues/9";
 		const run = world({
 			assigned: [
@@ -1022,124 +1036,303 @@ describe("an Issue in a tracker repository and its pull request in a code reposi
 					assignees: ["other"],
 					connected: [TRACKER],
 				},
-				{
-					kind: "Issue",
-					id: "I8",
-					number: 8,
-					repo: "acme/kanban",
-					assignees: ["other"],
-					connected: [url(3, "pull")],
-				},
-				{ kind: "PullRequest", id: "P3", number: 3 },
 			],
 		});
 		await run.next();
 		const by = new Map(run.source.items()!.map((one) => [one.item.url, one]));
-		expect(by.get(url(2, "pull"))).toMatchObject({
-			assignedToMe: true,
-			assignedVia: TRACKER,
-			linked: [TRACKER],
-		});
-		expect(by.get(TRACKER)?.linked).toEqual([url(2, "pull")]);
-		expect(by.get("https://github.com/acme/kanban/issues/8")).toMatchObject({
-			assignedToMe: true,
-			assignedVia: url(3, "pull"),
-		});
+		expect(by.get(url(2, "pull"))?.related).toEqual([TRACKER]);
+		// One side's word is enough: the card tree reads relations both ways.
+		expect(by.get(TRACKER)?.related).toBeUndefined();
 	});
 });
 
-describe("moving a card to a lane (moveItemToLane)", () => {
-	const URL = "https://github.com/acme/app/issues/7";
-	const reading = {
-		data: {
-			resource: {
-				projectItems: {
-					nodes: [
-						{
-							id: "PVTI_other",
-							project: { id: "PVT_x", number: 7, owner: { login: "else" } },
-						},
-						{
-							id: "PVTI_1",
-							project: {
-								id: "PVT_1",
-								number: 7,
-								owner: { login: "Acme" },
-								field: {
-									id: "F_status",
-									options: [
-										{ id: "o_blocked", name: "Blocked" },
-										{ id: "o_doing", name: "In Progress" },
-									],
-								},
-							},
-						},
-					],
-				},
-			},
-		},
+/** A seeded random (mulberry32): ties broken the same way each run. */
+function seeded(seed: number): () => number {
+	let a = seed >>> 0;
+	return () => {
+		a = (a + 0x6d2b79f5) >>> 0;
+		let t = a;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
+}
 
-	it("reads the item's Project and Status, then sets the option by name, ignoring case", async () => {
-		const asked: { query: string; variables: unknown }[] = [];
-		await moveItemToLane(
-			(body) => {
-				asked.push(body);
-				return Promise.resolve(asked.length === 1 ? reading : { data: {} });
-			},
-			"t",
-			URL,
-			"acme/7",
-			"in progress",
-		);
-		expect(asked[1]).toEqual({
-			query: LANE_MOVE_MUTATION,
-			variables: {
-				project: "PVT_1",
-				item: "PVTI_1",
-				field: "F_status",
-				option: "o_doing",
-			},
-		});
-		expect(asked[1]!.query).toContain("updateProjectV2ItemFieldValue");
+const linkedAsked = (one: { variables: Record<string, unknown> }) =>
+	Object.entries(one.variables)
+		.filter(([name]) => /^u\d+$/u.test(name))
+		.map(([, value]) => String(value));
+
+/** `count` closed Issues no search gives, linked by tasks. */
+function uncovered(
+	count: number,
+	from = 100,
+): { github: GitHub; urls: string[] } {
+	const urls = Array.from({ length: count }, (_, index) =>
+		url(from + index, "issues"),
+	);
+	const byUrl: Record<string, Node> = {};
+	for (const [index, one] of urls.entries())
+		byUrl[one] = {
+			kind: "Issue",
+			id: `L${String(from + index)}`,
+			number: from + index,
+			state: "CLOSED",
+		};
+	// Under half the rate limit left: one batch a pass, never more.
+	return { github: { assigned: [], byUrl, remaining: 2000 }, urls };
+}
+
+describe("reading every capped list fairly (no starvation)", () => {
+	it("picks never read first, then the least recently read, ties at random", () => {
+		const readAt = new Map([
+			["a", 5],
+			["b", 1],
+			["c", 3],
+		]);
+		expect(fairPick(["a", "b", "c", "d"], readAt, 3, () => 0)).toEqual([
+			"d",
+			"b",
+			"c",
+		]);
+		const many = Array.from({ length: 30 }, (_, index) => String(index));
+		const one = fairPick(many, new Map(), 10, seeded(1));
+		expect(fairPick(many, new Map(), 10, seeded(1))).toEqual(one);
+		expect(fairPick(many, new Map(), 10, seeded(2))).not.toEqual(one);
 	});
 
-	it("says why it cannot: not on the Project, no such lane, the token's scope", async () => {
-		const once = (answer: unknown) => () => Promise.resolve(answer as never);
-		await expect(
-			moveItemToLane(once(reading), "t", URL, "acme/8", "In Progress"),
-		).rejects.toThrow(/is not on the Project acme\/8/u);
-		await expect(
-			moveItemToLane(once(reading), "t", URL, "acme/7", "Done"),
-		).rejects.toThrow(
-			/has no lane 「Done」 \(its lanes: Blocked, In Progress\)/u,
+	it("reads every one of 60 uncovered linked items within ceil(60/batch) passes", async () => {
+		const { github, urls } = uncovered(60);
+		const run = world(github, { linked: urls, random: seeded(7) });
+		const read = new Set<string>();
+		for (let request = 0; request < 12 && read.size < 60; request += 1) {
+			await run.next();
+			for (const one of linkedAsked(run.asked.at(-1)!)) read.add(one);
+			expect(linkedAsked(run.asked.at(-1)!).length).toBeLessThanOrEqual(
+				MAX_LINKED_ITEMS,
+			);
+		}
+		expect(read.size).toBe(60);
+		expect(searches(run.asked).length).toBeLessThanOrEqual(
+			Math.ceil(60 / MAX_LINKED_ITEMS),
 		);
-		let calls = 0;
-		await expect(
-			moveItemToLane(
-				() => {
-					calls += 1;
-					return Promise.resolve(
-						calls === 1
-							? reading
-							: {
-									errors: [
-										{
-											type: "INSUFFICIENT_SCOPES",
-											message:
-												"Your token has not been granted the required scopes",
-										},
-									],
-								},
-					);
+		// Each read item is kept, not just the last batch.
+		expect(run.source.items()).toHaveLength(60);
+	});
+
+	it("reads more batches a pass while the rate limit is healthy", async () => {
+		const { github, urls } = uncovered(60);
+		github.remaining = 4900;
+		const run = world(github, { linked: urls });
+		// The first request knows no rate limit yet: one batch; the rest of
+		// the pass then asks the other 40 (and the 20 again, up to the
+		// budget) in one request, not two.
+		await run.next();
+		const first = linkedAsked(run.asked[0]!);
+		expect(first).toHaveLength(20);
+		await run.next();
+		const second = linkedAsked(run.asked[1]!);
+		expect(second).toHaveLength(60);
+		expect(second.slice(0, 40).some((one) => first.includes(one))).toBe(false);
+		expect(searches(run.asked)).toHaveLength(1);
+		expect(run.source.items()).toHaveLength(60);
+	});
+
+	it("reads the never-read ones before the stale ones", async () => {
+		const { github, urls } = uncovered(30);
+		const run = world(github, { linked: urls, random: seeded(3) });
+		await run.next();
+		const first = new Set(linkedAsked(run.asked[0]!));
+		expect(first.size).toBe(20);
+		await run.next();
+		const second = linkedAsked(run.asked[1]!);
+		const never = urls.filter((one) => !first.has(one));
+		expect(never).toHaveLength(10);
+		expect(second.slice(0, 10).sort()).toEqual([...never].sort());
+		// Then the stale ones, oldest first: none is read twice before all once.
+		expect(new Set(second).size).toBe(second.length);
+	});
+
+	it("breaks ties between equally due items at random (seeded)", async () => {
+		const pick = async (seed: number) => {
+			const { github, urls } = uncovered(40);
+			const run = world(github, { linked: urls, random: seeded(seed) });
+			await run.next();
+			return linkedAsked(run.asked[0]!);
+		};
+		expect(await pick(11)).toEqual(await pick(11));
+		expect(await pick(11)).not.toEqual(await pick(12));
+	});
+
+	it("gives the pull requests' details the same fairness", async () => {
+		const count = MAX_WATCHED_PULLS + 30;
+		const assigned: Node[] = Array.from({ length: count }, (_, index) => ({
+			kind: "Issue",
+			id: `I${String(index)}`,
+			number: index + 1,
+			linked: [{ id: `P${String(index)}`, number: 1000 + index }],
+		}));
+		const run = world({ assigned, remaining: 2000 }, { random: seeded(5) });
+		const read = new Set<string>();
+		for (let request = 0; request < 6 && read.size < count; request += 1) {
+			await run.next();
+			const pulls = (run.asked.at(-1)!.variables["pulls"] ?? []) as string[];
+			expect(pulls.length).toBeLessThanOrEqual(MAX_WATCHED_PULLS);
+			for (const id of pulls) read.add(id);
+		}
+		expect(read.size).toBe(count);
+		expect(searches(run.asked).length).toBeLessThanOrEqual(
+			Math.ceil(count / MAX_WATCHED_PULLS),
+		);
+	});
+
+	it("reads the linked items while off with the same fairness", async () => {
+		const { github, urls } = uncovered(30);
+		github.remaining = 4900;
+		const run = world(github, { linked: urls, random: seeded(9) });
+		await run.next();
+		run.source.follow(true, true);
+		const seen: string[][] = [];
+		for (let round = 0; round < 2; round += 1) {
+			run.clock.now += 20 * 60_000;
+			await run.source.tickOff();
+			seen.push(linkedAsked(run.asked.at(-1)!));
+		}
+		expect(seen[0]).toHaveLength(MAX_LINKED_ITEMS);
+		// The second read starts with the 10 the first left out.
+		const left = urls.filter((one) => !seen[0]!.includes(one));
+		expect(seen[1]!.slice(0, 10).sort()).toEqual(left.sort());
+	});
+
+	it("reports linked items still unread after the passes, with why and when", async () => {
+		const { github, urls } = uncovered(200);
+		const run = world(github, { linked: urls, random: seeded(1) });
+		expect(run.source.backlog()).toBeUndefined();
+		while (searches(run.asked).length < UNREAD_PASSES + 1) await run.next();
+		await run.next();
+		const backlog = run.source.backlog();
+		expect(backlog).toBeDefined();
+		expect(backlog!.unread.length).toBeGreaterThan(0);
+		expect(backlog!.why).toContain("200 件");
+		expect(backlog!.when).toContain("パス以内");
+		// Once every one is read (the cap raised by a healthy rate limit, and
+		// fewer linked), nothing is reported.
+		run.linked.urls = urls.slice(0, 20);
+		github.remaining = 4900;
+		for (let pass = 0; pass < 3; pass += 1) await run.next();
+		expect(run.source.backlog()).toBeUndefined();
+	});
+
+	it("says the rate limit and its reset when that is why", async () => {
+		const { github, urls } = uncovered(200);
+		const run = world(github, { linked: urls });
+		while (searches(run.asked).length < UNREAD_PASSES + 1) await run.next();
+		github.remaining = 50;
+		await run.next();
+		const backlog = run.source.backlog()!;
+		expect(backlog.why).toContain("rate limit");
+		expect(backlog.why).toContain("残り 50/5000");
+		expect(backlog.when).toContain("リセット");
+	});
+});
+
+describe("reading one card on demand (readNow)", () => {
+	it("reads the one card, keeps it like a linked read, and shares one request among concurrent calls", async () => {
+		const card = url(500, "issues");
+		const github: GitHub = {
+			assigned: [],
+			byUrl: {
+				[card]: {
+					kind: "Issue",
+					id: "C500",
+					number: 500,
+					boards: [{ ref: "acme/7", lane: "Blocked" }],
 				},
-				"t",
-				URL,
-				"acme/7",
-				"In Progress",
-			),
-		).rejects.toThrow(
-			/needs the project scope to move a card: gh auth refresh -s project/u,
+			},
+		};
+		const run = world(github);
+		await run.next();
+		expect(run.source.items()).toEqual([]);
+		const before = run.asked.length;
+		const [one, two] = await Promise.all([
+			run.source.readNow(card),
+			run.source.readNow(`${card}#issuecomment-1`),
+		]);
+		expect(run.asked.length - before).toBe(1);
+		expect(linkedAsked(run.asked.at(-1)!)).toEqual([card]);
+		expect("q" in run.asked.at(-1)!.variables).toBe(false);
+		expect(one?.item.number).toBe(500);
+		expect(two).toBe(one);
+		// Kept: `items` gives it, though no task links it yet.
+		expect(run.source.items()?.map((item) => item.item.number)).toEqual([500]);
+		// Once settled, a new call reads again.
+		await run.source.readNow(card);
+		expect(run.asked.length - before).toBe(2);
+	});
+
+	it("fails with GitHub's words: not found, and the rate limit with its reset", async () => {
+		const github: GitHub = { assigned: [] };
+		const run = world(github);
+		await run.next();
+		await expect(run.source.readNow(url(9, "issues"))).rejects.toThrow(
+			/no such Issue or pull request/u,
 		);
+		github.remaining = 50;
+		await run.source.readNow(url(9, "issues")).catch(() => undefined);
+		const asked = run.asked.length;
+		await expect(run.source.readNow(url(9, "issues"))).rejects.toThrow(
+			/rate limit: 50\/5000 points left, resets at 2026-11-05T01:00:00.000Z/u,
+		);
+		// Exhausted: not even asked.
+		expect(run.asked.length).toBe(asked);
+	});
+});
+
+describe("readNow, whatever the polling does", () => {
+	const card = url(600, "issues");
+	const github = (): GitHub => ({
+		assigned: [],
+		byUrl: {
+			[card]: {
+				kind: "Issue",
+				id: "C600",
+				number: 600,
+				boards: [{ ref: "acme/7", lane: "Blocked" }],
+			},
+		},
+	});
+
+	it("reads before the first complete pass: its facts are known though the population is not", async () => {
+		const run = world(github());
+		expect(run.source.items()).toBeUndefined();
+		const facts = await run.source.readNow(card);
+		expect(facts?.item.number).toBe(600);
+		expect(facts?.projects).toMatchObject([
+			{ project: "acme/7", lane: "Blocked" },
+		]);
+		expect(run.source.items()).toBeUndefined();
+		expect(run.source.onDemandItems().map((one) => one.item.number)).toEqual([
+			600,
+		]);
+	});
+
+	it("reads while suspended and while not polling at all", async () => {
+		const off = world(github());
+		off.source.follow(true, true);
+		expect((await off.source.readNow(card))?.item.number).toBe(600);
+		const idle = world(github());
+		idle.source.stop();
+		expect((await idle.source.readNow(card))?.item.number).toBe(600);
+	});
+
+	it("still fails on a real failure: no token", async () => {
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: () =>
+				Promise.resolve({ problem: "no GitHub token: gh auth login" }),
+			post: () => Promise.reject(new Error("not asked")),
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await expect(source.readNow(card)).rejects.toThrow(/no GitHub token/u);
 	});
 });

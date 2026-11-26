@@ -465,7 +465,7 @@ describe("the Agents page's requests", () => {
 		};
 		expect(status.available).toBe(false);
 		expect(status.step).toEqual({ kind: "enable" });
-		expect(status.reason).toMatch(/音声入力はオフ/);
+		expect(status.reason).toMatch(/Voice input is off/);
 		await expect(call(VOICE_CHANNELS.warm)).resolves.toEqual({
 			ok: false,
 			reason: status.reason,
@@ -492,7 +492,7 @@ describe("the Agents page's requests", () => {
 		});
 		await expect(call(VOICE_CHANNELS.begin, "ja")).resolves.toMatchObject({
 			ok: false,
-			reason: expect.stringMatching(/まだありません/) as unknown,
+			reason: expect.stringMatching(/isn.t downloaded yet/) as unknown,
 		});
 	});
 

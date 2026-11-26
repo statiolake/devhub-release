@@ -6,11 +6,11 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AnsweredForYou } from "./OrchestratorScreen";
+import { AnsweredForYou, PassedByRouter } from "./OrchestratorScreen";
 import { questionWire, taskWire } from "./taskFixture";
 
 describe("a question answered for the person", () => {
-  it("shows DevHub (処理役) as the one who answered, with the reason, decision and undo", () => {
+  it("shows タスクリーダー as the one who answered, with the reason, decision and undo", () => {
     const html = renderToStaticMarkup(
       <AnsweredForYou
         task={taskWire({
@@ -44,11 +44,11 @@ describe("a question answered for the person", () => {
         })}
       />,
     );
-    expect(html).toContain("DevHub (処理役)");
+    expect(html).toContain("タスクリーダー");
     expect(html).toContain("期限を月曜にする");
     expect(html).toContain("人は前に「月曜でよい」と答えた");
     expect(html).toContain("decision 41");
-    expect(html).toContain("取り消し: 期限を戻す");
+    expect(html).toContain("Undo: 期限を戻す");
     expect(html).not.toContain("人が答えたもの");
   });
 
@@ -60,5 +60,30 @@ describe("a question answered for the person", () => {
         />,
       ),
     ).toBe("");
+  });
+});
+
+describe("a question the router passed to the person", () => {
+  it("says who passed it and why; shows nothing for a question never screened", () => {
+    const html = renderToStaticMarkup(
+      <PassedByRouter
+        task={taskWire({
+          id: 4,
+          escalations: [
+            questionWire({
+              id: 9,
+              taskId: 4,
+              title: "本番を移行してよいか",
+              state: "open",
+              screened: { by: "orch-1", reason: "本番のデータが戻せない" },
+            }),
+            questionWire({ id: 10, taskId: 4, title: "素の質問" }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("Passed to the person by the router");
+    expect(html).toContain("本番のデータが戻せない");
+    expect(html).not.toContain("素の質問");
   });
 });

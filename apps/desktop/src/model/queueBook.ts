@@ -25,7 +25,8 @@
  * Pure.
  */
 
-import { taskStateOf, type TaskState } from "./taskState.js";
+import type { CardsState } from "./cardTree.js";
+import { cardsHold, taskStateOf, type TaskState } from "./taskState.js";
 
 /** One open (or done) task's facts at this moment. */
 export interface BookTask {
@@ -48,6 +49,8 @@ export interface BookTask {
   readonly handling: boolean;
   /** Its first delivery's place in the event queue (1: next). */
   readonly eventOrder?: number;
+  /** Its standing from its cards (`cardsStateOf`): blocked or held waits. */
+  readonly cards?: CardsState;
 }
 
 export interface QueueBookInput {
@@ -101,6 +104,7 @@ export function queueBookOf(input: QueueBookInput): QueueBook {
         ...(startAt < 0 ? {} : { startOrder: startAt + 1 }),
         ...(one.eventOrder === undefined ? {} : { eventOrder: one.eventOrder }),
         waiting: one.waiting,
+        ...(one.cards === undefined ? {} : { cards: one.cards }),
       }),
     );
   }
@@ -109,7 +113,11 @@ export function queueBookOf(input: QueueBookInput): QueueBook {
     open.filter((one) => kind(one.id) === k).map((one) => one.id);
   const running = ids("processing");
   const runnable = open.filter(
-    (one) => !one.answer && !one.waiting && kind(one.id) !== "processing",
+    (one) =>
+      !one.answer &&
+      !one.waiting &&
+      !cardsHold(one.cards) &&
+      kind(one.id) !== "processing",
   );
   const idle = runnable.filter((one) => one.liveAgent).map((one) => one.id);
   const queue = runnable.filter((one) => !one.liveAgent).map((one) => one.id);

@@ -19,16 +19,16 @@
  * is under the first that holds of the tasks its Agents are bound to (or, for
  * a Workspace, the open tasks with an agent that ran there):
  *
- * 1. 回答待ち — one of those tasks has an open escalation;
- * 2. 処理中 — one is 処理中, or one of its Agents is at work (`working`,
+ * 1. Needs answer — one of those tasks has an open escalation;
+ * 2. In progress — one is In progress, or one of its Agents is at work (`working`,
  *    `background`, `waiting` on a prompt, `unknown` while it is read);
- * 3. 待機 — one is 待機, or one of its Agents needs action with no task
+ * 3. Waiting — one is Waiting, or one of its Agents needs action with no task
  *    (stopped, bound to nothing: the △ says so);
  * 4. done (`closed`) — nothing about it is open: its tasks are done, or it
  *    has none. Not a lane of its own (the person: 「完了タスクは消して」):
  *    DevHub closes such a Workspace when nothing would be lost
  *    (`main/orchestrator/autoClose.ts`); until then, or when it is not safe,
- *    it is drawn in 待機 with 要整理 and the reason (`board.tidy`).
+ *    it is drawn in Waiting with 要整理 and the reason (`board.tidy`).
  *
  * Needing action (要対応) is not a place: it is the △ on the row
  * (`agentStates.needsAction`), wherever the row stands.
@@ -52,21 +52,21 @@ export interface LaneSpec {
 	readonly hint: string;
 }
 
-/** In the board's order: the lanes drawn (done is drawn in 待機). */
+/** In the board's order: the lanes drawn (done is drawn in Waiting). */
 export const LANES: readonly LaneSpec[] = [
 	{
 		id: "ask",
-		title: "回答待ち",
+		title: "Needs answer",
 		hint: "Its task has a question waiting for your answer.",
 	},
 	{
 		id: "progress",
-		title: "処理中",
+		title: "In progress",
 		hint: "Its task is in progress, or an agent is at work.",
 	},
 	{
 		id: "waiting",
-		title: "待機",
+		title: "Waiting",
 		hint: "Its task is parked by the orchestrator, or it has no task yet.",
 	},
 ];
@@ -206,7 +206,7 @@ export function groupByLane<T>(
 	})).filter((group) => group.items.length > 0);
 }
 
-/** The lane an item is drawn in: done (`closed`) is drawn in 待機, 要整理. */
+/** The lane an item is drawn in: done (`closed`) is drawn in Waiting, 要整理. */
 export function shownLane(lane: LaneId): LaneId {
 	return lane === "closed" ? "waiting" : lane;
 }

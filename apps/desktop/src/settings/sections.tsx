@@ -29,7 +29,7 @@
  */
 
 import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
-import { QuietLanesRow } from "./QuietLanesRow";
+import { BLOCKING_LANES_HELP, QuietLanesRow } from "./QuietLanesRow";
 import { useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
@@ -76,9 +76,6 @@ import {
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
   DEFAULT_SAVING_THRESHOLD,
   savingThresholdProblem,
-  DEFAULT_SAVING_INTERVAL,
-  MIN_SAVING_INTERVAL_MS,
-  ORCHESTRATOR_SAVING_INTERVAL_RULE,
   maxRunningProblem,
   ORCHESTRATOR_MAX_RUNNING_RULE,
   DEFAULT_MAX_RUNNING,
@@ -91,9 +88,14 @@ import {
   orchestratorRootProblem,
   projectRefProblem,
   promptProblem,
-  TIERS,
+  PURPOSES,
+  type Purpose,
 } from "../model/orchestratorSettings";
 import { resumeMessageProblem } from "../model/conversation";
+import {
+  DEFAULT_ORCHESTRATOR_PERMISSIONS,
+  permissionProblem,
+} from "../model/orchestratorPermissions";
 import {
   CLAUDE_EFFORTS,
   CLI_NAMES,
@@ -167,29 +169,35 @@ const KEYBINDING_PROBLEMS: Readonly<Record<string, string>> = {
 
 // ----------------------------------------------------------------- general
 
-function tierIds(text: string): string[] {
-  return text
-    .split(",")
-    .map((one) => one.trim())
-    .filter((one) => one !== "");
-}
+const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
+  quick_text: "Quick text profiles",
+  gate_checker: "Gate checker profiles",
+  handler: "Handler profiles",
+  chore: "Chore profiles",
+  research: "Research profiles",
+  solver: "Solver profiles",
+  review_light: "Light review profiles",
+  review_deep: "Deep review profiles",
+};
 
-const TIER_LABELS = {
-  ultralight: "Ultralight profile",
-  light: "Light profile",
-  standard: "Standard profile",
-  deep: "Deep profile",
-} as const;
-
-const TIER_HELP = {
-  ultralight:
-    "The cheapest, for trivial text steps with no tools: DevHub picks the open escalations a free-text answer touches with it, and text-only workers (--tier ultralight). Empty: the step is skipped (every open escalation goes to the handler); a worker falls back to light.",
-  light:
-    "Bounded agent work with tools and the CLI: gate checks, and light mechanical workers. Empty: the standard profile.",
-  standard:
-    "The floor for everything that acts on your behalf: every orchestrator handler, and a worker started without --tier or --profile. Empty: the orchestrator's own model.",
-  deep: "The strongest profile, for workers on design or hard investigation (--tier deep). Empty: the standard profile.",
-} as const;
+const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
+  quick_text:
+    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it; also text-only workers (--purpose quick_text). Empty: the step is skipped; a worker falls back to chore, then handler.",
+  gate_checker:
+    "The handler of gate checks (a delivery of gate.check events only). Empty: chore, then handler.",
+  handler:
+    "Every other event handler, acting on your behalf: the floor every purpose falls back to. Empty: the orchestrator's own model.",
+  chore:
+    "Workers on simple, mechanical chores (--purpose chore). Empty: handler.",
+  research:
+    "Workers that investigate and report without changing code (--purpose research). Empty: solver, then handler.",
+  solver:
+    "Workers that implement (--purpose solver), and a worker started without --purpose or --profile. Empty: handler.",
+  review_light:
+    "Workers that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver, then handler.",
+  review_deep:
+    "Workers that review at the level of analysis and design (--purpose review_deep). Empty: solver, then handler.",
+};
 
 export function GeneralSection({
   config,
@@ -698,7 +706,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Model"
-          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Handlers run on it too when no standard trait is set. Its environment is [orchestrator.env], edited in the TOML."
+          help="The model of the orchestrator's own session (the router, the reviewer). It always runs Claude Code. Left empty, the Claude model under Agents. Handlers run on it too when no standard purpose is set. Its environment is [orchestrator.env], edited in the TOML."
         >
           <TextField
             label="Orchestrator model"
@@ -738,39 +746,32 @@ export function GeneralSection({
             }}
           />
         </Row>
-        {TIERS.map((tier) => (
+        {PURPOSES.map((purpose) => (
           <Row
-            key={tier}
-            label={TIER_LABELS[tier]}
-            help={`${TIER_HELP[tier]} Profile ids by priority, comma-separated: the first usable one (not at its usage limit, installed) starts each new session.`}
+            key={purpose}
+            label={PURPOSE_LABELS[purpose]}
+            help={`${PURPOSE_HELP[purpose]} Profile ids by priority: subscriptions are tried first, then paid routes; the first usable one (not at its usage limit, installed) starts each new session.`}
           >
-            <TextField
-              label={`Orchestrator ${tier} profiles`}
-              value={(config.orchestrator.tiers[tier] ?? []).join(", ")}
-              placeholder={
-                tier === "standard"
-                  ? "None: the orchestrator's own model"
-                  : tier === "ultralight"
-                    ? "None: skipped (workers: light)"
-                    : "None: the standard profiles"
-              }
-              validate={(next) => {
-                const ids = tierIds(next);
-                const unknown = ids.filter(
-                  (id) => !config.agentProfiles.some((one) => one.id === id),
-                );
-                return unknown.length === 0
+            <TokenList
+              label={`Orchestrator ${purpose} profile`}
+              addLabel="Add Profile"
+              values={config.orchestrator.purposes[purpose] ?? []}
+              placeholder="profile id"
+              validate={(next) =>
+                config.agentProfiles.some((one) => one.id === next.trim())
                   ? undefined
-                  : `No agent profile called ${unknown.join(", ")}.`;
-              }}
-              onCommit={(next) => {
-                const tiers = { ...config.orchestrator.tiers };
-                const ids = tierIds(next);
-                if (ids.length === 0) delete tiers[tier];
-                else tiers[tier] = ids;
+                  : `No agent profile called ${next.trim()}.`
+              }
+              onChange={(next) => {
+                const purposes = { ...config.orchestrator.purposes };
+                const ids = next
+                  .map((one) => one.trim())
+                  .filter((one) => one !== "");
+                if (ids.length === 0) delete purposes[purpose];
+                else purposes[purpose] = ids;
                 update({
                   ...config,
-                  orchestrator: { ...config.orchestrator, tiers },
+                  orchestrator: { ...config.orchestrator, purposes },
                 });
               }}
             />
@@ -853,8 +854,44 @@ export function GeneralSection({
           />
         </Row>
         <Row
+          label="Permissions"
+          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation answer, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work), and adds them as Claude permission rules. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
+        >
+          <TextField
+            label="Orchestrator permissions"
+            value={
+              sameList(
+                config.orchestrator.permissions,
+                DEFAULT_ORCHESTRATOR_PERMISSIONS,
+              )
+                ? ""
+                : config.orchestrator.permissions.join(", ")
+            }
+            placeholder={DEFAULT_ORCHESTRATOR_PERMISSIONS.join(", ")}
+            mono
+            validate={(next) =>
+              splitList(next)
+                .map(permissionProblem)
+                .find((one) => one !== undefined)
+            }
+            onCommit={(next) => {
+              const permissions = splitList(next);
+              update({
+                ...config,
+                orchestrator: {
+                  ...config.orchestrator,
+                  permissions:
+                    permissions.length === 0
+                      ? [...DEFAULT_ORCHESTRATOR_PERMISSIONS]
+                      : permissions,
+                },
+              });
+            }}
+          />
+        </Row>
+        <Row
           label="Saving threshold"
-          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself: deliveries wait in a queue by the plan order and one goes every saving interval, fewer handlers and tasks run at once, and less is said again (nothing the person does waits). It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
+          help="At or over this percent of a plan window (Claude's 5-hour or weekly), an Orchestrator in full switches to saving by itself. Saving is full with lower concurrency: at most 2 handlers and 2 running tasks at once, and nothing else differs. It goes back to full when the window resets — unless you chose saving yourself. Off is never left by itself."
         >
           <TextField
             label="Orchestrator saving threshold"
@@ -879,35 +916,6 @@ export function GeneralSection({
                     next.trim() === ""
                       ? DEFAULT_SAVING_THRESHOLD
                       : Number(next.trim()),
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Saving interval"
-          help="Saving only: deliveries wait in the event queue in the plan order, and the top one goes to a handler once every this. Your words, devhub.init and the timers go at once. Full delivers each at once."
-        >
-          <TextField
-            label="Orchestrator saving interval"
-            value={
-              config.orchestrator.savingInterval === DEFAULT_SAVING_INTERVAL
-                ? ""
-                : config.orchestrator.savingInterval
-            }
-            placeholder={DEFAULT_SAVING_INTERVAL}
-            mono
-            validate={(next) =>
-              next !== "" && intervalProblem(next, MIN_SAVING_INTERVAL_MS)
-                ? ORCHESTRATOR_SAVING_INTERVAL_RULE
-                : undefined
-            }
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  savingInterval: next === "" ? DEFAULT_SAVING_INTERVAL : next,
                 },
               });
             }}
@@ -1013,7 +1021,7 @@ export function GeneralSection({
         />
         <Row
           label="Delivery"
-          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Which profile each runs on: the traits above ([orchestrator.tiers])."
+          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Which profile each runs on: the purposes above ([orchestrator.purposes])."
         >
           <Popup
             label="Orchestrator delivery"
@@ -1047,44 +1055,6 @@ export function GeneralSection({
             });
           }}
         />
-        <Row
-          label="Blocking lanes"
-          help="Project lanes (Status names, as the board's columns show them; comma-separated) where a task may wait. A gate may be added only when what it waits on is assigned to someone other than you, or is in one of these lanes. Matched ignoring case."
-        >
-          <TextField
-            label="Orchestrator blocking lanes"
-            value={config.orchestrator.blockingLanes.join(", ")}
-            placeholder="Waiting on review, Blocked"
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  blockingLanes: splitList(next),
-                },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="In-progress lane"
-          help="Where DevHub moves an item in a blocking lane before work on its task starts or resumes (a Status name). Unset: such a start is refused. Needs the gh token's project scope (gh auth refresh -s project)."
-        >
-          <TextField
-            label="Orchestrator in-progress lane"
-            value={config.orchestrator.inProgressLane ?? ""}
-            placeholder="In Progress"
-            onCommit={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  inProgressLane: next.trim() === "" ? undefined : next.trim(),
-                },
-              });
-            }}
-          />
-        </Row>
         <Row
           label="GitHub Projects"
           help="The Projects boards whose open Issues and pull requests assigned to you are the orchestrator's population, as OWNER/NUMBER, comma-separated (none: the population is empty). DevHub only reads them."
@@ -1148,6 +1118,20 @@ export function GeneralSection({
             update({
               ...config,
               orchestrator: { ...config.orchestrator, githubQuietLanes },
+            });
+          }}
+        />
+        <QuietLanesRow
+          label="Blocking lanes"
+          help={BLOCKING_LANES_HELP}
+          lanes={config.orchestrator.githubBlockedLanes}
+          {...(quietLaneOptions === undefined
+            ? {}
+            : { options: quietLaneOptions })}
+          onChange={(githubBlockedLanes) => {
+            update({
+              ...config,
+              orchestrator: { ...config.orchestrator, githubBlockedLanes },
             });
           }}
         />
@@ -1886,7 +1870,7 @@ export function AgentsSection({
             </Row>
             <SwitchRow
               label="Hidden"
-              help="Keep this profile out of the New Agent pickers and menus. The orchestrator's traits ([orchestrator.tiers]) and its own starts can still use it."
+              help="Keep this profile out of the New Agent pickers and menus. The orchestrator's purposes ([orchestrator.purposes]) and its own starts can still use it."
               checked={profile.hidden}
               onChange={(hidden) => {
                 replace({ ...profile, hidden });
@@ -1894,7 +1878,7 @@ export function AgentsSection({
             />
             <Row
               label="Description"
-              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks a worker's trait."
+              help="What work it suits, in a short line (e.g. “cheap, for mechanical edits”). Shown to the orchestrator when it picks a worker's purpose."
             >
               <TextField
                 label="Profile description"

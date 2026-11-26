@@ -203,14 +203,14 @@ function setupLine(dictation: Dictation): string {
   const step = dictation.step;
   if (step?.kind === "downloading") {
     const percent = downloadPercent(step.received, step.total);
-    return `音声認識モデルをダウンロードしています…${
+    return `Downloading the speech recognition model…${
       percent === undefined
         ? ""
         : ` ${String(percent)}%（${megabytes(step.received)} / ${megabytes(step.total!)}）`
     }`;
   }
   if (step?.kind === "verifying")
-    return "ダウンロードした音声認識モデルを確認しています…";
+    return "Verifying the downloaded speech recognition model…";
   return dictation.reason ?? "";
 }
 

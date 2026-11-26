@@ -9,6 +9,7 @@
  */
 
 import type { AppError, AppErrorActionWire } from "../ipc/appShell";
+import { describeFailure } from "../model/describeFailure";
 
 /**
  * A failure whose message is meant for the person using the app.
@@ -32,8 +33,8 @@ export class UserFacingFailure extends Error {
 }
 
 export const FALLBACK_ERROR: AppError = {
-  code: "native_unavailable",
-  summary: "The native app shell is unavailable.",
+  code: "unexpected_failure",
+  summary: "DevHub could not finish what it was doing.",
   module: "app",
   timestampMs: 0,
   runtimeVersion: "unknown",
@@ -96,10 +97,22 @@ export function toPageCrashError(error: unknown): AppError {
   return { ...unspokenFailure(error), summary: PAGE_CRASH_SUMMARY };
 }
 
+/**
+ * Electron's wrapper around a rejection main did not word: "Error invoking
+ * remote method 'devhub:x': Error: why". The channel says what failed, the
+ * rest is the cause.
+ */
+const REMOTE_METHOD =
+  /^Error invoking remote method '([^']+)':\s*(?:Error:\s*)?/u;
+
 function unspokenFailure(error: unknown): AppError {
-  return error instanceof Error && error.message.length > 0
-    ? { ...FALLBACK_ERROR, detail: error.message }
-    : FALLBACK_ERROR;
+  const said = describeFailure(error);
+  const remote = REMOTE_METHOD.exec(said);
+  const detail =
+    remote === null
+      ? said
+      : `${said.slice(remote[0].length) || "no reason was given"} (request: ${remote[1] ?? "unknown"})`;
+  return { ...FALLBACK_ERROR, detail };
 }
 
 /**

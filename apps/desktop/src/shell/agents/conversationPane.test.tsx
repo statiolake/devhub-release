@@ -285,7 +285,7 @@ describe("closing the Agent", () => {
     (window.devhub as unknown as { conversation: Record<string, unknown> })
       .conversation;
   // Closing a Codex GUI Agent while its app-server was still starting drew
-  // "The native app shell is unavailable." over the page: main answered the
+  // "DevHub could not finish what it was doing." over the page: main answered the
   // pending attach (and the detach) with "there is no Agent …" after the
   // pane was already gone.
   function pane() {

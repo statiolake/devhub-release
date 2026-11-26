@@ -12,6 +12,7 @@
  */
 
 import type { TaskState } from "../model/taskState.js";
+import type { TaskReview } from "../model/reviewLoop.js";
 import type { DevhubNeovimApi } from "./neovim.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
@@ -650,8 +651,13 @@ export interface EscalationWire {
 	readonly id: number;
 	readonly taskId: number;
 	readonly title: string;
-	/** `waiting`: asked after others it depends on, not shown yet. */
-	readonly state: "waiting" | "open" | "answered" | "withdrawn";
+	/**
+	 * `waiting`: asked after others it depends on, not shown yet.
+	 * `screening`: a worker's, with the router to judge; not on the board.
+	 */
+	readonly state: "screening" | "waiting" | "open" | "answered" | "withdrawn";
+	/** The router passed it on, or sent it back: who and why. */
+	readonly screened?: { readonly by: string; readonly reason: string };
 	/** The task's agent it is from and the answer is for: the one pill it shows. */
 	readonly agentId?: string;
 	/** What "yes" does (`model/escalationRules.ts`). */
@@ -852,21 +858,6 @@ export interface GateWire {
 		readonly lastNote?: string;
 		readonly nextAt?: number;
 	};
-	/**
-	 * A lane gate's items, each as last read against the quiet lanes as they
-	 * are now: what holds it, at a glance (`task plan`, the popover) — a gate
-	 * held by a lane the person did not mean to make quiet is found here.
-	 */
-	readonly lanes?: readonly {
-		/** `owner/repo#N`. */
-		readonly item: string;
-		/** Its lanes as last read (`acme/7: ほぼ完了`); undefined: not read. */
-		readonly read?: string;
-		/** That lane is one of `quiet_lanes` now. */
-		readonly quiet: boolean;
-		/** Why the gate holds on it, or why it will be met. */
-		readonly why: string;
-	}[];
 }
 
 /** An agent bound to a task, as the board names it. */
@@ -883,6 +874,8 @@ export interface TaskAgentWire {
 	readonly resumable: boolean;
 	readonly stoppedAt?: number;
 	readonly profileId?: string;
+	/** What it was started for (`--purpose`), when recorded. */
+	readonly purpose?: string;
 	readonly kind?: string;
 	/** The model it ran on over its profile's own (`model/agentModel.ts`). */
 	readonly model?: string;
@@ -896,6 +889,10 @@ export interface TaskAgentWire {
 /** A task, as the board and `--tell` carry it. See `model/tasks.ts`. */
 export interface TaskPullWire {
 	readonly url: string;
+	/** The Issue it is under in the task's card tree (`model/cardTree.ts`); absent: top-level. */
+	readonly under?: string;
+	/** Its card class as last read (closed, blocked, parked, not_mine, workable). */
+	readonly cardClass?: CardClassWire;
 	/** `owner/name`. */
 	readonly repo: string;
 	readonly number: number;
@@ -907,8 +904,17 @@ export interface TaskPullWire {
 }
 
 /** A task's linked Issue, as its row shows it. */
+export type CardClassWire =
+	| "closed"
+	| "blocked"
+	| "parked"
+	| "not_mine"
+	| "workable";
+
 export interface TaskIssueWire {
 	readonly url: string;
+	/** Its card class as last read. */
+	readonly cardClass?: CardClassWire;
 	/** `owner/name`. */
 	readonly repo: string;
 	readonly number: number;
@@ -971,6 +977,13 @@ export interface TaskWire {
 	 * mode, past every cap, and counts toward them.
 	 */
 	readonly pinned?: true;
+	/**
+	 * The review loop (`model/reviewLoop.ts`): rounds, verdicts, the
+	 * reviewer; `reviewWords` is the board's 実装中 / レビュー中 /
+	 * 差し戻し N 回目 / レビュー OK.
+	 */
+	readonly review?: TaskReview;
+	readonly reviewWords?: string;
 	/** Made from the person's request: their words; `sentAt` once delivered. */
 	readonly request?: {
 		readonly text: string;
@@ -1004,27 +1017,32 @@ export interface TaskWire {
 	 * requests, with what DevHub last read of them. A fact not read is absent.
 	 */
 	readonly issues?: readonly TaskIssueWire[];
+	/**
+	 * Why its cards hold it (`cardsStateOf`), in words: `ブロック中`,
+	 * `寝かせ中`, `担当が他の人`; absent: they do not.
+	 */
+	readonly cardsHold?: string;
 }
 
 /**
  * The next delivery, as it would go now (`EventDispatcher.preview`): the
- * person's held words, each a message of its own, then the batch — the
- * `event_prompt` with `{EVENT}` filled — and when it goes.
+ * person's held words, each a message of its own, then each line as a
+ * message of its own — the `event_prompt` with `{EVENT}` filled — and when
+ * it goes.
  */
 export interface OrchestratorNextDeliveryWire {
 	readonly human: readonly string[];
-	/** The batch message; absent with no lines. */
-	readonly batch?: string;
-	/** How many lines the batch carries, and how many more were cut. */
+	/** Each line's own message, in order: one delivery each. */
+	readonly messages: readonly string[];
+	/** How many lines go, and how many more wait for the next look. */
 	readonly lines: number;
 	readonly more: number;
 	/**
-	 * `now`, `at` saving's interval's end (`saving_interval`), `paused`
-	 * until resumed, `nobody` with no orchestrator. Absent: nothing to send.
+	 * `now`, `paused` until resumed, `nobody` with no orchestrator. Absent:
+	 * nothing to send.
 	 */
 	readonly when?:
 		| { readonly kind: "now" }
-		| { readonly kind: "at"; readonly at: number }
 		| { readonly kind: "paused" }
 		| { readonly kind: "nobody" };
 }
@@ -1096,11 +1114,12 @@ export interface OrchestratorBoardWire {
 	/** `[orchestrator] delivery`: `scratch` when set so; absent: fork. */
 	readonly delivery?: "scratch";
 	/**
-	 * Each trait's profile as DevHub last picked it (`[orchestrator.tiers]`,
-	 * the first usable): `standard` → `claude-sonnet`, or `exhausted`.
+	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
+	 * usable, fallbacks included): `solver` → `claude-max`, or `exhausted`.
+	 * The Orchestrator row's tooltip shows one line per purpose.
 	 */
-	readonly tiers?: readonly {
-		readonly tier: string;
+	readonly purposes?: readonly {
+		readonly purpose: string;
 		readonly profile: string;
 	}[];
 	/** `[orchestrator] review = "on"` with scratch: the router is the reviewer. */

@@ -397,7 +397,7 @@ describe("the skill notation", () => {
 describe("what is actually sent", () => {
   // A template somebody wrote empty in settings.toml: there is nothing to
   // send, and saying so names the action, under its own title — it used to
-  // reach the page as "The native app shell is unavailable."
+  // reach the page as "DevHub could not finish what it was doing."
   it("is refused, naming the action, when its wording is empty", () => {
     let thrown: unknown;
     try {

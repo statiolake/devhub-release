@@ -1,12 +1,13 @@
 /*
- * `[orchestrator] delivery = "scratch"` and the traits (`[orchestrator.tiers]`):
+ * `[orchestrator] delivery = "scratch"` and the purposes (`[orchestrator.purposes]`):
  * each delivery a fresh session that searches the decision log, beside any
- * other on the same subject, on the trait DevHub fixes for its kinds.
+ * other on the same subject, on the purpose DevHub fixes for its kinds.
  */
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_ORCHESTRATOR,
-	deliveryTier,
+	deliveryPurpose,
+	pickPurposeProfile,
 } from "../../model/orchestratorSettings.js";
 import { DecisionLog } from "./decisions.js";
 import { type OrchestratorEvent } from "./events.js";
@@ -16,7 +17,7 @@ import {
 	forksSession,
 	type ForkDelivery,
 	type ForkPorts,
-	TiersExhausted,
+	PurposesExhausted,
 } from "./forks.js";
 import { OrchestratorService } from "./orchestratorService.js";
 import { TaskStore } from "./taskStore.js";
@@ -50,11 +51,11 @@ type Started = Parameters<ForkPorts["start"]>[0];
 
 function pool(options: {
 	scratch: boolean;
-	tiers?: boolean;
-	forkable?: (tier: string) => boolean;
+	purposes?: boolean;
+	forkable?: (purpose: string) => boolean;
 	start?: (request: Started) => Promise<string>;
 	timers?: (() => void)[];
-	exhausted?: (failure: TiersExhausted) => void;
+	exhausted?: (failure: PurposesExhausted) => void;
 }) {
 	const started: Started[] = [];
 	const ports: ForkPorts = {
@@ -62,11 +63,11 @@ function pool(options: {
 		problem: () => undefined,
 		busy: () => false,
 		scratch: () => options.scratch,
-		...(options.tiers === false
+		...(options.purposes === false
 			? {}
 			: {
-					tierFor: (events: readonly OrchestratorEvent[]) =>
-						deliveryTier(events.map((event) => event.type)),
+					purposeFor: (events: readonly OrchestratorEvent[]) =>
+						deliveryPurpose(events.map((event) => event.type)),
 				}),
 		...(options.forkable === undefined ? {} : { forkable: options.forkable }),
 		...(options.timers === undefined
@@ -124,37 +125,114 @@ describe("a scratch delivery", () => {
 	});
 });
 
-describe("the traits a delivery runs on", () => {
-	it("starts a gate check alone on light and everything else on standard, fork and scratch alike", () => {
+describe("the purposes a delivery runs on", () => {
+	it("starts a gate check alone on gate_checker and everything else on handler, fork and scratch alike", () => {
 		for (const scratch of [false, true]) {
 			const { forks, started } = pool({ scratch });
 			forks.offer(ORCH, delivery(gateCheck));
 			forks.offer(ORCH, delivery(planReview));
 			forks.offer(ORCH, delivery(stalled(9)));
-			expect(started.map((one) => one.tier)).toEqual([
-				"light",
-				"standard",
-				"standard",
+			expect(started.map((one) => one.purpose)).toEqual([
+				"gate_checker",
+				"handler",
+				"handler",
 			]);
 		}
 	});
 
-	it("starts a delivery whose trait cannot fork (a Codex profile) as a fresh session", () => {
+	it("starts a delivery whose purpose cannot fork (a Codex profile) as a fresh session", () => {
 		const { forks, started } = pool({
 			scratch: false,
-			forkable: (tier) => tier !== "light",
+			forkable: (purpose) => purpose !== "gate_checker",
 		});
 		forks.offer(ORCH, delivery(gateCheck));
 		forks.offer(ORCH, delivery(stalled(9)));
-		expect(started.map((one) => [one.tier, one.scratch])).toEqual([
-			["light", true],
-			["standard", undefined],
+		expect(started.map((one) => [one.purpose, one.scratch])).toEqual([
+			["gate_checker", true],
+			["handler", undefined],
 		]);
+	});
+
+	it("decides fork or scratch by the profile picked for each delivery, never by a Codex entry elsewhere in the list", () => {
+		// The pool asks `forkable` as main answers it: the profile the
+		// purpose picks now forks when it is of the router's kind (Claude).
+		const kinds: Record<string, string> = {
+			"claude-max": "claude",
+			"codex-pro": "codex",
+		};
+		const down = new Set<string>();
+		const purposes = { handler: ["claude-max", "codex-pro"] };
+		const forkable = (purpose: string) => {
+			const pick = pickPurposeProfile(purposes, purpose as "handler", (id) =>
+				down.has(id) ? { provider: kinds[id]!, why: "5h 100%" } : undefined,
+			);
+			return pick.kind !== "profile" || kinds[pick.profile] === "claude";
+		};
+		const { forks, started } = pool({ scratch: false, forkable });
+		// Claude is picked: the Codex entry after it does not make it scratch.
+		forks.offer(ORCH, delivery(stalled(1)));
+		// Claude at its limit: this delivery alone picks Codex, and is scratch.
+		down.add("claude-max");
+		forks.offer(ORCH, delivery(stalled(2)));
+		// Claude back: forks again.
+		down.delete("claude-max");
+		forks.offer(ORCH, delivery(stalled(3)));
+		expect(started.map((one) => one.scratch)).toEqual([
+			undefined,
+			true,
+			undefined,
+		]);
+	});
+
+	it("re-decides a queued delivery when it starts, on the profile picked then", () => {
+		let codex = false;
+		const held: Started[] = [];
+		const busy = true;
+		const ports: ForkPorts = {
+			enabled: () => true,
+			problem: () => undefined,
+			busy: () => busy,
+			scratch: () => false,
+			purposeFor: () => "handler",
+			forkable: () => !codex,
+			start: (request) => {
+				held.push(request);
+				return Promise.resolve("agent-1");
+			},
+			finished: () => Promise.resolve("決めた"),
+			close: () => undefined,
+			deliver: () => undefined,
+		};
+		const forks = new ForkPool(ports);
+		// Offered while Claude is picked: a fork, which waits for the busy
+		// router.
+		codex = false;
+		forks.offer(ORCH, delivery(stalled(6)));
+		expect(held).toHaveLength(0);
+		// Claude goes to its limit before it starts: the profile picked now
+		// is Codex, so it starts as a fresh session, router busy or not.
+		codex = true;
+		forks.pump();
+		expect(held.map((one) => one.scratch)).toEqual([true]);
+	});
+
+	it("forks a Codex parent's thread with fork <thread>, a Claude one with --fork-session", () => {
+		expect(deliveryArgs(SESSION, "high")).toEqual([
+			"--effort",
+			"high",
+			"--resume",
+			SESSION,
+			"--fork-session",
+		]);
+		expect(deliveryArgs(SESSION, "high", "codex")).toEqual(["fork", SESSION]);
+		expect(deliveryArgs(undefined, "high", "codex")).toEqual([]);
+		expect(forksSession(deliveryArgs(SESSION, undefined, "codex"))).toBe(true);
+		expect(forksSession(["resume", SESSION])).toBe(false);
 	});
 
 	it("holds a delivery when every profile is exhausted, says so once, and starts it at the reset", async () => {
 		const timers: (() => void)[] = [];
-		const told: TiersExhausted[] = [];
+		const told: PurposesExhausted[] = [];
 		let refuse = true;
 		const { forks, started } = pool({
 			scratch: true,
@@ -163,7 +241,7 @@ describe("the traits a delivery runs on", () => {
 			start: () =>
 				refuse
 					? Promise.reject(
-							new TiersExhausted("all exhausted", 5_000, [
+							new PurposesExhausted("all exhausted", 5_000, [
 								{
 									profile: "sonnet",
 									provider: "claude",
@@ -188,7 +266,7 @@ describe("the traits a delivery runs on", () => {
 			run();
 		});
 		expect(started).toHaveLength(2);
-		expect(started[1]!.tier).toBe("standard");
+		expect(started[1]!.purpose).toBe("handler");
 	});
 });
 

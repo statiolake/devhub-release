@@ -334,7 +334,7 @@ describe("the notice center", () => {
   it("takes the keyboard to the newest entry, and the arrows between them", () => {
     const page = mount();
     page.fail(SAVE);
-    page.fail(failure("native_unavailable", "Something else."));
+    page.fail(failure("unexpected_failure", "Something else."));
     page.chord("show_notifications");
     const [first, second] = entries();
     expect(first).toHaveFocus();
@@ -347,7 +347,7 @@ describe("the notice center", () => {
   it("removes one entry, or all of them", () => {
     const page = mount();
     page.fail(SAVE);
-    page.fail(failure("native_unavailable", "Something else."));
+    page.fail(failure("unexpected_failure", "Something else."));
     page.chord("show_notifications");
     expect(entries()).toHaveLength(2);
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]!);

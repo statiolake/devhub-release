@@ -111,9 +111,9 @@ describe("the forks line", () => {
       "data-status",
       "running",
     );
-    expect(screen.getByText("順番待ち")).toBeInTheDocument();
-    expect(forkWords({ ...working, state: "starting" })).toBe("起動中");
-    expect(forkWords({ ...working, activity: undefined })).toBe("処理中");
+    expect(screen.getByText("Queued")).toBeInTheDocument();
+    expect(forkWords({ ...working, state: "starting" })).toBe("Starting");
+    expect(forkWords({ ...working, activity: undefined })).toBe("Working");
   });
 
   it("opens a working fork's transcript, by click and by keyboard", () => {
@@ -140,7 +140,7 @@ describe("the forks line", () => {
 
   it("shows a failed fork with why, and hands its delivery to the orchestrator on request", () => {
     const { routeFork, openFork } = draw([failed]);
-    expect(screen.getByText("失敗: its agent failed")).toBeInTheDocument();
+    expect(screen.getByText("Failed: its agent failed")).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "オーケストレーターに渡す" }),
     );
@@ -157,9 +157,7 @@ describe("the forks line", () => {
     expect(
       screen.queryByRole("button", { name: "オーケストレーターに渡す" }),
     ).toBeNull();
-    expect(
-      screen.getByText(/オーケストレーターに渡しました/u),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/handed to the orchestrator/u)).toBeInTheDocument();
   });
 });
 
@@ -181,7 +179,7 @@ describe("a fork's transcript in the pane", () => {
   });
 });
 
-describe("取り消し", () => {
+describe("Cancelled", () => {
   it("drops a waiting delivery, or a failed one held, from the keyboard as from the pointer; none on one at work or routed", () => {
     const dropFork = vi.fn();
     render(
@@ -197,10 +195,10 @@ describe("取り消し", () => {
         dropFork={dropFork}
       />,
     );
-    const buttons = screen.getAllByRole("button", { name: /^取り消し: /u });
+    const buttons = screen.getAllByRole("button", { name: /^Cancelled: /u });
     expect(buttons.map((one) => one.getAttribute("aria-label"))).toEqual([
-      `取り消し: ${queued.label}`,
-      `取り消し: ${failed.label}`,
+      `Cancelled: ${queued.label}`,
+      `Cancelled: ${failed.label}`,
     ]);
     buttons[0]!.focus();
     expect(buttons[0]).toHaveFocus();

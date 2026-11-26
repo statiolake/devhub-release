@@ -286,7 +286,7 @@ function Attachments({
     <div
       className="conversation-images orchestrator-attachments"
       role="group"
-      aria-label="添付"
+      aria-label="Attachments"
     >
       {attachments.map((one) => {
         const image = read.get(one.path);

@@ -277,6 +277,12 @@ export function withStdinText(
 				: command;
 		case "escalation-new":
 			return command.body === STDIN_TEXT ? { ...command, body: text } : command;
+		case "review-done":
+			return command.note === STDIN_TEXT ? { ...command, note: text } : command;
+		case "review-verdict":
+			return command.findings === STDIN_TEXT
+				? { ...command, findings: text }
+				: command;
 		case "browser":
 			// Exactly as piped: the text an Agent types, or the function it runs.
 			return browserReadsStdin(command.words) ? { ...command, stdin } : command;
@@ -302,6 +308,10 @@ function readsStdin(command: TellCommand): boolean {
 			return command.prompt === STDIN_TEXT;
 		case "escalation-new":
 			return command.body === STDIN_TEXT;
+		case "review-done":
+			return command.note === STDIN_TEXT;
+		case "review-verdict":
+			return command.findings === STDIN_TEXT;
 		case "browser":
 			return browserReadsStdin(command.words);
 		case "secrets-set":

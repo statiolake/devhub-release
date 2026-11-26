@@ -3,11 +3,11 @@
  * `docs/browser.md`).
  *
  * This page is the area's own chrome, and main lays the rest over it: on
- * ターミナル the Workspace's terminal page under the strip, on ブラウザ the
+ * Terminal the Workspace's terminal page under the strip, on Browser the
  * tab in front under the strip and the toolbar. So everything here is the
  * top of the area — and, where nothing is laid over it, the empty states.
  *
- * - **The strip**: ターミナル and ブラウザ, drawn like the Orchestrator
+ * - **The strip**: Terminal and Browser, drawn like the Orchestrator
  *   screen's (`orchestrator.css`), the arrows moving between them as there.
  *   `Cmd+Q Cmd+V` switches them from anywhere. At its right end, the
  *   switch for Agents' access — off by default — whichever tab is selected
@@ -45,8 +45,8 @@ import { toAppError } from "../failure";
 import { devhub } from "./client";
 
 const TABS = [
-  { tab: "terminal", label: "ターミナル" },
-  { tab: "browser", label: "ブラウザ" },
+  { tab: "terminal", label: "Terminal" },
+  { tab: "browser", label: "Browser" },
 ] as const;
 
 export function SideApp() {
@@ -182,8 +182,8 @@ function Strip({
             tabIndex={side.tab === one.tab ? 0 : -1}
             title={
               one.tab === "browser"
-                ? "ブラウザ (Cmd+Q Cmd+V)"
-                : "ターミナル (Cmd+Q Cmd+J)"
+                ? "Browser (Cmd+Q Cmd+V)"
+                : "Terminal (Cmd+Q Cmd+J)"
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >

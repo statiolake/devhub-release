@@ -12,6 +12,7 @@
  * makes the terminal survive a window close, a workspace switch, and a restart.
  */
 
+import { describeFailure } from "../../model/describeFailure.js";
 import { startupTrace } from "../diagnostics/startupTrace.js";
 import {
 	TerminalFailure,
@@ -45,7 +46,11 @@ import type { RuntimeId } from "../runtime/runtime.js";
 export function terminalFailureFromPort(failure: unknown): TerminalFailure {
 	if (failure instanceof TerminalFailure) return failure;
 	if (!(failure instanceof PortFailure)) {
-		return new TerminalFailure("internal", { cause: failure });
+		// Never the bare sentence: the cause's own words, scrubbed.
+		return new TerminalFailure("internal", {
+			cause: failure,
+			summary: `The terminal request failed: ${describeFailure(failure)}`,
+		});
 	}
 	// The port's detail, where it has one, is the sentence: it names the
 	// executable and the search, which is what the code alone cannot say.

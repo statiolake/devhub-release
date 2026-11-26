@@ -112,7 +112,7 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("## The browser");
 		expect(text).toContain("devhub --tell browser snapshot");
 		expect(text).toContain("**Nothing waits by itself.**");
-		expect(text).toContain("off for agents until the person switches it on");
+		expect(text).toContain("off for agents until the master switches it on");
 		expect(text).toContain("Each workspace has its own switch");
 		expect(text).toContain("browser ask");
 		expect(text).toContain("--incognito");

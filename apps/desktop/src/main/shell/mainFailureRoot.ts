@@ -31,7 +31,7 @@
  * by DevHub, or by VS Code, or by the thing being cancelled going away — and
  * the request that carried it is over because somebody ended it.
  *
- * Measured at launch (stage 0: ten `native_unavailable` raises, and the
+ * Measured at launch (stage 0: ten catch-all raises, and the
  * `flickering` reading that goes with them; stage 2, the same instance, with
  * the stack): VS Code's `RequestStore` gives every pty-host request a timeout
  * with a cancellation token, and disposes it when the reply arrives

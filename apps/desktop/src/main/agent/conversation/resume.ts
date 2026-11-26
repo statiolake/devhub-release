@@ -228,6 +228,9 @@ function sessionArgumentsAt(
 			if (arg === "--resume-session-at") return 2;
 			return 0;
 		case "codex":
+			// `fork <thread>` (`CODEX_FORK_ARG`) picks a new thread off that
+			// one: a fork going on with its own thread no longer forks.
+			if (arg === CODEX_FORK_ARG) return withValue;
 			if (arg !== "resume") return 0;
 			if (next === "--last") return 2;
 			return withValue;
@@ -263,17 +266,48 @@ export function resumedSession(
  */
 export const OPENCODE_FORK_ARG = "--devhub-fork-at";
 
-/** A Codex launch's argv in `app-server` mode, and the thread it resumes. */
+/**
+ * The argument that makes a Codex launch a fork of a thread, before the
+ * thread's id: `codex fork <thread>`, as the CLI spells it. A GUI Agent's
+ * host takes it out of `app-server`'s argv, and the adapter forks the
+ * thread in the handshake (`thread/fork`).
+ */
+export const CODEX_FORK_ARG = "fork";
+
+/** The arguments that fork Codex `thread` (`CODEX_FORK_ARG`), last in an argv. */
+export function codexForkArgs(thread: string): readonly string[] {
+	if (thread.trim() === "" || thread.startsWith("-"))
+		throw new Error(`${JSON.stringify(thread)} is not a thread to fork`);
+	return [CODEX_FORK_ARG, thread];
+}
+
+/** The thread `codexForkArgs` put at the end of `args`, if it put one there. */
+export function forkedCodexThread(args: readonly string[]): string | undefined {
+	const thread = args.at(-1);
+	if (args.length < 2 || thread === undefined) return undefined;
+	return args.at(-2) === CODEX_FORK_ARG ? thread : undefined;
+}
+
+/**
+ * A Codex launch's argv in `app-server` mode, and the thread it resumes or
+ * forks (`codexForkArgs`).
+ */
 export function codexStructuredArgs(args: readonly string[]): {
 	readonly args: readonly string[];
 	readonly resumeThreadId: string | undefined;
+	readonly forkThreadId: string | undefined;
 } {
 	const resumeThreadId = resumedSession("codex", args);
+	const forkThreadId =
+		resumeThreadId === undefined ? forkedCodexThread(args) : undefined;
 	return {
 		args: appServerArgs(
-			resumeThreadId === undefined ? args : args.slice(0, -2),
+			resumeThreadId === undefined && forkThreadId === undefined
+				? args
+				: args.slice(0, -2),
 		),
 		resumeThreadId,
+		forkThreadId,
 	};
 }
 

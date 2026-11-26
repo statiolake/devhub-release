@@ -75,6 +75,51 @@ describe("parsing", () => {
     ).toBe("claude.api_fallback");
   });
 
+  it("reads [claude] accounts (Claude profiles) and api_keys (labels), empty by default", () => {
+    expect(defaultConfig().claude.accounts).toEqual([]);
+    expect(defaultConfig().claude.api_keys).toEqual([]);
+    const profiles = `
+[[agent_profiles]]
+id = "claude-a"
+display_name = "Claude A"
+kind = "claude"
+env = { CLAUDE_CONFIG_DIR = "/u/.claude" }
+
+[[agent_profiles]]
+id = "claude-b"
+display_name = "Claude B"
+kind = "claude"
+env = { CLAUDE_CONFIG_DIR = "/u/.claude-b" }
+
+[[agent_profiles]]
+id = "codex"
+display_name = "Codex"
+kind = "codex"
+`;
+    const config = parseConfig(
+      `version = 1\n[claude]\naccounts = ["claude-a", "claude-b"]\napi_keys = ["work", "personal"]\n${profiles}`,
+    );
+    expect(config.claude.accounts).toEqual(["claude-a", "claude-b"]);
+    expect(config.claude.api_keys).toEqual(["work", "personal"]);
+    const toml = configToToml(config);
+    expect(toml).toContain('accounts = [ "claude-a", "claude-b" ]');
+    expect(parseConfig(toml).claude).toEqual(config.claude);
+    // Defaults are not written.
+    expect(configToToml(defaultConfig())).not.toContain("accounts");
+    for (const [bad, path] of [
+      ['accounts = ["nobody"]', "claude.accounts"],
+      ['accounts = ["codex"]', "claude.accounts"],
+      ['accounts = ["claude-a", "claude-a"]', "claude.accounts"],
+      ['accounts = "claude-a"', "claude.accounts"],
+      ['api_keys = ["Work"]', "claude.api_keys"],
+      ['api_keys = ["a.b"]', "claude.api_keys"],
+      ['api_keys = ["w", "w"]', "claude.api_keys"],
+    ] as const)
+      expect(
+        pathOf(() => parseConfig(`version = 1\n[claude]\n${bad}\n${profiles}`)),
+      ).toBe(path);
+  });
+
   it('refuses neovim_terminal_overlay: Neovim over terminals is what editor = "neovim" is', () => {
     expect(
       pathOf(() =>

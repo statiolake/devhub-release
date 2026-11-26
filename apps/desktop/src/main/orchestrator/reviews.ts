@@ -96,10 +96,10 @@ export function reviewLines(item: ReviewItem): readonly string[] {
 /** The reviewer's message: what to judge by, how to answer, the items. */
 export function reviewMessage(items: readonly ReviewItem[]): string {
 	return [
-		"[review] あなたはレビュー係です。下は scratch のセッションが処理した結果 (決めたこと・したこと) です。人と同じ位置に立って、人の意図 — 人自身の言葉と依頼、エスカレーションへの答え、示された優先順位と計画の理由 (devhub --tell decisions search で引ける) — に合っているかだけを判断してください。",
+		"[review] あなたはレビュー係です。下は scratch のセッションが処理した結果 (決めたこと・したこと) です。マスターと同じ位置に立って、マスターの意図 — 人自身の言葉と依頼、エスカレーションへの答え、示された優先順位と計画の理由 (devhub --tell decisions search で引ける) — に合っているかだけを判断してください。",
 		"すべて合っていれば **OK とだけ** 返す (ほかに何も書かない、了解も要約もしない)。",
-		'合わないものがあれば、NG としてどれがなぜ人の意図と違うかを 1〜2 文で書き、直す: まだ動いているなら devhub --tell orchestrator forks stop <fork-N>、取り消すなら devhub --tell decisions revert <#id> (取り消せないものは一覧で返る)、そのうえで devhub --tell decisions ng "<理由>" --of <#id> を必ず残す (以後の処理役が検索して学ぶ)。正しい方向は担当のエージェントに agent send で伝えるか、計画を組み直す。',
-		"人が何を望むか分からなくても、人の過去の答えと訂正 (decisions search --kind person.correction) から人が選ぶものに決めて直す。処理役が人の代わりに答えたエスカレーション (DevHub が回答) は、理由と根拠が人の意図に合っているか、人の答えがほかの開いている件にも一貫して当てはめられているかを見る。人に残るのは取り返しのつかないものと、レビューを完了と受け入れることだけ。",
+		'合わないものがあれば、NG としてどれがなぜマスターの意図と違うかを 1〜2 文で書き、直す: まだ動いているなら devhub --tell orchestrator forks stop <fork-N>、取り消すなら devhub --tell decisions revert <#id> (取り消せないものは一覧で返る)、そのうえで devhub --tell decisions ng "<理由>" --of <#id> を必ず残す (以後のタスクリーダーが検索して学ぶ)。正しい方向は担当のエージェントに agent send で伝えるか、計画を組み直す。',
+		"マスターが何を望むか分からなくても、マスターの過去の答えと訂正 (decisions search --kind person.correction) からマスターが選ぶものに決めて直す。タスクリーダーがマスターの代わりに答えたエスカレーション (DevHub が回答) は、理由と根拠がマスターの意図に合っているか、マスターの答えがほかの開いている件にも一貫して当てはめられているかを見る。マスターに残るのは取り返しのつかないものと、レビューを完了と受け入れることだけ。",
 		NO_BACKGROUND_WAIT,
 		"",
 		...items.flatMap(reviewLines),

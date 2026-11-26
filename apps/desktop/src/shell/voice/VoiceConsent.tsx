@@ -24,27 +24,27 @@ function ConsentFacts({ consent }: { readonly consent: VoiceConsentWire }) {
     <>
       <ul className="mac-detail-list">
         <li>
-          <span>モデル</span>
+          <span>Model</span>
           <span>
             {consent.label}（{consent.file}）
           </span>
         </li>
         <li>
-          <span>サイズ</span>
-          <span>約 {consent.size}</span>
+          <span>Size</span>
+          <span>about {consent.size}</span>
         </li>
         <li>
-          <span>ダウンロード元</span>
+          <span>Downloaded from</span>
           <span>{consent.host}</span>
         </li>
         <li>
-          <span>保存先</span>
+          <span>Saved in</span>
           <span>{consent.directory}</span>
         </li>
       </ul>
       <p className="voice-consent-local">
-        ダウンロードは一度だけです。そのあと音声認識はこの Mac
-        の中だけで動き、音声が Mac の外に送られることはありません。
+        The download happens only once. After that, speech recognition runs only
+        on this Mac and no audio is ever sent outside it.
       </p>
     </>
   );
@@ -64,23 +64,19 @@ export function VoiceConsentPicker({
 }) {
   return (
     <Picker
-      title={
-        turningOn
-          ? "音声入力をオンにしますか？"
-          : `${consent.label} に切り替えますか？`
-      }
-      question={`音声入力には音声認識モデル（${consent.label}、約 ${consent.size}）が必要です。DevHub には同梱されていないため、${consent.host} からダウンロードします。`}
+      title={turningOn ? "Turn voice input on?" : `Switch to ${consent.label}?`}
+      question={`Voice input needs a speech recognition model (${consent.label}, about ${consent.size}). It isn't bundled with DevHub, so it is downloaded from ${consent.host}.`}
       cancelRow={{
-        label: "キャンセル",
+        label: "Cancel",
         detail: turningOn
-          ? "音声入力はオフのままです。何もダウンロードしません。"
-          : "モデルはそのままです。何もダウンロードしません。",
+          ? "Voice input stays off. Nothing is downloaded."
+          : "The model stays as it is. Nothing is downloaded.",
       }}
       items={[
         {
           id: DOWNLOAD,
-          label: "ダウンロード",
-          detail: `約 ${consent.size} をダウンロードして確認し、${turningOn ? "音声入力をオンにします" : "このモデルに切り替えます"}。`,
+          label: "Download",
+          detail: `Downloads and verifies about ${consent.size}, then ${turningOn ? "turns voice input on" : "switches to this model"}.`,
         },
       ]}
       note={<ConsentFacts consent={consent} />}
@@ -105,27 +101,27 @@ export function VoiceDisablePicker({
   const has = models.length > 0;
   return (
     <Picker
-      title="音声入力をオフにしますか？"
+      title="Turn voice input off?"
       question={
         has
-          ? `ダウンロードした音声認識モデル（${models.join("、")}）を削除すると、その分の空き容量が戻ります。もう一度オンにするときは、またダウンロードします。`
-          : "マイクのボタンは、押すとまた音声入力をオンにするか確認します。"
+          ? `Deleting the downloaded speech recognition model (${models.join(", ")}) frees that space. Turning voice input on again downloads it again.`
+          : "The microphone button asks again whether to turn voice input on."
       }
-      cancelRow={{ label: "キャンセル", detail: "音声入力はオンのままです。" }}
+      cancelRow={{ label: "Cancel", detail: "Voice input stays on." }}
       items={[
         {
           id: "keep",
-          label: has ? "オフにする（モデルは残す）" : "オフにする",
+          label: has ? "Turn off (keep the model)" : "Turn off",
           detail: has
-            ? "次にオンにするときはダウンロードせずに使えます。"
-            : "何も削除しません。",
+            ? "Next time you turn it on, it works without downloading."
+            : "Nothing is deleted.",
         },
         ...(has
           ? [
               {
                 id: "delete",
-                label: "オフにしてモデルを削除",
-                detail: `${models.join("、")} を削除して空き容量を戻します。`,
+                label: "Turn off and delete the model",
+                detail: `Deletes ${models.join(", ")} to free the space.`,
               },
             ]
           : []),
@@ -150,12 +146,10 @@ export function VoiceDeletePicker({
 }) {
   return (
     <Picker
-      title="音声認識モデルを削除しますか？"
-      question={`${model} を削除して空き容量を戻します。使うときはまたダウンロードします。`}
-      cancelRow={{ label: "キャンセル", detail: "モデルは残ります。" }}
-      items={[
-        { id: "delete", label: "削除", detail: "このモデルを削除します。" },
-      ]}
+      title="Delete the speech recognition model?"
+      question={`Deletes ${model} to free the space. It is downloaded again when needed.`}
+      cancelRow={{ label: "Cancel", detail: "The model stays." }}
+      items={[{ id: "delete", label: "Delete", detail: "Deletes this model." }]}
       onChoose={({ id }) => {
         if (id === "delete") onDelete();
       }}

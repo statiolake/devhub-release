@@ -42,19 +42,19 @@ const MARK: Readonly<Record<OrchestratorForkWire["state"], WorkState>> = {
 export function forkWords(fork: OrchestratorForkWire): string {
   switch (fork.state) {
     case "queued":
-      return "順番待ち";
+      return "Queued";
     case "starting":
-      return "起動中";
+      return "Starting";
     case "working":
-      return fork.activity ?? "処理中";
+      return fork.activity ?? "Working";
     case "done":
-      return "完了";
+      return "Done";
     case "failed":
       return fork.dropped === true
-        ? `取り消し: ${fork.failure ?? ""}`
+        ? `Cancelled: ${fork.failure ?? ""}`
         : fork.routed === true
-          ? `失敗 (オーケストレーターに渡しました): ${fork.failure ?? ""}`
-          : `失敗: ${fork.failure ?? ""}`;
+          ? `Failed (handed to the orchestrator): ${fork.failure ?? ""}`
+          : `Failed: ${fork.failure ?? ""}`;
   }
 }
 
@@ -93,7 +93,7 @@ export function ForkGroup({
   readonly openFork: (agentId: string) => void;
   /** Send failed fork `key`'s delivery to the orchestrator itself. */
   readonly routeFork: (key: string) => void;
-  /** 取り消し: drop a waiting delivery, or a failed one held. */
+  /** Cancelled: drop a waiting delivery, or a failed one held. */
   readonly dropFork?: (key: string) => void;
 }) {
   // Open while one is at work: the person sees what runs without a click.
@@ -261,7 +261,7 @@ function ForkLine({
   return <span className="conversation-background-line">{words}</span>;
 }
 
-/** 取り消し: this delivery goes nowhere (the person's words asked first, by main). */
+/** Cancelled: this delivery goes nowhere (the person's words asked first, by main). */
 function DropButton({
   fork,
   onDrop,
@@ -273,7 +273,7 @@ function DropButton({
     <button
       type="button"
       className="orchestrator-fork-route"
-      aria-label={`取り消し: ${fork.label}`}
+      aria-label={`Cancelled: ${fork.label}`}
       title={
         fork.person === true
           ? "Drop this delivery: your own words, asked before it goes"

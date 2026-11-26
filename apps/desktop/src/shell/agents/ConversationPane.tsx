@@ -497,8 +497,8 @@ export function DirectModeBanner({
     <div className="conversation-direct" data-direct={direct}>
       <span className="direct-note">
         {direct
-          ? "直接対話モード: オーケストレーターからの指示を止めています。"
-          : "このエージェントはオーケストレーターにより管理されています。"}
+          ? "Direct mode: instructions from the orchestrator are held back."
+          : "This agent is managed by the orchestrator."}
       </span>
       <button
         type="button"
@@ -507,15 +507,15 @@ export function DirectModeBanner({
         aria-checked={direct}
         title={
           direct
-            ? "オフにすると「人が手動で対応中」のエスカレーションを取り下げ、通常の作業に戻ります。エスカレーションに答えてもオフになります。"
-            : "オンにすると「人が手動で対応中」のエスカレーションが出て、オーケストレーターはこのエージェントに指示できなくなります。直接入力しても自動でオンになります。"
+            ? "Turning it off withdraws the “handled by a person” escalation and returns to normal work. Answering the escalation also turns it off."
+            : "Turning it on raises a “handled by a person” escalation, and the orchestrator can no longer instruct this agent. Typing to it directly turns it on automatically."
         }
         onClick={() => toggle(!direct)}
       >
         <span className="direct-switch-track">
           <span className="direct-switch-thumb" />
         </span>
-        オーケストレーターからの指示を抑制する
+        Hold back the orchestrator’s instructions
       </button>
     </div>
   );

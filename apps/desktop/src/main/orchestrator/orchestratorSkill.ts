@@ -26,6 +26,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentProfile } from "../../model/domain.js";
 import { devhubSkillPaths } from "../agent/devhubSkill.js";
+import { grantAllowedTools } from "../../model/orchestratorPermissions.js";
 import {
 	charterFor,
 	ORCHESTRATOR_CHARTER,
@@ -41,6 +42,11 @@ export interface OrchestratorSkill {
 	readonly skillFile: string;
 	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
 	readonly role?: CharterRole;
+	/**
+	 * `[orchestrator] permissions`: added as `--allowedTools` rules
+	 * (`grantAllowedTools`). Absent: none.
+	 */
+	readonly permissions?: readonly string[];
 }
 
 export function orchestratorSkillPaths(
@@ -118,7 +124,9 @@ const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
  * The orchestrator's Claude argv: one more `--add-dir`, and DevHub's charter
  * (`ORCHESTRATOR_CHARTER`) appended to the system prompt — after the
  * profile's own `--append-system-prompt`, which Claude would otherwise drop
- * (it keeps only the last). Other kinds are left alone; idempotent.
+ * (it keeps only the last) — and the person's granted operations as
+ * `--allowedTools` rules (`grantAllowedTools`). Other kinds are left alone;
+ * idempotent.
  */
 export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
@@ -146,8 +154,15 @@ export function withOrchestratorSkill<
 			[appended, charterFor(skill.role ?? "fork")]
 				.filter((one) => one !== undefined && one.length > 0)
 				.join("\n\n"),
+			...allowedToolsArgs(skill.permissions ?? []),
 		],
 	};
+}
+
+/** `--allowedTools=<rules>` for the granted operations; none: nothing. */
+function allowedToolsArgs(permissions: readonly string[]): readonly string[] {
+	const rules = grantAllowedTools(permissions);
+	return rules.length === 0 ? [] : [`--allowedTools=${rules.join(",")}`];
 }
 
 export function codexOrchestratorInstructions(
@@ -163,14 +178,14 @@ export function codexOrchestratorInstructions(
 export function orchestratorSkillText(cli: string): string {
 	return `---
 name: ${ORCHESTRATOR_SKILL_NAME}
-description: DevHub のオーケストレーター専用。チームのスキル (/make-progress など、オーケストレーターの root にある) を、ユーザーへのヒアリングを通じて作成・改訂する。そのスキルにはチーム固有の知識 (レーンと列の扱い、リポジトリやボードの場所、チームの約束事) だけを書く。オーケストレーションの進め方は DevHub の憲章が持つ。「make-progress を作って」「オーケストレーターのスキルを設定して」と言われたとき、または /${ORCHESTRATOR_SKILL_NAME} で使う。
+description: DevHub のリーダー専用。チームのスキル (/make-progress など、リーダーの root にある) を、マスターへのヒアリングを通じて作成・改訂する。そのスキルにはチーム固有の知識 (レーンと列の扱い、リポジトリやボードの場所、チームの約束事) だけを書く。オーケストレーションの進め方は DevHub の憲章が持つ。「make-progress を作って」「リーダーのスキルを設定して」と言われたとき、または /${ORCHESTRATOR_SKILL_NAME} で使う。
 ---
 
 # /${ORCHESTRATOR_SKILL_NAME} - チームのスキルを書く
 
 **オーケストレーションの進め方は DevHub が持つ。** 起動時に渡される DevHub の憲章が、
 イベントの扱い、エスカレーション、ゲート、計画、配信、決定ログをすでに定めている。
-チームのスキル (以下 make-progress。名前はユーザーが決める) はそれを
+チームのスキル (以下 make-progress。名前はマスターが決める) はそれを
 **書き直さず、上書きもしない**。そこに書くのは DevHub が知りえない、チーム固有の知識だけ。
 
 CLI は \`"${cli}"\` (/devhub スキルと \`devhub --tell help\` を参照)。
@@ -190,11 +205,11 @@ fork やサブエージェントへの指示、ゲートの仕組み。これら
 ## 進め方
 
 1. ヒアリング: 上の「書くこと」を 2〜3 問ずつ、具体例を添えて聞く。推測で埋めない。
-2. 下書きをユーザーに見せ、直してもらってから書く。
+2. 下書きをマスターに見せ、直してもらってから書く。
 3. 置き場所 (root は \`devhub --tell orchestrator status\`、既定 \`~/orchestrator\`):
    - Claude: \`<root>/.claude/skills/<name>/SKILL.md\` (frontmatter の \`name\` と \`description\`)。
    - Codex: 同じ SKILL.md と、\`<root>/AGENTS.md\` に「/<name> か $<name> で始まったら .claude/skills/<name>/SKILL.md を読む」。
-4. **settings.toml は書かない** (ユーザーのファイル)。必要なら次の行を示して、自分で入れてもらう
+4. **settings.toml は書かない** (マスターのファイル)。必要なら次の行を示して、自分で入れてもらう
    (Settings ▸ General ▸ Orchestrator でも可)。反映は \`devhub --tell orchestrator restart\`。
 
        [orchestrator]

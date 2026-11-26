@@ -17,8 +17,12 @@
  *
  * The items the open tasks link (`linked`) that the search did not give —
  * closed, merged, not assigned to the viewer — are read by URL
- * (`resource(url:)`, at most `MAX_LINKED_ITEMS` a request), so a task's
- * merged pull request or closed Issue is seen (staleness, a gate met).
+ * (`resource(url:)`, `MAX_LINKED_ITEMS` a batch, `linkedBatches` a pass),
+ * so a task's merged pull request or closed Issue is seen (staleness, a
+ * gate met). Every capped list (these, the pull requests' details, the
+ * reads while off) is read fairly (`fairPick`): never read first, then the
+ * least recently read, ties at random; one left unread `UNREAD_PASSES`
+ * passes on is reported (`backlog`).
  *
  * For each item, its pull request — a pull request item's own, an Issue's
  * the one that closes it (the open one, else the latest) — with the review
@@ -58,8 +62,8 @@
  * **Pause.** While the orchestrator's events are paused the source is
  * `suspended`: it does not search, and keeps what it last read — but every
  * `OFF_LINKED_INTERVAL_MS` (20 minutes) it reads the items the open tasks
- * link, by URL and nothing else (`MAX_LINKED_ITEMS` a request, the next
- * ones the next time round), so a task whose Issue closed or whose pull
+ * link, by URL and nothing else (`MAX_LINKED_ITEMS` a request, the least
+ * recently read first), so a task whose Issue closed or whose pull
  * request merged is seen while off (`task.obsolete`). What that read finds
  * stands over the search's last word on the same item until the next
  * complete pass. A resume polls at once (the rate limit permitting), and
@@ -71,6 +75,7 @@ import {
 	parseProjectRef,
 } from "../../model/orchestratorSettings.js";
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
+import { describeFailure } from "../../model/describeFailure.js";
 import type { GraphQlError } from "../shell/github.js";
 import type { EventItem } from "./events.js";
 import { issueUrlKey, type ItemFacts, type PullFacts } from "./invariant.js";
@@ -121,9 +126,11 @@ export interface ReadItem {
 	/** For an Issue: the pull requests that close it. */
 	readonly linked: readonly ItemPull[];
 	/**
-	 * The URLs of the items it is one unit with, as GitHub says: an Issue's
+	 * The URLs of the items it is related to, as GitHub says: an Issue's
 	 * closing pull requests, a pull request's closing Issues (`Fixes #n`
-	 * included), and either side's Development links.
+	 * included), and either side's Development connections still standing
+	 * (a disconnect drops one). A task's card tree is built from them
+	 * (`model/cardTree.ts`).
 	 */
 	readonly links?: readonly string[];
 	/**
@@ -200,17 +207,89 @@ export const MAX_LINKED_ITEMS = 20;
 export const MAX_ITEM_LINKS = 10;
 /** How many Projects an item's lanes are read on. */
 export const MAX_ITEM_PROJECTS = 20;
+/**
+ * How many batches of `MAX_LINKED_ITEMS` one pass may read at most, while
+ * the rate limit is healthy (`linkedBatches`). A batch costs about one
+ * point (GitHub's cost: one request per connection asked per parent —
+ * assignees, closing references, timeline, projectItems: 4 an item, 80 a
+ * batch, /100), so five batches cost a pass about 4 points more.
+ */
+export const MAX_LINKED_BATCHES = 5;
+/**
+ * Passes after which a linked item still unread, or not read again, is a
+ * DevHub problem (`backlog`): the cap starving it, the rate limit or GitHub.
+ */
+export const UNREAD_PASSES = 3;
+/** How long an on-demand read of one card (`readNow`) may take. */
+export const READ_NOW_TIMEOUT_MS = 20_000;
+
+/**
+ * `n` of `candidates`, fairly: the ones never read first, then the least
+ * recently read (oldest `readAt`); ties broken by `random`.
+ */
+export function fairPick(
+	candidates: readonly string[],
+	readAt: ReadonlyMap<string, number>,
+	n: number,
+	random: () => number,
+): string[] {
+	return candidates
+		.map((one) => ({ one, at: readAt.get(one), tie: random() }))
+		.sort((a, b) =>
+			a.at === b.at
+				? a.tie - b.tie
+				: a.at === undefined
+					? -1
+					: b.at === undefined
+						? 1
+						: a.at - b.at,
+		)
+		.slice(0, Math.max(0, n))
+		.map(({ one }) => one);
+}
+
+/**
+ * How many `MAX_LINKED_ITEMS` batches a pass reads for `uncovered` items:
+ * one, and more (up to `MAX_LINKED_BATCHES`) only while the rate limit is
+ * known and at least half left — the same share `nextDelay` reads the
+ * rest of a pass at once by.
+ */
+export function linkedBatches(
+	uncovered: number,
+	rate: RateLimit | undefined,
+): number {
+	const wanted = Math.max(1, Math.ceil(uncovered / MAX_LINKED_ITEMS));
+	if (rate === undefined || rate.limit <= 0) return 1;
+	if (rate.remaining / rate.limit < 0.5) return 1;
+	return Math.min(MAX_LINKED_BATCHES, wanted);
+}
+
+/**
+ * The linked items DevHub has not read for its own reasons (the cap, the
+ * rate limit, GitHub's errors, not yet): each never read, or not read again,
+ * for `UNREAD_PASSES` passes. Why, and when they are expected to be read.
+ */
+export interface LinkedBacklog {
+	/** Never read (their facts unknown). */
+	readonly unread: readonly string[];
+	/** Read once, not read again for `UNREAD_PASSES` passes (stale). */
+	readonly starved: readonly string[];
+	readonly why: string;
+	readonly when: string;
+}
 
 const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
         status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name optionId } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
 /**
- * The Issues and pull requests GitHub's Development box connects to an item
- * (a ConnectedEvent; a later disconnect is not read: linked once, one unit).
+ * The Issues and pull requests GitHub's Development box connects to an item,
+ * and disconnects again: the events in order, so a relation whose last
+ * event is a DisconnectedEvent is dropped (`linksOf`).
  */
-const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){
-        nodes{ ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
+const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){
+        nodes{ __typename ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } }
+          ... on DisconnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
 
 const ITEM = `__typename
     ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner }
@@ -387,11 +466,18 @@ function linksOf(
 			missing.push(`${name} cut short`);
 		return nodes(value);
 	};
+	// The Development box's events in order: the last one about a subject
+	// says whether it is connected now.
+	const connected = new Map<string, boolean>();
+	for (const one of field("timelineItems")) {
+		const url = str(record(one["subject"])?.["url"]);
+		if (url === undefined) continue;
+		connected.delete(url);
+		connected.set(url, str(one["__typename"]) !== "DisconnectedEvent");
+	}
 	const urls = [
 		...field(closing).map((one) => str(one["url"])),
-		...field("timelineItems").map((one) =>
-			str(record(one["subject"])?.["url"]),
-		),
+		...[...connected].flatMap(([url, on]) => (on ? [url] : [])),
 	].flatMap((url) => (url === undefined ? [] : [url]));
 	return {
 		links: [...new Set(urls)],
@@ -757,6 +843,8 @@ export interface GitHubSourcePorts {
 	/** How it stands (`state()`) moved. */
 	readonly changed?: () => void;
 	readonly now?: () => number;
+	/** Breaks ties between items equally due (`fairPick`): `Math.random`. */
+	readonly random?: () => number;
 	readonly log?: (line: string) => void;
 }
 
@@ -774,132 +862,6 @@ export type GitHubPollOutcome = "ok" | "failed" | "in_flight";
 export interface ProjectSeen {
 	readonly ref: string;
 	readonly title?: string;
-}
-
-// --- writing a lane ---------------------------------------------------------------
-
-/** The Project items of the Issue or pull request at a URL, with each Project's Status field. */
-export const LANE_ITEMS_QUERY = `query($url: URI!) {
-  resource(url: $url) {
-    ... on Issue { projectItems(first: 50) { nodes { ...laneItem } } }
-    ... on PullRequest { projectItems(first: 50) { nodes { ...laneItem } } }
-  }
-}
-fragment laneItem on ProjectV2Item {
-  id
-  project {
-    id
-    number
-    owner { ... on Organization { login } ... on User { login } }
-    field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
-  }
-}`;
-
-/** Sets one item's Status (a single-select option). */
-export const LANE_MOVE_MUTATION = `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
-  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { singleSelectOptionId: $option } }) {
-    projectV2Item { id }
-  }
-}`;
-
-/** What a refused write says: the token's scope, when that is why. */
-function laneErrorWords(errors: readonly GraphQlError[]): string {
-	const said = errors.map((one) => one.message ?? "").join("; ");
-	return errors.some(
-		(one) =>
-			one.type === "INSUFFICIENT_SCOPES" ||
-			one.type === "FORBIDDEN" ||
-			/scope|permission|access/iu.test(one.message ?? ""),
-	)
-		? `${said} (the gh token needs the project scope to move a card: gh auth refresh -s project)`
-		: said;
-}
-
-/**
- * Moves the item at `url` to the lane named `lane` (its Status option, by
- * name ignoring case) on the Project `project` (`OWNER/NUMBER`), with
- * `post` and `token`: GitHub's `updateProjectV2ItemFieldValue`. Throws, in
- * words, when it is not on that Project, the Project has no Status field
- * or no such option, or GitHub refuses (the token needs `project`).
- */
-export async function moveItemToLane(
-	post: GitHubSourcePorts["post"],
-	token: string,
-	url: string,
-	project: string,
-	lane: string,
-): Promise<void> {
-	const ref = parseProjectRef(project);
-	if (ref === undefined) throw new Error(`${project} is not OWNER/NUMBER`);
-	const read = await post(
-		{ query: LANE_ITEMS_QUERY, variables: { url } },
-		token,
-	);
-	if (
-		read.errors !== undefined &&
-		read.errors !== null &&
-		read.errors.length > 0
-	)
-		throw new Error(
-			`GitHub refused to read ${url}'s Projects: ${laneErrorWords(read.errors)}`,
-		);
-	const resource = (read.data as Json | undefined)?.["resource"] as
-		| Json
-		| null
-		| undefined;
-	const nodes =
-		((resource?.["projectItems"] as Json | undefined)?.["nodes"] as
-			| (Json | null)[]
-			| undefined) ?? [];
-	const node = nodes.find((one) => {
-		const board = one?.["project"] as Json | undefined;
-		const owner = (board?.["owner"] as Json | undefined)?.["login"];
-		return (
-			typeof owner === "string" &&
-			owner.toLowerCase() === ref.owner.toLowerCase() &&
-			board?.["number"] === ref.number
-		);
-	});
-	if (node === undefined || node === null)
-		throw new Error(
-			`${url} is not on the Project ${project}, as GitHub reads it now`,
-		);
-	const board = node["project"] as Json;
-	const field = board["field"] as Json | null | undefined;
-	const options = (field?.["options"] as Json[] | undefined) ?? [];
-	if (field === undefined || field === null || typeof field["id"] !== "string")
-		throw new Error(
-			`the Project ${project} has no Status field (a single select) DevHub can set`,
-		);
-	const option = options.find(
-		(one) =>
-			typeof one["name"] === "string" &&
-			one["name"].trim().toLowerCase() === lane.trim().toLowerCase(),
-	);
-	if (option === undefined)
-		throw new Error(
-			`the Project ${project}'s Status has no lane 「${lane}」 (its lanes: ${options.map((one) => String(one["name"])).join(", ")})`,
-		);
-	const moved = await post(
-		{
-			query: LANE_MOVE_MUTATION,
-			variables: {
-				project: board["id"],
-				item: node["id"],
-				field: field["id"],
-				option: option["id"],
-			},
-		},
-		token,
-	);
-	if (
-		moved.errors !== undefined &&
-		moved.errors !== null &&
-		moved.errors.length > 0
-	)
-		throw new Error(
-			`GitHub refused to move ${url}: ${laneErrorWords(moved.errors)}`,
-		);
 }
 
 export class GitHubItemSource {
@@ -941,26 +903,24 @@ export class GitHubItemSource {
 	 * search, until the next complete pass.
 	 */
 	#offRead = new Map<string, ReadItem>();
-	/** Where the next read while suspended starts in the linked items. */
-	#offCursor = 0;
+	/** When each linked item (URL key) was last read, by URL or while off. */
+	#linkedReadAt = new Map<string, number>();
+	/** When each pull request's details (node id) were last read. */
+	#pullReadAt = new Map<string, number>();
+	/** Complete passes so far; and each linked key's pass it was last read at, or first missed at. */
+	#passes = 0;
+	#linkedPass = new Map<string, number>();
+	/**
+	 * Cards read on demand (`readNow`), by URL key: the latest word on them
+	 * until a pass reads them again (by URL, or found by the search).
+	 */
+	#onDemand = new Map<string, ReadItem>();
+	/** The on-demand reads in flight, by URL key: one request a card. */
+	#readingNow = new Map<string, Promise<ItemFacts | undefined>>();
+	/** Who the token is, as the last on-demand read was answered. */
+	#onDemandViewer: string | undefined;
 
 	constructor(private readonly ports: GitHubSourcePorts) {}
-
-	/**
-	 * Moves the item at `url` to `lane` on `project` (`moveItemToLane`),
-	 * with the poll's own token and client. Throws, in words.
-	 */
-	async moveToLane(url: string, project: string, lane: string): Promise<void> {
-		const credentials = await this.ports.token();
-		if ("problem" in credentials) throw new Error(credentials.problem);
-		await moveItemToLane(
-			this.ports.post,
-			credentials.token,
-			url,
-			project,
-			lane,
-		);
-	}
 
 	#now(): number {
 		return (this.ports.now ?? Date.now)();
@@ -1030,7 +990,11 @@ export class GitHubItemSource {
 		this.#lanes = new Map();
 		this.#pulls = new Map();
 		this.#offRead = new Map();
-		this.#offCursor = 0;
+		this.#linkedReadAt = new Map();
+		this.#pullReadAt = new Map();
+		this.#passes = 0;
+		this.#linkedPass = new Map();
+		this.#onDemand = new Map();
 	}
 
 	/** Back from a pause: poll now. */
@@ -1077,9 +1041,11 @@ export class GitHubItemSource {
 	} {
 		const items = this.#mode === "idle" ? undefined : this.items();
 		const reading =
-			this.#mode !== "active" || items !== undefined
+			this.#mode === "idle" || items !== undefined
 				? undefined
-				: `searching the open items assigned to me, page ${String(this.#page + 1)}`;
+				: this.#mode === "active"
+					? `searching the open items assigned to me, page ${String(this.#page + 1)} (the first full pass is not done: card events wait for it)`
+					: "the first full pass is not done (off): card events wait for it";
 		const nextAt =
 			this.#nextAt === undefined || this.#outcome === "in_flight"
 				? undefined
@@ -1151,21 +1117,56 @@ export class GitHubItemSource {
 		const relevant = this.#relevant();
 		if (relevant === undefined || viewer === undefined)
 			return relevant === undefined ? undefined : [];
-		const unit = this.#units();
-		return relevant.map(({ item, projects }) => {
+		return relevant.map(({ item, projects }) =>
+			this.#factsOf(item, projects, viewer),
+		);
+	}
+
+	/**
+	 * The cards read on demand (`readNow`), as facts: what an operation
+	 * needs, whether or not the first complete pass is in (`items` is
+	 * undefined until then) and whatever the polling is doing.
+	 */
+	onDemandItems(): readonly ItemFacts[] {
+		const viewer = this.#viewer ?? this.#onDemandViewer;
+		if (viewer === undefined) return [];
+		const refs = this.#boardRefs();
+		return [...this.#onDemand.values()].map((item) =>
+			this.#factsOf(item, this.#projectsOf(item, refs), viewer),
+		);
+	}
+
+	#projectsOf(
+		item: ReadItem,
+		refs: readonly string[],
+	): { project: string; lane: string | null; laneId?: string }[] {
+		return item.boards.flatMap((board) => {
+			const ref = registeredRef(board, refs);
+			return ref === undefined
+				? []
+				: [
+						{
+							project: ref,
+							lane: board.lane,
+							...(board.laneId === undefined ? {} : { laneId: board.laneId }),
+						},
+					];
+		});
+	}
+
+	#factsOf(
+		item: ReadItem,
+		projects: readonly {
+			project: string;
+			lane: string | null;
+			laneId?: string;
+		}[],
+		viewer: string,
+	): ItemFacts {
+		{
 			const pull = pullOf(item);
-			const key = keyOf(item);
-			const members = unit.of(key);
-			const mine = (one: ReadItem) =>
-				one.assignees.some((name) => same(name, viewer));
-			const via = members.find((other) => {
-				const read = unit.read.get(other);
-				return read !== undefined && mine(read);
-			});
-			const unknown = [key, ...members].flatMap((one) => {
-				const why = unit.read.get(one)?.linksUnknown;
-				return why === undefined ? [] : [`${one}: ${why}`];
-			});
+			const mine = item.assignees.some((name) => same(name, viewer));
+			const related = [...new Set((item.links ?? []).map(issueUrlKey))];
 			return {
 				item: item.item,
 				kind: item.kind,
@@ -1175,12 +1176,8 @@ export class GitHubItemSource {
 						: item.state === "MERGED"
 							? "merged"
 							: "closed",
-				assignedToMe: mine(item) || via !== undefined,
-				...(!mine(item) && via !== undefined
-					? { assignedVia: unit.read.get(via)?.item.url ?? via }
-					: {}),
-				...(members.length === 0 ? {} : { linked: members }),
-				...(unknown.length === 0 ? {} : { linksUnknown: unknown.join("; ") }),
+				assignedToMe: mine,
+				...(related.length === 0 ? {} : { related }),
 				...(item.assignees.length === 0 ? {} : { assignees: item.assignees }),
 				...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
 				...(item.stateReason === undefined
@@ -1192,7 +1189,7 @@ export class GitHubItemSource {
 					: {}),
 				...(pull === undefined ? {} : { pull: this.#pullFacts(pull) }),
 			};
-		});
+		}
 	}
 
 	/**
@@ -1223,7 +1220,7 @@ export class GitHubItemSource {
 				projects: { project: string; lane: string | null; laneId?: string }[];
 			}
 		>();
-		const add = (item: ReadItem) => {
+		const add = (item: ReadItem, asked = false) => {
 			if (out.has(item.id)) return;
 			const projects = item.boards.flatMap((board) => {
 				const ref = registeredRef(board, refs);
@@ -1237,58 +1234,22 @@ export class GitHubItemSource {
 							},
 						];
 			});
-			if (projects.length === 0 && !linked.has(keyOf(item))) return;
+			if (projects.length === 0 && !asked && !linked.has(keyOf(item))) return;
 			out.set(item.id, { item, projects });
 		};
-		// What a read while off found is newer than the search's.
-		for (const item of found) add(this.#offRead.get(keyOf(item)) ?? item);
+		// What a read while off, or on demand, found is newer than the search's.
+		const newest = (key: string, item: ReadItem) =>
+			this.#onDemand.get(key) ?? this.#offRead.get(key) ?? item;
+		for (const item of found) add(newest(keyOf(item), item));
 		const searched = this.#searchedKeys();
 		for (const [key, item] of this.#linkedItems)
-			if (linked.has(key) && !searched.has(key))
-				add(this.#offRead.get(key) ?? item);
-		for (const [key, item] of this.#offRead) if (linked.has(key)) add(item);
+			if (linked.has(key) && !searched.has(key)) add(newest(key, item));
+		for (const [key, item] of this.#offRead)
+			if (linked.has(key)) add(newest(key, item));
+		// A card an operation read on demand counts even before its link is
+		// written (`task link`, a gate's task): it was asked for.
+		for (const item of this.#onDemand.values()) add(item, true);
 		return [...out.values()];
-	}
-
-	/**
-	 * Every item read, by key, and the units they make: an Issue and the
-	 * pull requests linked to it (`ReadItem.links`, either side's word) are
-	 * one. `of(key)`: the other keys in its unit.
-	 */
-	#units(): {
-		readonly read: ReadonlyMap<string, ReadItem>;
-		of(key: string): string[];
-	} {
-		const read = new Map<string, ReadItem>();
-		for (const item of [
-			...(this.#complete ?? []),
-			...this.#linkedItems.values(),
-			...this.#offRead.values(),
-		])
-			if (keyOf(item) !== "") read.set(keyOf(item), item);
-		const edges = new Map<string, Set<string>>();
-		const join = (a: string, b: string) => {
-			if (a === b) return;
-			(edges.get(a) ?? edges.set(a, new Set()).get(a)!).add(b);
-			(edges.get(b) ?? edges.set(b, new Set()).get(b)!).add(a);
-		};
-		for (const [key, item] of read)
-			for (const url of item.links ?? []) join(key, issueUrlKey(url));
-		return {
-			read,
-			of(key) {
-				const seen = new Set([key]);
-				const todo = [key];
-				for (let one = todo.pop(); one !== undefined; one = todo.pop())
-					for (const next of edges.get(one) ?? [])
-						if (!seen.has(next)) {
-							seen.add(next);
-							todo.push(next);
-						}
-				seen.delete(key);
-				return [...seen];
-			},
-		};
 	}
 
 	#pullFacts(pull: ItemPull): PullFacts {
@@ -1338,23 +1299,110 @@ export class GitHubItemSource {
 		return new Set((this.#complete ?? []).map(keyOf));
 	}
 
-	/** Linked items the last complete search did not give: read by URL. */
-	#uncovered(): string[] {
-		const searched = this.#searchedKeys();
-		return [...this.#linked()]
-			.filter(([key]) => !searched.has(key))
-			.map(([, url]) => url)
-			.slice(0, MAX_LINKED_ITEMS);
+	#random(): number {
+		return (this.ports.random ?? Math.random)();
 	}
 
-	/** The open pull requests the items name: their details are read. */
+	/** Linked items the last complete search did not give, by URL key: all of them. */
+	#uncovered(): Map<string, string> {
+		const searched = this.#searchedKeys();
+		return new Map([...this.#linked()].filter(([key]) => !searched.has(key)));
+	}
+
+	/**
+	 * The uncovered items this pass reads by URL: never read first, then the
+	 * least recently read, ties at random (`fairPick`) — `linkedBatches`
+	 * batches of `MAX_LINKED_ITEMS`, so none is starved by the cap.
+	 */
+	#linkedToRead(): string[] {
+		const uncovered = this.#uncovered();
+		const picked = fairPick(
+			[...uncovered.keys()],
+			this.#linkedReadAt,
+			MAX_LINKED_ITEMS * linkedBatches(uncovered.size, this.#rate),
+			() => this.#random(),
+		);
+		return picked.map((key) => uncovered.get(key)!);
+	}
+
+	/** The open pull requests the items name: all of them. */
 	#watchedPulls(): string[] {
 		const ids = new Set<string>();
 		for (const { item } of this.#relevant() ?? []) {
 			const pull = pullOf(item);
 			if (pull !== undefined && pull.state === "OPEN") ids.add(pull.id);
 		}
-		return [...ids].slice(0, MAX_WATCHED_PULLS);
+		return [...ids];
+	}
+
+	/** The ones whose details this pass reads: `MAX_WATCHED_PULLS`, fairly. */
+	#pullsToRead(): string[] {
+		return fairPick(
+			this.#watchedPulls(),
+			this.#pullReadAt,
+			MAX_WATCHED_PULLS,
+			() => this.#random(),
+		);
+	}
+
+	/**
+	 * The linked items unread for DevHub's own reasons, `UNREAD_PASSES`
+	 * passes on: none (undefined) while every one is read in time, or
+	 * before the first complete pass. Never swallowed: the orchestrator
+	 * raises it as a DevHub problem (「DevHub の不具合:」).
+	 */
+	backlog(): LinkedBacklog | undefined {
+		if (this.#mode === "idle" || this.#complete === undefined) return undefined;
+		const uncovered = this.#uncovered();
+		const unread: string[] = [];
+		const starved: string[] = [];
+		for (const [key, url] of uncovered) {
+			const since = this.#linkedPass.get(key);
+			if (since === undefined || this.#passes - since < UNREAD_PASSES) continue;
+			if (
+				this.#linkedItems.has(key) ||
+				this.#offRead.has(key) ||
+				this.#onDemand.has(key)
+			)
+				starved.push(url);
+			else unread.push(url);
+		}
+		if (unread.length + starved.length === 0) return undefined;
+		const now = this.#now();
+		const at = (ms: number) => new Date(ms).toISOString();
+		const budget = MAX_LINKED_ITEMS * linkedBatches(uncovered.size, this.#rate);
+		const rate = this.#rate;
+		if (rate !== undefined && rateLimited(rate, now))
+			return {
+				unread,
+				starved,
+				why: `GitHub の rate limit: 残り ${String(rate.remaining)}/${String(rate.limit)} points、${at(rate.resetAt)} にリセット`,
+				when: `rate limit のリセット (${at(rate.resetAt)}) の後のパスで`,
+			};
+		const next =
+			this.#nextAt === undefined
+				? "次のパスで"
+				: `次のパス (${at(this.#nextAt)} 頃) で`;
+		if (this.#problem !== undefined)
+			return {
+				unread,
+				starved,
+				why: `GitHub のエラー: ${this.#problem}`,
+				when: `${next}再び読む (エラーが続く限り読めない)`,
+			};
+		if (uncovered.size > budget)
+			return {
+				unread,
+				starved,
+				why: `1 パスで読む上限 (${String(budget)} 件 = ${String(MAX_LINKED_ITEMS)} 件 × ${String(budget / MAX_LINKED_ITEMS)} バッチ) を超える ${String(uncovered.size)} 件がリンクされ、読めずに後回しになっている`,
+				when: `古い順に読むので遅くとも ${String(Math.ceil(uncovered.size / budget))} パス以内に`,
+			};
+		return {
+			unread,
+			starved,
+			why: "まだ一度も読めていない (上限にも rate limit にもエラーにも当たっていない)",
+			when: next,
+		};
 	}
 
 	#schedule(ms: number): void {
@@ -1394,7 +1442,8 @@ export class GitHubItemSource {
 	 */
 	async tickOff(): Promise<void> {
 		if (this.#mode !== "suspended") return;
-		const urls = [...this.#linked().values()];
+		const linked = this.#linked();
+		const urls = [...linked.values()];
 		const now = this.#now();
 		if (
 			this.#inFlight !== undefined ||
@@ -1405,12 +1454,13 @@ export class GitHubItemSource {
 			this.#scheduleOff();
 			return;
 		}
-		const start = this.#offCursor % urls.length;
-		const batch = [...urls.slice(start), ...urls.slice(0, start)].slice(
-			0,
+		// The same fairness as a pass: never read first, then the oldest read.
+		const batch = fairPick(
+			[...linked.keys()],
+			this.#linkedReadAt,
 			MAX_LINKED_ITEMS,
-		);
-		this.#offCursor = start + batch.length;
+			() => this.#random(),
+		).map((key) => linked.get(key)!);
 		this.#lastAt = now;
 		this.#outcome = "in_flight";
 		this.#nextAt = undefined;
@@ -1422,7 +1472,7 @@ export class GitHubItemSource {
 			this.#outcome = "ok";
 		} catch (error) {
 			this.#outcome = "failed";
-			this.#say(error instanceof Error ? error.message : String(error));
+			this.#say(describeFailure(error));
 		} finally {
 			this.#inFlight = undefined;
 		}
@@ -1450,12 +1500,104 @@ export class GitHubItemSource {
 		this.#rate = reading.rateLimit ?? this.#rate;
 		if (this.#viewer !== undefined && !same(this.#viewer, reading.viewer))
 			return;
+		const readAt = this.#now();
 		for (const [url, item] of reading.linked) {
 			const key = issueUrlKey(url);
+			this.#linkedReadAt.set(key, readAt);
 			this.#offRead.set(key, item);
+			this.#onDemand.delete(key);
 			if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
 		}
 		this.ports.polled?.();
+	}
+
+	/**
+	 * Read one card (Issue or pull request) by URL now, for an operation
+	 * that needs its facts and finds it unread (`docs/orchestrator.md`, "The
+	 * task's cards"): the same fields as the linked read (`ITEM`), kept like
+	 * one (`items` gives it from now on, until a pass reads it again;
+	 * `onDemandItems` even before the first complete pass). Independent of
+	 * the polling: it reads before the first pass, off, or not started.
+	 * Concurrent reads of one card share one request; it gives up after
+	 * `READ_NOW_TIMEOUT_MS`. Throws, with GitHub's words, when the facts
+	 * cannot be had: no token, the rate limit exhausted (with its reset),
+	 * GitHub's error, not found or no access, the timeout. Gives the card's
+	 * facts.
+	 */
+	readNow(url: string): Promise<ItemFacts | undefined> {
+		const key = issueUrlKey(url);
+		const running = this.#readingNow.get(key);
+		if (running !== undefined) return running;
+		const reading = this.#readOne(url.trim(), key);
+		this.#readingNow.set(key, reading);
+		const done = () => {
+			if (this.#readingNow.get(key) === reading) this.#readingNow.delete(key);
+		};
+		reading.then(done, done);
+		return reading;
+	}
+
+	async #readOne(url: string, key: string): Promise<ItemFacts | undefined> {
+		// Independent of the polling: before the first complete pass, off,
+		// or not started, it reads with the same token all the same.
+		await Promise.resolve();
+		const now = this.#now();
+		const rate = this.#rate;
+		if (rate !== undefined && rateLimited(rate, now))
+			throw new Error(
+				`GitHub rate limit: ${String(rate.remaining)}/${String(rate.limit)} points left, resets at ${new Date(rate.resetAt).toISOString()}`,
+			);
+		const credentials = await this.ports.token();
+		if ("problem" in credentials) throw new Error(credentials.problem);
+		let timer: { cancel(): void } | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = this.ports.setTimer(READ_NOW_TIMEOUT_MS, () => {
+				reject(
+					new Error(
+						`GitHub did not answer within ${String(READ_NOW_TIMEOUT_MS / 1000)} s`,
+					),
+				);
+			});
+		});
+		let answer: Awaited<ReturnType<GitHubSourcePorts["post"]>>;
+		try {
+			answer = await Promise.race([
+				this.ports.post(githubQuery({ linked: [url] }), credentials.token),
+				timeout,
+			]);
+		} finally {
+			timer?.cancel();
+		}
+		const reading = parseReading(answer, {
+			search: false,
+			boards: [],
+			linked: [url],
+		});
+		this.#rate = reading.rateLimit ?? this.#rate;
+		const item = reading.linked.get(url);
+		if (item === undefined)
+			throw new Error(
+				reading.problems.length > 0
+					? reading.problems.join("; ")
+					: `GitHub answered no such Issue or pull request (not found, or not one this token can read): ${url}`,
+			);
+		if (this.#viewer !== undefined && !same(this.#viewer, reading.viewer))
+			throw new Error(
+				`GitHub answered as ${reading.viewer}, not ${this.#viewer}: the token changed`,
+			);
+		const readAt = this.#now();
+		this.#onDemandViewer = reading.viewer;
+		this.#onDemand.set(key, item);
+		this.#linkedReadAt.set(key, readAt);
+		if (this.#linkedPass.has(key)) this.#linkedPass.set(key, this.#passes);
+		if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
+		this.ports.polled?.();
+		const found = (list: readonly ItemFacts[] | undefined) =>
+			list?.find(
+				(one) =>
+					one.item.url !== undefined && issueUrlKey(one.item.url) === key,
+			);
+		return found(this.items()) ?? found(this.onDemandItems());
 	}
 
 	/** One request. Never two at once; none unless active. */
@@ -1475,7 +1617,7 @@ export class GitHubItemSource {
 		} catch (error) {
 			this.#failures += 1;
 			this.#outcome = "failed";
-			this.#say(error instanceof Error ? error.message : String(error));
+			this.#say(describeFailure(error));
 		} finally {
 			this.#inFlight = undefined;
 		}
@@ -1500,8 +1642,8 @@ export class GitHubItemSource {
 		if (this.#page > 0) return { search: { after: this.#after } };
 		const extras: GitHubAsk = {
 			boards: registered.map((ref) => parseProjectRef(ref)!),
-			linked: this.#uncovered(),
-			pulls: this.#watchedPulls(),
+			linked: this.#linkedToRead(),
+			pulls: this.#pullsToRead(),
 		};
 		return this.#extrasDue ? extras : { search: { after: null }, ...extras };
 	}
@@ -1544,15 +1686,23 @@ export class GitHubItemSource {
 			this.#extrasDue = false;
 			for (const [ref, title] of reading.titles) this.#titles.set(ref, title);
 			for (const [ref, lanes] of reading.lanes) this.#lanes.set(ref, lanes);
-			// The linked items read now are what is known of them; one no longer
-			// asked (linked no more, or found by the search) is let go.
-			const read = new Map<string, ReadItem>();
-			for (const [url, item] of reading.linked)
-				read.set(issueUrlKey(url), item);
-			this.#linkedItems = read;
+			// The linked items read now are the latest word on them; the ones
+			// not asked this time keep what was last read (a fair share is read
+			// each pass: `#linkedToRead`). One linked no more is let go below.
+			const readAt = this.#now();
+			for (const [url, item] of reading.linked) {
+				const key = issueUrlKey(url);
+				this.#onDemand.delete(key);
+				this.#linkedItems.set(key, item);
+				this.#linkedReadAt.set(key, readAt);
+				this.#linkedPass.set(key, this.#passes);
+			}
 			this.#askedLinked = new Set((ask.linked ?? []).map(issueUrlKey));
 			this.#askedPulls = new Set(ask.pulls ?? []);
-			for (const [id, details] of reading.pulls) this.#pulls.set(id, details);
+			for (const [id, details] of reading.pulls) {
+				this.#pulls.set(id, details);
+				this.#pullReadAt.set(id, readAt);
+			}
 		}
 		const page = reading.search;
 		if (page !== undefined) {
@@ -1565,19 +1715,39 @@ export class GitHubItemSource {
 				this.#partial = [];
 				// The search is the latest word on everything it gave again.
 				this.#offRead = new Map();
+				for (const item of this.#complete) this.#onDemand.delete(keyOf(item));
 				this.#after = null;
 				this.#page = 0;
-				// What the extras did not ask yet: one request of them follows.
+				this.#passes += 1;
+				// What the extras never read yet (at launch: what the pass just
+				// named): one request of them follows. Ones read before wait
+				// their fair turn at the next pass.
 				this.#extrasDue =
-					this.#watchedPulls().some((id) => !this.#askedPulls.has(id)) ||
-					this.#uncovered().some(
-						(url) => !this.#askedLinked.has(issueUrlKey(url)),
+					this.#watchedPulls().some(
+						(id) => !this.#askedPulls.has(id) && !this.#pullReadAt.has(id),
+					) ||
+					[...this.#uncovered().keys()].some(
+						(key) =>
+							!this.#askedLinked.has(key) && !this.#linkedReadAt.has(key),
 					);
 			}
 		}
 		const watched = new Set(this.#watchedPulls());
 		for (const id of [...this.#pulls.keys()])
 			if (!watched.has(id)) this.#pulls.delete(id);
+		for (const id of [...this.#pullReadAt.keys()])
+			if (!watched.has(id)) this.#pullReadAt.delete(id);
+		// Linked items: one linked no more, or found by the search, let go; one
+		// newly uncovered starts counting its passes unread now.
+		if (this.#complete !== undefined) {
+			const uncovered = this.#uncovered();
+			for (const key of [...this.#linkedItems.keys()])
+				if (!uncovered.has(key)) this.#linkedItems.delete(key);
+			for (const key of [...this.#linkedPass.keys()])
+				if (!uncovered.has(key)) this.#linkedPass.delete(key);
+			for (const key of uncovered.keys())
+				if (!this.#linkedPass.has(key)) this.#linkedPass.set(key, this.#passes);
+		}
 		this.ports.polled?.();
 	}
 }

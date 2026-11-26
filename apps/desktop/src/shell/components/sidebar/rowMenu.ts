@@ -248,8 +248,8 @@ export function agentMenuItems(
 
 /**
  * What a right-click on the Orchestrator row offers: Show Editor, and while
- * an orchestrator runs, オーケストレーターを再起動 (its session again, the
- * same conversation) and オーケストレーターをクリーン再起動… (a new session;
+ * an orchestrator runs, Restart the orchestrator (its session again, the
+ * same conversation) and Clean-restart the orchestrator… (a new session;
  * main asks first, the ellipsis says so), apart as the destructive one is.
  * Both are main's (`main/orchestrator/restart.ts`), and the palette's too.
  */
@@ -266,14 +266,14 @@ export function orchestratorMenuItems(actions: {
     items.push(
       {
         id: "restart-orchestrator",
-        label: "オーケストレーターを再起動",
+        label: "Restart the orchestrator",
         run: () => {
           actions.restart(false);
         },
       },
       {
         id: "clean-restart-orchestrator",
-        label: "オーケストレーターをクリーン再起動…",
+        label: "Clean-restart the orchestrator…",
         separated: true,
         run: () => {
           actions.restart(true);

@@ -13,6 +13,10 @@
 
 import { CLAUDE_EFFORTS } from "./cliDefaults.js";
 import { isSlug } from "./domain.js";
+import {
+  DEFAULT_ORCHESTRATOR_PERMISSIONS,
+  permissionProblem,
+} from "./orchestratorPermissions.js";
 import type { TomlValue } from "./tomlDocument.js";
 
 export interface OrchestratorConfig {
@@ -27,7 +31,7 @@ export interface OrchestratorConfig {
    * its one `--model`. Absent: `[agents.claude] model`, as for every Claude
    * session DevHub starts (`model/cliDefaults.ts`). The orchestrator always
    * runs Claude Code; there is no profile of its own. It is also what a
-   * handler runs on when `[orchestrator.tiers]` has no `standard`.
+   * handler runs on when `[orchestrator.purposes]` has no `handler` (every purpose falls back to it).
    */
   readonly model: string | undefined;
   /** Its `--effort` (`CLAUDE_EFFORTS`); absent: `[agents.claude] effort`. */
@@ -52,18 +56,19 @@ export interface OrchestratorConfig {
    */
   readonly events: readonly string[];
   /**
+   * The `devhub --tell` operations the person lets the orchestrator run
+   * without asking them each time (`agent stop`, `task`): DevHub says so in
+   * their place first in each orchestrator session, and as Claude permission
+   * rules. Nothing irreversible is ever granted. See `orchestratorPermissions.ts`.
+   */
+  readonly permissions: readonly string[];
+  /**
    * The percent of a plan window (Claude's 5-hour or weekly, Codex's) at or
    * over which a full Orchestrator switches to saving by itself, and below
    * which (every window under again, after a reset) a saving it entered that
    * way goes back to full (`main/orchestrator/mode.ts`). Default 80.
    */
   readonly saving_threshold: number;
-  /**
-   * In saving, how often the event queue's top delivery goes to a handler
-   * (`5m`): one per interval, by its task's place in the plan order. The
-   * person's acts, `devhub.init` and the timers go at once.
-   */
-  readonly saving_interval: string;
   /**
    * The most tasks running at once in full (`5`): a task with an agent on
    * it, at work or stopped. The run queue's head starts as a slot frees;
@@ -96,32 +101,19 @@ export interface OrchestratorConfig {
    */
   readonly review: "on" | "off";
   /**
-   * `[orchestrator.tiers]`: the profile each trait (`TIERS`) runs on. DevHub
-   * fixes which trait does what (`deliveryTier`): `gate.check` on `light`,
-   * every other handler on `standard`, workers by the orchestrator's
-   * `--tier` (`standard` without one). See `tierProfile`.
+   * `[orchestrator.purposes]`: the profiles each purpose (`PURPOSES`) runs
+   * on, by priority. DevHub fixes which purpose its own launches use
+   * (`deliveryPurpose` for handlers, `quick_text` for its one-shot steps);
+   * the orchestrator names a worker's with `--purpose` (`solver` without
+   * one). See `pickPurposeProfile`.
    */
-  readonly tiers: OrchestratorTiers;
+  readonly purposes: OrchestratorPurposes;
   /**
    * At or over this percent of a provider's usage window (Claude's 5-hour
-   * or weekly, Codex's), its profiles are skipped by `pickTierProfile` until
-   * the window resets. Default `DEFAULT_TIER_LIMIT_PERCENT` (90).
+   * or weekly, Codex's), its profiles are skipped by `pickPurposeProfile` until
+   * the window resets. Default `DEFAULT_USAGE_LIMIT_PERCENT` (90).
    */
-  readonly tier_limit_percent: number;
-  /**
-   * The project lanes (Status names) a gate may wait in
-   * (`blockingLaneOf`): a gate may be added only when what it waits on is
-   * assigned to someone other than the person, or is in one of these.
-   * Matched by name, ignoring case and surrounding space. Default none.
-   */
-  readonly blocking_lanes: readonly string[];
-  /**
-   * The lane (Status name) DevHub moves an item to before work on its task
-   * starts or resumes while it is in a blocking lane
-   * (`OrchestratorService.leaveBlockingLane`); unset: such a start is
-   * refused. Needs a token with the `project` scope.
-   */
-  readonly in_progress_lane: string | undefined;
+  readonly usage_limit_percent: number;
   /** `[orchestrator.github]`: the GitHub event source. */
   readonly github: OrchestratorGitHubConfig;
   /**
@@ -137,41 +129,73 @@ export interface OrchestratorConfig {
 }
 
 /**
- * The traits a profile is mapped to, cheapest first:
+ * What DevHub (or the orchestrator) starts a session for. Each is mapped to
+ * its own profiles, so a cheap profile can check gates while a strong one
+ * solves, and the person tunes one use without moving the others:
  *
- * - `ultralight`: trivial natural-language steps with no tools (picking the
- *   open escalations an answer touches): DevHub's own pre-steps, and
- *   text-only workers;
- * - `light`: bounded agent work with tools and CLI calls (`gate.check`);
- * - `standard`: the floor of anything that acts on the person's behalf —
- *   every other handler, and a worker's default;
- * - `deep`: design and hard investigation.
+ * - `quick_text`: one-shot natural-language steps with no tools and no
+ *   session (`quickAsk.ts`): picking the open escalations a worded answer
+ *   touches; also text-only workers;
+ * - `gate_checker`: the handler of a delivery of `gate.check` events alone
+ *   (reading whether a condition is met, with the CLI);
+ * - `handler`: every other event handler (fork or scratch), acting for the
+ *   person — the floor everything falls back to;
+ * - `chore`: a worker on a simple, mechanical chore;
+ * - `research`: a worker that investigates and reports, changing nothing;
+ * - `solver`: a worker that implements (the default worker);
+ * - `review_light`: a worker reviewing a change for plain mistakes;
+ * - `review_deep`: a worker reviewing at the level of analysis and design.
  */
-export const TIERS = ["ultralight", "light", "standard", "deep"] as const;
-export type Tier = (typeof TIERS)[number];
+export const PURPOSES = [
+  "quick_text",
+  "gate_checker",
+  "handler",
+  "chore",
+  "research",
+  "solver",
+  "review_light",
+  "review_deep",
+] as const;
+export type Purpose = (typeof PURPOSES)[number];
+/** The purposes the orchestrator may start a worker for (`--purpose`). */
+export const WORKER_PURPOSES: readonly Purpose[] = [
+  "quick_text",
+  "chore",
+  "research",
+  "solver",
+  "review_light",
+  "review_deep",
+];
+/** A worker started without `--purpose` or `--profile`. */
+export const DEFAULT_WORKER_PURPOSE: Purpose = "solver";
 /**
- * Each trait's profiles, by priority: the first usable now is the one a new
- * session starts on (`pickTierProfile`). The file takes one id or a list.
+ * Each purpose's profiles, by priority: the first usable now is the one a new
+ * session starts on (`pickPurposeProfile`). The file takes one id or a list.
  */
-export type OrchestratorTiers = Readonly<
-  Partial<Record<Tier, readonly string[]>>
+export type OrchestratorPurposes = Readonly<
+  Partial<Record<Purpose, readonly string[]>>
 >;
 
-export function isTier(value: string): value is Tier {
-  return (TIERS as readonly string[]).includes(value);
+export function isPurpose(value: string): value is Purpose {
+  return (PURPOSES as readonly string[]).includes(value);
 }
 
 /**
- * DevHub's fixed fallbacks, the trait itself first: `ultralight` → `light`
- * → `standard`; `light` → `standard`; `deep` → `standard`. A step that is
- * only an optimisation reads `ultralight` alone and is skipped without it
- * (`relatedEscalations`).
+ * DevHub's fixed fallbacks, the purpose itself first, used when a purpose
+ * is unset or every profile of it is unusable; every chain ends at
+ * `handler`, and an empty chain is the orchestrator's own launch
+ * (`[orchestrator] model`). A step that is only an optimisation reads
+ * `quick_text` alone and is skipped without it (`relatedEscalations`).
  */
-export const TIER_FALLBACK: Readonly<Record<Tier, readonly Tier[]>> = {
-  ultralight: ["ultralight", "light", "standard"],
-  light: ["light", "standard"],
-  standard: ["standard"],
-  deep: ["deep", "standard"],
+export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
+  quick_text: ["quick_text", "chore", "handler"],
+  gate_checker: ["gate_checker", "chore", "handler"],
+  handler: ["handler"],
+  chore: ["chore", "handler"],
+  research: ["research", "solver", "handler"],
+  solver: ["solver", "handler"],
+  review_light: ["review_light", "review_deep", "solver", "handler"],
+  review_deep: ["review_deep", "solver", "handler"],
 };
 
 /** Why a profile cannot start a session now. */
@@ -184,16 +208,16 @@ export interface Unusable {
   readonly until?: number;
 }
 
-export type TierPick =
-  /** The first usable profile, of `tier` (the asked one or a fallback). */
+export type PurposePick =
+  /** The first usable profile, of `purpose` (the asked one or a fallback). */
   | {
       readonly kind: "profile";
       readonly profile: string;
-      readonly tier: Tier;
+      readonly purpose: Purpose;
       /** Picked in the paid pass: the paid route it runs on. */
       readonly route?: "api" | "extra-usage";
     }
-  /** No trait in the chain names a profile: the orchestrator's own launch. */
+  /** No purpose in the chain names a profile: the orchestrator's own launch. */
   | { readonly kind: "unset" }
   /** Every profile named is unusable now, each with why. */
   | {
@@ -207,36 +231,37 @@ export type TierPick =
     };
 
 /**
- * The profile a new session of `tier` starts on, subscriptions before
- * pay-per-use, in two passes over the whole chain (the trait's list, then
- * each fallback's, `TIER_FALLBACK`):
+ * The profile a new session of `purpose` starts on, subscriptions before
+ * pay-per-use, in two passes over the whole chain (the purpose's list, then
+ * each fallback's, `PURPOSE_FALLBACK`):
  *
  * 1. `subscription`: the first profile usable on its own plan;
  * 2. `paid`: else the first usable through a paid route (Claude's API key
- *    or extra usage, `tierUsability`), with the route.
+ *    or extra usage, `purposeUsability`), with the route.
  *
- * So every fallback trait's plans are tried before any paid route. Evaluated
+ * So every fallback purpose's plans are tried before any paid route. Evaluated
  * at each start; a running session is never moved.
  */
-export function pickTierProfile(
-  tiers: OrchestratorTiers,
-  tier: Tier,
+export function pickPurposeProfile(
+  purposes: OrchestratorPurposes,
+  purpose: Purpose,
   unusable: (
     profile: string,
     pass: "subscription" | "paid",
   ) => Unusable | { readonly route: "api" | "extra-usage" } | undefined = () =>
     undefined,
-  chain: readonly Tier[] = TIER_FALLBACK[tier],
-): TierPick {
+  chain: readonly Purpose[] = PURPOSE_FALLBACK[purpose],
+): PurposePick {
   let skipped: { profile: string; unusable: Unusable }[] = [];
   for (const pass of ["subscription", "paid"] as const) {
     skipped = [];
     for (const one of chain)
-      for (const profile of tiers[one] ?? []) {
+      for (const profile of purposes[one] ?? []) {
         const why = unusable(profile, pass);
-        if (why === undefined) return { kind: "profile", profile, tier: one };
+        if (why === undefined)
+          return { kind: "profile", profile, purpose: one };
         if ("route" in why)
-          return { kind: "profile", profile, tier: one, route: why.route };
+          return { kind: "profile", profile, purpose: one, route: why.route };
         skipped.push({ profile, unusable: why });
       }
   }
@@ -251,28 +276,28 @@ export function pickTierProfile(
   };
 }
 
-/** The first profile `tier`'s chain names, usable or not; undefined: none. */
-export function tierProfile(
-  tiers: OrchestratorTiers,
-  tier: Tier,
+/** The first profile `purpose`'s chain names, usable or not; undefined: none. */
+export function purposeProfile(
+  purposes: OrchestratorPurposes,
+  purpose: Purpose,
 ): string | undefined {
-  const pick = pickTierProfile(tiers, tier);
+  const pick = pickPurposeProfile(purposes, purpose);
   return pick.kind === "profile" ? pick.profile : undefined;
 }
 
-/** The default of `[orchestrator] tier_limit_percent`. */
-export const DEFAULT_TIER_LIMIT_PERCENT = 90;
+/** The default of `[orchestrator] usage_limit_percent`. */
+export const DEFAULT_USAGE_LIMIT_PERCENT = 90;
 
 /**
- * The trait a delivery of these kinds is handled on, fixed by DevHub:
- * `light` when every one is a `gate.check` (reading whether a condition is
- * met, with the CLI, acts for nobody), else `standard` — never below it, a
- * batch with anything else included.
+ * The purpose a delivery of these kinds is handled on, fixed by DevHub:
+ * `gate_checker` when every one is a `gate.check` (reading whether a
+ * condition is met, with the CLI, acts for nobody), else `handler` — never
+ * below it, a batch with anything else included.
  */
-export function deliveryTier(kinds: readonly string[]): Tier {
+export function deliveryPurpose(kinds: readonly string[]): Purpose {
   return kinds.length > 0 && kinds.every((kind) => kind === "gate.check")
-    ? "light"
-    : "standard";
+    ? "gate_checker"
+    : "handler";
 }
 
 export interface OrchestratorGitHubConfig {
@@ -286,29 +311,29 @@ export interface OrchestratorGitHubConfig {
   /** The base poll interval (`90s`, `2m`); it only ever backs off from here. */
   readonly interval: string;
   /**
-   * The person's quiet lanes, where they park cards: a lane gate
-   * (`lane-left:`) waits while its cards are in one, and is refused or met
-   * when they are not (`quietLaneOf`). Picked by lane name in
+   * The person's quiet lanes, where they park cards: a card in one is
+   * parked (`model/cardTree.ts`), and a task whose cards are only parked
+   * (or not theirs, or closed) waits by itself, never nudged by
+   * `not_blocked` (`quietLaneOf`). Picked by lane name in
    * the settings; matched by the option's id when stored, so a lane renamed
    * on GitHub still matches, else by name.
    */
-  readonly quiet_lanes: readonly QuietLane[];
+  readonly quiet_lanes: readonly ProjectLane[];
+  /**
+   * The blocked lanes: a card in one is blocked (`model/cardTree.ts`). A
+   * task whose cards are all blocked or closed (one blocked) waits on its
+   * gates, and only such a task (or one with no card) may be given one
+   * (`Plan.gateRefusal`). Per board, matched as `quiet_lanes` is
+   * (`laneOf`). Default none.
+   */
+  readonly blocked_lanes: readonly ProjectLane[];
 }
 
 /**
- * The blocking lane `lanes` (an item's Status names, as read) puts it in,
- * if any: one of `blocking` by name, ignoring case and surrounding space.
+ * A lane of a registered Project: what `quiet_lanes` and `blocked_lanes`
+ * each list.
  */
-export function blockingLaneOf(
-  lanes: readonly string[],
-  blocking: readonly string[],
-): string | undefined {
-  const want = new Set(blocking.map((one) => one.trim().toLowerCase()));
-  return lanes.find((one) => want.has(one.trim().toLowerCase()));
-}
-
-/** A lane of a registered Project the person keeps quiet. */
-export interface QuietLane {
+export interface ProjectLane {
   /** The Project, as `projects` names it: `OWNER/NUMBER`. */
   readonly project: string;
   /** The lane's name, as the board shows it (`ほぼ完了`). */
@@ -317,33 +342,62 @@ export interface QuietLane {
   readonly option?: string;
 }
 
+/** A lane the person keeps quiet (`quiet_lanes`). */
+export type QuietLane = ProjectLane;
+
+/** The same Project, as `OWNER/NUMBER` ignoring case. */
+export function sameProject(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 /**
- * The quiet lane an item's card is in, if any: its lane on a Project the
- * person keeps a lane of quiet, by the option's id when both have one,
- * else by name. Undefined: not quiet.
+ * Whether one board's lane (`lane`, its option id `laneId` when read) is
+ * `want`: by the option's id when both have one, else by name, exactly.
  */
-export function quietLaneOf(
+export function isLane(
+  lane: string,
+  laneId: string | null | undefined,
+  want: ProjectLane,
+): boolean {
+  return want.option !== undefined && laneId !== undefined && laneId !== null
+    ? want.option === laneId
+    : want.status === lane;
+}
+
+/**
+ * The listed lane an item's card is in, if any: its lane on a Project with
+ * an entry of `lanes`, matched by `isLane`. Undefined: in none. The one
+ * matching of `quiet_lanes` and `blocked_lanes`.
+ */
+export function laneOf(
   projects: readonly {
     readonly project: string;
     readonly lane: string | null;
     readonly laneId?: string | null;
   }[],
-  lanes: readonly QuietLane[],
-): QuietLane | undefined {
+  lanes: readonly ProjectLane[],
+): ProjectLane | undefined {
   for (const one of projects) {
-    if (one.lane === null) continue;
+    const lane = one.lane;
+    if (lane === null) continue;
     const found = lanes.find(
-      (lane) =>
-        lane.project.toLowerCase() === one.project.toLowerCase() &&
-        (lane.option !== undefined &&
-        one.laneId !== undefined &&
-        one.laneId !== null
-          ? lane.option === one.laneId
-          : lane.status === one.lane),
+      (want) =>
+        sameProject(want.project, one.project) &&
+        isLane(lane, one.laneId, want),
     );
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+/** The quiet lane an item's card is in, if any (`laneOf`). */
+export const quietLaneOf = laneOf;
+
+/** `my-org/7: 「Blocked」`, each of `lanes`; `none` for none. */
+export function laneWords(lanes: readonly ProjectLane[]): string {
+  return (
+    lanes.map((one) => `${one.project}: 「${one.status}」`).join(", ") || "none"
+  );
 }
 
 export interface OrchestratorAutoOffConfig {
@@ -490,13 +544,13 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   triage:
     "each thing that needs action is said once, as its own line, on its onset; the plan review is `timer.review_plan`; a gate's check is `gate.check`",
   needs_action:
-    "split into one type per thing that needs action, each said once, on its onset: `task.needs_handling`, `agent.untasked`, `item.unowned`, `gate.check`",
+    "split into one type per thing that needs action, each said once, on its onset: `task.needs_handling`, `agent.untasked`, `gate.check`",
   escalation_withdrawn:
     "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `human.answered`, saying what moved",
   "task.integration":
     "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
-    "split into one type per change (`task.needs_handling`, `item.unowned`, …): each line names the subject and what to do",
+    "split into one type per change (`task.needs_handling`, `agent.untasked`, …): each line names the subject and what to do",
   "escalation.stalled":
     "an agent stopped with nothing settling it is `task.needs_handling` now",
   "escalation.waiting_reminder":
@@ -510,9 +564,9 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "escalation.human_direct":
     "the person's words to an agent the orchestrator runs are `task.human_direct`",
   "github.assigned":
-    "an open Issue assigned to you with nobody on it is `item.unowned`",
+    "an open Issue assigned to you with nobody on it gets a task of its own, made by DevHub",
   "github.unattended":
-    "an open Issue assigned to you with nobody on it is `item.unowned`",
+    "an open Issue assigned to you with nobody on it gets a task of its own, made by DevHub",
   "github.lane_changed": "`devhub --tell status` gives an item's lane",
   "github.pr_opened": "`devhub --tell status` gives an item's pull request",
   "github.pr_ready": "`devhub --tell status` gives an item's pull request",
@@ -526,11 +580,13 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "github.pr_merged": "`devhub --tell status` gives an item's pull request",
   "github.pr_closed": "`devhub --tell status` gives an item's pull request",
   "github.review_requested":
-    "a pull request assigned to you is an item like an Issue: one nobody settles is `item.unowned`",
+    "a pull request assigned to you is an item like an Issue: one no task covers gets a task of its own, made by DevHub",
   "github.reply":
-    "a pull request assigned to you is an item like an Issue: one nobody settles is `item.unowned`",
+    "a pull request assigned to you is an item like an Issue: one no task covers gets a task of its own, made by DevHub",
   "github.*":
-    "nothing is said by GitHub itself: an item that needs action is `item.unowned`, its state is `devhub --tell status`",
+    "nothing is said by GitHub itself: an item no task covers gets a task made by DevHub, its state is `devhub --tell status`",
+  "item.unowned":
+    "gone: an open item assigned to you on a registered Project that no task's cards cover gets a task of its own, made by DevHub (its title, the item linked)",
   "workspace.*": "a Workspace's state is read with `workspace status`",
   "workspace.opened": "a Workspace's state is read with `workspace status`",
   "workspace.closed": "a Workspace's state is read with `workspace status`",
@@ -565,11 +621,6 @@ export const DEFAULT_MAX_RUNNING = 5;
 export const SAVING_MAX_RUNNING = 2;
 /** `[orchestrator] saving_threshold` when it is not set. */
 export const DEFAULT_SAVING_THRESHOLD = 80;
-
-/** `[orchestrator] saving_interval` when it is not set. */
-export const DEFAULT_SAVING_INTERVAL = "5m";
-/** The shortest `saving_interval`. */
-export const MIN_SAVING_INTERVAL_MS = 10_000;
 /** The fastest DevHub polls GitHub for events, whatever the settings say. */
 export const MIN_GITHUB_INTERVAL_MS = 30_000;
 /** The fastest a timer may fire. */
@@ -633,17 +684,20 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   events: DEFAULT_ORCHESTRATOR_EVENTS,
+  permissions: DEFAULT_ORCHESTRATOR_PERMISSIONS,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
-  saving_interval: DEFAULT_SAVING_INTERVAL,
   max_running: DEFAULT_MAX_RUNNING,
   fork_deliveries: true,
   delivery: "fork",
   review: "off",
-  tiers: {},
-  tier_limit_percent: DEFAULT_TIER_LIMIT_PERCENT,
-  blocking_lanes: [],
-  in_progress_lane: undefined,
-  github: { projects: [], interval: DEFAULT_GITHUB_INTERVAL, quiet_lanes: [] },
+  purposes: {},
+  usage_limit_percent: DEFAULT_USAGE_LIMIT_PERCENT,
+  github: {
+    projects: [],
+    interval: DEFAULT_GITHUB_INTERVAL,
+    quiet_lanes: [],
+    blocked_lanes: [],
+  },
   auto_off: DEFAULT_AUTO_OFF,
   timers: [],
 };
@@ -656,16 +710,14 @@ export const ORCHESTRATOR_KEYS = [
   "event_prompt",
   "init_prompt",
   "events",
+  "permissions",
   "saving_threshold",
-  "saving_interval",
   "max_running",
   "fork_deliveries",
   "delivery",
   "review",
-  "tiers",
-  "tier_limit_percent",
-  "blocking_lanes",
-  "in_progress_lane",
+  "purposes",
+  "usage_limit_percent",
   "github",
   "auto_off",
   "timers",
@@ -675,6 +727,12 @@ export const ORCHESTRATOR_GITHUB_KEYS = [
   "projects",
   "interval",
   "quiet_lanes",
+  "blocked_lanes",
+] as const;
+/** The lists of `ProjectLane` under `[orchestrator.github]`. */
+export const ORCHESTRATOR_LANE_LISTS = [
+  "quiet_lanes",
+  "blocked_lanes",
 ] as const;
 export const ORCHESTRATOR_QUIET_LANE_KEYS = [
   "project",
@@ -700,42 +758,36 @@ export function orchestratorProblem(
   if (config.init_prompt !== undefined && promptProblem(config.init_prompt))
     return "init_prompt";
   if (config.events.some(eventPatternProblem)) return "events";
+  if (config.permissions.some((one) => permissionProblem(one) !== undefined))
+    return "permissions";
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
-  if (intervalProblem(config.saving_interval, MIN_SAVING_INTERVAL_MS))
-    return "saving_interval";
   if (maxRunningProblem(config.max_running)) return "max_running";
   if (config.delivery !== "fork" && config.delivery !== "scratch")
     return "delivery";
   if (config.review !== "on" && config.review !== "off") return "review";
-  for (const [tier, profiles] of Object.entries(config.tiers))
+  for (const [purpose, profiles] of Object.entries(config.purposes))
     if (
-      !isTier(tier) ||
+      !isPurpose(purpose) ||
       profiles === undefined ||
       profiles.length === 0 ||
       profiles.some((one) => !isSlug(one))
     )
-      return `tiers.${tier}`;
+      return `purposes.${purpose}`;
   if (
-    !Number.isFinite(config.tier_limit_percent) ||
-    config.tier_limit_percent <= 0 ||
-    config.tier_limit_percent > 100
+    !Number.isFinite(config.usage_limit_percent) ||
+    config.usage_limit_percent <= 0 ||
+    config.usage_limit_percent > 100
   )
-    return "tier_limit_percent";
-  if (config.blocking_lanes.some((one) => one.trim() === ""))
-    return "blocking_lanes";
-  if (
-    config.in_progress_lane !== undefined &&
-    config.in_progress_lane.trim() === ""
-  )
-    return "in_progress_lane";
+    return "usage_limit_percent";
   if (config.github.projects.some((one) => projectRefProblem(one)))
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
     return "github.interval";
-  for (const [index, lane] of config.github.quiet_lanes.entries())
-    if (projectRefProblem(lane.project) || lane.status.trim() === "")
-      return `github.quiet_lanes[${String(index)}]`;
+  for (const list of ORCHESTRATOR_LANE_LISTS)
+    for (const [index, lane] of config.github[list].entries())
+      if (projectRefProblem(lane.project) || lane.status.trim() === "")
+        return `github.${list}[${String(index)}]`;
   const autoOff = autoOffProblem(config.auto_off);
   if (autoOff !== undefined) return autoOff;
   const names = new Set<string>();
@@ -939,9 +991,7 @@ export function formatInterval(ms: number): string {
 export const ORCHESTRATOR_EVENTS_RULE =
   "orchestrator.events lists event types (task.needs_handling), families (escalation.*) or *, each optionally after ! to exclude it.";
 
-export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s.`;
-
-export const ORCHESTRATOR_SAVING_INTERVAL_RULE = `orchestrator.saving_interval is like 5m or 90s, at least ${String(MIN_SAVING_INTERVAL_MS / 1000)}s: in saving, one delivery per this.`;
+export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s; each entry of orchestrator.github.quiet_lanes and blocked_lanes is { project = "OWNER/NUMBER", status = "<lane>", option? = "<id>" }.`;
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
@@ -1025,41 +1075,43 @@ export function orchestratorDocument(
     )
   )
     document["events"] = [...config.events];
+  if (
+    config.permissions.length !== DEFAULT_ORCHESTRATOR_PERMISSIONS.length ||
+    config.permissions.some(
+      (one, index) => one !== DEFAULT_ORCHESTRATOR_PERMISSIONS[index],
+    )
+  )
+    document["permissions"] = [...config.permissions];
   if (config.saving_threshold !== DEFAULT_SAVING_THRESHOLD)
     document["saving_threshold"] = config.saving_threshold;
-  if (config.saving_interval !== DEFAULT_SAVING_INTERVAL)
-    document["saving_interval"] = config.saving_interval;
   if (config.max_running !== DEFAULT_MAX_RUNNING)
     document["max_running"] = config.max_running;
   if (!config.fork_deliveries) document["fork_deliveries"] = false;
   if (config.delivery !== "fork") document["delivery"] = config.delivery;
   if (config.review !== "off") document["review"] = config.review;
-  const tiers = TIERS.flatMap((tier) => {
-    const profiles = config.tiers[tier];
+  const purposes = PURPOSES.flatMap((purpose) => {
+    const profiles = config.purposes[purpose];
     if (profiles === undefined || profiles.length === 0) return [];
     // One profile is the plain form, a list the ordered one.
     return [
-      [tier, profiles.length === 1 ? profiles[0]! : [...profiles]] as const,
+      [purpose, profiles.length === 1 ? profiles[0]! : [...profiles]] as const,
     ];
   });
-  if (tiers.length > 0) document["tiers"] = Object.fromEntries(tiers);
-  if (config.tier_limit_percent !== DEFAULT_TIER_LIMIT_PERCENT)
-    document["tier_limit_percent"] = config.tier_limit_percent;
-  if (config.blocking_lanes.length > 0)
-    document["blocking_lanes"] = [...config.blocking_lanes];
-  if (config.in_progress_lane !== undefined)
-    document["in_progress_lane"] = config.in_progress_lane;
+  if (purposes.length > 0) document["purposes"] = Object.fromEntries(purposes);
+  if (config.usage_limit_percent !== DEFAULT_USAGE_LIMIT_PERCENT)
+    document["usage_limit_percent"] = config.usage_limit_percent;
   const github: Record<string, TomlValue> = {};
   if (config.github.projects.length > 0)
     github["projects"] = [...config.github.projects];
   if (config.github.interval !== DEFAULT_GITHUB_INTERVAL)
     github["interval"] = config.github.interval;
-  if (config.github.quiet_lanes.length > 0)
-    github["quiet_lanes"] = config.github.quiet_lanes.map((lane) => ({
-      project: lane.project,
-      status: lane.status,
-      ...(lane.option === undefined ? {} : { option: lane.option }),
-    }));
+  for (const list of ORCHESTRATOR_LANE_LISTS)
+    if (config.github[list].length > 0)
+      github[list] = config.github[list].map((lane) => ({
+        project: lane.project,
+        status: lane.status,
+        ...(lane.option === undefined ? {} : { option: lane.option }),
+      }));
   if (Object.keys(github).length > 0) document["github"] = github;
   const autoOff: Record<string, TomlValue> = {};
   if (!config.auto_off.enabled) autoOff["enabled"] = false;

@@ -20,18 +20,12 @@ import {
 
 const AGENT = { id: "a1b2c3d4-0000-4000-8000-000000000000", name: "API fix" };
 const ORCH = "0rc4e57r-0000";
-const ISSUE = {
-	repo: "acme/app",
-	number: 123,
-	title: "API整理",
-	url: "https://github.com/acme/app/issues/123",
-};
 
 function needsActionIssue(): OrchestratorEvent {
 	return {
-		type: "item.unowned",
-		subject: { kind: "issue", item: ISSUE },
-		breach: { clause: "unowned" },
+		type: "agent.untasked",
+		subject: { kind: "agent", agent: AGENT },
+		breach: { clause: "untasked" },
 	};
 }
 
@@ -119,24 +113,11 @@ describe("an event's line", () => {
 	const now = Date.UTC(2026, 10, 5, 3, 0);
 	it("names a task, an item and the clause it fails, no state", () => {
 		expect(eventLine(needsActionIssue(), now)).toBe(
-			"[item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"[agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		);
 		expect(eventLine(needsActionTask(), now)).toBe(
 			"[task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
 		);
-		expect(
-			eventLine(
-				{
-					type: "item.unowned",
-					subject: {
-						kind: "pr",
-						item: { ...ISSUE, number: 9, url: `${ISSUE.url}9` },
-					},
-					breach: { clause: "unowned" },
-				},
-				now,
-			),
-		).toBe("[item.unowned] pr=acme/app#9 — 誰も扱っていない");
 	});
 
 	it("names an agent with no task by the id --tell takes", () => {
@@ -195,15 +176,11 @@ describe("an event's line", () => {
 			"task.needs_handling",
 			"gate.check",
 			"agent.untasked",
-			"item.unowned",
 		]);
 		expect(BOTH_TYPES).toEqual(["task.needs_handling"]);
 		expect(
 			stateTypeOf({ kind: "task", task: TASK }, { clause: "needs_handling" }),
 		).toBe("task.needs_handling");
-		expect(
-			stateTypeOf({ kind: "issue", item: ISSUE }, { clause: "unowned" }),
-		).toBe("item.unowned");
 	});
 
 	it("the ladder's retry says nothing moved, and to explain by escalation", () => {
@@ -221,7 +198,7 @@ describe("an event's line", () => {
 			now,
 		);
 		expect(line).toContain(
-			"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (人に中継しない。人に聞くのは取り返しのつかない判断だけ)",
+			"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (マスターに中継しない。マスターに聞くのは取り返しのつかない判断だけ)",
 		);
 	});
 
@@ -235,7 +212,7 @@ describe("an event's line", () => {
 			answers: [{ text: "はい" }],
 		});
 		expect(answer).toBe(
-			"esc=12 「はい」\nこの判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものは人の代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (人に残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)",
+			"esc=12 「はい」\nこの判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)",
 		);
 		const [request] = humanMessages({
 			type: "human.new_request",
@@ -281,12 +258,12 @@ describe("an event's line", () => {
 			{
 				type: "timer.review_plan",
 				open: 3,
-				changed: ["task=7 完了", "人の行い 1 件"],
+				changed: ["task=7 完了", "マスターの行い 1 件"],
 			},
 			now,
 		);
 		expect(line).toMatch(
-			/^\[timer\.review_plan\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: task=7 完了、人の行い 1 件。/u,
+			/^\[timer\.review_plan\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: task=7 完了、マスターの行い 1 件。/u,
 		);
 		expect(line).toContain("devhub --tell --json task plan");
 		expect(line).toContain("task order T1 T2 …");
@@ -366,7 +343,7 @@ describe("the person's words", () => {
 		).toEqual([
 			[
 				"esc=12 「はい」",
-				`この質問を出したときに task=7 の前から外したゲート: gate=5 「Bob の承認」 (計画から外した。戻すなら task gate new --before 7 --until "external:'Bob の承認'" --by "human: Bob")、gate=6 #130 が閉じたら (task=7 の前から外した。戻すなら task after 7 g6)。答えを踏まえてまだ要るゲートだけ付け直す。`,
+				`この質問を出したときに task=7 の前から外したゲート: gate=5 「Bob の承認」 (計画から外した。戻すなら task gate new --before 7 --until "external:'Bob の承認'")、gate=6 #130 が閉じたら (task=7 の前から外した。戻すなら task after 7 g6)。答えを踏まえてまだ要るゲートだけ付け直す。`,
 				ANSWER_SPREAD,
 			].join("\n"),
 		]);
@@ -389,7 +366,7 @@ describe("the person's words", () => {
 			`esc=12 「月曜の朝に\n流して」\n${ANSWER_SPREAD}`,
 		]);
 		expect(answer()).toEqual([
-			`esc=12 に人が回答しました (devhub --tell escalation show 12 で読む)\n${ANSWER_SPREAD}`,
+			`esc=12 にマスターが回答しました (devhub --tell escalation show 12 で読む)\n${ANSWER_SPREAD}`,
 		]);
 	});
 
@@ -433,11 +410,11 @@ describe("the person's words", () => {
 		expect(sent).toEqual([
 			`esc=3 「一つ目」\n${ANSWER_SPREAD}`,
 			`esc=3 「二つ目」\n${ANSWER_SPREAD}`,
-			expect.stringMatching(/^task=4 人からの依頼 .*\n依頼$/u),
+			expect.stringMatching(/^task=4 マスターからの依頼 .*\n依頼$/u),
 		]);
 		await dispatcher.resume();
 		expect(sent.slice(3)).toEqual([
-			expect.stringContaining("[item.unowned] issue=acme/app#123"),
+			expect.stringContaining("[agent.untasked] agent=a1b2c3d4"),
 		]);
 	});
 });
@@ -473,7 +450,7 @@ describe("the dispatcher", () => {
 		dispatcher.dispatch({
 			...needsActionTask(),
 			type: "task.needs_handling",
-			breach: { clause: "unowned" },
+			breach: { clause: "untasked" },
 		} as OrchestratorEvent);
 		dispatcher.dispatch(needsActionTask());
 		dispatcher.setMode("full");
@@ -516,19 +493,17 @@ describe("the dispatcher", () => {
 		});
 		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
 			dispatcher.dispatch({
-				type: "item.unowned",
+				type: "agent.untasked",
 				subject: {
-					kind: "issue",
-					item: {
-						...ISSUE,
-						number: index,
-						url: `${ISSUE.url}${String(index)}`,
-					},
+					kind: "agent",
+					agent: { id: `${String(index).padStart(8, "0")}-0000`, name: "a" },
 				},
-				breach: { clause: "unowned" },
+				breach: { clause: "untasked" },
 			});
 		dispatcher.setMode("full");
-		expect(sent[0]).toContain("…ほか 3 件");
+		// Each line its own delivery, up to the cap a look; the rest next.
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
+		expect(sent.every((one) => one.split("\n").length === 1)).toBe(true);
 	});
 
 	it("drops events with nobody to tell", () => {
@@ -555,7 +530,7 @@ describe("the standing lines (the changes)", () => {
 		});
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		]);
 		for (let hour = 0; hour < 6; hour++) {
 			advance(3_600_000);
@@ -595,10 +570,9 @@ describe("the standing lines (the changes)", () => {
 		}
 		expect(sent).toEqual([]);
 		dispatcher.setMode("full");
-		expect(sent).toHaveLength(1);
-		expect(sent[0]!.split("\n")).toEqual([
-			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
-			"[task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+		expect(sent).toEqual([
+			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -611,7 +585,7 @@ describe("the standing lines (the changes)", () => {
 		// No grace: the first look delivers.
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		]);
 		// Standing for two days as it was told: nothing more, ever (no reminder).
 		for (let hour = 0; hour < 48; hour++) {
@@ -626,17 +600,19 @@ describe("the standing lines (the changes)", () => {
 		expect(sent).toHaveLength(1);
 		expect(
 			dispatcher.recent(10).map((entry) => [entry.event.type, entry.fate]),
-		).toEqual([["item.unowned", "delivered"]]);
+		).toEqual([["agent.untasked", "delivered"]]);
 	});
 
 	it("says it again when its reason changes, and when it settles and comes back", () => {
-		const task = (clause: "needs_handling" | "unowned"): OrchestratorEvent => ({
+		const task = (
+			clause: "needs_handling" | "untasked",
+		): OrchestratorEvent => ({
 			type: "task.needs_handling",
 			subject: { kind: "task", task: TASK },
 			ws: "web",
 			breach: { clause },
 		});
-		const standing = { now: [task("unowned")] };
+		const standing = { now: [task("untasked")] };
 		const { dispatcher, sent, advance } = world({
 			interval: "5m",
 			standing: () => standing.now,
@@ -647,7 +623,7 @@ describe("the standing lines (the changes)", () => {
 		};
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 誰も扱っていない",
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — どのタスクにも紐づいていない",
 		]);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(1);
@@ -690,12 +666,15 @@ describe("the standing lines (the changes)", () => {
 		const many = Array.from(
 			{ length: MAX_DELIVERY_LINES + 3 },
 			(_, index): OrchestratorEvent => ({
-				type: "item.unowned",
+				type: "agent.untasked",
 				subject: {
-					kind: "issue",
-					item: { ...ISSUE, number: index + 1 },
+					kind: "agent",
+					agent: {
+						id: `${String(index + 1).padStart(8, "0")}-0000`,
+						name: "a",
+					},
 				},
-				breach: { clause: "unowned" },
+				breach: { clause: "untasked" },
 			}),
 		);
 		const { dispatcher, sent, advance } = world({
@@ -706,17 +685,15 @@ describe("the standing lines (the changes)", () => {
 		advance(3_600_000);
 		expect(sent).toEqual([]);
 		dispatcher.setMode("full");
-		expect(sent).toHaveLength(1);
-		expect(sent[0]!.split("\n")).toHaveLength(MAX_DELIVERY_LINES + 1);
-		// The three cut go with the next delivery, at once.
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
+		// The three past the cap go at the next look, at once, each alone.
 		advance(0);
-		expect(sent).toHaveLength(2);
-		expect(sent[1]!.split("\n")).toHaveLength(3);
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
 		advance(3_600_000);
-		expect(sent).toHaveLength(2);
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
 	});
 
-	it("goes with what is pending, as one message, when off ends", () => {
+	it("goes with what is pending, each its own message, when off ends", () => {
 		const { dispatcher, sent, advance } = world({
 			mode: "off",
 			standing: () => [needsActionTask()],
@@ -726,7 +703,8 @@ describe("the standing lines (the changes)", () => {
 		expect(sent).toEqual([]);
 		dispatcher.setMode("full");
 		expect(sent).toEqual([
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -743,7 +721,7 @@ describe("the standing lines (the changes)", () => {
 
 	it("follows the events filter, each change by its own type", () => {
 		const { dispatcher, sent } = world({
-			events: ["*", "!item.*"],
+			events: ["*", "!agent.*"],
 			standing: () => [needsActionIssue(), needsActionTask()],
 		});
 		dispatcher.flush();
@@ -775,7 +753,9 @@ describe("one event, one fork", () => {
 			[
 				"handle: [custom.deploy] — スクリプトか別のツールが送った知らせ (custom.deploy): staging",
 			],
-			["handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない"],
+			[
+				"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
+			],
 			[
 				"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
 			],
@@ -786,11 +766,11 @@ describe("one event, one fork", () => {
 	it("sends the router what no fork takes, as one message, and logs a line a fork dropped as stale", () => {
 		const run = world({
 			standing: () => [needsActionIssue(), needsActionTask()],
-			forward: (texts) => !texts[0]!.includes("item.unowned"),
+			forward: (texts) => !texts[0]!.includes("agent.untasked"),
 		});
 		run.dispatcher.flush();
 		expect(run.sent).toEqual([
-			"handle: [item.unowned] issue=acme/app#123 — 誰も扱っていない",
+			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		]);
 		const [stalled] = run.dispatcher
 			.recent(5)
@@ -804,7 +784,7 @@ describe("one event, one fork", () => {
 });
 
 describe("saving: the router's turn holding nothing", () => {
-	it("hands a line to a handler at once, the router (the reviewer) busy; the next at the interval", () => {
+	it("hands each line to a handler of its own at once, the router (the reviewer) busy: no interval", () => {
 		const forked: string[][] = [];
 		const { dispatcher, sent, advance } = world({
 			mode: "saving",
@@ -816,7 +796,10 @@ describe("saving: the router's turn holding nothing", () => {
 		});
 		dispatcher.dispatch(needsActionIssue());
 		dispatcher.dispatch({ type: "custom.deploy", text: "staging" });
-		expect(forked).toHaveLength(1);
+		expect(forked).toHaveLength(2);
+		// A handler gets one line per delivery.
+		expect(forked.every((texts) => texts.length === 1)).toBe(true);
+		expect(forked.every(([text]) => text!.split("\n").length === 1)).toBe(true);
 		advance(5 * 60_000);
 		expect(forked).toHaveLength(2);
 		expect(sent).toEqual([]);
@@ -884,19 +867,26 @@ describe("the preview", () => {
 		expect(dispatcher.held()).toEqual(held);
 		expect(dispatcher.preview()).toEqual(preview);
 		expect(preview.human).toEqual([]);
-		expect(preview.batch).toBe(
-			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t\n[task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
-		);
+		// Each line a delivery of its own: never gathered into one message.
+		expect(preview.messages).toEqual([
+			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
+			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+		]);
 		expect(preview.when).toEqual({ kind: "paused" });
 		dispatcher.setMode("full");
-		expect(sent).toEqual([preview.batch]);
+		expect(sent).toEqual(preview.messages);
 		// Told: the standing line is not on the next one.
-		expect(dispatcher.preview().batch).toBeUndefined();
+		expect(dispatcher.preview().messages).toEqual([]);
 	});
 
 	it("says nothing to send, and no time, when nothing would go", () => {
 		const { dispatcher } = world();
-		expect(dispatcher.preview()).toEqual({ human: [], events: [], more: 0 });
+		expect(dispatcher.preview()).toEqual({
+			human: [],
+			events: [],
+			more: 0,
+			messages: [],
+		});
 	});
 
 	it("while paused: the person's acts went already; the batch waits, as resume sends it", () => {
@@ -912,7 +902,7 @@ describe("the preview", () => {
 		});
 		expect(sent).toEqual([
 			`esc=3 「一つ目」\n${ANSWER_SPREAD}`,
-			expect.stringMatching(/^task=1 人からの依頼 .*\n一つ目$/u),
+			expect.stringMatching(/^task=1 マスターからの依頼 .*\n一つ目$/u),
 		]);
 		sent.length = 0;
 		dispatcher.dispatch({ type: "custom.x", text: "y" });
@@ -921,7 +911,7 @@ describe("the preview", () => {
 		expect(preview.human).toEqual([]);
 		expect(sent).toEqual([]);
 		dispatcher.resume();
-		expect(sent).toEqual([preview.batch]);
+		expect(sent).toEqual(preview.messages);
 	});
 
 	it("with no orchestrator: the person's answers each alone first, then the batch, once one runs", () => {
@@ -955,7 +945,14 @@ describe("the preview", () => {
 		);
 		expect(plan.events).toHaveLength(MAX_DELIVERY_LINES);
 		expect(plan.more).toBe(2);
-		expect(plan.batch?.split("\n").at(-1)).toMatch(/ほか 2 件/u);
+		// One message per line, none carrying another.
+		expect(plan.messages).toEqual(
+			plan.events.map((event) =>
+				event.type === "custom.x"
+					? `[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): ${event.text}`
+					: "",
+			),
+		);
 	});
 });
 
@@ -1022,13 +1019,13 @@ describe("turning events on", () => {
 		]);
 		sent.length = 0;
 		dispatcher.resume();
-		expect(sent).toHaveLength(1);
+		expect(sent).toHaveLength(2);
 		expect(sent[0]).toContain("custom.a");
-		expect(sent[0]).toContain("item.unowned");
-		expect(sent[0]).not.toContain("task.needs_handling");
+		expect(sent[1]).toContain("agent.untasked");
+		expect(sent.join("\n")).not.toContain("task.needs_handling");
 	});
 
-	it("saving sends a pinned task's line past its interval", () => {
+	it("saving sends a pinned task's line at once, as everything else", () => {
 		const standing = { now: [needsActionIssue()] as OrchestratorEvent[] };
 		const { dispatcher, sent } = world({
 			mode: "saving",
@@ -1041,10 +1038,10 @@ describe("turning events on", () => {
 		dispatcher.flush();
 		expect(sent).toHaveLength(1);
 		sent.length = 0;
-		// Within the interval: the pinned task's goes; nothing else would.
 		standing.now = [needsActionIssue(), needsActionTask()];
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
 		expect(sent).toEqual([
+			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
 			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
@@ -1085,8 +1082,8 @@ describe("an agent the person hands over, or takes back", () => {
 		const [text] = humanMessages(handed as never);
 		expect(text).toBe(
 			[
-				`人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/${AGENT.id}`,
-				"状態: idle。人からの最後の依頼:「ログインの 500 を直して」。どのタスクにも紐づいていません。",
+				`マスターがエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理下に移しました。devhub:agent/${AGENT.id}`,
+				"状態: idle。マスターからの最後の依頼:「ログインの 500 を直して」。どのタスクにも紐づいていません。",
 				"引き取ってください: 中身を devhub --tell agent read a1b2c3d4 で確かめ、合う開いたタスクがあれば devhub --tell task bind <タスク> a1b2c3d4、なければ devhub --tell task new --title … で作って task bind a1b2c3d4 し、次の一手を決める。",
 			].join("\n"),
 		);
@@ -1098,13 +1095,13 @@ describe("an agent the person hands over, or takes back", () => {
 	it("tells it to let go of one taken back: not to resume it, and to unbind its task", () => {
 		const [text] = humanMessages(taken as never);
 		expect(text).toContain(
-			"人がエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理から外しました。人が自分で進めます。",
+			"マスターがエージェント agent=a1b2c3d4 (API fix, ws=web, branch=fix/login) をあなたの管理から外しました。マスターが自分で進めます。",
 		);
 		expect(text).toContain(`devhub:agent/${AGENT.id}`);
 		expect(text).toContain("再開もしないでください");
 		expect(text).toContain("devhub --tell task unbind 7 a1b2c3d4");
 		expect(eventLine(taken, 0)).toBe(
-			"[human.unmanage_agent] agent=a1b2c3d4 (API fix) ws=web task=7「ログイン修正」 — 人が管理から外しました",
+			"[human.unmanage_agent] agent=a1b2c3d4 (API fix) ws=web task=7「ログイン修正」 — マスターが管理から外しました",
 		);
 	});
 

@@ -118,7 +118,7 @@ describe("the header's +", () => {
 });
 
 describe("a request on the board", () => {
-  it("is a task in the plan carrying the person's words: 送信待ち until it is delivered", () => {
+  it("is a task in the plan carrying the person's words: waiting to send until it is delivered", () => {
     mount({
       inProgress: [
         taskWire({
@@ -133,14 +133,14 @@ describe("a request on the board", () => {
         }),
       ],
     });
-    fireEvent.click(screen.getByRole("tab", { name: "グラフ" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
     expect(screen.getByRole("button", { name: /ログを調べる/u })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /ログを調べる/u }));
-    fireEvent.click(screen.getByRole("button", { name: /^開く/u }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(document.querySelector(".orchestrator-reading")).toHaveTextContent(
-      "送信待ち",
+      "waiting to send",
     );
     // There is no lane of requests apart from the tasks.
-    expect(screen.queryByRole("region", { name: "依頼" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Requests" })).toBeNull();
   });
 });

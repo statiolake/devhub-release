@@ -97,9 +97,10 @@ describe("a delivery's context", () => {
 			expect(judge(context, cmd({ verb: "task-gate-pass", id }))).toEqual({
 				also: false,
 			});
-		expect(
-			judge(context, cmd({ verb: "task-gate-wait", id: 7 })).refusal,
-		).toMatch(/own gate only: gate=7/u);
+		// Not only its own: another gate is acted on too, recorded as also.
+		expect(judge(context, cmd({ verb: "task-gate-wait", id: 7 }))).toEqual({
+			also: true,
+		});
 	});
 	it("names no task when the delivery is about several", () => {
 		const events = [
@@ -199,18 +200,21 @@ describe("the rule table", () => {
 			judge(worker, cmd({ verb: "task-order", ids: [12] })).refusal,
 		).toMatch(/upkeep/u);
 	});
-	it("a gate-check handler: its own gate and escalation new only", () => {
+	it("a gate-check handler: gates (any) and escalation new only", () => {
 		expect(judge(gateCheck, cmd({ verb: "task-gate-pass", id: 4 }))).toEqual({
 			also: false,
 		});
+		expect(judge(gateCheck, cmd({ verb: "task-gate-wait", id: 5 }))).toEqual({
+			also: true,
+		});
 		expect(
-			judge(gateCheck, cmd({ verb: "task-gate-wait", id: 5 })).refusal,
-		).toMatch(/own gate only: gate=5/u);
+			judge(gateCheck, cmd({ verb: "task-gate-remove", id: 5 })).refusal,
+		).toBeUndefined();
 		expect(
 			judge(gateCheck, cmd({ verb: "escalation-new", task: 1 })).refusal,
 		).toBeUndefined();
 		expect(judge(gateCheck, cmd({ verb: "task-edit", id: 1 })).refusal).toMatch(
-			/may only meet, wait on or re-arm its own gate/u,
+			/may only meet, wait on, re-arm or remove a gate/u,
 		);
 		expect(
 			judge(gateCheck, cmd({ verb: "task-plan" })).refusal,

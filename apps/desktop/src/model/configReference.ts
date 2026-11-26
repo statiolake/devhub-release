@@ -1,3 +1,5 @@
+import { DEFAULT_ORCHESTRATOR_PERMISSIONS } from "./orchestratorPermissions.js";
+
 /**
  * Every key `settings.toml` takes, as the `/devhub-config` skill states it
  * (`main/agent/configSkill.ts`).
@@ -514,6 +516,22 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           "A hard monthly limit on DevHub's tracked API spend: the requests DevHub's own Agents ran on the API backend this calendar month (UTC), at list price. It counts only DevHub's own use of the key; use elsewhere is not counted. 0: DevHub never runs Claude on the API, even with api_switch on and a key registered. Above 0: the API key is chosen (weekly switch, 5-hour auto and ask, new sessions) only while the tracked spend is below it, and not while the API reports the credit balance too low. At the limit Agents on the API go back to the subscription when idle, with one notice. Set it to what your plan's credits or your budget allow; nothing is assumed.",
         example: "50",
       },
+      {
+        key: "claude.accounts",
+        type: "array of agent profile ids (kind claude)",
+        default: "[]",
+        means:
+          'Several Claude subscriptions, one profile each (its own CLAUDE_CONFIG_DIR, signed in), in the order to use them. When the account a GUI Agent on this Mac is on runs out (a window at its switch point, or a turn stopped at the limit), the Agent goes on on the next account with room, between turns, on the same conversation: its session file is copied to that account\'s config directory and the CLI resumes it. Only when every account is out does api_switch (the API key) or waiting for the reset take over. Each switch is one notice and one log line. Empty, or one account: no switching between accounts. Each id must be an agent profile of kind claude, e.g. ["claude", "claude-b"] with a second profile whose env sets CLAUDE_CONFIG_DIR to its own directory (an absolute path). See docs/multi-account.md.',
+        example: '["claude"]',
+      },
+      {
+        key: "claude.api_keys",
+        type: "array of labels (lower case letters, digits, _ -)",
+        default: "[]",
+        means:
+          "A pool of API keys for the API backend, in the order to use them. Label work is the secret anthropic-api-key.work (devhub --tell secrets set anthropic-api-key.work; on macOS the Keychain item devhub.anthropic-api-key.work). When the API refuses the key in use for want of credit, Agents on the API go on with the next key; only when every key is refused is the API out. Independent of claude.accounts: credit belongs to a key's Console organization, not to a subscription. Empty: api_key_secret / api_key_env alone.",
+        example: '["work", "personal"]',
+      },
     ],
   },
   {
@@ -568,7 +586,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].hidden",
         type: "boolean (default false)",
         means:
-          "Kept out of the New Agent pickers and menus; [orchestrator.tiers] and the orchestrator can still use it.",
+          "Kept out of the New Agent pickers and menus; [orchestrator.purposes] and the orchestrator can still use it.",
         example: "true",
       },
       {
@@ -741,27 +759,12 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '{ CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" }',
       },
       {
-        key: "orchestrator.tier_limit_percent",
+        key: "orchestrator.usage_limit_percent",
         type: "number 1–100",
         default: "90",
         means:
-          "A provider whose usage window is at or over this percent is skipped by the tiers until it resets.",
+          "A provider whose usage window is at or over this percent is skipped by [orchestrator.purposes] until it resets.",
         example: "85",
-      },
-      {
-        key: "orchestrator.blocking_lanes",
-        type: "array of string (Project Status names)",
-        default: "[]",
-        means:
-          'The lanes in which the orchestrator may make a task wait. A gate (task gate new) may be added only for a task whose linked Issues and pull requests are all in one of these lanes or in a quiet lane ([orchestrator.github] quiet_lanes); otherwise it is refused, and the orchestrator keeps working or escalates instead of waiting. A card in a blocking lane takes cmd: and external: gates only, so that what is waited for is clear (no time: clock gate, no lane-left:); a card in a quiet lane takes cmd:, external:, time: and lane-left:. A change to an Issue or pull request (changed:, checks-*:) is not waited on: it is notified as it is. A lane is the item\'s Status on a GitHub Project (the column it sits in on the board, or the Status field\'s option in the table view), as DevHub reads it for the Projects in [orchestrator.github] projects; to find the names, open the board and copy the column titles. Matched by name, ignoring case and surrounding space, on any Project the item is on. A card GitHub has not been read for yet is refused. Checked only when the gate is added: a gate already there stays when the card leaves the lane. Example: blocking_lanes = ["Waiting on review", "Blocked"].',
-        example: '["Waiting on review", "Blocked"]',
-      },
-      {
-        key: "orchestrator.in_progress_lane",
-        type: "string (a Project Status name)",
-        means:
-          "Where DevHub moves an Issue or pull request before work on its task starts or resumes while the item is in one of blocking_lanes: no worker works on an item in a blocking lane, so every start (agent new / issue assign --task, agent resume, agent send to an idle worker, a queued start, your own resume) first sets the item's Status on that Project to this lane, which meets the gates that waited on it leaving the lane, logs the move, and then starts. Unset, or the move fails, the start is refused, saying why. The option is matched by name, ignoring case, on the item's Project. Needs the gh token to have the project scope (gh auth refresh -s project); read:project only reads. Example: in_progress_lane = \"In Progress\".",
-        example: '"In Progress"',
       },
       {
         key: "orchestrator.event_prompt",
@@ -784,19 +787,19 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '["*", "!timer.*"]',
       },
       {
-        key: "orchestrator.saving_interval",
-        type: 'duration string >= 10s ("90s", "5m", "10m")',
-        default: '"5m"',
+        key: "orchestrator.permissions",
+        type: 'string array of devhub --tell command prefixes ("agent stop", "task")',
+        default: JSON.stringify(DEFAULT_ORCHESTRATOR_PERMISSIONS),
         means:
-          "In saving mode, the event queue's top delivery (by plan order) goes every this.",
-        example: '"10m"',
+          "What the orchestrator may run without asking you: DevHub says this permission in your place in the first message of every orchestrator session (and as Claude --allowedTools rules). Irreversible operations (delete, force, push, merge, release, deploy, publish) are never granted.",
+        example: '["agent new", "agent stop", "escalation answer", "task"]',
       },
       {
         key: "orchestrator.saving_threshold",
         type: "number 1-100 (percent)",
         default: "80",
         means:
-          "Full switches to saving at this percent of any plan window, back after it resets.",
+          "Full switches to saving at this percent of any plan window, back after it resets. Saving is full with lower concurrency (at most 2 handlers and 2 running tasks); nothing else differs.",
         example: "70",
       },
       {
@@ -834,41 +837,71 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
-    header: '[orchestrator.tiers] <trait> = "<profile id>" or ["<id>", …]',
-    docs: "docs/orchestrator.md#traits-orchestratortiers",
+    header: '[orchestrator.purposes] <purpose> = ["<profile id>", …]',
+    docs: "docs/orchestrator.md#purposes-orchestratorpurposes",
+    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list, then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). The old `[orchestrator.tiers]` is refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["claude-haiku"]\ngate_checker = ["claude-haiku", "codex-mini"]\nhandler = ["claude-max", "codex-pro"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n```',
     keys: [
       {
-        key: "orchestrator.tiers.ultralight",
+        key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Trivial text steps with no tools: DevHub picks the open escalations a worded answer touches (skipped when unset), and text-only workers. Falls back to light for workers. The first usable profile (not near its limit, installed) starts each new session.",
+          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches (skipped when unset: no fallback for that step), and text-only workers (--purpose quick_text). Falls back to chore, then handler (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
-        key: "orchestrator.tiers.light",
+        key: "orchestrator.purposes.gate_checker",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Bounded agent work with tools: every gate.check delivery, light workers. Unset: standard. The first usable profile (not near its limit, installed) starts each new session.",
+          "The handler of a delivery of gate.check events only. Falls back to chore, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
-        key: "orchestrator.tiers.standard",
+        key: "orchestrator.purposes.handler",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "The floor for anything acting for the person: every other handler, and a worker without --tier/--profile. Unset: [orchestrator] model. The first usable profile (not near its limit, installed) starts each new session.",
+          "Every other event handler (fork or scratch), acting for the person: the floor every purpose falls back to. Unset: [orchestrator] model (the router's own launch). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
-        key: "orchestrator.tiers.deep",
+        key: "orchestrator.purposes.chore",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Design and hard investigation workers (--tier deep). Unset: standard. The first usable profile (not near its limit, installed) starts each new session.",
+          "Workers on a simple, mechanical chore (--purpose chore). Falls back to handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.purposes.research",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Workers that investigate and report, changing no code (--purpose research). Falls back to solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.purposes.solver",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Workers that implement (--purpose solver); also a worker started without --purpose or --profile. Falls back to handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.purposes.review_light",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Workers reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+        example: '["claude"]',
+      },
+      {
+        key: "orchestrator.purposes.review_deep",
+        type: "a GUI profile's id, or a list of them by priority",
+        means:
+          "Workers reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
     ],
   },
   {
     header: "[orchestrator.github]",
+    note: 'The two lane lists share one shape and one matching (per board; by the option id when given, else by name exactly):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\nquiet_lanes = [{ project = "my-org/7", status = "ほぼ完了" }]\nblocked_lanes = [\n  { project = "my-org/7", status = "Waiting on review" },\n  { project = "my-org/7", status = "Blocked", option = "f75ad846" },\n]\n```',
     keys: [
       {
         key: "orchestrator.github.projects",
@@ -889,7 +922,8 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.github.quiet_lanes",
         type: "array of { project, status, option? }",
         default: "[]",
-        means: 'Lanes where the person parks cards ("Lane gates").',
+        means:
+          "Lanes where the person parks cards. A card (an Issue or pull request of a task's card tree) in one is parked. A task whose open cards are only parked or not assigned to the person (or closed) waits by itself: no not_blocked nudge and no run-queue place, shown as 寝かせ中 / 担当が他の人; its other notices (failing checks, unresolved threads, all closed, an overdue gate) still come. One workable card (open, assigned to the person, in no blocked or quiet lane) and it is driven as before.",
         example: '[{ project = "my-org/7", status = "ほぼ完了" }]',
       },
       {
@@ -908,6 +942,33 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.github.quiet_lanes[].option",
         type: "string",
         means: "The option's id, when picked in Settings.",
+        example: '"f75ad846"',
+      },
+      {
+        key: "orchestrator.github.blocked_lanes",
+        type: "array of { project, status, option? }",
+        default: "[]",
+        means:
+          'The blocked lanes, per board, in the same shape as quiet_lanes (renamed from blocking_lanes, which is refused). A card in one is blocked. A task is blocked when every card of its lane set (its Issues and pull requests, and the ones GitHub relates to them) is blocked or closed and one is blocked: it waits on its gates. A gate (task gate new) may be added only for a blocked task or one with no card; it takes cmd:, external:, time: or changed: (changed: only on an Issue or pull request outside the task\'s own cards), and --expect. Kept on every reading: a blocked task with no open gate is said to the orchestrator (blocked_no_gate), and a task no longer blocked has its gates taken off. DevHub never moves a card (a lane is changed on GitHub), and the agents of a blocked task start and run as on any other; while one is at work the task is 処理中 and blocked_no_gate is not said. A lane is the item\'s Status on a GitHub Project (the column it sits in on the board), as DevHub reads it for the Projects in projects; pick them in Settings, or copy the column titles. Matched as quiet_lanes is: on that board only, by the option id when both have one, else by name exactly. Example: blocked_lanes = [{ project = "my-org/7", status = "Blocked" }].',
+        example: '[{ project = "my-org/7", status = "Blocked" }]',
+      },
+      {
+        key: "orchestrator.github.blocked_lanes[].project",
+        type: 'string "OWNER/NUMBER" (required)',
+        means: "The board, as projects names it.",
+        example: '"my-org/7"',
+      },
+      {
+        key: "orchestrator.github.blocked_lanes[].status",
+        type: "string (required)",
+        means: "The Status option's name, exactly as the board shows it.",
+        example: '"Blocked"',
+      },
+      {
+        key: "orchestrator.github.blocked_lanes[].option",
+        type: "string",
+        means:
+          "The option's id, when picked in Settings: matched first, so a renamed lane still matches.",
         example: '"f75ad846"',
       },
     ],

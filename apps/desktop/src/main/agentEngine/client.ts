@@ -126,6 +126,10 @@ export interface ConversationServices {
 	instructions(): string | undefined;
 	/** The SDK backend's launch for a Claude Agent on API billing now; absent or undefined: the CLI. */
 	backend?(): SdkLaunch | undefined;
+	/** What a Claude Agent's CLI starts with on top of its profile now, for `session`; absent or undefined: nothing. */
+	launchEnv?(
+		session: string | undefined,
+	): Readonly<Record<string, string>> | undefined;
 }
 
 export interface EngineClientOptions {
@@ -476,6 +480,9 @@ export class EngineClient {
 				const prepared = await proxy.services.prepareHost();
 				proxy.instructions = prepared.instructions;
 				value = prepared;
+			} else if (question.kind === "launch-env") {
+				value =
+					proxy.services.launchEnv?.(question.session ?? undefined) ?? null;
 			} else if (question.kind === "backend") {
 				value = proxy.services.backend?.() ?? null;
 			} else if (question.kind === "journal") {

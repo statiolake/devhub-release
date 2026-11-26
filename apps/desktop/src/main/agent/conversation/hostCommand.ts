@@ -173,6 +173,12 @@ export function guiAgentCli(
 	}
 }
 
+/** The session a Claude argv resumes (`--resume <id>`), if any. */
+export function resumedId(args: readonly string[]): string | undefined {
+	const at = args.lastIndexOf("--resume");
+	return at === -1 ? undefined : args[at + 1];
+}
+
 /**
  * `opencode acp` for a GUI Agent: the Agent Client Protocol on stdio, the
  * profile's own arguments after it, for `acp`'s options (`--pure`,

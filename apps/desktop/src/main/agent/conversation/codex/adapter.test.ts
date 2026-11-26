@@ -463,6 +463,113 @@ describe("the handshake", () => {
 	});
 });
 
+describe("a fork of another thread", () => {
+	const PARENT = "parent-thread-0000";
+
+	it("forks the thread it is given (thread/fork), draws the parent's past as its own, and a restart resumes the fork, not the parent", () => {
+		const harness = new Harness({
+			...OPTIONS,
+			resumeThreadId: undefined,
+			forkThreadId: PARENT,
+		});
+		harness.start();
+		const handshake = fixture("handshake.handwritten.ndjson");
+		harness.receive(handshake[0]!);
+		harness.receive(handshake[1]!);
+		expect(harness.lastWrite()).toEqual({
+			id: 2,
+			method: "thread/fork",
+			params: { threadId: PARENT, cwd: CWD },
+		});
+		// app-server answers with a new thread (the fixture's MAIN) that
+		// carries the parent's turns.
+		const opened = JSON.parse(handshake[2]!) as {
+			result: { thread: { id: string; turns: unknown[] } };
+		};
+		expect(opened.result.thread.id).toBe(MAIN);
+		opened.result.thread.turns = [
+			{
+				id: "parent-turn",
+				items: [
+					{
+						type: "userMessage",
+						id: "parent-user",
+						clientId: null,
+						content: [
+							{ type: "text", text: "from the parent", text_elements: [] },
+						],
+					},
+				],
+				itemsView: "full",
+				status: "completed",
+				error: null,
+				startedAt: null,
+				completedAt: null,
+				durationMs: 5,
+			},
+		];
+		harness.receive(opened);
+		expect(outline(harness.transcript)).toEqual([
+			"user(person): from the parent",
+			"turn-end completed 5ms",
+		]);
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+
+		// The fork is this conversation's thread now: a new server resumes it.
+		expect(harness.adapter.restart().kind).toBe("restart");
+		const before = harness.written.length;
+		harness.receive(RESTART_MARK);
+		const [initialize] = harness.writesSince(before) as { id: number }[];
+		const parsed = handshake.map((line) => JSON.parse(line) as { id?: number });
+		harness.receive({ ...parsed[0], id: initialize!.id });
+		const [, account] = harness.writesSince(before + 1) as { id: number }[];
+		harness.receive({ ...parsed[1], id: account!.id });
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/resume",
+			params: { threadId: MAIN, cwd: CWD },
+		});
+	});
+
+	it("resumes rather than forks when it is given a thread to resume", () => {
+		const harness = new Harness({
+			...OPTIONS,
+			resumeThreadId: MAIN,
+			forkThreadId: PARENT,
+		});
+		harness.start();
+		const handshake = fixture("handshake.handwritten.ndjson");
+		harness.receive(handshake[0]!);
+		harness.receive(handshake[1]!);
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/resume",
+			params: { threadId: MAIN },
+		});
+	});
+
+	it("is broken, saying why, when app-server refuses the fork", () => {
+		const harness = new Harness({
+			...OPTIONS,
+			resumeThreadId: undefined,
+			forkThreadId: PARENT,
+		});
+		harness.start();
+		const handshake = fixture("handshake.handwritten.ndjson");
+		harness.receive(handshake[0]!);
+		harness.receive(handshake[1]!);
+		harness.receive({
+			id: 2,
+			error: { code: -32600, message: "no rollout found for thread id" },
+		});
+		expect(harness.transcript.state).toEqual({
+			phase: "broken",
+			failure: {
+				code: "refused",
+				detail: "thread/fork failed: no rollout found for thread id (-32600)",
+			},
+		});
+	});
+});
+
 describe("a turn", () => {
 	it("sends each skill the words mention after $ as that skill, beside the words", () => {
 		const harness = ready();

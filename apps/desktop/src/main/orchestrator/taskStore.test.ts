@@ -22,6 +22,34 @@ function folder(files: Record<string, unknown> = {}): string {
 }
 
 describe("the task store on disk", () => {
+	it("deletes a stored lane gate (lane-left:) on load, and says so once", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		const task = store.createTask({ title: "A" }, 1);
+		store.flush();
+		const file = JSON.parse(
+			readFileSync(join(dir, "orchestrator-tasks.json"), "utf8"),
+		) as Record<string, unknown>;
+		file["gates"] = [
+			{
+				id: 1,
+				conditions: [
+					{ kind: "lane-left", item: "https://github.com/acme/app/issues/1" },
+				],
+				by: { kind: "party", name: "human" },
+				createdAt: 1,
+			},
+		];
+		file["edges"] = [{ from: "g1", to: `t${String(task.id)}` }];
+		file["nextGate"] = 2;
+		writeFileSync(join(dir, "orchestrator-tasks.json"), JSON.stringify(file));
+		const loaded = TaskStore.load(dir);
+		expect(loaded.migrated).toMatch(/gate=1 \(lane-left:\) deleted on load/u);
+		expect(loaded.store.gates()).toEqual([]);
+		expect(loaded.store.file.edges).toEqual([]);
+		expect(TaskStore.load(dir).migrated).toBeUndefined();
+	});
+
 	it("starts empty with nothing there, and keeps every change", () => {
 		const dir = folder();
 		const { store, refused, migrated } = TaskStore.load(dir);

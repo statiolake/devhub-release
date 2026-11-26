@@ -117,14 +117,14 @@ describe("the failure on screen", () => {
     });
 
     raise({
-      code: "native_unavailable",
-      summary: "The native app shell is unavailable.",
+      code: "unexpected_failure",
+      summary: "DevHub could not finish what it was doing.",
       module: "app",
       timestampMs: 1,
       runtimeVersion: "test",
       actions: ["retry"],
     });
-    expect(alert()).toContain("The native app shell is unavailable.");
+    expect(alert()).toContain("DevHub could not finish what it was doing.");
   });
 
   it("keeps a dismissed failure away when it comes back in other words", async () => {

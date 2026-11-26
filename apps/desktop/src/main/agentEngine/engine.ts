@@ -39,7 +39,7 @@ import {
 	openedLater,
 	type ConversationHost,
 } from "../agent/conversation/conversation.js";
-import { guiAgentCli } from "../agent/conversation/hostCommand.js";
+import { guiAgentCli, resumedId } from "../agent/conversation/hostCommand.js";
 import {
 	sdkBackendCommand,
 	type SdkLaunch,
@@ -226,8 +226,17 @@ export class ConversationEngine {
 					return hostOn(
 						new HostLink(this.#options.localRuntime(), prepared.directory),
 						async (session) => {
-							const cli = guiAgentCli(profile, session);
-							if (spec.kind !== "claude") return cli;
+							const plain = guiAgentCli(profile, session);
+							if (spec.kind !== "claude") return plain;
+							// Asked at each start: a move to another account is a restart.
+							const env = (await this.#ask(agentId, {
+								kind: "launch-env",
+								session: resumedId(plain.args) ?? null,
+							})) as Readonly<Record<string, string>> | null;
+							const cli =
+								env === null
+									? plain
+									: { ...plain, env: { ...plain.env, ...env } };
 							// Asked at each start: a switch of backend is a restart.
 							const sdk = (await this.#ask(agentId, {
 								kind: "backend",
@@ -250,6 +259,7 @@ export class ConversationEngine {
 							clientVersion: spec.clientVersion,
 							cwd: spec.cwd,
 							resumeThreadId: spec.resumeThreadId,
+							forkThreadId: spec.forkThreadId,
 							developerInstructions: () => opened.instructions,
 						});
 		const conversation = new AgentConversation(

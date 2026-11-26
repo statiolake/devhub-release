@@ -126,8 +126,8 @@ export function apiUsable(
 /**
  * The order: subscription, then API (below the limit), then extra usage, then
  * API (below the limit). For one Claude Agent, which has no other profile.
- * Tier sessions apply it across profiles: every plan of the chain first, then
- * this order's paid routes (`paidRouteFrom`, `model/tierUsability.ts`).
+ * Purpose sessions apply it across profiles: every plan of the chain first, then
+ * this order's paid routes (`paidRouteFrom`, `model/purposeUsability.ts`).
  */
 export function billingChoice(facts: BillingFacts): BillingChoice {
 	if (!facts.windowFull) return "subscription";
@@ -243,6 +243,8 @@ export interface BillingAgent {
 	readonly limitStop: { readonly resetsAt: number | undefined } | undefined;
 	/** Its latest turn was refused: the organization has no API credit left. */
 	readonly creditStop?: boolean;
+	/** The profile it was started with (`claudeAccounts.ts`). */
+	readonly profile?: string;
 }
 
 /** A Claude session on a machine: where a period's requests are written. */
@@ -450,7 +452,7 @@ export class ClaudeBilling {
 	 * Whether the API key may be used now: `api_switch` on, a key readable and
 	 * the hard monthly limit allowing it (`apiAllowance`: a limit above $0 and
 	 * this month's spend known and below it). The one test both `billingChoice`
-	 * and the tiers' paid pass (`viaApi`, `tierUsability.ts`) go by.
+	 * and the purposes' paid pass (`viaApi`, `purposeUsability.ts`) go by.
 	 */
 	apiUsable(): boolean {
 		return apiUsable(this.facts());

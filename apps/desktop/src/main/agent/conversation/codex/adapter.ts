@@ -182,6 +182,7 @@ import type { SkillsListParams } from "./protocol/v2/SkillsListParams.js";
 import type { ListMcpServerStatusParams } from "./protocol/v2/ListMcpServerStatusParams.js";
 import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.js";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
+import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
 import type { ThreadResumeParams } from "./protocol/v2/ThreadResumeParams.js";
 import type { ThreadRevertParams } from "./protocol/v2/ThreadRevertParams.js";
 import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
@@ -198,6 +199,14 @@ export interface CodexAdapterOptions {
 	readonly cwd: string;
 	/** Continue this thread (`thread/resume`) instead of starting one. */
 	readonly resumeThreadId: string | undefined;
+	/**
+	 * Start as a fork of this thread (`thread/fork`): a new thread with the
+	 * other's history, which is left as it was — Codex's equivalent of
+	 * Claude's `--resume <session> --fork-session`. Once open, the fork is
+	 * this conversation's own thread: a restart resumes it, never forks
+	 * again. Ignored with `resumeThreadId`.
+	 */
+	readonly forkThreadId?: string | undefined;
 	/**
 	 * DevHub's own instructions for the thread (the `/devhub` skill's pointer,
 	 * `agent/devhubSkill.ts`), sent with `thread/start` and `thread/resume`.
@@ -326,6 +335,7 @@ type ClientMethod =
 	| "account/read"
 	| "thread/start"
 	| "thread/resume"
+	| "thread/fork"
 	| "thread/revert"
 	| "model/list"
 	| "skills/list"
@@ -340,6 +350,7 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 	"account/read",
 	"thread/start",
 	"thread/resume",
+	"thread/fork",
 	"thread/revert",
 	"model/list",
 	"skills/list",
@@ -1083,7 +1094,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 		const threadOpen =
 			this.sentMethods.has("thread/start") ||
-			this.sentMethods.has("thread/resume");
+			this.sentMethods.has("thread/resume") ||
+			this.sentMethods.has("thread/fork");
 		this.sentMethods.add(message.method);
 		if (message.id === undefined) return;
 		// Not a switch: the thread drawn, opened again on a server that
@@ -1354,7 +1366,8 @@ export class CodexAdapter implements ProtocolAdapter {
 				return this.openThread();
 			}
 			case "thread/start":
-			case "thread/resume": {
+			case "thread/resume":
+			case "thread/fork": {
 				const opened = threadOpenedResponse(this.reader, result);
 				// A switch on the same server is a journal's from before
 				// `/resume` started the server again (`resumeSession`).
@@ -1457,6 +1470,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "initialize":
 			case "thread/start":
 			case "thread/resume":
+			case "thread/fork":
 				this.broken = true;
 				return this.setState({
 					phase: "broken",
@@ -1552,10 +1566,20 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.resuming?.to ?? this.mainThread ?? this.options.resumeThreadId;
 		if (
 			this.sentMethods.has("thread/start") ||
-			this.sentMethods.has("thread/resume")
+			this.sentMethods.has("thread/resume") ||
+			this.sentMethods.has("thread/fork")
 		)
 			return;
-		if (resumeThreadId === undefined) {
+		const forkThreadId = this.options.forkThreadId;
+		if (resumeThreadId === undefined && forkThreadId !== undefined) {
+			// The parent's history comes back in the response, drawn as this
+			// thread's own; the parent is not touched.
+			this.call("thread/fork", {
+				threadId: forkThreadId,
+				cwd,
+				...instructions,
+			} satisfies ThreadForkParams);
+		} else if (resumeThreadId === undefined) {
 			this.call("thread/start", {
 				cwd,
 				...instructions,

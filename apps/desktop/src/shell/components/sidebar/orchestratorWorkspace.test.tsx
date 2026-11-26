@@ -194,7 +194,7 @@ describe("the Orchestrator row's Workspace", () => {
     expect(
       within(group).getByRole("button", { name: /^researcher/u }),
     ).toBeVisible();
-    fireEvent.click(within(group).getByRole("button", { name: "待機, 1" }));
+    fireEvent.click(within(group).getByRole("button", { name: "Waiting, 1" }));
     expect(
       within(group).getByRole("button", { name: /^reviewer/u }),
     ).toBeVisible();
@@ -239,10 +239,10 @@ describe("the Orchestrator row's Workspace", () => {
       expect.objectContaining({
         items: [
           { id: "show-editor", label: "Show Editor" },
-          { id: "restart-orchestrator", label: "オーケストレーターを再起動" },
+          { id: "restart-orchestrator", label: "Restart the orchestrator" },
           {
             id: "clean-restart-orchestrator",
-            label: "オーケストレーターをクリーン再起動…",
+            label: "Clean-restart the orchestrator…",
             separatorBefore: true,
           },
         ],

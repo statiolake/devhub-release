@@ -683,7 +683,7 @@ describe("a refusal the model raises", () => {
     // is drawn as the catch-all rather than under a title it was never given.
     expect(
       errorWire(new DomainError(DomainErrorCode.WorkspaceClosing)).code,
-    ).toBe("native_unavailable");
+    ).toBe("unexpected_failure");
   });
 
   it("includes a wire intent that carries no command", () => {
@@ -697,15 +697,15 @@ describe("a refusal the model raises", () => {
 describe("a failure DevHub did not expect", () => {
   it("is drawn as the app shell's catch-all with its message as the detail", () => {
     expect(errorWire(new Error("boom"))).toMatchObject({
-      code: "native_unavailable",
-      summary: "The native app shell is unavailable.",
+      code: "unexpected_failure",
+      summary: "DevHub could not finish what it was doing.",
       detail: "boom",
     });
   });
 
   it("becomes a named failure under that catch-all at a boundary", () => {
     expect(errorWire(namedFailure(new Error("boom")))).toMatchObject({
-      code: "native_unavailable",
+      code: "unexpected_failure",
       detail: "boom",
     });
   });

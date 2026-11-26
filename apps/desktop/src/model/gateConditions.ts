@@ -30,20 +30,11 @@
  *   is asked whether it came (`gate.check`), and answers `task gate pass`
  *   or `task gate wait --note` (`checkedGate`).
  *
- * - **A card in a quiet lane**: `lane-left:` an item on a registered
- *   Project (`owner/repo#N` or its URL), met whenever it is not in one of
- *   the person's quiet lanes (`[orchestrator.github] quiet_lanes`) as
- *   read: it left, it never was, it is off the Project, or it closed. A
- *   **lane gate** (`lane-left:` alone) parks a task the person parked on
- *   the board: refused when an item is not in a quiet lane as last read,
- *   and met on the next read when one slipped through. Its satisfier is
- *   the person (the default `--by`); it is never asked about or stalled.
- *
  * Several on one gate are any of: the first one met satisfies it, once.
  * Another task is not a condition: it is a plain edge (`task after`).
  *
  * **Who satisfies it** (`Satisfier`) is required: an agent, a task, or a
- * named party outside DevHub (`human: review`, `upstream maintainer`); a
+ * named party outside DevHub (`upstream maintainer`; never the person by `--by`); a
  * gate of times only is the clock's. It is who a stalled gate's nudge is
  * about (`plan.ts`, root causes).
  *
@@ -70,7 +61,13 @@ const OLD_ITEM_KINDS = [
 ] as const;
 
 /** Every kind a gate takes, as a refusal lists them. */
-export const GATE_KINDS = ["cmd", "time", "external", "lane-left"] as const;
+export const GATE_KINDS = ["cmd", "time", "external", "changed"] as const;
+
+/**
+ * Which kinds a gate takes (`Plan.gateRefusal`): what a refusal says.
+ */
+export const GATE_LANE_KINDS =
+  "A gate takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards).";
 
 /**
  * What of an item a `changed:` condition compares, as read: everything
@@ -115,14 +112,6 @@ export type GateCondition =
       readonly kind: "external";
       /** What is waited for, in words: only its satisfier can say it came. */
       readonly what: string;
-    }
-  | {
-      /** A lane gate's: the item is not in a quiet lane (left, or never was). */
-      readonly kind: "lane-left";
-      /** Its GitHub URL, canonical. */
-      readonly item: string;
-      /** The quiet lane it was in when the gate was made, by name (`ほぼ完了`). */
-      readonly lane?: string;
     };
 
 /** Who makes a gate true: whom its stalled nudge is about. */
@@ -130,7 +119,7 @@ export type Satisfier =
   | { readonly kind: "task"; readonly task: number }
   | { readonly kind: "agent"; readonly agentId: string; readonly name?: string }
   | {
-      /** Outside DevHub: `human: review`, `upstream maintainer`. */
+      /** Outside DevHub: `upstream maintainer`; never the person. */
       readonly kind: "party";
       readonly name: string;
     }
@@ -197,7 +186,7 @@ const PULL_KINDS: ReadonlySet<string> = new Set([
  */
 export function gateItemUrl(
   text: string,
-  kind: GateItemKind | "changed" | "lane-left",
+  kind: GateItemKind | "changed",
 ): string {
   const trimmed = text.trim();
   const short = /^([\w.-]+)\/([\w.-]+)#(\d+)$/u.exec(trimmed);
@@ -214,11 +203,6 @@ export function gateItemUrl(
   if (PULL_KINDS.has(kind) && url[3] !== "pull")
     refuse(`${kind}: ${JSON.stringify(text)} is an Issue, not a pull request.`);
   return `https://github.com/${url[1]!}/${url[2]!}/${url[3]!}/${url[4]!}`;
-}
-
-/** A `lane-left:` item's canonical URL: `owner/repo#N` is read as an Issue. */
-function laneItemUrl(text: string): string {
-  return gateItemUrl(text, "lane-left");
 }
 
 /** One `--until` of `task gate new`, as given; refused, with the kinds, when it does not read. */
@@ -239,18 +223,18 @@ export function parseGateCondition(
       refuse(`external: is at most ${String(EXTERNAL_LIMIT)} characters.`);
     return { kind: "external", what: unquoted };
   }
-  if (kind === "lane-left") {
-    if (rest.trim() === "")
-      refuse("lane-left: needs an item (lane-left:owner/repo#N, or its URL).");
-    return { kind: "lane-left", item: laneItemUrl(rest) };
-  }
-  if (
-    kind === "changed" ||
-    kind === "checks-passed" ||
-    kind === "checks-failed"
-  )
+  if (kind === "lane-left")
     refuse(
-      `--until ${JSON.stringify(text)}: ${kind}: is gone. A change to an Issue or a pull request (a comment, a review, checks, a merge) is notified as it is, with or without a gate: do not wait for it. A gate is cmd:, external:, time: (a card in a quiet lane) or lane-left:.`,
+      `--until ${JSON.stringify(text)}: lane-left: is gone. A task whose cards are in a blocked lane waits on its gates; one whose cards are parked in a quiet lane is waiting by itself, with no gate. ${GATE_LANE_KINDS}`,
+    );
+  if (kind === "changed") {
+    if (rest.trim() === "")
+      refuse("changed: needs an item (changed:owner/repo#N, or its URL).");
+    return { kind: "changed", item: gateItemUrl(rest, "changed") };
+  }
+  if (kind === "checks-passed" || kind === "checks-failed")
+    refuse(
+      `--until ${JSON.stringify(text)}: ${kind}: is gone. A pull request's checks are notified as they settle, with or without a gate: do not wait for them. ${GATE_LANE_KINDS}`,
     );
   if ((OLD_ITEM_KINDS as readonly string[]).includes(kind))
     refuse(
@@ -290,7 +274,7 @@ export function parseSatisfier(text: string): Satisfier {
   const trimmed = text.trim();
   if (trimmed === "")
     refuse(
-      "--by names who satisfies the gate: an agent (agent=<id>), a task (task=7) or a party outside DevHub ('human: review', 'upstream maintainer').",
+      "--by names who satisfies the gate: an agent (agent=<id>), a task (task=7) or a party outside DevHub ('upstream maintainer', 'acme security team').",
     );
   const task = /^(?:task=|#|t)(\d{1,9})$/u.exec(trimmed);
   if (task !== null) return { kind: "task", task: Number(task[1]) };
@@ -299,10 +283,22 @@ export function parseSatisfier(text: string): Satisfier {
   if (trimmed === "clock") return { kind: "clock" };
   if ([...trimmed].length > PARTY_LIMIT)
     refuse(`--by is at most ${String(PARTY_LIMIT)} characters.`);
-  return { kind: "party", name: trimmed };
+  const party: Satisfier = { kind: "party", name: trimmed };
+  if (isPerson(party)) refuse(PERSON_GATE_REFUSAL);
+  return party;
 }
 
-/** `task=7`, `agent=1a2b3c4d`, `human: review`, `clock`: as a line says it. */
+/**
+ * Why `--by human` is refused: the orchestrator is the person's stand-in and
+ * judges as they would, and nobody waits on their own work. A gate is not on
+ * the person's board, so it would wait on them without their knowing
+ * (project-items#49). Work only the person can do is asked for with an
+ * escalation (project-items#48).
+ */
+export const PERSON_GATE_REFUSAL =
+  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — raise an escalation, which is on their board.";
+
+/** `task=7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {
   switch (by.kind) {
     case "task":
@@ -318,7 +314,9 @@ export function satisfierWords(by: Satisfier): string {
 
 /** Whether a party is the person (`human`, `human: review`, `人`). */
 export function isPerson(by: Satisfier): boolean {
-  return by.kind === "party" && /^(?:human|person|人)\b/iu.test(by.name);
+  return (
+    by.kind === "party" && /^(?:human|person|人)(?![a-z0-9_])/iu.test(by.name)
+  );
 }
 
 /** `acme/web#123`: an item URL as a line names it. */
@@ -358,8 +356,6 @@ export function conditionArg(condition: GateCondition): string {
       return `time:${new Date(condition.at).toISOString()}`;
     case "external":
       return shellWord(`external:'${condition.what}'`);
-    case "lane-left":
-      return `lane-left:${itemRef(condition.item)}`;
     default:
       return `${condition.kind}:${itemRef(condition.item)}`;
   }
@@ -388,8 +384,6 @@ export function conditionWords(condition: GateCondition): string {
       return `time ${new Date(condition.at).toISOString()}`;
     case "external":
       return `external '${cmdWords(condition.what)}'`;
-    case "lane-left":
-      return `lane-left ${itemRef(condition.item)}${condition.lane === undefined ? "" : ` (${condition.lane})`}`;
     default:
       return `${condition.kind} ${itemRef(condition.item)}`;
   }
@@ -431,10 +425,6 @@ export function conditionShort(condition: GateCondition): string {
     }
     case "external":
       return `「${cmdWords(condition.what).slice(0, 24)}」`;
-    case "lane-left": {
-      const number = /\/(\d+)$/u.exec(condition.item)?.[1] ?? "";
-      return `#${number} が${condition.lane === undefined ? "静観レーン" : `「${condition.lane}」`}から外れたら`;
-    }
     default: {
       const number = /\/(\d+)$/u.exec(condition.item)?.[1] ?? "";
       return `#${number} ${SHORT_WORDS[condition.kind]}`;
@@ -466,14 +456,12 @@ export function itemConditionMet(
 
 /**
  * Where a condition's target can be opened (the person: 「待つものの対象と
- * か url にできるのはして」): an Issue or a pull request (`changed:`,
- * `lane-left:`), a pull request's checks page (`checks-*:`), any URL in what
+ * か url にできるのはして」): an Issue or a pull request (`changed:`), a pull request's checks page (`checks-*:`), any URL in what
  * an `external:` waits for. None for a command or a time.
  */
 export function conditionUrls(condition: GateCondition): readonly string[] {
   switch (condition.kind) {
     case "changed":
-    case "lane-left":
       return [condition.item];
     case "checks-passed":
     case "checks-failed":
@@ -515,17 +503,6 @@ export function conditionFrom(value: unknown): GateCondition | undefined {
     const what = record["what"];
     return typeof what === "string" && what.trim() !== ""
       ? { kind, what }
-      : undefined;
-  }
-  if (kind === "lane-left") {
-    const item = record["item"];
-    const lane = record["lane"];
-    return typeof item === "string" && /^https:\/\/github\.com\//u.test(item)
-      ? {
-          kind,
-          item,
-          ...(typeof lane === "string" && lane !== "" ? { lane } : {}),
-        }
       : undefined;
   }
   const item = record["item"];

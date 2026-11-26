@@ -9,6 +9,35 @@
  * person, and as data for `--json`.
  */
 
+import {
+	LEADER,
+	memoAppended,
+	reviewApprovedMessage,
+	reviewBriefMessage,
+	reviewRejectedMessage,
+	reviewStuckMessage,
+	spoken,
+	TASK_LEADER,
+} from "../../orchestrator/workerMessages.js";
+import {
+	completionProblem,
+	findingsHistory,
+	isReviewPurpose,
+	latestRound,
+	recordVerdict,
+	reviewStateWords,
+	roundDone,
+	withDepth,
+	withReviewer,
+	withSkip,
+	type TaskReview,
+} from "../../../model/reviewLoop.js";
+import {
+	Confirmations,
+	confirmNotFound,
+	gateReconsiderWords,
+	sureLine,
+} from "./confirmations.js";
 import type { SecretStore } from "../../secrets/secretStore.js";
 import { readFile } from "node:fs/promises";
 import {
@@ -105,7 +134,10 @@ import {
 	type TaskAgent,
 	type TaskAgentPick,
 } from "../../../model/tasks.js";
-import { pollTimes, type Tier } from "../../../model/orchestratorSettings.js";
+import {
+	pollTimes,
+	type Purpose,
+} from "../../../model/orchestratorSettings.js";
 import {
 	type DecisionEffect,
 	type DecisionLog,
@@ -165,12 +197,12 @@ export interface TellProfile {
 	readonly presentations: readonly ("gui" | "tui")[];
 	/** A Claude profile's own `--model`; absent: its arguments name none. */
 	readonly model?: string;
-	/** `description`: what work it suits, for picking a worker's trait. */
+	/** `description`: what work it suits, for picking a worker's purpose. */
 	readonly description?: string;
 	/** `hidden`: not in the person's pickers (still startable here). */
 	readonly hidden?: true;
-	/** The traits (`[orchestrator.tiers]`) that list it. */
-	readonly tiers?: readonly string[];
+	/** The purposes (`[orchestrator.purposes]`) that list it. */
+	readonly purposes?: readonly string[];
 }
 
 /** An Issue action, as Assign Issue offers it. */
@@ -559,12 +591,12 @@ export interface TellPorts {
 	 */
 	setAgentManaged(agentId: string, managed: boolean): Promise<void>;
 	/**
-	 * `[orchestrator.tiers] standard`: the profile of agents started from the
+	 * `[orchestrator.purposes] solver`: the profile of agents started from the
 	 * orchestrator's side without `--profile`; undefined: none set.
 	 */
 	orchestratorAgentProfile?(): string | undefined;
-	/** The profile `[orchestrator.tiers]` gives `tier`, with its fallbacks (`tierProfile`). */
-	orchestratorTierProfile?(tier: Tier): string | undefined;
+	/** The profile `[orchestrator.purposes]` gives `purpose`, with its fallbacks (`purposeProfile`). */
+	orchestratorPurposeProfile?(purpose: Purpose): string | undefined;
 	/**
 	 * Put a workspace under the orchestrator's management, or take it out
 	 * (and its agents with it: `AppModel.setWorkspaceManaged`).
@@ -741,6 +773,8 @@ export interface TellNewEscalation {
 	readonly title: string;
 	readonly markdown: string;
 	readonly options: readonly string[];
+	/** A worker's question: held for the router's screening, by that worker. */
+	readonly screeningBy?: string;
 	readonly links: readonly string[];
 	/** What each link is, by the link as checked. */
 	readonly linkLabels?: Readonly<Record<string, string>>;
@@ -768,6 +802,8 @@ export interface TellNewEscalation {
 	readonly scopes?: readonly string[];
 	readonly branches?: readonly string[];
 	readonly after?: readonly number[];
+	/** `--replaces N`: N withdrawn as merged into this one, in the same step. */
+	readonly replaces?: number;
 	/** `--agent`: the contact agent, by full id. */
 	readonly agentId?: string;
 	/** `--review`: a review of a deliverable, kept on it (the person's call). */
@@ -853,6 +889,21 @@ export interface TellOrchestratorPorts {
 		remove: boolean,
 	): void;
 	newGate(request: TellNewGate): GateWire;
+	/**
+	 * `fn` (plan edits) run as a check: refused as it would be, nothing
+	 * written (`TaskStore.dryRun`). Whether it would have written.
+	 */
+	dryRun?(fn: () => void): boolean;
+	/**
+	 * The cards an operation needs, read from GitHub first when unread
+	 * (`OrchestratorService.readCards`); throws the reason when one cannot
+	 * be read (raised as a DevHub problem). Absent: nothing read.
+	 */
+	readCards?(request: {
+		readonly operation: string;
+		readonly tasks?: readonly number[];
+		readonly links?: readonly string[];
+	}): Promise<void>;
 	passGate(id: number, note: string | undefined): GateWire;
 	editGate(
 		id: number,
@@ -885,12 +936,6 @@ export interface TellOrchestratorPorts {
 	 * `scheduled` (tests of the CLI alone).
 	 */
 	admit?(task: number, via: string): boolean;
-	/**
-	 * Before a start of work on `task` (`via`): its items in a blocking lane
-	 * moved to the in-progress lane (`OrchestratorService.leaveBlockingLane`);
-	 * throws, in words, when that cannot be done. Absent: nothing moved.
-	 */
-	leaveBlockingLane?(task: number, via: string): Promise<void>;
 	/** `task gate wait`: checked, not met yet — what was checked. */
 	waitGate(id: number, note: string): GateWire;
 	removeGate(id: number): void;
@@ -898,6 +943,7 @@ export interface TellOrchestratorPorts {
 		id: number,
 		links: readonly string[],
 		labels?: Readonly<Record<string, string>>,
+		place?: { readonly under?: string; readonly notUnder?: string },
 	): TaskWire;
 	unlinkTask(id: number, links: readonly string[]): TaskWire;
 	/** Bound (by full id): each leaves the other open task it was on. */
@@ -911,7 +957,19 @@ export interface TellOrchestratorPorts {
 	beginStart?(task: number | undefined): () => void;
 	/** The decision log (`orchestrator/decisions.ts`); undefined: none kept. */
 	decisions?(): DecisionLog | undefined;
-	completeTask(id: number, note: string | undefined): TaskWire;
+	/**
+	 * The review loop (`model/reviewLoop.ts`): task `id`'s record set.
+	 * Absent: this DevHub keeps no review loop (the review commands refuse).
+	 */
+	setReview?(id: number, review: TaskReview | undefined): TaskWire;
+	/** What a bound agent was started for (`--purpose`). */
+	notePurpose?(id: number, agentId: string, purpose: string): void;
+	/** A `review.*` record in the decision log. */
+	decideReview?(kind: string, task: number, text: string, by?: string): void;
+	/** The loop guard's question to the master (NG rounds at the limit). */
+	reviewDeadlock?(id: number): EscalationWire | undefined;
+	/** `task done`: raises the completion report; the person closes the task. */
+	reportDone(id: number, note: string | undefined): { readonly id: number };
 	/**
 	 * Every escalation: the open ones, and the answered and withdrawn ones
 	 * from the decision log.
@@ -924,6 +982,13 @@ export interface TellOrchestratorPorts {
 		change: { readonly agentId: string },
 	): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
+	/** `escalation release|return ID --reason …`: the router judges a worker's question. */
+	screen(
+		id: number,
+		verdict: "release" | "return",
+		by: string,
+		reason: string,
+	): EscalationWire;
 	/**
 	 * `escalation answer ID --option … --reason …`: DevHub's handler or
 	 * router answers for the person (`OrchestratorService.answerFor`).
@@ -1090,6 +1155,17 @@ const DIRECT_GUARDED: ReadonlySet<TellCommand["verb"]> = new Set([
 	"agent-rename",
 ]);
 
+/** A command held for its caller to confirm (`devhub --tell sure`). */
+export interface HeldCommand {
+	readonly command: TellCommand;
+	readonly caller: TellCaller;
+}
+
+/** A held command's check passed every refusal: it is held, not written. */
+class HeldForConfirm extends Error {
+	override readonly name = "HeldForConfirm";
+}
+
 /** What an outside caller with no `--as` is, in `TellMemory` and in answers. */
 export const OUTSIDE_LABEL = "external";
 
@@ -1198,6 +1274,11 @@ export interface TellSeen {
  *   snapshot (`observe`), so these are the app's clock, not the CLI's.
  */
 export class TellMemory {
+	/**
+	 * The gate creations agents were asked to confirm (`devhub --tell sure`):
+	 * in memory only, each agent's cleared when it ends (`observe`).
+	 */
+	readonly confirmations = new Confirmations<HeldCommand>();
 	readonly #seen = new Map<string, Map<string, TellSeen>>();
 	readonly #times = new Map<
 		string,
@@ -1231,6 +1312,9 @@ export class TellMemory {
 				continue;
 			}
 			if (known.status !== agent.status) {
+				// Its turn ended (or it stopped): what it was asked to confirm goes.
+				if (!/^(?:working|background)$/u.test(agent.status))
+					this.confirmations.clearAgent(agent.id);
 				known.status = agent.status;
 				known.since = now;
 				known.activityAt = now;
@@ -1242,6 +1326,8 @@ export class TellMemory {
 		}
 		for (const id of [...this.#times.keys()])
 			if (!live.has(id)) this.#times.delete(id);
+		for (const id of this.confirmations.agents())
+			if (!live.has(id)) this.confirmations.clearAgent(id);
 		for (const seen of this.#seen.values())
 			for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
 	}
@@ -1486,6 +1572,132 @@ export class TellService {
 		command: TellCommand,
 		caller: TellCaller | undefined,
 	): Promise<TellAnswer> {
+		if (command.verb === "sure") return this.sure(command.id, caller);
+		if (
+			!this.#confirmed &&
+			!this.#fromQueue &&
+			caller?.agentId !== undefined &&
+			caller.paneless !== true &&
+			this.ports.orchestrator.dryRun !== undefined
+		) {
+			const kinds = this.gateKinds(command);
+			if (kinds !== undefined)
+				return this.holdForConfirm(command, caller, kinds);
+		}
+		return this.runChecked(command, caller);
+	}
+
+	/** Set while `sure` runs the held command: it is not held again. */
+	#confirmed = false;
+	/** Set while a held command is checked: its write is not made. */
+	#checking = false;
+
+	/**
+	 * The condition kinds of the gate `command` adds, when it adds one
+	 * (`task gate new`, a gate put before work by `task after` / `task
+	 * before` / `task new --after g`); undefined for anything else.
+	 */
+	private gateKinds(command: TellCommand): readonly string[] | undefined {
+		const existing = (refs: readonly NodeRef[]) => {
+			const ids = new Set(
+				refs
+					.filter((ref) => ref.startsWith("g"))
+					.map((ref) => `g${ref.slice(1)}`),
+			);
+			if (ids.size === 0) return undefined;
+			return this.ports.orchestrator
+				.board()
+				.plan.gates.filter((gate) => ids.has(gate.ref))
+				.flatMap((gate) =>
+					gate.conditions.map((one) => one.words.split(" ")[0] ?? ""),
+				);
+		};
+		switch (command.verb) {
+			case "task-gate-new":
+				return command.until.map((one) => one.kind);
+			case "task-after":
+				return command.remove === true ? undefined : existing(command.refs);
+			case "task-before":
+				return command.remove === true ? undefined : existing(command.refs);
+			case "task-new":
+				return existing(command.after ?? []);
+			default:
+				return undefined;
+		}
+	}
+
+	/**
+	 * An agent's gate creation, checked in full and held, not written: the
+	 * second look at it, per kind, and the id `sure` takes.
+	 */
+	private async holdForConfirm(
+		command: TellCommand,
+		caller: TellCaller,
+		kinds: readonly string[],
+	): Promise<TellAnswer> {
+		this.#checking = true;
+		try {
+			await this.runChecked(command, caller);
+		} catch (error: unknown) {
+			if (!(error instanceof HeldForConfirm)) throw error;
+		} finally {
+			this.#checking = false;
+		}
+		const id = this.memory.confirmations.add(caller.agentId!, {
+			command,
+			caller,
+		});
+		const words = gateReconsiderWords(kinds);
+		return {
+			message: [
+				"ゲートはまだ作っていません (nothing was written).",
+				...words,
+				sureLine(id),
+			].join("\n"),
+			data: { confirm: id, prompts: words },
+		};
+	}
+
+	/**
+	 * `devhub --tell sure <id>`: the held command, run as it was asked (its
+	 * arguments, caller and context), checked again now; only by the agent
+	 * it was given to, once.
+	 */
+	private async sure(
+		id: string,
+		caller: TellCaller | undefined,
+	): Promise<TellAnswer> {
+		const taken = this.memory.confirmations.take(id, caller?.agentId);
+		if (taken.kind === "not_found") throw new Error(confirmNotFound(id));
+		if (taken.kind === "other_agent")
+			throw new Error(
+				`confirm id ${id} was given to another agent: only it may confirm it. Nothing was changed.`,
+			);
+		this.#confirmed = true;
+		try {
+			return await this.runChecked(taken.payload.command, taken.payload.caller);
+		} finally {
+			this.#confirmed = false;
+		}
+	}
+
+	/**
+	 * A plan edit that adds a gate: written, or — while a held command is
+	 * checked (`held`) — run as a dry run, its refusals thrown, nothing
+	 * written (`HeldForConfirm` once every check passed).
+	 */
+	private gateWrite<T>(fn: () => T): T {
+		if (!this.#checking) return fn();
+		this.ports.orchestrator.dryRun!(() => {
+			fn();
+		});
+		throw new HeldForConfirm();
+	}
+
+	private async runChecked(
+		command: TellCommand,
+		caller: TellCaller | undefined,
+	): Promise<TellAnswer> {
 		this.caller = caller;
 		// The rule table (`sessionContext.ts`): what the caller's role may
 		// do, refused before anything runs; an act on another subject than
@@ -1511,6 +1723,9 @@ export class TellService {
 				? caller.agentId
 				: undefined;
 		const before = handler === undefined ? undefined : this.beforeOf(command);
+		const needs = cardNeeds(command);
+		if (needs !== undefined && this.ports.orchestrator.readCards !== undefined)
+			await this.ports.orchestrator.readCards(needs);
 		try {
 			const answer = await this.execute(command, caller);
 			if (
@@ -1714,6 +1929,8 @@ export class TellService {
 	): Promise<TellAnswer> {
 		this.observe();
 		switch (command.verb) {
+			case "sure":
+				return this.sure(command.id, caller);
 			case "help":
 				return { message: TELL_USAGE, data: { usage: TELL_USAGE } };
 			case "skill": {
@@ -1855,6 +2072,15 @@ export class TellService {
 				return this.subjectStatus(command.ref);
 			case "escalation-new":
 				return this.raise(command);
+			case "review-done":
+				return this.reviewDone(command);
+			case "review-verdict":
+				return this.reviewVerdict(command);
+			case "review-depth":
+			case "review-skip":
+				return this.reviewChoice(command);
+			case "review-status":
+				return this.reviewStatus(command.task);
 			case "escalation-show":
 				return this.showEscalation(command.id);
 			case "attachment-add":
@@ -1873,6 +2099,56 @@ export class TellService {
 			}
 			case "escalation-answer":
 				return this.answerFor(command);
+			case "escalation-return":
+			case "escalation-release": {
+				const agentId = this.caller?.agentId;
+				if (
+					agentId === undefined ||
+					!(
+						this.callerIsOrchestrator() ||
+						this.callerIsFork() ||
+						this.sessionContext()?.role === "handler"
+					)
+				)
+					throw new Error(
+						"escalation return / release is the router's (or its handler's): a worker raises its question and waits for the verdict.",
+					);
+				const verdict =
+					command.verb === "escalation-return" ? "return" : "release";
+				if (verdict === "release") {
+					const one = this.escalation(command.id);
+					const reversible = one.recommendation?.reversible === true;
+					if (reversible && one.review !== true)
+						throw new Error(
+							`#${String(one.id)} can be undone and is not a completion review: answer it for the person (escalation answer, citing decisions search), or return it. Only an irreversible decision or a completion to accept goes to the person.`,
+						);
+					const problems = briefProblems({
+						title: one.title,
+						body: one.question.markdown,
+						links: one.links,
+						options: one.question.options ?? [],
+						review: one.review === true,
+						attachments: 0,
+					});
+					if (problems.length > 0)
+						throw new Error(
+							`#${String(one.id)} does not stand alone, so it is not passed to the person: return it instead (escalation return ${String(one.id)} --reason …). ${problems.join(" ")}`,
+						);
+				}
+				const done = this.ports.orchestrator.screen(
+					command.id,
+					verdict,
+					agentId,
+					command.reason,
+				);
+				return {
+					message:
+						verdict === "release"
+							? `#${String(done.id)} 「${done.title}」 is on the person's board now (${done.state}). Recorded in the decision log with your reason.`
+							: `#${String(done.id)} 「${done.title}」 was returned to its worker with your reason; it never reached the person. It rewrites it as a new escalation.`,
+					data: done,
+				};
+			}
 			case "escalation-withdraw": {
 				const withdrawn = this.ports.orchestrator.withdraw(
 					command.id,
@@ -1904,14 +2180,16 @@ export class TellService {
 			case "task-before": {
 				this.checkRev(command.id, command.rev);
 				const self: NodeRef = `t${String(command.id)}` as NodeRef;
-				this.ports.orchestrator.editEdges(
-					command.refs.map((ref) =>
-						command.verb === "task-after"
-							? { from: ref, to: self }
-							: { from: self, to: ref },
-					),
-					command.remove === true,
-				);
+				this.gateWrite(() => {
+					this.ports.orchestrator.editEdges(
+						command.refs.map((ref) =>
+							command.verb === "task-after"
+								? { from: ref, to: self }
+								: { from: self, to: ref },
+						),
+						command.remove === true,
+					);
+				});
 				const task = this.task(command.id);
 				return {
 					message: [
@@ -2004,19 +2282,22 @@ export class TellService {
 				};
 			}
 			case "task-gate-new": {
-				const gate = this.ports.orchestrator.newGate({
-					conditions: command.until,
-					by: command.by === undefined ? undefined : this.satisfier(command.by),
-					before: command.before,
-					...(command.after === undefined ? {} : { after: command.after }),
-					...(command.note === undefined ? {} : { note: command.note }),
-					...(command.expectMs === undefined
-						? {}
-						: { expectMs: command.expectMs }),
-					...(command.expectAt === undefined
-						? {}
-						: { expectAt: command.expectAt }),
-				});
+				const gate = this.gateWrite(() =>
+					this.ports.orchestrator.newGate({
+						conditions: command.until,
+						by:
+							command.by === undefined ? undefined : this.satisfier(command.by),
+						before: command.before,
+						...(command.after === undefined ? {} : { after: command.after }),
+						...(command.note === undefined ? {} : { note: command.note }),
+						...(command.expectMs === undefined
+							? {}
+							: { expectMs: command.expectMs }),
+						...(command.expectAt === undefined
+							? {}
+							: { expectAt: command.expectAt }),
+					}),
+				);
 				// Made on an item already closed: met at once, and nothing is
 				// waited for (a gate never watches a closed item).
 				const met = this.ports.orchestrator
@@ -2076,9 +2357,15 @@ export class TellService {
 					command.id,
 					links,
 					labelsFor(command.links, links, command.linkLabels).linkLabels,
+					{
+						...(command.under === undefined ? {} : { under: command.under }),
+						...(command.notUnder === undefined
+							? {}
+							: { notUnder: command.notUnder }),
+					},
 				);
 				return {
-					message: `${taskLine(task)}\nlinks: ${task.links.join(" ")}`,
+					message: `${taskLine(task)}\nlinks: ${task.links.join(" ")}${cardTreeWords(task)}`,
 					data: task,
 				};
 			}
@@ -2088,7 +2375,7 @@ export class TellService {
 					command.links,
 				);
 				return {
-					message: `${taskLine(task)}\nlinks: ${task.links.length === 0 ? "none" : task.links.join(" ")}`,
+					message: `${taskLine(task)}\nlinks: ${task.links.length === 0 ? "none" : task.links.join(" ")}${cardTreeWords(task)}`,
 					data: task,
 				};
 			}
@@ -2110,11 +2397,15 @@ export class TellService {
 			}
 			case "task-done": {
 				this.checkRev(command.id, command.rev);
-				const task = this.ports.orchestrator.completeTask(
+				this.refuseBeforeReview(command.id);
+				const report = this.ports.orchestrator.reportDone(
 					command.id,
 					command.note,
 				);
-				return { message: `Done: ${taskLine(task)}`, data: task };
+				return {
+					message: `Reported: esc=${String(report.id)} asks the person whether task=${String(command.id)} is complete. The task stays open until they answer 完了 (DevHub then closes it; nothing is merged for you: merge first, after the review's 完了); words from them come back to you to continue. Nothing more to do now.`,
+					data: { escalation: report.id, task: command.id },
+				};
 			}
 			case "task-show":
 				return this.showTask(command.id);
@@ -2298,6 +2589,17 @@ export class TellService {
 		return id !== undefined && this.ports.orchestrator.isFork?.(id) === true;
 	}
 
+	/**
+	 * `text` as the orchestrator side's sessions send it to an agent: said by
+	 * the role that speaks (the router the leader, a handler the task
+	 * leader). Anyone else's goes as written.
+	 */
+	private bySpeaker(text: string): string {
+		if (this.callerIsFork()) return spoken(TASK_LEADER, text);
+		if (this.callerIsOrchestrator()) return spoken(LEADER, text);
+		return text;
+	}
+
 	/** Whether the caller is the orchestrator agent itself. */
 	private callerIsOrchestrator(): boolean {
 		const id = this.caller?.agentId;
@@ -2441,20 +2743,24 @@ export class TellService {
 		if (problem !== undefined)
 			throw new Error(`task new refused: ${problem}. Nothing was made.`);
 		const links = await this.checkedLinks(command.links, "");
-		const task = this.ports.orchestrator.newTask({
-			title: command.title,
-			links,
-			...labelsFor(command.links, links, command.linkLabels),
-			...(command.memo === undefined ? {} : { memo: command.memo }),
-			...(command.after === undefined ? {} : { after: command.after }),
-			...(command.before === undefined ? {} : { before: command.before }),
-			...(command.deadline === undefined ? {} : { deadline: command.deadline }),
-			...(command.estimate === undefined
-				? {}
-				: { estimate: estimateOf(command.estimate) }),
-			...(command.scope === undefined ? {} : { scope: command.scope }),
-			...(command.rank === undefined ? {} : { rank: command.rank }),
-		});
+		const task = this.gateWrite(() =>
+			this.ports.orchestrator.newTask({
+				title: command.title,
+				links,
+				...labelsFor(command.links, links, command.linkLabels),
+				...(command.memo === undefined ? {} : { memo: command.memo }),
+				...(command.after === undefined ? {} : { after: command.after }),
+				...(command.before === undefined ? {} : { before: command.before }),
+				...(command.deadline === undefined
+					? {}
+					: { deadline: command.deadline }),
+				...(command.estimate === undefined
+					? {}
+					: { estimate: estimateOf(command.estimate) }),
+				...(command.scope === undefined ? {} : { scope: command.scope }),
+				...(command.rank === undefined ? {} : { rank: command.rank }),
+			}),
+		);
 		const order = this.ports.orchestrator.board().plan.run?.order ?? [];
 		const placed =
 			command.rank === undefined
@@ -2668,6 +2974,367 @@ export class TellService {
 		};
 	}
 
+	// --- the review loop (`model/reviewLoop.ts`) ------------------------------
+
+	/**
+	 * What a start from here records as its purpose: `--purpose`, else a
+	 * worker the orchestrator's side starts with neither flag (a solver).
+	 */
+	private startPurpose(
+		profile: string | undefined,
+		purpose: Purpose | undefined,
+	): string | undefined {
+		if (purpose !== undefined) return purpose;
+		if (profile !== undefined) return undefined;
+		return this.#fromQueue || this.callerIsOrchestratorSide()
+			? "solver"
+			: undefined;
+	}
+
+	/** The completion gate: refused, with why and what to do, before a review OK. */
+	private refuseBeforeReview(id: number): void {
+		const task = this.task(id);
+		const problem = completionProblem(task.id, task.agents, task.review);
+		if (problem !== undefined) throw new Error(problem);
+	}
+
+	private reviewPorts(): {
+		readonly setReview: NonNullable<TellOrchestratorPorts["setReview"]>;
+	} {
+		const setReview = this.ports.orchestrator.setReview;
+		if (setReview === undefined)
+			throw new Error("this DevHub keeps no review loop.");
+		return { setReview: setReview.bind(this.ports.orchestrator) };
+	}
+
+	/** The task a review command is about: given, the caller's context's, or the one it is bound to. */
+	private reviewTask(given: number | undefined): TaskWire {
+		const id =
+			given ??
+			this.sessionContext()?.task ??
+			(this.caller?.agentId === undefined
+				? undefined
+				: this.ports.orchestrator
+						.tasks()
+						.find(
+							(one) =>
+								one.status !== "done" &&
+								one.agents.some(
+									(agent) => agent.agentId === this.caller!.agentId,
+								),
+						)?.id);
+		if (id === undefined)
+			throw new Error(
+				"--task is required: the task this round of work is on (you are bound to none).",
+			);
+		const task = this.task(id);
+		if (task.status === "done")
+			throw new Error(
+				`task #${String(task.id)} is done: its review is closed.`,
+			);
+		return task;
+	}
+
+	/** Who acts, for the decision log. */
+	private actorWords(): string {
+		return (
+			this.caller?.agentId ??
+			this.caller?.label ??
+			(this.caller?.paneless === true ? "outside" : "the person")
+		);
+	}
+
+	/**
+	 * `text` to the task's agent `agentId`: queued when it is open, its
+	 * session resumed first when it stopped. The id it runs under now, or
+	 * undefined when it could not be reached.
+	 */
+	private async reachTaskAgent(
+		task: TaskWire,
+		agentId: string,
+		text: string,
+	): Promise<string | undefined> {
+		const live = this.ports
+			.workspaces()
+			.some((space) => space.agents.some((one) => one.id === agentId));
+		if (live) {
+			this.ports.queueText(agentId, text);
+			return agentId;
+		}
+		const entry = task.agents.find((one) => one.agentId === agentId);
+		if (entry === undefined || !entry.resumable) return undefined;
+		try {
+			const answer = await this.resumeAny({
+				verb: "agent-resume",
+				session: agentId,
+			});
+			const data = answer.data as { agentId?: string; queued?: boolean };
+			if (data.agentId === undefined) return undefined;
+			this.ports.queueText(data.agentId, text);
+			return data.agentId;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** The reviewer's brief for the latest round of `review` on `task`. */
+	private reviewBrief(task: TaskWire, review: TaskReview): string {
+		const round = latestRound(review)!;
+		const solver =
+			task.agents.find((one) => one.agentId === round.solverId) ??
+			[...task.agents].reverse().find((one) => !isReviewPurpose(one.purpose));
+		const history = findingsHistory(review);
+		return reviewBriefMessage({
+			task: { id: task.id, title: task.title },
+			round: round.round,
+			depth: review.depth,
+			...(task.request === undefined ? {} : { request: task.request.text }),
+			...(task.memo === undefined ? {} : { memo: task.memo.text }),
+			links: task.links,
+			...(solver?.branch === undefined ? {} : { branch: solver.branch }),
+			...(solver?.folder === undefined ? {} : { folder: solver.folder }),
+			...(round.note === undefined ? {} : { note: round.note }),
+			...(history === "" ? {} : { history }),
+		});
+	}
+
+	/**
+	 * A new reviewer member on the task, in the solver's Workspace (its
+	 * worktree), on the purpose of the review's depth. Its own session:
+	 * read-only is not enforced yet (`docs/orchestrator.md`, "The review loop").
+	 */
+	private async startReviewer(
+		task: TaskWire,
+		review: TaskReview,
+		brief: string,
+	): Promise<string> {
+		const round = latestRound(review)!;
+		const solver =
+			task.agents.find((one) => one.agentId === round.solverId) ??
+			[...task.agents].reverse().find((one) => !isReviewPurpose(one.purpose));
+		const spaces = this.ports.workspaces();
+		const workspace =
+			spaces.find(
+				(space) =>
+					solver?.workspaceId !== undefined && space.id === solver.workspaceId,
+			) ??
+			spaces.find(
+				(space) =>
+					solver?.folder !== undefined &&
+					space.root === solver.folder &&
+					(solver.machine === undefined || space.machine === solver.machine),
+			);
+		if (workspace === undefined)
+			throw new Error(
+				`task=${String(task.id)}'s solver has no open Workspace to review in: open it (workspace open) and say done again, or start the reviewer by hand (agent new --task ${String(task.id)} --purpose ${review.depth}).`,
+			);
+		const missing: string[] = [];
+		const profile = this.requiredProfile(
+			this.startProfile(undefined, review.depth, missing),
+			missing,
+		);
+		refuseMissing(missing);
+		const presentation = profile!.presentations.includes("gui")
+			? "gui"
+			: profile!.presentation;
+		return this.starting(task.id, async () => {
+			const agentId = await this.ports.createAgent(
+				workspace.id,
+				profile!.id,
+				presentation,
+				undefined,
+			);
+			this.ports.orchestrator.bindTask(task.id, [agentId]);
+			this.ports.orchestrator.notePurpose?.(task.id, agentId, review.depth);
+			await this.ports.renameAgent(agentId, `レビュー #${String(task.id)}`);
+			await this.ports.setAgentManaged(agentId, true);
+			this.ports.queueText(agentId, brief);
+			return agentId;
+		});
+	}
+
+	/** `review done`: a round of the work is done; the reviewer is asked. */
+	private async reviewDone(
+		command: Extract<TellCommand, { verb: "review-done" }>,
+	): Promise<TellAnswer> {
+		const { setReview } = this.reviewPorts();
+		const task = this.reviewTask(command.task);
+		const self = this.caller?.agentId;
+		if (self !== undefined && self === task.review?.reviewerId)
+			throw new Error(
+				"you are this task's reviewer: give your verdict with review verdict ok|ng, not review done.",
+			);
+		const next = roundDone(task.review, self, command.note, this.clock.now());
+		let saved = setReview(task.id, next);
+		const round = latestRound(next)!.round;
+		const brief = this.reviewBrief(saved, next);
+		let reviewer =
+			next.reviewerId === undefined
+				? undefined
+				: await this.reachTaskAgent(saved, next.reviewerId, brief);
+		const resumed = reviewer !== undefined;
+		if (reviewer === undefined) {
+			try {
+				reviewer = await this.startReviewer(saved, next, brief);
+			} catch (error: unknown) {
+				// Nothing reviews it: the round is not under review after all.
+				setReview(task.id, task.review);
+				throw error;
+			}
+		}
+		saved = setReview(task.id, withReviewer(next, reviewer));
+		this.ports.orchestrator.decideReview?.(
+			"review.round",
+			task.id,
+			`task=${String(task.id)} ラウンド ${String(round)} の実装完了 → ${resumed ? "同じレビュアーに再レビュー" : "レビュアーを起動"} (${reviewer}, ${next.depth})`,
+			self,
+		);
+		return {
+			message: `Round ${String(round)} of task=${String(task.id)} is under review: ${resumed ? "the same reviewer" : "a new reviewer"} (${reviewer}, ${next.depth}) has the brief. Its verdict comes back to you as a message from the task leader; nothing more to do until then.`,
+			data: { task: task.id, round, reviewer, resumed, review: saved.review },
+		};
+	}
+
+	/** `review verdict ok|ng`: the reviewer's verdict, routed. */
+	private async reviewVerdict(
+		command: Extract<TellCommand, { verb: "review-verdict" }>,
+	): Promise<TellAnswer> {
+		const { setReview } = this.reviewPorts();
+		const task = this.reviewTask(command.task);
+		const self = this.caller?.agentId;
+		const reviewer = task.review?.reviewerId;
+		if (
+			self !== undefined &&
+			reviewer !== undefined &&
+			self !== reviewer &&
+			!this.callerIsOrchestratorSide()
+		)
+			throw new Error(
+				`only task=${String(task.id)}'s reviewer (${reviewer}) gives the verdict.`,
+			);
+		const outcome = recordVerdict(
+			task.review,
+			command.verdict,
+			command.findings,
+			this.clock.now(),
+		);
+		const saved = setReview(task.id, outcome.review);
+		const round = latestRound(outcome.review)!;
+		const about = { id: task.id, title: task.title };
+		this.ports.orchestrator.decideReview?.(
+			"review.verdict",
+			task.id,
+			`task=${String(task.id)} ラウンド ${String(round.round)}: ${command.verdict === "ok" ? "OK" : `NG${round.findings === undefined ? "" : ` — ${round.findings.slice(0, 300)}`}`}`,
+			self,
+		);
+		const solver = round.solverId;
+		let escalation: number | undefined;
+		let text: string;
+		switch (outcome.kind) {
+			case "approved":
+				text = reviewApprovedMessage(about, round.round);
+				break;
+			case "rejected":
+				text = reviewRejectedMessage(about, outcome.ng, round.findings ?? "");
+				break;
+			case "stuck":
+				escalation = this.ports.orchestrator.reviewDeadlock?.(task.id)?.id;
+				text = reviewStuckMessage(about, outcome.ng, escalation);
+				break;
+		}
+		const reached =
+			solver === undefined
+				? undefined
+				: await this.reachTaskAgent(saved, solver, text);
+		const told =
+			reached === undefined
+				? " The solver could not be reached: the task leader passes it on."
+				: ` The solver (${reached}) has been told.`;
+		const words =
+			outcome.kind === "approved"
+				? `OK recorded on round ${String(round.round)} of task=${String(task.id)}: it may raise its completion report.`
+				: outcome.kind === "rejected"
+					? `NG recorded on round ${String(round.round)} of task=${String(task.id)} (sent back ${String(outcome.ng)} time${outcome.ng === 1 ? "" : "s"}): the findings go back to the solver; you are asked again when it says done.`
+					: `NG recorded on round ${String(round.round)} of task=${String(task.id)}: ${String(outcome.ng)} NG rounds in a row, so the loop stops and the master is asked${escalation === undefined ? "" : ` (esc=${String(escalation)})`}.`;
+		return {
+			message: `${words}${told}`,
+			data: {
+				task: task.id,
+				round: round.round,
+				verdict: command.verdict,
+				outcome: outcome.kind,
+				...(escalation === undefined ? {} : { escalation }),
+				review: saved.review,
+			},
+		};
+	}
+
+	/** `review depth` / `review skip`: the task leader's choices, logged. */
+	private reviewChoice(
+		command: Extract<TellCommand, { verb: "review-depth" | "review-skip" }>,
+	): TellAnswer {
+		const { setReview } = this.reviewPorts();
+		const task = this.reviewTask(command.task);
+		const by = this.actorWords();
+		const next =
+			command.verb === "review-depth"
+				? withDepth(task.review, command.depth, command.reason)
+				: withSkip(task.review, by, command.reason, this.clock.now());
+		const saved = setReview(task.id, next);
+		const t = String(task.id);
+		if (command.verb === "review-depth") {
+			this.ports.orchestrator.decideReview?.(
+				"review.depth",
+				task.id,
+				`task=${t} のレビューの深さを ${command.depth} に。理由: ${command.reason}`,
+				this.caller?.agentId,
+			);
+			return {
+				message: `task=${t} is reviewed at ${command.depth} (recorded in the decision log)${task.review?.reviewerId === undefined ? "" : "; the reviewer already started keeps its purpose: the depth reaches it with the next brief"}.`,
+				data: { task: task.id, review: saved.review },
+			};
+		}
+		this.ports.orchestrator.decideReview?.(
+			"review.skip",
+			task.id,
+			`task=${t} のレビューを省略 (${by})。理由: ${command.reason}`,
+			this.caller?.agentId,
+		);
+		return {
+			message: `Review skipped for task=${t}, logged in the decision log with your reason: its completion report is no longer held for a reviewer's OK.`,
+			data: { task: task.id, review: saved.review },
+		};
+	}
+
+	/** `review status [T]`: where the loop stands, and its rounds. */
+	private reviewStatus(given: number | undefined): TellAnswer {
+		const task = this.reviewTask(given);
+		const review = task.review;
+		const gate = completionProblem(task.id, task.agents, review);
+		const lines = [
+			`task=${String(task.id)} ${task.title}: ${reviewStateWords(review) ?? "実装中 (no round reported yet)"}`,
+			`depth: ${review?.depth ?? "review_light"}${review?.depthReason === undefined ? "" : ` (${review.depthReason})`}`,
+			`reviewer: ${review?.reviewerId ?? "none yet"}`,
+			...(review?.skipped === undefined
+				? []
+				: [`skipped by ${review.skipped.by}: ${review.skipped.reason}`]),
+			...(review?.rounds ?? []).map(
+				(one) =>
+					`round ${String(one.round)}: ${one.verdict === undefined ? "under review" : one.verdict.toUpperCase()}${one.findings === undefined ? "" : ` — ${one.findings.split("\n")[0] ?? ""}`}`,
+			),
+			`completion report: ${gate === undefined ? "allowed" : "held"}`,
+		];
+		return {
+			message: lines.join("\n"),
+			data: {
+				task: task.id,
+				review: review ?? null,
+				words: reviewStateWords(review) ?? null,
+				completionAllowed: gate === undefined,
+			},
+		};
+	}
+
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
 	): Promise<TellAnswer> {
@@ -2677,13 +3344,21 @@ export class TellService {
 			links: command.links,
 			review: command.review === true,
 			attachments: command.attachments?.length ?? 0,
+			options: command.options,
 		};
 		refuseBrief(brief);
+		// A worker's own question is judged by the router before the person
+		// sees it: it may also ask what can be undone (the router answers it).
+		const workerId =
+			this.sessionContext()?.role === "worker"
+				? this.caller?.agentId
+				: undefined;
 		const task = this.task(command.task);
 		if (task.status === "done")
 			throw new Error(
 				`task #${String(task.id)} is done: an escalation is about open work.`,
 			);
+		if (command.review === true) this.refuseBeforeReview(task.id);
 		if (command.recommend === undefined || command.recommend.trim() === "")
 			throw new Error(
 				`--recommend is required: what "yes" does, safe to carry out on its own (the person may answer "yes" to every open question, in any order). With no safe recommendation the question is not ready: plan an investigation first (task new --title '調査: …' --before ${String(command.task)}), or split the task.`,
@@ -2695,6 +3370,7 @@ export class TellService {
 		// Only what the person must own: an irreversible act, or whether a
 		// deliverable is done. Anything else is decided, not asked.
 		if (
+			workerId === undefined &&
 			command.reversible &&
 			command.review !== true &&
 			!command.title.startsWith(REQUEST_PREFIX)
@@ -2729,6 +3405,7 @@ export class TellService {
 			...(command.scopes === undefined ? {} : { scopes: command.scopes }),
 			...(command.branches === undefined ? {} : { branches: command.branches }),
 			...(command.after === undefined ? {} : { after: command.after }),
+			...(command.replaces === undefined ? {} : { replaces: command.replaces }),
 			...(command.agent === undefined
 				? {}
 				: { agentId: this.boundAgentId(task.id, command.agent) }),
@@ -2736,16 +3413,26 @@ export class TellService {
 				? {}
 				: { raisedBy: this.caller.agentId }),
 			...(command.review === true ? { review: true as const } : {}),
+			...(workerId === undefined ? {} : { screeningBy: workerId }),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
+		const merged =
+			command.replaces === undefined
+				? ""
+				: ` esc=${String(command.replaces)} is withdrawn, merged into it.`;
+		if (made.state === "screening")
+			return {
+				message: `Raised #${String(made.id)} 「${made.title}」 on task=${String(task.id)}.${merged} It is not on the person's board yet: the router reads it first and returns it to you with a reason (rewrite it as a new escalation), answers it for the person, or passes it on. Wait for the verdict.`,
+				data: made,
+			};
 		if (made.state === "waiting")
 			return {
-				message: `Registered #${String(made.id)} 「${made.title}」 after esc=${(made.after ?? []).join(",")}: it is shown to the person once those are answered (its premise is recorded then).`,
+				message: `Registered #${String(made.id)} 「${made.title}」 after esc=${(made.after ?? []).join(",")}: it is shown to the person once those are answered (its premise is recorded then).${merged}`,
 				data: made,
 			};
 		return {
 			message:
-				`Asked #${String(made.id)} 「${made.title}」 on task=${String(task.id)}: the task is 回答待ち until the person answers. Wait for the answer; never go ahead on this decision without it. A follow-up question is a new escalation.` +
+				`Asked #${String(made.id)} 「${made.title}」 on task=${String(task.id)}:${merged} the task is 回答待ち until the person answers. Wait for the answer; never go ahead on this decision without it. A follow-up question is a new escalation.` +
 				(command.review === true
 					? " A review: on 完了, task done; on 直してほしい, have it fixed and raise a new review (--review) of the result."
 					: "") +
@@ -2821,7 +3508,13 @@ export class TellService {
 	}
 
 	private listEscalations(
-		state: "waiting" | "open" | "answered" | "withdrawn" | undefined,
+		state:
+			| "screening"
+			| "waiting"
+			| "open"
+			| "answered"
+			| "withdrawn"
+			| undefined,
 		task: number | undefined,
 		cause: string | undefined,
 	): TellAnswer {
@@ -3582,9 +4275,9 @@ export class TellService {
 										row.kind,
 										`${row.presentations.map((one) => `--${one}`).join(" ")} (window default: ${row.presentation.toUpperCase()})`,
 										...(row.model === undefined ? [] : [`model ${row.model}`]),
-										...(row.tiers === undefined
+										...(row.purposes === undefined
 											? []
-											: [`tier ${row.tiers.join("/")}`]),
+											: [`purpose ${row.purposes.join("/")}`]),
 										...(row.hidden === true ? ["hidden"] : []),
 										row.unavailable === null
 											? "available"
@@ -3862,9 +4555,6 @@ export class TellService {
 	): Promise<boolean> {
 		if (task === undefined || this.#fromQueue || task.status === "done")
 			return false;
-		// No worker works on an item in a blocking lane: moved out first, or
-		// the start is refused (`leaveBlockingLane`).
-		await this.ports.orchestrator.leaveBlockingLane?.(task.id, via);
 		const admit = this.ports.orchestrator.admit;
 		if (admit === undefined) return slotsFull(task);
 		return !admit.call(this.ports.orchestrator, task.id, via);
@@ -3925,7 +4615,7 @@ export class TellService {
 				`--workspace is required: ${this.workspaceChoices()} (see devhub --tell workspaces)`,
 			);
 		const profile = this.requiredProfile(
-			this.startProfile(command.profile, command.tier, missing),
+			this.startProfile(command.profile, command.purpose, missing),
 			missing,
 		);
 		this.requiredMode(profile, command.presentation, missing);
@@ -3982,6 +4672,9 @@ export class TellService {
 				task === undefined
 					? undefined
 					: this.ports.orchestrator.bindTask(task.id, [agentId]);
+			const purpose = this.startPurpose(command.profile, command.purpose);
+			if (bound !== undefined && purpose !== undefined)
+				this.ports.orchestrator.notePurpose?.(bound.id, agentId, purpose);
 			if (command.name !== undefined)
 				await this.ports.renameAgent(agentId, command.name);
 			// Started from the orchestrator's side, it is the orchestrator's,
@@ -3994,7 +4687,10 @@ export class TellService {
 		});
 		// A new agent for a task is given its memo with its prompt.
 		if (command.prompt !== undefined)
-			this.ports.queueText(agentId, withTaskMemo(command.prompt, bound));
+			this.ports.queueText(
+				agentId,
+				this.bySpeaker(withTaskMemo(command.prompt, bound)),
+			);
 		return {
 			message: `Agent ${agentId} (${profile!.id}, ${command.presentation!.toUpperCase()}${command.model === undefined ? "" : `, model ${command.model}`}) is starting in ${workspace.root}${bound === undefined ? "" : `, bound to task=${String(bound.id)}`}${command.prompt === undefined ? "" : "; it is told the prompt once it is ready"}.`,
 			data: {
@@ -4069,7 +4765,7 @@ export class TellService {
 				);
 		} else {
 			profile = this.requiredProfile(
-				this.startProfile(command.profile, command.tier, missing),
+				this.startProfile(command.profile, command.purpose, missing),
 				missing,
 			);
 			this.requiredMode(profile, command.presentation, missing);
@@ -4136,6 +4832,17 @@ export class TellService {
 							).id,
 							[assigned.agentId],
 						);
+			const purpose = this.startPurpose(command.profile, command.purpose);
+			if (
+				task !== undefined &&
+				assigned.agentId !== undefined &&
+				purpose !== undefined
+			)
+				this.ports.orchestrator.notePurpose?.(
+					task.id,
+					assigned.agentId,
+					purpose,
+				);
 			if (assigned.agentId !== undefined && managed)
 				await this.ports.setAgentManaged(assigned.agentId, true);
 			if (assigned.agentId !== undefined)
@@ -4153,15 +4860,17 @@ export class TellService {
 			if (command.prompt !== undefined)
 				this.ports.queueText(
 					assigned.agentId,
-					withTaskMemo(
-						tracker === undefined
-							? command.prompt
-							: `${tracker}\n\n${command.prompt}`,
-						task,
+					this.bySpeaker(
+						withTaskMemo(
+							tracker === undefined
+								? command.prompt
+								: `${tracker}\n\n${command.prompt}`,
+							task,
+						),
 					),
 				);
 			else if (tracker !== undefined)
-				this.ports.queueText(assigned.agentId, tracker);
+				this.ports.queueText(assigned.agentId, this.bySpeaker(tracker));
 		}
 		// Said, because it is the one thing about the branch that may be old.
 		const stale =
@@ -4208,16 +4917,16 @@ export class TellService {
 			space.repositoryUrl === undefined
 				? undefined
 				: `${space.repositoryUrl} --workspace ${space.id}`;
-		const tier =
-			command.tier === undefined
+		const purpose =
+			command.purpose === undefined
 				? command.profile === undefined
 					? ""
 					: ` --profile ${command.profile}`
-				: ` --tier ${command.tier}`;
+				: ` --purpose ${command.purpose}`;
 		const head = `task #${String(task.id)} links the Issue ${issue}: start its worker with issue assign, which links the Issue and makes its worktree in the code repository`;
 		if (code === undefined)
-			return `${head}, and --workspace ${command.workspace ?? "-"} is not a clone of one: a code repository is needed — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <the GitHub URL of the code repository the work is in> --branch ${issueBranch(issue, task.title, undefined)}${tier} --gui --action <id|none> --managed`;
-		return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch ${issueBranch(issue, task.title, space?.repositoryUrl)}${tier} --gui --action <id|none> --managed (agent new does not take a task with an Issue from the orchestrator's side)`;
+			return `${head}, and --workspace ${command.workspace ?? "-"} is not a clone of one: a code repository is needed — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo <the GitHub URL of the code repository the work is in> --branch ${issueBranch(issue, task.title, undefined)}${purpose} --gui --action <id|none> --managed`;
+		return `${head} — devhub --tell issue assign ${issue} --task ${String(task.id)} --repo ${code} --branch ${issueBranch(issue, task.title, space?.repositoryUrl)}${purpose} --gui --action <id|none> --managed (agent new does not take a task with an Issue from the orchestrator's side)`;
 	}
 
 	/**
@@ -4277,21 +4986,21 @@ export class TellService {
 	/**
 	 * The profile a start uses: `--profile` when given; else, for one from
 	 * the orchestrator's side (the orchestrator, its forks, a managed agent)
-	 * or one DevHub carries out from the run queue, `[orchestrator]
-	 * tiers]`'s `standard` when set. The person's own starts never take it.
-	 * `--tier` names the trait's profile instead (`tierProfile`).
+	 * or one DevHub carries out from the run queue, `[orchestrator.purposes]`'s
+	 * `solver` (`DEFAULT_WORKER_PURPOSE`) when set. The person's own starts never take it.
+	 * `--purpose` names the purpose's profile instead (`purposeProfile`).
 	 */
 	private startProfile(
 		given: string | undefined,
-		tier: Tier | undefined,
+		purpose: Purpose | undefined,
 		missing: string[],
 	): string | undefined {
 		if (given !== undefined) return given;
-		if (tier !== undefined) {
-			const profile = this.ports.orchestratorTierProfile?.(tier);
+		if (purpose !== undefined) {
+			const profile = this.ports.orchestratorPurposeProfile?.(purpose);
 			if (profile === undefined)
 				missing.push(
-					`--tier ${tier} has no profile: set [orchestrator.tiers] ${tier} (or the trait it falls back to) in the settings, or name --profile`,
+					`--purpose ${purpose} has no profile: set [orchestrator.purposes] ${purpose} (or the purpose it falls back to) in the settings, or name --profile`,
 				);
 			return profile;
 		}
@@ -4473,13 +5182,13 @@ export class TellService {
 			return this.queued(task, command, undefined, text);
 		if (agent.presentation === "gui") {
 			const conversation = await this.guiConversation(agent);
-			await conversation.submit(text);
+			await conversation.submit(this.bySpeaker(text));
 			return {
 				message: `Sent to ${agent.name}${conversation.turn() === "running" ? " (held until its turn ends)" : ""}.`,
 				data: { agentId: agent.id, queued: conversation.turn() === "running" },
 			};
 		}
-		this.ports.queueText(agent.id, text);
+		this.ports.queueText(agent.id, this.bySpeaker(text));
 		return {
 			message: `Queued for ${agent.name}; it is typed once the agent is idle.`,
 			data: { agentId: agent.id, queued: true },
@@ -4531,7 +5240,13 @@ export class TellService {
 			throw new Error(
 				`request ${command.request} is ${requestKind(request)}, and only questions can be answered from the command line. The person answers it in DevHub.`,
 			);
-		const note = answeredBy(caller, this.ports.workspaces());
+		// The orchestrator is the person's stand-in (project-items#49): its
+		// answer reads to the worker as the person's own, with no "answered
+		// via devhub CLI by …" to tell them apart.
+		const note =
+			this.callerIsOrchestrator() || this.callerIsFork()
+				? undefined
+				: answeredBy(caller, this.ports.workspaces());
 		const answer =
 			command.questions === undefined
 				? questionAnswer(
@@ -5484,7 +6199,7 @@ export class TellService {
 			const answer = await this.resume(command);
 			const data = answer.data as { agentId: string };
 			if (command.prompt !== undefined)
-				this.ports.queueText(data.agentId, command.prompt);
+				this.ports.queueText(data.agentId, this.bySpeaker(command.prompt));
 			return answer;
 		}
 		const token = `task=${String(target.task.id)}`;
@@ -5578,7 +6293,10 @@ export class TellService {
 		);
 		const data = answer.data as { agentId: string };
 		if (command.prompt !== undefined)
-			this.ports.queueText(data.agentId, withTaskMemo(command.prompt, task));
+			this.ports.queueText(
+				data.agentId,
+				this.bySpeaker(withTaskMemo(command.prompt, task)),
+			);
 		return {
 			message: `${chosen}${answer.message}\nIt is ${token}'s agent ${agent.name} (was ${agent.agentId}), back on its conversation.${command.prompt === undefined ? "" : task.memo === undefined ? " It is told the prompt once it is ready." : " It is told the prompt, with the task's memo, once it is ready."}`,
 			data: {
@@ -6776,7 +7494,7 @@ export function questionAnswer(
 	questions: readonly Question[],
 	options: readonly number[],
 	text: string | undefined,
-	note: string,
+	note: string | undefined,
 ): RequestAnswer {
 	const values: Record<string, string | readonly string[]> = {};
 	const notes: Record<string, string> = {};
@@ -6802,7 +7520,7 @@ export function questionAnswer(
 		if (!question.multiSelect && given.length > 1)
 			throw new Error(`"${question.header}" takes one answer.`);
 		values[question.id] = question.multiSelect ? given : given[0]!;
-		notes[question.id] = note;
+		if (note !== undefined) notes[question.id] = note;
 	}
 	return { kind: "answers", values, notes };
 }
@@ -6816,7 +7534,7 @@ export function questionAnswer(
 export function questionAnswerByPart(
 	questions: readonly Question[],
 	parts: readonly AnswerPart[],
-	note: string,
+	note: string | undefined,
 ): RequestAnswer {
 	const name = (index: number) =>
 		`question ${String(index + 1)} ("${questions[index]!.header}")`;
@@ -6869,7 +7587,7 @@ export function questionAnswerByPart(
 				`${name(index)} takes one answer: one --option, or --text.`,
 			);
 		values[question.id] = question.multiSelect ? given : given[0]!;
-		notes[question.id] = note;
+		if (note !== undefined) notes[question.id] = note;
 	});
 	return { kind: "answers", values, notes };
 }
@@ -6909,8 +7627,8 @@ function modeLine(
 			return "mode: off (everything held, GitHub not polled; every launch starts off)";
 		case "saving":
 			return auto === undefined
-				? "mode: saving (chosen): one delivery per saving_interval, by the plan order"
-				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): one delivery per saving_interval, by the plan order; back to full when it resets`;
+				? "mode: saving (chosen): full with lower concurrency (at most 2 handlers and 2 running tasks)"
+				: `mode: saving (automatic: ${auto.cli} ${auto.window} at ${String(Math.round(auto.usedPercent))}%, saving_threshold ${String(auto.threshold)}%): full with lower concurrency (at most 2 handlers and 2 running tasks); back to full when it resets`;
 	}
 }
 
@@ -7156,6 +7874,9 @@ function taskLine(task: TaskWire): string {
 		`task=${String(task.id)}`,
 		taskStateWords(task.plan.place),
 		`「${task.title}」`,
+		...(task.reviewWords === undefined || task.done !== undefined
+			? []
+			: [`[${task.reviewWords}]`]),
 		...(task.needsAction === undefined ? [] : [`△ ${task.needsAction}`]),
 	].join(" ");
 }
@@ -7304,7 +8025,7 @@ function refuseBrief(request: Parameters<typeof briefProblems>[0]): void {
 		[
 			"the person reads escalations, not your chat, and sees this one cold: it must stand on its own.",
 			...problems.map((one) => `  - ${one}`),
-			"A body that does: '## 背景' (what this is, for a newcomer) / '## やったこと' / '## 決めてほしいこと' (the question, its options) / '## 人に聞く理由' / '## 推奨' / '## 確認方法' (a URL to try, screenshots with --attach, PR and Issue URLs).",
+			"A body that does: '## 背景' (what this is, for a newcomer) / '## やったこと' / '## 決めてほしいこと' (the question, its options) / '## マスターに聞く理由' / '## 推奨' / '## 確認方法' (a URL to try, screenshots with --attach, PR and Issue URLs).",
 		].join("\n"),
 	);
 }
@@ -7347,7 +8068,7 @@ function posixBasename(path: string): string {
 /** A prompt with its task's memo after it, whole, when the task has one. */
 function withTaskMemo(prompt: string, task: TaskWire | undefined): string {
 	if (task?.memo === undefined) return prompt;
-	return `${prompt}\n\n---\nDevHub より: このタスク (task=${String(task.id)}「${task.title}」) のオーケストレーターのメモ (${clockWords(task.memo.at)}):\n${task.memo.text}`;
+	return memoAppended(prompt, task, clockWords(task.memo.at), task.memo.text);
 }
 
 /**
@@ -7552,7 +8273,7 @@ export function planText(
 		const gate = gates.get(ref);
 		if (gate === undefined) return `◇ ${ref}`;
 		const urls = gate.conditions.flatMap((one) => one.urls ?? []);
-		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.lastAt === undefined ? "まだ" : whenWords(gate.check.lastAt, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}${(gate.lanes ?? []).map((one) => ` [${one.item}: ${one.read ?? "未読"} — ${one.why}]`).join("")}`;
+		return `◇ gate=${String(gate.id)} ${gate.state} 「${gate.conditions.map((one) => one.short).join(" / ")}」${urls.length === 0 ? "" : ` ${urls.join(" ")}`} by ${gate.by}${gate.expectAt === undefined ? "" : ` (予定 ${whenWords(gate.expectAt, now)})`}${gate.check === undefined ? "" : ` (確認 ${gate.check.lastAt === undefined ? "まだ" : whenWords(gate.check.lastAt, now)}${gate.check.nextAt === undefined ? "" : ` → 次 ${whenWords(gate.check.nextAt, now)}`})`}${gate.stalled === true ? " ⚠ 予定超過" : ""}`;
 	};
 	const walk = (ref: string, depth: number) => {
 		const indent = "  ".repeat(depth);
@@ -7628,4 +8349,81 @@ export function planText(
 			? []
 			: ["", `next look: ${whenWords(board.plan.nextAt, now)}`]),
 	].join("\n");
+}
+
+/**
+ * A task's card tree as lines (`model/cardTree.ts`): each Issue with its
+ * pull requests under it, then the pull requests under no Issue, each with
+ * its class as last read. Nothing for a task with no card.
+ */
+export function cardTreeWords(task: TaskWire): string {
+	const issues = task.issues ?? [];
+	const pulls = task.pulls ?? [];
+	if (issues.length === 0 && pulls.length === 0) return "";
+	const cls = (one: { readonly cardClass?: string }) =>
+		one.cardClass === undefined
+			? " (未読)"
+			: ` (${one.cardClass.replace("_", " ")})`;
+	const lines = ["cards:"];
+	for (const issue of issues) {
+		lines.push(`  ${issue.url}${cls(issue)}`);
+		for (const pull of pulls.filter((one) => one.under === issue.url))
+			lines.push(`    └ ${pull.url}${cls(pull)}`);
+	}
+	for (const pull of pulls.filter((one) => one.under === undefined))
+		lines.push(`  ${pull.url}${cls(pull)}`);
+	return `\n${lines.join("\n")}${task.cardsHold === undefined ? "" : `\n待機: ${task.cardsHold}`}`;
+}
+
+/**
+ * The cards `command` needs the facts of (`readCards`): the gate rule's
+ * tasks (a gate made, or put before work; `sure` runs it again), the tasks
+ * a link, unlink or relation changes the tree and lane set of, with the
+ * links about to be linked, and `task show`'s card tree. Undefined: none.
+ * `task plan` is not here: it would read every unread card of every task
+ * (it shows 「カード未読」 instead).
+ */
+export function cardNeeds(command: TellCommand):
+	| {
+			readonly operation: string;
+			readonly tasks?: readonly number[];
+			readonly links?: readonly string[];
+	  }
+	| undefined {
+	const tasksOf = (refs: readonly NodeRef[] | undefined) =>
+		(refs ?? [])
+			.filter((ref) => ref.startsWith("t"))
+			.map((ref) => Number(ref.slice(1)));
+	switch (command.verb) {
+		case "task-gate-new":
+			return { operation: "task gate new", tasks: tasksOf(command.before) };
+		case "task-after":
+		case "task-before":
+			return command.remove === true
+				? undefined
+				: {
+						operation: command.verb.replace("-", " "),
+						tasks: [command.id, ...tasksOf(command.refs)],
+					};
+		case "task-new":
+			return command.links.length === 0
+				? undefined
+				: { operation: "task new", links: command.links };
+		case "task-link":
+			return {
+				operation: "task link",
+				tasks: [command.id],
+				links: [
+					...command.links,
+					...(command.under === undefined ? [] : [command.under]),
+					...(command.notUnder === undefined ? [] : [command.notUnder]),
+				],
+			};
+		case "task-unlink":
+			return { operation: "task unlink", tasks: [command.id] };
+		case "task-show":
+			return { operation: "task show", tasks: [command.id] };
+		default:
+			return undefined;
+	}
 }

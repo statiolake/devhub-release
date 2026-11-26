@@ -34,9 +34,15 @@ import {
   parseDevhubLink,
 } from "./devhubLink.js";
 
-export type EscalationState = "waiting" | "open" | "answered" | "withdrawn";
+export type EscalationState =
+  | "screening"
+  | "waiting"
+  | "open"
+  | "answered"
+  | "withdrawn";
 
 export const ESCALATION_STATES: readonly EscalationState[] = [
+  "screening",
   "waiting",
   "open",
   "answered",
@@ -174,6 +180,11 @@ export interface Escalation {
     readonly at: number;
     readonly note?: string;
     /**
+     * The router sent it back to its worker (`escalation return`): why,
+     * and who. The worker writes it again as a new escalation.
+     */
+    readonly returned?: { readonly by: string; readonly reason: string };
+    /**
      * DevHub took it back: its premise moved (DevHub watches it while it is
      * open, and withdraws it before the person answers), how.
      */
@@ -191,6 +202,18 @@ export interface Escalation {
   readonly byDevhub?: true;
   /** `--review`: a review of a deliverable — the person's call alone. */
   readonly review?: true;
+  /**
+   * Written by a worker and not yet passed by the router: not on the
+   * person's board. The router returns it, answers it for the person, or
+   * passes it on (`escalation release`), which turns it `open`.
+   */
+  readonly screening?: { readonly by: string };
+  /** The router passed it to the person (`escalation release`). */
+  readonly screened?: {
+    readonly at: number;
+    readonly by: string;
+    readonly reason: string;
+  };
   /**
    * DevHub's rule that raised it (`direct agent=…`, `unmanage agent=…`,
    * `ladder task=7 ci_failing`): one open per rule, never closed by DevHub.
@@ -272,6 +295,7 @@ function refuse(message: string): never {
 export function escalationState(escalation: Escalation): EscalationState {
   if (escalation.answer !== undefined) return "answered";
   if (escalation.withdrawn !== undefined) return "withdrawn";
+  if (escalation.screening !== undefined) return "screening";
   if (
     (escalation.after ?? []).length > 0 &&
     escalation.activatedAt === undefined
@@ -283,7 +307,7 @@ export function escalationState(escalation: Escalation): EscalationState {
 /** Not closed: open, or waiting for its turn. */
 export function isPending(escalation: Escalation): boolean {
   const state = escalationState(escalation);
-  return state === "open" || state === "waiting";
+  return state === "open" || state === "waiting" || state === "screening";
 }
 
 export function isOpen(escalation: Escalation): boolean {
@@ -437,6 +461,8 @@ export interface NewEscalation {
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
   readonly cause?: EscalationCause;
+  /** A worker's: held for the router's screening (`Escalation.screening`). */
+  readonly screeningBy?: string;
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -505,6 +531,54 @@ export function createEscalation(
     ...(request.rule === undefined ? {} : { rule: request.rule }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
+    ...(request.screeningBy === undefined
+      ? {}
+      : { screening: { by: request.screeningBy } }),
+  };
+}
+
+/**
+ * The router passes a screened escalation to the person: it is asked now
+ * (or `waiting` for its `after`). The caller activates it (`activateWaiting`
+ * in the rules, which takes its gates off and records its premise).
+ */
+export function screenEscalation(
+  escalation: Escalation,
+  by: string,
+  reason: string,
+  now: number,
+): Escalation {
+  if (escalation.screening === undefined)
+    refuse(`#${String(escalation.id)} is not waiting for the router.`);
+  const { screening: _screening, ...rest } = escalation;
+  void _screening;
+  const checked = checkNote(reason);
+  if (checked === undefined)
+    refuse("--reason is required: why the person must decide this one.");
+  return { ...rest, screened: { at: now, by, reason: checked } };
+}
+
+/** The router sends it back to its worker: closed, never shown. */
+export function returnEscalation(
+  escalation: Escalation,
+  by: string,
+  reason: string,
+  now: number,
+): Escalation {
+  if (escalation.screening === undefined)
+    refuse(`#${String(escalation.id)} is not waiting for the router.`);
+  const checked = checkNote(reason);
+  if (checked === undefined)
+    refuse("--reason is required: what the worker must write again.");
+  const { screening: _screening, ...rest } = escalation;
+  void _screening;
+  return {
+    ...rest,
+    withdrawn: {
+      at: now,
+      note: `差し戻し: ${checked}`,
+      returned: { by, reason: checked },
+    },
   };
 }
 
@@ -719,6 +793,16 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             withdrawn["note"] !== ""
               ? { note: withdrawn["note"] }
               : {}),
+            ...(isRecord(withdrawn["returned"]) &&
+            typeof withdrawn["returned"]["by"] === "string" &&
+            typeof withdrawn["returned"]["reason"] === "string"
+              ? {
+                  returned: {
+                    by: withdrawn["returned"]["by"],
+                    reason: withdrawn["returned"]["reason"],
+                  },
+                }
+              : {}),
             ...(Array.isArray(withdrawn["stale"])
               ? {
                   stale: withdrawn["stale"].filter(
@@ -776,6 +860,8 @@ function ruleFieldsFrom(
     | "agentId"
     | "gatesReleased"
     | "cause"
+    | "screening"
+    | "screened"
   >
 > {
   const recommendation = value["recommendation"];
@@ -838,6 +924,22 @@ function ruleFieldsFrom(
       : {}),
     ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
     ...(value["review"] === true ? { review: true as const } : {}),
+    ...(isRecord(value["screening"]) &&
+    typeof value["screening"]["by"] === "string"
+      ? { screening: { by: value["screening"]["by"] } }
+      : {}),
+    ...(isRecord(value["screened"]) &&
+    typeof value["screened"]["at"] === "number" &&
+    typeof value["screened"]["by"] === "string" &&
+    typeof value["screened"]["reason"] === "string"
+      ? {
+          screened: {
+            at: value["screened"]["at"],
+            by: value["screened"]["by"],
+            reason: value["screened"]["reason"],
+          },
+        }
+      : {}),
     ...(typeof value["rule"] === "string" && value["rule"] !== ""
       ? { rule: value["rule"] }
       : {}),
@@ -931,6 +1033,9 @@ export function isBugRule(rule: string | undefined): boolean {
 /** A request for a DevHub feature, to the person: 「DevHub への要望: …」. */
 export const REQUEST_PREFIX = "DevHub への要望:";
 
+/** The rule of a completion report (`task done`): the person closes the task. */
+export const TASK_DONE_RULE = "task-done";
+
 /** A review's "redo" reply (`REVIEW_OPTIONS`' second). */
 export const REVIEW_REDO = "直してほしい";
 /** A review's "done" reply (`REVIEW_OPTIONS`' first). */
@@ -968,7 +1073,7 @@ export function handlerAnswerRefusal(
 ): string | undefined {
   const id = `#${String(escalation.id)}`;
   const state = escalationState(escalation);
-  if (state !== "open")
+  if (state !== "open" && state !== "screening")
     return `${id} is ${state}: only an open question is answered.`;
   if (isBugRule(escalation.rule))
     return `${id} is a DevHub bug report (DevHub の不具合): it stays with the person.`;

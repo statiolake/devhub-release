@@ -209,6 +209,8 @@ export interface SettingsConfigWire {
 		readonly api_key_secret: string | undefined;
 		readonly api_key_env: string | undefined;
 		readonly api_monthly_limit_usd: number;
+		readonly accounts: readonly string[];
+		readonly api_keys: readonly string[];
 	};
 	readonly keybindings: SettingsKeybindingsWire;
 	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
@@ -225,22 +227,33 @@ export interface SettingsConfigWire {
 		readonly effort: string | undefined;
 		/** `env`: every orchestrator session's environment. */
 		readonly env: Readonly<Record<string, string>>;
-		/** `[orchestrator.tiers]`: the profile of each trait (`ultralight`, `light`, `standard`, `deep`). */
-		readonly tiers: Readonly<
+		/** `[orchestrator.purposes]`: the profiles of each purpose (`PURPOSES`, `model/orchestratorSettings.ts`), by priority. */
+		readonly purposes: Readonly<
 			Partial<
-				Record<"ultralight" | "light" | "standard" | "deep", readonly string[]>
+				Record<
+					| "quick_text"
+					| "gate_checker"
+					| "handler"
+					| "chore"
+					| "research"
+					| "solver"
+					| "review_light"
+					| "review_deep",
+					readonly string[]
+				>
 			>
 		>;
-		/** `tier_limit_percent`: a provider at or over it is skipped (90). */
-		readonly tierLimitPercent: number;
+		/** `usage_limit_percent`: a provider at or over it is skipped (90). */
+		readonly usageLimitPercent: number;
 		readonly eventPrompt: string;
 		readonly initPrompt: string | undefined;
 		/** Event type patterns (`github.*`, `!agent.started`). */
 		readonly events: readonly string[];
+		/** `devhub --tell` operations the orchestrator may run unasked (`agent stop`). */
+		readonly permissions: readonly string[];
 		/** At or over this percent of a plan window, full switches to saving (`80`). */
 		readonly savingThreshold: number;
 		/** Saving: one delivery from the event queue per this (`5m`). */
-		readonly savingInterval: string;
 		/** The most tasks running at once in full (`5`); saving and off: 2. */
 		readonly maxRunning: number;
 		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
@@ -255,15 +268,17 @@ export interface SettingsConfigWire {
 			readonly from: string;
 			readonly until: string;
 		};
-		/** `blocking_lanes`: the lanes a gate may wait in. */
-		readonly blockingLanes: readonly string[];
-		/** `in_progress_lane`: where a start moves an item out of a blocking lane. */
-		readonly inProgressLane: string | undefined;
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;
 		/** `quiet_lanes`: the lanes the person keeps quiet. */
 		readonly githubQuietLanes: readonly {
+			readonly project: string;
+			readonly status: string;
+			readonly option?: string;
+		}[];
+		/** `blocked_lanes`: the lanes a gate may wait in, per board. */
+		readonly githubBlockedLanes: readonly {
 			readonly project: string;
 			readonly status: string;
 			readonly option?: string;
@@ -477,8 +492,9 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_resume_message"
 	| "invalid_orchestrator"
 	| "retired_orchestrator_profile"
+	| "retired_orchestrator_tiers"
 	| "retired_orchestrator_presentation"
-	| "invalid_orchestrator_tier"
+	| "invalid_orchestrator_purpose"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"
@@ -496,6 +512,8 @@ export const SETTINGS_FILE_NAME = "settings.toml";
 export interface SettingsDiagnosticWire {
 	readonly code: SettingsDiagnosticCodeWire;
 	readonly path?: string;
+	/** Where a moved key went, when it is one. */
+	readonly hint?: string;
 	readonly line?: number;
 	readonly column?: number;
 }
@@ -542,7 +560,8 @@ export type SettingsErrorCodeWire =
 	| "external_edit_conflict"
 	| "invalid_file"
 	| "runtime_unavailable"
-	| "native_unavailable"
+	/** Anything else; `detail` is the cause's own words, never empty. */
+	| "unexpected_failure"
 	| "permission_denied"
 	| "native_busy"
 	| "native_timed_out";
@@ -551,6 +570,8 @@ export interface SettingsErrorWire {
 	readonly code: SettingsErrorCodeWire;
 	readonly currentRevision?: string;
 	readonly diagnostic?: SettingsDiagnosticWire;
+	/** The cause's own words, scrubbed: what `unexpected_failure` says. */
+	readonly detail?: string;
 }
 
 export type SettingsSnapshot = SettingsSnapshotWire;

@@ -36,7 +36,7 @@ import {
   ORCHESTRATOR_MAX_RUNNING_RULE,
   ORCHESTRATOR_AUTO_OFF_RULE,
   ORCHESTRATOR_SAVING_THRESHOLD_RULE,
-  ORCHESTRATOR_SAVING_INTERVAL_RULE,
+  PURPOSES,
 } from "../model/orchestratorSettings";
 import {
   DUPLICATE_RULE,
@@ -88,13 +88,15 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_resume_message":
       return RESUME_MESSAGE_RULE;
     case "invalid_orchestrator":
-      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and each orchestrator.tiers trait (ultralight, light, standard, deep) a profile's id. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_SAVING_INTERVAL_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
+      return `${ORCHESTRATOR_ROOT_RULE} orchestrator.effort one of low, medium, high, xhigh, max, and each orchestrator.purposes entry (${PURPOSES.join(", ")}) a list of profile ids. ${ORCHESTRATOR_PROMPT_RULE} ${ORCHESTRATOR_EVENTS_RULE} ${ORCHESTRATOR_SAVING_THRESHOLD_RULE} ${ORCHESTRATOR_MAX_RUNNING_RULE} ${ORCHESTRATOR_AUTO_OFF_RULE} ${ORCHESTRATOR_GITHUB_RULE} ${ORCHESTRATOR_TIMER_RULE}`;
     case "retired_orchestrator_profile":
-      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.tiers.standard is the profile of the agents it starts).";
+      return "orchestrator.profile is gone: the orchestrator always runs Claude Code. Set orchestrator.model and orchestrator.effort for its own session, and orchestrator.env for its environment (orchestrator.purposes names the profiles of the sessions it starts).";
+    case "retired_orchestrator_tiers":
+      return `[orchestrator.tiers] and orchestrator.tier_limit_percent are gone: profiles are mapped by purpose instead. Use [orchestrator.purposes] with ${PURPOSES.join(", ")} (each a profile id or an ordered list of them, e.g. solver = ["claude-max", "codex-pro"]), and orchestrator.usage_limit_percent.`;
     case "retired_orchestrator_presentation":
       return "orchestrator.presentation is gone: the orchestrator always runs as a GUI agent, as everything its side starts does.";
-    case "invalid_orchestrator_tier":
-      return "orchestrator.tiers takes ultralight, light, standard and deep only, each the id of an agent profile shown as a GUI: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).";
+    case "invalid_orchestrator_purpose":
+      return `orchestrator.purposes takes ${PURPOSES.join(", ")} only, each a profile id or an ordered list of the ids of an agent profile shown as a GUI: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).`;
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":
@@ -160,6 +162,11 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
   }
 }
 
+/** ` It moved to …`: what a moved key's refusal adds. */
+function hintOf(diagnostic: SettingsDiagnosticWire): string {
+  return diagnostic.hint === undefined ? "" : ` That key ${diagnostic.hint}.`;
+}
+
 /** `invalid_command (workspace_sources[0].command)`, or with a position. */
 function where(diagnostic: SettingsDiagnosticWire): string {
   const at =
@@ -183,7 +190,7 @@ function where(diagnostic: SettingsDiagnosticWire): string {
 export function fileDiagnosticMessage(
   diagnostic: SettingsDiagnosticWire,
 ): string {
-  return `${SETTINGS_FILE_NAME} has a problem DevHub could not read, so it is running on the last version that parsed. ${ruleMessage(diagnostic.code)} (${where(diagnostic)})`;
+  return `${SETTINGS_FILE_NAME} has a problem DevHub could not read, so it is running on the last version that parsed. ${ruleMessage(diagnostic.code)}${hintOf(diagnostic)} (${where(diagnostic)})`;
 }
 
 export function errorMessage(error: SettingsError): string {
@@ -201,7 +208,7 @@ export function errorMessage(error: SettingsError): string {
       const field = diagnostic.path
         ? `${diagnostic.path} was not saved.`
         : "That change was not saved.";
-      return `${field} ${ruleMessage(diagnostic.code)} (${where(diagnostic)})`;
+      return `${field} ${ruleMessage(diagnostic.code)}${hintOf(diagnostic)} (${where(diagnostic)})`;
     }
     case "invalid_file":
       return `${SETTINGS_FILE_NAME} could not be read or written.`;
@@ -209,8 +216,12 @@ export function errorMessage(error: SettingsError): string {
       return "DevHub could not inspect the runtimes.";
     case "permission_denied":
       return "DevHub does not have permission to do that.";
-    case "native_unavailable":
-      return "The Settings window lost its connection to DevHub.";
+    case "unexpected_failure":
+      return `Settings could not do that: ${
+        error.detail === undefined || error.detail.length === 0
+          ? "DevHub gave no reason. Copy Diagnostics and report this."
+          : error.detail
+      }`;
     case "native_busy":
       return "Another action is still finishing. Try again in a moment.";
     case "native_timed_out":

@@ -156,7 +156,7 @@ describe("the reviewer", () => {
 	}
 
 	const BODY =
-		"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない";
+		"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない";
 
 	async function handled(run: ReturnType<typeof world>, act: () => void) {
 		const task = run.service.newTask({ title: "移行" });

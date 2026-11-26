@@ -11,7 +11,11 @@
  * or agents stopped, the slots, what freed it — exempt while 待機 or with
  * an escalation open), `ci_failing` and `unresolved_comments` (its own
  * pull requests), `links_closed`, `gate_overdue` — the last four whatever
- * the task waits on. Its delivery makes the task 確認待ち. Its own line does not count toward
+ * the task waits on — and `blocked_no_gate` (its cards blocked, no open
+ * gate, no agent of it at work: 処理中 wins). A task whose cards hold it (`cardsStateOf`: blocked, or only
+ * parked / not the person's / closed) is 待機, so never `not_blocked` —
+ * and only that: `ci_failing`, `unresolved_comments`, `links_closed`,
+ * `gate_overdue` hold whatever its state, and `blocked_no_gate` whatever it is but 処理中. Its delivery makes the task 確認待ち. Its own line does not count toward
  * the queues here, or the line would silence itself.
  *
  * Work outside tasks is said so it gets one:
@@ -19,11 +23,9 @@
  * - **a managed agent** (the orchestrator is never one) bound to no open
  *   task: `agent.untasked`, whatever it is doing — the charter asks the
  *   orchestrator to give it a task, or stop it;
- * - **an item of the population** — an open Issue or pull request of the
- *   registered Projects (`[orchestrator.github] projects`) assigned to the
- *   viewer (`githubItems.ts`) — that no open task links: `item.unowned`. One an
- *   agent the person started is on (meta `issue=` naming it, an unmanaged
- *   agent) is the person's own, and left out.
+ * An item of the population — an open Issue or pull request of the
+ * registered Projects assigned to the viewer — that no task's cards cover is
+ * not said: DevHub makes it a task itself (`OrchestratorService.#adoptItems`).
  *
  * **The plan** adds its own subjects (`PlanNeed`, read by the service off
  * `model/plan.ts`): the external gates whose check is due (`gate.check`).
@@ -35,11 +37,7 @@
  * turns neglect into one rule-based escalation, never into repetition.
  */
 
-import { itemRef } from "../../model/gateConditions.js";
-import {
-	quietLaneOf,
-	type QuietLane,
-} from "../../model/orchestratorSettings.js";
+import type { CardClass, CardsState } from "../../model/cardTree.js";
 import { agentAtWork } from "../../model/domain.js";
 import { isUnconfirmed, taskStateOf } from "../../model/taskState.js";
 import type { TaskStatus } from "../../model/tasks.js";
@@ -111,18 +109,14 @@ export interface ItemFacts {
 	readonly item: EventItem;
 	readonly kind: "issue" | "pr";
 	readonly state: "open" | "closed" | "merged";
-	/**
-	 * Whether it is the person's: assigned to them, or one unit with an item
-	 * that is (an Issue and the pull requests linked to it are one unit:
-	 * assignment on either side counts for both).
-	 */
+	/** Whether it is assigned to the person itself (assignment is per card). */
 	readonly assignedToMe: boolean;
-	/** It is not assigned itself: the linked item that is, by URL. */
-	readonly assignedVia?: string;
-	/** The other items of its unit, by key (`issueUrlKey`). */
-	readonly linked?: readonly string[];
-	/** Its unit's links are not known in full: why (a gate on it is refused). */
-	readonly linksUnknown?: string;
+	/**
+	 * The items GitHub relates it to, by key (`issueUrlKey`): closing
+	 * references and Development connections still standing. A task's card
+	 * tree is built from them (`model/cardTree.ts`).
+	 */
+	readonly related?: readonly string[];
 	/** Its lane (Status) on each registered Project it is on; empty: on none. */
 	readonly projects: readonly {
 		readonly project: string;
@@ -221,10 +215,22 @@ export interface InvariantTask {
 		readonly detail: string;
 	}[];
 	/**
-	 * Every Issue and pull request it links is closed (`links_closed`): which
-	 * closed, in words.
+	 * Every Issue and pull request of its lane set is closed
+	 * (`links_closed`): which closed, in words.
 	 */
 	readonly linksClosed?: string;
+	/**
+	 * Its cards (`model/cardTree.ts`): the lane set by key, each card's class
+	 * (undefined: not read), and its standing from them. Absent: none read
+	 * (its links alone, as a plain task).
+	 */
+	readonly cards?: {
+		readonly laneSet: readonly string[];
+		readonly classes: ReadonlyMap<string, CardClass | undefined>;
+		readonly state: CardsState;
+	};
+	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`blocked_no_gate`). */
+	readonly blockedNoGate?: true;
 }
 
 export interface InvariantInput {
@@ -249,12 +255,6 @@ export interface InvariantInput {
 	readonly scheduled?: ReadonlySet<number>;
 	/** The slots, for the line: how many run, of how many. */
 	readonly slots?: { readonly running: number; readonly limit: number };
-	/**
-	 * The person's quiet lanes (`[orchestrator.github] quiet_lanes`): a
-	 * task whose Project items are all in one is told to be parked behind a
-	 * lane gate (`parkedOnBoard`).
-	 */
-	readonly quietLanes?: readonly QuietLane[];
 }
 
 /** The items, by URL key, as `parkedOnBoard` looks them up. */
@@ -268,74 +268,6 @@ export function itemsByKey(
 			if (!byKey.has(key)) byKey.set(key, one);
 		}
 	return byKey;
-}
-
-/**
- * Where an item stands against the quiet lanes, as read: `quiet` (open,
- * in one, with its name), `out` (on a registered Project but closed, or
- * in no quiet lane: its lane, or none), `none` (read as on no registered
- * Project), or `unknown` (not read, or its Projects not all given).
- */
-export type LaneStanding =
-	| { readonly kind: "quiet"; readonly lane: string }
-	| { readonly kind: "out"; readonly why: string }
-	| { readonly kind: "none" }
-	| { readonly kind: "unknown" };
-
-export function laneStanding(
-	item: ItemFacts | undefined,
-	lanes: readonly QuietLane[],
-): LaneStanding {
-	if (item === undefined) return { kind: "unknown" };
-	if (item.projects.length === 0)
-		return item.projectsPartial === true
-			? { kind: "unknown" }
-			: { kind: "none" };
-	if (item.state !== "open")
-		return {
-			kind: "out",
-			why: `${item.state === "merged" ? "マージされた" : "閉じた"}`,
-		};
-	const lane = quietLaneOf(item.projects, lanes);
-	if (lane !== undefined) return { kind: "quiet", lane: lane.status };
-	const now = item.projects
-		.map((one) => one.lane)
-		.filter((one) => one !== null);
-	return {
-		kind: "out",
-		why: now.length === 0 ? "Status が未設定" : `「${now.join("」「")}」にある`,
-	};
-}
-
-/**
- * Whether task `task` is parked by the person on the board: of the items
- * it links, those on a registered Project decide — every one of them open
- * and in a quiet lane, and at least one. An item read as on no registered
- * Project (a pull request, as a rule) is passed over. One not read, or
- * read with its Projects not all known, may be on one: no proof, so not
- * parked. Gives those items (URLs) and their lanes; undefined when not.
- */
-export function parkedOnBoard(
-	task: { readonly links: readonly string[] },
-	byKey: ReadonlyMap<string, ItemFacts>,
-	lanes: readonly QuietLane[],
-):
-	| { readonly items: readonly string[]; readonly lanes: readonly string[] }
-	| undefined {
-	if (lanes.length === 0) return undefined;
-	const items: string[] = [];
-	const names: string[] = [];
-	for (const link of task.links) {
-		const key = itemLinkKey(link);
-		if (key === undefined) continue;
-		const item = byKey.get(key);
-		const standing = laneStanding(item, lanes);
-		if (standing.kind === "none") continue;
-		if (standing.kind !== "quiet") return undefined;
-		items.push(item!.item.url ?? link);
-		if (!names.includes(standing.lane)) names.push(standing.lane);
-	}
-	return items.length === 0 ? undefined : { items, lanes: names };
 }
 
 /** One subject that breaks the invariant now. */
@@ -378,10 +310,8 @@ export interface ItemStanding {
 	readonly key: string;
 	readonly facts: ItemFacts;
 	readonly inPopulation: boolean;
-	/** The open tasks that link it. */
+	/** The open tasks whose cards it is. */
 	readonly tasks: readonly number[];
-	/** The clause it fails, when it is in the population and needs a task. */
-	readonly breach?: Breach;
 }
 
 export interface InvariantReading {
@@ -454,22 +384,8 @@ function itemFacts(item: ItemFacts): string[] {
 	];
 }
 
-function inPopulation(item: ItemFacts): boolean {
+export function inPopulation(item: ItemFacts): boolean {
 	return item.state === "open" && item.assignedToMe && item.projects.length > 0;
-}
-
-/**
- * The hint on a parked task's line: its cards are where the person put
- * them, so it waits behind a lane gate instead of being driven.
- */
-export function laneHint(
-	task: string,
-	parked: {
-		readonly items: readonly string[];
-		readonly lanes: readonly string[];
-	},
-): string {
-	return `リンクしたカードがすべて静観レーン (${parked.lanes.join("、")}) にある: 人が置いたものなので、選択肢として task gate new --before ${task} ${parked.items.map((url) => `--until lane-left:${/\/pull\//u.test(url) ? url : itemRef(url)}`).join(" ")} で静観ゲートを付けて待つ (カードがレーンを出たら満たされて削除され、また届く)`;
 }
 
 /** The invariant, read off one moment's state. */
@@ -489,10 +405,16 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const taskOf = new Map<string, InvariantTask>();
 	for (const task of tasks)
 		for (const id of task.agents) if (!taskOf.has(id)) taskOf.set(id, task);
-	const linkedItems = (task: InvariantTask) =>
+	// Its cards: the lane set when read, else its own links.
+	const cardKeys = (task: InvariantTask) =>
+		task.cards?.laneSet ??
 		task.links.flatMap((link) => {
 			const key = itemLinkKey(link);
-			const item = key === undefined ? undefined : byKey.get(key);
+			return key === undefined ? [] : [key];
+		});
+	const linkedItems = (task: InvariantTask) =>
+		cardKeys(task).flatMap((key) => {
+			const item = byKey.get(key);
 			return item === undefined ? [] : [item];
 		});
 	const facts = (task: InvariantTask, on: readonly InvariantAgent[]) => [
@@ -527,6 +449,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			...(task.startOrder === undefined ? {} : { startOrder: task.startOrder }),
 			...(task.eventOrder === undefined ? {} : { eventOrder: task.eventOrder }),
 			waiting: task.status === "waiting",
+			...(task.cards === undefined ? {} : { cards: task.cards.state }),
 		});
 		const id = String(task.id);
 		const reasons: NeedsHandlingReason[] = [];
@@ -565,24 +488,30 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
 							: `実行枠が空いていて、待ち行列でこのタスクの番になった (${slots})`,
 			);
-			const parked = parkedOnBoard(task, byKey, input.quietLanes ?? []);
 			resolve.push(
 				`not_blocked: ${
 					on.length === 0
 						? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id}、前のエージェントを続けるなら agent resume task=${id})`
 						: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})`
-				}。もう要らなければ task done ${id} --note "<結果か理由>"${parked === undefined ? "" : `。${laneHint(id, parked)}`}${
+				}。もう要らなければ task done ${id} --note "<結果か理由>"${
 					task.voidGates === undefined || task.voidGates.length === 0
 						? ""
 						: `。満たす者 (--by) がこのタスクかその後のタスクのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 待っても誰も満たさないので待たずに進める)`
 				}。解決: 担当のどれかが作業中になるか、起動を預けるか、ゲートかエスカレーションで待つ形にするか、タスクが完了する`,
 			);
 		}
-		// Its own pull requests: linked ones assigned to the person, and its
-		// agents' (auto-linked).
+		// Its own pull requests: every one of its cards (its lane set,
+		// whatever their class: only `not_blocked` is silenced by a held
+		// task's state), and its agents' (auto-linked).
+		const classOf = (key: string): CardClass | undefined =>
+			task.cards?.classes.get(key);
 		const pulls = new Map<string, { ref: string; pull: PullFacts }>();
 		for (const item of linkedItems(task))
-			if (item.kind === "pr" && item.pull !== undefined && item.assignedToMe)
+			if (
+				item.kind === "pr" &&
+				item.pull !== undefined &&
+				(task.cards !== undefined || item.assignedToMe)
+			)
 				pulls.set(issueUrlKey(item.item.url ?? issueToken(item.item)), {
 					ref: issueToken(item.item),
 					pull: item.pull,
@@ -626,7 +555,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				`自分の PR に未解決のレビュースレッドがある (${unresolved.map((one) => `${one.ref}: ${String(one.pull.unresolved)} 件`).join("、")})`,
 			);
 			resolve.push(
-				"unresolved_comments: 担当エージェントにスレッドを読ませ、直すか返信して解決させる。人の判断が要るものだけエスカレーション。解決: 未解決のスレッドが 0 になる",
+				"unresolved_comments: 担当エージェントにスレッドを読ませ、直すか返信して解決させる。マスターの判断が要るものだけエスカレーション。解決: 未解決のスレッドが 0 になる",
 			);
 		}
 		if (task.linksClosed !== undefined) {
@@ -637,6 +566,19 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			);
 			resolve.push(
 				`links_closed: task show ${id} で確かめ、終わっていれば task done ${id} --note "<結果>"、対象が変わったなら task link / task unlink、続きがあるなら Issue に起票して (gh issue create) task link ${id} <URL>。解決: 完了するか、開いた Issue / PR がリンクされる`,
+			);
+		}
+		if (task.blockedNoGate === true) {
+			const blocked = cardKeys(task).filter(
+				(key) => classOf(key) === "blocked",
+			);
+			reasons.push("blocked_no_gate");
+			marks["blocked_no_gate"] = 1;
+			onset.push(
+				`カードがブロックされたレーンにあるのに、何を待っているかが記録されていない (${blocked.join("、")})`,
+			);
+			resolve.push(
+				`blocked_no_gate: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当はブロックされていないなら、担当エージェントに GitHub でレーンを変えさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、カードがブロックされたレーンを出る`,
 			);
 		}
 		if (task.overdueGates !== undefined && task.overdueGates.length > 0) {
@@ -672,59 +614,18 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			...(task.escalations.length === 0 ? {} : { escalated: true }),
 		});
 	}
-	// The items: in the population, and no open task links them. Each
-	// task's links read once: by item key, the tasks that link it (in the
-	// tasks' order).
-	const linkers = new Map<string, Set<number>>();
-	tasks.forEach((task, index) => {
-		for (const link of task.links) {
-			const key = itemLinkKey(link);
-			if (key === undefined) continue;
-			const set = linkers.get(key);
-			if (set === undefined) linkers.set(key, new Set([index]));
-			else set.add(index);
-		}
-	});
-	for (const [key, item] of byKey) {
-		// An Issue and its linked pull requests are one unit: a task linking
-		// any of them owns all.
-		const unit = new Set([key, ...(item.linked ?? [])]);
-		const indexes = new Set<number>();
-		for (const one of unit)
-			for (const index of linkers.get(one) ?? []) indexes.add(index);
-		const linking = [...indexes]
-			.sort((a, b) => a - b)
-			.map((index) => tasks[index]!.id);
-		const population = inPopulation(item);
-		const own = agents.some(
-			(agent) =>
-				!agent.managed &&
-				agent.issue !== undefined &&
-				unit.has(issueUrlKey(agent.issue)),
-		);
-		const breach: Breach | undefined =
-			population && linking.length === 0 && !own
-				? {
-						clause: "unowned",
-						detail: `自分に割り当てられた ${item.kind === "pr" ? "pull request" : "Issue"} を扱う開いたタスクがない。自分に割り当てられたものは、扱わずに置くと忘れられる: すぐやらないものも必ずタスクにし、いつやるかは待ち行列の順と同時実行数に任せる。タスクにして計画に置き (task new --title … --link ${item.item.url ?? issueToken(item.item)} --before <ゴール> か --deadline)、順番を付ける (task order)。合うタスクがあるなら task link する。解決: 開いたタスクがリンクするか、アイテムが閉じる`,
-					}
-				: undefined;
+	// The items, each with the open tasks whose cards it is (for `status`).
+	const owners = new Map<string, number[]>();
+	for (const task of tasks)
+		for (const key of cardKeys(task))
+			owners.set(key, [...(owners.get(key) ?? []), task.id]);
+	for (const [key, item] of byKey)
 		itemStandings.set(key, {
 			key,
 			facts: item,
-			inPopulation: population,
-			tasks: linking,
-			...(breach === undefined ? {} : { breach }),
+			inPopulation: inPopulation(item),
+			tasks: [...new Set(owners.get(key) ?? [])],
 		});
-		if (breach === undefined) continue;
-		needsAction.push({
-			key: `item ${key}`,
-			kind: item.kind,
-			item: item.item,
-			breach,
-			facts: itemFacts(item),
-		});
-	}
 	// The agents.
 	for (const agent of agents) {
 		const task = taskOf.get(agent.id);
@@ -978,14 +879,14 @@ export class InvariantWatch {
 	 * worked on mechanically (`Breach.inFlight`: the outcome decides) or
 	 * while an escalation is open on it (the person has it).
 	 */
-	ladder(event: OrchestratorEvent, retry = true): LadderStep | undefined {
+	ladder(event: OrchestratorEvent): LadderStep | undefined {
 		const one = this.#find(event);
 		if (one === undefined) return undefined;
 		const episode = this.#episodes.get(one.key);
 		if (episode === undefined || episode.step === 2) return undefined;
 		if (one.breach.inFlight !== undefined || one.escalated === true)
 			return undefined;
-		if (episode.step === 0 && retry) {
+		if (episode.step === 0) {
 			episode.step = 1;
 			return "retry";
 		}

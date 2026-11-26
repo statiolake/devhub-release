@@ -18,6 +18,8 @@
  * the reason (`tidyReason`). The person's own Workspaces are never here.
  */
 
+import { describeFailure } from "../../model/describeFailure.js";
+
 export const AUTO_CLOSE_DELAY_MS = 60_000;
 
 /** A managed Workspace in the done state, as the check reads it. */
@@ -162,7 +164,7 @@ export class AutoCloser {
 		}
 		const closed: AutoClosed = await this.ports.close(workspace).catch(
 			(error: unknown): AutoClosed => ({
-				problem: error instanceof Error ? error.message : String(error),
+				problem: describeFailure(error),
 			}),
 		);
 		if (closed.problem !== undefined) this.#failed.set(id, closed.problem);

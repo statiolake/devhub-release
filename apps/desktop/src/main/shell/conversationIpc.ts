@@ -112,7 +112,7 @@ export interface ConversationIpcOptions {
 	 */
 	readonly personSent?: (agentId: AgentId) => string | undefined;
 	/** The app's one conversion of a failure into what crosses IPC. */
-	readonly fail: (error: unknown) => Error;
+	readonly fail: (error: unknown, what?: string) => Error;
 	/**
 	 * The pages' ports to the conversation engine (`agentEngine/pagePorts.ts`),
 	 * for the conversations it runs (`ConversationHandle.pagePort`).
@@ -216,7 +216,7 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 						throw new Error("a conversation request names no Agent");
 					return await work(agentId as AgentId, ...rest);
 				} catch (error: unknown) {
-					throw options.fail(error);
+					throw options.fail(error, `The conversation request ${channel}`);
 				}
 			},
 		);

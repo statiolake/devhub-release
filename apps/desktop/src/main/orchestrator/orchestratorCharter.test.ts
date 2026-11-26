@@ -32,13 +32,13 @@ describe("the charter, by role", () => {
 	it("gives each role its own sections", () => {
 		const has = (role: Parameters<typeof charterFor>[0], heading: string) =>
 			charterFor(role).includes(heading);
-		expect(has("fork", "## 4. ルーターと fork")).toBe(true);
-		expect(has("router", '## 4. ルーター (delivery = "scratch")')).toBe(true);
+		expect(has("fork", "## 4. リーダーと fork")).toBe(true);
+		expect(has("router", '## 4. リーダー (delivery = "scratch")')).toBe(true);
 		expect(has("reviewer", "## 4. レビュー係")).toBe(true);
-		expect(has("scratch", "## 4. 処理役 (scratch)")).toBe(true);
+		expect(has("scratch", "## 4. タスクリーダー (scratch)")).toBe(true);
 		expect(has("gate", "## ゲートの確認 ([gate.check])")).toBe(true);
 		for (const role of ["router", "reviewer", "scratch", "gate"] as const)
-			expect(has(role, "## 4. ルーターと fork")).toBe(false);
+			expect(has(role, "## 4. リーダーと fork")).toBe(false);
 		for (const role of ["fork", "router", "scratch", "gate"] as const)
 			expect(has(role, "## 4. レビュー係")).toBe(false);
 		expect(has("scratch", "## 13. モード")).toBe(false);
@@ -77,7 +77,7 @@ describe("the charter, by role", () => {
 				true,
 			);
 			expect(has(role, "escalation answer <N>")).toBe(true);
-			expect(has(role, "人の代わりに答えない")).toBe(false);
+			expect(has(role, "マスターの代わりに答えない")).toBe(false);
 			expect(has(role, "はっきり決める")).toBe(false);
 			expect(has(role, "件をまたいだ手")).toBe(false);
 		}
@@ -87,7 +87,7 @@ describe("the charter, by role", () => {
 		for (const role of ["fork", "router", "scratch", "gate"] as const) {
 			const text = charterFor(role);
 			for (const words of [
-				"人の代わりに判断する (あなたの役目)",
+				"マスターの代わりに判断する (あなたの役目)",
 				"タスクをまたいだ一貫した判断",
 				"中継は無価値",
 				"取り消せることはすべて自分で決めて先に実行し",
@@ -109,10 +109,10 @@ describe("the charter, by role", () => {
 			expect(text).not.toContain("迷ったら後者");
 			expect(text).not.toContain("推測せずエスカレーションを起票する");
 			expect(text).not.toContain("--reversible|--irreversible");
-			expect(text).not.toContain("DevHub が起票したものは人に残す");
+			expect(text).not.toContain("DevHub が起票したものはマスターに残す");
 		}
 		expect(charterFor("fork")).toContain(
-			"人の答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる",
+			"マスターの答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる",
 		);
 		expect(charterFor("fork")).toContain("エージェントが止まったら理由を読み");
 	});
@@ -123,9 +123,11 @@ describe("the charter, by role", () => {
 			expect(text).toContain("**ゲートはいつも見直す**");
 			expect(text).toContain("まだ待つのが正しいか");
 			if (role !== "gate")
-				expect(text).toContain(
-					"ゲートを付けられるのは、タスクのカードがすべて blocking_lanes か quiet_lanes のレーンにあるときだけ",
-				);
+				for (const words of [
+					"ゲートを付けられるのは、タスクが blocked (レーンセットのカードがすべて blocked_lanes のレーンか closed で、blocked が 1 つ以上) か、カードがないときだけ",
+					"devhub --tell sure <id>",
+				])
+					expect(text).toContain(words);
 		}
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
@@ -137,7 +139,7 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
-				"実作業を一切しない",
+				"実作業は担当の メンバー に任せるのが既定",
 				"DevHub への要望:",
 				"decisions search",
 				"decisions add",

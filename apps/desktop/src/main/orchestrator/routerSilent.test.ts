@@ -4,10 +4,11 @@
  * plan review, a handler that could not start goes to the ladder, and
  * only the person typing in the router's own conversation reaches it.
  */
+import { GRANT_HEAD } from "../../model/orchestratorPermissions.js";
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_ORCHESTRATOR,
-	deliveryTier,
+	deliveryPurpose,
 } from "../../model/orchestratorSettings.js";
 import { DecisionLog } from "./decisions.js";
 import { type OrchestratorEvent, withoutStanding } from "./events.js";
@@ -58,7 +59,7 @@ function pool(options: {
 		scratch: () => true,
 		quiet: () => options.quiet,
 		routeSummaries: () => options.review !== true,
-		tierFor: (events) => deliveryTier(events.map((event) => event.type)),
+		purposeFor: (events) => deliveryPurpose(events.map((event) => event.type)),
 		start: (request) => {
 			started.push(request);
 			if (options.start !== undefined) return options.start();
@@ -93,8 +94,8 @@ function pool(options: {
 }
 
 describe("scratch with review off: the router is sent nothing", () => {
-	it("sends no summary to the router, a 「ルーターへ:」 line and a full batch included", async () => {
-		const run = pool({ quiet: true, summary: "ルーターへ: 見て" });
+	it("sends no summary to the router, a 「リーダーへ:」 line and a full batch included", async () => {
+		const run = pool({ quiet: true, summary: "リーダーへ: 見て" });
 		for (let at = 0; at < SUMMARY_BATCH + 1; at++)
 			run.forks.offer(ORCH, delivery(stalled(at + 1)));
 		await tick();
@@ -107,14 +108,14 @@ describe("scratch with review off: the router is sent nothing", () => {
 
 	it("tells the handlers to act themselves, not to write to the router", () => {
 		const text = scratchMessage(delivery(stalled(1)), ORCH);
-		expect(text).not.toContain("ルーターにも届ける");
-		expect(text).not.toContain("ルーターへ:");
+		expect(text).not.toContain("リーダーにも届ける");
+		expect(text).not.toContain("リーダーへ:");
 	});
 
-	it("hands devhub.init to a handler on standard", () => {
+	it("hands devhub.init to a handler on handler", () => {
 		const run = pool({ quiet: true });
 		expect(run.forks.offer(ORCH, delivery({ type: "devhub.init" }))).toBe(true);
-		expect(run.started.map((one) => one.tier)).toEqual(["standard"]);
+		expect(run.started.map((one) => one.purpose)).toEqual(["handler"]);
 		expect(run.routed).toEqual([]);
 	});
 
@@ -141,7 +142,7 @@ describe("scratch with review off: the router is sent nothing", () => {
 	});
 
 	it("leaves fork mode as it was: summaries, init and a failed start reach the router", async () => {
-		const run = pool({ quiet: false, summary: "ルーターへ: 見て" });
+		const run = pool({ quiet: false, summary: "リーダーへ: 見て" });
 		expect(run.forks.offer(ORCH, delivery({ type: "devhub.init" }))).toBe(
 			false,
 		);
@@ -255,7 +256,7 @@ describe("the service, scratch with review off", () => {
 			taskId: task.id,
 			title: "本番DB",
 			markdown:
-				"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない",
+				"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない",
 		});
 		run.started.length = 0;
 		await run.service.answer(one.id, "承認したい、ただし夜に");
@@ -269,6 +270,10 @@ describe("the service, scratch with review off", () => {
 	it("passes the person's own start prompt to the router: direct words reach it", () => {
 		const run = world();
 		run.service.assign(ORCH, "こんにちは");
-		expect(run.sent).toEqual([{ to: ORCH, text: "こんにちは" }]);
+		expect(run.sent).toHaveLength(1);
+		expect(run.sent[0]?.to).toBe(ORCH);
+		// The person's words first, then the grant DevHub says for them.
+		expect(run.sent[0]?.text.startsWith("こんにちは")).toBe(true);
+		expect(run.sent[0]?.text).toContain(GRANT_HEAD);
 	});
 });

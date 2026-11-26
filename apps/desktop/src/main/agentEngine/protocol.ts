@@ -63,6 +63,8 @@ export interface OpenSpec {
 	readonly clientVersion: string;
 	/** Codex: the thread the profile's arguments resume; OpenCode: the session. */
 	readonly resumeThreadId: string | undefined;
+	/** Codex: the thread the profile's arguments fork (`codexForkArgs`). */
+	readonly forkThreadId?: string;
 	/** Claude: the model and effort its command line names (`claudeStarted`). */
 	readonly started: ClaudeStarted;
 	/**
@@ -198,6 +200,12 @@ export type EngineQuestion =
 	 * the SDK's launch, or null for the CLI. Asked at each start.
 	 */
 	| { readonly kind: "backend" }
+	/**
+	 * What a Claude Agent's CLI starts with on top of its profile's
+	 * environment now (`claudeAccounts.ts`: the account's `CLAUDE_CONFIG_DIR`,
+	 * the session copied there first); null: nothing. Asked at each start.
+	 */
+	| { readonly kind: "launch-env"; readonly session: string | null }
 	| { readonly kind: "journal" }
 	| {
 			readonly kind: "exec";

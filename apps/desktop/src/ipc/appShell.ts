@@ -177,6 +177,12 @@ export interface AgentWire {
 	 */
 	readonly billing?: "api";
 	/**
+	 * The Claude account (a profile's name) the Agent was moved to when the
+	 * one it started on ran out (`[claude] accounts`); absent: the account of
+	 * its own profile.
+	 */
+	readonly account?: string;
+	/**
 	 * Claude's 5-hour limit stopped this Agent and DevHub asks whether to go
 	 * on with the API key (`[claude] api_switch_five_hour = "ask"`): when it
 	 * resets, and the names of every Agent the one answer covers.
@@ -312,7 +318,12 @@ export type AppErrorCodeWire =
 	| "workspace_close_failed"
 	| "operation_pending"
 	| "persistence_degraded"
-	| "native_unavailable"
+	/**
+	 * Something DevHub did not expect failed: the catch-all. Never shown bare —
+	 * its title says what failed where the raiser knows, and its detail is
+	 * always the cause's own words (`errorWire`, `describeFailure`).
+	 */
+	| "unexpected_failure"
 	/**
 	 * `settings.toml` could not be used: it would not read, would not parse,
 	 * or said something DevHub refuses.
@@ -538,7 +549,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	// going, not what stopped them. The detail carries the path and the
 	// operating system's own words; this says what kind of thing broke.
 	persistence_degraded: "DevHub could not save its state file.",
-	native_unavailable: "The native app shell is unavailable.",
+	unexpected_failure: "DevHub could not finish what it was doing.",
 	settings_refused: "DevHub could not use its settings file.",
 	file_not_found: "File not found.",
 	editor_unavailable: "The editor could not start.",
@@ -592,7 +603,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	terminal_needs_agent_view:
 		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
-	link_unavailable: "DevHub のリンクを開けませんでした。",
+	link_unavailable: "Couldn't open the DevHub link.",
 };
 export type AppErrorModuleWire =
 	| "app"

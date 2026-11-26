@@ -112,7 +112,7 @@ Its default is **0**: DevHub never runs Claude on the API, even with
 plan's monthly API credits (a Max plan's $100, say) or your budget allow.
 
 The API backend is chosen (the weekly switch, a 5-hour stop on `auto`,
-「API で続ける」 on `ask`, new sessions, and the Orchestrator's tier choice by
+「API で続ける」 on `ask`, new sessions, and the Orchestrator's purpose choice by
 `apiUsable`) only while `api_switch` is on, the API key can be read, the limit
 is above 0 and the tracked spend is **below** it (`billingChoice`,
 `main/agent/claudeBilling.ts`):
@@ -199,14 +199,14 @@ Code in `-p` stream-json mode then resumes the same file with what the SDK
 appended, each running a local command that needs no model. A model turn
 across the two needs a real key and has not been run in DevHub's tests.
 
-**Tiers.** For `[orchestrator.tiers]` the order above runs across the
-trait's profiles, subscriptions first: every profile of the chain (fallback
-traits included) is tried on its own plan before any paid route, so a Claude
-tier session whose plan is out starts on, say, Codex's subscription rather
+**Purposes.** For `[orchestrator.purposes]` the order above runs across the
+purpose's profiles, subscriptions first: every profile of the chain (fallback
+purposes included) is tried on its own plan before any paid route, so a Claude
+purpose session whose plan is out starts on, say, Codex's subscription rather
 than on the API key. Only when every plan is out does a Claude profile count
 as usable through the API key (`api_switch` on, a key readable, below the
 hard limit) or extra usage, in this order — the API first unless
-`api_before_extra_usage` is off (`tierUsability.ts`, Traits in
+`api_before_extra_usage` is off (`purposeUsability.ts`, Purposes in
 [orchestrator.md](orchestrator.md)). The Orchestrator row's tooltip then
 says `via API` or `extra usage`. The person's own Claude Agents, which have
 no alternative profile, keep the order above unchanged. No extra profile is
@@ -301,6 +301,12 @@ api_key_secret = "anthropic-api-key"     # or api_key_env = "DEVHUB_ANTHROPIC_AP
 api_before_extra_usage = true            # the default
 api_monthly_limit_usd = 50               # hard limit; default 0 = never use the API
 ```
+
+Several keys, used one after another when one has no credit left:
+`[claude] api_keys = ["work", "personal"]`, each stored as
+`anthropic-api-key.<label>` ([multi-account.md](multi-account.md)).
+Several Claude subscriptions before the API key: `[claude] accounts`
+(same page).
 
 Put the key in DevHub's secret store once, piped in (never on the command
 line, never printed):

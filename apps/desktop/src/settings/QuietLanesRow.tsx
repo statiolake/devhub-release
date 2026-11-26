@@ -5,6 +5,9 @@
  * name and its option's id — so a lane renamed on GitHub still matches — and
  * one written by name in settings.toml (no id) is shown ticked too. With no
  * Project readable, the row says why instead of showing an empty picker.
+ *
+ * The same picker serves `blocked_lanes` (`label`, `help`); with `single`,
+ * a board keeps one lane: ticking one unticks the others of that Project.
  */
 
 import { useEffect, useState } from "react";
@@ -18,14 +21,25 @@ export interface QuietLane {
 }
 
 const HELP =
-  "The lanes of your Projects where you park cards. A task whose cards are all in one is parked behind a lane gate (lane-left:) — waiting, with no nudge and no run-queue place — and the gate is met as soon as a card moves out. Your own call, made on the board: a task can be parked only while its cards are in one of these.";
+  "The lanes of your Projects where you park cards. A card in one is parked: a task whose open cards are only parked (or not yours) waits by itself, with no not_blocked nudge and no run-queue place; other notices (failing checks, all closed) still come. It is driven again as soon as one of its cards is workable.";
+
+export const BLOCKING_LANES_HELP =
+  "The lanes of your Projects where a card is blocked. A task whose cards are all in one (or closed) is blocked: it waits on its gates, and a gate may be added only then (or for a task with no card). Blocked with no gate, it is said to the orchestrator; no longer blocked, its gates are taken off. Matched by the lane's id, so a rename on GitHub still matches.";
 
 export function QuietLanesRow({
   lanes,
   options,
   onChange,
+  label = "Quiet lanes",
+  help = HELP,
+  single = false,
 }: {
   readonly lanes: readonly QuietLane[];
+  /** The row's label (and its group's name); default the quiet lanes'. */
+  readonly label?: string;
+  readonly help?: string;
+  /** One lane per Project: ticking one replaces that Project's other. */
+  readonly single?: boolean;
   /** Asked once; absent in a harness with no main to ask. */
   readonly options?: () => Promise<QuietLaneOptionsWire>;
   readonly onChange: (next: readonly QuietLane[]) => void;
@@ -64,8 +78,8 @@ export function QuietLanesRow({
     );
   const others = lanes.filter((lane) => !offered(lane));
   return (
-    <Row label="Quiet lanes" help={HELP}>
-      <div className="sf-quiet-lanes" role="group" aria-label="Quiet lanes">
+    <Row label={label} help={help}>
+      <div className="sf-quiet-lanes" role="group" aria-label={label}>
         {read === undefined ? (
           <span className="mac-caption">Reading the Projects' lanes…</span>
         ) : read.kind === "unavailable" ? (
@@ -98,12 +112,15 @@ export function QuietLanesRow({
                         onChange={(event) => {
                           const rest = lanes.filter(
                             (lane) =>
-                              !same(
-                                lane,
-                                project.project,
-                                option.id,
-                                option.name,
-                              ),
+                              !(single && event.target.checked
+                                ? lane.project.toLowerCase() ===
+                                  project.project.toLowerCase()
+                                : same(
+                                    lane,
+                                    project.project,
+                                    option.id,
+                                    option.name,
+                                  )),
                           );
                           onChange(
                             event.target.checked

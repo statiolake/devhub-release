@@ -1,6 +1,6 @@
 /**
- * Whether a profile can start a session now, for `[orchestrator.tiers]`
- * (`pickTierProfile`), from what DevHub already knows of its provider:
+ * Whether a profile can start a session now, for `[orchestrator.purposes]`
+ * (`pickPurposeProfile`), from what DevHub already knows of its provider:
  *
  * - its start problem (the CLI not found, the profile not resolvable);
  * - the usage reader's note that the CLI is not on this Mac;
@@ -11,7 +11,7 @@
  * - an agent of that provider stopped at a usage limit, until the resume
  *   DevHub scheduled for it (`limitResume.ts`).
  *
- * Subscriptions come before pay-per-use. `pickTierProfile` asks in two
+ * Subscriptions come before pay-per-use. `pickPurposeProfile` asks in two
  * passes over the whole chain: first `subscription`, where only the
  * profile's own plan counts (`viaApi` and extra usage ignored); then
  * `paid`, where Claude's paid routes count too:
@@ -54,8 +54,8 @@ export interface UsabilityFacts {
   readonly apiBeforeExtraUsage?: boolean;
 }
 
-/** A pass of `pickTierProfile`: the plans alone, then the paid routes too. */
-export type TierPass = "subscription" | "paid";
+/** A pass of `pickPurposeProfile`: the plans alone, then the paid routes too. */
+export type PurposePass = "subscription" | "paid";
 /** A paid route a profile is usable through, past its plan. */
 export type PaidRoute = "api" | "extra-usage";
 
@@ -64,9 +64,9 @@ export type PaidRoute = "api" | "extra-usage";
  * plan. In the `paid` pass, a profile usable only through a paid route gives
  * that route (`paidRouteFrom`).
  */
-export function tierUsability(
+export function purposeUsability(
   facts: UsabilityFacts,
-  pass: TierPass,
+  pass: PurposePass,
 ): Unusable | { readonly route: PaidRoute } | undefined {
   const own = unusableFrom(facts, "subscription");
   if (own === undefined || pass === "subscription") return own;
@@ -95,7 +95,7 @@ export function paidRouteFrom(facts: UsabilityFacts): PaidRoute | undefined {
  */
 export function unusableFrom(
   facts: UsabilityFacts,
-  pass: TierPass = "paid",
+  pass: PurposePass = "paid",
 ): Unusable | undefined {
   const { provider, now } = facts;
   if (facts.problem !== undefined) return { provider, why: facts.problem };

@@ -22,13 +22,26 @@ const condition = (text: string): GateCondition =>
 const read = condition;
 
 describe("a gate's conditions (task gate new --until)", () => {
-  it("refuses changed: and the checks: a change to an item is notified, not waited on", () => {
-    for (const text of [
-      "changed:acme/web#123",
-      "checks-passed:acme/web#7",
-      "checks-failed:acme/web#7",
-    ])
-      expect(() => condition(text)).toThrow(/is gone\. A change to an Issue/u);
+  it("takes changed: on an Issue or a pull request (the lane rule is the plan's)", () => {
+    expect(condition("changed:acme/web#123")).toEqual({
+      kind: "changed",
+      item: "https://github.com/acme/web/issues/123",
+    });
+    expect(condition("changed:https://github.com/acme/web/pull/7")).toEqual({
+      kind: "changed",
+      item: "https://github.com/acme/web/pull/7",
+    });
+    expect(() => condition("changed:")).toThrow(/changed: needs an item/u);
+    expect(() => condition("changed:#12")).toThrow(
+      /not an Issue or a pull request/u,
+    );
+  });
+
+  it("refuses the checks, listing the kinds a gate takes", () => {
+    for (const text of ["checks-passed:acme/web#7", "checks-failed:acme/web#7"])
+      expect(() => condition(text)).toThrow(
+        /is gone\. A pull request's checks .*A gate takes cmd:, external:, time: and changed: \(changed: only on an Issue or pull request outside the task's own cards\)/u,
+      );
   });
 
   it("refuses the old one-outcome kinds, and reads them back from the file as changed:", () => {
@@ -124,15 +137,13 @@ describe("a gate's conditions (task gate new --until)", () => {
       throw new Error(`${text} was taken`);
     };
     expect(refused("deploy-done:x")).toMatch(
-      /not a gate condition\. It takes cmd:, time:, external:, lane-left:/u,
+      /not a gate condition\. It takes cmd:, time:, external:, changed:/u,
     );
     // Another task is an edge, not a condition.
     expect(refused("task-done:7")).toMatch(/an edge of the plan: task after/u);
     expect(refused("external:")).toMatch(/says what is waited for/u);
-    expect(refused("lane-left:")).toMatch(/needs an item/u);
-    expect(refused("lane-left:web#1")).toMatch(
-      /not an Issue or a pull request/u,
-    );
+    expect(refused("lane-left:")).toMatch(/lane-left: is gone/u);
+    expect(refused("changed:web#1")).toMatch(/not an Issue or a pull request/u);
     expect(refused("cmd:true every=30s")).toMatch(/at least 1m/u);
     expect(refused("cmd:true every=soon")).toMatch(/not a duration/u);
     expect(refused("cmd:''")).toMatch(/needs a command/u);
@@ -156,24 +167,16 @@ describe("a gate's conditions (task gate new --until)", () => {
     );
   });
 
-  it("reads lane-left: an Issue by owner/repo#N, a pull request by its URL; said with its lane", () => {
-    expect(condition("lane-left:acme/web#123")).toEqual({
-      kind: "lane-left",
-      item: "https://github.com/acme/web/issues/123",
-    });
-    expect(condition("lane-left:https://github.com/acme/web/pull/9")).toEqual({
-      kind: "lane-left",
-      item: "https://github.com/acme/web/pull/9",
-    });
-    const parked: GateCondition = {
-      kind: "lane-left",
-      item: "https://github.com/acme/web/issues/123",
-      lane: "ほぼ完了",
-    };
-    expect(conditionShort(parked)).toBe("#123 が「ほぼ完了」から外れたら");
-    expect(conditionWords(parked)).toBe("lane-left acme/web#123 (ほぼ完了)");
-    expect(conditionFrom(JSON.parse(JSON.stringify(parked)))).toEqual(parked);
-    expect(() => condition("lane-left:")).toThrow(GateConditionError);
+  it("refuses lane-left: (gone), and leaves a stored one out", () => {
+    expect(() => condition("lane-left:acme/web#123")).toThrow(
+      /lane-left: is gone/u,
+    );
+    expect(
+      conditionFrom({
+        kind: "lane-left",
+        item: "https://github.com/acme/web/issues/123",
+      }),
+    ).toBeUndefined();
   });
 
   it("is met by the item's facts as read, and never by facts not read", () => {
@@ -199,7 +202,7 @@ describe("a gate's conditions (task gate new --until)", () => {
 
   it("is read back from the file, and what does not read is left out", () => {
     const kept = [
-      condition("lane-left:acme/web#123"),
+      condition("changed:acme/web#123"),
       condition("cmd:'make check' every=5m"),
       condition("time:2026-11-20T09:00"),
       condition("external:'Bob'"),
@@ -221,10 +224,16 @@ describe("a gate's conditions (task gate new --until)", () => {
       agentId: "1a2b3c4d",
     });
     expect(parseSatisfier("clock")).toEqual({ kind: "clock" });
-    const party = parseSatisfier("human: review");
-    expect(party).toEqual({ kind: "party", name: "human: review" });
-    expect(isPerson(party)).toBe(true);
-    expect(isPerson(parseSatisfier("upstream maintainer"))).toBe(false);
+    const party = parseSatisfier("upstream maintainer");
+    expect(party).toEqual({ kind: "party", name: "upstream maintainer" });
+    expect(isPerson(party)).toBe(false);
+    expect(isPerson({ kind: "party", name: "human: review" })).toBe(true);
+    // Nobody waits on their own work, and a gate is not on the person's
+    // board: work only they can do is an escalation (project-items#49).
+    for (const person of ["human", "human: cursor-agent login", "人", "person"])
+      expect(() => parseSatisfier(person)).toThrow(
+        /does not wait on the person/u,
+      );
     expect(() => parseSatisfier("  ")).toThrow(/--by names who satisfies/u);
     expect(satisfierWords({ kind: "task", task: 7 })).toBe("task=7");
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
@@ -232,7 +241,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   });
 
   it("says where each target opens, and nothing for a command or a time", () => {
-    expect(conditionUrls(condition("lane-left:acme/web#9"))).toEqual([
+    expect(conditionUrls(condition("changed:acme/web#9"))).toEqual([
       "https://github.com/acme/web/issues/9",
     ]);
     expect(

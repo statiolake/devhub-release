@@ -510,8 +510,8 @@ describe("the Orchestrator row's menu", () => {
     });
     expect(items.map((item) => item.label)).toEqual([
       "Show Editor",
-      "オーケストレーターを再起動",
-      "オーケストレーターをクリーン再起動…",
+      "Restart the orchestrator",
+      "Clean-restart the orchestrator…",
     ]);
     expect(items[2]?.separated).toBe(true);
     items.find((item) => item.id === "restart-orchestrator")?.run();

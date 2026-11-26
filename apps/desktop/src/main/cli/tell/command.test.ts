@@ -567,6 +567,26 @@ describe("devhub --tell link", () => {
 		expect(TELL_USAGE).toContain("link agent <a> | workspace <w> | file");
 	});
 
+	it("takes --replaces on escalation new: the escalation it is merged with", () => {
+		expect(
+			told(
+				"escalation",
+				"new",
+				"--recommend",
+				"推奨どおり",
+				"--irreversible",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+				"--replaces",
+				"esc=4",
+			),
+		).toMatchObject({ verb: "escalation-new", task: 2, replaces: 4 });
+	});
+
 	it("takes --link on escalation new, and makes a link to a task", () => {
 		expect(
 			told(
@@ -888,9 +908,12 @@ describe("devhub --tell task gate", () => {
 		expect(gate("--until", "deployed:x")).toMatch(
 			/It takes cmd:, .*external:/u,
 		);
-		expect(gate("--until", "changed:acme/web#12")).toMatch(/changed: is gone/u);
+		expect(gate("--until", "changed:#12")).toMatch(
+			/not an Issue or a pull request/u,
+		);
 		expect(gate("--until", "checks-passed:acme/web#12")).toMatch(/is gone/u);
-		expect(gate("--until", "lane-left:#12")).toMatch(
+		expect(gate("--until", "lane-left:#12")).toMatch(/lane-left: is gone/u);
+		expect(gate("--until", "changed:#12")).toMatch(
 			/not an Issue or a pull request/u,
 		);
 		expect(gate("--until", "cmd:true every=10s")).toMatch(/at least 1m/u);

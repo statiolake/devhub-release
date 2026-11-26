@@ -256,8 +256,8 @@ describe("a failure that began in the Settings window", () => {
 
     act(() => {
       bridge.raise({
-        code: "native_unavailable",
-        summary: "The native app shell is unavailable.",
+        code: "unexpected_failure",
+        summary: "DevHub could not finish what it was doing.",
         module: "settings",
         timestampMs: 1,
         runtimeVersion: "test",
@@ -279,8 +279,8 @@ describe("a failure that began in the Settings window", () => {
 
     act(() => {
       bridge.raise({
-        code: "native_unavailable",
-        summary: "The native app shell is unavailable.",
+        code: "unexpected_failure",
+        summary: "DevHub could not finish what it was doing.",
         module: "settings",
         timestampMs: 1,
         runtimeVersion: "test",

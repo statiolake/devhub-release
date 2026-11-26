@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { pickTierProfile } from "./orchestratorSettings.js";
+import { pickPurposeProfile } from "./orchestratorSettings.js";
 import {
   offeredProfiles,
-  tierUsability,
+  purposeUsability,
   unusableFrom,
   type UsabilityFacts,
-} from "./tierUsability.js";
+} from "./purposeUsability.js";
 import { extraUsageRemaining, extraUsageRemains } from "./conversation.js";
 
 const base = { provider: "claude", threshold: 90, now: 1_000 };
 
-describe("whether a tier's profile is usable now", () => {
+describe("whether a purpose's profile is usable now", () => {
   it("skips a provider near its limit until the window resets", () => {
     const near = {
       ...base,
@@ -76,9 +76,9 @@ describe("whether a tier's profile is usable now", () => {
       haiku: { ...base, limitStops: [2_000] },
       sonnet: { ...base, limitStops: [2_000] },
     };
-    const pick = pickTierProfile(
-      { ultralight: ["luna", "haiku"], standard: ["sonnet"] },
-      "ultralight",
+    const pick = pickPurposeProfile(
+      { quick_text: ["luna", "haiku"], handler: ["sonnet"] },
+      "quick_text",
       (id) => unusableFrom(facts[id]!),
     );
     expect(pick).toMatchObject({ kind: "exhausted", until: 2_000 });
@@ -89,10 +89,12 @@ describe("whether a tier's profile is usable now", () => {
     ).toEqual([4_000, 2_000, 2_000]);
     facts["haiku"] = base;
     expect(
-      pickTierProfile({ ultralight: ["luna", "haiku"] }, "ultralight", (id) =>
-        unusableFrom(facts[id]!),
+      pickPurposeProfile(
+        { quick_text: ["luna", "haiku"] },
+        "quick_text",
+        (id) => unusableFrom(facts[id]!),
       ),
-    ).toEqual({ kind: "profile", profile: "haiku", tier: "ultralight" });
+    ).toEqual({ kind: "profile", profile: "haiku", purpose: "quick_text" });
   });
 
   it("leaves hidden profiles out of the pickers", () => {
@@ -166,12 +168,14 @@ describe("subscriptions before pay-per-use", () => {
   };
   const codexFine: UsabilityFacts = { ...base, provider: "codex" };
   const pick = (
-    tiers: Parameters<typeof pickTierProfile>[0],
+    purposes: Parameters<typeof pickPurposeProfile>[0],
     facts: Record<string, UsabilityFacts>,
-    tier: Parameters<typeof pickTierProfile>[1] = "standard",
+    purpose: Parameters<typeof pickPurposeProfile>[1] = "handler",
   ) =>
-    pickTierProfile(tiers, tier, (id, pass) => tierUsability(facts[id]!, pass));
-  const list = { standard: ["claude", "codex"] };
+    pickPurposeProfile(purposes, purpose, (id, pass) =>
+      purposeUsability(facts[id]!, pass),
+    );
+  const list = { handler: ["claude", "codex"] };
 
   it("takes Codex's subscription before Claude's API key or extra usage", () => {
     expect(
@@ -179,7 +183,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
   });
 
   it("takes Codex when Claude has a key but the API is not allowed (limit reached, no credit)", () => {
@@ -189,7 +193,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: false },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
   });
 
   it("goes to Claude via the API key when every plan is out", () => {
@@ -201,7 +205,7 @@ describe("subscriptions before pay-per-use", () => {
     ).toEqual({
       kind: "profile",
       profile: "claude",
-      tier: "standard",
+      purpose: "handler",
       route: "api",
     });
   });
@@ -230,29 +234,29 @@ describe("subscriptions before pay-per-use", () => {
     });
   });
 
-  it("tries every fallback trait's plans before any paid route", () => {
+  it("tries every fallback purpose's plans before any paid route", () => {
     expect(
       pick(
-        { light: ["claude"], standard: ["codex"] },
+        { chore: ["claude"], handler: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexFine },
-        "light",
+        "chore",
       ),
-    ).toEqual({ kind: "profile", profile: "codex", tier: "standard" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
     expect(
       pick(
-        { light: ["claude"], standard: ["codex"] },
+        { chore: ["claude"], handler: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexOut },
-        "light",
+        "chore",
       ),
-    ).toMatchObject({ profile: "claude", tier: "light", route: "api" });
+    ).toMatchObject({ profile: "claude", purpose: "chore", route: "api" });
   });
 
   it("keeps a single profile's order: plan, then API, then extra usage", () => {
-    const one = { standard: ["claude"] };
+    const one = { handler: ["claude"] };
     expect(pick(one, { claude: base })).toEqual({
       kind: "profile",
       profile: "claude",
-      tier: "standard",
+      purpose: "handler",
     });
     expect(
       pick(one, {

@@ -6,7 +6,7 @@ const candidates = [
 	{ id: 7, taskId: 2, title: "リリース日" },
 ];
 
-describe("the ultralight step", () => {
+describe("the quick_text step", () => {
 	it("runs Claude in print mode and Codex with exec, each after the profile's own model and effort", () => {
 		expect(
 			quickArgs(

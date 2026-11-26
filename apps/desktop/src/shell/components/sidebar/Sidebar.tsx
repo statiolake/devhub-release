@@ -284,13 +284,13 @@ function WorkspaceRow({
     underOrchestrator && rowAgents.length === 0
       ? resumableWorkAt(resumeBoard, workspace.id)
       : undefined;
-  // Done, and not closed by DevHub because something would be lost: 要整理,
+  // Done, and not closed by DevHub because something would be lost: Needs tidying,
   // and why (`board.tidy`; the person closes it by hand).
   const tidy = underOrchestrator ? resumeBoard.tidy?.[workspace.id] : undefined;
   const facts = [
     ...workspaceRowFacts(workspace, repository),
     ...(resumable === undefined ? [] : resumable.facts),
-    ...(tidy === undefined ? [] : [{ text: `要整理: ${tidy}` }]),
+    ...(tidy === undefined ? [] : [{ text: `Needs tidying: ${tidy}` }]),
   ];
   const issue = repository?.issue;
   const description = describe(facts);
@@ -394,7 +394,7 @@ function WorkspaceRow({
               <span className="row-label">{workspace.label}</span>
               {tidy === undefined ? null : (
                 <span className="row-tidy" data-tidy={tidy}>
-                  要整理
+                  Needs tidying
                 </span>
               )}
               {repository?.branch === undefined || issue ? null : (
@@ -816,6 +816,14 @@ function AgentRowItem({
                   API
                 </span>
               ) : null}
+              {agent.account === undefined ? null : (
+                <span
+                  className="row-model billing-tag"
+                  title={`On the Claude account “${agent.account}”: the account it started on ran out`}
+                >
+                  {agent.account}
+                </span>
+              )}
               {note ? <span className="row-note">{note}</span> : null}
             </span>
           </button>
@@ -1222,11 +1230,9 @@ function OrchestratorRow({
     // The mode, always: off at every launch, so its absence would hide it.
     `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
     ...(total > 0 ? [`${String(total)} under it`] : []),
-    ...(board.tiers === undefined || board.tiers.length === 0
+    ...(board.purposes === undefined || board.purposes.length === 0
       ? []
-      : [
-          `profiles: ${board.tiers.map((one) => `${one.tier} ${one.profile}`).join(", ")}`,
-        ]),
+      : [...board.purposes.map((one) => `${one.purpose}: ${one.profile}`)]),
   ];
   return (
     <li

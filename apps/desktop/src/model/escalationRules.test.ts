@@ -123,7 +123,7 @@ describe("an escalation's recommendation and footprint", () => {
 describe("independence of open escalations", () => {
   it("refuses one that overlaps an open one: alternatives are one escalation, a dependent one waits after", () => {
     const first = raise(fileWith(2), ask(1));
-    expect(() => raise(first.file, ask(1))).toThrow(
+    expect(() => raise(first.file, ask(2, { about: [1] }))).toThrow(
       /overlaps open esc=1.*task=1.*make them one escalation.*--after esc=1/u,
     );
     // Overlap by scope, through the tasks' own scopes.
@@ -146,7 +146,7 @@ describe("independence of open escalations", () => {
 
   it("makes a dependent question wait, shown once the one it depends on is answered, its premise taken then", () => {
     const first = raise(fileWith(2), ask(1));
-    const second = raise(first.file, ask(1, { after: [1] }), 20);
+    const second = raise(first.file, ask(2, { about: [1], after: [1] }), 20);
     expect(escalationState(second.escalation)).toBe("waiting");
     expect(isOpen(second.escalation)).toBe(false);
     // A "yes" that reaches it early changes nothing.
@@ -158,12 +158,12 @@ describe("independence of open escalations", () => {
     const shown = answered.file.escalations.find((one) => one.id === 2)!;
     expect(escalationState(shown)).toBe("open");
     expect(shown.activatedAt).toBe(40);
-    expect(shown.premise?.tasks).toEqual({ "1": 1 });
+    expect(shown.premise?.tasks).toEqual({ "1": 1, "2": 1 });
   });
 
   it("withdraws a dependent question when the one it rests on is withdrawn", () => {
-    const first = raise(fileWith(1), ask(1));
-    const second = raise(first.file, ask(1, { after: [1] }));
+    const first = raise(fileWith(2), ask(1));
+    const second = raise(first.file, ask(2, { about: [1], after: [1] }));
     const moved = {
       ...second.file,
       tasks: second.file.tasks.map((one) => editTask(one, { title: "x" }, 30)),
@@ -176,7 +176,8 @@ describe("independence of open escalations", () => {
 
   it("lets an irreversible question overlap nothing, not even with --after", () => {
     const first = raise(fileWith(2), ask(1));
-    const irreversible = ask(1, {
+    const irreversible = ask(2, {
+      about: [1],
       after: [1],
       recommendation: { text: "force-push する", reversible: false },
     });
@@ -189,7 +190,7 @@ describe("independence of open escalations", () => {
         ? ask(1)
         : { ...irreversible, after: [] },
     );
-    expect(() => raise(alone.file, ask(1, { after: [1] }))).toThrow(
+    expect(() => raise(alone.file, ask(1, { about: [2], after: [1] }))).toThrow(
       /esc=1 cannot be undone/u,
     );
   });
@@ -209,7 +210,7 @@ describe("independence of open escalations", () => {
     expect(() =>
       raise(
         first.file,
-        ask(1, {
+        ask(2, {
           after: [1],
           recommendation: {
             text: "1 を 2 の後に",
@@ -221,6 +222,131 @@ describe("independence of open escalations", () => {
     ).toThrow(/cannot both be carried out .* incompatible alternatives/u);
   });
 });
+
+describe("one escalation per task", () => {
+  it("refuses a second on a task with one pending, naming it and saying to combine", () => {
+    const first = raise(fileWith(2), ask(1, { title: "最初の問い" }));
+    expect(() => raise(first.file, ask(1))).toThrow(
+      /task=1 already has an open escalation: esc=1「最初の問い」.*combine them.*--option.*joint decision.*--replaces 1/u,
+    );
+    // --after does not make a second one on it either.
+    expect(() => raise(first.file, ask(1, { after: [1] }))).toThrow(
+      /already has an open escalation: esc=1/u,
+    );
+    // A waiting or screening one counts.
+    const screening = raise(fileWith(1), ask(1, { screeningBy: "w" }));
+    expect(() => raise(screening.file, ask(1))).toThrow(/esc=1/u);
+    // Another task, apart in footprint: fine, as before.
+    expect(raise(first.file, ask(2)).escalation.id).toBe(2);
+  });
+
+  it("--replaces withdraws the one merged into it and raises the new one, in one write", () => {
+    const first = raise(fileWith(1), ask(1));
+    const merged = raiseEscalation(
+      first.file,
+      ask(1, { title: "まとめた問い", options: ["(a)", "(b)"] }),
+      20,
+      { replaces: 1 },
+    );
+    expect(merged.escalation.id).toBe(2);
+    expect(isOpen(merged.escalation)).toBe(true);
+    const old = merged.file.escalations.find((one) => one.id === 1)!;
+    expect(escalationState(old)).toBe("withdrawn");
+    expect(old.withdrawn?.note).toMatch(/merged into esc=2/u);
+    expect(merged.withdrawn.map((one) => one.id)).toEqual([1]);
+    // Refused: nothing written at all (esc=1 still open).
+    expect(() =>
+      raiseEscalation(first.file, ask(1, { title: "" }), 20, { replaces: 1 }),
+    ).toThrow();
+    expect(isOpen(first.file.escalations[0]!)).toBe(true);
+    expect(() =>
+      raiseEscalation(first.file, ask(1), 20, { replaces: 9 }),
+    ).toThrow(/--replaces esc=9/u);
+  });
+
+  it("a direct conversation supersedes what is pending on its task, as stale", () => {
+    let file = raise(fileWith(2), ask(1)).file;
+    file = raise(file, ask(2)).file;
+    const direct = raiseEscalation(
+      file,
+      ask(1, { byDevhub: true, rule: "direct-mode agent=a" }),
+      20,
+      { autoAfter: true, supersede: true },
+    );
+    expect(isOpen(direct.escalation)).toBe(true);
+    expect(direct.withdrawn.map((one) => one.id)).toEqual([1]);
+    const old = direct.file.escalations.find((one) => one.id === 1)!;
+    expect(old.withdrawn?.note).toMatch(/superseded by esc=3/u);
+    expect(old.withdrawn?.stale?.[0]).toMatch(/superseded by esc=3/u);
+    // The other task's question stands.
+    expect(isOpen(direct.file.escalations.find((one) => one.id === 2)!)).toBe(
+      true,
+    );
+  });
+
+  it("a DevHub bug supersedes what is pending on its task, but waits behind a direct conversation", () => {
+    const first = raise(fileWith(1), ask(1));
+    const bug = raiseEscalation(
+      first.file,
+      ask(1, { byDevhub: true, rule: "devhub-bug x task=1" }),
+      20,
+      { autoAfter: true, supersede: true },
+    );
+    expect(isOpen(bug.escalation)).toBe(true);
+    expect(bug.withdrawn.map((one) => one.id)).toEqual([1]);
+    const direct = raiseEscalation(
+      fileWith(1),
+      ask(1, { byDevhub: true, rule: "direct-mode agent=a" }),
+      10,
+      { autoAfter: true, supersede: true },
+    );
+    const behind = raiseEscalation(
+      direct.file,
+      ask(1, { byDevhub: true, rule: "devhub-bug x task=1" }),
+      20,
+      { autoAfter: true, supersede: true },
+    );
+    expect(behind.withdrawn).toEqual([]);
+    expect(escalationState(behind.escalation)).toBe("waiting");
+    expect(behind.escalation.after).toEqual([1]);
+  });
+
+  it("DevHub's other rule-based ones wait behind the one on their task", () => {
+    const first = raise(fileWith(1), ask(1));
+    const ladder = raiseEscalation(
+      first.file,
+      ask(1, { byDevhub: true, rule: "ladder task=1 ci_failing" }),
+      20,
+      { autoAfter: true },
+    );
+    expect(ladder.withdrawn).toEqual([]);
+    expect(escalationState(ladder.escalation)).toBe("waiting");
+    expect(isOpen(ladder.file.escalations[0]!)).toBe(true);
+  });
+
+  it("keeps a file that already holds several on a task, and refuses one more there", () => {
+    const one = raise(fileWith(1), ask(1)).file;
+    const second = createdOn(one, 1);
+    const back = tasksFromJson(JSON.parse(JSON.stringify(second)));
+    expect(back.escalations.filter(isPending).map((one) => one.id)).toEqual([
+      1, 2,
+    ]);
+    expect(activateWaiting(back, 30).escalations).toEqual(back.escalations);
+    expect(() => raise(back, ask(1))).toThrow(
+      /already has an open escalation/u,
+    );
+  });
+});
+
+/** `file` with a second open escalation on `taskId`, as an old file has. */
+function createdOn(file: TasksFile, taskId: number): TasksFile {
+  const made = raise(fileWith(1), ask(taskId)).escalation;
+  return {
+    ...file,
+    nextEscalation: file.nextEscalation + 1,
+    escalations: [...file.escalations, { ...made, id: file.nextEscalation }],
+  };
+}
 
 // --- asking takes the gates off the task ------------------------------------------
 
@@ -317,10 +443,12 @@ describe("asking takes the gates off its task", () => {
       nextGate: 7,
       edges: [{ from: gateRef(6), to: taskRef(2) }],
     };
+    // DevHub's rule-based one on the same task waits behind it.
     const waiting = raiseEscalation(
       withGate,
-      ask(2, { title: "次", after: [1] }),
+      ask(2, { title: "次", byDevhub: true, rule: "ladder task=2 x" }),
       11,
+      { autoAfter: true },
     );
     expect(escalationState(waiting.escalation)).toBe("waiting");
     expect(edgeWords(waiting.file)).toEqual(["g6>t2"]);
@@ -375,14 +503,12 @@ function adding(file: TasksFile, gate: Gate, task: number): () => void {
 describe("no gate goes before a task while its question is shown", () => {
   const lane: Gate = {
     id: 9,
-    conditions: [
-      { kind: "lane-left", item: "https://github.com/o/r/issues/1" },
-    ],
-    by: { kind: "party", name: "human" },
+    conditions: [{ kind: "changed", item: "https://github.com/o/r/issues/1" }],
+    by: { kind: "party", name: "upstream" },
     createdAt: 0,
   };
 
-  it("refuses a gate (a lane gate too) before it while open, allows it after an answer or a withdrawal", () => {
+  it("refuses a gate (a changed: one too) before it while open, allows it after an answer or a withdrawal", () => {
     const asked = raise(fileWith(3), ask(2)).file;
     expect(adding(asked, gateOf(8, "Bob"), 2)).toThrow(
       /waits on the answer, not on a gate/u,

@@ -410,7 +410,7 @@ describe("dictating in the composer", () => {
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "音声認識モデルをダウンロードしています… 50%（233 MB / 466 MB）",
+      "Downloading the speech recognition model… 50%（233 MB / 466 MB）",
     );
     act(() => push?.({ available: true }));
     await waitFor(() => expect(button).toHaveAttribute("data-phase", "idle"));

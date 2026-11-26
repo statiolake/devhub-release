@@ -83,7 +83,7 @@ async function open(setup: VoiceSetupWire) {
       saveDelayMs={TEST_SAVE_DELAY_MS}
     />,
   );
-  const toggle = await screen.findByRole("checkbox", { name: "音声入力" });
+  const toggle = await screen.findByRole("checkbox", { name: "Voice input" });
   return { voice, toggle };
 }
 
@@ -97,18 +97,14 @@ describe("turning voice input on", () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
     const sheet = await screen.findByRole("dialog");
-    expect(
-      within(sheet).getByText("音声入力をオンにしますか？"),
-    ).toBeInTheDocument();
+    expect(within(sheet).getByText("Turn voice input on?")).toBeInTheDocument();
     expect(sheet).toHaveTextContent("Whisper small（ggml-small.bin）");
-    expect(sheet).toHaveTextContent("約 466 MiB");
+    expect(sheet).toHaveTextContent("about 466 MiB");
     expect(sheet).toHaveTextContent("huggingface.co");
     expect(sheet).toHaveTextContent(
       "~/Library/Application Support/DevHub/editor/devhub/whisper",
     );
-    expect(sheet).toHaveTextContent(
-      "音声が Mac の外に送られることはありません",
-    );
+    expect(sheet).toHaveTextContent("no audio is ever sent outside it");
     expect(voice.enable).not.toHaveBeenCalled();
   });
 
@@ -116,7 +112,7 @@ describe("turning voice input on", () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
     const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByText("キャンセル"));
+    fireEvent.click(within(sheet).getByText("Cancel"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(voice.enable).not.toHaveBeenCalled();
     expect(toggle).not.toBeChecked();
@@ -126,12 +122,12 @@ describe("turning voice input on", () => {
     const { toggle, voice } = await open(setupWire(false));
     fireEvent.click(toggle);
     const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByText("ダウンロード"));
+    fireEvent.click(within(sheet).getByText("Download"));
     await vi.waitFor(() => {
       expect(voice.enable).toHaveBeenCalledWith("small");
     });
     expect(await screen.findByText(/0%/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "中止" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 
   it("turns on without asking when the model is already here", async () => {
@@ -148,7 +144,7 @@ describe("turning voice input on", () => {
       setupWire(true, { kind: "failed", reason: "接続が切れました。" }),
     );
     expect(await screen.findByText(/接続が切れました。/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await vi.waitFor(() => {
       expect(voice.retry).toHaveBeenCalled();
     });
@@ -160,8 +156,8 @@ describe("turning voice input off", () => {
     const { toggle, voice } = await open(setupWire(true, { kind: "ready" }));
     fireEvent.click(toggle);
     const sheet = await screen.findByRole("dialog");
-    expect(sheet).toHaveTextContent("オフにする（モデルは残す）");
-    fireEvent.click(within(sheet).getByText("オフにしてモデルを削除"));
+    expect(sheet).toHaveTextContent("Turn off (keep the model)");
+    fireEvent.click(within(sheet).getByText("Turn off and delete the model"));
     await vi.waitFor(() => {
       expect(voice.disable).toHaveBeenCalledWith(true);
     });
@@ -169,10 +165,10 @@ describe("turning voice input off", () => {
 
   it("asks before deleting a downloaded model", async () => {
     const { voice } = await open(setupWire(true, { kind: "ready" }));
-    fireEvent.click(await screen.findByRole("button", { name: "削除…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete…" }));
     const sheet = await screen.findByRole("dialog");
     expect(voice.deleteModel).not.toHaveBeenCalled();
-    fireEvent.click(within(sheet).getByText("削除"));
+    fireEvent.click(within(sheet).getByText("Delete"));
     await vi.waitFor(() => {
       expect(voice.deleteModel).toHaveBeenCalledWith("small");
     });

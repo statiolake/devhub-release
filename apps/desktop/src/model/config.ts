@@ -58,10 +58,10 @@ import {
   ORCHESTRATOR_GITHUB_KEYS,
   ORCHESTRATOR_KEYS,
   ORCHESTRATOR_QUIET_LANE_KEYS,
-  type QuietLane,
-  TIERS,
-  isTier,
-  type Tier,
+  type ProjectLane,
+  PURPOSES,
+  isPurpose,
+  type Purpose,
   ORCHESTRATOR_TIMER_KEYS,
   orchestratorDocument,
   orchestratorProblem,
@@ -362,12 +362,12 @@ export interface ConfiguredAgentProfile {
   readonly presentation: AgentPresentation | undefined;
   /**
    * Kept out of the person's agent-start pickers and menus: a profile for
-   * `[orchestrator.tiers]` and the orchestrator's starts only. Absent: shown.
+   * `[orchestrator.purposes]` and the orchestrator's starts only. Absent: shown.
    */
   readonly hidden?: boolean;
   /**
    * What work it suits, in a short line: shown to the orchestrator
-   * (`devhub --tell profiles`) when it picks a worker's trait.
+   * (`devhub --tell profiles`) when it picks a worker's purpose.
    */
   readonly description?: string;
   /**
@@ -687,6 +687,32 @@ export interface ClaudeConfig {
    * only while the tracked spend is below it.
    */
   readonly api_monthly_limit_usd: number;
+  /**
+   * Claude subscriptions DevHub may move a GUI Agent between, as agent
+   * profile ids of kind `claude`, in the order to use them: when the one an
+   * Agent is on runs out, it goes on on the next with room
+   * (`main/agent/claudeAccounts.ts`, `docs/multi-account.md`). Empty (the
+   * default): no switching between accounts.
+   */
+  readonly accounts: readonly string[];
+  /**
+   * A pool of API keys, by label, in the order to use them: the key of label
+   * `work` is the secret `anthropic-api-key.work` (`apiKeyPoolSecret`). When
+   * the API refuses the key in use for want of credit, the next one is used
+   * (`main/agent/apiKeyPool.ts`). Empty (the default): `api_key_secret` /
+   * `api_key_env` alone, as before.
+   */
+  readonly api_keys: readonly string[];
+}
+
+/** The secret a pooled API key's label names (`[claude] api_keys`). */
+export function apiKeyPoolSecret(label: string): string {
+  return `anthropic-api-key.${label}`;
+}
+
+/** A pool label: what a secret name allows, without its own dots. */
+export function isApiKeyLabel(label: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]{0,39}$/u.test(label);
 }
 
 export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
@@ -697,6 +723,8 @@ export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
   api_key_secret: undefined,
   api_key_env: undefined,
   api_monthly_limit_usd: 0,
+  accounts: [],
+  api_keys: [],
 };
 
 export const CLAUDE_CONFIG_KEYS = [
@@ -707,6 +735,8 @@ export const CLAUDE_CONFIG_KEYS = [
   "api_key_secret",
   "api_key_env",
   "api_monthly_limit_usd",
+  "accounts",
+  "api_keys",
 ] as const;
 
 export interface ProjectsConfig {
@@ -1024,8 +1054,9 @@ export type ValidationCode =
   | "invalid_resume_message"
   | "invalid_orchestrator"
   | "retired_orchestrator_profile"
+  | "retired_orchestrator_tiers"
   | "retired_orchestrator_presentation"
-  | "invalid_orchestrator_tier"
+  | "invalid_orchestrator_purpose"
   | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
@@ -1044,6 +1075,8 @@ export interface SourceLocation {
 export interface ConfigDiagnostic {
   readonly code: ValidationCode;
   readonly path?: string;
+  /** More to say than the code does: where a moved key went (`MOVED_KEYS`). */
+  readonly hint?: string;
   readonly location?: SourceLocation;
 }
 
@@ -1054,9 +1087,10 @@ export class ConfigError extends Error {
     readonly actualRevision?: string,
   ) {
     super(
-      diagnostic.path
+      (diagnostic.path
         ? `CONFIG_${diagnostic.code} at ${diagnostic.path}`
-        : `CONFIG_${diagnostic.code}`,
+        : `CONFIG_${diagnostic.code}`) +
+        (diagnostic.hint === undefined ? "" : `: ${diagnostic.hint}`),
     );
     this.name = "ConfigError";
   }
@@ -1213,6 +1247,32 @@ export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
   return notices;
 }
 
+/**
+ * Keys that moved, with where to: refused as unknown (a moved key is not
+ * ignored, it would silently stop doing what it did), the refusal saying
+ * where it went.
+ */
+export const MOVED_KEYS: Readonly<Record<string, string>> = {
+  "orchestrator.blocking_lanes":
+    'moved to [orchestrator.github] blocked_lanes, per board as quiet_lanes is: blocked_lanes = [{ project = "OWNER/NUMBER", status = "Blocked" }]',
+  "orchestrator.github.blocking_lanes":
+    'renamed to blocked_lanes, same shape: blocked_lanes = [{ project = "OWNER/NUMBER", status = "Blocked" }] — a task whose open cards are all in one (or closed) is blocked and waits on its gates',
+};
+
+/**
+ * Keys that were removed with what they did: refused as unknown, the
+ * refusal saying so — the behaviour is gone, so there is nothing to ignore
+ * them into and nothing to move them to.
+ */
+export const REMOVED_KEYS: Readonly<Record<string, string>> = {
+  "orchestrator.in_progress_lane":
+    "removed: DevHub no longer moves cards (a lane is changed on GitHub); delete this key",
+  "orchestrator.github.in_progress_lanes":
+    "removed: DevHub no longer moves cards, so there is no lane to move a card to (change a lane on GitHub); delete this key",
+  "orchestrator.saving_interval":
+    "removed: saving no longer queues or paces deliveries — it is full with lower concurrency (fewer handlers and tasks at once), every line delivered on its own as soon as it is due; delete this key",
+};
+
 /** The retired key `path` is, if it is one: see `RETIRED_KEYS`. */
 function isRetiredKey(path: string): boolean {
   const segments = path.split(".");
@@ -1262,6 +1322,9 @@ function checkKeys(
     // has nowhere to put one. Both read `RETIRED_KEYS`, so there is still one
     // answer to "is this key retired".
     if (isRetiredKey(path)) continue;
+    const moved = MOVED_KEYS[path] ?? REMOVED_KEYS[path];
+    if (moved !== undefined)
+      throw new ConfigError({ code: "unknown_key", path, hint: moved });
     fail("unknown_key", path);
   }
 }
@@ -1792,22 +1855,27 @@ export function validateConfig(config: Config): void {
   }
   const claudeKey = claudeProblem(config.claude);
   if (claudeKey !== undefined) fail("invalid_claude", `claude.${claudeKey}`);
+  // Each account is a Claude profile: its own CLAUDE_CONFIG_DIR, its sign-in.
+  for (const id of config.claude.accounts) {
+    const named = config.agentProfiles.find((profile) => profile.id === id);
+    if (named?.kind !== "claude") fail("invalid_claude", "claude.accounts");
+  }
   for (const cli of CLI_NAMES) {
     const key = cliStartProblem(cli, config.agents[cli]);
     if (key !== undefined) fail("invalid_cli_default", `agents.${cli}.${key}`);
   }
   validateAgentProfiles(config.agentProfiles);
-  // Each trait names one of the profiles: reported here, not at the first
+  // Each purpose names one of the profiles: reported here, not at the first
   // start. The orchestrator's side starts GUI agents only (Claude or Codex).
-  for (const [tier, ids] of Object.entries(config.orchestrator.tiers)) {
-    const path = `orchestrator.tiers.${tier}`;
-    if (!isTier(tier) || ids === undefined || ids.length === 0)
-      fail("invalid_orchestrator_tier", path);
+  for (const [purpose, ids] of Object.entries(config.orchestrator.purposes)) {
+    const path = `orchestrator.purposes.${purpose}`;
+    if (!isPurpose(purpose) || ids === undefined || ids.length === 0)
+      fail("invalid_orchestrator_purpose", path);
     for (const id of ids) {
       const named = config.agentProfiles.find((profile) => profile.id === id);
-      if (named === undefined) fail("invalid_orchestrator_tier", path);
+      if (named === undefined) fail("invalid_orchestrator_purpose", path);
       if (profilePresentation(named, config.agents) !== "gui")
-        fail("invalid_orchestrator_tier", path);
+        fail("invalid_orchestrator_purpose", path);
     }
   }
   for (const [key, value] of Object.entries(config.orchestrator.env)) {
@@ -1847,9 +1915,14 @@ const TOP_LEVEL_KEYS = [
  * does nothing, and Settings says so.)
  */
 function claudeIsDefault(claude: ClaudeConfig): boolean {
-  return CLAUDE_CONFIG_KEYS.every(
-    (key) => claude[key] === DEFAULT_CLAUDE_CONFIG[key],
+  return CLAUDE_CONFIG_KEYS.every((key) =>
+    claudeKeyIsDefault(key, claude[key]),
   );
+}
+
+function claudeKeyIsDefault(key: string, value: unknown): boolean {
+  if (Array.isArray(value)) return value.length === 0;
+  return value === DEFAULT_CLAUDE_CONFIG[key as keyof ClaudeConfig];
 }
 
 export function claudeProblem(
@@ -1872,6 +1945,13 @@ export function claudeProblem(
     return "api_switch_weekly_percent";
   const limit = claude.api_monthly_limit_usd;
   if (!Number.isFinite(limit) || limit < 0) return "api_monthly_limit_usd";
+  if (
+    !claude.api_keys.every(isApiKeyLabel) ||
+    new Set(claude.api_keys).size !== claude.api_keys.length
+  )
+    return "api_keys";
+  if (new Set(claude.accounts).size !== claude.accounts.length)
+    return "accounts";
   return undefined;
 }
 
@@ -2397,6 +2477,12 @@ export function interpretConfig(document: unknown): Config {
   // Code, on `model`, `effort` and `env` of its own. Refused by name.
   if (orchestratorTable["profile"] !== undefined)
     fail("retired_orchestrator_profile", "orchestrator.profile");
+  // `[orchestrator.tiers]` became `[orchestrator.purposes]`: no shim, the
+  // error names the new keys.
+  if (orchestratorTable["tiers"] !== undefined)
+    fail("retired_orchestrator_tiers", "orchestrator.tiers");
+  if (orchestratorTable["tier_limit_percent"] !== undefined)
+    fail("retired_orchestrator_tiers", "orchestrator.tier_limit_percent");
   // It is always a GUI agent: the orchestrator's side starts nothing else.
   if (orchestratorTable["presentation"] !== undefined)
     fail("retired_orchestrator_presentation", "orchestrator.presentation");
@@ -2416,12 +2502,12 @@ export function interpretConfig(document: unknown): Config {
     ORCHESTRATOR_GITHUB_KEYS,
     "orchestrator.github",
   );
-  const quietValue = orchestratorGitHub["quiet_lanes"] ?? [];
-  if (!Array.isArray(quietValue))
-    fail("invalid_type", "orchestrator.github.quiet_lanes");
-  const orchestratorQuietLanes: QuietLane[] = (quietValue as unknown[]).map(
-    (entry, index) => {
-      const path = `orchestrator.github.quiet_lanes[${String(index)}]`;
+  const laneList = (list: string): ProjectLane[] => {
+    const value = orchestratorGitHub[list] ?? [];
+    if (!Array.isArray(value))
+      fail("invalid_type", `orchestrator.github.${list}`);
+    return (value as unknown[]).map((entry, index) => {
+      const path = `orchestrator.github.${list}[${String(index)}]`;
       const lane = requireTable(entry, path);
       checkKeys(lane, ORCHESTRATOR_QUIET_LANE_KEYS, path);
       const option = lane["option"];
@@ -2432,16 +2518,16 @@ export function interpretConfig(document: unknown): Config {
         status: requiredString(lane, "status", path),
         ...(option === undefined ? {} : { option }),
       };
-    },
+    });
+  };
+  const purposesTable = requireTable(
+    orchestratorTable["purposes"] ?? {},
+    "orchestrator.purposes",
   );
-  const tiersTable = requireTable(
-    orchestratorTable["tiers"] ?? {},
-    "orchestrator.tiers",
-  );
-  checkKeys(tiersTable, TIERS, "orchestrator.tiers");
-  const orchestratorTiers: Partial<Record<Tier, readonly string[]>> = {};
-  for (const tier of TIERS) {
-    const value = tiersTable[tier];
+  checkKeys(purposesTable, PURPOSES, "orchestrator.purposes");
+  const orchestratorPurposes: Partial<Record<Purpose, readonly string[]>> = {};
+  for (const purpose of PURPOSES) {
+    const value = purposesTable[purpose];
     if (value === undefined) continue;
     // One profile id, or an ordered list of them (the first usable wins).
     const list = typeof value === "string" ? [value] : value;
@@ -2450,8 +2536,8 @@ export function interpretConfig(document: unknown): Config {
       list.length === 0 ||
       list.some((one) => typeof one !== "string" || one.trim() === "")
     )
-      fail("invalid_orchestrator_tier", `orchestrator.tiers.${tier}`);
-    orchestratorTiers[tier] = (list as string[]).map((one) => one.trim());
+      fail("invalid_orchestrator_purpose", `orchestrator.purposes.${purpose}`);
+    orchestratorPurposes[purpose] = (list as string[]).map((one) => one.trim());
   }
   const orchestratorAutoOff = requireTable(
     orchestratorTable["auto_off"] ?? {},
@@ -2579,6 +2665,15 @@ export function interpretConfig(document: unknown): Config {
       fail("invalid_type", `claude.${key}`);
     return value as string | undefined;
   };
+  const claudeList = (key: string): readonly string[] => {
+    const value = claudeTable[key] ?? [];
+    if (
+      !Array.isArray(value) ||
+      !value.every((one): one is string => typeof one === "string")
+    )
+      fail("invalid_type", `claude.${key}`);
+    return value as string[];
+  };
   const claudeLimit = claudeTable["api_monthly_limit_usd"] ?? 0;
   if (typeof claudeLimit !== "number")
     fail("invalid_type", "claude.api_monthly_limit_usd");
@@ -2607,6 +2702,8 @@ export function interpretConfig(document: unknown): Config {
     api_key_secret: claudeText("api_key_secret"),
     api_key_env: claudeText("api_key_env"),
     api_monthly_limit_usd: claudeLimit as number,
+    accounts: claudeList("accounts"),
+    api_keys: claudeList("api_keys"),
   };
 
   const voiceTable = requireTable(table["voice"] ?? {}, "voice");
@@ -2815,11 +2912,11 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR_EVENTS,
       ).filter((pattern) => !retiredEventPattern(pattern)),
-      saving_interval: optionalString(
+      permissions: optionalStringArray(
         orchestratorTable,
-        "saving_interval",
+        "permissions",
         "orchestrator",
-        DEFAULT_ORCHESTRATOR.saving_interval,
+        DEFAULT_ORCHESTRATOR.permissions,
       ),
       saving_threshold: optionalNumber(
         orchestratorTable,
@@ -2851,25 +2948,13 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR.review,
       ) as "on" | "off",
-      tiers: orchestratorTiers,
-      tier_limit_percent: (() => {
-        const value = orchestratorTable["tier_limit_percent"];
-        if (value === undefined) return DEFAULT_ORCHESTRATOR.tier_limit_percent;
+      purposes: orchestratorPurposes,
+      usage_limit_percent: (() => {
+        const value = orchestratorTable["usage_limit_percent"];
+        if (value === undefined)
+          return DEFAULT_ORCHESTRATOR.usage_limit_percent;
         if (typeof value !== "number")
-          fail("invalid_type", "orchestrator.tier_limit_percent");
-        return value;
-      })(),
-      blocking_lanes: optionalStringArray(
-        orchestratorTable,
-        "blocking_lanes",
-        "orchestrator",
-        [],
-      ),
-      in_progress_lane: (() => {
-        const value = orchestratorTable["in_progress_lane"];
-        if (value === undefined) return undefined;
-        if (typeof value !== "string")
-          fail("invalid_type", "orchestrator.in_progress_lane");
+          fail("invalid_type", "orchestrator.usage_limit_percent");
         return value;
       })(),
       github: {
@@ -2885,7 +2970,8 @@ export function interpretConfig(document: unknown): Config {
           "orchestrator.github",
           DEFAULT_ORCHESTRATOR.github.interval,
         ),
-        quiet_lanes: orchestratorQuietLanes,
+        quiet_lanes: laneList("quiet_lanes"),
+        blocked_lanes: laneList("blocked_lanes"),
       },
       auto_off: {
         enabled: optionalBoolean(
@@ -3093,11 +3179,15 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       ? {}
       : {
           claude: Object.fromEntries(
-            Object.entries(config.claude).filter(
-              ([key, value]) =>
-                value !== undefined &&
-                value !== DEFAULT_CLAUDE_CONFIG[key as keyof ClaudeConfig],
-            ),
+            Object.entries(config.claude)
+              .filter(
+                ([key, value]) =>
+                  value !== undefined && !claudeKeyIsDefault(key, value),
+              )
+              .map(([key, value]) => [
+                key,
+                Array.isArray(value) ? [...(value as string[])] : value,
+              ]),
           ),
         }),
     agent_actions: agentActionsToTable(config.agentActions),
@@ -3518,10 +3608,12 @@ export function checkSettingsText(text: string): SettingsCheck {
 
 function problemText(error: unknown): string {
   if (!(error instanceof ConfigError)) return String(error);
-  const { code, path, location } = error.diagnostic;
+  const { code, path, hint, location } = error.diagnostic;
   return [
     code,
-    ...(path === undefined ? [] : [`at ${path}`]),
+    ...(path === undefined
+      ? []
+      : [`at ${path}${hint === undefined ? "" : `: ${hint}`}`]),
     ...(location === undefined
       ? []
       : [`(line ${String(location.line)}, column ${String(location.column)})`]),

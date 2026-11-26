@@ -112,25 +112,25 @@ export function VoiceGroup({
 
   return (
     <Group
-      heading="音声入力"
+      heading="Voice input"
       note={
         setup.recogniser
-          ? "コンポーザーのマイク（⌘⇧M）で話した言葉を文字にします。音声認識はこの Mac の中だけで動き、音声が外に送られることはありません。認識モデルは DevHub に同梱されていないため、オンにしたときに一度だけダウンロードします（確認してから）。"
-          : "この DevHub には音声認識のプログラムが入っていないため、音声入力は使えません。"
+          ? "Turns what you say into text with the composer's microphone (⌘⇧M). Recognition runs only on this Mac; no audio is sent anywhere. The model isn't bundled with DevHub, so it is downloaded once when you turn this on (after you confirm)."
+          : "Voice input isn't available: this DevHub doesn't include the speech recognition program."
       }
     >
       <Row
-        label="音声入力"
+        label="Voice input"
         help={
           setup.enabled
             ? undefined
-            : "オフです。オンにすると、モデルがまだなければダウンロードするか確認します。"
+            : "Off. Turning it on asks to download the model if it isn't there yet."
         }
       >
         <input
           type="checkbox"
           className="mac-switch"
-          aria-label="音声入力"
+          aria-label="Voice input"
           checked={setup.enabled}
           disabled={!setup.recogniser}
           onChange={(event) => {
@@ -140,11 +140,11 @@ export function VoiceGroup({
         />
       </Row>
       <Row
-        label="モデル"
-        help="small は軽く、日本語の口述に十分です（既定）。large-v3-turbo はより正確ですが重く、GPU を多く使います。"
+        label="Model"
+        help="small is light and enough for dictation (default). large-v3-turbo is more accurate but heavier and uses more GPU."
       >
         <Popup
-          label="音声認識モデル"
+          label="Speech recognition model"
           value={setup.model}
           options={setup.models.map(
             (each) => [each.id, `${each.label}（${each.size}）`] as const,
@@ -157,7 +157,7 @@ export function VoiceGroup({
         />
       </Row>
       {model !== undefined ? (
-        <Row label="状態" help={error}>
+        <Row label="Status" help={error}>
           <ModelStatus
             setup={setup}
             model={model}
@@ -174,7 +174,7 @@ export function VoiceGroup({
         </Row>
       ) : null}
       {downloaded.length > 0 ? (
-        <Row label="保存済み" help={`保存先: ${setup.directory}`}>
+        <Row label="Saved" help={`Saved in: ${setup.directory}`}>
           <ul className="sf-voice-models">
             {downloaded.map((each) => (
               <li key={each.id}>
@@ -186,7 +186,7 @@ export function VoiceGroup({
                     setSheet({ kind: "delete", model: each.id });
                   }}
                 >
-                  削除…
+                  Delete…
                 </button>
               </li>
             ))}
@@ -260,9 +260,7 @@ function ModelStatus({
   switch (state.kind) {
     case "ready":
       return (
-        <span className="sf-voice-status">
-          ダウンロード済み（{model.size}）
-        </span>
+        <span className="sf-voice-status">downloaded（{model.size}）</span>
       );
     case "absent":
       return (
@@ -280,27 +278,27 @@ function ModelStatus({
       return (
         <span className="sf-voice-status">
           <progress
-            aria-label="ダウンロードの進み具合"
+            aria-label="Download progress"
             max={100}
             {...(percent === undefined ? {} : { value: percent })}
           />
           {percent === undefined
-            ? `${megabytes(state.received)} ダウンロード済み`
+            ? `${megabytes(state.received)} downloaded`
             : `${String(percent)}%（${megabytes(state.received)} / ${megabytes(state.total!)}）`}
           <button type="button" className="mac-button" onClick={onCancel}>
-            中止
+            Cancel
           </button>
         </span>
       );
     }
     case "verifying":
-      return <span className="sf-voice-status">確認しています…</span>;
+      return <span className="sf-voice-status">Verifying…</span>;
     case "failed":
       return (
         <span className="sf-voice-status" data-failed="">
           ダウンロードに失敗しました: {state.reason}
           <button type="button" className="mac-button" onClick={onRetry}>
-            再試行
+            Retry
           </button>
         </span>
       );

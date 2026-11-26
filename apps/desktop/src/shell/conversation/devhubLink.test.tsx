@@ -114,7 +114,7 @@ describe("a devhub: link in Markdown", () => {
     expect(document.querySelector("a[href^='devhub:']")).toBeNull();
   });
 
-  it("leaves one that leads nowhere as its text, marked 見つかりません", () => {
+  it("leaves one that leads nowhere as its text, marked Not found", () => {
     drawn(
       [
         "[gone](devhub:agent/deadbeef)",
@@ -128,10 +128,10 @@ describe("a devhub: link in Markdown", () => {
       ...document.querySelectorAll<HTMLElement>(".devhub-link.is-missing"),
     ];
     expect(missing.map((one) => one.textContent)).toEqual([
-      "gone見つかりません",
-      "bad見つかりません",
-      "outside見つかりません",
-      "old見つかりません",
+      "goneNot found",
+      "badNot found",
+      "outsideNot found",
+      "oldNot found",
     ]);
   });
 
@@ -139,7 +139,7 @@ describe("a devhub: link in Markdown", () => {
     drawn("[o](devhub:orchestrator)", null);
     expect(chips()).toEqual([]);
     expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
-      "o見つかりません",
+      "oNot found",
     );
   });
 
@@ -165,7 +165,7 @@ describe("a devhub: link in Markdown", () => {
     });
     expect(chips().map((chip) => chip.textContent)).toEqual(["AgentAPI fix"]);
     expect(document.querySelector(".devhub-link.is-missing")).toHaveTextContent(
-      "b見つかりません",
+      "bNot found",
     );
   });
 

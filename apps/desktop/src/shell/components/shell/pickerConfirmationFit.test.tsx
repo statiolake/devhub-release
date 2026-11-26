@@ -118,8 +118,8 @@ describe("a confirmation in a short window", () => {
     expect(sheet).toHaveClass("is-confirmation");
     const rows = screen.getAllByRole("option");
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining("キャンセル"),
-      expect.stringContaining("ダウンロード"),
+      expect.stringContaining("Cancel"),
+      expect.stringContaining("Download"),
     ]);
     for (const row of rows)
       expect(row.closest(".picker-body")?.parentElement).toBe(sheet);

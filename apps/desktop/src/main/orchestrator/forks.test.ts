@@ -210,9 +210,7 @@ describe("the words", () => {
 			["[fork] esc=11: 担当に渡した"],
 		);
 		expect(text.startsWith("esc=12 「承認する」\n\n— DevHub より:")).toBe(true);
-		expect(text).toContain(
-			`--meta parent= はメインのオーケストレーター ${ORCH}`,
-		);
+		expect(text).toContain(`--meta parent= はメインのリーダー ${ORCH}`);
 		expect(text).toContain(ROUTER_FLAG);
 		expect(text.endsWith("[fork] esc=11: 担当に渡した")).toBe(true);
 	});
@@ -761,7 +759,7 @@ describe("the service with forks", () => {
 	}
 
 	const BODY =
-		"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない";
+		"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない";
 
 	it("a clean restart: the handler at work waits for the new orchestrator, init goes to it, the plan is untouched", async () => {
 		const run = world();
@@ -1152,7 +1150,7 @@ describe("the service with forks", () => {
 			await run.turn("fork-2");
 			await settleAll(run);
 			expect(JSON.stringify(requestOf(run)!.question)).toContain(
-				"最後のオーケストレーターのトランスクリプト: 読めなかった",
+				"最後のリーダーのトランスクリプト: 読めなかった",
 			);
 		});
 
@@ -1160,12 +1158,7 @@ describe("the service with forks", () => {
 			const { run, task } = await unowned({ mode: "saving" });
 			await run.turn("fork-1");
 			await settleAll(run);
-			// Saving's interval is the queue's: the line waits in it (確認待ち).
-			if (run.started.length < 2) {
-				expect(run.service.taskStates().get(task.id)?.kind).toBe("pending");
-				run.clock.now += 60 * 60_000;
-				await settleAll(run);
-			}
+			// No interval in saving: the prompted look goes at once, as in full.
 			expect(run.started[1]!.text).toContain(PROMPTED_WORDS);
 			await run.turn("fork-2");
 			await settleAll(run);
@@ -1222,7 +1215,7 @@ describe("the service with forks", () => {
 
 		it("gets none when something moved it meanwhile — the fork, or the person", async () => {
 			const { run, task } = await unowned();
-			run.service.editTask(task.id, { memo: "人が書いた" });
+			run.service.editTask(task.id, { memo: "マスターが書いた" });
 			await run.turn("fork-1");
 			expect(followUps(run)).toEqual([]);
 		});
@@ -1295,7 +1288,7 @@ describe("the service with forks", () => {
 			const first = quiet.service.newTask({ title: "移行" });
 			expect(ask(quiet, first.id, ORCH).cause).toEqual({
 				kinds: ["router"],
-				words: "ルーター (人との会話)",
+				words: "リーダー (マスターとの会話)",
 			});
 			const run = world({ forkDeliveries: false, invariant: true });
 			run.service.assign(ORCH);
@@ -1305,7 +1298,7 @@ describe("the service with forks", () => {
 			run.service.observe();
 			run.service.events.flush();
 			const cause = ask(run, other.id, ORCH).cause!;
-			expect(cause.words.startsWith("ルーター: ")).toBe(true);
+			expect(cause.words.startsWith("リーダー: ")).toBe(true);
 			expect(cause.fork).toBeUndefined();
 			const third = run.service.newTask({ title: "三つ目" });
 			expect(ask(run, third.id, "someone-else").cause).toEqual({
@@ -1432,7 +1425,7 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			taskId: task.id,
 			title: "本番DB",
 			markdown:
-				"## 決めてほしいこと\nどうするか\n\n## 人に聞く理由\n本番の挙動が変わり、取り消せない",
+				"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない",
 		});
 		// The person answers while off: their words go at once — to a fork,
 		// which has no session to fork: held, not failed, not dropped.

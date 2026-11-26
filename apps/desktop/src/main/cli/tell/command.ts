@@ -41,10 +41,11 @@ import {
 	parseMetaPair,
 } from "../../../model/agentMeta.js";
 import { modelProblem } from "../../../model/agentModel.js";
+import type { ReviewDepth, ReviewVerdict } from "../../../model/reviewLoop.js";
 import {
-	TIERS,
-	isTier,
-	type Tier,
+	WORKER_PURPOSES,
+	isPurpose,
+	type Purpose,
 } from "../../../model/orchestratorSettings.js";
 import {
 	TOKEN_GROUPINGS,
@@ -110,7 +111,44 @@ export type TellAttachment =
 	| { readonly kind: "stored"; readonly id: string; readonly caption?: string };
 
 export type TellCommand =
+	| {
+			/**
+			 * `review done [--task T] [--note <text>|-]`: the solver says this
+			 * round of the implementation is done; DevHub starts (or asks
+			 * again) the task's reviewer (`model/reviewLoop.ts`).
+			 */
+			readonly verb: "review-done";
+			readonly task?: number;
+			readonly note?: string;
+	  }
+	| {
+			/** `review verdict ok|ng [--task T] [--findings <text>|-]`: the reviewer's verdict. */
+			readonly verb: "review-verdict";
+			readonly task?: number;
+			readonly verdict: ReviewVerdict;
+			readonly findings?: string;
+	  }
+	| {
+			/** `review depth T light|deep --reason R`: the task leader's choice. */
+			readonly verb: "review-depth";
+			readonly task: number;
+			readonly depth: ReviewDepth;
+			readonly reason: string;
+	  }
+	| {
+			/** `review skip T --reason R`: no review for this task, logged. */
+			readonly verb: "review-skip";
+			readonly task: number;
+			readonly reason: string;
+	  }
+	| {
+			/** `review status [T]`: where the loop stands. */
+			readonly verb: "review-status";
+			readonly task?: number;
+	  }
 	| { readonly verb: "help" }
+	/** `sure <confirm-id>`: the held command, confirmed (`confirmations.ts`). */
+	| { readonly verb: "sure"; readonly id: string }
 	/**
 	 * The /devhub skill's text, for an agent DevHub did not start; with
 	 * `orchestrator`, the /devhub-orchestrator skill's instead.
@@ -184,8 +222,8 @@ export type TellCommand =
 			/** Absent: the workspace of the pane that asked (`DEVHUB_ORIGIN`). */
 			readonly workspace?: string;
 			readonly profile?: string;
-			/** `--tier`: the profile `[orchestrator.tiers]` maps this trait to. */
-			readonly tier?: Tier;
+			/** `--purpose`: the profile `[orchestrator.purposes]` maps this purpose to. */
+			readonly purpose?: Purpose;
 			readonly name?: string;
 			readonly prompt?: string;
 			readonly presentation?: "gui" | "tui";
@@ -221,8 +259,8 @@ export type TellCommand =
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
 			readonly profile?: string;
-			/** `--tier`: the profile `[orchestrator.tiers]` maps this trait to. */
-			readonly tier?: Tier;
+			/** `--purpose`: the profile `[orchestrator.purposes]` maps this purpose to. */
+			readonly purpose?: Purpose;
 			/** One of the configured Issue actions, by id, or `none`. Required unless --editor-only. */
 			readonly action?: string;
 			readonly prompt?: string;
@@ -477,6 +515,8 @@ export type TellCommand =
 			readonly branches?: readonly string[];
 			/** `--after esc=X`: shown once those are answered. */
 			readonly after?: readonly number[];
+			/** `--replaces N`: withdraws esc=N, merged into this one, in the same step. */
+			readonly replaces?: number;
 			/** `--agent`: the task's agent the question is from, and the answer for. */
 			readonly agent?: string;
 			/** `--action deadline:T=<datetime>` / `after:T=<node>`: DevHub's part of "yes". */
@@ -503,7 +543,12 @@ export type TellCommand =
 	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "waiting" | "open" | "answered" | "withdrawn";
+			readonly state?:
+				| "screening"
+				| "waiting"
+				| "open"
+				| "answered"
+				| "withdrawn";
 			readonly task?: number;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
@@ -522,6 +567,18 @@ export type TellCommand =
 			readonly reason: string;
 			/** `--decision <id>`: the decision-log entry it rests on. */
 			readonly decision?: string;
+	  }
+	| {
+			/** The router sends a worker's question back to it, with why. */
+			readonly verb: "escalation-return";
+			readonly id: number;
+			readonly reason: string;
+	  }
+	| {
+			/** The router passes a worker's question, as it stands, to the person. */
+			readonly verb: "escalation-release";
+			readonly id: number;
+			readonly reason: string;
 	  }
 	| {
 			/** The question no longer stands: taken back, with why. */
@@ -655,6 +712,10 @@ export type TellCommand =
 			readonly id: number;
 			readonly links: readonly string[];
 			readonly linkLabels?: Readonly<Record<string, string>>;
+			/** `--under <issue>`: the pull request under that Issue only. */
+			readonly under?: string;
+			/** `--not-under <issue>`: a detected relation taken off. */
+			readonly notUnder?: string;
 	  }
 	| {
 			readonly verb: "task-unlink";
@@ -839,7 +900,8 @@ agents
                                    the invariant (its task, and the clause
                                    it or its task fails); its whole state:
                                    'status <a>'
-  agent new --workspace <w> --profile <p> --gui|--tui --managed|--unmanaged
+  agent new --workspace <w> --profile <p>|--purpose <u> --gui|--tui
+            --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]... [--task <t>]
             [--model haiku|sonnet|opus|<id>]
                                    start an agent (Cmd+Q c) and, with
@@ -986,12 +1048,23 @@ agents
                                    Either form goes on on the model the
                                    session ran on; --model: that one instead
                                    (a stronger one, when a cheaper one fails)
+                                   --purpose (orchestrator side) picks the
+                                   profile [orchestrator.purposes] maps the
+                                   work to: solver (implementing, the
+                                   default), research (investigating,
+                                   changing nothing), chore (a simple
+                                   chore), review_light (a plain review),
+                                   review_deep (an analysis-level review),
+                                   quick_text (text only, no tools); the
+                                   first usable profile, with DevHub's fixed
+                                   fallbacks. --profile is the explicit
+                                   override
 
 issues
   issue actions                    the Issue actions Assign Issue offers: id,
                                    label and its wording
   issue assign <url> --branch <name>|--root
-               --profile <p> --gui|--tui --action <id>|none
+               --profile <p>|--purpose <u> --gui|--tui --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
                [--task <t>] [--offline] [--model <m>] (all but [] required)
@@ -1221,51 +1294,43 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    (running, queued, pending, idle); gates
                                    with checks
   task gate new --before <t>,... [--after <node>,...] --until <cond>...
-                --by <who> [--expect <duration|datetime>] [--note <text>]
+                --by <who> --expect <duration|datetime> [--note <text>]
                                    a gate: what the work after it waits for,
-                                   any of: changed:<owner/repo#N|URL> (any
-                                   change to the Issue or pull request:
-                                   its state, a comment, a review of any
-                                   kind, a thread, a label, an assignee,
-                                   a push, its lane — what changed is said
-                                   when it is met; the one-outcome kinds,
-                                   issue-closed: … pr-approved:, are gone);
-                                   checks-passed:, checks-failed:
-                                   <owner/repo#N|URL> (a pull request's
-                                   CI). An item already closed or merged
-                                   meets the gate at once (a gate never
-                                   watches a closed item), and so does
-                                   one closing while it waits; cmd:'<shell>'
-                                   [every=10m]; time:<datetime>;
-                                   external:'<what>' (only its satisfier
-                                   can say); lane-left:<owner/repo#N|URL>
-                                   (a card the person put in a quiet lane:
-                                   refused when it is not in one, met when
-                                   it leaves; alone on its gate, --by the
-                                   person by default, never stalled).
-                                   A gate on an Issue or pull request (any
-                                   kind, its linked unit included) is
-                                   added only when it is assigned to
-                                   someone other than you, or is in a lane
-                                   of [orchestrator] blocking_lanes; a lane
-                                   gate only in such a lane. Gates on no
-                                   Issue or pull request are free.
-                                   --by is required (a time
-                                   alone is the clock's): agent=<a>,
-                                   task=<t>, or a party ('human: review',
-                                   'upstream maintainer'). Past --expect
-                                   (default by kind) it is stalled. DevHub
+                                   any of: cmd:'<shell>' [every=10m];
+                                   time:<datetime>; external:'<what>' (only
+                                   its satisfier can say); changed:<owner/
+                                   repo#N|URL> (any change to an Issue or
+                                   pull request OUTSIDE the task's own
+                                   cards: its state, a comment, a review,
+                                   a thread, a label, an assignee, a push,
+                                   its lane). An item already closed or
+                                   merged meets it at once. checks-*: and
+                                   lane-left: are gone (refused).
+                                   Added only before a task that is
+                                   blocked — every card of its lane set
+                                   (its Issues and pull requests and what
+                                   they reach) in a blocked lane
+                                   ([orchestrator.github] blocked_lanes)
+                                   or closed, one blocked — or that has no
+                                   card at all. A gate on a task no longer
+                                   blocked is removed by DevHub; a task
+                                   blocked with no gate is said
+                                   (blocked_no_gate).
+                                   --by is required (a time alone is the
+                                   clock's): agent=<a>, task=<t>, or a
+                                   party outside DevHub ('upstream
+                                   maintainer'; never the person: ask them
+                                   with an escalation). task=<t> is
+                                   refused when <t> itself waits on the
+                                   task it would free.
+                                   --expect is required: past it the gate
+                                   is on the ladder (gate_overdue). DevHub
                                    reads every kind itself but external:;
-                                   a gate with one is asked about in the
-                                   review every 30m, on the clock's :00 and
-                                   :30, every such gate alike — answer task
-                                   gate pass, or task gate wait; unchecked a
-                                   whole interval past its due check, stalled.
-                                   Refused before a task with an open
-                                   question (it waits on the answer): add
-                                   it once the question is answered or
-                                   withdrawn, if still needed (also task
-                                   after T g)
+                                   a gate with one is asked about every
+                                   30m, on the clock's :00 and :30 —
+                                   answer task gate pass, or task gate
+                                   wait. Refused before a task with an
+                                   open question (it waits on the answer)
   task gate pass <g> [--note <text>]
                                    it is met (an external: one: you checked)
   task gate wait <g> --note <what was checked>
@@ -1274,29 +1339,75 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    found; the next check is the next slot
   task gate edit <g> [--by …] [--expect …] [--note …]
   task gate remove <g>
+  sure <confirm-id>                an agent's gate creation (task gate new,
+                                   a gate put before work) writes nothing
+                                   at first: it answers a second look and
+                                   an id. sure runs it as asked, checked
+                                   again now; only the agent given the id,
+                                   once, before its turn ends
   task link <t> <url>[=<label>]... | task unlink <t> <url>...
                                    what it is about: an Issue, a PR, …
+                                   Its cards are a tree: Issues, each with
+                                   its pull requests, and pull requests
+                                   under no Issue; DevHub reads the
+                                   relations off GitHub (closing refs, the
+                                   Development box, disconnects too) —
+                                   set by hand, they win:
+  task link <t> <pr> --under <issue>
+                                   the pull request under that Issue only
+  task link <t> <pr> --not-under <issue>
+                                   a relation GitHub gives taken off
   task bind <t> <a>... | task unbind <t> <a>
                                    the agents working on it (an agent is on
                                    one open task: binding moves it)
-  task done <t> [--note <text>]    completed (an open question on it is
-                                   withdrawn with it)
+  task done <t> [--note <text>]    a completion report: the person's board
+                                   gets it with the deliverables; the task
+                                   closes only when they answer 完了 (their
+                                   words instead send you back to work)
   task show <t>                    the task, its agents, memo and every
                                    question with its answer (this
                                    acknowledges an answer for 'agent wait
                                    --any')
   task list [--all]                the open tasks (--all: done ones too)
+  review done [--task <t>] [--note <text>|-]
+                                   a solver: this round of the work is
+                                   done (what changed, where: branch,
+                                   worktree, PR). DevHub starts the
+                                   task's reviewer with a brief, or asks
+                                   the same reviewer again (its session
+                                   resumed when it stopped)
+  review verdict ok|ng [--task <t>] [--findings <text>|-]
+                                   a reviewer: the verdict on the latest
+                                   round. ng needs --findings (what is
+                                   wrong, where, what makes it OK): they
+                                   go back to the solver. ok lets the task
+                                   raise its completion report. After 3
+                                   NG rounds in a row DevHub asks the
+                                   master instead
+  review depth <t> light|deep --reason <why>
+                                   the task leader: the reviewer's
+                                   purpose (review_light by default;
+                                   review_deep for a large or risky
+                                   change), recorded in the decision log
+  review skip <t> --reason <why>   the task leader or the master: this
+                                   task needs no review; logged in the
+                                   decision log. Until a review OK (or a
+                                   skip), escalation new --review and task
+                                   done are refused on a task with a solver
+  review status [<t>]              where the loop stands: 実装中, レビュー中,
+                                   差し戻し N 回目, レビュー OK, the rounds
   escalation new --task <t> [--agent <a>] --title <t> --body <text>|-
                  --recommend <what yes does> --reversible [--undo <how>] | --irreversible
                  [--recommend-option <option>] [--action deadline:<t>=<datetime>|after:<t>=<node>]
                  [--about <t>]... [--scope <path>]... [--branch NAME@SHA]... [--after <esc>]
+                 [--replaces <esc>]
                  [--link <url>[=<label>]]... [--attach <file>|<att-id>[=<caption>]]...
                  [--option <text>]... [--review]
                                    ask the person one question about a
                                    task; they read it cold (Markdown: code,
                                    math, mermaid, svg - as the chat
                                    renders). The body needs a '##
-                                   決めてほしいこと' and a '## 人に聞く理由'
+                                   決めてほしいこと' and a '## マスターに聞く理由'
                                    section (what cannot be undone or
                                    reaches others, not 「念のため」),
                                    and no PR/Issue by number alone; the
@@ -1326,6 +1437,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    investigation instead) and whether it can
                                    be undone are required; --action is what
                                    DevHub carries out itself on "yes". One
+                                   escalation per task: while one is open
+                                   on the task, a second is refused —
+                                   combine both questions into one (an
+                                   --option each, or one joint decision)
+                                   and raise it with --replaces <esc>,
+                                   which withdraws that one as merged
+                                   into the new one in the same step. One
                                    that overlaps an open one (task, scope,
                                    branch) is refused: alternatives are one
                                    escalation with --option each, a question
@@ -1390,6 +1508,15 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    rule for an --irreversible one, a
                                    review (--review) and DevHub's own
                                    questions: those stay with the person
+  escalation return <id> --reason "<why>"
+                                   the router sends a worker's question back
+                                   unread by the person: the worker rewrites
+                                   it (a new escalation) from the reason
+  escalation release <id> --reason "<why>"
+                                   the router passes a worker's question to
+                                   the person: only an irreversible
+                                   decision or a completion to accept, once
+                                   it stands alone and shows its evidence
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back
@@ -1407,9 +1534,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   orchestrator stop | restart      Stop Agent / Restart Session on it
   orchestrator mode [full|saving|off]
                                    the mode, or choose one: full delivers
-                                   each event at once; saving one per
-                                   saving_interval, the plan order first,
-                                   fewer at once and less said again; off holds everything but the
+                                   each event at once, each on its own;
+                                   saving is full with lower concurrency
+                                   (2 handlers, 2 running tasks), nothing
+                                   else differs; off holds everything but the
                                    person's answers, and drops timers (every
                                    launch starts off). Full switches to saving
                                    by itself at saving_threshold (80%) of a
@@ -1520,7 +1648,11 @@ function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 				switches.add(name);
 				continue;
 			}
-			throw new Refusal(`${arg} is not an option here.`);
+			throw new Refusal(
+				arg === "--tier" || arg.startsWith("--tier=")
+					? `--tier is gone: name the work's purpose with --purpose (${WORKER_PURPOSES.join(", ")}).`
+					: `${arg} is not an option here.`,
+			);
 		}
 		positional.push(arg);
 	}
@@ -1693,6 +1825,12 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "--help":
 		case "-h":
 			return { verb: "help" };
+		case "sure": {
+			const [id] = positionals(readFlags(args.slice(1), NO_FLAGS), [
+				"<confirm-id>",
+			]);
+			return { verb: "sure", id: id! };
+		}
 		case "workspaces":
 			positionals(readFlags(args.slice(1), NO_FLAGS), []);
 			return { verb: "workspaces" };
@@ -1807,7 +1945,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--workspace",
 					"--branch",
 					"--profile",
-					"--tier",
+					"--purpose",
 					"--action",
 					"--prompt",
 					"--prompt-extra",
@@ -1836,7 +1974,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				workspace: one(flags, "--workspace"),
 				branch: one(flags, "--branch"),
 				profile: one(flags, "--profile"),
-				tier: tierFlag(flags),
+				purpose: purposeFlag(flags),
 				action: one(flags, "--action"),
 				prompt,
 				presentation: presentation(flags),
@@ -2007,6 +2145,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return parseOrchestrator(sub, rest);
 		case "task":
 			return parseTask(sub, rest);
+		case "review":
+			return parseReview(sub, rest);
 		case "memo":
 			throw new Refusal(
 				"memo is gone: a task has one memo (task edit T --memo <text>|-).",
@@ -2332,19 +2472,108 @@ function modelFlag(flags: Flags): string | undefined {
 	return value;
 }
 
-/** `--tier ultralight|light|standard|deep`; never with `--profile`. */
-function tierFlag(flags: Flags): Tier | undefined {
-	const value = one(flags, "--tier")?.trim();
+/** `--purpose <one of WORKER_PURPOSES>`; never with `--profile`. */
+function purposeFlag(flags: Flags): Purpose | undefined {
+	const value = one(flags, "--purpose")?.trim();
 	if (value === undefined) return undefined;
-	if (!isTier(value))
+	if (!isPurpose(value) || !WORKER_PURPOSES.includes(value))
 		throw new Refusal(
-			`--tier takes ${TIERS.join(", ")}, not ${JSON.stringify(value)}.`,
+			`--purpose takes ${WORKER_PURPOSES.join(", ")}, not ${JSON.stringify(value)}.`,
 		);
 	if (one(flags, "--profile") !== undefined)
 		throw new Refusal(
-			"--tier and --profile both choose the profile: give one (--profile is the explicit override).",
+			"--purpose and --profile both choose the profile: give one (--profile is the explicit override).",
 		);
 	return value;
+}
+
+const REVIEW_USAGE =
+	"usage: review done [--task T] [--note <text>|-] | review verdict ok|ng [--task T] [--findings <text>|-] | review depth T light|deep --reason R | review skip T --reason R | review status [T].";
+
+/** `review …`: the review loop (`model/reviewLoop.ts`). */
+export function parseReview(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	switch (sub) {
+		case "done": {
+			const flags = readFlags(rest, {
+				values: ["--task", "--note"],
+				switches: [],
+			});
+			positionals(flags, []);
+			return {
+				verb: "review-done",
+				...defined({ task: taskFlag(flags), note: one(flags, "--note") }),
+			};
+		}
+		case "verdict": {
+			const flags = readFlags(rest, {
+				values: ["--task", "--findings"],
+				switches: [],
+			});
+			const [word] = positionals(flags, ["ok|ng"]);
+			const verdict = word!.toLowerCase();
+			if (verdict !== "ok" && verdict !== "ng")
+				throw new Refusal(
+					`review verdict takes ok or ng, not ${JSON.stringify(word)}.`,
+				);
+			const findings = one(flags, "--findings");
+			if (
+				verdict === "ng" &&
+				(findings === undefined || findings.trim() === "")
+			)
+				throw new Refusal(
+					"review verdict ng needs --findings <text>|- : what is wrong, where, and what would make it OK.",
+				);
+			return {
+				verb: "review-verdict",
+				verdict,
+				...defined({ task: taskFlag(flags), findings }),
+			};
+		}
+		case "depth": {
+			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
+			const [task, word] = positionals(flags, ["<task>", "light|deep"]);
+			const depth =
+				word === "light" || word === "review_light"
+					? "review_light"
+					: word === "deep" || word === "review_deep"
+						? "review_deep"
+						: undefined;
+			if (depth === undefined)
+				throw new Refusal(
+					`review depth takes light or deep, not ${JSON.stringify(word)}.`,
+				);
+			const reason = one(flags, "--reason");
+			if (reason === undefined || reason.trim() === "")
+				throw new Refusal(
+					"--reason is required: why this depth (size, irreversible areas, security, migrations…).",
+				);
+			return { verb: "review-depth", task: taskId(task), depth, reason };
+		}
+		case "skip": {
+			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
+			const [task] = positionals(flags, ["<task>"]);
+			const reason = one(flags, "--reason");
+			if (reason === undefined || reason.trim() === "")
+				throw new Refusal(
+					"--reason is required: why this task needs no review (it is kept in the decision log).",
+				);
+			return { verb: "review-skip", task: taskId(task), reason };
+		}
+		case "status": {
+			const flags = readFlags(rest, NO_FLAGS);
+			if (flags.positional.length > 1)
+				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
+			const task = flags.positional[0];
+			return task === undefined
+				? { verb: "review-status" }
+				: { verb: "review-status", task: taskId(task) };
+		}
+		default:
+			throw new Refusal(REVIEW_USAGE);
+	}
 }
 
 function taskFlag(flags: Flags): number | undefined {
@@ -2437,7 +2666,9 @@ function escalationRuleFlags(
 	const scopes = flags.values.get("--scope") ?? [];
 	const branches = flags.values.get("--branch") ?? [];
 	const action = actionFlag(flags);
+	const replaces = one(flags, "--replaces");
 	return {
+		...(replaces === undefined ? {} : { replaces: escalationId(replaces) }),
 		...defined({
 			recommend: one(flags, "--recommend"),
 			recommendOption: one(flags, "--recommend-option"),
@@ -2473,6 +2704,7 @@ function parseEscalation(
 					"--scope",
 					"--branch",
 					"--after",
+					"--replaces",
 					"--action",
 					"--agent",
 				],
@@ -2527,6 +2759,7 @@ function parseEscalation(
 				...defined({
 					cause: one(flags, "--cause"),
 					state: oneOf(flags, "--state", [
+						"screening",
 						"waiting",
 						"open",
 						"answered",
@@ -2543,6 +2776,23 @@ function parseEscalation(
 				verb: "escalation-withdraw",
 				id: escalationId(id),
 				...defined({ note: one(flags, "--note") }),
+			};
+		}
+		case "return":
+		case "release": {
+			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
+			const [id] = positionals(flags, ["<id>"]);
+			const reason = one(flags, "--reason");
+			if (reason === undefined || reason.trim() === "")
+				throw new Refusal(
+					sub === "return"
+						? '--reason "<what to write again>" is required: the worker rewrites it from this alone.'
+						: '--reason "<why the person decides>" is required: what cannot be undone, or the completion to accept.',
+				);
+			return {
+				verb: sub === "return" ? "escalation-return" : "escalation-release",
+				id: escalationId(id),
+				reason,
 			};
 		}
 		case "answer": {
@@ -2739,9 +2989,17 @@ function parseTask(
 				"task status is gone: a task's status is derived from the plan. It waits when something before it is not done (task after T <task>) or a gate before it is not met (task gate new --before T …); otherwise it is runnable.",
 			);
 		case "link": {
-			const [id, ...urls] = readFlags(rest, NO_FLAGS).positional;
+			const flags = readFlags(rest, {
+				values: ["--under", "--not-under"],
+				switches: [],
+			});
+			const [id, ...urls] = flags.positional;
 			if (urls.length === 0)
 				throw new Refusal("task link takes <task> <url>[=<label>]...");
+			const under = one(flags, "--under");
+			const notUnder = one(flags, "--not-under");
+			if (under !== undefined && notUnder !== undefined)
+				throw new Refusal("task link takes --under or --not-under, not both.");
 			const links: string[] = [];
 			const labels: Record<string, string> = {};
 			for (const value of urls) {
@@ -2754,6 +3012,8 @@ function parseTask(
 				id: taskId(id),
 				links,
 				...(Object.keys(labels).length === 0 ? {} : { linkLabels: labels }),
+				...(under === undefined ? {} : { under }),
+				...(notUnder === undefined ? {} : { notUnder }),
 			};
 		}
 		case "unlink": {
@@ -2830,11 +3090,15 @@ function parseGate(
 			const until = gateConditions(flags);
 			if (until.length === 0)
 				throw new Refusal(
-					"task gate new needs --until <condition> (cmd:, time:, external:, lane-left:).",
+					"task gate new needs --until <condition> (cmd:, time:, external:, changed:).",
 				);
 			if (before.length === 0)
 				throw new Refusal(
 					"task gate new needs --before <task>: the work that waits for it.",
+				);
+			if (one(flags, "--expect") === undefined)
+				throw new Refusal(
+					"task gate new needs --expect <duration|datetime> (2h, 3d, 2026-11-30T10:00): when it is expected. Past it, the gate is on the ladder (gate_overdue): nothing waits for ever unseen.",
 				);
 			return {
 				verb: "task-gate-new",
@@ -3063,7 +3327,7 @@ function parseAgent(
 				values: [
 					"--workspace",
 					"--profile",
-					"--tier",
+					"--purpose",
 					"--name",
 					"--prompt",
 					"--meta",
@@ -3078,7 +3342,7 @@ function parseAgent(
 				...defined({
 					workspace: one(flags, "--workspace"),
 					profile: one(flags, "--profile"),
-					tier: tierFlag(flags),
+					purpose: purposeFlag(flags),
 					name: one(flags, "--name"),
 					prompt: one(flags, "--prompt"),
 					presentation: presentation(flags),

@@ -11,8 +11,12 @@ const interpretConfig = (document: Record<string, unknown>) =>
   interpretDocument({ version: CONFIG_SCHEMA_VERSION, ...document });
 import {
   DEFAULT_ORCHESTRATOR,
+  DEFAULT_WORKER_PURPOSE,
+  PURPOSES,
+  PURPOSE_FALLBACK,
+  WORKER_PURPOSES,
   autoOffDue,
-  blockingLaneOf,
+  laneOf,
   nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
   eventAllowed,
@@ -26,57 +30,59 @@ import {
   renderEventPrompt,
   orchestratorLaunchProfile,
   ORCHESTRATOR_LAUNCH_ID,
-  deliveryTier,
-  pickTierProfile,
-  tierProfile,
+  deliveryPurpose,
+  pickPurposeProfile,
+  purposeProfile,
   type Unusable,
 } from "./orchestratorSettings.js";
 
 describe("[orchestrator] settings", () => {
-  it("reads [orchestrator.tiers] (one id or a list), writes it back, and refuses an unknown trait or profile, or a terminal one", () => {
+  it("reads [orchestrator.purposes] (one id or a list), writes it back, and refuses an unknown purpose or profile, or a terminal one", () => {
     const gui = { default_presentation: "gui" };
     const read = interpretConfig({
       agents: gui,
       orchestrator: {
-        tiers: { light: "claude", standard: ["codex", "claude"] },
+        purposes: { chore: "claude", handler: ["codex", "claude"] },
       },
     });
-    expect(read.orchestrator.tiers).toEqual({
-      light: ["claude"],
-      standard: ["codex", "claude"],
+    expect(read.orchestrator.purposes).toEqual({
+      chore: ["claude"],
+      handler: ["codex", "claude"],
     });
-    expect(read.orchestrator.tier_limit_percent).toBe(90);
+    expect(read.orchestrator.usage_limit_percent).toBe(90);
     expect(configDocument(read)["orchestrator"]).toMatchObject({
-      tiers: { light: "claude", standard: ["codex", "claude"] },
+      purposes: { chore: "claude", handler: ["codex", "claude"] },
     });
-    expect(interpretConfig(configDocument(read)).orchestrator.tiers).toEqual(
-      read.orchestrator.tiers,
+    expect(interpretConfig(configDocument(read)).orchestrator.purposes).toEqual(
+      read.orchestrator.purposes,
     );
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { tiers: { fast: "claude" } },
+        orchestrator: { purposes: { fast: "claude" } },
       }),
-    ).toThrow(/orchestrator\.tiers\.fast/u);
+    ).toThrow(/orchestrator\.purposes\.fast/u);
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { tiers: { standard: ["claude", "nope-profile"] } },
+        orchestrator: { purposes: { handler: ["claude", "nope-profile"] } },
       }),
-    ).toThrow(/invalid_orchestrator_tier at orchestrator\.tiers\.standard/u);
+    ).toThrow(
+      /invalid_orchestrator_purpose at orchestrator\.purposes\.handler/u,
+    );
     // The orchestrator's side starts GUI agents only.
     expect(() =>
       interpretConfig({
         agents: { default_presentation: "tui" },
-        orchestrator: { tiers: { standard: "claude" } },
+        orchestrator: { purposes: { handler: "claude" } },
       }),
-    ).toThrow(/invalid_orchestrator_tier/u);
+    ).toThrow(/invalid_orchestrator_purpose/u);
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { tiers: { deep: "cursor" } },
+        orchestrator: { purposes: { research: "cursor" } },
       }),
-    ).toThrow(/invalid_orchestrator_tier/u);
+    ).toThrow(/invalid_orchestrator_purpose/u);
     // The old keys are gone, not shimmed.
     expect(() =>
       interpretConfig({ orchestrator: { agent_profile: "claude" } }),
@@ -87,6 +93,85 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({ orchestrator: { presentation: "tui" } }),
     ).toThrow(/retired_orchestrator_presentation/u);
+    // `[orchestrator.tiers]` became purposes: refused, no shim.
+    expect(() =>
+      interpretConfig({
+        agents: gui,
+        orchestrator: { tiers: { standard: "claude" } },
+      }),
+    ).toThrow(/retired_orchestrator_tiers at orchestrator\.tiers/u);
+    expect(() =>
+      interpretConfig({ orchestrator: { tier_limit_percent: 80 } }),
+    ).toThrow(
+      /retired_orchestrator_tiers at orchestrator\.tier_limit_percent/u,
+    );
+  });
+
+  it("names every purpose with a fixed fallback chain that starts at itself and ends at handler", () => {
+    expect([...PURPOSES]).toEqual([
+      "quick_text",
+      "gate_checker",
+      "handler",
+      "chore",
+      "research",
+      "solver",
+      "review_light",
+      "review_deep",
+    ]);
+    for (const purpose of PURPOSES) {
+      const chain = PURPOSE_FALLBACK[purpose];
+      expect(chain[0]).toBe(purpose);
+      expect(chain.at(-1)).toBe("handler");
+    }
+    expect(PURPOSE_FALLBACK.review_light).toEqual([
+      "review_light",
+      "review_deep",
+      "solver",
+      "handler",
+    ]);
+    expect(DEFAULT_WORKER_PURPOSE).toBe("solver");
+    expect(WORKER_PURPOSES).toEqual(
+      expect.arrayContaining(["solver", "review_light", "review_deep"]),
+    );
+  });
+
+  it("resolves each purpose to its own list first, then down its fallbacks", () => {
+    const own = Object.fromEntries(
+      PURPOSES.map((purpose) => [purpose, [`p-${purpose}`]]),
+    );
+    for (const purpose of PURPOSES)
+      expect(pickPurposeProfile(own, purpose)).toEqual({
+        kind: "profile",
+        profile: `p-${purpose}`,
+        purpose,
+      });
+    // Unset review_light goes to review_deep, then solver, then handler.
+    expect(
+      pickPurposeProfile(
+        { review_deep: ["deep"], solver: ["s"], handler: ["h"] },
+        "review_light",
+      ),
+    ).toMatchObject({ profile: "deep", purpose: "review_deep" });
+    expect(
+      pickPurposeProfile({ solver: ["s"], handler: ["h"] }, "review_light"),
+    ).toMatchObject({ profile: "s", purpose: "solver" });
+    expect(pickPurposeProfile({ handler: ["h"] }, "research")).toMatchObject({
+      profile: "h",
+      purpose: "handler",
+    });
+    // A fallback's plan comes before the purpose's own paid route.
+    expect(
+      pickPurposeProfile(
+        { review_light: ["claude-api"], review_deep: ["codex"] },
+        "review_light",
+        (id, pass) =>
+          id === "claude-api"
+            ? pass === "paid"
+              ? { route: "api" }
+              : { provider: "claude", why: "weekly 100%" }
+            : undefined,
+      ),
+    ).toMatchObject({ profile: "codex", purpose: "review_deep" });
   });
 
   it("reads hidden and description on a profile, and writes them back", () => {
@@ -110,17 +195,17 @@ describe("[orchestrator] settings", () => {
     ).toMatchObject({ hidden: true, description: "cheap text work" });
   });
 
-  it("picks the first usable profile of a trait, by the fixed fallbacks", () => {
-    const tiers = {
-      ultralight: ["luna", "haiku"],
-      light: ["haiku"],
-      standard: ["sonnet"],
-      deep: ["opus"],
+  it("picks the first usable profile of a purpose, by the fixed fallbacks", () => {
+    const purposes = {
+      quick_text: ["luna", "haiku"],
+      chore: ["haiku"],
+      handler: ["sonnet"],
+      research: ["opus"],
     };
-    expect(pickTierProfile(tiers, "ultralight")).toEqual({
+    expect(pickPurposeProfile(purposes, "quick_text")).toEqual({
       kind: "profile",
       profile: "luna",
-      tier: "ultralight",
+      purpose: "quick_text",
     });
     const limits = new Map<string, Unusable>([
       ["luna", { provider: "codex", why: "primary 95%", until: 2_000 }],
@@ -130,33 +215,35 @@ describe("[orchestrator] settings", () => {
       ],
     ]);
     expect(
-      pickTierProfile(tiers, "ultralight", (id) => limits.get(id)),
-    ).toEqual({ kind: "profile", profile: "sonnet", tier: "standard" });
-    const none = pickTierProfile(tiers, "light", () => ({
+      pickPurposeProfile(purposes, "quick_text", (id) => limits.get(id)),
+    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "handler" });
+    const none = pickPurposeProfile(purposes, "chore", () => ({
       provider: "claude",
       why: "its CLI is not installed",
     }));
     expect(none.kind).toBe("exhausted");
     expect(
-      pickTierProfile({ light: ["haiku"] }, "light", (id) => limits.get(id)),
+      pickPurposeProfile({ chore: ["haiku"] }, "chore", (id) => limits.get(id)),
     ).toEqual({
       kind: "exhausted",
       skipped: [{ profile: "haiku", unusable: limits.get("haiku") }],
       until: 1_000,
     });
-    expect(pickTierProfile({}, "standard")).toEqual({ kind: "unset" });
-    expect(tierProfile({ standard: ["sonnet"] }, "deep")).toBe("sonnet");
-    expect(tierProfile({ standard: ["sonnet"] }, "ultralight")).toBe("sonnet");
+    expect(pickPurposeProfile({}, "handler")).toEqual({ kind: "unset" });
+    expect(purposeProfile({ handler: ["sonnet"] }, "research")).toBe("sonnet");
+    expect(purposeProfile({ handler: ["sonnet"] }, "quick_text")).toBe(
+      "sonnet",
+    );
   });
 
-  it("fixes which trait a delivery runs on: a gate check alone light, anything else standard", () => {
-    expect(deliveryTier(["gate.check"])).toBe("light");
-    expect(deliveryTier(["gate.check", "gate.check"])).toBe("light");
-    expect(deliveryTier(["gate.check", "task.needs_handling"])).toBe(
-      "standard",
+  it("fixes which purpose a delivery runs on: a gate check alone gate_checker, anything else handler", () => {
+    expect(deliveryPurpose(["gate.check"])).toBe("gate_checker");
+    expect(deliveryPurpose(["gate.check", "gate.check"])).toBe("gate_checker");
+    expect(deliveryPurpose(["gate.check", "task.needs_handling"])).toBe(
+      "handler",
     );
-    expect(deliveryTier(["human.answered"])).toBe("standard");
-    expect(deliveryTier(["timer.review_plan"])).toBe("standard");
+    expect(deliveryPurpose(["human.answered"])).toBe("handler");
+    expect(deliveryPurpose(["timer.review_plan"])).toBe("handler");
   });
 
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
@@ -221,45 +308,110 @@ describe("[orchestrator] settings", () => {
     });
   });
 
-  it("reads the blocking lanes, none by default, writes them back, and matches them by name ignoring case", () => {
-    expect(defaultConfig().orchestrator.blocking_lanes).toEqual([]);
+  it("reads blocked_lanes under [orchestrator.github], per board as quiet_lanes, and writes them back", () => {
+    expect(defaultConfig().orchestrator.github.blocked_lanes).toEqual([]);
+    const blocking = [
+      { project: "my-org/7", status: "Blocked", option: "o_b" },
+      { project: "my-org/8", status: "Waiting on review" },
+    ];
     const config = interpretConfig({
-      orchestrator: { blocking_lanes: ["Waiting on review", "Blocked"] },
+      orchestrator: {
+        github: {
+          projects: ["my-org/7"],
+          blocked_lanes: blocking,
+        },
+      },
     });
-    expect(config.orchestrator.blocking_lanes).toEqual([
-      "Waiting on review",
-      "Blocked",
-    ]);
+    expect(config.orchestrator.github.blocked_lanes).toEqual(blocking);
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      blocking_lanes: ["Waiting on review", "Blocked"],
+      github: { blocked_lanes: blocking },
     });
+    for (const list of ["blocked_lanes"]) {
+      expect(() =>
+        interpretConfig({ orchestrator: { github: { [list]: "Blocked" } } }),
+      ).toThrow(/invalid_type/u);
+      expect(() =>
+        interpretConfig({
+          orchestrator: { github: { [list]: [{ project: "a/1" }] } },
+        }),
+      ).toThrow(/missing_required_field/u);
+      expect(() =>
+        interpretConfig({
+          orchestrator: {
+            github: { [list]: [{ project: "a/1", status: "x", lane: "y" }] },
+          },
+        }),
+      ).toThrow(/unknown_key/u);
+      expect(() =>
+        interpretConfig({
+          orchestrator: {
+            github: { [list]: [{ project: "no-number", status: "x" }] },
+          },
+        }),
+      ).toThrow(`invalid_orchestrator at orchestrator.github.${list}[0]`);
+    }
+  });
+
+  it("refuses the old blocking_lanes (both places) and in_progress_lane as unknown, saying where they went", () => {
     expect(() =>
-      interpretConfig({ orchestrator: { blocking_lanes: "Blocked" } }),
-    ).toThrow();
+      interpretConfig({ orchestrator: { blocking_lanes: ["Blocked"] } }),
+    ).toThrow(
+      /unknown_key at orchestrator\.blocking_lanes: moved to \[orchestrator\.github\] blocked_lanes/u,
+    );
     expect(() =>
-      interpretConfig({ orchestrator: { blocking_lanes: [1] } }),
-    ).toThrow();
-    expect(
-      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, blocking_lanes: [" "] }),
-    ).toBe("blocking_lanes");
-    expect(defaultConfig().orchestrator.in_progress_lane).toBeUndefined();
-    const moving = interpretConfig({
-      orchestrator: { in_progress_lane: "In Progress" },
-    });
-    expect(moving.orchestrator.in_progress_lane).toBe("In Progress");
-    expect(configDocument(moving)["orchestrator"]).toMatchObject({
-      in_progress_lane: "In Progress",
-    });
+      interpretConfig({
+        orchestrator: {
+          github: {
+            blocking_lanes: [{ project: "my-org/7", status: "Blocked" }],
+          },
+        },
+      }),
+    ).toThrow(
+      /unknown_key at orchestrator\.github\.blocking_lanes: renamed to blocked_lanes/u,
+    );
     expect(() =>
-      interpretConfig({ orchestrator: { in_progress_lane: 1 } }),
-    ).toThrow();
-    expect(
-      orchestratorProblem({ ...DEFAULT_ORCHESTRATOR, in_progress_lane: " " }),
-    ).toBe("in_progress_lane");
-    expect(blockingLaneOf([" blocked "], ["Blocked"])).toBe(" blocked ");
-    expect(blockingLaneOf(["In Progress"], ["Blocked"])).toBeUndefined();
-    expect(blockingLaneOf(["Blocked"], [])).toBeUndefined();
+      interpretConfig({ orchestrator: { in_progress_lane: "In Progress" } }),
+    ).toThrow(
+      /unknown_key at orchestrator\.in_progress_lane: removed: DevHub no longer moves cards/u,
+    );
+  });
+
+  it("refuses the removed in_progress_lanes as unknown, saying DevHub no longer moves cards", () => {
+    expect(() =>
+      interpretConfig({
+        orchestrator: {
+          github: {
+            in_progress_lanes: [{ project: "my-org/7", status: "In Progress" }],
+          },
+        },
+      }),
+    ).toThrow(
+      /unknown_key at orchestrator\.github\.in_progress_lanes: removed: DevHub no longer moves cards/u,
+    );
+  });
+
+  it("refuses the removed saving_interval as unknown, saying it was removed", () => {
+    expect(() =>
+      interpretConfig({ orchestrator: { saving_interval: "5m" } }),
+    ).toThrow(
+      /unknown_key at orchestrator\.saving_interval: removed: saving no longer queues or paces deliveries/u,
+    );
+  });
+
+  it("matches every lane list as quiet_lanes: per board, by option id when both have one, else by name exactly", () => {
+    const lanes = [
+      { project: "my-org/7", status: "Blocked", option: "o_b" },
+      { project: "my-org/8", status: "Waiting" },
+    ];
+    const on = (project: string, lane: string, laneId?: string) =>
+      laneOf([{ project, lane, laneId: laneId ?? null }], lanes);
+    expect(on("My-Org/7", "Renamed", "o_b")).toBe(lanes[0]);
+    expect(on("my-org/7", "Blocked", "o_other")).toBeUndefined();
+    expect(on("my-org/7", "Blocked")).toBe(lanes[0]);
+    expect(on("my-org/8", "Waiting", "o_w")).toBe(lanes[1]);
+    expect(on("my-org/8", "waiting")).toBeUndefined();
+    expect(on("my-org/9", "Waiting")).toBeUndefined();
   });
 
   it("reads the quiet lanes, by name or with the option's id, and writes them back as they were", () => {
@@ -318,6 +470,7 @@ describe("[orchestrator] settings", () => {
       projects: ["my-org/7"],
       interval: "2m",
       quiet_lanes: [],
+      blocked_lanes: [],
     });
     expect(config.orchestrator.timers).toEqual([
       { name: "tick", interval: "5m" },
@@ -340,11 +493,14 @@ describe("[orchestrator] settings", () => {
     expect(with_({ events: ["GitHub!"] })).toBe("events");
     expect(
       with_({
-        github: { projects: ["my-org"], interval: "90s", quiet_lanes: [] },
+        github: {
+          ...DEFAULT_ORCHESTRATOR.github,
+          projects: ["my-org"],
+        },
       }),
     ).toBe("github.projects");
     expect(
-      with_({ github: { projects: [], interval: "5s", quiet_lanes: [] } }),
+      with_({ github: { ...DEFAULT_ORCHESTRATOR.github, interval: "5s" } }),
     ).toBe("github.interval");
     expect(
       with_({

@@ -1088,9 +1088,9 @@ describe("closing the orchestrator's Workspaces", () => {
     mount(snapshot(), board({ tidy: { finished: "人のエージェントあり" } }));
     const row =
       button("workspace:finished")!.closest<HTMLElement>(".workspace-row")!;
-    expect(row.querySelector(".row-tidy")).toHaveTextContent("要整理");
+    expect(row.querySelector(".row-tidy")).toHaveTextContent("Needs tidying");
     expect(row.dataset["tooltipLines"]).toContain(
-      "要整理: 人のエージェントあり",
+      "Needs tidying: 人のエージェントあり",
     );
     // Only under the Orchestrator row.
     expect(

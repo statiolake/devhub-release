@@ -60,7 +60,7 @@ export function questionWire(
     recommendation: { text: "案 A で直す", option: "案 A", reversible: true },
     question: {
       markdown:
-        "## 決めてほしいこと\nどちらで直すか\n\n## 人に聞く理由\n挙動が変わる",
+        "## 決めてほしいこと\nどちらで直すか\n\n## マスターに聞く理由\n挙動が変わる",
       at: 0,
       options: ["案 A", "案 B"],
     },

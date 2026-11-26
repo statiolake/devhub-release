@@ -377,8 +377,8 @@ describe("a condition that holds while its words move", () => {
   it("is one node for a failure whose detail moves, too", () => {
     const { fail } = mount();
     const raise = (detail: string): AppError => ({
-      code: "native_unavailable",
-      summary: "The native app shell is unavailable.",
+      code: "unexpected_failure",
+      summary: "DevHub could not finish what it was doing.",
       module: "terminal",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -457,8 +457,8 @@ describe("a publisher hammering the seam", () => {
     vi.setSystemTime(0);
     const { fail } = mount();
     const raise = (detail: string): AppError => ({
-      code: "native_unavailable",
-      summary: "The native app shell is unavailable.",
+      code: "unexpected_failure",
+      summary: "DevHub could not finish what it was doing.",
       module: "editor",
       timestampMs: 1,
       runtimeVersion: "test",
@@ -500,13 +500,13 @@ describe("a publisher hammering the seam", () => {
       runtimeVersion: "test",
       actions: ["retry"],
     });
-    fail(raise("native_unavailable"));
+    fail(raise("unexpected_failure"));
 
     const seen = watchToastChurn();
     for (let publish = 1; publish <= HAMMER_HZ * 3; publish += 1) {
       vi.setSystemTime(publish * PERIOD_MS);
       fail(
-        raise(publish % 2 === 0 ? "native_unavailable" : "editor_unavailable"),
+        raise(publish % 2 === 0 ? "unexpected_failure" : "editor_unavailable"),
       );
     }
     const churn = seen.stop();
@@ -527,8 +527,8 @@ describe("a publisher hammering the seam", () => {
     vi.setSystemTime(0);
     const { fail } = mount();
     const error: AppError = {
-      code: "native_unavailable",
-      summary: "The native app shell is unavailable.",
+      code: "unexpected_failure",
+      summary: "DevHub could not finish what it was doing.",
       module: "editor",
       timestampMs: 1,
       runtimeVersion: "test",

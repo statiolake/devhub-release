@@ -18,6 +18,7 @@
 
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
+import { describeFailure } from "../../model/describeFailure.js";
 import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./shellWindow.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -267,23 +268,22 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			model: config.orchestrator.model,
 			effort: config.orchestrator.effort,
 			env: { ...config.orchestrator.env },
-			tiers: { ...config.orchestrator.tiers },
-			tierLimitPercent: config.orchestrator.tier_limit_percent,
+			purposes: { ...config.orchestrator.purposes },
+			usageLimitPercent: config.orchestrator.usage_limit_percent,
 			eventPrompt: config.orchestrator.event_prompt,
 			initPrompt: config.orchestrator.init_prompt,
 			events: config.orchestrator.events,
+			permissions: config.orchestrator.permissions,
 			savingThreshold: config.orchestrator.saving_threshold,
-			savingInterval: config.orchestrator.saving_interval,
 			maxRunning: config.orchestrator.max_running,
 			forkDeliveries: config.orchestrator.fork_deliveries,
 			delivery: config.orchestrator.delivery,
 			review: config.orchestrator.review,
 			autoOff: { ...config.orchestrator.auto_off },
-			blockingLanes: config.orchestrator.blocking_lanes,
-			inProgressLane: config.orchestrator.in_progress_lane,
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
 			githubQuietLanes: config.orchestrator.github.quiet_lanes,
+			githubBlockedLanes: config.orchestrator.github.blocked_lanes,
 			timers: config.orchestrator.timers,
 		},
 		agents: {
@@ -446,15 +446,13 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			model: wire.orchestrator.model,
 			effort: wire.orchestrator.effort,
 			env: { ...wire.orchestrator.env },
-			tiers: { ...wire.orchestrator.tiers },
-			tier_limit_percent: wire.orchestrator.tierLimitPercent,
-			blocking_lanes: wire.orchestrator.blockingLanes,
-			in_progress_lane: wire.orchestrator.inProgressLane,
+			purposes: { ...wire.orchestrator.purposes },
+			usage_limit_percent: wire.orchestrator.usageLimitPercent,
 			event_prompt: wire.orchestrator.eventPrompt,
 			init_prompt: wire.orchestrator.initPrompt,
 			events: wire.orchestrator.events,
+			permissions: wire.orchestrator.permissions,
 			saving_threshold: wire.orchestrator.savingThreshold,
-			saving_interval: wire.orchestrator.savingInterval,
 			max_running: wire.orchestrator.maxRunning,
 			fork_deliveries: wire.orchestrator.forkDeliveries,
 			delivery: wire.orchestrator.delivery,
@@ -464,6 +462,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 				projects: wire.orchestrator.githubProjects,
 				interval: wire.orchestrator.githubInterval,
 				quiet_lanes: wire.orchestrator.githubQuietLanes,
+				blocked_lanes: wire.orchestrator.githubBlockedLanes,
 			},
 			timers: wire.orchestrator.timers,
 		},
@@ -560,6 +559,7 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			? {
 					code: diagnostic.code,
 					path: diagnostic.path,
+					...(diagnostic.hint === undefined ? {} : { hint: diagnostic.hint }),
 					line: diagnostic.location?.line,
 					column: diagnostic.location?.column,
 				}
@@ -598,12 +598,18 @@ function settingsError(error: unknown): Error {
 			diagnostic: {
 				code: error.diagnostic.code,
 				path: error.diagnostic.path,
+				...(error.diagnostic.hint === undefined
+					? {}
+					: { hint: error.diagnostic.hint }),
 				line: error.diagnostic.location?.line,
 				column: error.diagnostic.location?.column,
 			},
 		});
 	}
-	return asIpcError({ code: "native_unavailable" });
+	return asIpcError({
+		code: "unexpected_failure",
+		detail: describeFailure(error),
+	});
 }
 
 function registerIpc(): void {

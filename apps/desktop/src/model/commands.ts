@@ -984,14 +984,14 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The Orchestrator row menu's two restarts (`main/orchestrator/restart.ts`).
     // Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "orchestrator_restart",
-    label: "オーケストレーターを再起動",
+    label: "Restart the orchestrator",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],
   },
   {
     id: "orchestrator_clean_restart",
-    label: "オーケストレーターをクリーン再起動…",
+    label: "Clean-restart the orchestrator…",
     needs: "nothing",
     category: "Orchestrator",
     defaultKeys: [],

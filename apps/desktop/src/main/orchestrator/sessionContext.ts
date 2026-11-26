@@ -144,7 +144,7 @@ export function contextWords(
  * - worker: anything about its own task (link, memo, escalation new, its
  *   own sub-agents); nothing about another task, no plan upkeep, no
  *   answering or withdrawing escalations, no orchestrator controls.
- * - gate-check: read; meet, record waiting on, or re-arm its own gate(s);
+ * - gate-check: read; meet, record waiting on, re-arm or take off a gate;
  *   raise an escalation. Nothing else.
  * - handler: anything. Its subject is a focus (the default for what is left
  *   out, and what it must see handled), not a limit; an act on another
@@ -155,7 +155,7 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 	worker:
 		"its own task only: link, memo, escalation new, its own agents; no other task, no plan order, no escalation edit/withdraw, no orchestrator controls",
 	"gate-check":
-		"its own gate(s) only (task gate pass / wait / edit) and escalation new; otherwise read-only",
+		"gates (task gate pass / wait / edit / remove) and escalation new; otherwise read-only",
 	handler:
 		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on)",
 	router: "anything; every act recorded",
@@ -164,6 +164,7 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 /** Verbs that change nothing. */
 const READ_ONLY: ReadonlySet<string> = new Set([
 	"help",
+	"review-status",
 	"skill",
 	"settings-check",
 	"workspaces",
@@ -214,9 +215,13 @@ const UPKEEP: ReadonlySet<string> = new Set([
 	"task-bind",
 	"task-unbind",
 	"task-done",
+	"review-depth",
+	"review-skip",
 	"escalation-edit",
 	"escalation-withdraw",
 	"escalation-answer",
+	"escalation-return",
+	"escalation-release",
 	"decisions-revert",
 	"decisions-ng",
 	"orchestrator-emit",
@@ -259,7 +264,9 @@ export function commandSubjects(command: TellCommand): {
 	else if (
 		command.verb === "escalation-edit" ||
 		command.verb === "escalation-withdraw" ||
-		command.verb === "escalation-answer"
+		command.verb === "escalation-answer" ||
+		command.verb === "escalation-return" ||
+		command.verb === "escalation-release"
 	)
 		escalations.push(c["id"] as number);
 	else if (command.verb.startsWith("task-") && typeof c["id"] === "number")
@@ -304,18 +311,16 @@ export function judge(
 		case "handler":
 			return { also };
 		case "gate-check": {
-			if (GATE_VERBS.has(command.verb)) {
-				if (otherGates.length > 0)
-					return {
-						also,
-						refusal: `a gate-check handler (${who}) acts on its own gate only: gate=${String(otherGates[0])} is not it.`,
-					};
-				return { also: false };
-			}
+			// Any gate, not only its own: the check is of the gates as a whole,
+			// and a gate wrong by the rules (a wait for the person's own work
+			// that no escalation carries) is taken off by whoever sees it
+			// (project-items#49). Another's is recorded as "also acted on".
+			if (GATE_VERBS.has(command.verb) || command.verb === "task-gate-remove")
+				return { also };
 			if (command.verb === "escalation-new") return { also };
 			return {
 				also,
-				refusal: `a gate-check handler (${who}) may only meet, wait on or re-arm its own gate (task gate pass / wait / edit) and raise an escalation (escalation new); ${command.verb} is not one of them. ${ROLE_RULES["gate-check"]}.`,
+				refusal: `a gate-check handler (${who}) may only meet, wait on, re-arm or remove a gate (task gate pass / wait / edit / remove) and raise an escalation (escalation new); ${command.verb} is not one of them. ${ROLE_RULES["gate-check"]}.`,
 			};
 		}
 		case "worker": {
@@ -342,6 +347,8 @@ const TAKES_TASK = new Set([
 	"issue assign",
 	"escalation new",
 	"decisions add",
+	"review done",
+	"review verdict",
 ]);
 
 /** Whether `words[at]` is a positional (not a flag), i.e. given. */
@@ -421,8 +428,7 @@ export function deliveryContext(
 		else if (
 			event.type === "task.needs_handling" ||
 			event.type === "gate.check" ||
-			event.type === "agent.untasked" ||
-			event.type === "item.unowned"
+			event.type === "agent.untasked"
 		) {
 			const subject = event.subject;
 			if (subject.kind === "task") tasks.add(subject.task.id);

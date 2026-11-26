@@ -38,6 +38,7 @@ import {
 import {
 	agentStateDirectory,
 	guiAgentCli,
+	resumedId,
 	hostSessionCommand,
 	seedJournal,
 } from "../agent/conversation/hostCommand.js";
@@ -185,6 +186,17 @@ export interface AgentWiringOptions {
 	 * each start of its host's CLI: launch, restart, rewind, wake.
 	 */
 	readonly claudeBackend?: (agentId: AgentId) => SdkLaunch | undefined;
+	/**
+	 * What a Claude GUI Agent's CLI starts with on top of its profile's
+	 * environment (`claudeAccounts.ts`: the account it is on); undefined:
+	 * nothing. Asked at each start of its host's CLI, with the session it
+	 * resumes.
+	 */
+	readonly claudeLaunchEnv?: (
+		agentId: AgentId,
+		profile: string,
+		session: string | undefined,
+	) => Readonly<Record<string, string>> | undefined;
 	/** Each Claude GUI Agent's reading, every round: the billing decides on it. */
 	readonly observeBilling?: (agent: BillingAgent) => void;
 	readonly listingContext?: (
@@ -267,12 +279,19 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 * subscription, the SDK bridge on API billing (only ever on this Mac).
 	 */
 	const billed = (
-		kind: AgentProfile["kind"],
+		profile: AgentProfile,
 		agentId: AgentId,
 		machine: RuntimeId,
-		cli: AgentSessionCommand,
+		plain: AgentSessionCommand,
 	): AgentSessionCommand => {
-		if (kind !== "claude" || machine !== "local") return cli;
+		if (profile.kind !== "claude" || machine !== "local") return plain;
+		const env = options.claudeLaunchEnv?.(
+			agentId,
+			profile.id,
+			resumedId(plain.args),
+		);
+		const cli =
+			env === undefined ? plain : { ...plain, env: { ...plain.env, ...env } };
 		const sdk = options.claudeBackend?.(agentId);
 		return sdk === undefined ? cli : sdkBackendCommand(cli, sdk);
 	};
@@ -370,12 +389,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				return hostOn(
 					new HostLink(options.machineRuntime(machine), directory),
 					(session) =>
-						billed(
-							profile.kind,
-							agentId,
-							machine,
-							guiAgentCli(skilled, session),
-						),
+						billed(profile, agentId, machine, guiAgentCli(skilled, session)),
 				);
 			});
 		const existing = registry.get(agentId);
@@ -403,6 +417,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								: kind === "opencode"
 									? resumedSession(kind, profile.args)
 									: undefined,
+						...(kind === "codex" &&
+						codexStructuredArgs(profile.args).forkThreadId !== undefined
+							? {
+									forkThreadId: codexStructuredArgs(profile.args).forkThreadId,
+								}
+							: {}),
 						started: claudeStarted(profile.args),
 						hostHere: machine === "local",
 					},
@@ -435,6 +455,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						backend: () =>
 							kind === "claude" && machine === "local"
 								? options.claudeBackend?.(agentId)
+								: undefined,
+						launchEnv: (session) =>
+							kind === "claude" && machine === "local"
+								? options.claudeLaunchEnv?.(agentId, profile.id, session)
 								: undefined,
 					},
 				),
@@ -805,7 +829,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					command = hostSessionCommand(
 						directory,
 						underShell(
-							billed(profile.kind, agentId, machine, guiAgentCli(skilled)),
+							billed(profile, agentId, machine, guiAgentCli(skilled)),
 							shell,
 						),
 					);
@@ -998,6 +1022,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							session: conversation.facts().sessionId,
 							limitStop: conversation.facts().observation.limitStop,
 							creditStop: conversation.facts().observation.creditStop === true,
+							profile: about.profile.id,
 						});
 					send = (text) =>
 						conversation.command({
@@ -1226,6 +1251,7 @@ function adapterFor(
 				clientVersion: context.clientVersion,
 				cwd: context.cwd,
 				resumeThreadId: codexStructuredArgs(profile.args).resumeThreadId,
+				forkThreadId: codexStructuredArgs(profile.args).forkThreadId,
 				developerInstructions: context.developerInstructions,
 			});
 		case "opencode":

@@ -76,4 +76,44 @@ describe("the quiet lanes row", () => {
     );
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
+
+  it("names itself as the list it edits, as the blocking lanes do", async () => {
+    const onChange = vi.fn();
+    render(
+      <QuietLanesRow
+        label="Blocking lanes"
+        lanes={[]}
+        options={() => Promise.resolve(READ)}
+        onChange={onChange}
+      />,
+    );
+    expect(
+      await screen.findByRole("group", { name: "Blocking lanes" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Todo" }));
+    expect(onChange).toHaveBeenCalledWith([
+      { project: "acme/7", status: "Todo", option: "o1" },
+    ]);
+  });
+
+  it("keeps one in-progress lane per Project: ticking one replaces the other", async () => {
+    const onChange = vi.fn();
+    render(
+      <QuietLanesRow
+        label="In-progress lanes"
+        single
+        lanes={[
+          { project: "acme/7", status: "Todo", option: "o1" },
+          { project: "other/1", status: "Doing" },
+        ]}
+        options={() => Promise.resolve(READ)}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "ほぼ完了" }));
+    expect(onChange).toHaveBeenCalledWith([
+      { project: "other/1", status: "Doing" },
+      { project: "acme/7", status: "ほぼ完了", option: "o2" },
+    ]);
+  });
 });

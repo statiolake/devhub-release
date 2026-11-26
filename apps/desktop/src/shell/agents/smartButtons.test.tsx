@@ -319,7 +319,7 @@ describe("a GUI Agent on screen with no composer under it", () => {
   // The Agent the page has on screen need not have a pane: the pool draws
   // only running Agents, so one that is starting, stopped or in a Workspace
   // that is not available is "on screen" with nothing drawn for it. This once
-  // threw, and the page boundary drew "The native app shell is unavailable."
+  // threw, and the page boundary drew "DevHub could not finish what it was doing."
   // over the whole Agents page.
   const value = () =>
     ({

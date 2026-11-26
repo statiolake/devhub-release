@@ -10,7 +10,7 @@
  *
  * - **決めてほしいこと** — the one decision or confirmation asked for, and
  *   its options. The board's card shows its first line.
- * - **人に聞く理由** — why the orchestrator does not decide it itself:
+ * - **マスターに聞く理由** — why the orchestrator does not decide it itself:
  *   what about it cannot be undone, is destructive or reaches others, or why
  *   it is the person's own. A choice that can be corrected later is the
  *   orchestrator's to make (the charter's 7), so an empty or generic reason
@@ -20,8 +20,9 @@
  * and answers from it alone: the background restated, the options with
  * what each leads to, the recommendation. What the command line cannot
  * tell for sure it warns of and lets through (`briefWarnings`): no
- * 背景 or 推奨 section, and words that point outside the brief
- * (前回, 先ほど, 上記のタスク, as discussed) as if the reader had been there.
+ * 背景 or 推奨 section. It refuses words that point outside the brief
+ * (前回, 先ほど, 上記のタスク, as discussed) as if the reader had been there,
+ * and lettered choices (a)(b)(c) the `--option` buttons do not match.
  *
  * A **review** (`escalation new --review`, known only here, never stored:
  * the escalation is an ordinary question, 「この成果物で完了としてよいか」)
@@ -50,7 +51,7 @@ export const DECISION_HEADINGS: readonly string[] = [
 
 /** Why the orchestrator holds it: the heading, and what else is read as it. */
 export const REASON_HEADINGS: readonly string[] = [
-  "人に聞く理由",
+  "マスターに聞く理由",
   "自分で決めない理由",
   "Why I'm asking",
 ];
@@ -78,7 +79,7 @@ export const REVIEW_EVIDENCE_HEADINGS: readonly string[] = [
 /** The options a review gets when it is given none. */
 export const REVIEW_OPTIONS: readonly string[] = ["完了", "直してほしい"];
 
-/** A reason that names the review: what a review's 人に聞く理由 may say. */
+/** A reason that names the review: what a review's マスターに聞く理由 may say. */
 const NAMES_REVIEW = /レビュー|成果物|review|deliverable/iu;
 
 /**
@@ -243,7 +244,7 @@ export function decisionOf(markdown: string): string | undefined {
 }
 
 /**
- * Whether a 人に聞く理由 says nothing about why the person is asked: empty,
+ * Whether a マスターに聞く理由 says nothing about why the person is asked: empty,
  * a few characters, or a stock phrase (`GENERIC_REASONS`).
  */
 export function genericReason(reason: string): boolean {
@@ -318,7 +319,7 @@ export function urlsIn(markdown: string): readonly string[] {
   );
 }
 
-/** What a 人に聞く理由 must name, said in every refusal about it. */
+/** What a マスターに聞く理由 must name, said in every refusal about it. */
 const REASON_HINT =
   "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions, note it in the task's memo, and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
 
@@ -335,19 +336,6 @@ export function briefWarnings(request: BriefRequest): readonly string[] {
   if (sectionText(request.body, RECOMMENDATION_HEADINGS) === undefined)
     warnings.push(
       "no '## 推奨' section: say which option you recommend, and why.",
-    );
-  const outside = [
-    ...new Set(
-      [
-        ...withoutCode(`${request.title ?? ""}\n${request.body}`).matchAll(
-          OUTSIDE_REFERENCES,
-        ),
-      ].map((match) => match[0]),
-    ),
-  ];
-  if (outside.length > 0)
-    warnings.push(
-      `${outside.map((one) => `「${one}」`).join(", ")} points outside this escalation: the person sees it alone, with no earlier question or task state. Say here what it was (escalation new again, or withdraw this one, to fix it).`,
     );
   if (request.review === true && !hasEvidence(request))
     warnings.push(
@@ -372,6 +360,8 @@ export interface BriefRequest {
   readonly links: readonly string[];
   /** `--review`: the person is asked to review a deliverable. */
   readonly review?: boolean;
+  /** `--option`, the quick replies: they must match the options the body gives. */
+  readonly options?: readonly string[];
   /** How many pictures `--attach` gives. */
   readonly attachments?: number;
 }
@@ -395,14 +385,23 @@ export function briefProblems(request: BriefRequest): readonly string[] {
     );
   const reason = sectionText(request.body, REASON_HEADINGS);
   if (reason === undefined)
-    problems.push(`the body has no '## 人に聞く理由' section: ${REASON_HINT}`);
+    problems.push(
+      `the body has no '## マスターに聞く理由' section: ${REASON_HINT}`,
+    );
   else if (
     genericReason(reason) &&
     !(request.review === true && NAMES_REVIEW.test(reason))
   )
     problems.push(
-      `the '## 人に聞く理由' section says nothing about why the person is asked (${JSON.stringify(reason.slice(0, 60))}): ${REASON_HINT}`,
+      `the '## マスターに聞く理由' section says nothing about why the person is asked (${JSON.stringify(reason.slice(0, 60))}): ${REASON_HINT}`,
     );
+  const outside = outsideReferences(request);
+  if (outside.length > 0)
+    problems.push(
+      `${outside.map((one) => `「${one}」`).join(", ")} points outside this escalation: it is read alone, with no earlier question, rejection or task state (a worker's goes to the router, then the person, neither of whom saw what you did). Say here what it was, instead of pointing at it.`,
+    );
+  const mismatch = optionMismatch(request);
+  if (mismatch !== undefined) problems.push(mismatch);
   const bare = bareReferences(request.body, [
     ...request.links,
     ...urlsIn(request.body),
@@ -412,4 +411,51 @@ export function briefProblems(request: BriefRequest): readonly string[] {
       `the body refers to ${bare.join(", ")} by number alone. Give each its full URL (--link, or [what it is](https://github.com/…/pull/1234) in the body) and say in a line what it is.`,
     );
   return problems;
+}
+
+/** The words that point outside the escalation, in its title and body. */
+function outsideReferences(request: BriefRequest): string[] {
+  return [
+    ...new Set(
+      [
+        ...withoutCode(`${request.title ?? ""}\n${request.body}`).matchAll(
+          OUTSIDE_REFERENCES,
+        ),
+      ].map((match) => match[0]),
+    ),
+  ];
+}
+
+/** `(a)`, `（B）` at the start of a line or list item: one option's letter. */
+const LETTERED_CHOICE = /^[ \t]*(?:[-*+][ \t]+)?[(（]([A-Za-z])[)）]/gmu;
+
+/**
+ * The options the decision section lists as (a) (b) (c) against the
+ * `--option` given: when the body offers lettered choices, each is a quick
+ * reply naming its letter, so the recommended one can be picked.
+ */
+function optionMismatch(request: BriefRequest): string | undefined {
+  const decision = sectionText(request.body, DECISION_HEADINGS);
+  if (decision === undefined) return undefined;
+  const letters = [
+    ...new Set(
+      [...withoutCode(decision).matchAll(LETTERED_CHOICE)].map((match) =>
+        match[1]!.toLowerCase(),
+      ),
+    ),
+  ];
+  if (letters.length < 2) return undefined;
+  const options = request.options ?? [];
+  const missing = letters.filter(
+    (letter) =>
+      !options.some((option) =>
+        new RegExp(
+          `(?:^|[^A-Za-z])${letter}(?:$|[^A-Za-z])|案\\s*${letter}`,
+          "iu",
+        ).test(option),
+      ),
+  );
+  if (options.length === letters.length && missing.length === 0)
+    return undefined;
+  return `the body offers the choices (${letters.join(") (")}) but --option gives ${options.length === 0 ? "none" : options.map((one) => JSON.stringify(one)).join(", ")}: give one --option per choice, each naming its letter (e.g. --option "(a) …"), so the person can pick the recommended one with a button.`;
 }
