@@ -172,7 +172,6 @@ const KEYBINDING_PROBLEMS: Readonly<Record<string, string>> = {
 const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
   quick_text: "Quick text profiles",
   gate_checker: "Gate checker profiles",
-  handler: "Handler profiles",
   chore: "Chore profiles",
   research: "Research profiles",
   solver: "Solver profiles",
@@ -182,21 +181,19 @@ const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
 
 const PURPOSE_HELP: Readonly<Record<Purpose, string>> = {
   quick_text:
-    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it; also text-only workers (--purpose quick_text). Empty: the step is skipped; a worker falls back to chore, then handler.",
+    "One-shot text steps with no tools: DevHub picks the open escalations a worded answer touches with it, and summarises your decisions for the decision log; also text-only workers (--purpose quick_text). Empty: the step is skipped; a worker falls back to chore, then solver.",
   gate_checker:
-    "The handler of gate checks (a delivery of gate.check events only). Empty: chore, then handler.",
-  handler:
-    "Every other event handler, acting on your behalf: the floor every purpose falls back to. Empty: the orchestrator's own model.",
+    "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind of profile. Whether a gate is still right is the plan review's. Empty: chore, then solver, then the orchestrator's own profile.",
   chore:
-    "Workers on simple, mechanical chores (--purpose chore). Empty: handler.",
+    "Workers on simple, mechanical chores (--purpose chore). Empty: solver.",
   research:
-    "Workers that investigate and report without changing code (--purpose research). Empty: solver, then handler.",
+    "Workers that investigate and report without changing code (--purpose research). Empty: solver.",
   solver:
-    "Workers that implement (--purpose solver), and a worker started without --purpose or --profile. Empty: handler.",
+    "Workers that implement (--purpose solver), and a worker started without --purpose or --profile. The end of every worker's fallback. Empty: the orchestrator's own model.",
   review_light:
-    "Workers that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver, then handler.",
+    "Workers that review a change for plain mistakes (--purpose review_light). Empty: review_deep, then solver.",
   review_deep:
-    "Workers that review at the level of analysis and design (--purpose review_deep). Empty: solver, then handler.",
+    "Workers that review at the level of analysis and design (--purpose review_deep). Empty: solver.",
 };
 
 export function GeneralSection({
@@ -757,11 +754,14 @@ export function GeneralSection({
               addLabel="Add Profile"
               values={config.orchestrator.purposes[purpose] ?? []}
               placeholder="profile id"
-              validate={(next) =>
-                config.agentProfiles.some((one) => one.id === next.trim())
-                  ? undefined
-                  : `No agent profile called ${next.trim()}.`
-              }
+              validate={(next) => {
+                const named = config.agentProfiles.find(
+                  (one) => one.id === next.trim(),
+                );
+                if (named === undefined)
+                  return `No agent profile called ${next.trim()}.`;
+                return undefined;
+              }}
               onChange={(next) => {
                 const purposes = { ...config.orchestrator.purposes };
                 const ids = next
@@ -795,6 +795,28 @@ export function GeneralSection({
               });
             }}
           />
+        </Row>
+        <Row
+          label="Member guide"
+          help="Your policy, in your own words, for which purpose or profile the leader gives each member (the purposes' profile lists above are the recommended ones per purpose). It goes into the leader's charter. Empty: a short built-in default (pick the purpose that fits the work)."
+        >
+          <WideRow>
+            <TextArea
+              label="Orchestrator member guide"
+              rows={5}
+              value={config.orchestrator.workerGuide ?? ""}
+              placeholder="実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は…"
+              onCommit={(next) => {
+                update({
+                  ...config,
+                  orchestrator: {
+                    ...config.orchestrator,
+                    workerGuide: next.trim() === "" ? undefined : next,
+                  },
+                });
+              }}
+            />
+          </WideRow>
         </Row>
         <Row
           label="Start message"
@@ -855,7 +877,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Permissions"
-          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation answer, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work), and adds them as Claude permission rules. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
+          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation answer, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work). They are not Claude permission rules: auto mode still judges each call. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
         >
           <TextField
             label="Orchestrator permissions"
@@ -923,7 +945,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Running tasks"
-          help="The most tasks the orchestrator runs at once in full (a task with an agent on it, at work or stopped). The tasks it can work on now wait in its run queue, in the order it keeps (task order), and the head starts when a slot frees. Saving and off run at most 2. A task waiting for your answer takes no slot. What you start yourself always runs, and counts."
+          help="The most tasks the orchestrator runs at once in full (a task with an agent on it, at work or stopped). The tasks it can work on now wait in its run queue, in descending task priority (task priority), and the head starts when a slot frees. Saving and off run at most 2. A task waiting for your answer takes no slot. What you start yourself always runs, and counts."
         >
           <TextField
             label="Orchestrator running tasks"
@@ -1010,48 +1032,12 @@ export function GeneralSection({
         ) : null}
         <SwitchRow
           label="Fork each delivery"
-          help="DevHub forks the orchestrator's conversation for each delivery — an answer, a direct message, a request, a batch of events — and the fork handles it and ends with a short summary, which the orchestrator receives a few at a time. The orchestrator no longer spends a turn on each delivery just to start a fork. Off: every delivery goes to the orchestrator, which forks it itself. Claude orchestrators only; on by default."
+          help="DevHub forks the orchestrator's conversation for each delivery — an answer, a direct message, a request, an event — and the fork (the leader: the orchestrator's context, charter and kind, on its model) handles it and ends with a short summary, which the orchestrator receives a few at a time. The orchestrator no longer spends a turn on each delivery just to start a fork. Off: every delivery goes to the orchestrator, which forks it itself. Claude orchestrators only; on by default."
           checked={config.orchestrator.forkDeliveries}
           onChange={(forkDeliveries) => {
             update({
               ...config,
               orchestrator: { ...config.orchestrator, forkDeliveries },
-            });
-          }}
-        />
-        <Row
-          label="Delivery"
-          help="How a forked delivery is handled. Fork: a fork of the orchestrator's conversation, which reads the router's cache. Scratch: a new, independent session per delivery — the charter, the skill and the delivery — that first searches the decision log, acts on whatever else it affects, and runs in parallel with others on the same task. Which profile each runs on: the purposes above ([orchestrator.purposes])."
-        >
-          <Popup
-            label="Orchestrator delivery"
-            value={config.orchestrator.delivery}
-            options={[
-              ["fork", "Fork the orchestrator"],
-              ["scratch", "A fresh session each time"],
-            ]}
-            onChange={(next) => {
-              update({
-                ...config,
-                orchestrator: {
-                  ...config.orchestrator,
-                  delivery: next === "scratch" ? "scratch" : "fork",
-                },
-              });
-            }}
-          />
-        </Row>
-        <SwitchRow
-          label="Review handlers"
-          help="With scratch delivery: the main orchestrator session handles no event, and reviews each handler's decisions against what you want — OK, or NG and a correction (stop, revert, redirect). It never answers your questions for you."
-          checked={config.orchestrator.review === "on"}
-          onChange={(on) => {
-            update({
-              ...config,
-              orchestrator: {
-                ...config.orchestrator,
-                review: on ? "on" : "off",
-              },
             });
           }}
         />

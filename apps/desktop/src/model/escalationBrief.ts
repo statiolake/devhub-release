@@ -321,7 +321,7 @@ export function urlsIn(markdown: string): readonly string[] {
 
 /** What a マスターに聞く理由 must name, said in every refusal about it. */
 const REASON_HINT =
-  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions, note it in the task's memo, and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
+  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
 
 /**
  * What may keep the escalation from standing on its own and the command

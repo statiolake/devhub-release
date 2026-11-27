@@ -1197,7 +1197,7 @@
   color: var(--secondary);
 }
 
-/* The task view: its wait, its memo, then the questions. */
+/* The task view: its wait, then the questions. */
 .orchestrator-task-label {
   margin-right: 6px;
   color: var(--tertiary);
@@ -1205,8 +1205,7 @@
   font-weight: 600;
 }
 
-.orchestrator-task-wait,
-.orchestrator-memo {
+.orchestrator-task-wait {
   margin: 0 0 var(--space-3);
   padding: 6px var(--space-2);
   border-radius: 6px;
@@ -1214,10 +1213,6 @@
   color: var(--secondary);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-
-.orchestrator-memo-text p {
-  margin: 2px 0 0;
 }
 
 /* An open question: its body, and its own composer under it. */
@@ -1644,26 +1639,85 @@
   color: var(--secondary);
 }
 
-/* What runs, of how many, over the diagram. */
-.orchestrator-graph-run {
-  /* In line with the diagram's own padding. */
+/* The counts over the diagram (`OrchestratorSummary.tsx`), by whose move it
+   is: kept in view while the diagram scrolls either way, on the board's own
+   background so nothing shows through, and in the flow so nothing jumps. */
+.orchestrator-summary {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  display: flex;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
   margin: 0;
-  padding: 8px 16px 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
   color: var(--secondary);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
-/* The header's 回答待ち n: the keys to the first node awaiting an answer. */
-.orchestrator-graph-asking {
-  padding: 0;
+.orchestrator-summary-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.orchestrator-summary-who {
+  margin-right: 4px;
+  color: var(--tertiary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.orchestrator-summary-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
   border: 0;
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--accent);
+  color: var(--secondary);
   font: inherit;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  text-underline-offset: 2px;
+}
+
+.orchestrator-summary-count:not([data-zero]):hover {
+  background: var(--wash);
+}
+
+.orchestrator-summary-count:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.orchestrator-summary-number {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.orchestrator-summary-count[data-zero] .orchestrator-summary-number,
+.orchestrator-summary-count[data-zero] {
+  color: var(--tertiary);
+  font-weight: 400;
+}
+
+.orchestrator-summary-count[data-tone="call"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.orchestrator-summary-count[data-tone="call"],
+.orchestrator-summary-count[data-tone="call"] .orchestrator-summary-number {
+  color: var(--accent);
+}
+
+.orchestrator-summary-count[data-tone="warning"],
+.orchestrator-summary-count[data-tone="warning"] .orchestrator-summary-number {
+  color: var(--danger);
 }
 
 .orchestrator-node-flag[data-tone="pinned"] {
@@ -1848,7 +1902,9 @@
    ring and no coloured bar. */
 .orchestrator-graph-popover {
   position: absolute;
-  z-index: 3;
+  /* Over the sticky counts bar (`.orchestrator-summary`, 4), which its
+     placement keeps it below in any case. */
+  z-index: 5;
   display: flex;
   box-sizing: border-box;
   flex-direction: column;
@@ -1866,6 +1922,13 @@
 }
 
 /* A question: the body scrolls, the answer stays under it. */
+/* An area smaller than its least size: it fills the area under the counts
+   bar, edge to edge, and scrolls inside (`GraphPopover`). */
+.orchestrator-graph-popover[data-full] {
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
 .orchestrator-graph-popover:has(.orchestrator-popover-question) {
   overflow: hidden;
 }
@@ -1969,10 +2032,6 @@
   overflow-wrap: anywhere;
 }
 
-.orchestrator-answered-for-you-note {
-  color: var(--tertiary);
-}
-
 .orchestrator-popover-note {
   margin: 0;
   color: var(--secondary);
@@ -2048,16 +2107,6 @@
 .orchestrator-popover-sub {
   color: var(--tertiary);
   font-size: 11px;
-}
-
-/* The gates met before a task, deleted: their record (`metGates`). */
-.orchestrator-reading-met {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  color: var(--secondary);
-  font-size: 12px;
 }
 
 /* The gates a question took off its task (`ReleasedGates`). */

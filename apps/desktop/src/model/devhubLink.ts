@@ -182,13 +182,13 @@ function parseOrThrow(text: string): DevhubLink {
     case "file":
       return parseFile(rest);
     case "task": {
-      const match = /^(?:%23|#|t|T)?(\d{1,9})$/u.exec(rest);
+      const match = /^(?:%23|#|%25|t|T)?(\d{1,9})$/u.exec(rest);
       const id = match === null ? 0 : Number(match[1]);
       if (id < 1) throw new LinkProblem("devhub:task/ takes a task id (12).");
       return { kind: "task", id };
     }
     case "escalation": {
-      const match = /^(?:%23|#|e|E)?(\d{1,9})$/u.exec(rest);
+      const match = /^(?:%23|#|!|e|E)?(\d{1,9})$/u.exec(rest);
       const id = match === null ? 0 : Number(match[1]);
       if (id < 1)
         throw new LinkProblem(
@@ -527,9 +527,9 @@ export function targetName(target: ResolvedLink): string {
     case "file":
       return `${baseName(target.path)}${positionSuffix(target.line, target.column)}`;
     case "task":
-      return `#${String(target.task.id)} ${target.task.title}`;
+      return `%${String(target.task.id)} ${target.task.title}`;
     case "escalation":
-      return `#${String(target.escalation.id)} ${target.escalation.title}`;
+      return `!${String(target.escalation.id)} ${target.escalation.title}`;
     case "orchestrator":
       return "Orchestrator";
     case "session":

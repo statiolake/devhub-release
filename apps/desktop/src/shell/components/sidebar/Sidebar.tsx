@@ -18,7 +18,11 @@ import {
   type AppSnapshot,
   type WorkspaceSnapshot,
 } from "../../../ipc/appShell";
-import { clampSidebarWidth, sidebarWorkspaces } from "../../../ipc/appShell";
+import {
+  clampSidebarWidth,
+  orchestratorsAgent,
+  sidebarWorkspaces,
+} from "../../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type AgentOrchestrationWire,
@@ -238,7 +242,7 @@ function WorkspaceRow({
     snapshot.selection.context.workspaceId === workspace.id;
 
   const selectRow = useSelectRow();
-  const { openExternalUrl } = useSidebar();
+  const { openLink } = useSidebar();
 
   // A Workspace on its way out takes no instructions. This is the view half
   // of a fact the model already enforces — a close that is running refuses the
@@ -253,7 +257,7 @@ function WorkspaceRow({
     (agent) =>
       agent.id !== snapshot.orchestratorAgentId &&
       (side === undefined ||
-        (agent.managed === true) === (side === "orchestrator")),
+        orchestratorsAgent(agent) === (side === "orchestrator")),
   );
   // The row's id in the tree's walk: a Workspace drawn in both places has
   // two rows, and the person's is `own:` so that each is a row of its own to
@@ -276,8 +280,8 @@ function WorkspaceRow({
   // compositions of the same facts is how a row comes to name its Issue to one
   // reader and not the other, with neither able to tell.
   // A managed Workspace whose agent is stopped: the task its agent worked
-  // on, the agent that can be brought back with its conversation, and the
-  // task's memo — said in the tooltip.
+  // on and the agent that can be brought back with its conversation — said
+  // in the tooltip.
   const resumeBoard =
     (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
   const resumable =
@@ -424,7 +428,7 @@ function WorkspaceRow({
               type="button"
               aria-label={issueLabel(issue)}
               onClick={() => {
-                openExternalUrl(issue.url);
+                openLink(issue.url);
               }}
             >
               <Glyph
@@ -993,7 +997,7 @@ function WorkspaceMarks({
 }: {
   readonly repository: WorkspaceRepositoryWire | undefined;
 }) {
-  const { openExternalUrl } = useSidebar();
+  const { openLink } = useSidebar();
   const pullRequest = repository?.pullRequest;
   const ciBadge = pullRequest ? checksBadge(pullRequest) : undefined;
   return (
@@ -1032,7 +1036,7 @@ function WorkspaceMarks({
           type="button"
           aria-label={describe(pullRequestFacts(pullRequest))}
           onClick={() => {
-            openExternalUrl(pullRequest.url);
+            openLink(pullRequest.url);
           }}
         >
           <Glyph name={pullRequestGlyphName(pullRequest.state)} />
@@ -1230,6 +1234,9 @@ function OrchestratorRow({
     // The mode, always: off at every launch, so its absence would hide it.
     `mode: ${board.mode ?? "off"}${board.autoSaving === undefined ? "" : " (by itself: usage over the saving threshold)"}`,
     ...(total > 0 ? [`${String(total)} under it`] : []),
+    // Every delivery is a fork of the leader, on its own model; the gate
+    // checker and members on their purposes' profiles.
+    "leader: every delivery a fork, on [orchestrator] model",
     ...(board.purposes === undefined || board.purposes.length === 0
       ? []
       : [...board.purposes.map((one) => `${one.purpose}: ${one.profile}`)]),
@@ -2235,11 +2242,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
             // An agent of the orchestrator's in Scratch is drawn under the
             // Orchestrator row (`orchestratorItems`): this row lists the
             // person's.
-            side={
-              scratch.agents.some((agent) => agent.managed === true)
-                ? "own"
-                : undefined
-            }
+            side={scratch.agents.some(orchestratorsAgent) ? "own" : undefined}
           />
           {/* Between Scratch and the rest, as a row of the tree that is not
                 one: `role="none"` takes it out of the tree the arrows walk
@@ -2345,37 +2348,28 @@ export function Sidebar({ snapshot }: SidebarProps) {
 /**
  * The task whose agent ran in `workspaceId` and has stopped
  * (`TaskAgentWire.workspaceId`), as the Workspace row's tooltip says it:
- * the task, the agent that can be resumed, and the task's memo. Undefined:
- * none.
+ * the task and the agent that can be resumed. Undefined: none.
  */
 function resumableWorkAt(
   board: SidebarValue["board"],
   workspaceId: string,
 ): { readonly facts: readonly { readonly text: string }[] } | undefined {
   for (const task of [...board.answer, ...board.inProgress, ...board.waiting]) {
-    // The agent `agent resume task=N` names, as main picks it.
+    // The agent `agent resume %N` names, as main picks it.
     const last =
       task.agents.find((one) => one.agentId === task.pickedAgentId) ??
       task.agents.at(-1);
     if (last?.workspaceId !== workspaceId || last.live) continue;
-    const memo = task.memo?.text.replace(/\s+/gu, " ").trim();
     return {
       facts: [
-        { text: `Task #${String(task.id)}: ${task.title}` },
+        { text: `%${String(task.id)}: ${task.title}` },
         ...(last.resumable
           ? [
               {
-                text: `Resumable: ${last.name} (devhub --tell agent resume task=${String(task.id)})`,
+                text: `Resumable: ${last.name} (devhub --tell agent resume %${String(task.id)})`,
               },
             ]
           : []),
-        ...(memo === undefined
-          ? []
-          : [
-              {
-                text: `Memo: ${memo.length <= 120 ? memo : `${memo.slice(0, 119)}…`}`,
-              },
-            ]),
       ],
     };
   }

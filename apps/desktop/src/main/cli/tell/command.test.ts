@@ -24,6 +24,14 @@ describe("devhub --tell's arguments", () => {
 		expect(told("help")).toEqual({ verb: "help" });
 	});
 
+	it("knows no review verb: the review loop is gone", () => {
+		for (const sub of ["done", "verdict", "depth", "skip", "status", "require"])
+			expect(parseTellArguments(["review", sub, "1"])).toMatchObject({
+				kind: "invalid",
+			});
+		expect(TELL_USAGE).not.toMatch(/review (done|verdict)/u);
+	});
+
 	it("reads debug keys", () => {
 		expect(told("debug", "keys")).toEqual({ verb: "debug-keys" });
 		expect(refusal("debug", "mouse")).toContain("debug takes keys");
@@ -661,14 +669,34 @@ describe("devhub --tell task", () => {
 			"--integrates is not an option here.",
 		);
 		expect(refusal("task", "conflict", "3", "4")).toMatch(
-			/^task takes: new, edit, deadline, after, before, order, plan, gate, link,/u,
+			/^task takes: new, edit, deadline, after, before, priority, plan, gate, link,/u,
 		);
-		// The run queue's order: these to the front.
-		expect(told("task", "order", "7", "3,9")).toEqual({
-			verb: "task-order",
-			ids: [7, 3, 9],
+		// Priority: a value (negative and fractional too), or next to a task.
+		expect(told("task", "priority", "7", "-2.5")).toEqual({
+			verb: "task-priority",
+			id: 7,
+			place: { value: -2.5 },
 		});
-		expect(refusal("task", "order")).toMatch(/^task order takes <task>/u);
+		expect(told("task", "priority", "7", "--before", "3")).toEqual({
+			verb: "task-priority",
+			id: 7,
+			place: { before: 3 },
+		});
+		expect(told("task", "priority", "7", "--after", "task=3")).toEqual({
+			verb: "task-priority",
+			id: 7,
+			place: { after: 3 },
+		});
+		expect(refusal("task", "priority", "7")).toMatch(
+			/^task priority takes <task> <value>/u,
+		);
+		expect(refusal("task", "priority", "7", "1", "--before", "3")).toMatch(
+			/^task priority takes/u,
+		);
+		expect(refusal("task", "priority", "7", "high")).toMatch(
+			/a priority is a number/u,
+		);
+		expect(refusal("task", "order", "7")).toMatch(/^task takes:/u);
 		// A plan edit carries the revision it read.
 		expect(told("task", "after", "1", "2", "--rev", "4")).toMatchObject({
 			rev: 4,
@@ -727,10 +755,15 @@ describe("devhub --tell task", () => {
 		expect(refusal("task", "new", "--title", "t", "--status", "waiting")).toBe(
 			"--status is not an option here.",
 		);
-		// A task has no priority: the flags are unknown like any other.
+		// A priority is a number, never a word.
 		expect(refusal("task", "new", "--title", "t", "--priority", "high")).toBe(
-			"--priority is not an option here.",
+			'a priority is a number (higher goes first), not "high".',
 		);
+		expect(
+			told("task", "new", "--title", "t", "--priority", "1.5"),
+		).toMatchObject({
+			priority: { value: 1.5 },
+		});
 		expect(refusal("task", "edit", "3", "--priority-note", "x")).toBe(
 			"--priority-note is not an option here.",
 		);
@@ -761,16 +794,6 @@ describe("devhub --tell task", () => {
 			estimate: "S",
 			scope: [],
 		});
-		expect(told("task", "edit", "3", "--memo", "-")).toEqual({
-			verb: "task-edit",
-			id: 3,
-			memo: "-",
-		});
-		expect(told("task", "edit", "3", "--clear-memo")).toEqual({
-			verb: "task-edit",
-			id: 3,
-			memo: "",
-		});
 		expect(told("task", "bind", "3", "a", "b")).toEqual({
 			verb: "task-bind",
 			id: 3,
@@ -786,11 +809,18 @@ describe("devhub --tell task", () => {
 			id: 3,
 			note: "x",
 		});
-		expect(told("task")).toEqual({ verb: "task-list" });
-		expect(told("task", "list", "--all")).toEqual({
-			verb: "task-list",
-			all: true,
+		expect(told("task", "drop", "3", "--rev", "2")).toEqual({
+			verb: "task-drop",
+			id: 3,
+			rev: 2,
 		});
+		expect(told("task")).toEqual({ verb: "task-list" });
+		expect(refusal("task", "list", "--all")).toMatch(
+			/task list --all is gone/u,
+		);
+		expect(refusal("task", "plan", "--all")).toMatch(
+			/task plan --all is gone/u,
+		);
 		expect(refusal("task", "edit", "3")).toMatch(/task edit takes/u);
 		expect(refusal("task", "status", "3", "done")).toMatch(
 			/task status is gone: a task's status is derived from the plan/u,
@@ -808,8 +838,11 @@ describe("devhub --tell task", () => {
 			note: "n",
 		});
 		expect(
-			told("escalation", "list", "--state", "answered", "--task", "2"),
-		).toEqual({ verb: "escalation-list", state: "answered", task: 2 });
+			told("escalation", "list", "--state", "open", "--task", "2"),
+		).toEqual({ verb: "escalation-list", state: "open", task: 2 });
+		expect(refusal("escalation", "list", "--state", "answered")).toMatch(
+			/--state answered is gone/u,
+		);
 		expect(told("escalation", "list", "--cause", "gate.check")).toEqual({
 			verb: "escalation-list",
 			cause: "gate.check",

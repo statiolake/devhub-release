@@ -124,7 +124,7 @@ describe("independence of open escalations", () => {
   it("refuses one that overlaps an open one: alternatives are one escalation, a dependent one waits after", () => {
     const first = raise(fileWith(2), ask(1));
     expect(() => raise(first.file, ask(2, { about: [1] }))).toThrow(
-      /overlaps open esc=1.*task=1.*make them one escalation.*--after esc=1/u,
+      /overlaps open !1.*%1.*make them one escalation.*--after !1/u,
     );
     // Overlap by scope, through the tasks' own scopes.
     const scoped = raise(
@@ -182,7 +182,7 @@ describe("independence of open escalations", () => {
       recommendation: { text: "force-push する", reversible: false },
     });
     expect(() => raise(first.file, irreversible)).toThrow(
-      /cannot be undone and it overlaps esc=1/u,
+      /cannot be undone and it overlaps !1/u,
     );
     const alone = raise(
       fileWith(2),
@@ -191,7 +191,7 @@ describe("independence of open escalations", () => {
         : { ...irreversible, after: [] },
     );
     expect(() => raise(alone.file, ask(1, { about: [2], after: [1] }))).toThrow(
-      /esc=1 cannot be undone/u,
+      /!1 cannot be undone/u,
     );
   });
 
@@ -227,15 +227,15 @@ describe("one escalation per task", () => {
   it("refuses a second on a task with one pending, naming it and saying to combine", () => {
     const first = raise(fileWith(2), ask(1, { title: "最初の問い" }));
     expect(() => raise(first.file, ask(1))).toThrow(
-      /task=1 already has an open escalation: esc=1「最初の問い」.*combine them.*--option.*joint decision.*--replaces 1/u,
+      /%1 already has an open escalation: !1「最初の問い」.*combine them.*--option.*joint decision.*--replaces 1/u,
     );
     // --after does not make a second one on it either.
     expect(() => raise(first.file, ask(1, { after: [1] }))).toThrow(
-      /already has an open escalation: esc=1/u,
+      /already has an open escalation: !1/u,
     );
     // A waiting or screening one counts.
     const screening = raise(fileWith(1), ask(1, { screeningBy: "w" }));
-    expect(() => raise(screening.file, ask(1))).toThrow(/esc=1/u);
+    expect(() => raise(screening.file, ask(1))).toThrow(/!1/u);
     // Another task, apart in footprint: fine, as before.
     expect(raise(first.file, ask(2)).escalation.id).toBe(2);
   });
@@ -252,16 +252,16 @@ describe("one escalation per task", () => {
     expect(isOpen(merged.escalation)).toBe(true);
     const old = merged.file.escalations.find((one) => one.id === 1)!;
     expect(escalationState(old)).toBe("withdrawn");
-    expect(old.withdrawn?.note).toMatch(/merged into esc=2/u);
+    expect(old.withdrawn?.note).toMatch(/merged into !2/u);
     expect(merged.withdrawn.map((one) => one.id)).toEqual([1]);
-    // Refused: nothing written at all (esc=1 still open).
+    // Refused: nothing written at all (!1 still open).
     expect(() =>
       raiseEscalation(first.file, ask(1, { title: "" }), 20, { replaces: 1 }),
     ).toThrow();
     expect(isOpen(first.file.escalations[0]!)).toBe(true);
     expect(() =>
       raiseEscalation(first.file, ask(1), 20, { replaces: 9 }),
-    ).toThrow(/--replaces esc=9/u);
+    ).toThrow(/--replaces !9/u);
   });
 
   it("a direct conversation supersedes what is pending on its task, as stale", () => {
@@ -276,8 +276,8 @@ describe("one escalation per task", () => {
     expect(isOpen(direct.escalation)).toBe(true);
     expect(direct.withdrawn.map((one) => one.id)).toEqual([1]);
     const old = direct.file.escalations.find((one) => one.id === 1)!;
-    expect(old.withdrawn?.note).toMatch(/superseded by esc=3/u);
-    expect(old.withdrawn?.stale?.[0]).toMatch(/superseded by esc=3/u);
+    expect(old.withdrawn?.note).toMatch(/superseded by !3/u);
+    expect(old.withdrawn?.stale?.[0]).toMatch(/superseded by !3/u);
     // The other task's question stands.
     expect(isOpen(direct.file.escalations.find((one) => one.id === 2)!)).toBe(
       true,
@@ -288,7 +288,7 @@ describe("one escalation per task", () => {
     const first = raise(fileWith(1), ask(1));
     const bug = raiseEscalation(
       first.file,
-      ask(1, { byDevhub: true, rule: "devhub-bug x task=1" }),
+      ask(1, { byDevhub: true, rule: "devhub-bug x %1" }),
       20,
       { autoAfter: true, supersede: true },
     );
@@ -302,7 +302,7 @@ describe("one escalation per task", () => {
     );
     const behind = raiseEscalation(
       direct.file,
-      ask(1, { byDevhub: true, rule: "devhub-bug x task=1" }),
+      ask(1, { byDevhub: true, rule: "devhub-bug x %1" }),
       20,
       { autoAfter: true, supersede: true },
     );
@@ -315,7 +315,7 @@ describe("one escalation per task", () => {
     const first = raise(fileWith(1), ask(1));
     const ladder = raiseEscalation(
       first.file,
-      ask(1, { byDevhub: true, rule: "ladder task=1 ci_failing" }),
+      ask(1, { byDevhub: true, rule: "ladder %1 ci_failing" }),
       20,
       { autoAfter: true },
     );
@@ -446,7 +446,7 @@ describe("asking takes the gates off its task", () => {
     // DevHub's rule-based one on the same task waits behind it.
     const waiting = raiseEscalation(
       withGate,
-      ask(2, { title: "次", byDevhub: true, rule: "ladder task=2 x" }),
+      ask(2, { title: "次", byDevhub: true, rule: "ladder %2 x" }),
       11,
       { autoAfter: true },
     );
@@ -468,14 +468,14 @@ describe("asking takes the gates off its task", () => {
     };
     expect(() =>
       refuseGatesOnAsked(again, withEdges(again, [gateEdge(7, 2)], 31)),
-    ).toThrow(/esc=2/u);
+    ).toThrow(/!2/u);
   });
 
   it("takes the gates off for DevHub's rule-based question, as for the orchestrator's", () => {
     const base = planned(2, [gateOf(5, "Bob の承認")], ["g5>t2"]);
     const rule = raise(
       base,
-      ask(2, { byDevhub: true, rule: "ladder task=2 ci_failing" }),
+      ask(2, { byDevhub: true, rule: "ladder %2 ci_failing" }),
     );
     expect(edgeWords(rule.file)).toEqual([]);
     expect(rule.escalation.gatesReleased).toMatchObject([{ id: 5 }]);
@@ -513,7 +513,7 @@ describe("no gate goes before a task while its question is shown", () => {
     expect(adding(asked, gateOf(8, "Bob"), 2)).toThrow(
       /waits on the answer, not on a gate/u,
     );
-    expect(adding(asked, lane, 2)).toThrow(/esc=1/u);
+    expect(adding(asked, lane, 2)).toThrow(/!1/u);
     // Other tasks are not affected.
     expect(adding(asked, gateOf(8, "Bob"), 3)).not.toThrow();
     const answered = answerInFile(asked, 1, "いいえ", 20, heads).file;
@@ -538,7 +538,7 @@ describe("no gate goes before a task while its question is shown", () => {
       fileWith(2),
       ask(2, { byDevhub: true, rule: "direct agent=a" }),
     ).file;
-    expect(adding(rule, gateOf(8, "Bob"), 2)).toThrow(/esc=1/u);
+    expect(adding(rule, gateOf(8, "Bob"), 2)).toThrow(/!1/u);
     const deadline = raise(fileWith(2), ask(2, { byDevhub: true })).file;
     expect(adding(deadline, gateOf(8, "Bob"), 2)).not.toThrow();
     const first = raise(fileWith(2), ask(1)).file;
@@ -596,12 +596,12 @@ describe('applying "yes": revalidated, idempotent', () => {
     const stale = answerInFile(edited, 1, "yes", 20, heads);
     expect(stale.outcome).toEqual({
       kind: "stale",
-      reasons: ["task=1 が変わった (rev 1 → 2)"],
+      reasons: ["%1 が変わった (rev 1 → 2)"],
     });
     expect(stale.file.tasks[0]!.deadline).toBeUndefined();
     expect(escalationState(stale.escalation)).toBe("withdrawn");
     expect(stale.escalation.withdrawn?.stale).toEqual([
-      "task=1 が変わった (rev 1 → 2)",
+      "%1 が変わった (rev 1 → 2)",
     ]);
     const moved = answerInFile(file, 1, "yes", 20, () => SHA_B);
     expect(moved.outcome).toMatchObject({
@@ -855,7 +855,7 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
           ).length > 0
         )
           return {
-            failure: `esc=${String(open[i]!.id)} and esc=${String(open[j]!.id)} are open together and overlap`,
+            failure: `!${String(open[i]!.id)} and !${String(open[j]!.id)} are open together and overlap`,
             end: "",
           };
     if (open.length === 0) break;
@@ -865,12 +865,12 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
     const result = answerInFile(file, chosen.id, "はい", now, branch);
     if (result.outcome.kind === "accepted" && problems.length > 0)
       return {
-        failure: `esc=${String(chosen.id)} was carried out on a stale premise: ${problems.join("; ")}`,
+        failure: `!${String(chosen.id)} was carried out on a stale premise: ${problems.join("; ")}`,
         end: "",
       };
     if (result.outcome.kind === "stale" && problems.length === 0)
       return {
-        failure: `esc=${String(chosen.id)} was withdrawn though its premise held: ${result.outcome.reasons.join("; ")}`,
+        failure: `!${String(chosen.id)} was withdrawn though its premise held: ${result.outcome.reasons.join("; ")}`,
         end: "",
       };
     file = result.file;
@@ -879,7 +879,7 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
       const again = answerInFile(file, chosen.id, "はい", now + 1, branch);
       if (again.file !== file)
         return {
-          failure: `a duplicate yes to esc=${String(chosen.id)} changed the state`,
+          failure: `a duplicate yes to !${String(chosen.id)} changed the state`,
           end: "",
         };
     }
@@ -890,7 +890,7 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
       const early = answerInFile(file, waiting.id, "はい", now + 1, branch);
       if (early.file !== file)
         return {
-          failure: `a yes to waiting esc=${String(waiting.id)} changed the state`,
+          failure: `a yes to waiting !${String(waiting.id)} changed the state`,
           end: "",
         };
     }
@@ -911,14 +911,14 @@ function runOrder(one: Case, seed: number): { failure?: string; end: string } {
     );
     if (stale !== undefined)
       return {
-        failure: `esc=${String(stale.id)} was withdrawn by bookkeeping alone: ${stale.withdrawn!.stale!.join("; ")}`,
+        failure: `!${String(stale.id)} was withdrawn by bookkeeping alone: ${stale.withdrawn!.stale!.join("; ")}`,
         end: "",
       };
   }
   const left = file.escalations.filter(isPending);
   if (left.length > 0)
     return {
-      failure: `still pending after every yes: ${left.map((e) => `esc=${String(e.id)}`).join(", ")}`,
+      failure: `still pending after every yes: ${left.map((e) => `!${String(e.id)}`).join(", ")}`,
       end: "",
     };
   return { end: endState(file) };

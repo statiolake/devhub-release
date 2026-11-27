@@ -37,7 +37,7 @@ let pointer: boolean[] = [];
 let copied: string[] = [];
 /** What the next `writeClipboard` answers with. */
 let copying: Promise<void> = Promise.resolve();
-/** What the next `openExternalUrl` answers with. */
+/** What the next `openLink` answers with. */
 let opening: Promise<void> = Promise.resolve();
 /** Every failure this page raised, in order. */
 let raised: unknown[] = [];
@@ -109,7 +109,7 @@ beforeEach(() => {
     reportTooltipPointer: (inside: boolean) => {
       pointer.push(inside);
     },
-    openExternalUrl: (url: string) => {
+    openLink: (url: string) => {
       opened.push(url);
       return opening;
     },

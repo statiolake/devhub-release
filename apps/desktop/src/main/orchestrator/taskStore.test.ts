@@ -100,10 +100,8 @@ describe("the task store on disk", () => {
 		expect(migrated).toMatch(
 			/converted to 1 tasks \(1 open\) and 1 escalations/u,
 		);
-		expect(store.task(1)).toMatchObject({
-			title: "移行",
-			memo: { text: "次" },
-		});
+		expect(store.task(1)).toMatchObject({ title: "移行" });
+		expect(store.task(1)).not.toHaveProperty("memo");
 		expect(readdirSync(dir).toSorted()).toEqual([
 			"escalations.json.migrated",
 			"orchestrator-kept.json.migrated",
@@ -130,7 +128,7 @@ describe("the task store on disk", () => {
 		let told = 0;
 		store.onChange(() => (told += 1));
 		const task = store.createTask({ title: "A" }, 1);
-		store.edit(task.id, { memo: "m" }, 2);
+		store.edit(task.id, { title: "B" }, 2);
 		store.complete(task.id, undefined, 3);
 		expect(told).toBe(3);
 	});
@@ -210,21 +208,16 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 			2,
 		);
 
-	it("goes when the task it held is done, its record on that task and the file", () => {
+	it("goes when the task it held is done, its record on the file", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
 		const gate = wait(store, [`t${String(task.id)}`]);
 		store.complete(task.id, undefined, 3);
 		expect(store.gates()).toEqual([]);
 		expect(store.file.edges).toEqual([]);
-		expect(store.task(task.id)!.history).toEqual([
-			{
-				gate: gate.id,
-				words: "「Bob」",
-				how: "空になったので削除",
-				at: 3,
-				emptied: true,
-			},
+		expect(store.task(task.id)).toBeUndefined();
+		expect(store.file.emptiedGates).toEqual([
+			{ gate: gate.id, words: "「Bob」", at: 3 },
 		]);
 		expect(() => store.requireGate(gate.id)).toThrow(
 			/gate=1 「「Bob」」 was deleted as empty: it held nothing/u,
@@ -242,15 +235,12 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		expect(store.gates()).toEqual([]);
 	});
 
-	it("goes when its edge out is removed, recorded on the task it held", () => {
+	it("goes when its edge out is removed, recorded on the file", () => {
 		const store = TaskStore.inMemory();
 		const task = store.createTask({ title: "A" }, 1);
 		const gate = wait(store, [`t${String(task.id)}`]);
 		store.removeEdges([{ from: gateRef(gate.id), to: taskRef(task.id) }], 3);
 		expect(store.gates()).toEqual([]);
-		expect(store.task(task.id)!.history).toMatchObject([
-			{ gate: gate.id, emptied: true },
-		]);
 		expect(store.file.emptiedGates).toEqual([
 			{ gate: gate.id, words: "「Bob」", at: 3 },
 		]);
@@ -327,8 +317,7 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		const { store, refused } = TaskStore.load(dir);
 		expect(refused).toBeUndefined();
 		expect(store.gates()).toEqual([]);
-		expect(store.task(1)!.history).toMatchObject([
-			{ gate: 1, how: "空になったので削除", at: 5, emptied: true },
-		]);
+		expect(store.task(1)).toBeUndefined();
+		expect(store.file.emptiedGates).toMatchObject([{ gate: 1, at: 5 }]);
 	});
 });

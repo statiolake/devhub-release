@@ -108,7 +108,7 @@ export interface EscalationAnswer {
   /**
    * Settled by the person directly, not in the window: they talked to an
    * agent of the task (a direct conversation (a rule-based escalation)), or named the question to the
-   * orchestrator (`esc=N`), and DevHub closed it as stale. `markdown` is
+   * orchestrator (`!N`), and DevHub closed it as stale. `markdown` is
    * then what they wrote, as DevHub read it; `note` says how it was closed.
    */
   readonly direct?: EscalationDirect;
@@ -216,7 +216,7 @@ export interface Escalation {
   };
   /**
    * DevHub's rule that raised it (`direct agent=…`, `unmanage agent=…`,
-   * `ladder task=7 ci_failing`): one open per rule, never closed by DevHub.
+   * `ladder %7 ci_failing`): one open per rule, never closed by DevHub.
    */
   readonly rule?: string;
   /**
@@ -450,7 +450,7 @@ export interface NewEscalation {
   readonly scopes?: readonly string[];
   /** `NAME@SHA`: a branch it rests on, and its head now. */
   readonly branches?: readonly string[];
-  /** The escalations it depends on (`--after esc=X`). */
+  /** The escalations it depends on (`--after !X`). */
   readonly after?: readonly number[];
   readonly byDevhub?: true;
   /** `--review`: a review of a deliverable. */
@@ -549,7 +549,7 @@ export function screenEscalation(
   now: number,
 ): Escalation {
   if (escalation.screening === undefined)
-    refuse(`#${String(escalation.id)} is not waiting for the router.`);
+    refuse(`!${String(escalation.id)} is not waiting for the router.`);
   const { screening: _screening, ...rest } = escalation;
   void _screening;
   const checked = checkNote(reason);
@@ -566,7 +566,7 @@ export function returnEscalation(
   now: number,
 ): Escalation {
   if (escalation.screening === undefined)
-    refuse(`#${String(escalation.id)} is not waiting for the router.`);
+    refuse(`!${String(escalation.id)} is not waiting for the router.`);
   const checked = checkNote(reason);
   if (checked === undefined)
     refuse("--reason is required: what the worker must write again.");
@@ -613,7 +613,7 @@ export function answerEscalation(
 ): Escalation {
   if (!isOpen(escalation))
     refuse(
-      `#${String(escalation.id)} is ${escalationState(escalation)}: a follow-up is a new escalation.`,
+      `!${String(escalation.id)} is ${escalationState(escalation)}: a follow-up is a new escalation.`,
     );
   const text = checkMarkdown(markdown, "the answer");
   const option = escalation.question.options?.find(
@@ -650,7 +650,7 @@ export function resolveEscalation(
   // A waiting one rested on what the person just talked past, too.
   if (!isPending(escalation))
     refuse(
-      `#${String(escalation.id)} is ${escalationState(escalation)} already.`,
+      `!${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
   const note = checkNote(direct.note);
   return {
@@ -681,7 +681,7 @@ export function withdrawEscalation(
 ): Escalation {
   if (!isPending(escalation))
     refuse(
-      `#${String(escalation.id)} is ${escalationState(escalation)} already.`,
+      `!${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
   const checked = checkNote(note);
   return {
@@ -1033,9 +1033,6 @@ export function isBugRule(rule: string | undefined): boolean {
 /** A request for a DevHub feature, to the person: 「DevHub への要望: …」. */
 export const REQUEST_PREFIX = "DevHub への要望:";
 
-/** The rule of a completion report (`task done`): the person closes the task. */
-export const TASK_DONE_RULE = "task-done";
-
 /** A review's "redo" reply (`REVIEW_OPTIONS`' second). */
 export const REVIEW_REDO = "直してほしい";
 /** A review's "done" reply (`REVIEW_OPTIONS`' first). */
@@ -1071,7 +1068,7 @@ export function handlerAnswerRefusal(
   escalation: Escalation,
   markdown = "",
 ): string | undefined {
-  const id = `#${String(escalation.id)}`;
+  const id = `!${String(escalation.id)}`;
   const state = escalationState(escalation);
   if (state !== "open" && state !== "screening")
     return `${id} is ${state}: only an open question is answered.`;
@@ -1105,9 +1102,9 @@ function directFrom(value: unknown): { direct?: EscalationDirect } {
   };
 }
 
-/** `#12`, `12`, `E12` or `esc=12`: the id it names, or undefined. */
+/** `#12`, `12`, `E12` or `!12`: the id it names, or undefined. */
 export function parseEscalationId(text: string): number | undefined {
-  const match = /^(?:#|e|E|esc=)?(\d{1,9})$/u.exec(text.trim());
+  const match = /^(?:!|#|e|E|esc=)?(\d{1,9})$/u.exec(text.trim());
   if (match === null) return undefined;
   const id = Number(match[1]);
   return id >= 1 ? id : undefined;

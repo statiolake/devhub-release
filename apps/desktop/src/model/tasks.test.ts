@@ -59,10 +59,9 @@ describe("a task's status", () => {
     expect(taskStatus(done, [question], true)).toBe("done");
   });
 
-  it("counts what a decision rests on (rev): title, scope, estimate, links, completion — not the memo", () => {
+  it("counts what a decision rests on (rev): title, scope, estimate, links, completion", () => {
     const task = made();
     expect(task.rev).toBe(1);
-    expect(editTask(task, { memo: "次" }, 2).rev).toBe(1);
     expect(editTask(task, { title: "ログイン修正" }, 2).rev).toBe(1);
     expect(editTask(task, { title: "別" }, 2).rev).toBe(2);
     expect(editTask(task, { scope: ["docs/"] }, 2)).toMatchObject({
@@ -88,17 +87,9 @@ describe("what a task holds", () => {
     expect(() => unlinkTask(back, [ISSUE], 130)).toThrow(/has no link/u);
   });
 
-  it("one memo, a title: edited, and taken away by an empty one", () => {
-    const edited = editTask(made(), { memo: " 次は CI ", title: "新題" }, 110);
-    expect(edited).toMatchObject({
-      memo: { text: "次は CI", at: 110 },
-      title: "新題",
-    });
-    const cleared = editTask(edited, { memo: "" }, 120);
-    expect(cleared.memo).toBeUndefined();
-    expect(() => editTask(made(), { memo: "x".repeat(501) }, 1)).toThrow(
-      /keep it to 500/u,
-    );
+  it("a title: edited", () => {
+    const edited = editTask(made(), { title: "新題" }, 110);
+    expect(edited).toMatchObject({ title: "新題" });
     expect(() => editTask(made(), {}, 1)).toThrow(/task edit gives/u);
   });
 
@@ -136,7 +127,7 @@ describe("what a task holds", () => {
         undefined,
         2,
       ),
-      { memo: "m" },
+      { title: "m" },
       3,
     );
     const question = createEscalation(
@@ -154,7 +145,13 @@ describe("what a task holds", () => {
       version: 2,
       nextTask: 2,
       nextEscalation: 3,
-      tasks: [{ ...task, deadline: { at: 900, setAt: 5, weight0: 7_200_000 } }],
+      tasks: [
+        {
+          ...task,
+          deadline: { at: 900, setAt: 5, weight0: 7_200_000 },
+          priority: 2.5,
+        },
+      ],
       escalations: [question],
       gates: [
         {
@@ -183,23 +180,23 @@ describe("what a task holds", () => {
     expect(
       tasksFromJson({ ...file, obsoleteTold: { "1": ["https://x/1 closed"] } }),
     ).toEqual(file);
-    // A task stored with the priority it once had is read without it.
+    // A task stored with the word priority it once had gets a number.
     expect(
       tasksFromJson({
         ...file,
         tasks: [{ ...file.tasks[0], priority: "high", priorityNote: "本番" }],
       }),
-    ).toEqual(file);
+    ).toEqual({ ...file, tasks: [{ ...file.tasks[0], priority: 1 }] });
     expect(() =>
       tasksFromJson({ ...file, escalations: [{ ...question, taskId: 9 }] }),
-    ).toThrow(/task #9, which is not there/u);
+    ).toThrow(/%9, which is not there/u);
     expect(() => tasksFromJson({ ...file, version: 3 })).toThrow(/version 3/u);
   });
 
-  it("reads #12, 12, T12 and task=12 as ids", () => {
-    for (const text of ["#12", "12", "T12", "task=12"])
+  it("reads #12, 12, T12 and %12 as ids", () => {
+    for (const text of ["#12", "12", "T12", "%12"])
       expect(parseTaskId(text)).toBe(12);
-    expect(parseTaskId("esc=12")).toBeUndefined();
+    expect(parseTaskId("!12")).toBeUndefined();
   });
 });
 
@@ -269,7 +266,7 @@ describe("the one agent a task names (pickTaskAgent)", () => {
       expect(pick.escalationId).toBe(2);
     }
     expect(pickWords(pickTaskAgent(task, [older, latest])!)).toBe(
-      "直近のエスカレーション (esc=2) の連絡先",
+      "直近のエスカレーション (!2) の連絡先",
     );
     // A withdrawn question no longer asks: the one before it does.
     const gone = withdrawEscalation(asked(2, "a", 400), "要らない", 460);
@@ -376,7 +373,7 @@ describe("a met gate (withGateMet)", () => {
     );
     expect(file.gates.map((one) => one.id)).toEqual([6]);
     expect(file.edges).toEqual([{ from: "g6", to: "t2" }]);
-    expect(file.tasks[1]!.history).toEqual([
+    expect(file.emptiedGates).toEqual([
       {
         gate: 5,
         words: "「Bob の承認」",

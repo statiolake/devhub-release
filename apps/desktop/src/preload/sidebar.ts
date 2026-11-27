@@ -24,7 +24,7 @@ import {
 	focusSurface,
 	on,
 	onCurrent,
-	openExternalUrl,
+	openLink,
 	openModal,
 	pageBridge,
 	previewLayout,
@@ -47,7 +47,7 @@ const api: SidebarBridge = {
 	openModal,
 	closeWorkspace,
 	continueAgent,
-	openExternalUrl,
+	openLink,
 	previewLayout,
 	focusSurface,
 

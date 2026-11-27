@@ -18,21 +18,21 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 
 ## The decisions, in one table
 
-| Question | Decision | Why |
-| --- | --- | --- |
-| Where it lives | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル** | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
-| Whose | **One browser per Workspace**, shared by its Agents, as its terminal is | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them |
-| Profile | **One** persistent partition, `persist:devhub-browser`, per DevHub profile | "Sign in once" is the requirement; a Workspace is a transient worktree |
-| Incognito | A tab can be **incognito**: an in-memory profile of its own, shared by its popups, gone when it closes | Testing a sign-in flow from scratch, without the person's sessions |
-| Agents' access | **Off at every start**, one switch per Workspace, kept nowhere (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so |
-| Off | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them | Off is an emergency brake for Agents, not a shutdown |
-| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it |
-| Scripting | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway | A flow of many steps in one command, here and from a host, in an API Agents already know |
-| Waiting | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait | The person's words: implicit waits make an action not do what was asked |
-| Stability | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same | That is what being inside Electron buys |
-| CDP exposure | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist | A page's own debugger reaches DevHub's UI and quits the app (below) |
-| Remote Agents | The CLI over the control socket already forwarded; CDP refused | A TCP port on a shared host is anyone's on it |
-| Who acts | **The person's input wins**: any key or press in the page while an Agent drives is a take-over | There is no lock to find and break |
+| Question            | Decision                                                                                                                                                                                                                | Why                                                                                                                                               |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it lives      | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                   | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                 | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
+| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                              | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
+| Incognito           | A tab can be **incognito**: an in-memory profile of its own, shared by its popups, gone when it closes                                                                                                                  | Testing a sign-in flow from scratch, without the person's sessions                                                                                |
+| Agents' access      | **Off at every start**, one switch per Workspace, kept nowhere (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so                                                                                   |
+| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                            | Off is an emergency brake for Agents, not a shutdown                                                                                              |
+| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                               | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
+| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                     | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
+| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                        | The person's words: implicit waits make an action not do what was asked                                                                           |
+| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                          | That is what being inside Electron buys                                                                                                           |
+| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                           | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
+| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                          | A TCP port on a shared host is anyone's on it                                                                                                     |
+| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                          | There is no lock to find and break                                                                                                                |
 
 ## Where it lives: the right area
 
@@ -90,10 +90,26 @@ keeps `window.opener` (an OAuth popup posts back to it; measured).
 
 **The toolbar.** Back, Forward, Reload (Stop while loading), the address
 (`Cmd+L`; a host is read as `https://`, there is no search engine to send
-words to), and the switch for Agents' access. While an Agent drives, the
+words to), **システムブラウザで開く** (`Cmd+Shift+O`, over the page or the
+toolbar: the page in front handed to the system browser), and the switch
+for Agents' access. While an Agent drives, the
 toolbar takes the accent and names it, with **Take over** (`Cmd+Q Cmd+T`);
 while the person has it, the waiting colour, with **Hand back**, and under
 the toolbar what the Agent asked. Nothing is drawn round the page itself.
+
+**Links in DevHub open here.** A web link clicked anywhere in DevHub — the
+board, a question or a gate, an Orchestrator popover, an Agent's
+conversation, the Sidebar, a notice, a terminal's hyperlink, a page's
+`target=_blank` — opens as a new tab in front, on the full session, in the
+browser of the link's Workspace (`AppController.openLink`): the Agent's it
+is about (a question's), else the right area's it was clicked in, else the
+selected Workspace's, else the one last selected (the Orchestrator's board
+has none of its own). The right area is shown on ブラウザ beside that
+Workspace's Agent, which is selected for it when another is on screen. A
+link with no Workspace to go to, or to one with no Agent to show its
+browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
+system's handler. `devhub:` links (a file: the editor, the レビュー tab) are
+DevHub's own and unchanged.
 
 **Keys over the page**, as in any browser: `Cmd+[` / `Cmd+]` (`Alt+←/→` off
 the Mac) are the page's own Back and Forward; DevHub's history stays on
@@ -162,30 +178,30 @@ not change are still good.
 browser. The verbs are **Playwright MCP's tools**, with `browser_` dropped,
 `_` as `-`, and the arguments as flags of the same names:
 
-| Playwright MCP | DevHub | Notes |
-| --- | --- | --- |
-| `browser_navigate {url}` | `browser navigate <url>` | http(s) and about:blank only |
-| `browser_navigate_back` | `browser navigate-back` | also `navigate-forward`, `reload` |
-| `browser_snapshot` | `browser snapshot` | the same YAML, `[ref=eN]` |
-| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]` | |
-| `browser_type {element, ref, text, submit, slowly}` | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]` | replaces the value (Playwright's `fill`); `--slowly` presses key by key |
-| `browser_press_key {key}` | `browser press-key Enter` | Playwright's names: `a`, `Control+a` |
-| `browser_hover {element, ref}` | `browser hover --ref e6` | |
-| `browser_drag {startRef, endRef, …}` | `browser drag --start-ref e1 --end-ref e2` | |
-| `browser_select_option {ref, values}` | `browser select-option --ref e7 --value a [--value b]` | |
-| `browser_fill_form {fields}` | `browser fill-form --fields <json\|->` | textbox, checkbox, radio, combobox, slider |
-| `browser_wait_for {time, text, textGone}` | `browser wait-for [--time S] [--text T] [--text-gone T]` | the only waiting; also `--handed-back` |
-| `browser_tabs {action, index}` | `browser tabs [list \| new [url] [--incognito] [--background] \| select N \| close N]` | |
-| `browser_take_screenshot {type, filename, ref, fullPage}` | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]` | written on this Mac; on a host, `--json` carries the bytes |
-| `browser_evaluate {function, ref}` | `browser evaluate --function <js\|-> [--ref e6]` | runs in the page |
-| `browser_console_messages` | `browser console-messages` | since the tab's last navigation |
-| `browser_network_requests` | `browser network-requests` | the same |
-| `browser_handle_dialog {accept, promptText}` | `browser handle-dialog --accept\|--dismiss [--prompt-text T]` | |
-| `browser_file_upload {paths}` | `browser file-upload --ref e9 --path F` | by the file input's ref; this Mac only |
-| `browser_resize` | refused | the pane's size is the person's |
-| `browser_close` | `browser close` | closes the Agent's current tab |
-| — | `browser ask <text\|->` | hand the browser to the person and wait |
-| — | `browser status`, `browser log`, `browser cdp-endpoint` | |
+| Playwright MCP                                                 | DevHub                                                                                     | Notes                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `browser_navigate {url}`                                       | `browser navigate <url>`                                                                   | http(s) and about:blank only                                            |
+| `browser_navigate_back`                                        | `browser navigate-back`                                                                    | also `navigate-forward`, `reload`                                       |
+| `browser_snapshot`                                             | `browser snapshot`                                                                         | the same YAML, `[ref=eN]`                                               |
+| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]` |                                                                         |
+| `browser_type {element, ref, text, submit, slowly}`            | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]`                                | replaces the value (Playwright's `fill`); `--slowly` presses key by key |
+| `browser_press_key {key}`                                      | `browser press-key Enter`                                                                  | Playwright's names: `a`, `Control+a`                                    |
+| `browser_hover {element, ref}`                                 | `browser hover --ref e6`                                                                   |                                                                         |
+| `browser_drag {startRef, endRef, …}`                           | `browser drag --start-ref e1 --end-ref e2`                                                 |                                                                         |
+| `browser_select_option {ref, values}`                          | `browser select-option --ref e7 --value a [--value b]`                                     |                                                                         |
+| `browser_fill_form {fields}`                                   | `browser fill-form --fields <json\|->`                                                     | textbox, checkbox, radio, combobox, slider                              |
+| `browser_wait_for {time, text, textGone}`                      | `browser wait-for [--time S] [--text T] [--text-gone T]`                                   | the only waiting; also `--handed-back`                                  |
+| `browser_tabs {action, index}`                                 | `browser tabs [list \| new [url] [--incognito] [--background] \| select N \| close N]`     |                                                                         |
+| `browser_take_screenshot {type, filename, ref, fullPage}`      | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]`            | written on this Mac; on a host, `--json` carries the bytes              |
+| `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                           | runs in the page                                                        |
+| `browser_console_messages`                                     | `browser console-messages`                                                                 | since the tab's last navigation                                         |
+| `browser_network_requests`                                     | `browser network-requests`                                                                 | the same                                                                |
+| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                              |                                                                         |
+| `browser_file_upload {paths}`                                  | `browser file-upload --ref e9 --path F`                                                    | by the file input's ref; this Mac only                                  |
+| `browser_resize`                                               | refused                                                                                    | the pane's size is the person's                                         |
+| `browser_close`                                                | `browser close`                                                                            | closes the Agent's current tab                                          |
+| —                                                              | `browser ask <text\|->`                                                                    | hand the browser to the person and wait                                 |
+| —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                    |                                                                         |
 
 Every verb takes `--tab N` (by index, from 0). **The Agent's current tab**
 is the default: the one it opened or selected last — not the one the person
@@ -259,21 +275,21 @@ minutes) ends the run wherever it is.
 **What there is.** Anything else is not undefined but an error that says so:
 `page.keyboard is not supported in DevHub's browser`.
 
-| Object | Members | DevHub's notes |
-| --- | --- | --- |
-| `page` | `goto(url, { waitUntil, timeout })`, `reload()` | resolve at `waitUntil`: `load` (the default), `domcontentloaded` or `commit`; return `null`, not a Response |
-| | `locator(css)`, `getByRole(role, { name, exact, level, checked, disabled, includeHidden })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | `locator` takes CSS only (no `text=`, `>>`, XPath); text matches as Playwright's do: substring, case-insensitive, whitespace-normalised, or `exact`, or a RegExp |
-| | `waitForURL(glob \| RegExp, { timeout })`, `waitForLoadState('load' \| 'domcontentloaded')`, `waitForTimeout(ms)`, `waitForEvent('popup' \| 'close')` | the waits; `networkidle` is not offered |
-| | `evaluate(fn \| expression, arg)` | runs in the page, `arg` as JSON |
-| | `screenshot({ path, fullPage, type })` | returns the image as **base64** (no Buffer here); `path` writes on this Mac only |
-| | `url()`, `title()`, `content()`, `ariaSnapshot()` | `ariaSnapshot` is the CLI's snapshot, with its refs |
-| | `on('popup' \| 'close', fn)`, `once`, `off`, `bringToFront()`, `close()`, `context()`, `isClosed()` | |
-| `locator` | `click({ button, clickCount, modifiers })`, `dblclick()`, `hover()`, `fill(v)`, `clear()`, `press(key)`, `type(t)` / `pressSequentially(t)`, `check()`, `uncheck()`, `setChecked(b)`, `selectOption(v \| [v] \| { label })` | act on the one element matched **now**; none or more than one is the error (Playwright's strictness) |
-| | `textContent()`, `innerText()`, `inputValue()`, `getAttribute(n)`, `isVisible()`, `isChecked()`, `count()` | reads, now |
-| | `locator()`, `getByRole()`, `getByText()`, `getByLabel()`, `nth(i)`, `first()`, `last()` | narrowing |
-| | `waitFor({ state: 'visible' \| 'hidden' \| 'attached' \| 'detached', timeout })` | the wait for an element |
-| `browser` | `tabs()`, `newTab({ url, incognito })`, `contexts()` | the Workspace's tabs, as pages |
-| `context` | `pages()`, `newPage()`, `cookies(urls?)` | the kept profile's cookies |
+| Object    | Members                                                                                                                                                                                                                     | DevHub's notes                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`    | `goto(url, { waitUntil, timeout })`, `reload()`                                                                                                                                                                             | resolve at `waitUntil`: `load` (the default), `domcontentloaded` or `commit`; return `null`, not a Response                                                      |
+|           | `locator(css)`, `getByRole(role, { name, exact, level, checked, disabled, includeHidden })`, `getByText(text, { exact })`, `getByLabel(text, { exact })`                                                                    | `locator` takes CSS only (no `text=`, `>>`, XPath); text matches as Playwright's do: substring, case-insensitive, whitespace-normalised, or `exact`, or a RegExp |
+|           | `waitForURL(glob \| RegExp, { timeout })`, `waitForLoadState('load' \| 'domcontentloaded')`, `waitForTimeout(ms)`, `waitForEvent('popup' \| 'close')`                                                                       | the waits; `networkidle` is not offered                                                                                                                          |
+|           | `evaluate(fn \| expression, arg)`                                                                                                                                                                                           | runs in the page, `arg` as JSON                                                                                                                                  |
+|           | `screenshot({ path, fullPage, type })`                                                                                                                                                                                      | returns the image as **base64** (no Buffer here); `path` writes on this Mac only                                                                                 |
+|           | `url()`, `title()`, `content()`, `ariaSnapshot()`                                                                                                                                                                           | `ariaSnapshot` is the CLI's snapshot, with its refs                                                                                                              |
+|           | `on('popup' \| 'close', fn)`, `once`, `off`, `bringToFront()`, `close()`, `context()`, `isClosed()`                                                                                                                         |                                                                                                                                                                  |
+| `locator` | `click({ button, clickCount, modifiers })`, `dblclick()`, `hover()`, `fill(v)`, `clear()`, `press(key)`, `type(t)` / `pressSequentially(t)`, `check()`, `uncheck()`, `setChecked(b)`, `selectOption(v \| [v] \| { label })` | act on the one element matched **now**; none or more than one is the error (Playwright's strictness)                                                             |
+|           | `textContent()`, `innerText()`, `inputValue()`, `getAttribute(n)`, `isVisible()`, `isChecked()`, `count()`                                                                                                                  | reads, now                                                                                                                                                       |
+|           | `locator()`, `getByRole()`, `getByText()`, `getByLabel()`, `nth(i)`, `first()`, `last()`                                                                                                                                    | narrowing                                                                                                                                                        |
+|           | `waitFor({ state: 'visible' \| 'hidden' \| 'attached' \| 'detached', timeout })`                                                                                                                                            | the wait for an element                                                                                                                                          |
+| `browser` | `tabs()`, `newTab({ url, incognito })`, `contexts()`                                                                                                                                                                        | the Workspace's tabs, as pages                                                                                                                                   |
+| `context` | `pages()`, `newPage()`, `cookies(urls?)`                                                                                                                                                                                    | the kept profile's cookies                                                                                                                                       |
 
 **No implicit waits**, as on the CLI. Playwright waits before an action for
 its element to be attached, visible, stable, enabled and to receive events;
@@ -429,11 +445,11 @@ at the Agent's next act. A tab not in front draws nothing.
 one debugger attachment, which the CLI's verbs, scripts and CDP clients all
 go through, after the allowlist:
 
-| Road | Cursor and ripple | Box and label | Typing | Reads |
-| --- | --- | --- | --- | --- |
-| CLI verbs | yes | yes (by ref) | yes | `snapshot`, `take-screenshot` |
-| `browser run` scripts | yes | yes (by locator) | yes | `ariaSnapshot`, `screenshot` |
-| CDP (Playwright) | yes: every `Input.dispatchMouseEvent` | when Playwright measures the element first (`DOM.getContentQuads` / `scrollIntoViewIfNeeded` by object, as its `click` does); not for an action done in the page's own JS (`dispatchEvent`, `evaluate`) | yes (`Input.insertText`, key events) | `Page.captureScreenshot`, `Accessibility.getFullAXTree` |
+| Road                  | Cursor and ripple                     | Box and label                                                                                                                                                                                           | Typing                               | Reads                                                   |
+| --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
+| CLI verbs             | yes                                   | yes (by ref)                                                                                                                                                                                            | yes                                  | `snapshot`, `take-screenshot`                           |
+| `browser run` scripts | yes                                   | yes (by locator)                                                                                                                                                                                        | yes                                  | `ariaSnapshot`, `screenshot`                            |
+| CDP (Playwright)      | yes: every `Input.dispatchMouseEvent` | when Playwright measures the element first (`DOM.getContentQuads` / `scrollIntoViewIfNeeded` by object, as its `click` does); not for an action done in the page's own JS (`dispatchEvent`, `evaluate`) | yes (`Input.insertText`, key events) | `Page.captureScreenshot`, `Accessibility.getFullAXTree` |
 
 What a CDP client does inside a frame's own session (an out-of-process
 iframe) is not drawn: its coordinates are the frame's, not the page's.
@@ -452,7 +468,7 @@ iframe) is not drawn: its coordinates are the frame's, not the page's.
   waits) and the CDP endpoint **holds** its commands — Playwright reads a hold
   as a slow step, not a failure — and runs them in order after.
 - **An Agent asks** with `browser ask "Enter the code from your
-  authenticator"`: the browser is the person's at once, the right area shows
+authenticator"`: the browser is the person's at once, the right area shows
   ブラウザ with the question under the toolbar, and the verb answers when they
   hand back (exit 0) or press **Can't do it…** with their words (exit 1).
 - **Two Agents** of one Workspace share the browser but each has its current

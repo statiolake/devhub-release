@@ -159,8 +159,6 @@ describe("devhub --tell's words, as the app reads them", () => {
 			"--attach",
 			"out/shot.png=修正後",
 			"--attach",
-			"att-1a2b3c4d",
-			"--attach",
 			"~/b.png",
 		];
 		expect(tellFromWords(argv, "/srv/app", "/home/d", undefined)).toEqual({
@@ -182,44 +180,19 @@ describe("devhub --tell's words, as the app reads them", () => {
 						base64: "AAAA",
 						caption: "修正後",
 					},
-					{ kind: "stored", id: "att-1a2b3c4d" },
 					{ kind: "file", path: "/home/d/b.png", base64: "BBBB" },
 				],
 			},
 		});
-		// Nothing asked for when only stored ones are named.
+		// An attachment id is gone: the file itself is attached.
 		expect(
 			tellFromWords(
-				[
-					"escalation",
-					"new",
-					"--task",
-					"1",
-					"--title",
-					"t",
-					"--body",
-					"b",
-					"--attach",
-					"att-1a2b3c4d",
-				],
-				"/w",
-				"/h",
-				undefined,
-			).kind,
-		).toBe("tell");
-		expect(
-			tellFromWords(
-				["attachment", "add", "att-1a2b3c4d"],
+				[...argv.slice(0, 8), "--attach", "att-1a2b3c4d"],
 				"/w",
 				"/h",
 				undefined,
 			),
-		).toMatchObject({ kind: "invalid", message: /already in the store/u });
-		expect(
-			tellFromWords(["attachment", "add"], "/w", "/h", undefined),
-		).toMatchObject({
-			kind: "invalid",
-		});
+		).toMatchObject({ kind: "invalid", message: /attachment ids are gone/u });
 	});
 
 	it("reads a link's label after '=' or a space, and leaves a query's '=' to the URL", () => {
@@ -263,11 +236,11 @@ describe("devhub --tell's words, as the app reads them", () => {
 	});
 });
 
-describe("a task's memo and agent resume text from stdin", () => {
+describe("agent resume text from stdin", () => {
 	it("puts what is piped in where - stood", () => {
 		expect(
 			tellFromWords(
-				["task", "edit", "1", "--memo", "-"],
+				["agent", "resume", "task=1", "--prompt", "-"],
 				"/w",
 				"/h",
 				undefined,
@@ -275,14 +248,6 @@ describe("a task's memo and agent resume text from stdin", () => {
 		).toEqual({
 			kind: "needs-stdin",
 		});
-		expect(
-			tellFromWords(
-				["task", "edit", "1", "--memo", "-"],
-				"/w",
-				"/h",
-				"CI を直させる\n",
-			),
-		).toMatchObject({ command: { verb: "task-edit", memo: "CI を直させる" } });
 		expect(
 			tellFromWords(
 				["agent", "resume", "task=1", "--prompt", "-"],

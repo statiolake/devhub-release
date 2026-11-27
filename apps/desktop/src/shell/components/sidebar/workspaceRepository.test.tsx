@@ -82,14 +82,14 @@ function mount(
   /** What the workspace's own terminals are doing (`WorkspaceWire.terminals`). */
   terminals?: TerminalActivityWire,
 ) {
-  const openExternalUrl = vi.fn();
+  const openLink = vi.fn();
   const answerWorktreeClose = vi.fn(() => Promise.resolve({}));
   const closeWorkspace = vi.fn();
   const dispatch = vi.fn();
   const reportFailure = vi.fn();
   const value = {
     dispatch,
-    openExternalUrl,
+    openLink,
     answerWorktreeClose,
     closeWorkspace,
     reportFailure,
@@ -114,7 +114,7 @@ function mount(
   );
   return {
     dispatch,
-    openExternalUrl,
+    openLink,
     answerWorktreeClose,
     closeWorkspace,
     reportFailure,
@@ -314,12 +314,12 @@ describe("a workspace row", () => {
   });
 
   it("opens the Issue from its mark and from its icon", () => {
-    const { openExternalUrl } = mount(WORKING_ON);
+    const { openLink } = mount(WORKING_ON);
     const mark = document.querySelector(".row-issue-title") as HTMLElement;
     fireEvent.click(mark);
     fireEvent.click(mark.querySelector("svg") as unknown as HTMLElement);
-    expect(openExternalUrl).toHaveBeenCalledTimes(2);
-    expect(openExternalUrl).toHaveBeenCalledWith(
+    expect(openLink).toHaveBeenCalledTimes(2);
+    expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
     );
   });
@@ -830,7 +830,7 @@ describe("the mark a workspace row starts with", () => {
     // The folder used to open the repository's page, and people pressed it
     // meaning to select the row. It is inert now: under the select button's
     // hit area, so a click on it is a click on the row.
-    const { openExternalUrl } = mount({
+    const { openLink } = mount({
       sequence: 1,
       workspaces: [
         {
@@ -850,7 +850,7 @@ describe("the mark a workspace row starts with", () => {
     expect(glyph).toHaveAttribute("aria-hidden", "true");
     expect(screen.queryByRole("button", { name: /on GitHub/u })).toBeNull();
     fireEvent.click(glyph!);
-    expect(openExternalUrl).not.toHaveBeenCalled();
+    expect(openLink).not.toHaveBeenCalled();
     // Its CSS does not raise it over the select button's hit area, which is
     // what makes a click on it land on the row in the app.
     const shell = readFileSync("src/shell/styles/shell.css", "utf8");
@@ -1032,19 +1032,19 @@ describe("a workspace row, continued", () => {
   });
 
   it("opens the Issue and the pull request on GitHub", () => {
-    const { openExternalUrl } = mount(WORKING_ON);
+    const { openLink } = mount(WORKING_ON);
 
     fireEvent.click(
       document.querySelector(".row-issue-title.is-issue-open") as HTMLElement,
     );
-    expect(openExternalUrl).toHaveBeenCalledWith(
+    expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
     );
 
     fireEvent.click(
       document.querySelector(".row-link-button.is-pr-draft") as HTMLElement,
     );
-    expect(openExternalUrl).toHaveBeenCalledWith(
+    expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/pull/210",
     );
   });
@@ -1527,7 +1527,7 @@ describe("the hovers the Sidebar does not raise", () => {
 function renderEverything() {
   const value = {
     dispatch: vi.fn(),
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),

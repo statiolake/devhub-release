@@ -69,14 +69,14 @@ describe("the board's titles", () => {
     expect(boardTitles(board)).toBe(titles);
   });
 
-  it("titles esc=N and task=N in words, and leaves an unknown one as it is", () => {
+  it("titles !N and %N in words, and leaves an unknown one as it is", () => {
     render(
       <p data-testid="words">
-        {refWords("esc=12 の対応 / task=7 / esc=99", boardTitles(board))}
+        {refWords("!12 の対応 / %7 / !99", boardTitles(board))}
       </p>,
     );
     expect(screen.getByTestId("words")).toHaveTextContent(
-      "本番に出してよい? (esc=12) の対応 / ログイン修正 (task=7) / esc=99",
+      "本番に出してよい? (!12) の対応 / ログイン修正 (%7) / !99",
     );
   });
 });

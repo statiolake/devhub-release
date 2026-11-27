@@ -12,7 +12,7 @@
  *   deeper of what it waits on. The columns are the plan's depth (few);
  *   the roots grow downward, so the wheel scrolls through them.
  * - **The roots are the one ordered column**: the tasks by their place in
- *   the plan order (`task order`), whatever each is doing, then the gates
+ *   the plan order (highest priority first), whatever each is doing, then the gates
  *   by the highest-placed task each holds. They are not re-sorted.
  * - **Long lines.** A line over more than one column gets a virtual point
  *   in each column it passes (Sugiyama's dummy nodes), ordered with the
@@ -140,7 +140,7 @@ export function planGraph(
         ref,
         kind: "task",
         taskId: task.id,
-        label: `#${String(task.id)}`,
+        label: `%${String(task.id)}`,
         title: task.title,
         // Its state, by the one function (`taskStateOf`), as main read it.
         state:
@@ -224,7 +224,7 @@ export function planGraph(
     isDummy(ref) ? 2e9 : Number(ref.slice(1)) + (ref.startsWith("g") ? 1e9 : 0);
   // The roots are the one column with an order (the person: 「順位つけてるのは
   // ルートだけ」): the tasks purely by their place in the plan order
-  // (`task order`, every open task's) — not by the run queue, nor by what
+  // (priority, every open task's) — not by the run queue, nor by what
   // they are doing — then every gate below them, each by the
   // highest-placed task it holds (so its line leaves near that task).
   // The other columns are free: ordered and placed for the simplest lines.

@@ -26,12 +26,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentProfile } from "../../model/domain.js";
 import { devhubSkillPaths } from "../agent/devhubSkill.js";
-import { grantAllowedTools } from "../../model/orchestratorPermissions.js";
-import {
-	charterFor,
-	ORCHESTRATOR_CHARTER,
-	type CharterRole,
-} from "./orchestratorCharter.js";
+import { charterFor, type CharterRole } from "./orchestratorCharter.js";
 
 export const ORCHESTRATOR_SKILL_NAME = "devhub-orchestrator";
 
@@ -42,11 +37,8 @@ export interface OrchestratorSkill {
 	readonly skillFile: string;
 	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
 	readonly role?: CharterRole;
-	/**
-	 * `[orchestrator] permissions`: added as `--allowedTools` rules
-	 * (`grantAllowedTools`). Absent: none.
-	 */
-	readonly permissions?: readonly string[];
+	/** `[orchestrator] worker_guide`: the person's policy for choosing members. */
+	readonly workerGuide?: string;
 }
 
 export function orchestratorSkillPaths(
@@ -124,9 +116,10 @@ const APPEND_SYSTEM_PROMPT = "--append-system-prompt";
  * The orchestrator's Claude argv: one more `--add-dir`, and DevHub's charter
  * (`ORCHESTRATOR_CHARTER`) appended to the system prompt — after the
  * profile's own `--append-system-prompt`, which Claude would otherwise drop
- * (it keeps only the last) — and the person's granted operations as
- * `--allowedTools` rules (`grantAllowedTools`). Other kinds are left alone;
- * idempotent.
+ * (it keeps only the last). No `--allowedTools`: the devhub CLI has
+ * dangerous commands too (driving the browser), so the orchestrator relies on
+ * auto mode's classifier, told the person's grant in words
+ * (`orchestratorPermissions.ts`). Other kinds are left alone; idempotent.
  */
 export function withOrchestratorSkill<
 	T extends Pick<AgentProfile, "kind" | "args">,
@@ -151,24 +144,17 @@ export function withOrchestratorSkill<
 			...kept,
 			flag,
 			APPEND_SYSTEM_PROMPT,
-			[appended, charterFor(skill.role ?? "fork")]
+			[appended, charterFor(skill.role ?? "fork", skill.workerGuide)]
 				.filter((one) => one !== undefined && one.length > 0)
 				.join("\n\n"),
-			...allowedToolsArgs(skill.permissions ?? []),
 		],
 	};
-}
-
-/** `--allowedTools=<rules>` for the granted operations; none: nothing. */
-function allowedToolsArgs(permissions: readonly string[]): readonly string[] {
-	const rules = grantAllowedTools(permissions);
-	return rules.length === 0 ? [] : [`--allowedTools=${rules.join(",")}`];
 }
 
 export function codexOrchestratorInstructions(
 	skill: OrchestratorSkill,
 ): string {
-	return `${ORCHESTRATOR_CHARTER}\n\n${[
+	return `${charterFor(skill.role ?? "fork", skill.workerGuide)}\n\n${[
 		`Orchestrator skill: you are DevHub's orchestrator. When the user's message starts with /${ORCHESTRATOR_SKILL_NAME} or $${ORCHESTRATOR_SKILL_NAME},`,
 		"or asks to set up, write or change the team's skill (make-progress: domain knowledge only),",
 		`read ${skill.skillFile} and follow it.`,

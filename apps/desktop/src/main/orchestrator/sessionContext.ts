@@ -38,6 +38,8 @@ export interface SessionContext {
 	readonly item?: string;
 	/** The delivery a handler is handling (its fork key). */
 	readonly delivery?: string;
+	/** The delivery is a custom timer's (`timer.elapsed`): `task new --ephemeral` is its. */
+	readonly timer?: true;
 }
 
 const ROLES: readonly SessionRole[] = [
@@ -61,6 +63,7 @@ export function formatContext(context: SessionContext): string {
 			: [`gates=${context.gates.join(",")}`]),
 		...(context.item === undefined ? [] : [`item=${context.item}`]),
 		...(context.delivery === undefined ? [] : [`delivery=${context.delivery}`]),
+		...(context.timer === true ? ["timer=1"] : []),
 	].join(" ");
 }
 
@@ -99,13 +102,14 @@ export function parseContext(
 		...(gates === undefined ? {} : { gates }),
 		...(item === undefined ? {} : { item }),
 		...(delivery === undefined ? {} : { delivery }),
+		...(fields.get("timer") === "1" ? { timer: true as const } : {}),
 	};
 }
 
 /**
- * The one reader of a recorded context, for the decision log, the board
- * and anything later: `worker task=12`, `handler task=3 esc=5 (fork-2)`,
- * and `, also acted on task=7` when the act was about another subject
+ * The one reader of a recorded context, for the board
+ * and anything later: `worker %12`, `handler %3 !5 (fork-2)`,
+ * and `, also acted on %7` when the act was about another subject
  * as well (a handler's subject is a focus, not a limit).
  */
 export function contextWords(
@@ -113,10 +117,10 @@ export function contextWords(
 	about?: { readonly also?: boolean; readonly tasks?: readonly number[] },
 ): string {
 	const subject = [
-		context.task === undefined ? undefined : `task=${String(context.task)}`,
+		context.task === undefined ? undefined : `%${String(context.task)}`,
 		context.escalation === undefined
 			? undefined
-			: `esc=${String(context.escalation)}`,
+			: `!${String(context.escalation)}`,
 		context.gate === undefined ? undefined : `gate=${String(context.gate)}`,
 		context.gates === undefined || context.gates.length < 2
 			? undefined
@@ -128,7 +132,7 @@ export function contextWords(
 		context.delivery === undefined ? "" : ` (${context.delivery})`;
 	const also =
 		about?.also === true && (about.tasks?.length ?? 0) > 0
-			? `, also acted on ${about.tasks!.map((one) => `task=${String(one)}`).join(", ")}`
+			? `, also acted on ${about.tasks!.map((one) => `%${String(one)}`).join(", ")}`
 			: about?.also === true
 				? ", also acted on another subject"
 				: "";
@@ -141,11 +145,11 @@ export function contextWords(
  * What each role may do, in one place (summarised in docs/orchestrator.md
  * and in each role's charter section):
  *
- * - worker: anything about its own task (link, memo, escalation new, its
+ * - worker: anything about its own task (link, escalation new, its
  *   own sub-agents); nothing about another task, no plan upkeep, no
  *   answering or withdrawing escalations, no orchestrator controls.
- * - gate-check: read; meet, record waiting on, re-arm or take off a gate;
- *   raise an escalation. Nothing else.
+ * - gate-check: read; say a gate met or still waiting (pass / wait).
+ *   Nothing else: whether a gate is right is the plan review's.
  * - handler: anything. Its subject is a focus (the default for what is left
  *   out, and what it must see handled), not a limit; an act on another
  *   subject is recorded as "also acted on".
@@ -153,9 +157,9 @@ export function contextWords(
  */
 export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 	worker:
-		"its own task only: link, memo, escalation new, its own agents; no other task, no plan order, no escalation edit/withdraw, no orchestrator controls",
+		"its own task only: link, escalation new, its own agents; no other task, no plan order, no escalation edit/withdraw, no orchestrator controls",
 	"gate-check":
-		"gates (task gate pass / wait / edit / remove) and escalation new; otherwise read-only",
+		"whether each gate is met (task gate pass / wait); otherwise read-only — whether a gate is right is the plan review's",
 	handler:
 		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on)",
 	router: "anything; every act recorded",
@@ -164,7 +168,6 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 /** Verbs that change nothing. */
 const READ_ONLY: ReadonlySet<string> = new Set([
 	"help",
-	"review-status",
 	"skill",
 	"settings-check",
 	"workspaces",
@@ -202,7 +205,7 @@ const READ_ONLY: ReadonlySet<string> = new Set([
 
 /** Verbs that are the orchestrator's upkeep, never a worker's. */
 const UPKEEP: ReadonlySet<string> = new Set([
-	"task-order",
+	"task-priority",
 	"task-unqueue",
 	"task-deadline",
 	"task-after",
@@ -215,15 +218,12 @@ const UPKEEP: ReadonlySet<string> = new Set([
 	"task-bind",
 	"task-unbind",
 	"task-done",
-	"review-depth",
-	"review-skip",
+	"task-drop",
 	"escalation-edit",
 	"escalation-withdraw",
 	"escalation-answer",
 	"escalation-return",
 	"escalation-release",
-	"decisions-revert",
-	"decisions-ng",
 	"orchestrator-emit",
 	"orchestrator-forks-drop",
 	"orchestrator-forks-stop",
@@ -260,7 +260,6 @@ export function commandSubjects(command: TellCommand): {
 	const c = command as unknown as Record<string, unknown>;
 	if (GATE_VERBS.has(command.verb) || command.verb === "task-gate-remove")
 		gates.push(c["id"] as number);
-	else if (command.verb === "task-order") tasks.push(...(c["ids"] as number[]));
 	else if (
 		command.verb === "escalation-edit" ||
 		command.verb === "escalation-withdraw" ||
@@ -273,7 +272,7 @@ export function commandSubjects(command: TellCommand): {
 		tasks.push(c["id"]);
 	else if (typeof c["task"] === "number") tasks.push(c["task"]);
 	if (command.verb === "agent-resume") {
-		const task = /^task=(\d+)$/u.exec(String(c["session"]))?.[1];
+		const task = /^(?:task=|%)(\d+)$/u.exec(String(c["session"]))?.[1];
 		if (task !== undefined) tasks.push(Number(task));
 	}
 	return { tasks, escalations, gates };
@@ -311,16 +310,16 @@ export function judge(
 		case "handler":
 			return { also };
 		case "gate-check": {
-			// Any gate, not only its own: the check is of the gates as a whole,
-			// and a gate wrong by the rules (a wait for the person's own work
-			// that no escalation carries) is taken off by whoever sees it
-			// (project-items#49). Another's is recorded as "also acted on".
-			if (GATE_VERBS.has(command.verb) || command.verb === "task-gate-remove")
+			// Met or not, of any gate the check names; nothing else. Whether a
+			// gate is still right (project-items#49) is the plan review's.
+			if (
+				command.verb === "task-gate-pass" ||
+				command.verb === "task-gate-wait"
+			)
 				return { also };
-			if (command.verb === "escalation-new") return { also };
 			return {
 				also,
-				refusal: `a gate-check handler (${who}) may only meet, wait on, re-arm or remove a gate (task gate pass / wait / edit / remove) and raise an escalation (escalation new); ${command.verb} is not one of them. ${ROLE_RULES["gate-check"]}.`,
+				refusal: `the gate checker (${who}) only says whether a gate is met (task gate pass / wait); ${command.verb} is not that. ${ROLE_RULES["gate-check"]}.`,
 			};
 		}
 		case "worker": {
@@ -332,7 +331,7 @@ export function judge(
 			if (otherTasks.length > 0)
 				return {
 					also,
-					refusal: `a worker (${who}) acts on its own task only: task=${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
+					refusal: `a worker (${who}) acts on its own task only: %${String(otherTasks[0])} is another task's. Leave --task out to mean your own.`,
 				};
 			return { also: false };
 		}
@@ -342,14 +341,7 @@ export function judge(
 // --- defaults --------------------------------------------------------------
 
 /** Words (`devhub --tell …`) that take `--task`, by their first two words. */
-const TAKES_TASK = new Set([
-	"agent new",
-	"issue assign",
-	"escalation new",
-	"decisions add",
-	"review done",
-	"review verdict",
-]);
+const TAKES_TASK = new Set(["agent new", "issue assign", "escalation new"]);
 
 /** Whether `words[at]` is a positional (not a flag), i.e. given. */
 function given(words: readonly string[], at: number): boolean {
@@ -461,5 +453,8 @@ export function deliveryContext(
 		...(checking && gates.size > 1 ? { gates: [...gates] } : {}),
 		...(item === undefined ? {} : { item }),
 		delivery,
+		...(events.length > 0 && events.every((one) => one.type === "timer.elapsed")
+			? { timer: true as const }
+			: {}),
 	};
 }

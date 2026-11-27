@@ -36,7 +36,7 @@
  * - `devhub:tooltip-pointer` — whether the pointer is in the box. Half of an
  *   answer main assembles: the Sidebar's leave is the other half, and neither
  *   page can see the other's pointer. See `main/shell/tooltipView.ts`.
- * - `devhub:open-external-url` — a line that names a page on GitHub was
+ * - `devhub:open-link` — a line that names a page on GitHub was
  *   clicked: the repository, the Issue or the pull request of the row.
  * - `devhub:raise-failure` — what began *here*, one way. Drawn nowhere here:
  *   this page has no room for a failure and no business reporting one, so it
@@ -108,7 +108,7 @@ function useFollow(): (
     event.preventDefault();
     if (!isGitHubPage(href)) return;
     void devhub()
-      .openExternalUrl(href)
+      .openLink(href)
       // What began here is raised and never drawn here: this page has one box
       // in it and no room for a failure, so it goes to the page that draws
       // them. A click that quietly did nothing is the failure this catch
@@ -486,7 +486,7 @@ function RegisterHow({
             event.preventDefault();
             if (!isConsolePage(register.consoleUrl)) return;
             void devhub()
-              .openExternalUrl(register.consoleUrl)
+              .openLink(register.consoleUrl)
               .catch((error: unknown) =>
                 devhub().raiseFailure(toAppError(error)),
               );

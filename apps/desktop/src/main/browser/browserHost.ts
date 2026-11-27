@@ -21,6 +21,7 @@ import {
 	type SideAction,
 	type SideWire,
 } from "../../ipc/contract.js";
+import type { SideTab } from "../../model/sideArea.js";
 import { electron } from "../electron.js";
 import { AuditLog } from "./audit.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
@@ -39,13 +40,9 @@ export interface BrowserHostPorts {
 	/** The window, to lay pages into and to tell the right area's pages. */
 	shell(): BrowserHostShell | undefined;
 	/** Which tab a Workspace's right area is on (the model's). */
-	sideTab(workspaceId: string): "terminal" | "browser";
+	sideTab(workspaceId: string): SideTab;
 	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
-	showSide(
-		workspaceId: string,
-		tab: "terminal" | "browser",
-		focus: boolean,
-	): void;
+	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;
 	/** The keys into the browser's page (`chrome` false) or its toolbar. */
 	keysTo(workspaceId: string, part: "page" | "chrome"): void;
 	/** The right area's chrome measured: lay the page under it. */
@@ -53,6 +50,8 @@ export interface BrowserHostPorts {
 	workspaceExists(workspaceId: string): boolean;
 	agentName(agentId: string): string;
 	workspaceOfAgent(agentId: string): string | undefined;
+	/** Something the person asked for by a key failed: say it to them. */
+	failed(error: unknown): void;
 }
 
 /** What the host needs of the window. */
@@ -473,7 +472,36 @@ export class BrowserHost {
 			case "focus-page":
 				this.ports.keysTo(workspaceId, "page");
 				return;
+			case "open-in-system-browser":
+				await this.toSystemBrowser(tab);
+				return;
 		}
+	}
+
+	/**
+	 * A link clicked somewhere in DevHub, opened in this Workspace's browser:
+	 * a new tab, in front, on the full session (`docs/browser.md`). Only a
+	 * web page: any other scheme is the system's (`opensInTheBrowser`).
+	 */
+	async openLink(workspaceId: string, url: string): Promise<void> {
+		if (!opensInTheBrowser(url))
+			throw new Error(`${url} is not a web page DevHub's browser can open.`);
+		await this.browser(workspaceId).openTab(url);
+		this.publish(workspaceId);
+	}
+
+	/**
+	 * システムブラウザで開く: the page on screen handed to the system browser.
+	 * A blank tab, or none, has nothing to hand over: said, not ignored.
+	 */
+	private async toSystemBrowser(tab: BrowserTab | undefined): Promise<void> {
+		const url =
+			tab === undefined || tab.contents.isDestroyed()
+				? ""
+				: tab.contents.getURL();
+		if (url === "" || url.startsWith("about:"))
+			throw new Error("This tab shows no page to open in the system browser.");
+		await electron.shell.openExternal(url);
 	}
 
 	private focusAddress(workspaceId: string): void {
@@ -572,6 +600,12 @@ export class BrowserHost {
 			return take(() => tab.contents.reload());
 		if (input.key === "Escape" && tab.contents.isLoading())
 			return take(() => tab.contents.stop());
+		if (command && input.shift && !input.alt && key === "o")
+			return take(() => {
+				void this.toSystemBrowser(tab).catch((error: unknown) => {
+					this.ports.failed(error);
+				});
+			});
 		if (command && !input.shift && !input.alt && key === "w")
 			return take(() => browser.closeTab(tab.id));
 		if (command && !input.shift && !input.alt && key === "t")
@@ -732,6 +766,11 @@ export class BrowserHost {
 			// The switch still holds for this run.
 		}
 	}
+}
+
+/** Whether a clicked link is a web page, for DevHub's browser to open. */
+export function opensInTheBrowser(url: string): boolean {
+	return /^https?:\/\//iu.test(url);
 }
 
 /**

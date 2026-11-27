@@ -7,7 +7,6 @@
  * make tasks).
  */
 
-import { withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { taskRef } from "../../model/plan.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
@@ -66,7 +65,7 @@ describe("the plan review's schedule", () => {
 					: { state_resend: options.review }),
 			}),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 			publish: () => undefined,
 			now: () => clock.now,
 			mode,
@@ -130,10 +129,8 @@ describe("the plan review's schedule", () => {
 		expect(head).toContain("計画の見直しの時期 (開いているタスク 1 件)");
 		expect(head).toContain("前回から: 前回の見直しがない (起動後の最初)");
 		expect(head).toContain("devhub --tell --json task plan で計画全体を読む");
-		expect(head).toContain("task order T1 T2 …");
-		expect(head).toContain(
-			"「計画: 変更なし — <短い理由>」と、待ち行列の順を書く",
-		);
+		expect(head).toContain("task priority T <値> | --before T2 | --after T2");
+		expect(head).toContain("「計画: 変更なし — <短い理由>」と、優先度順を書く");
 	});
 
 	it("counts across launches from the last review, kept in the tasks file", () => {
@@ -208,7 +205,7 @@ describe("external gates: gate.check", () => {
 				}),
 				invariant: () => ({ items: [], agents: [] }),
 				startProblem: () => undefined,
-				deliver: (_agent, text) => sent.push(withoutStanding(text)),
+				deliver: (_agent, text) => sent.push(text),
 				publish: () => undefined,
 				now: () => clock.now,
 				mode,
@@ -242,7 +239,7 @@ describe("external gates: gate.check", () => {
 			);
 			expect(lines.slice(1)).toEqual([
 				expect.stringMatching(
-					/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: task=1。前回の確認: まだ一度もない。30分ごとに聞く。task gate pass 1 \/ task gate wait 1 --note "…"$/u,
+					/^ {2}gate=1 「Bob の承認」 by human: Bob — 待っているもの: %1。前回の確認: まだ一度もない。30分ごとに聞く。task gate pass 1 \/ task gate wait 1 --note "…"$/u,
 				),
 				expect.stringMatching(/^ {2}gate=2 「法務の OK」 by human: legal — /u),
 			]);
@@ -285,7 +282,7 @@ describe("the person's requests", () => {
 			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 			publish: () => undefined,
 			now: () => 5_000,
 			mode,
@@ -301,7 +298,7 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`task=${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`%${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		expect(run.wire().inProgress).toEqual([
 			expect.objectContaining({
@@ -345,7 +342,7 @@ describe("the person's requests", () => {
 			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 			publish: () => undefined,
 			now: () => 5_000,
 			mode: "full",

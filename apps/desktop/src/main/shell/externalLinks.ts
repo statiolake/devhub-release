@@ -1,5 +1,6 @@
 /**
- * Where a URL that is not DevHub's own page goes: the system browser.
+ * Where a URL that is not DevHub's own page goes: the link opener — a
+ * Workspace's browser, or the system's (`AppController.openLink`).
  *
  * DevHub draws exactly one kind of page — its own bundle, served from
  * `devhub-app:`. Everything else a page can reach is somebody else's document,
@@ -11,13 +12,13 @@
  *
  * So the rule is stated once, for every contents DevHub itself owns: a
  * navigation or a window request whose URL is not the shell's own scheme
- * leaves the app through `shell.openExternal`, and no window is ever minted.
+ * goes to the one link opener (`setLinkOpener`), and no window is ever minted.
  * It is deliberately not per-caller — a page choosing its own policy is how
  * one path ends up opening links correctly and another one silently does not.
  *
  * This is the backstop. The surfaces that *know* they are showing someone
  * else's link — a terminal's OSC 8 hyperlink — send it out over the
- * `openExternalUrl` channel themselves, so that a refusal is reported to the
+ * `openLink` channel themselves, so that a refusal is reported to the
  * person instead of disappearing into a handler nobody is awaiting.
  */
 
@@ -34,6 +35,31 @@ import { SHELL_SCHEME } from "./shellPageProtocol.js";
  * operating system to open it would be nonsense reaching the person as a
  * flickering browser tab.
  */
+/** Where a link a page let go of opens; set once the app runs. */
+let opener:
+	| ((url: string, from: Electron.WebContents) => Promise<void>)
+	| undefined;
+
+/**
+ * The app's one way to open a link (`AppController.openLink`). Until it is
+ * set no Workspace exists, so there is no browser of DevHub's to open one in:
+ * the system's handler takes it.
+ */
+export function setLinkOpener(
+	open: (url: string, from: Electron.WebContents) => Promise<void>,
+): void {
+	opener = open;
+}
+
+function leave(url: string, from: Electron.WebContents): void {
+	const open =
+		opener ??
+		((link: string) => electron.shell.openExternal(link) as Promise<void>);
+	void open(url, from).catch((error: unknown) => {
+		console.error(`[devhub] ${url} could not be opened`, error);
+	});
+}
+
 function leavesTheApp(url: string): boolean {
 	return !url.startsWith(`${SHELL_SCHEME}:`) && !url.startsWith("about:");
 }
@@ -52,7 +78,7 @@ export function staysInItsFrame(url: string): boolean {
  */
 export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 	contents.setWindowOpenHandler(({ url }) => {
-		if (leavesTheApp(url)) void electron.shell.openExternal(url);
+		if (leavesTheApp(url)) leave(url, contents);
 		// Never `allow`. There is no second DevHub window, and a window with
 		// somebody else's page in it wearing DevHub's preload is worse than no
 		// window at all.
@@ -72,6 +98,6 @@ export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 		// The page replacing itself with a stranger's document would take the
 		// sidebar, the surfaces and every live attachment with it.
 		event.preventDefault();
-		void electron.shell.openExternal(url);
+		leave(url, contents);
 	});
 }

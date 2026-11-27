@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
 import { gestureOf, toPane } from "./agentCursor.js";
 import { AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
-import { BrowserHost, personUrl } from "./browserHost.js";
+import { BrowserHost, opensInTheBrowser, personUrl } from "./browserHost.js";
 import { browserReadsStdin, parseBrowserWords } from "./cliCommand.js";
 import { BrowserControl, NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
 import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
@@ -711,6 +711,9 @@ function hostFor(
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
+		failed: (error) => {
+			throw error;
+		},
 	});
 }
 
@@ -906,5 +909,21 @@ describe("the Agent's cursor", () => {
 			width: 180,
 			height: 60,
 		});
+	});
+});
+
+describe("a link clicked in DevHub", () => {
+	it("is a web page for the browser, any other scheme the system's", () => {
+		expect(opensInTheBrowser("https://github.com/a/b/issues/1")).toBe(true);
+		expect(opensInTheBrowser("http://localhost:3000/")).toBe(true);
+		expect(opensInTheBrowser("mailto:someone@example.com")).toBe(false);
+		expect(opensInTheBrowser("github.com/a/b")).toBe(false);
+	});
+
+	it("is refused by the browser when it is not a web page", async () => {
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
+		await expect(host.openLink("w1", "mailto:x@example.com")).rejects.toThrow(
+			/not a web page/u,
+		);
 	});
 });

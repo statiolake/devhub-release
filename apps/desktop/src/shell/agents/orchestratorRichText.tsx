@@ -1,6 +1,6 @@
 /**
  * The conversation's Markdown renderer, set up for the Orchestrator screen's
- * left pane — a task's memo, its request, an escalation's thread — where
+ * left pane — a task's request, an escalation's thread — where
  * nothing is a conversation: links, copies and diagrams go through the
  * bridge; a file it draws (`![…](path)`) is read on this Mac, relative to
  * `cwd`. A file path in it is a link when it names a file under any of the
@@ -21,6 +21,10 @@ import {
   type ConversationActions,
 } from "../conversation/ConversationContext";
 import { PathLinks, PathLinksProvider } from "../conversation/pathLinks";
+import {
+  IssueRepositoryProvider,
+  type IssueRepository,
+} from "../conversation/issueLinks";
 import { useAgentsPart } from "./AgentsContext";
 import { devhub } from "./client";
 import "../conversation/conversation.css";
@@ -37,6 +41,12 @@ export interface ThreadPlaces {
     readonly id: string;
     readonly root: string;
   }[];
+  /**
+   * The task's GitHub repository (`owner/repo`, from its linked Issues and
+   * pull requests): where a bare `#12` in the text is numbered. Without one
+   * a bare `#12` is plain text; `owner/repo#12` is a link either way.
+   */
+  readonly repository?: string;
 }
 
 const NO_PLACES: ThreadPlaces = { bases: [], workspaces: [] };
@@ -112,7 +122,7 @@ function useThreadActions(
       saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
       saveSlideImages: (request) => bridge.saveSlideImages(request),
       showContextMenu: (request) => bridge.showContextMenu(request),
-      openExternalUrl: (url) => bridge.openExternalUrl(url),
+      openLink: (url) => bridge.openLink(url),
       send: none,
       startEditingPending: none,
       editPending: none,
@@ -186,7 +196,12 @@ export const RichText = memo(function RichText({
   attachments = NO_ATTACHMENTS,
 }: RichTextProps) {
   const reportFailure = useAgentsPart("reportFailure");
-  const actions = useThreadActions(useSamePlaces(places), reportFailure);
+  const same = useSamePlaces(places);
+  const actions = useThreadActions(same, reportFailure);
+  const issueRepository = useMemo(
+    () => issueRepositoryOf(same.repository),
+    [same.repository],
+  );
   // What the links named is kept across a change of places: the new reader
   // starts from the old one's answers and checks them again in place.
   const previous = useRef<PathLinks | undefined>(undefined);
@@ -201,7 +216,9 @@ export const RichText = memo(function RichText({
     <ConversationActionsProvider value={actions}>
       <PathLinksProvider value={links}>
         <AgentCwdProvider value={cwd}>
-          <Markdown source={source} streaming={false} />
+          <IssueRepositoryProvider value={issueRepository}>
+            <Markdown source={source} streaming={false} />
+          </IssueRepositoryProvider>
           <Attachments attachments={attachments} />
         </AgentCwdProvider>
       </PathLinksProvider>
@@ -217,6 +234,17 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
     (before.places === after.places ||
       JSON.stringify(before.places) === JSON.stringify(after.places))
   );
+}
+
+/** `owner/repo` as a bare `#12` is numbered in. */
+function issueRepositoryOf(
+  repository: string | undefined,
+): IssueRepository | undefined {
+  const [owner, name, ...rest] = (repository ?? "").split("/");
+  if (owner === undefined || owner === "" || name === undefined || name === "")
+    return undefined;
+  if (rest.length > 0) return undefined;
+  return { owner, repository: name, titles: new Map() };
 }
 
 const NO_ATTACHMENTS: readonly EscalationAttachment[] = [];

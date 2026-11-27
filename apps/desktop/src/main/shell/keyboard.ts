@@ -110,6 +110,7 @@ export interface ChordHost {
 	toggleTerminal(agentId: string): void;
 	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
 	switchSideTab(agentId: string): void;
+	toggleSideReview(agentId: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
 	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
@@ -307,6 +308,9 @@ function perform(
 			return;
 		case "switch-side-tab":
 			host.switchSideTab(effect.agentId);
+			return;
+		case "side-review":
+			host.toggleSideReview(effect.agentId);
 			return;
 		case "side-terminal":
 			host.toggleSideTerminal(effect.agentId);

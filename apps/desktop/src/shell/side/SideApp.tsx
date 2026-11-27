@@ -7,7 +7,7 @@
  * tab in front under the strip and the toolbar. So everything here is the
  * top of the area — and, where nothing is laid over it, the empty states.
  *
- * - **The strip**: Terminal and Browser, drawn like the Orchestrator
+ * - **The strip**: Terminal, Browser and Review (`ReviewTab.tsx`), drawn like the Orchestrator
  *   screen's (`orchestrator.css`), the arrows moving between them as there.
  *   `Cmd+Q Cmd+V` switches them from anywhere. At its right end, the
  *   switch for Agents' access — off by default — whichever tab is selected
@@ -43,10 +43,12 @@ import type {
 } from "../../ipc/contract";
 import { toAppError } from "../failure";
 import { devhub } from "./client";
+import { ReviewTab } from "./ReviewTab";
 
 const TABS = [
   { tab: "terminal", label: "Terminal" },
   { tab: "browser", label: "Browser" },
+  { tab: "review", label: "Review" },
 ] as const;
 
 export function SideApp() {
@@ -119,6 +121,7 @@ export function SideArea({
       {side.tab === "browser" && browser.tabs.length === 0 ? (
         <Empty act={act} />
       ) : null}
+      {side.tab === "review" ? <ReviewTab /> : null}
       {side.tab === "terminal" && !side.terminal ? (
         <div className="side-empty">
           <p>The workspace&apos;s terminal is starting…</p>
@@ -153,6 +156,7 @@ function Strip({
   readonly state: BrowserState;
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const unviewed = useUnviewed();
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
@@ -183,11 +187,21 @@ function Strip({
             title={
               one.tab === "browser"
                 ? "Browser (Cmd+Q Cmd+V)"
-                : "Terminal (Cmd+Q Cmd+J)"
+                : one.tab === "review"
+                  ? "Review: the workspace's changes and your comments (Cmd+Q Cmd+R)"
+                  : "Terminal (Cmd+Q Cmd+J)"
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >
             {one.label}
+            {one.tab === "review" && unviewed > 0 ? (
+              <span
+                className="side-tab-count"
+                aria-label={`${String(unviewed)} files to review`}
+              >
+                {unviewed}
+              </span>
+            ) : null}
             {one.tab === "browser" &&
             (state === "driving" || state === "asked") ? (
               <span
@@ -333,7 +347,22 @@ function Toolbar({
     act({ kind: "focus-page" });
   }, [act, draft]);
   return (
-    <div className="browser-toolbar">
+    // The keys over the page are main's (`BrowserHost.keys`); these are
+    // the same one while the toolbar has them.
+    <div
+      className="browser-toolbar"
+      onKeyDown={(event) => {
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          event.shiftKey &&
+          !event.altKey &&
+          event.key.toLowerCase() === "o"
+        ) {
+          event.preventDefault();
+          act({ kind: "open-in-system-browser" });
+        }
+      }}
+    >
       <IconButton
         label="Back (Cmd+[)"
         disabled={!browser.canGoBack}
@@ -389,6 +418,13 @@ function Toolbar({
           }}
         />
       </label>
+      <IconButton
+        label="システムブラウザで開く (Cmd+Shift+O)"
+        disabled={browser.url === "" || browser.url.startsWith("about:")}
+        onClick={() => act({ kind: "open-in-system-browser" })}
+      >
+        <External />
+      </IconButton>
       <Driving browser={browser} act={act} state={state} />
     </div>
   );
@@ -694,6 +730,12 @@ const Reload = () => (
     <path d="M12.5 3v2.5H10" />
   </Svg>
 );
+const External = () => (
+  <Svg>
+    <path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5" />
+    <path d="M11 9.5v2.5a.5.5 0 0 1-.5.5h-6.5a.5.5 0 0 1-.5-.5V5.5a.5.5 0 0 1 .5-.5H6.5" />
+  </Svg>
+);
 const Plus = () => (
   <Svg>
     <path d="M8 3.5v9M3.5 8h9" />
@@ -714,3 +756,20 @@ const Give = () => (
     <path d="M3 8h9M9 4.5 12.5 8 9 11.5" />
   </Svg>
 );
+
+/**
+ * How many of the review's files are still to be viewed (or changed since),
+ * as the tab's count: incremental-diff's badge. Only listened for, so a
+ * Workspace whose review was never read runs no git for it.
+ */
+function useUnviewed(): number {
+  const [count, setCount] = useState(0);
+  useEffect(
+    () =>
+      devhub().onReview((review) => {
+        setCount(review.files.filter((one) => one.viewed !== "viewed").length);
+      }),
+    [],
+  );
+  return count;
+}

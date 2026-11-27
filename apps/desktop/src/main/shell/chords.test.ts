@@ -1143,6 +1143,7 @@ describe("the order every cycle walks", () => {
 			"ready",
 			(workspace) => repositories.get(workspaceId(workspace)),
 			() => undefined,
+			() => false,
 		);
 	}
 

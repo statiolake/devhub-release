@@ -147,7 +147,7 @@ function client(
     selectWorkspacePicker: async () => ({}) as never,
     chooseWorkspaceFolder: async () => undefined,
     openSettings: async () => undefined,
-    openExternalUrl: async () => undefined,
+    openLink: async () => undefined,
     openModal: async () => "",
     closeModal: async () => undefined,
     raiseFailure: () => undefined,

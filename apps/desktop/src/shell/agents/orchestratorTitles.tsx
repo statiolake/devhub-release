@@ -14,6 +14,8 @@ import type {
   TaskPullWire,
   TaskWire,
 } from "../../ipc/contract";
+import { RefLink } from "../conversation/RefLink";
+import { sigilSpans } from "../conversation/textLinks";
 import { useAgentsPartIfAny } from "./AgentsContext";
 
 /** An Issue or a pull request, by its URL: what its row shows of it. */
@@ -80,7 +82,6 @@ export function boardTitles(
     ...board.answer,
     ...board.inProgress,
     ...board.waiting,
-    ...board.done,
   ];
   for (const gate of board.plan.gates)
     for (const one of gate.conditions) {
@@ -134,33 +135,51 @@ export function Titled({
   );
 }
 
-const REFS = /\b(esc|task|gate)=(\d+)\b/gu;
-
 /**
- * Words that name things by id (a fork's 「esc=12 の対応」, a rule's
- * `ladder task=7`): each `esc=N` and `task=N` with its title beside it,
- * when the board has it; the words as they are otherwise.
+ * Words that name things by id (a fork's 「!12 の対応」, a rule's
+ * `ladder %7`): each `%N` (a task) and `!N` (an escalation) with its title
+ * beside it, when the board has it; the words as they are otherwise.
+ * `linked`: each also a link to it (`RefLink.tsx`) — not where the words
+ * are themselves inside a button.
  */
-export function RefWords({ text }: { readonly text: string }) {
+export function RefWords({
+  text,
+  linked = false,
+}: {
+  readonly text: string;
+  readonly linked?: boolean;
+}) {
   const titles = useBoardTitles();
-  return <>{refWords(text, titles)}</>;
+  return <>{refWords(text, titles, linked)}</>;
 }
 
-export function refWords(text: string, titles: BoardTitles): ReactNode[] {
+export function refWords(
+  text: string,
+  titles: BoardTitles,
+  linked = false,
+): ReactNode[] {
   const parts: ReactNode[] = [];
   let at = 0;
-  for (const match of text.matchAll(REFS)) {
-    const id = Number(match[2]);
+  for (const span of sigilSpans(text)) {
     const title =
-      match[1] === "esc"
-        ? titles.escalation(id)
-        : match[1] === "task"
-          ? titles.task(id)
-          : undefined;
+      span.kind === "escalation"
+        ? titles.escalation(span.id)
+        : titles.task(span.id);
     if (title === undefined) continue;
-    if (match.index > at) parts.push(text.slice(at, match.index));
-    parts.push(<Titled key={match.index} title={title} id={match[0]} />);
-    at = match.index + match[0].length;
+    if (span.start > at) parts.push(text.slice(at, span.start));
+    const titled = (
+      <Titled title={title} id={text.slice(span.start, span.end)} />
+    );
+    parts.push(
+      linked ? (
+        <RefLink key={span.start} kind={span.kind} id={span.id}>
+          {titled}
+        </RefLink>
+      ) : (
+        <span key={span.start}>{titled}</span>
+      ),
+    );
+    at = span.end;
   }
   if (at < text.length) parts.push(text.slice(at));
   return parts;

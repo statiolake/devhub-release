@@ -49,7 +49,7 @@ function plan(
 describe("the plan is a DAG", () => {
   it("names nodes: a task by number, a gate by g", () => {
     expect(parseNodeRef("12")).toBe("t12");
-    expect(parseNodeRef("task=12")).toBe("t12");
+    expect(parseNodeRef("%12")).toBe("t12");
     expect(parseNodeRef("#12")).toBe("t12");
     expect(parseNodeRef("g3")).toBe("g3");
     expect(parseNodeRef("gate=3")).toBe("g3");
@@ -75,14 +75,14 @@ describe("the plan is a DAG", () => {
     expect(() => {
       checkEdge(p, "t3", "t1");
     }).toThrow(
-      "task=1 after task=3 makes a cycle: task=1 → task=2 → task=3 → task=1 (each would wait on the next for ever).",
+      "%1 after %3 makes a cycle: %1 → %2 → %3 → %1 (each would wait on the next for ever).",
     );
     expect(() => {
       checkEdge(p, "t1", "t1");
     }).toThrow(PlanError);
     expect(() => {
       checkEdge(p, "t1", "t9");
-    }).toThrow(/there is no task=9/u);
+    }).toThrow(/there is no %9/u);
     expect(() => {
       checkEdge(p, "t1", "t3");
     }).not.toThrow();

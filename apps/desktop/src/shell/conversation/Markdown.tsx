@@ -6,11 +6,12 @@
  * the text came out of a model, and the page will not become whatever markup
  * it chose to write. Elements are React components rather than an HTML string,
  * which is what lets a code block carry its own copy button and a link open
- * through the page's `openExternalUrl` instead of navigating this view away.
+ * through the page's `openLink` instead of navigating this view away.
  *
  * A path in the prose or in inline code that names a file on the Agent's
  * machine is a link to it, and so is an Issue or pull request reference
- * (`LinkedText.tsx`); one in a fenced block is code and is left alone. Only a
+ * (`LinkedText.tsx`), and in the prose (not in code) a task's `%12` and
+ * an escalation's `!12` when the page knows it; one in a fenced block is code and is left alone. Only a
  * settled document is looked through: a path still being written would be
  * asked about one keystroke at a time.
  *
@@ -102,7 +103,7 @@ export function ExternalLink({
   readonly href: string | undefined;
   readonly children?: ReactNode;
 }) {
-  const { openExternalUrl, reportFailure, showContextMenu, copyText } =
+  const { openLink, reportFailure, showContextMenu, copyText } =
     useConversationActions();
   const file = href === undefined ? undefined : pathOfHref(href);
   // A file: a link only once it is found, as a path in the prose is.
@@ -112,7 +113,7 @@ export function ExternalLink({
     href === undefined
       ? undefined
       : linkMenuHandlers(
-          () => urlMenu(href, { openExternalUrl, copyText }),
+          () => urlMenu(href, { openLink, copyText }),
           showContextMenu,
           reportFailure,
         );
@@ -124,7 +125,7 @@ export function ExternalLink({
         // The view is the Agents page; following a link in place would
         // replace it with the link's page.
         event.preventDefault();
-        if (href) void openExternalUrl(href).catch(reportFailure);
+        if (href) void openLink(href).catch(reportFailure);
       }}
       onContextMenu={menu?.onContextMenu}
       onKeyDown={menu?.onKeyDown}
@@ -136,6 +137,8 @@ export function ExternalLink({
 
 /** The element a stretch of prose with a link in it is wrapped in, for `span` to draw. */
 const LINKS = "dataConversationLinks";
+/** Set beside `LINKS` on prose outside inline code: `%12` and `!12` are links there. */
+const SIGILS = "dataConversationSigils";
 
 /**
  * Wrap every text of the document that has a link candidate in it — outside
@@ -150,23 +153,26 @@ function isOpaque(el: Element): boolean {
 }
 
 function rehypeLinks() {
-  const visit = (parent: { children: ElementContent[] }) => {
+  const visit = (parent: { children: ElementContent[] }, code: boolean) => {
     parent.children = parent.children.map((child): ElementContent => {
       if (child.type === "element") {
-        if (!isOpaque(child)) visit(child);
+        if (!isOpaque(child)) visit(child, code || child.tagName === "code");
         return child;
       }
-      if (child.type !== "text" || linkSpans(child.value).length === 0)
+      if (
+        child.type !== "text" ||
+        linkSpans(child.value, { sigils: !code }).length === 0
+      )
         return child;
       return {
         type: "element",
         tagName: "span",
-        properties: { [LINKS]: "" },
+        properties: { [LINKS]: "", ...(code ? {} : { [SIGILS]: "" }) },
         children: [child],
       };
     });
   };
-  return (tree: { children: ElementContent[] }) => visit(tree);
+  return (tree: { children: ElementContent[] }) => visit(tree, false);
 }
 
 /**
@@ -323,7 +329,12 @@ function componentsFor(settled: boolean, depth: number): Components {
             {children}
           </span>
         );
-      return <LinkedText text={textOf(node.children)} />;
+      return (
+        <LinkedText
+          text={textOf(node.children)}
+          sigils={SIGILS in node.properties}
+        />
+      );
     },
     // A paragraph that is one image of a file on the Agent's machine is that
     // file, embedded (`FileEmbed.tsx`).

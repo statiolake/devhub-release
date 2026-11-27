@@ -1,86 +1,35 @@
 /**
- * The orchestrator's decision log: what was decided, and why, kept where
- * any session can search it (`docs/orchestrator.md`, "The decision log").
+ * The decision log: the master's decisions, and nothing else
+ * (`docs/orchestrator.md`, "The decision log").
  *
- * A forked delivery reads its decisions from the router's transcript; a
- * scratch delivery (`[orchestrator] delivery = "scratch"`) has no
- * transcript, and this is its memory instead. DevHub appends to it itself —
- * the person's words and requests, escalation questions and answers, plan
- * changes with their reasons, `task done` notes, each delivery's summary —
- * and a session may add one (`decisions add`). Searched with `decisions
- * search <words> [--task T] [--since …] [--kind …]`.
+ * A record is made when the master answers an escalation (`answer`),
+ * corrects a member by talking to it directly (`correction`), or tells the
+ * leader something (`instruction`): a `quick_text` step summarises their
+ * words into one record, what was decided and its scope
+ * (`decisionPrompt`). Sessions only search it (`decisions search`,
+ * `decisions show`); nothing else writes it.
  *
- * Kept as JSON lines (`decisions.jsonl`, beside the task store): DevHub
- * ships no SQLite, the log grows by a few hundred lines a day, and a scan of
- * it in memory is instant. Read once at start; appended line by line.
+ * Kept as JSON lines (`decisions.jsonl`, beside the task store), read once
+ * at start and appended line by line. A record of a kind no longer made
+ * (the log before) is ignored.
  */
 
-import type { Escalation } from "../../model/escalations.js";
-import type { Task } from "../../model/tasks.js";
-import type { SessionContext } from "./sessionContext.js";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+/** Where a decision came from. */
+export const DECISION_KINDS = ["answer", "correction", "instruction"] as const;
+export type DecisionKind = (typeof DECISION_KINDS)[number];
 
 export interface Decision {
 	readonly id: number;
 	readonly at: number;
-	/**
-	 * What kind of record: `person.words`, `person.request`,
-	 * `escalation.question`, `escalation.answer`, `escalation.closed`, `plan.order`,
-	 * `plan.deadline`, `plan.gate`, `task.done`, `task.closed`, `delivery.summary`,
-	 * `decision` (added by a session).
-	 */
-	readonly kind: string;
+	readonly kind: DecisionKind;
 	readonly task?: number;
 	readonly escalation?: number;
+	/** What was decided and its scope, as summarised. */
 	readonly text: string;
-	/** The handler (a fork or scratch session's agent id) that made it. */
-	readonly by?: string;
-	/** What it changed, and how each is undone (`decisions revert`). */
-	readonly effects?: readonly DecisionEffect[];
-	/** The decision a correction (`review.ng`, `review.revert`) is about. */
-	readonly of?: number;
-	/**
-	 * The session that made it: its role and subject (`sessionContext.ts`,
-	 * read with `contextWords`), and whether it also acted on another subject
-	 * than its own (`also`).
-	 */
-	readonly context?: SessionContext;
-	readonly also?: true;
-	/**
-	 * `escalation.closed`: the escalation as it closed — the question as
-	 * shown, its options and recommendation, the answer as given and who
-	 * gave it (the person, or a handler with its reason, cited decision and
-	 * undo), or how it was withdrawn. The store keeps only open ones; this
-	 * is the record of past questions and answers.
-	 */
-	readonly closed?: Escalation;
-	/**
-	 * `task.closed`: the done task as it left the store — its title, links,
-	 * agents and their sessions, its met gates, when and how it was done.
-	 * The store keeps the open tasks (and a done one an open node still
-	 * reads); this is the record of the finished ones (`task show`).
-	 */
-	readonly closedTask?: Task;
 }
-
-/**
- * One change a handler's command made, as `decisions revert` undoes it:
- * the run queue's order before, a deadline before, a gate made (removed),
- * an agent started (stopped), an escalation raised (withdrawn); else what
- * cannot be undone, said.
- */
-export type DecisionEffect =
-	| { readonly kind: "order"; readonly before: readonly number[] }
-	| {
-			readonly kind: "deadline";
-			readonly task: number;
-			readonly before?: number;
-	  }
-	| { readonly kind: "gate"; readonly gate: number }
-	| { readonly kind: "agent"; readonly agent: string }
-	| { readonly kind: "escalation"; readonly escalation: number }
-	| { readonly kind: "irreversible"; readonly what: string };
 
 export type NewDecision = Omit<Decision, "id" | "at">;
 
@@ -90,22 +39,23 @@ export interface DecisionQuery {
 	readonly task?: number;
 	/** Records at or after this time. */
 	readonly since?: number;
-	/** A kind, or a family (`escalation.*`). */
-	readonly kind?: string;
+	readonly kind?: DecisionKind;
 	/** The newest this many (default 20). */
 	readonly limit?: number;
 }
 
 export const DECISIONS_FILE = "decisions.jsonl";
-/** The kind of the record an escalation leaves when it closes. */
-export const CLOSED_KIND = "escalation.closed";
-/** The kind of the record a done task leaves when it leaves the store. */
-export const TASK_CLOSED_KIND = "task.closed";
 /** The most a record's text keeps. */
-const TEXT_MAX = 4000;
+const TEXT_MAX = 2000;
+
+function isKind(value: unknown): value is DecisionKind {
+	return (DECISION_KINDS as readonly unknown[]).includes(value);
+}
 
 export class DecisionLog {
 	readonly #records: Decision[] = [];
+	/** The highest id in the file, those ignored too: ids are never reused. */
+	#lastId = 0;
 
 	private constructor(private readonly file: string | undefined) {}
 
@@ -114,46 +64,62 @@ export class DecisionLog {
 		return new DecisionLog(undefined);
 	}
 
-	/** The log in `directory`, read as it is; a line that does not parse is skipped. */
-	static at(directory: string): DecisionLog {
+	/**
+	 * The log in `directory`. A torn line is skipped; a record of a kind no
+	 * longer made is ignored (`log` says how many).
+	 */
+	static at(directory: string, log?: (line: string) => void): DecisionLog {
 		const file = join(directory, DECISIONS_FILE);
-		const log = new DecisionLog(file);
+		const out = new DecisionLog(file);
+		let ignored = 0;
 		if (existsSync(file))
 			for (const line of readFileSync(file, "utf8").split("\n")) {
 				if (line.trim() === "") continue;
+				let record: Partial<Decision>;
 				try {
-					const record = JSON.parse(line) as Decision;
-					if (typeof record.id === "number" && typeof record.text === "string")
-						log.#records.push(record);
+					record = JSON.parse(line) as Partial<Decision>;
 				} catch {
 					// A torn last line: skipped, the rest kept.
+					continue;
 				}
+				if (typeof record.id === "number")
+					out.#lastId = Math.max(out.#lastId, record.id);
+				if (
+					typeof record.id === "number" &&
+					typeof record.at === "number" &&
+					typeof record.text === "string" &&
+					isKind(record.kind)
+				)
+					out.#records.push({
+						id: record.id,
+						at: record.at,
+						kind: record.kind,
+						...(typeof record.task === "number" ? { task: record.task } : {}),
+						...(typeof record.escalation === "number"
+							? { escalation: record.escalation }
+							: {}),
+						text: record.text,
+					});
+				else ignored += 1;
 			}
-		return log;
+		if (ignored > 0)
+			log?.(
+				`[devhub] decision log: ${String(ignored)} record(s) of kinds no longer kept ignored`,
+			);
+		return out;
 	}
 
 	append(decision: NewDecision, at: number): Decision {
-		const text = decision.text.trim().slice(0, TEXT_MAX);
+		this.#lastId += 1;
 		const record: Decision = {
-			id: (this.#records.at(-1)?.id ?? 0) + 1,
+			id: this.#lastId,
 			at,
 			kind: decision.kind,
 			...(decision.task === undefined ? {} : { task: decision.task }),
 			...(decision.escalation === undefined
 				? {}
 				: { escalation: decision.escalation }),
-			text,
-			...(decision.by === undefined ? {} : { by: decision.by }),
-			...(decision.effects === undefined || decision.effects.length === 0
-				? {}
-				: { effects: decision.effects }),
-			...(decision.of === undefined ? {} : { of: decision.of }),
-			...(decision.context === undefined ? {} : { context: decision.context }),
-			...(decision.also === true ? { also: true as const } : {}),
-			...(decision.closed === undefined ? {} : { closed: decision.closed }),
-			...(decision.closedTask === undefined
-				? {}
-				: { closedTask: decision.closedTask }),
+			text: decision.text.trim().slice(0, TEXT_MAX),
 		};
 		this.#records.push(record);
 		if (this.file !== undefined) {
@@ -161,36 +127,6 @@ export class DecisionLog {
 			appendFileSync(this.file, `${JSON.stringify(record)}\n`);
 		}
 		return record;
-	}
-
-	/** What a handler (`by`) recorded at or after `since`, oldest first. */
-	byHandler(by: string, since = 0): readonly Decision[] {
-		return this.#records.filter((one) => one.by === by && one.at >= since);
-	}
-
-	/** Whether a record was reverted already (`review.revert` of it). */
-	reverted(id: number): boolean {
-		return this.#records.some(
-			(one) => one.kind === "review.revert" && one.of === id,
-		);
-	}
-
-	/** Every `escalation.closed` record, oldest first: the closed escalations. */
-	closedEscalations(): readonly Escalation[] {
-		const out: Escalation[] = [];
-		for (const one of this.#records)
-			if (one.kind === CLOSED_KIND && one.closed !== undefined)
-				out.push(one.closed);
-		return out;
-	}
-
-	/** Every `task.closed` record, oldest first: the done tasks let go. */
-	closedTasks(): readonly Task[] {
-		const out: Task[] = [];
-		for (const one of this.#records)
-			if (one.kind === TASK_CLOSED_KIND && one.closedTask !== undefined)
-				out.push(one.closedTask);
-		return out;
 	}
 
 	show(id: number): Decision | undefined {
@@ -208,11 +144,10 @@ export class DecisionLog {
 			const one = this.#records[at]!;
 			if (query.task !== undefined && one.task !== query.task) continue;
 			if (query.since !== undefined && one.at < query.since) continue;
-			if (query.kind !== undefined && !kindMatches(query.kind, one.kind))
-				continue;
+			if (query.kind !== undefined && one.kind !== query.kind) continue;
 			if (words.length > 0) {
 				const hay =
-					`${one.kind} ${one.task === undefined ? "" : `task=${String(one.task)}`} ${one.escalation === undefined ? "" : `esc=${String(one.escalation)}`} ${one.text}`.toLowerCase();
+					`${one.kind} ${one.task === undefined ? "" : `%${String(one.task)}`} ${one.escalation === undefined ? "" : `!${String(one.escalation)}`} ${one.text}`.toLowerCase();
 				if (!words.every((word) => hay.includes(word))) continue;
 			}
 			out.push(one);
@@ -222,22 +157,36 @@ export class DecisionLog {
 	}
 }
 
-/** `escalation.*` matches `escalation.answer`; anything else, itself. */
-export function kindMatches(pattern: string, kind: string): boolean {
-	return pattern.endsWith(".*")
-		? kind.startsWith(pattern.slice(0, -1))
-		: pattern === kind;
-}
-
 /** One record on a line, as `decisions search` prints it. */
 export function decisionLine(
 	one: Decision,
 	when: (at: number) => string,
 ): string {
 	const refs = [
-		one.task === undefined ? undefined : `task=${String(one.task)}`,
-		one.escalation === undefined ? undefined : `esc=${String(one.escalation)}`,
+		one.task === undefined ? undefined : `%${String(one.task)}`,
+		one.escalation === undefined ? undefined : `!${String(one.escalation)}`,
 	].filter((ref) => ref !== undefined);
-	const first = one.text.split("\n")[0] ?? "";
-	return `#${String(one.id)} ${when(one.at)} [${one.kind}]${refs.length === 0 ? "" : ` ${refs.join(" ")}`} ${first.length > 160 ? `${first.slice(0, 159)}…` : first}`;
+	const first = one.text.replace(/\s*\n\s*/gu, " / ");
+	return `#${String(one.id)} ${when(one.at)} [${one.kind}]${refs.length === 0 ? "" : ` ${refs.join(" ")}`} ${first.length > 200 ? `${first.slice(0, 199)}…` : first}`;
+}
+
+/** What the master's words were in reply to, for their summary. */
+export interface DecisionSource {
+	readonly kind: DecisionKind;
+	/** The master's words, as written. */
+	readonly words: string;
+	/** What they answered or spoke to: an escalation's title and question, an agent and its task. */
+	readonly context: string;
+}
+
+/** The `quick_text` question a decision is summarised with. */
+export function decisionPrompt(source: DecisionSource): string {
+	return [
+		"You summarise. Do not run tools. Reply in the language of the master's words, two lines exactly:",
+		"決定: <what the master decided, one sentence>",
+		"範囲: <what it applies to: this task only, this kind of case, or all work>",
+		`Context (${source.kind}): ${source.context}`,
+		"The master's words:",
+		source.words,
+	].join("\n");
 }

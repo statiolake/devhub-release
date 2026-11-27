@@ -1804,8 +1804,9 @@ what Neovim puts on screen and waits on is seen.
 ### Integrations
 
 - `devhub <file>`, `devhub -g file:line:col`, `devhub --wait` and a
-  conversation's file link open in the
-  Workspace's `devhub-nvim` window (`:drop`, the cursor placed, folds
+  conversation's file link outside the Agent's own Workspace open in the
+  Workspace's `devhub-nvim` window (a link inside it opens in the right
+  area's レビュー tab, whose エディタで開く comes here: `docs/review.md`) (`:drop`, the cursor placed, folds
   opened), made when it is not there. The Workspace is selected (beside the
   asking Agent, for a link from one), tmux is switched to that window, and
   the keys go to the Neovim drawn over it, wherever they were.

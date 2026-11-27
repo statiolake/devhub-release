@@ -780,6 +780,22 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '"/start-orchestrating {EVENT}"',
       },
       {
+        key: "orchestrator.worker_guide",
+        type: "string (multi-line)",
+        means:
+          "Your policy, in natural language, for choosing each member's purpose or profile: put into the leader's charter; the leader then picks --purpose (or --profile when the guide says so) per agent. Unset: a short built-in default. [orchestrator.purposes] stays the recommended profiles per purpose.",
+        example:
+          '"""\n実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。調査は安いモデルで。\n"""',
+      },
+      {
+        key: "orchestrator.texts",
+        type: "table NAME = string",
+        default: "{}",
+        means:
+          "DevHub's injected texts (what members and the leader are told: speaker prefixes, answers, nudges, a fork's framing), replaced by name. Each takes only its own {PLACEHOLDER}s; an unknown name or placeholder is refused. Names and defaults: \"Injected texts\" below.",
+        example: '{ leader_prefix = "リーダー: " }',
+      },
+      {
         key: "orchestrator.events",
         type: 'string array of type patterns ("*", "task.*", "!timer.*")',
         default: '["*"]',
@@ -791,7 +807,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'string array of devhub --tell command prefixes ("agent stop", "task")',
         default: JSON.stringify(DEFAULT_ORCHESTRATOR_PERMISSIONS),
         means:
-          "What the orchestrator may run without asking you: DevHub says this permission in your place in the first message of every orchestrator session (and as Claude --allowedTools rules). Irreversible operations (delete, force, push, merge, release, deploy, publish) are never granted.",
+          "What the orchestrator may run without asking you: DevHub says this permission in your place in the first message of every orchestrator session, for auto mode's classifier to take as your words (not as --allowedTools rules, so each call is still judged). Irreversible operations (delete, force, push, merge, release, deploy, publish) are never granted.",
         example: '["agent new", "agent stop", "escalation answer", "task"]',
       },
       {
@@ -818,83 +834,60 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           "DevHub forks the orchestrator's session for each delivery; false: it forks itself.",
         example: "false",
       },
-      {
-        key: "orchestrator.delivery",
-        type: '"fork" | "scratch"',
-        default: '"fork"',
-        means:
-          "Each delivery a fork of the router's session, or a fresh session that searches the decision log.",
-        example: '"scratch"',
-      },
-      {
-        key: "orchestrator.review",
-        type: '"on" | "off"',
-        default: '"off"',
-        means:
-          'With delivery = "scratch": the main session reviews each handler\'s decisions.',
-        example: '"on"',
-      },
     ],
   },
   {
     header: '[orchestrator.purposes] <purpose> = ["<profile id>", …]',
     docs: "docs/orchestrator.md#purposes-orchestratorpurposes",
-    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list, then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). The old `[orchestrator.tiers]` is refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["claude-haiku"]\ngate_checker = ["claude-haiku", "codex-mini"]\nhandler = ["claude-max", "codex-pro"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n```',
+    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list, then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). Every chain ends at solver. These are members\' recommended profiles (plus the gate checker\'s); the leader and its forks run on [orchestrator] model / effort, and orchestrator.worker_guide says in words how the leader picks a member\'s purpose or profile. The old `[orchestrator.tiers]` and `purposes.handler` are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["claude-haiku"]\ngate_checker = ["claude-haiku", "codex-mini"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n```',
     keys: [
       {
         key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches (skipped when unset: no fallback for that step), and text-only workers (--purpose quick_text). Falls back to chore, then handler (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches (skipped when unset: no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only workers (--purpose quick_text). Falls back to chore, then solver (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.gate_checker",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "The handler of a delivery of gate.check events only. Falls back to chore, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
-        example: '["claude"]',
-      },
-      {
-        key: "orchestrator.purposes.handler",
-        type: "a GUI profile's id, or a list of them by priority",
-        means:
-          "Every other event handler (fork or scratch), acting for the person: the floor every purpose falls back to. Unset: [orchestrator] model (the router's own launch). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "A lightweight model that only checks whether each gate's condition is met (a delivery of gate.check events): a short fresh session, not a fork, any kind. Falls back to chore, then solver; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.chore",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers on a simple, mechanical chore (--purpose chore). Falls back to handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Workers on a simple, mechanical chore (--purpose chore). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.research",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers that investigate and report, changing no code (--purpose research). Falls back to solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Workers that investigate and report, changing no code (--purpose research). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.solver",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers that implement (--purpose solver); also a worker started without --purpose or --profile. Falls back to handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Workers that implement (--purpose solver); also a worker started without --purpose or --profile. The end of every chain; none: the orchestrator's own profile. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.review_light",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Workers reviewing a change for plain mistakes (--purpose review_light). Falls back to review_deep, then solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.review_deep",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "Workers reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver, then handler. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "Workers reviewing at the level of analysis and design (--purpose review_deep). Falls back to solver. The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
     ],
@@ -923,7 +916,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "array of { project, status, option? }",
         default: "[]",
         means:
-          "Lanes where the person parks cards. A card (an Issue or pull request of a task's card tree) in one is parked. A task whose open cards are only parked or not assigned to the person (or closed) waits by itself: no not_blocked nudge and no run-queue place, shown as 寝かせ中 / 担当が他の人; its other notices (failing checks, unresolved threads, all closed, an overdue gate) still come. One workable card (open, assigned to the person, in no blocked or quiet lane) and it is driven as before.",
+          "Lanes where the person parks cards. A card (an Issue or pull request of a task's card tree) in one is parked. A task whose open cards are only parked or not assigned to the person waits by itself (one whose cards are all closed does not: it is driven toward its completion report): no not_blocked nudge and no run-queue place, shown as 寝かせ中 / 担当が他の人; its other notices (failing checks, unresolved threads, all closed, an overdue gate) still come. One workable card (open, assigned to the person, in no blocked or quiet lane) and it is driven as before.",
         example: '[{ project = "my-org/7", status = "ほぼ完了" }]',
       },
       {
@@ -979,10 +972,10 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       {
         key: "orchestrator.auto_off.enabled",
         type: "bool",
-        default: "true",
+        default: "false",
         means:
           "Switch the orchestrator off by itself at every hour in the window (never on).",
-        example: "false",
+        example: "true",
       },
       {
         key: "orchestrator.auto_off.from",

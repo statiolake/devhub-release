@@ -262,15 +262,14 @@ describe("the conversion from before tasks", () => {
       at: 120,
       note: "90 日で設定した",
     });
-    // Its rank is dropped: a task has no priority.
+    // Its rank is dropped: its priority is the fresh one by id.
     const ranked = byTitle("決済のタイムアウトを延ばす修正をマージしてよいか");
-    expect(ranked).not.toHaveProperty("priority");
     expect(ranked).not.toHaveProperty("priorityNote");
     expect(ranked).toMatchObject({
       links: [PR],
       linkLabels: { [PR]: "タイムアウト延長の PR" },
-      memo: { text: "マージされたらリリース告知", at: 35 },
     });
+    expect(ranked).not.toHaveProperty("memo");
   });
 
   it("keeps one question each: the open one's latest ask, the person's answer, or withdrawn; an earlier ask is a past one", () => {
@@ -320,21 +319,20 @@ describe("the conversion from before tasks", () => {
     expect(new Set(bound).size).toBe(bound.length);
   });
 
-  it("lands the memos on their tasks, one with none on a new one, and reads no priorities", () => {
-    expect(byTitle("ログイン 500 の直し方").memo?.text).toBe(
-      "CI が通ったらレビュー依頼",
-    );
-    // Parked on nothing: runnable now.
-    expect(status("acme/ops#3")).toBe("in_progress");
-    expect(byTitle("acme/ops#3")).toMatchObject({
-      links: ["https://github.com/acme/ops/issues/3"],
-      memo: { text: "まだ誰も見ていない" },
-    });
+  it("reads neither the memos nor the priorities", () => {
+    for (const task of file.tasks) expect(task).not.toHaveProperty("memo");
+    // A memo's subject makes no task of its own.
+    expect(file.tasks.some((one) => one.title === "acme/ops#3")).toBe(false);
     // The priorities' file is not read: no task gets one, none is made.
     expect(file.tasks.some((one) => one.title.includes("acme/none"))).toBe(
       false,
     );
-    for (const task of file.tasks) expect(task).not.toHaveProperty("priority");
+    // Every open task gets a fresh priority (by id, highest first), none
+    // from the old file.
+    const open = file.tasks.filter((one) => one.done === undefined);
+    expect(open.map((one) => one.priority)).toEqual(
+      open.map((_, at) => open.length - at),
+    );
   });
 
   it("makes the person's requests tasks: an open one with their words, a filed one done", () => {
@@ -348,7 +346,6 @@ describe("the conversion from before tasks", () => {
         text: "請求書 CSV の文字化けを直す\n取引先から報告",
         sentAt: 136,
       },
-      memo: { text: "Issue を起票させる" },
     });
   });
 

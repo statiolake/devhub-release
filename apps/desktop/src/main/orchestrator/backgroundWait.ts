@@ -2,7 +2,7 @@
  * The orchestrator's side never waits on its own background work
  * (`docs/orchestrator.md`, "No waiting on background work").
  *
- * The router, a delivery's handler (a fork or a scratch session) and the
+ * The router, a delivery's handler (a fork) and the
  * reviewer each run one pass and end it: a pass that started a background
  * shell, a Monitor loop or a background subagent and then sat waiting for
  * it never ends — its task stays 処理中 and the handler slot (saving has
@@ -36,6 +36,8 @@
  * the person's.
  */
 
+import { injected } from "../../model/injectedTexts.js";
+
 /** How long a session may sit waiting on its background work before DevHub acts, each step. */
 export const BACKGROUND_WAIT_MS = 60_000;
 
@@ -45,7 +47,7 @@ export const NO_BACKGROUND_WAIT =
 
 /** DevHub's one message to a session found waiting on its background work. */
 export function nudgeMessage(seconds: number): string {
-	return `— DevHub より: このセッションは ${String(seconds)} 秒以上、自分のバックグラウンドの作業 (シェル・Monitor・バックグラウンドのタスクなど) を待っています。いますぐそのバックグラウンドの作業をすべて止め (TaskStop / kill)、この番を終えてください。時間のかかる作業はエージェントに渡します (devhub --tell agent send)。変化があれば DevHub が知らせます。あと ${String(seconds)} 秒待っていれば、DevHub がこの番を終わらせます。`;
+	return injected("background_wait", { SECONDS: String(seconds) });
 }
 
 /** One session on the orchestrator's side, as the watch reads it. */

@@ -111,14 +111,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"**状態 (始まったときに一度)**",
 			"(両方: 始まりの行は原因を言う)",
 			"再送はない",
-			"task order",
+			"task priority",
 			"max_running",
 			"回答待ちでも作業中なら枠を取る",
 			"処理待ちとして DevHub が預かる",
 			"task unqueue T",
 			"Issue に起票させて",
-			"escalation new --task T --agent A",
-			"PR があれば必ずその URL をここに書く",
 			"auto_off",
 			"DevHub はエスカレーションを自動で閉じない",
 			"DevHub への要望:",
@@ -136,8 +134,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"agent new --task T",
 			"task link",
 			"task done",
-			"task edit T --memo",
-			"agent resume task=T",
+			"agent resume %T",
 			"parent=",
 			"決して承認しない",
 			"マスターの言葉を騙らない",
@@ -145,39 +142,26 @@ describe("the /devhub-orchestrator skill", () => {
 			"saving_threshold",
 			// The person reads the board, not the chat: one question each, waited for.
 			"チャットを**読まない**",
-			"1 問 1 エスカレーション",
+			"1 タスク 1 エスカレーション",
 			"回答なしに決して先へ進めない",
 			"期限や時刻を理由に進めない",
 			"追加の質問は新しいエスカレーション",
-			"## 決めてほしいこと",
-			"## マスターに聞く理由",
-			"## 確認方法",
-			"起こす前にタイトルを見直す",
-			"--link URL=説明",
-			"--attach",
-			"attachment add",
-			"悪い例",
-			"良い例",
 			// What it decides itself, and what it asks: the two kinds.
 			"取り消せる判断",
-			"マスターの過去の判断と訂正に沿って決める",
-			"決めたこと:",
+			"マスターの決定に沿って決める",
 			// A deliverable ends in a review: a real question, answered alone.
 			"完了報告",
 			"--review",
 			"この成果物で完了としてよいか",
 			"直してほしい",
-			"あらためて task done で報告する",
-			"既知の制限",
+			"**完了はマスターの「完了」だけ**",
+			"task new --ephemeral",
 			"取り消せない・壊す・外に届く判断",
 			"force-push",
 			"マスターへのメッセージ",
 			"お金がかかること",
 			// Each one answerable alone: no pointing at what the reader never saw.
-			"1 つのエスカレーションだけで答えられる",
-			"選択肢とそれぞれを選ぶと何が起きるか",
-			"前回の件",
-			"マスターには過去の質問と回答は見えない",
+			"経緯を知らない人が 1 つだけで答えられるか",
 		])
 			expect({ word, found: ORCHESTRATOR_CHARTER.includes(word) }).toEqual({
 				word,
@@ -344,8 +328,6 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 					found: false,
 				});
 			expect(text).not.toContain("再通知");
-			expect(text).toContain("--recommend");
-			expect(text).toContain("--after esc=X");
 			// Items are waited on by any change, never one outcome.
 			expect(text).toContain("changed:");
 			for (const gone of ["issue-closed:", "pr-merged:", "pr-approved:"])

@@ -115,7 +115,7 @@ describe("the pages, and what each of them may say", () => {
 	 * must be in that page's preload, or the page spells a name its
 	 * `window.devhub` does not have.
 	 *
-	 * `openExternalUrl` on the tooltip is the case worth pinning. The row's
+	 * `openLink` on the tooltip is the case worth pinning. The row's
 	 * tooltip is where its repository, Issue and pull request are followed —
 	 * the marks on the row have no hover and the folder glyph is inert — so a
 	 * page that could spell the call but whose preload never exposed it would
@@ -127,8 +127,8 @@ describe("the pages, and what each of them may say", () => {
 			contract,
 		)?.[0];
 		expect(tooltipBridge).toBeDefined();
-		expect(tooltipBridge).toContain("openExternalUrl");
-		expect(read("./tooltip.ts")).toContain("openExternalUrl");
+		expect(tooltipBridge).toContain("openLink");
+		expect(read("./tooltip.ts")).toContain("openLink");
 	});
 
 	/**

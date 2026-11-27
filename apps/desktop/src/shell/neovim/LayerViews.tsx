@@ -103,7 +103,7 @@ export interface LayerHost {
   readonly request: (fn: string, args: readonly unknown[]) => Promise<unknown>;
   /** What the page's bridge offers beyond Neovim (a menu, the clipboard). */
   readonly bridge: {
-    openExternalUrl(url: string): Promise<void>;
+    openLink(url: string): Promise<void>;
     showContextMenu?(
       request: ContextMenuRequestWire,
     ): Promise<string | undefined>;

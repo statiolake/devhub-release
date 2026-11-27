@@ -133,7 +133,7 @@ describe("a link's menu", () => {
     );
     fireEvent.contextMenu(screen.getByText("PR"), { clientX: 1, clientY: 1 });
     await waitFor(() => {
-      expect(actions.openExternalUrl).toHaveBeenCalledWith(
+      expect(actions.openLink).toHaveBeenCalledWith(
         "https://github.com/acme/app/pull/1",
       );
     });

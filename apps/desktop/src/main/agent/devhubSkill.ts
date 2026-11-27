@@ -39,6 +39,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProfile } from "../../model/domain.js";
+import { NUMBER_NOTATION } from "../../model/numberNotation.js";
 import { CONFIG_SKILL_NAME, configSkillText } from "./configSkill.js";
 import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
 
@@ -55,6 +56,40 @@ export interface DevhubSkill {
 	readonly configSkillFile?: string;
 	/** The launcher the skill tells the Agent to run. */
 	readonly cli: string;
+}
+
+/**
+ * The on-demand skills beside `/devhub` in the same root, each its own
+ * SKILL.md: a member's work, the terminal, the browser. Written on every
+ * machine an agent runs on (an SSH host too), by name.
+ */
+export const DEVHUB_SKILLS: Readonly<
+	Record<
+		string,
+		{ readonly text: (cli: string) => string; readonly when: string }
+	>
+> = {
+	devhub: {
+		text: (cli) => devhubSkillText(cli),
+		when: "the user's message starts with /devhub or $devhub, or asks you to drive DevHub (open a workspace, start or hand work to another agent, check on or answer other agents)",
+	},
+	"devhub-member": {
+		text: (cli) => memberSkillText(cli),
+		when: "you are a member on a DevHub task (DEVHUB_CONTEXT role=worker), before raising an escalation or a completion report",
+	},
+	"devhub-terminal": {
+		text: (cli) => terminalSkillText(cli),
+		when: 'you are asked to prepare, open, use or close your terminal ("open a terminal", "the terminal on the right", "右のターミナル")',
+	},
+	"devhub-browser": {
+		text: (cli) => browserSkillText(cli),
+		when: "you need a web page (prefer DevHub's browser to Playwright MCP, Chrome or a headless browser of your own)",
+	},
+};
+
+/** Where skill `name`'s SKILL.md is under a skill root (a POSIX path on a host). */
+export function skillFileIn(root: string, name: string): string {
+	return `${root}/.claude/skills/${name}/SKILL.md`;
 }
 
 export function devhubSkillPaths(userDataPath: string): Required<DevhubSkill> {
@@ -84,7 +119,11 @@ export function writeDevhubSkill(
 	});
 	mkdirSync(join(skill.root, "bin"), { recursive: true, mode: 0o700 });
 	writeFileSync(skill.cli, launcher, { mode: 0o700 });
-	writeFileSync(skill.skillFile, devhubSkillText(skill.cli), { mode: 0o600 });
+	for (const [name, one] of Object.entries(DEVHUB_SKILLS)) {
+		const file = join(skill.root, ".claude", "skills", name, "SKILL.md");
+		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+		writeFileSync(file, one.text(skill.cli), { mode: 0o600 });
+	}
 	mkdirSync(dirname(skill.configSkillFile), { recursive: true, mode: 0o700 });
 	writeFileSync(skill.configSkillFile, configSkillText(skill.cli), {
 		mode: 0o600,
@@ -110,12 +149,17 @@ export function configSkillAnswer(userDataPath: string): {
  * `userDataPath`, and the launcher it names — for an agent DevHub did not
  * start, which has no skill directory handed to it.
  */
-export function devhubSkillAnswer(userDataPath: string): {
+export function devhubSkillAnswer(
+	userDataPath: string,
+	name = "devhub",
+): {
 	readonly text: string;
 	readonly cli: string;
 } {
 	const skill = devhubSkillPaths(userDataPath);
-	return { text: devhubSkillText(skill.cli), cli: skill.cli };
+	const one = DEVHUB_SKILLS[name];
+	if (one === undefined) throw new Error(`there is no skill ${name}`);
+	return { text: one.text(skill.cli), cli: skill.cli };
 }
 
 /**
@@ -135,10 +179,11 @@ export function withDevhubSkill<T extends Pick<AgentProfile, "kind" | "args">>(
 
 export function codexDevhubInstructions(skill: DevhubSkill): string {
 	return [
-		"DevHub skill: when the user's message starts with /devhub or $devhub, or asks you to drive DevHub",
-		"(open a workspace, start or hand work to another agent, check on or answer other agents),",
-		'or asks you to prepare, open, use or close your terminal ("open a terminal", "the terminal on the right", "右のターミナル"),',
-		`read ${skill.skillFile} and follow it. It explains the \`${skill.cli} --tell\` command.`,
+		...Object.entries(DEVHUB_SKILLS).map(
+			([name, one]) =>
+				`DevHub skill /${name}: when ${one.when}, read ${name === "devhub" ? skill.skillFile : skillFileIn(skill.root, name)} and follow it.`,
+		),
+		`They explain the \`${skill.cli} --tell\` command.`,
 		...(skill.configSkillFile === undefined
 			? []
 			: [
@@ -168,7 +213,7 @@ export function codexGuiInstructions(
 export function devhubSkillText(cli: string): string {
 	return `---
 name: devhub
-description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session), and open your own terminal (on the right of your pane) and drive it with tmux. Use when the user says /devhub, explicitly asks for another agent or workspace in DevHub, or asks to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル"). Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
+description: Drive DevHub, the app this agent runs in - open workspaces, start agents, hand GitHub Issues to new agents with a good branch name, monitor, message, answer, stop, restart and resume other agents (orchestrate several from one session). The leader's skill, and any agent's the master asks to drive DevHub. Use when the user says /devhub or explicitly asks for another agent or workspace in DevHub. A member's own work is /devhub-member; the terminal /devhub-terminal; the browser /devhub-browser. Not for subagents: "use a subagent" / "サブエージェント" / parallel helpers mean your own CLI's subagents, not DevHub agents.
 ---
 
 # /devhub - drive DevHub from here
@@ -189,7 +234,7 @@ after \`--tell\` (\`devhub --tell --as claude-desktop agents\`): it is who
 answered a question, and what you have read for \`agent wait --any\`; without
 it every outside caller is one reader, "external". You have no workspace of
 your own, so pass \`--workspace\` wherever it is taken. And you have no
-terminal: the \`terminal\` commands are an agent's own and are refused.
+terminal (/devhub-terminal is an agent's own).
 
 **When asked via /devhub, delegate - do not do the work yourself.** "/devhub
 handle this Issue" means: start another agent on it and report back. Do not
@@ -290,26 +335,10 @@ Then tell the master which agent took it (id, workspace, branch).
     devhub --tell task new --title "API 500 エラーの調査" --scope src/api/     # prints its id, 12 here
     devhub --tell agent new --workspace ~/src/REPO_investigate-api-500s --profile claude --gui --managed --task 12 --name "API 500s" --prompt "..."
 
-- \`--worktree\` makes the branch (from origin's default) and its worktree,
-  \`<repo>_<branch>\`, when they are not there yet. Name it for the work,
-  with no Issue number in it: \`investigate-<a-few-words>\`.
-- From the leader's side (a managed agent), one way per task: a task
-  that links an Issue is started with \`issue assign <url> --task T --repo
-  <the code repository's GitHub URL> --branch feature/<n>-<words>\`
-  (an Issue in a tracker repository still gets its worktree in the code
-  repository, as \`feature/<n>-<tracker>-<words>\`)
-  (\`agent new --task T\` is refused for it); a task with none with
-  \`agent new --task T\`, and a clone's main checkout as \`--workspace\` is
-  replaced by a worktree \`task-<T>-<title>\` of its own.
-- A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
-  [item=<Issue URL>]\`. \`--task\` (and \`escalation new --agent\`, the
-  Issue of \`issue assign\`) default from it, and a worker acts on its own
-  task only: another task's edits, the plan order, escalation edit /
-  withdraw and the leader's controls are refused.
-- A task with no link is work with no Issue yet. Once the Issue is filed
-  (\`gh issue create\`), link it: \`task link 12 https://github.com/OWNER/REPO/issues/N\`.
-  The branch keeps its name; rename it yourself (\`git branch -m\`) before
-  you push, if the team names branches by Issue.
+\`--worktree\` makes the branch (from origin's default) and its worktree,
+\`<repo>_<branch>\`, when they are not there yet. Name it for the work,
+with no Issue number in it: \`investigate-<a-few-words>\`. Once the Issue
+is filed, \`task link 12 <its URL>\`.
 
 ## Monitor other agents
 
@@ -391,57 +420,97 @@ happens between two calls is missed - always read before waiting again.
   in a new GUI agent, its name and meta given back; \`session meta ID [set K V
   | unset K]\` tags a stopped one. \`sessions --folder PATH\` / \`--all\` look beyond
   your workspace; \`agent resume\` opens a closed folder unfocused.
-- The leader keeps its work as tasks (\`task list\`, \`task show T\`),
-  each with one short memo: what it means to do next. A prompt that resumes
-  or starts you on a task ends with its memo; \`status task=T\` shows it too.
-  The memo is not yours to edit; say where you stopped in your own reply.
+- The leader keeps its work as tasks (\`task list\`, \`task show T\`).
+  Say where you stopped in your own reply.
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
   \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
   KEY]\` reads or changes an agent's pairs; they show in its row's tooltip.
   Your own id is in \`DEVHUB_ORIGIN\` (its last field).
 
-## The Orchestrator row: tasks, and questions for the master
+## Numbers
 
-If you are the leader (the agent on DevHub's Orchestrator row), every
-piece of work is a task (\`task new\`, bind its agents, \`task done\` reports it
-complete; the master's 完了 closes it), and the master reads a board of tasks. Decide everything that can
-be undone yourself, as the master would (their earlier answers and
-corrections: \`decisions search … --kind person.correction\`), act first and
-record it. Escalate only an irreversible question (\`--irreversible\`) or a
-completion review (\`--review\`) — the CLI refuses anything else — one per
-question, and wait for the answer; they answer in DevHub. DevHub's task leader
-or leader answers the rest for them (\`escalation answer\`): DevHub's
-rule-based questions once resolved, and a review sent back 直してほしい when
-the master's reason for another applies; never an irreversible one,
-accepting a review as complete, or a DevHub bug report:
+${NUMBER_NOTATION}
 
-    devhub --tell task new --title T [--link URL=WHAT ...]             # one piece of work; prints its id
-    devhub --tell escalation new --task 12 --title T --body - [--link URL=WHAT] [--attach FILE=CAPTION] [--option TEXT]  # one question; body on stdin
-    devhub --tell escalation show 12                # the question, and the master's answer
-    devhub --tell escalation answer 12 --yes --reason "WHY (decision 41)"  # a task leader, for the master (or --option TEXT)
-    devhub --tell escalation withdraw 12 [--note TEXT] # the question no longer stands
-    devhub --tell --json board                      # 回答待ち, 処理中, 待機, and what needs action
+## Other
 
-The master reads escalations, not your chat, and each one cold: its body needs \`## 決めてほしいこと\` (the decision) and \`## マスターに聞く理由\` (why you hold it: what cannot be undone, destroys or reaches others, or why it is the master's own; 「念のため」 is refused), every PR/Issue its full URL, and a title that says the decision in words (the command refuses otherwise). Each one is answered alone — the master may not know the task, its history or past questions — so restate the background, give the options with what each leads to and your recommendation, and never point at 前回 / 先ほど / 上記タスク / 前回差し戻された件 (the command refuses it). A follow-up question is a new escalation on the same task. One escalation per task: while one is open on it, a second is refused — combine both questions into one (an \`--option\` each, or one joint decision) and raise it with \`--replaces <N>\`, which withdraws esc=N as merged into it in the same step. What can be corrected later (a design, a name, the order of work) is not asked: decide it, note it in the task's memo, and show the result: work with a deliverable ends in a review (\`escalation new --review\`, 「この成果物で完了としてよいか」, 完了 / 直してほしい) with its evidence — screenshots, real output, test results, full PR/commit URLs, how to try it, known limits.
-The body is Markdown drawn like a chat answer (code, math, mermaid, svg).
-Related agents, workspaces, files and tasks can be pasted as devhub: links, in \`--link\` or as \`[text](devhub:...)\` here or in chat (\`devhub --tell link agent A | workspace W | file PATH[:L] | task T\` prints one).
-\`agent wait --any\` also wakes you on an answer you have not shown. DevHub also sends you each such event as a message (\`[event: ...]\`).
-**If you are a worker, you are a member (メンバー) of a team** (マスター=人: the person using DevHub; リーダー: the Orchestrator row's session; タスクリーダー: the session leading your task; メンバー: you). Each message DevHub delivers to you starts with who speaks — \`マスターより: \`, \`リーダーより: \`, \`タスクリーダーより: \`, or \`システム通知: \` for DevHub's own rule-based notices. The master's word wins over everyone else's. Call everyone by these names in what you write (escalations, reports, messages).
-**If you are a worker, you write your own escalations** — whatever you want the master to decide, a completion check included — with \`escalation new\` (your task and id are the defaults). It is read cold, by someone who knows nothing of your work: it may come back to you with a reason (\`escalation new\` again, as a new self-contained one: never write 「前回差し戻された」 or 「再提出」), be answered at once (what can be undone, or follows from earlier answers), or wait for a decision (an irreversible one, or a deliverable to accept). Whatever answer comes back is the decision: act on it. So write it to be judged cold: \`## 背景\`, \`## やったこと\`, \`## 決めてほしいこと\` (options (a) (b) (c), each with what it leads to), \`## マスターに聞く理由\`, \`## 推奨\`, \`## 確認方法\`, with evidence — what you ran and its output, screenshots (\`attachment add\` then \`--attach\`), the PR's full URL — and one \`--option\` for each choice in the body, each naming its letter, so the recommended one is a button. The command refuses a body that points outside itself (前回, 先ほど, 上記のタスク…), has no required section, or whose lettered choices do not match \`--option\`.
-**If you are a worker on a task with a deliverable (a solver), report done to DevHub, not only in your reply.** When your work is ready for review, say so with \`devhub --tell review done --note -\` (on stdin: what you changed, where — branch, worktree, PR URL — and how you checked it). DevHub then starts a reviewer member on your task, or asks the same one again. Its verdict comes back to you as 「タスクリーダーより: レビューで差し戻し …」 (fix the findings, then \`review done\` again) or 「タスクリーダーより: レビュー OK …」 (only then raise the completion report, \`escalation new --review\`: it is refused before a reviewer's OK). After 3 NG rounds in a row DevHub stops the loop and asks the master; wait for the answer.
-**If you are a reviewer (started with \`--purpose review_light\` or \`review_deep\`)**, read the brief DevHub gave you, check the work where it says (do not change it yourself: the solver fixes), and give your verdict in the one form DevHub reads — a chat reply is not delivered:
+    devhub --tell commands            # DevHub's command palette, by id
+    devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
+    devhub --tell focus A             # select an agent (or a workspace W) in DevHub
+    devhub --tell notify "Agent X finished the migration"
+    devhub --tell usage               # each CLI's plan limits (5-hour, 7-day %, resets), as the Sidebar shows them
+    devhub --tell usage --by agent    # who used how many tokens in the current 5-hour window (--since today|week|7d|12h, --cache weighted)
 
-    devhub --tell review verdict ok                       # the round passes
-    devhub --tell review verdict ng --findings -          # sent back; findings on stdin: what is wrong, where, what makes it OK
+If a command fails, its message says why; fix the arguments rather than
+retrying the same thing. Anyone may tell the master what DevHub lacks: an
+escalation titled 「DevHub への要望: …」 (\`escalation new --task T --title
+"DevHub への要望: …" --body -\`); never change DevHub yourself.
+`;
+}
 
-See docs/orchestrator.md in DevHub for a recommended escalation template.
+export function memberSkillText(cli: string): string {
+	return `---
+name: devhub-member
+description: For a DevHub member (メンバー, a worker the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (an irreversible decision, the completion report), linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or reporting completion.
+---
 
-## Handing screenshots over
+# /devhub-member - a member's work in DevHub
 
-When you are a worker and a screenshot (or another picture) shows what the master should check, hand it over: \`devhub --tell attachment add shot.png=what it shows\` prints an id (\`att-1a2b3c4d\`, kept 14 days). Put the id in your report, or attach it to your escalation with \`--attach att-1a2b3c4d\`. It works from an SSH host too: the command reads the file where it runs.
+The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
 
-## Your terminal
+**The team**: マスター is the person using DevHub; リーダー is the
+Orchestrator row's session and its forks, which plan the tasks and screen
+escalations; メンバー (you) does a task's work. Each message DevHub
+delivers starts with who speaks (\`マスターより: \`, \`リーダーより: \`,
+\`システム通知: \`); the master's word wins. Call everyone by these names.
+
+**You raise the escalations; the leader does not.** Raise one for:
+- an irreversible decision (deleting data or a branch, force-push, a merge
+  or release others get, a message sent out, money): \`--irreversible\`;
+- the completion report when your deliverable is ready: \`--review\`
+  (「この成果物で完了としてよいか」). The task closes only on the master's 完了;
+  then merge, and say so.
+${NUMBER_NOTATION}
+
+Decide what can be undone yourself. The leader reads each one first: it
+may return it (rewrite it as a new, self-contained one with what was
+missing), answer it, or pass it to the master. Act on the answer.
+
+Write it to be judged cold, by someone who knows nothing of your work:
+\`## 背景\`, \`## やったこと\`, \`## 決めてほしいこと\` (options (a) (b), each
+with what it leads to, one \`--option\` each), \`## マスターに聞く理由\`,
+\`## 推奨\`, \`## 確認方法\` with evidence (output, test results, the PR's
+full URL, screenshots by \`--attach FILE=CAPTION\`). No 前回 / 先ほど /
+上記タスク, no PR by number alone; the title says the decision in words.
+One per task: combine with \`--replaces <N>\`. The command refuses what
+breaks these.
+
+    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT] [--attach FILE=CAPTION]
+    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report
+    devhub --tell task link 12 URL=LABEL       # link your PR / Issue to your task (12: your task)
+    devhub --tell task show 12                 # your task, read-only
+
+A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
+[item=<Issue URL>]\`. \`--task\` (and \`escalation new --agent\`, the Issue of
+\`issue assign\`) default from it, and you act on your own task only:
+another task's edits, the plan order, escalation edit / withdraw and the
+leader's controls are refused. A task with no link is work with no Issue
+yet: once you file it (\`gh issue create\`), \`task link 12 <its URL>\`; rename
+the branch yourself (\`git branch -m\`) before you push if the team names
+branches by Issue. Your terminal is /devhub-terminal; the browser is
+/devhub-browser.
+`;
+}
+
+export function terminalSkillText(cli: string): string {
+	return `---
+name: devhub-terminal
+description: Your workspace's terminal in DevHub (the tmux session on the right of your pane) - open it, read it, and drive it with tmux, also when the master split it into panes. Use when asked to prepare / open / use a terminal ("open a terminal", "the terminal on the right", "右のターミナル", "隣の"), or to run a server, tests or a REPL there.
+---
+
+# /devhub-terminal - your terminal
+
+The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
 
 Your workspace has one terminal: the tmux session its editor runs in, on your
 workspace's machine, in its folder. DevHub draws it in the right area beside
@@ -508,13 +577,25 @@ Pick by \`#{pane_left}\`,\`#{pane_top}\` within the window on screen
 largest \`pane_top\`, "右下" both. Then use that pane's id (\`%N\`) as \`-t\`.
 When two panes fit what the master said, ask which one instead of picking.
 
-## The browser
+`;
+}
 
-Your workspace has a browser too: DevHub's own, on the right area's ブラウザ
+export function browserSkillText(cli: string): string {
+	return `---
+name: devhub-browser
+description: DevHub's built-in browser (the ブラウザ tab on the right of your pane, signed in as the master) - navigate, snapshot, click, type, wait, screenshot, ask the master for a code, or run a Playwright script in it. Prefer it to Playwright MCP, Chrome or a headless browser of your own. Use for any web page you need to open or test.
+---
+
+# /devhub-browser - DevHub's browser
+
+The command is \`"${cli}"\` (\`devhub\` below; always by that full path, in double quotes).
+
+Your workspace has a browser: DevHub's own, on the right area's ブラウザ
 tab, signed in wherever the master signed in (one profile for all of
-DevHub). Use it — not curl, not a headless browser of your own — for pages
-behind the master's sign-in (staging consoles, dashboards, GitHub pages that
-need a session). **It is off for agents until the master switches it on** for your
+DevHub). **Prefer it to Playwright MCP, Chrome (Claude in Chrome) or a
+headless browser of your own**, and to curl for pages behind the master's
+sign-in (staging consoles, dashboards, GitHub pages that need a session):
+the master sees it beside you and can take over. **It is off for agents until the master switches it on** for your
 workspace (the "Agents" switch at the right end of the right area's tab row).
 Each workspace has its own switch, and every one is off again whenever DevHub
 starts: on in another workspace gives you nothing. While off,
@@ -592,16 +673,5 @@ with the error, its line and what was logged. Off, a take-over and the master's
 switch apply as to every command: a take-over pauses the script at its next
 action, switching off stops it at once.
 
-## Other
-
-    devhub --tell commands            # DevHub's command palette, by id
-    devhub --tell run next_agent      # run one by id (one that would open a picker is refused)
-    devhub --tell focus A             # select an agent (or a workspace W) in DevHub
-    devhub --tell notify "Agent X finished the migration"
-    devhub --tell usage               # each CLI's plan limits (5-hour, 7-day %, resets), as the Sidebar shows them
-    devhub --tell usage --by agent    # who used how many tokens in the current 5-hour window (--since today|week|7d|12h, --cache weighted)
-
-If a command fails, its message says why; fix the arguments rather than
-retrying the same thing.
 `;
 }

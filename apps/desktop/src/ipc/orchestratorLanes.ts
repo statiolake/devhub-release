@@ -39,7 +39,7 @@ import type {
 	AppSnapshot,
 	WorkspaceSnapshot,
 } from "./appShell.js";
-import { sidebarWorkspaces } from "./appShell.js";
+import { orchestratorsAgent, sidebarWorkspaces } from "./appShell.js";
 import type { OrchestratorBoardWire, TaskWire } from "./contract.js";
 
 export type LaneId = "ask" | "progress" | "waiting" | "closed";
@@ -153,7 +153,7 @@ export function orchestratorItems(
 	// Every agent the orchestrator runs is under its row: Scratch never is
 	// managed, but an agent of the orchestrator's in it is drawn here, in
 	// Scratch's item, and Scratch's own row keeps the person's.
-	const managed = sides.scratch.agents.some((agent) => agent.managed === true)
+	const managed = sides.scratch.agents.some(orchestratorsAgent)
 		? [...sides.managed, sides.scratch]
 		: sides.managed;
 	const helpers: OrchestratorItem[] =
@@ -172,13 +172,14 @@ export function orchestratorItems(
 		kind: "workspace",
 		key: `workspace:${workspace.id}`,
 		workspace,
-		// Its managed agents: an agent of the person's own in it is drawn
-		// among the person's rows (`holdsOwnAgents`), and is not the
-		// orchestrator's work.
+		// The orchestrator's agents in it: an agent of the person's own, or
+		// one in direct mode, is drawn among the person's rows
+		// (`holdsOwnAgents`), and is not the orchestrator's work.
 		lane: laneOf(
 			workspace.agents.filter(
 				(agent) =>
-					agent.id !== snapshot.orchestratorAgentId && agent.managed === true,
+					agent.id !== snapshot.orchestratorAgentId &&
+					orchestratorsAgent(agent),
 			),
 			workspace.id,
 			board,

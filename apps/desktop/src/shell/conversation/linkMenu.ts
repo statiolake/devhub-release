@@ -141,7 +141,7 @@ function under(element: Element): { x: number; y: number } {
 export function urlMenu(
   url: string,
   ports: {
-    readonly openExternalUrl: (url: string) => Promise<void>;
+    readonly openLink: (url: string) => Promise<void>;
     readonly copyText: (text: string) => Promise<void>;
   },
 ): readonly LinkMenuItem[] {
@@ -149,7 +149,7 @@ export function urlMenu(
     {
       id: "open",
       label: "Open in Browser",
-      run: () => ports.openExternalUrl(url),
+      run: () => ports.openLink(url),
     },
     {
       id: "copy-link",

@@ -42,16 +42,16 @@ describe("[orchestrator] settings", () => {
     const read = interpretConfig({
       agents: gui,
       orchestrator: {
-        purposes: { chore: "claude", handler: ["codex", "claude"] },
+        purposes: { chore: "claude", solver: ["codex", "claude"] },
       },
     });
     expect(read.orchestrator.purposes).toEqual({
       chore: ["claude"],
-      handler: ["codex", "claude"],
+      solver: ["codex", "claude"],
     });
     expect(read.orchestrator.usage_limit_percent).toBe(90);
     expect(configDocument(read)["orchestrator"]).toMatchObject({
-      purposes: { chore: "claude", handler: ["codex", "claude"] },
+      purposes: { chore: "claude", solver: ["codex", "claude"] },
     });
     expect(interpretConfig(configDocument(read)).orchestrator.purposes).toEqual(
       read.orchestrator.purposes,
@@ -65,16 +65,16 @@ describe("[orchestrator] settings", () => {
     expect(() =>
       interpretConfig({
         agents: gui,
-        orchestrator: { purposes: { handler: ["claude", "nope-profile"] } },
+        orchestrator: { purposes: { solver: ["claude", "nope-profile"] } },
       }),
     ).toThrow(
-      /invalid_orchestrator_purpose at orchestrator\.purposes\.handler/u,
+      /invalid_orchestrator_purpose at orchestrator\.purposes\.solver/u,
     );
     // The orchestrator's side starts GUI agents only.
     expect(() =>
       interpretConfig({
         agents: { default_presentation: "tui" },
-        orchestrator: { purposes: { handler: "claude" } },
+        orchestrator: { purposes: { solver: "claude" } },
       }),
     ).toThrow(/invalid_orchestrator_purpose/u);
     expect(() =>
@@ -107,11 +107,47 @@ describe("[orchestrator] settings", () => {
     );
   });
 
-  it("names every purpose with a fixed fallback chain that starts at itself and ends at handler", () => {
+  it("refuses [orchestrator] delivery: every delivery is a fork of the leader", () => {
+    for (const delivery of ["fork", "scratch"])
+      expect(() => interpretConfig({ orchestrator: { delivery } })).toThrow(
+        /retired_orchestrator_delivery at orchestrator\.delivery/u,
+      );
+    expect(
+      configDocument(interpretConfig({}))["orchestrator"],
+    ).not.toHaveProperty("delivery");
+  });
+
+  it("refuses [orchestrator] review: every fork returns its summary to the main leader", () => {
+    for (const review of ["on", "off"])
+      expect(() => interpretConfig({ orchestrator: { review } })).toThrow(
+        /retired_orchestrator_review at orchestrator\.review/u,
+      );
+  });
+
+  it("refuses the handler purpose: leaders are forks on the leader's model", () => {
+    expect(() =>
+      interpretConfig({
+        agents: { default_presentation: "gui" },
+        orchestrator: { purposes: { handler: "claude" } },
+      }),
+    ).toThrow(
+      /retired_orchestrator_handler at orchestrator\.purposes\.handler/u,
+    );
+  });
+
+  it("takes a profile of any kind for gate_checker: it is not a fork", () => {
+    expect(
+      interpretConfig({
+        agents: { default_presentation: "gui" },
+        orchestrator: { purposes: { gate_checker: ["codex", "claude"] } },
+      }).orchestrator.purposes,
+    ).toEqual({ gate_checker: ["codex", "claude"] });
+  });
+
+  it("names every purpose with a fixed fallback chain that starts at itself; every chain ends at solver", () => {
     expect([...PURPOSES]).toEqual([
       "quick_text",
       "gate_checker",
-      "handler",
       "chore",
       "research",
       "solver",
@@ -121,14 +157,18 @@ describe("[orchestrator] settings", () => {
     for (const purpose of PURPOSES) {
       const chain = PURPOSE_FALLBACK[purpose];
       expect(chain[0]).toBe(purpose);
-      expect(chain.at(-1)).toBe("handler");
     }
-    expect(PURPOSE_FALLBACK.review_light).toEqual([
-      "review_light",
-      "review_deep",
-      "solver",
-      "handler",
-    ]);
+    for (const purpose of PURPOSES)
+      expect(PURPOSE_FALLBACK[purpose].at(-1)).toBe("solver");
+    expect(PURPOSE_FALLBACK).toEqual({
+      quick_text: ["quick_text", "chore", "solver"],
+      gate_checker: ["gate_checker", "chore", "solver"],
+      chore: ["chore", "solver"],
+      research: ["research", "solver"],
+      solver: ["solver"],
+      review_light: ["review_light", "review_deep", "solver"],
+      review_deep: ["review_deep", "solver"],
+    });
     expect(DEFAULT_WORKER_PURPOSE).toBe("solver");
     expect(WORKER_PURPOSES).toEqual(
       expect.arrayContaining(["solver", "review_light", "review_deep"]),
@@ -145,20 +185,31 @@ describe("[orchestrator] settings", () => {
         profile: `p-${purpose}`,
         purpose,
       });
-    // Unset review_light goes to review_deep, then solver, then handler.
+    // Unset review_light goes to review_deep, then solver.
     expect(
       pickPurposeProfile(
-        { review_deep: ["deep"], solver: ["s"], handler: ["h"] },
+        { review_deep: ["deep"], solver: ["s"] },
         "review_light",
       ),
     ).toMatchObject({ profile: "deep", purpose: "review_deep" });
-    expect(
-      pickPurposeProfile({ solver: ["s"], handler: ["h"] }, "review_light"),
-    ).toMatchObject({ profile: "s", purpose: "solver" });
-    expect(pickPurposeProfile({ handler: ["h"] }, "research")).toMatchObject({
-      profile: "h",
-      purpose: "handler",
+    expect(pickPurposeProfile({ solver: ["s"] }, "review_light")).toMatchObject(
+      { profile: "s", purpose: "solver" },
+    );
+    expect(pickPurposeProfile({ solver: ["s"] }, "research")).toMatchObject({
+      profile: "s",
+      purpose: "solver",
     });
+    expect(pickPurposeProfile({ solver: ["s"] }, "quick_text")).toMatchObject({
+      profile: "s",
+      purpose: "solver",
+    });
+    expect(pickPurposeProfile({ solver: ["s"] }, "gate_checker")).toMatchObject(
+      {
+        profile: "s",
+        purpose: "solver",
+      },
+    );
+    expect(pickPurposeProfile({}, "gate_checker")).toEqual({ kind: "unset" });
     // A fallback's plan comes before the purpose's own paid route.
     expect(
       pickPurposeProfile(
@@ -199,7 +250,7 @@ describe("[orchestrator] settings", () => {
     const purposes = {
       quick_text: ["luna", "haiku"],
       chore: ["haiku"],
-      handler: ["sonnet"],
+      solver: ["sonnet"],
       research: ["opus"],
     };
     expect(pickPurposeProfile(purposes, "quick_text")).toEqual({
@@ -216,7 +267,7 @@ describe("[orchestrator] settings", () => {
     ]);
     expect(
       pickPurposeProfile(purposes, "quick_text", (id) => limits.get(id)),
-    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "handler" });
+    ).toEqual({ kind: "profile", profile: "sonnet", purpose: "solver" });
     const none = pickPurposeProfile(purposes, "chore", () => ({
       provider: "claude",
       why: "its CLI is not installed",
@@ -229,21 +280,19 @@ describe("[orchestrator] settings", () => {
       skipped: [{ profile: "haiku", unusable: limits.get("haiku") }],
       until: 1_000,
     });
-    expect(pickPurposeProfile({}, "handler")).toEqual({ kind: "unset" });
-    expect(purposeProfile({ handler: ["sonnet"] }, "research")).toBe("sonnet");
-    expect(purposeProfile({ handler: ["sonnet"] }, "quick_text")).toBe(
-      "sonnet",
-    );
+    expect(pickPurposeProfile({}, "solver")).toEqual({ kind: "unset" });
+    expect(purposeProfile({ solver: ["sonnet"] }, "research")).toBe("sonnet");
+    expect(purposeProfile({ solver: ["sonnet"] }, "quick_text")).toBe("sonnet");
   });
 
-  it("fixes which purpose a delivery runs on: a gate check alone gate_checker, anything else handler", () => {
+  it("fixes which purpose a delivery runs on: a gate check alone gate_checker, anything else the leader's own model", () => {
     expect(deliveryPurpose(["gate.check"])).toBe("gate_checker");
     expect(deliveryPurpose(["gate.check", "gate.check"])).toBe("gate_checker");
-    expect(deliveryPurpose(["gate.check", "task.needs_handling"])).toBe(
-      "handler",
-    );
-    expect(deliveryPurpose(["human.answered"])).toBe("handler");
-    expect(deliveryPurpose(["timer.review_plan"])).toBe("handler");
+    expect(
+      deliveryPurpose(["gate.check", "task.needs_handling"]),
+    ).toBeUndefined();
+    expect(deliveryPurpose(["human.answered"])).toBeUndefined();
+    expect(deliveryPurpose(["timer.review_plan"])).toBeUndefined();
   });
 
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
@@ -830,8 +879,8 @@ describe("auto_off: the nightly switch's window", () => {
     expect(autoOffDue(early, at(5, 30))).toBe(at(5));
   });
 
-  it("is nothing when disabled, and on by default", () => {
-    expect(DEFAULT_ORCHESTRATOR.auto_off).toEqual(NIGHT);
+  it("is nothing when disabled, and off by default", () => {
+    expect(DEFAULT_ORCHESTRATOR.auto_off).toEqual({ ...NIGHT, enabled: false });
     const off = { ...NIGHT, enabled: false };
     expect(autoOffDue(off, at(22))).toBeUndefined();
     expect(nextAutoOffAt(off, at(12))).toBeUndefined();
@@ -864,6 +913,6 @@ describe("auto_off: the nightly switch's window", () => {
     });
     expect(
       (document["orchestrator"] as Record<string, unknown>)["auto_off"],
-    ).toEqual({ from: "21:00" });
+    ).toEqual({ enabled: true, from: "21:00" });
   });
 });

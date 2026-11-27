@@ -464,9 +464,25 @@ describe.skipIf(TMUX === undefined || NVIM === undefined)(
           encoding: "utf8",
           timeout: 5_000,
         }).trim();
+      // A quit is run by the request itself, not typed with `--remote-send`:
+      // typed keys wait in Neovim's input behind the jump's own request, so
+      // the old Neovim could take the file and only then quit — a `:q` that
+      // came after the jump, not before it. Neovim ends while answering, so
+      // the request fails with the channel closed by its peer.
+      const quit = (commands: readonly string[]) => {
+        try {
+          nvim(["--remote-expr", `execute(${JSON.stringify(commands)})`]);
+        } catch {
+          // The channel closed: it quit.
+        }
+      };
       const ends: readonly (() => void)[] = [
-        () => nvim(["--remote-send", "<Esc>:q!<CR>"]),
-        () => nvim(["--remote-send", "<Esc>:enew<CR>ix<Esc>:qa!<CR>"]),
+        () => {
+          quit(["q!"]);
+        },
+        () => {
+          quit(["enew", "call setline(1, 'x')", "qa!"]);
+        },
         () =>
           process.kill(Number(nvim(["--remote-expr", "getpid()"])), "SIGKILL"),
         () => {

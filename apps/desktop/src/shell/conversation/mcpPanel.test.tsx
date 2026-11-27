@@ -37,7 +37,7 @@ function actions(): McpPanelActions & {
     signInInput: vi.fn(() => Promise.resolve()),
     cancelSignIn: vi.fn(() => Promise.resolve()),
     dismissSignIn: vi.fn(() => Promise.resolve()),
-    openExternalUrl: vi.fn(() => Promise.resolve()),
+    openLink: vi.fn(() => Promise.resolve()),
     reportFailure: vi.fn(),
   };
 }
@@ -214,7 +214,7 @@ describe("a sign-in in the MCP panel", () => {
     expect(screen.getByText("Signing in to linear…")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: URL });
     fireEvent.click(link);
-    expect(calls.openExternalUrl).toHaveBeenCalledWith(URL);
+    expect(calls.openLink).toHaveBeenCalledWith(URL);
     expect(
       screen.getByText(
         "localhost:43117 on this Mac is forwarded to build-box while the sign-in runs, so the browser's redirect reaches it.",

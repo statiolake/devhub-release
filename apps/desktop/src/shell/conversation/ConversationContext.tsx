@@ -60,7 +60,7 @@ export interface ConversationActions {
   readonly showContextMenu: (
     request: ContextMenuRequestWire,
   ) => Promise<string | undefined>;
-  readonly openExternalUrl: (url: string) => Promise<void>;
+  readonly openLink: (url: string) => Promise<void>;
   /**
    * A link's menu's Copy Link or Copy Path (`linkMenu.ts`): `text` on the
    * clipboard, through main, which says so in a short notice.

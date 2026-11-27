@@ -109,7 +109,7 @@ function mount(collapsed: boolean) {
     reopenEditorLocally,
     reopenEditorInContainer,
     continueAgent,
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace,
     reportFailure: vi.fn(),

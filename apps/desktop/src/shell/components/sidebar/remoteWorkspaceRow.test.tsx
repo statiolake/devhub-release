@@ -55,7 +55,7 @@ function mount(
 ) {
   const value = {
     dispatch: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),

@@ -13,8 +13,9 @@
  * pull requests), `links_closed`, `gate_overdue` — the last four whatever
  * the task waits on — and `blocked_no_gate` (its cards blocked, no open
  * gate, no agent of it at work: 処理中 wins). A task whose cards hold it (`cardsStateOf`: blocked, or only
- * parked / not the person's / closed) is 待機, so never `not_blocked` —
- * and only that: `ci_failing`, `unresolved_comments`, `links_closed`,
+ * parked / not the person's) is 待機, so never `not_blocked` —
+ * and only that (all cards closed is no hold: `not_blocked` says to raise
+ * the completion report): `ci_failing`, `unresolved_comments`, `links_closed`,
  * `gate_overdue` hold whatever its state, and `blocked_no_gate` whatever it is but 処理中. Its delivery makes the task 確認待ち. Its own line does not count toward
  * the queues here, or the line would silence itself.
  *
@@ -39,6 +40,7 @@
 
 import type { CardClass, CardsState } from "../../model/cardTree.js";
 import { agentAtWork } from "../../model/domain.js";
+import { injected } from "../../model/injectedTexts.js";
 import { isUnconfirmed, taskStateOf } from "../../model/taskState.js";
 import type { TaskStatus } from "../../model/tasks.js";
 import {
@@ -179,11 +181,6 @@ export interface InvariantTask {
 	/** Its open escalations, by id. */
 	readonly escalations: readonly number[];
 	/**
-	 * What was before it in the plan, all satisfied (`task=12 完了`,
-	 * `gate=3 met (…)`): what freed it, told when `task.needs_handling` begins.
-	 */
-	readonly freedBy?: readonly string[];
-	/**
 	 * Its place in the agent start queue (`Task.queuedStart`), when a start
 	 * of it is queued: 処理待ち (`taskStateOf`).
 	 */
@@ -191,7 +188,7 @@ export interface InvariantTask {
 	/** 処理中 by the queue book (an admitted start too); absent: read off its agents. */
 	readonly atWork?: boolean;
 	/**
-	 * A handler (fork or scratch) is on a delivery about it now, other than
+	 * A handler (a fork) is on a delivery about it now, other than
 	 * its own `task.needs_handling` line: 確認中.
 	 */
 	readonly handling?: boolean;
@@ -429,7 +426,9 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				? []
 				: [`ws=${agent.ws}`, ...pullFacts(agent.pull)],
 		),
-		`esc=${task.escalations.length === 0 ? "none" : task.escalations.join(",")}`,
+		task.escalations.length === 0
+			? "no escalation"
+			: task.escalations.map((one) => `!${String(one)}`).join(","),
 	];
 	// The tasks.
 	for (const task of tasks) {
@@ -472,11 +471,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					? undefined
 					: `実行中 ${String(input.slots.running)}/${String(input.slots.limit)}`;
 			onset.push(
-				...(task.freedBy === undefined || task.freedBy.length === 0
-					? []
-					: [
-							`前に置いたものがすべて満たされて実行できるようになった (${task.freedBy.join("、")})`,
-						]),
 				on.length === 0
 					? "担当のエージェントがいない"
 					: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}:${agent.stopping ? "stopping" : agent.status}`).join(", ")}) が止まった`,
@@ -488,17 +482,28 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
 							: `実行枠が空いていて、待ち行列でこのタスクの番になった (${slots})`,
 			);
-			resolve.push(
-				`not_blocked: ${
-					on.length === 0
-						? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id}、前のエージェントを続けるなら agent resume task=${id})`
-						: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume task=${id}) か、付け替える (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})`
-				}。もう要らなければ task done ${id} --note "<結果か理由>"${
-					task.voidGates === undefined || task.voidGates.length === 0
-						? ""
-						: `。満たす者 (--by) がこのタスクかその後のタスクのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 待っても誰も満たさないので待たずに進める)`
-				}。解決: 担当のどれかが作業中になるか、起動を預けるか、ゲートかエスカレーションで待つ形にするか、タスクが完了する`,
-			);
+			if (task.cards?.state.kind === "closed")
+				resolve.push(
+					injected("cards_closed", {
+						ID: id,
+						WHO:
+							on.length === 0
+								? ""
+								: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) に`,
+					}),
+				);
+			else
+				resolve.push(
+					`not_blocked: ${
+						on.length === 0
+							? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id}、前のエージェントを続けるなら agent resume %${id})`
+							: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume %${id}) か、付け替える (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})`
+					}。もう要らなければ task done ${id} --note "<結果か理由>"${
+						task.voidGates === undefined || task.voidGates.length === 0
+							? ""
+							: `。満たす者 (--by) がこのタスクかその後のタスクのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 待っても誰も満たさないので待たずに進める)`
+					}。解決: 担当のどれかが作業中になるか、起動を預けるか、ゲートかエスカレーションで待つ形にするか、タスクが完了する`,
+				);
 		}
 		// Its own pull requests: every one of its cards (its lane set,
 		// whatever their class: only `not_blocked` is silenced by a held
@@ -541,7 +546,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				`自分の PR のチェックが失敗している (${failing.map((one) => `${one.ref}${one.pull.head === undefined ? "" : ` head ${one.pull.head.slice(0, 7)}`}`).join("、")})`,
 			);
 			resolve.push(
-				`ci_failing: 担当エージェントに失敗したチェックを読ませて直させる (agent send / agent resume task=${id}、いなければ agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})。解決: 各 PR の head のチェックが通る`,
+				`ci_failing: 担当エージェントに失敗したチェックを読ませて直させる (agent send / agent resume %${id}、いなければ agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})。解決: 各 PR の head のチェックが通る`,
 			);
 		}
 		if (running.length > 0)
@@ -892,6 +897,18 @@ export class InvariantWatch {
 		}
 		episode.step = 2;
 		return "escalate";
+	}
+
+	/**
+	 * 「リトライ」 on its rule's escalation: the subject's ladder back at
+	 * its onset, as a new edge, so it is said again.
+	 */
+	restart(event: OrchestratorEvent): void {
+		const one = this.#find(event);
+		const episode = one === undefined ? undefined : this.#episodes.get(one.key);
+		if (episode === undefined) return;
+		episode.edge += 1;
+		episode.step = 0;
 	}
 
 	/** The subject a state is about, as it stands now. */

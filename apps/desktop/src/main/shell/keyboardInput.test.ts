@@ -134,6 +134,7 @@ function host(zoomActs = true) {
 		terminalNeedsAgent: record("terminalNeedsAgent"),
 		terminalNeedsAgentView: record("terminalNeedsAgentView"),
 		switchSideTab: record("switchSideTab"),
+		toggleSideReview: record("toggleSideReview"),
 		toggleSideTerminal: record("toggleSideTerminal"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),

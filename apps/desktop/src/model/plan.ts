@@ -226,12 +226,12 @@ export function gateRef(id: number): NodeRef {
   return `g${String(id)}` as NodeRef;
 }
 
-/** `12`, `#12`, `t12`, `task=12` a task; `g3`, `gate=3` a gate. */
+/** `12`, `#12`, `t12`, `%12` a task; `g3`, `gate=3` a gate. */
 export function parseNodeRef(text: string): NodeRef | undefined {
   const trimmed = text.trim();
   const gate = /^(?:g|gate=)(\d{1,9})$/u.exec(trimmed);
   if (gate !== null && Number(gate[1]) >= 1) return gateRef(Number(gate[1]));
-  const task = /^(?:#|t|T|task=)?(\d{1,9})$/u.exec(trimmed);
+  const task = /^(?:%|#|t|T|task=)?(\d{1,9})$/u.exec(trimmed);
   if (task !== null && Number(task[1]) >= 1) return taskRef(Number(task[1]));
   return undefined;
 }
@@ -244,9 +244,11 @@ export function isTaskRef(ref: NodeRef): boolean {
   return ref.startsWith("t");
 }
 
-/** `task=12` or `gate=3`, as a line says it. */
+/** `%12` or `gate=3`, as a line says it. */
 export function refWords(ref: NodeRef): string {
-  return `${isTaskRef(ref) ? "task" : "gate"}=${String(refId(ref))}`;
+  return isTaskRef(ref)
+    ? `%${String(refId(ref))}`
+    : `gate=${String(refId(ref))}`;
 }
 
 export function estimateMs(estimate: Estimate | undefined): number {
@@ -529,8 +531,8 @@ export class Plan {
       const ids = new Set(own.map(refId));
       if (gate.by.kind === "task" && ids.has(gate.by.task))
         return gate.by.task === refId(after)
-          ? `its satisfier (--by task=${String(gate.by.task)}) is the task it holds`
-          : `its satisfier (--by task=${String(gate.by.task)}) comes after the task it holds (task=${String(refId(after))})`;
+          ? `its satisfier (--by %${String(gate.by.task)}) is the task it holds`
+          : `its satisfier (--by %${String(gate.by.task)}) comes after the task it holds (%${String(refId(after))})`;
     }
     return undefined;
   }
@@ -542,7 +544,7 @@ export class Plan {
    * have **no card** (a plain task); a card not read yet refuses. It takes
    * `cmd:`, `time:`, `external:` and `changed:`, the last only on an Issue
    * or pull request outside the held tasks' own lane sets (waiting on our
-   * own change is not waiting). A `--by task=X` whose waits (X's gates and
+   * own change is not waiting). A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
    * task is refused: nobody would ever satisfy it. Checked when a gate is
    * added or put before more work; afterwards the cards are kept
@@ -567,11 +569,13 @@ export class Plan {
       if (cards === undefined) continue;
       for (const key of cards.laneSet) own.add(key);
       if (cards.unread.length > 0)
-        return `task=${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
+        return `%${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
       if (cards.state.kind === "workable")
-        return `task=${String(task)} has a workable card (open, assigned to the person, in no blocked or quiet lane): it is driven, not waited on`;
+        return `%${String(task)} has a workable card (open, assigned to the person, in no blocked or quiet lane): it is driven, not waited on`;
+      if (cards.state.kind === "closed")
+        return `%${String(task)}'s cards are all closed: it is not blocked — have its completion report raised (escalation new --review)`;
       if (cards.state.kind === "held")
-        return `task=${String(task)} is not blocked: its cards are ${heldWords(cards.state.why)} (waiting by itself, with no gate)`;
+        return `%${String(task)} is not blocked: its cards are ${heldWords(cards.state.why)} (waiting by itself, with no gate)`;
     }
     for (const condition of gate.conditions) {
       if (condition.kind === "changed") {
@@ -591,7 +595,7 @@ export class Plan {
   }
 
   /**
-   * Why gate `id`'s `--by task=X` would never be satisfied: X waits (its
+   * Why gate `id`'s `--by %X` would never be satisfied: X waits (its
    * predecessors, gates and their satisfiers, transitively) on a task the
    * gate holds.
    */
@@ -617,7 +621,7 @@ export class Plan {
       for (const ref of next) {
         if (ref === gateRef(gate.id)) continue;
         if (isTaskRef(ref) && want.has(refId(ref)))
-          return `its satisfier (--by task=${String(gate.by.task)}) itself waits on task=${String(refId(ref))}, which the gate holds: nobody would ever satisfy it`;
+          return `its satisfier (--by %${String(gate.by.task)}) itself waits on %${String(refId(ref))}, which the gate holds: nobody would ever satisfy it`;
         if (!seen.has(ref)) {
           seen.add(ref);
           todo.push(ref);
@@ -1141,12 +1145,3 @@ export function checkEdge(plan: Plan, from: NodeRef, to: NodeRef): void {
       `${refWords(to)} after ${refWords(from)} makes a cycle: ${cycle.map(refWords).join(" → ")} (each would wait on the next for ever).`,
     );
 }
-
-/**
- * A place in the plan order (`task new --rank-at N`, `--rank-before T`,
- * `--rank-after T`): 1-based `at`, or next to an open task.
- */
-export type PlanRank =
-  | { readonly at: number }
-  | { readonly before: number }
-  | { readonly after: number };

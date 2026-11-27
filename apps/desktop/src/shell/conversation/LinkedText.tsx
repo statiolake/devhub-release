@@ -1,7 +1,8 @@
 /**
  * Text from the conversation with its links drawn: each file path that names
  * a file (`pathLinks.tsx`) and each GitHub Issue or pull request reference
- * (`issueLinks.tsx`), found in one pass over it (`textLinks.ts`).
+ * (`issueLinks.tsx`) — and, in prose, each `%12` and `!12` (`RefLink.tsx`) —
+ * found in one pass over it (`textLinks.ts`).
  *
  * Drawn wherever the Agent points at something: its prose and inline code
  * once its block has settled, a tool call's title and its output, and a
@@ -13,10 +14,21 @@
 import { useMemo, type ReactNode } from "react";
 import { IssueLink } from "./issueLinks";
 import { PathLink } from "./pathLinks";
+import { RefLink } from "./RefLink";
 import { linkSpans } from "./textLinks";
 
-export function LinkedText({ text }: { readonly text: string }) {
-  const spans = useMemo(() => linkSpans(text), [text]);
+/**
+ * `sigils`: also `%12` (a task) and `!12` (an escalation), `RefLink.tsx` —
+ * in an Agent's prose only, not in code or a command's output.
+ */
+export function LinkedText({
+  text,
+  sigils = false,
+}: {
+  readonly text: string;
+  readonly sigils?: boolean;
+}) {
+  const spans = useMemo(() => linkSpans(text, { sigils }), [text, sigils]);
   if (spans.length === 0) return <>{text}</>;
   const parts: ReactNode[] = [];
   let at = 0;
@@ -28,6 +40,10 @@ export function LinkedText({ text }: { readonly text: string }) {
         <PathLink key={span.start} candidate={span}>
           {shown}
         </PathLink>
+      ) : span.kind === "task" || span.kind === "escalation" ? (
+        <RefLink key={span.start} kind={span.kind} id={span.id}>
+          {shown}
+        </RefLink>
       ) : (
         <IssueLink key={span.start} reference={span}>
           {shown}

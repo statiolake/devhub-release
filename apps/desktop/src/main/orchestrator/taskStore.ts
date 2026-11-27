@@ -27,7 +27,6 @@
  * to one open task at most), writes and tells.
  */
 
-import type { TaskReview } from "../../model/reviewLoop.js";
 import type { LinkPlace } from "../../model/tasks.js";
 import {
 	existsSync,
@@ -38,6 +37,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+	acceptsReview,
 	EscalationError,
 	isPending,
 	resolveEscalation,
@@ -104,6 +104,13 @@ import {
 	type Ownership,
 } from "../../model/plan.js";
 import {
+	defaultPriority,
+	PriorityError,
+	priorityOrder,
+	resolvePriority,
+	type PriorityPlace,
+} from "../../model/priority.js";
+import {
 	activateWaiting,
 	releaseScreened,
 	answerInFile,
@@ -124,14 +131,11 @@ export interface NewPlannedTask extends NewTask {
 	/** Its own deadline (`--deadline`), epoch ms. */
 	readonly deadline?: number;
 	/**
-	 * Where it goes in the plan order (`--rank-at N`, `--rank-before T`,
-	 * `--rank-after T`); absent: at the end.
+	 * Its priority (`--priority V`, `--priority-before T`,
+	 * `--priority-after T`); absent: below the lowest open task.
 	 */
-	readonly rank?: PlanRank;
+	readonly priority?: PriorityPlace;
 }
-
-export type { PlanRank } from "../../model/plan.js";
-import type { PlanRank } from "../../model/plan.js";
 
 /** A gate as `task gate new` asks for one. */
 export interface NewGate {
@@ -268,22 +272,12 @@ function laneGateIds(parsed: unknown): number[] {
 }
 
 /**
- * Where the store's closed escalations go (`OrchestratorService`: the
- * decision log). Once one is set, the store keeps only the pending
- * escalations: each one that closes is recorded here and removed, in the
- * same change.
- */
-export interface ClosedEscalations {
-	/** Each escalation that closed, as it closed; called before it leaves. */
-	record(closed: readonly Escalation[]): void;
-	/** Task `taskId`'s closed escalations, oldest first. */
-	of(taskId: number): readonly Escalation[];
-}
-
-/**
- * `file` without its closed escalations. A waiting one's `after` loses
+ * `file` without its closed escalations: the store holds the questions
+ * still asked, nothing of the past ones. A waiting one's `after` loses
  * those that were answered (satisfied); a withdrawn one stays named, so
- * `activateWaiting` withdraws what rested on it, as before.
+ * `activateWaiting` withdraws what rested on it, as before. A completion
+ * report the master answered leaves its verdict on its task
+ * (`Task.lastReview`), what `task done` reads.
  */
 export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
@@ -294,10 +288,32 @@ export function withoutClosed(file: TasksFile): {
 	const answered = new Set(
 		closed.filter((one) => one.answer !== undefined).map((one) => one.id),
 	);
+	const reviews = new Map<number, Escalation>();
+	for (const one of closed)
+		if (one.review === true && one.answer !== undefined) {
+			const seen = reviews.get(one.taskId);
+			if (seen === undefined || seen.answer!.at <= one.answer.at)
+				reviews.set(one.taskId, one);
+		}
 	return {
 		closed,
 		file: {
 			...file,
+			tasks:
+				reviews.size === 0
+					? file.tasks
+					: file.tasks.map((task) => {
+							const review = reviews.get(task.id);
+							return review === undefined
+								? task
+								: {
+										...task,
+										lastReview: {
+											escalation: review.id,
+											accepted: acceptsReview(review, review.answer!.markdown),
+										},
+									};
+						}),
 			escalations: file.escalations
 				.filter(isPending)
 				.map((one) =>
@@ -320,93 +336,39 @@ function afterWithout(
 }
 
 /**
- * Where the store's done tasks go (`OrchestratorService`: the decision
- * log). Once one is set, a done task nothing open still reads is recorded
- * here and removed, in the same change (`withoutDone`).
+ * `file` without the tasks `gone`: each takes its edges and its place in
+ * the queue with it — an edge from it is satisfied, one into it ends at
+ * something no longer held.
  */
-export interface ClosedTasks {
-	/** Each done task let go, as it was; called before it leaves. */
-	record(done: readonly Task[]): void;
-	/** Done task `id` from the record, once it has left. */
-	of(id: number): Task | undefined;
+export function withoutTasks(
+	file: TasksFile,
+	gone: ReadonlySet<number>,
+): TasksFile {
+	if (gone.size === 0) return file;
+	const held = (ref: NodeRef) => !isTaskRef(ref) || !gone.has(refId(ref));
+	return {
+		...file,
+		tasks: file.tasks.filter((one) => !gone.has(one.id)),
+		edges: file.edges.filter((edge) => held(edge.from) && held(edge.to)),
+	};
 }
 
 /**
- * `file` without the done tasks nothing open reads any more. A done task
- * stays while an open task or a gate comes after it (its finish is what
- * frees them: `freedBy`, a gate's armed time), while a gate names it or
- * one of its agents as its satisfier, or while a question is still pending
- * on it. A task let go takes its edges and its place in the queue with it:
- * an edge from it was satisfied, one into it ends at something finished.
+ * `file` without its done tasks, at once: the store holds exactly the
+ * open work, what the board shows. A done predecessor is satisfied, so
+ * its edges go with it.
  */
-export function withoutDone(file: TasksFile): {
-	readonly file: TasksFile;
-	readonly closed: readonly Task[];
-} {
-	const open = new Set<number>();
-	for (const one of file.tasks) if (one.done === undefined) open.add(one.id);
-	if (open.size === file.tasks.length) return { file, closed: [] };
-	const kept = new Set<number>();
-	for (const edge of file.edges)
-		if (
-			isTaskRef(edge.from) &&
-			(!isTaskRef(edge.to) || open.has(refId(edge.to)))
-		)
-			kept.add(refId(edge.from));
-	const satisfierAgents = new Set<string>();
-	for (const gate of file.gates)
-		if (gate.by.kind === "task") kept.add(gate.by.task);
-		else if (gate.by.kind === "agent") satisfierAgents.add(gate.by.agentId);
-	for (const one of file.escalations) if (isPending(one)) kept.add(one.taskId);
-	const closed = file.tasks.filter(
-		(one) =>
-			one.done !== undefined &&
-			!kept.has(one.id) &&
-			!one.agents.some((agent) => satisfierAgents.has(agent.agentId)),
+export function withoutDone(file: TasksFile): TasksFile {
+	return withoutTasks(
+		file,
+		new Set(
+			file.tasks.filter((one) => one.done !== undefined).map((one) => one.id),
+		),
 	);
-	if (closed.length === 0) return { file, closed };
-	const gone = new Set(closed.map((one) => one.id));
-	const held = (ref: NodeRef) => !isTaskRef(ref) || !gone.has(refId(ref));
-	return {
-		closed,
-		file: {
-			...file,
-			tasks: file.tasks.filter((one) => !gone.has(one.id)),
-			edges: file.edges.filter((edge) => held(edge.from) && held(edge.to)),
-			...(file.queue === undefined
-				? {}
-				: { queue: file.queue.filter((id) => !gone.has(id)) }),
-		},
-	};
 }
 
 export class TaskStore {
 	#file: TasksFile;
-	/** Where closed escalations go; unset, they stay (a store on its own: tests). */
-	#closed: ClosedEscalations | undefined;
-
-	/**
-	 * Closed escalations recorded in `history` and removed from now on —
-	 * those in the file already too, once, now.
-	 */
-	keepClosedIn(history: ClosedEscalations): void {
-		this.#closed = history;
-		if (this.#file.escalations.some((one) => !isPending(one)))
-			this.#commit(this.#file);
-	}
-
-	/** Where done tasks go; unset, they stay (a store on its own: tests). */
-	#done: ClosedTasks | undefined;
-
-	/**
-	 * Done tasks recorded in `history` and removed from now on, once
-	 * nothing open reads them (`withoutDone`) — those in the file already
-	 * too, once, now.
-	 */
-	keepDoneIn(history: ClosedTasks): void {
-		this.#done = history;
-		if (withoutDone(this.#file).closed.length > 0) this.#commit(this.#file);
-	}
 	/** Which items are the person's, as GitHub was last read. */
 	#assignedToMe: Ownership | undefined;
 
@@ -481,7 +443,14 @@ export class TaskStore {
 					migrated: `lane gates are gone: ${laneGates.map((id) => `gate=${String(id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
 				};
 			}
-			return { store: new TaskStore(path, io, file), refused: undefined };
+			const store = new TaskStore(path, io, file);
+			// Done tasks and closed questions kept from before leave now.
+			if (
+				file.tasks.some((one) => one.done !== undefined) ||
+				file.escalations.some((one) => !isPending(one))
+			)
+				store.#commit(file);
+			return { store, refused: undefined };
 		} catch (error: unknown) {
 			if (
 				!(
@@ -560,29 +529,23 @@ export class TaskStore {
 		return this.#file.escalations;
 	}
 
-	/**
-	 * Task `id`: held, or done and let go, from its record (`keepDoneIn`).
-	 * `tasks()` is the held ones alone: what every pass over the board reads.
-	 */
+	/** Task `id`, open: the store holds no other. */
 	task(id: number): Task | undefined {
-		return this.#file.tasks.find((one) => one.id === id) ?? this.closedTask(id);
+		return this.#file.tasks.find((one) => one.id === id);
 	}
 
 	/**
-	 * Done task `id`, let go of: ids are given in order (`nextTask`), so one
-	 * below the counter that the store no longer holds was done and removed.
+	 * Whether `id` was a task that is gone now (done, or dropped): ids are
+	 * given in order (`nextTask`), so one below the counter that the store
+	 * no longer holds is finished.
 	 */
-	closedTask(id: number): Task | undefined {
-		if (
-			this.#done === undefined ||
-			!Number.isInteger(id) ||
-			id < 1 ||
-			id >= this.#file.nextTask
-		)
-			return undefined;
-		return this.#file.tasks.some((one) => one.id === id)
-			? undefined
-			: this.#done.of(id);
+	wasFinished(id: number): boolean {
+		return (
+			Number.isInteger(id) &&
+			id >= 1 &&
+			id < this.#file.nextTask &&
+			!this.#file.tasks.some((one) => one.id === id)
+		);
 	}
 
 	/** The one with `id`, or the sentence that says there is none. */
@@ -590,9 +553,37 @@ export class TaskStore {
 		const found = this.task(id);
 		if (found === undefined)
 			throw new EscalationError(
-				`there is no task #${String(id)}. Run 'devhub --tell task list'.`,
+				this.wasFinished(id)
+					? `%${String(id)} is finished (done, or dropped): DevHub keeps only open tasks. Run 'devhub --tell task list'.`
+					: `there is no %${String(id)}. Run 'devhub --tell task list'.`,
 			);
 		return found;
+	}
+
+	/**
+	 * Tasks `ids` dropped (not done): gone with their edges, their queue
+	 * place and their pending questions withdrawn first, so nothing is left
+	 * resting on them.
+	 */
+	drop(ids: readonly number[], why: string, now: number): void {
+		const gone = new Set(ids.filter((id) => this.task(id) !== undefined));
+		if (gone.size === 0) return;
+		this.#commit(
+			withoutTasks(
+				activateWaiting(
+					{
+						...this.#file,
+						escalations: this.#file.escalations.map((one) =>
+							gone.has(one.taskId) && isPending(one)
+								? withdrawEscalation(one, why, now)
+								: one,
+						),
+					},
+					now,
+				),
+				gone,
+			),
+		);
 	}
 
 	escalation(id: number): Escalation | undefined {
@@ -604,7 +595,7 @@ export class TaskStore {
 		if (found === undefined)
 			throw new EscalationError(
 				this.wasClosed(id)
-					? `esc=${String(id)} is already closed: nothing changed (its question and answer are in the decision log: decisions search esc=${String(id)}).`
+					? `!${String(id)} is already closed: nothing changed (DevHub keeps only open escalations).`
 					: `there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
 		return found;
@@ -659,6 +650,16 @@ export class TaskStore {
 		);
 	}
 
+	/** The DevHub version the leader last started on (`TasksFile.devhubVersion`). */
+	get devhubVersion(): string | undefined {
+		return this.#file.devhubVersion;
+	}
+
+	setDevhubVersion(version: string): void {
+		if (version === this.#file.devhubVersion) return;
+		this.#commit({ ...this.#file, devhubVersion: version });
+	}
+
 	/** When the last review went to the orchestrator (`TasksFile.reviewedAt`). */
 	get reviewedAt(): number | undefined {
 		return this.#file.reviewedAt;
@@ -669,64 +670,41 @@ export class TaskStore {
 		this.#commit({ ...this.#file, reviewedAt: at });
 	}
 
-	/** The run queue's order as the orchestrator set it (`TasksFile.queue`). */
-	get queue(): readonly number[] {
-		return this.#file.queue ?? [];
-	}
-
 	/**
-	 * The plan order: every open task, once — the one priority list the run
-	 * queue and the graph's roots read. What
-	 * `task order` and `task new --rank-…` set first, then any open task not
-	 * placed yet (made before the list was kept), by id.
+	 * The plan order: every open task once, highest priority first
+	 * (`model/priority.ts`) — the one order the run queue, the checks, the
+	 * lists and the graph's roots read.
 	 */
 	get planOrder(): readonly number[] {
-		const open = this.#file.tasks
-			.filter((one) => one.done === undefined)
-			.map((one) => one.id);
-		const isOpen = new Set(open);
-		const placed = new Set(
-			(this.#file.queue ?? []).filter((id) => isOpen.has(id)),
-		);
-		return [
-			...placed,
-			...open.filter((id) => !placed.has(id)).sort((a, b) => a - b),
-		];
-	}
-
-	/** Where `rank` puts a new task in `order`: its index; refused on a task not in it. */
-	#rankIndex(order: readonly number[], rank: PlanRank | undefined): number {
-		if (rank === undefined) return order.length;
-		if ("at" in rank) {
-			if (!Number.isInteger(rank.at) || rank.at < 1)
-				throw new PlanError(`--rank-at takes a position from 1.`);
-			return Math.min(order.length, rank.at - 1);
-		}
-		const id = "before" in rank ? rank.before : rank.after;
-		const at = order.indexOf(id);
-		if (at < 0)
-			throw new PlanError(
-				`task #${String(id)} is not an open task: there is no place next to it.`,
-			);
-		return "before" in rank ? at : at + 1;
+		return priorityOrder(this.#file.tasks);
 	}
 
 	/**
-	 * `task order T1 T2 …`: these to the front of the run queue, in this
-	 * order; the rest keep theirs after them. Refused on a task that is not
-	 * open.
+	 * `task priority T V` (or `--before` / `--after` an open task): task
+	 * `id`'s priority set; refused on a done task or a value another open
+	 * task holds (naming free ones next to it). The value set.
 	 */
-	orderQueue(ids: readonly number[]): readonly number[] {
-		for (const id of ids) {
-			const task = this.requireTask(id);
-			if (task.done !== undefined)
-				throw new PlanError(`task #${String(id)} is done: it is in no queue.`);
+	setPriority(id: number, place: PriorityPlace): number {
+		const task = this.requireTask(id);
+		if (task.done !== undefined)
+			throw new PlanError(`%${String(id)} is done: it has no priority.`);
+		const value = this.#priority(id, place);
+		this.#commit({
+			...this.#file,
+			tasks: this.#file.tasks.map((one) =>
+				one.id === id ? { ...one, priority: value } : one,
+			),
+		});
+		return value;
+	}
+
+	#priority(id: number | undefined, place: PriorityPlace): number {
+		try {
+			return resolvePriority(this.#file.tasks, id, place);
+		} catch (error) {
+			if (error instanceof PriorityError) throw new PlanError(error.message);
+			throw error;
 		}
-		const front = [...new Set(ids)];
-		const rest = this.planOrder.filter((one) => !front.includes(one));
-		const queue = [...front, ...rest];
-		this.#commit({ ...this.#file, queue });
-		return queue;
 	}
 
 	/** Called after every change, once it is on disk. */
@@ -751,14 +729,15 @@ export class TaskStore {
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
 		const id = this.#file.nextTask;
-		const order = [...this.planOrder];
-		order.splice(this.#rankIndex(order, request.rank), 0, id);
-		const made = createTask(id, request, now);
+		const priority =
+			request.priority === undefined
+				? defaultPriority(this.#file.tasks)
+				: this.#priority(undefined, request.priority);
+		const made = { ...createTask(id, request, now), priority };
 		let file: TasksFile = {
 			...this.#file,
 			nextTask: id + 1,
 			tasks: [...this.#file.tasks, made],
-			queue: order,
 		};
 		file = withEdges(
 			file,
@@ -818,7 +797,7 @@ export class TaskStore {
 			return;
 		}
 		if (task.done !== undefined)
-			throw new PlanError(`task #${String(id)} is done: it starts nothing.`);
+			throw new PlanError(`%${String(id)} is done: it starts nothing.`);
 		this.#replace({ ...task, queuedStart: start });
 	}
 
@@ -835,43 +814,9 @@ export class TaskStore {
 			return;
 		}
 		if (task.done !== undefined)
-			throw new PlanError(
-				`task #${String(id)} is done: there is nothing to pin.`,
-			);
+			throw new PlanError(`%${String(id)} is done: there is nothing to pin.`);
 		if (task.pinned === true) return;
 		this.#replace({ ...task, pinned: true });
-	}
-
-	/**
-	 * Task `id`'s review loop (`Task.review`, `model/reviewLoop.ts`): set,
-	 * or dropped. Not a change of its substance: no rev.
-	 */
-	setReview(id: number, review: TaskReview | undefined): Task {
-		const task = this.requireTask(id);
-		if (review === undefined) {
-			if (task.review === undefined) return task;
-			const { review: _dropped, ...rest } = task;
-			return this.#replace(rest);
-		}
-		if (task.done !== undefined)
-			throw new PlanError(
-				`task #${String(id)} is done: its review loop is closed.`,
-			);
-		return this.#replace({ ...task, review });
-	}
-
-	/** What the bound agent `agentId` of task `id` was started for (`--purpose`). */
-	setAgentPurpose(id: number, agentId: string, purpose: string): void {
-		const task = this.task(id);
-		if (task === undefined) return;
-		const entry = task.agents.find((one) => one.agentId === agentId);
-		if (entry === undefined || entry.purpose === purpose) return;
-		this.#replace({
-			...task,
-			agents: task.agents.map((one) =>
-				one.agentId === agentId ? { ...one, purpose } : one,
-			),
-		});
 	}
 
 	markDeadlineEscalated(id: number, escalation: number): void {
@@ -885,14 +830,14 @@ export class TaskStore {
 
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
 	addEdges(requested: readonly PlanEdge[], now: number): void {
-		// After a done task let go of: satisfied already, nothing to hold.
+		// After a finished task: satisfied already, nothing to hold.
 		// Before one: refused, as before any done task.
 		const letGo = (ref: NodeRef) =>
-			isTaskRef(ref) && this.closedTask(refId(ref)) !== undefined;
+			isTaskRef(ref) && this.wasFinished(refId(ref));
 		for (const edge of requested)
 			if (letGo(edge.to))
 				throw new PlanError(
-					`task #${String(refId(edge.to))} is done: nothing can come before it now.`,
+					`%${String(refId(edge.to))} is done: nothing can come before it now.`,
 				);
 		const edges = requested.filter((edge) => !letGo(edge.from));
 		if (edges.length === 0) return;
@@ -944,15 +889,12 @@ export class TaskStore {
 	requireGate(id: number): Gate {
 		const found = this.gate(id);
 		if (found === undefined) {
-			const met = this.#file.tasks
-				.flatMap((task) => task.history ?? [])
-				.find((one) => one.gate === id && one.emptied !== true);
-			const emptied = (this.#file.emptiedGates ?? []).find(
+			const emptied = (this.#file.emptiedGates ?? []).findLast(
 				(one) => one.gate === id,
 			);
 			throw new PlanError(
-				met !== undefined
-					? `gate=${String(id)} was met (${met.how}) and deleted: a met gate holds nothing. To wait again, add a new gate (task gate new).`
+				emptied?.how !== undefined
+					? `gate=${String(id)} was met (${emptied.how}) and deleted: a met gate holds nothing. To wait again, add a new gate (task gate new).`
 					: emptied !== undefined
 						? `gate=${String(id)} 「${emptied.words}」 was deleted as empty: it held nothing (what it was before was done, or no longer after it). To wait again, add a new gate (task gate new).`
 						: `there is no gate=${String(id)}. Run 'devhub --tell task plan'.`,
@@ -981,7 +923,7 @@ export class TaskStore {
 			request.by ?? (timesOnly ? { kind: "clock" } : undefined);
 		if (by === undefined)
 			throw new GateConditionError(
-				"a gate names who satisfies it: --by agent=<id>, --by task=<t>, or a party outside DevHub (--by 'upstream maintainer'; never the person — ask them with an escalation). Nobody driving it is what leaves work waiting for ever.",
+				"a gate names who satisfies it: --by agent=<id>, --by %<t>, or a party outside DevHub (--by 'upstream maintainer'; never the person — ask them with an escalation). Nobody driving it is what leaves work waiting for ever.",
 			);
 		if (by.kind === "clock" && !timesOnly)
 			throw new GateConditionError(
@@ -1020,7 +962,7 @@ export class TaskStore {
 	}
 
 	/**
-	 * A gate met: deleted from the plan, its record on each task after it
+	 * A gate met: deleted from the plan, its record on the file
 	 * (`withGateMet`); a task it alone held is a root. Returned as it was
 	 * met, for the reply. Unknown (met and deleted already): refused.
 	 */
@@ -1295,14 +1237,7 @@ export class TaskStore {
 		id: number,
 		among?: (agent: TaskAgent) => boolean,
 	): TaskAgentPick | undefined {
-		const closed = this.#closed?.of(id) ?? [];
-		return pickTaskAgent(
-			this.requireTask(id),
-			closed.length === 0
-				? this.#file.escalations
-				: [...closed, ...this.#file.escalations],
-			among,
-		);
+		return pickTaskAgent(this.requireTask(id), this.#file.escalations, among);
 	}
 
 	// --- escalations ---------------------------------------------------------------
@@ -1329,7 +1264,7 @@ export class TaskStore {
 			this.#file,
 			request,
 			now,
-			{ ...options, closedTask: (id) => this.closedTask(id) },
+			{ ...options, finished: (id) => this.wasFinished(id) },
 		);
 		this.#commit(file);
 		return { escalation, withdrawn };
@@ -1412,6 +1347,25 @@ export class TaskStore {
 		const next = {
 			...was,
 			repeats: { count: (was.repeats?.count ?? 1) + 1, lastAt: at },
+		};
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return next;
+	}
+
+	/** A rule's escalation, its transcript read after it was raised: appended to its body. */
+	appendToEscalation(id: number, markdown: string): Escalation {
+		const was = this.requireEscalation(id);
+		const next = {
+			...was,
+			question: {
+				...was.question,
+				markdown: `${was.question.markdown}${markdown}`,
+			},
 		};
 		this.#commit({
 			...this.#file,
@@ -1517,24 +1471,9 @@ export class TaskStore {
 			...withoutEmptyGates(file, latestMoment(file), this.#file),
 			version: TASKS_FILE_VERSION,
 		};
-		// Closed ones go to their record and leave: the store holds the
-		// questions still asked, the decision log the past ones.
-		if (this.#closed !== undefined) {
-			const pruned = withoutClosed(next);
-			if (pruned.closed.length > 0) {
-				this.#closed.record(pruned.closed);
-				next = pruned.file;
-			}
-		}
-		// Done tasks nothing open reads go to their record and leave: the
-		// store holds the work still open.
-		if (this.#done !== undefined) {
-			const pruned = withoutDone(next);
-			if (pruned.closed.length > 0) {
-				this.#done.record(pruned.closed);
-				next = pruned.file;
-			}
-		}
+		// Closed questions and done tasks leave at once: the store holds the
+		// questions still asked and the work still open, what the board shows.
+		next = withoutDone(withoutClosed(next).file);
 		this.#file = next;
 		if (this.path !== undefined) {
 			if (this.io.later === undefined) this.flush(true);

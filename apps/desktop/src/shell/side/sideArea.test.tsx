@@ -18,9 +18,11 @@ import type {
 import { SideArea } from "./SideApp";
 
 beforeAll(() => {
-  // The toolbar listens for Cmd+L on the page's bridge.
+  // The toolbar listens for Cmd+L on the page's bridge, the tab row for
+  // the review's count.
   (window as unknown as { devhub: unknown }).devhub = {
     onFocusAddress: () => () => undefined,
+    onReview: () => () => undefined,
   };
   globalThis.ResizeObserver ??= class {
     observe(): void {}

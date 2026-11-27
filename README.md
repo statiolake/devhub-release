@@ -229,7 +229,7 @@ devhub --tell agents [--workspace W] [--meta K=V]...  # id, name, kind, status a
 devhub --tell agent status A                          # one agent in detail (--json: a stable schema)
 devhub --tell agent new --workspace W --profile P --gui|--tui --managed|--unmanaged [--name N] [--prompt TEXT|-] [--meta K=V]... [--task T]   # Cmd+Q c
 devhub --tell agent manage A | agent unmanage A       # under the orchestrator's management, or not
-devhub --tell status task=T|ITEM|A                    # one subject's whole state: a task, an item (owner/repo#N, URL) or an agent (--json)
+devhub --tell status %T|ITEM|A                    # one subject's whole state: a task, an item (owner/repo#N, URL) or an agent (--json)
 devhub --tell agent rename A NAME | agent rename A --clear   # the row menu's Rename… (--clear: DevHub's label again)
 devhub --tell agent meta A [set KEY VALUE | unset KEY]      # an agent's own key/value pairs
 devhub --tell issue actions                           # Issue actions: id, label, wording (and none)
@@ -403,8 +403,7 @@ agent a screen of its own — a board of its **tasks** and the questions it
 asks the person, and events DevHub sends it — with `devhub --tell task`,
 `escalation`, `board` and `orchestrator` to drive it. A task is DevHub's
 internal ticket for one piece of work: a title, 0..n links (Issues, pull
-requests, anything), the agents bound to it with their sessions, one memo
-of what is next, and a status — 待機 (parked, with what it waits
+requests, anything), the agents bound to it with their sessions, and a status — 待機 (parked, with what it waits
 for), 処理中, or 回答待ち while a question on it is open — until `task done`.
 An escalation is one question to the person on a task, and their answer
 (`escalation new --task T`); a follow-up is a new one, and nothing proceeds
@@ -414,13 +413,13 @@ every managed agent is bound to a task; every open item assigned to you on
 the registered Projects (an Issue or a pull request card: one thing to
 DevHub; none registered, none) is linked by a task — and says each subject
 that breaks it as a state of its own type, a short paragraph that stands
-alone — what it is, what to do and what settles it, `[task.needs_handling[not_blocked]] task=12「…」 ws=web — 担当 … が止まった。… 対応が必要 (not_blocked)。…`
+alone — what it is, what to do and what settles it, `[task.needs_handling[not_blocked]] %12「…」 ws=web — 担当 … が止まった。… 対応が必要 (not_blocked)。…`
 — at once, each line to a fork of its own,
 once on its onset — a handler pass that moves nothing gets one retry, then DevHub raises an escalation to you. Tasks wait in a
-run queue (`task order`) for one of `max_running` slots (5; a task
+run queue (descending task priority, `task priority`) for one of `max_running` slots (5; a task
 awaiting an answer takes none); every half hour while a task is open and
-something moved, a plan review has it re-check the plan and re-sort the
-queue; at night (20:00–05:00, every hour) it switches itself off; the
+something moved, a plan review has it re-check the plan and its
+priorities; at night (20:00–05:00, every hour) it switches itself off; the
 person's answers
 go at once, as typed. At
 every start DevHub also gives the orchestrator its own short charter — drive

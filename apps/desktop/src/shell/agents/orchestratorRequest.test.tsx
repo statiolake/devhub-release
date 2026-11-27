@@ -23,11 +23,22 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
 import { popupOpen } from "../popups";
 
+// jsdom lays nothing out, so there is nothing for a node's popover to watch
+// its pane's size by.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
 let openComposer: (() => void) | undefined;
 window.devhub = {
-  openExternalUrl: vi.fn(() => Promise.resolve()),
+  openLink: vi.fn(() => Promise.resolve()),
   setOrchestratorMode,
   sendOrchestratorRequest,
   onOpenOrchestratorRequest: (listener: () => void) => {

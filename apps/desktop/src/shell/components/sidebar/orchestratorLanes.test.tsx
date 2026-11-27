@@ -221,7 +221,7 @@ beforeEach(() => {
 function contextValue(value: OrchestratorBoardWire): SidebarValue {
   return {
     dispatch: dispatched,
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     closeWorkspace: closed,
     reportFailure: vi.fn(),
     retry: vi.fn(),
@@ -560,6 +560,50 @@ describe("the Orchestrator row's group", () => {
     expect(managedRow).not.toHaveAttribute("aria-expanded");
     expect(managedRow.querySelector("[role=group]")).toBeNull();
     expect(button("own:review")).not.toBeNull();
+  });
+
+  it("draws an agent the person is in direct mode with among the person's rows, selected and focused across the move, and back when it ends", () => {
+    const value = snapshot({ context: { kind: "agent", agentId: "p1" } });
+    const direct = (on: boolean) =>
+      ({
+        ...value,
+        workspaces: value.workspaces.map((one) =>
+          one.id === "review"
+            ? {
+                ...one,
+                agents: one.agents.map((each) =>
+                  on ? { ...each, direct: true } : each,
+                ),
+              }
+            : one,
+        ),
+      }) as unknown as AppSnapshot;
+    const view = mount(direct(false));
+    const rowOf = (id: string) =>
+      button(id)!.closest<HTMLElement>("[role=treeitem]")!;
+    const ownerOf = (id: string) =>
+      rowOf(id).parentElement!.closest<HTMLElement>("[role=treeitem]")!;
+    expect(button("own:review")).toBeNull();
+    button("agent:p1")!.focus();
+
+    view.update(direct(true), board());
+    // Among the person's rows, with the Workspace there too; nothing of it
+    // left under the Orchestrator row.
+    expect(ownerOf("agent:p1")).toBe(rowOf("own:review"));
+    expect(ownerOf("agent:p1")).toHaveAttribute("aria-level", "1");
+    expect(orchestratorItem()).not.toContainElement(button("agent:p1"));
+    expect(rowOf("agent:p1").querySelector(".agent-row")).toHaveClass(
+      "is-selected",
+    );
+    expect(focused()).toBe("agent:p1");
+
+    view.update(direct(false), board());
+    expect(button("own:review")).toBeNull();
+    expect(orchestratorItem()).toContainElement(button("agent:p1"));
+    expect(rowOf("agent:p1").querySelector(".agent-row")).toHaveClass(
+      "is-selected",
+    );
+    expect(focused()).toBe("agent:p1");
   });
 
   it("with nothing under it is today's one row: no disclosure, no count, not expandable", () => {

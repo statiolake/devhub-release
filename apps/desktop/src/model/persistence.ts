@@ -564,8 +564,8 @@ export interface WorkspaceStateRecord {
   pinned?: boolean;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
-  /** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
-  side_tab?: "browser";
+  /** Its right area is on ブラウザ or レビュー (`model/sideArea.ts`); absent: ターミナル. */
+  side_tab?: "browser" | "review";
 }
 
 export interface NavigationState {
@@ -1490,9 +1490,9 @@ export function hydrateModel(
         : { share: state.split.side_share }),
       tabs: new Map(
         state.workspaces.flatMap((record) =>
-          record.side_tab === "browser"
-            ? [[parseWorkspaceId(record.workspace_id), "browser" as const]]
-            : [],
+          record.side_tab === undefined
+            ? []
+            : [[parseWorkspaceId(record.workspace_id), record.side_tab]],
         ),
       ),
     });
@@ -1609,9 +1609,9 @@ export function stateFromSnapshot(
       last_agent_id: workspace.lastAgentId,
       ...(workspace.managed ? { managed: true } : {}),
       ...(workspace.pinned ? { pinned: true } : {}),
-      ...(workspace.sideTab === "browser"
-        ? { side_tab: "browser" as const }
-        : {}),
+      ...(workspace.sideTab === "terminal"
+        ? {}
+        : { side_tab: workspace.sideTab }),
       lifecycle: lifecycleFrom(workspace.state),
       agents: workspace.agents.map((agent) => ({
         agent_id: agent.id,
@@ -2134,8 +2134,8 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    ...(object["side_tab"] === "browser"
-      ? { side_tab: "browser" as const }
+    ...(object["side_tab"] === "browser" || object["side_tab"] === "review"
+      ? { side_tab: object["side_tab"] }
       : {}),
   };
 }

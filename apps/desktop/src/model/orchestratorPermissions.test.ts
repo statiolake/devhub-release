@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
   GRANT_HEAD,
-  grantAllowedTools,
   grantMessage,
   permissionProblem,
   withGrant,
@@ -30,9 +29,6 @@ describe("orchestrator permissions", () => {
       expect(permissionProblem(op)).toBeDefined();
     const grant = grantMessage(["agent stop", "pr merge"])!;
     expect(grant).not.toContain("devhub --tell pr merge");
-    expect(grantAllowedTools(["agent stop", "pr merge"])).toEqual([
-      "Bash(devhub --tell agent stop:*)",
-    ]);
   });
 
   it("puts the grant after the message once, and nothing when none is granted", () => {
@@ -61,13 +57,13 @@ describe("orchestrator permissions", () => {
     ).not.toContain(GRANT_HEAD);
   });
 
-  it("adds the grant as Claude permission rules", () => {
+  it("adds no Claude permission rules: auto mode's classifier still judges each call", () => {
     const skilled = withOrchestratorSkill(
-      { kind: "claude", args: [] },
-      { root: "/r", skillFile: "/r/s", permissions: ["agent stop", "task"] },
+      { kind: "claude", args: [] as readonly string[] },
+      { root: "/r", skillFile: "/r/s" },
     );
-    expect(skilled.args).toContain(
-      "--allowedTools=Bash(devhub --tell agent stop:*),Bash(devhub --tell task:*)",
+    expect(skilled.args.some((arg) => arg.startsWith("--allowedTools"))).toBe(
+      false,
     );
   });
 });

@@ -4,36 +4,48 @@ import { CHARTER_ROLES, charterFor } from "./orchestratorCharter.js";
 import { orchestratorSkillText } from "./orchestratorSkill.js";
 import {
 	answererOf,
-	completionRejectedMessage,
 	LEADER,
-	DIRECT_ENTER,
-	DIRECT_LEAVE,
+	directEnterMessage,
+	directLeaveMessage,
 	decidedMessage,
-	memoAppended,
+	missingEscalationMessage,
 	recommendationTakenMessage,
 	returnedMessage,
+	reviewCommentMessage,
+	reviewSubmittedMessage,
 	SYSTEM_NOTICE,
 	spoken,
-	TASK_LEADER,
 	MASTER,
 	VAGUE_FRAMINGS,
 	WORKER_SPEAKERS,
 	wordsAnswerMessage,
 } from "./workerMessages.js";
 
+const REVIEW_COMMENT = {
+	id: 1,
+	path: "src/a.ts",
+	side: "new",
+	start: 3,
+	end: 4,
+	quote: "+const a = 1;\n+const b = 2;",
+	body: "名前を変える",
+	kind: "comment",
+	state: "pending",
+} as const;
+
 /** Every text DevHub itself puts into a worker's conversation, and who it says speaks. */
 const WORKER_BOUND: Record<string, readonly [string, string]> = {
-	DIRECT_ENTER: [SYSTEM_NOTICE, DIRECT_ENTER],
-	DIRECT_LEAVE: [SYSTEM_NOTICE, DIRECT_LEAVE],
+	directEnter: [SYSTEM_NOTICE, directEnterMessage()],
+	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
+	missingEscalation: [
+		SYSTEM_NOTICE,
+		missingEscalationMessage({ id: 4, title: "完了確認" }),
+	],
 	recommendationTaken: [
 		MASTER,
 		recommendationTakenMessage(1, "移行", "A にする", "PR を閉じた"),
 	],
 	wordsAnswer: [MASTER, wordsAnswerMessage(2, "名前", "B で", "(b)")],
-	completionRejected: [
-		MASTER,
-		completionRejectedMessage(4, "完了確認", "エラー文を日本語に"),
-	],
 	decidedByRouter: [
 		LEADER,
 		decidedMessage(
@@ -46,7 +58,7 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		),
 	],
 	decidedByHandler: [
-		TASK_LEADER,
+		LEADER,
 		decidedMessage(
 			answererOf("handler"),
 			3,
@@ -57,18 +69,16 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 		),
 	],
 	returned: [LEADER, returnedMessage(5, "確認", "根拠がない")],
-	agentSendByHandler: [
-		TASK_LEADER,
-		spoken(
-			TASK_LEADER,
-			memoAppended(
-				"続けて",
-				{ id: 6, title: "ログイン" },
-				"11/26 10:00",
-				"次は E2E",
-			),
-		),
+	reviewComment: [MASTER, reviewCommentMessage("/w", REVIEW_COMMENT)],
+	reviewQuestion: [
+		MASTER,
+		reviewCommentMessage("/w", { ...REVIEW_COMMENT, kind: "question" }),
 	],
+	reviewSubmitted: [
+		MASTER,
+		reviewSubmittedMessage("/w", "全体に良い", [REVIEW_COMMENT]),
+	],
+	agentSendByHandler: [LEADER, spoken(LEADER, "続けて")],
 };
 
 const PREFIX = new RegExp(
@@ -88,7 +98,7 @@ describe("worker-bound texts", () => {
 	}
 
 	it("only the master's own words are said as the master's", () => {
-		// DevHub, the leader and a task leader never speak in the person's name.
+		// DevHub, the leader and a leader never speak in the person's name.
 		for (const kind of ["router", "handler"] as const)
 			expect(answererOf(kind)).not.toBe(MASTER);
 		expect(returnedMessage(1, "t", "w").startsWith(`${MASTER}より`)).toBe(
@@ -122,6 +132,14 @@ describe("model-facing prose calls everyone by role", () => {
 		orchestratorSkill: orchestratorSkillText("devhub"),
 		devhubSkill: devhubSkillText("devhub"),
 	};
+	for (const [name, text] of Object.entries(texts))
+		it(`${name} calls no one タスクリーダー: every fork is リーダー`, () => {
+			expect(text).not.toContain("タスクリーダー");
+		});
+	it("says every orchestrator-side speaker is リーダー", () => {
+		expect(WORKER_SPEAKERS).not.toContain("タスクリーダー");
+		expect(answererOf("handler")).toBe(LEADER);
+	});
 	for (const [name, text] of Object.entries(texts))
 		it(`${name} has no old names outside its glossary line`, () => {
 			const bad = text

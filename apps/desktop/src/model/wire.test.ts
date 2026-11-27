@@ -129,6 +129,7 @@ function projectWorkspace(state: WorkspaceState) {
     "ready",
     () => undefined,
     () => undefined,
+    () => false,
   ).workspaces[0]!.state;
 }
 
@@ -138,6 +139,7 @@ function projectClose(close: WorkspaceClose) {
     "ready",
     () => undefined,
     () => undefined,
+    () => false,
   ).workspaces[0]!.close;
 }
 
@@ -147,6 +149,7 @@ function projectControl(state: AgentControlState) {
     "ready",
     () => undefined,
     () => undefined,
+    () => false,
   ).workspaces[0]!.agents[0]!.controlState;
 }
 
@@ -217,6 +220,7 @@ describe("a Workspace's close across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     ).workspaces[0]!;
     expect(projected.state).toEqual({
       kind: "unavailable",
@@ -282,6 +286,7 @@ describe("the order the projection puts the rows in", () => {
       "ready",
       (id) => (id === A || id === W ? "/a" : undefined),
       () => undefined,
+      () => false,
     ).workspaces;
 
   it("says which group each row is in, so nobody has to work it out twice", () => {
@@ -330,6 +335,7 @@ describe("the path a row shows", () => {
       "ready",
       () => undefined,
       (at) => home(at.kind === "ssh" ? at.host : "local"),
+      () => false,
     ).workspaces[0]!;
   }
 
@@ -417,6 +423,7 @@ describe("a name somebody gave an Agent, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     ).workspaces[0]!.agents[0]!;
 
   it("says named when somebody named it", () => {
@@ -549,6 +556,7 @@ describe("how an Agent is shown, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     );
     expect(shown.workspaces[0]!.agents[0]!.model).toBe("haiku");
     const none = snapshotWire(
@@ -556,6 +564,7 @@ describe("how an Agent is shown, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     );
     expect(none.workspaces[0]!.agents[0]).not.toHaveProperty("model");
   });
@@ -570,6 +579,7 @@ describe("how an Agent is shown, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     ).workspaces[0]!.agents[0]!;
     expect(shown.presentation).toBe("gui");
   });
@@ -765,6 +775,7 @@ describe("an Agent's terminal, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     );
     expect(wire.sideShown).toBe(true);
     expect(wire.sideShare).toBe(0.3);
@@ -782,6 +793,7 @@ describe("an Agent's terminal, across the wire", () => {
       "ready",
       () => undefined,
       () => undefined,
+      () => false,
     );
     expect(wire.sideShown).toBeUndefined();
     expect(wire.sideShare).toBeUndefined();

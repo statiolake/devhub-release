@@ -7,14 +7,14 @@
  * as the person's permission — they come from the system side, not from the
  * person — and so refused the charter's own work (`agent stop`, `agent new`,
  * `escalation answer`) as "Destructive or Unwanted Actions". DevHub therefore
- * says the person's permission in the person's place, in two ways:
+ * says the person's permission in the person's place (`grantMessage`): fixed
+ * words, built only from this list, put in the first user message of every
+ * orchestrator session it starts (the router's start, each fork's delivery). It says the person set it and DevHub puts it there for
+ * them.
  *
- * - **The grant** (`grantMessage`): fixed words, built only from this list,
- *   put in the first user message of every orchestrator session it
- *   starts (the router's start, each fork's and scratch handler's delivery).
- *   It says the person set it and DevHub puts it there for them.
- * - **Permission rules** (`grantAllowedTools`): each entry as Claude's
- *   `--allowedTools "Bash(devhub --tell <entry>:*)"`, for what a rule can say.
+ * Not as `--allowedTools` rules: the devhub CLI has dangerous commands too
+ * (driving the browser), so the classifier still judges each call, the grant
+ * in hand.
  *
  * Nothing irreversible is ever granted (`permissionProblem`): deleting data
  * or branches, force-pushing, merges, releases and deploys that reach other
@@ -43,7 +43,6 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "decisions",
   "orchestrator",
   "workspace open",
-  "attachment add",
   "link agent",
 ];
 
@@ -125,13 +124,4 @@ export function withGrant(
   const grant = grantMessage(permissions);
   if (grant === undefined || text.includes(GRANT_HEAD)) return text;
   return `${text}\n\n---\n\n${grant}`;
-}
-
-/** Claude's `--allowedTools` rules for the granted entries. */
-export function grantAllowedTools(
-  permissions: readonly string[],
-): readonly string[] {
-  return grantedPermissions(permissions).map(
-    (entry) => `Bash(devhub --tell ${entry}:*)`,
-  );
 }

@@ -247,6 +247,10 @@ export interface SettingsConfigWire {
 		readonly usageLimitPercent: number;
 		readonly eventPrompt: string;
 		readonly initPrompt: string | undefined;
+		/** `worker_guide`: the person's policy for choosing members, in words. */
+		readonly workerGuide: string | undefined;
+		/** `[orchestrator.texts]`: injected texts replaced by name. */
+		readonly texts: Readonly<Record<string, string>>;
 		/** Event type patterns (`github.*`, `!agent.started`). */
 		readonly events: readonly string[];
 		/** `devhub --tell` operations the orchestrator may run unasked (`agent stop`). */
@@ -258,10 +262,6 @@ export interface SettingsConfigWire {
 		readonly maxRunning: number;
 		/** DevHub forks the orchestrator's session for each delivery (`fork_deliveries`). */
 		readonly forkDeliveries: boolean;
-		/** `delivery`: fork the router's session, or a fresh one per delivery. */
-		readonly delivery: "fork" | "scratch";
-		/** `review`: the main session reviews scratch handlers' decisions. */
-		readonly review: "on" | "off";
 		/** `[orchestrator.auto_off]`: off at every hour on the hour in the window. */
 		readonly autoOff: {
 			readonly enabled: boolean;
@@ -494,7 +494,11 @@ export type SettingsDiagnosticCodeWire =
 	| "retired_orchestrator_profile"
 	| "retired_orchestrator_tiers"
 	| "retired_orchestrator_presentation"
+	| "retired_orchestrator_delivery"
+	| "retired_orchestrator_handler"
+	| "retired_orchestrator_review"
 	| "invalid_orchestrator_purpose"
+	| "invalid_orchestrator_text"
 	| "ambiguous_date_token"
 	| "invalid_exclusion"
 	| "invalid_command"

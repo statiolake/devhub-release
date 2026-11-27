@@ -1012,11 +1012,17 @@
 
 /* Progress, in a cap-high box half an em after the text. */
 .nvim-toast-mark {
+  display: flex;
   flex: none;
   align-self: baseline;
   width: 1cap;
   height: 1cap;
   margin-left: 0.5em;
+}
+
+.nvim-toast-mark svg {
+  width: 100%;
+  height: 100%;
   overflow: visible;
 }
 
@@ -1033,7 +1039,6 @@
 }
 
 .nvim-toast-turning {
-  transform-origin: 5px 5px;
   animation: nvim-toast-turn 1.2s linear infinite;
 }
 

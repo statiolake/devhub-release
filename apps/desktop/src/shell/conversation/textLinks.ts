@@ -76,7 +76,49 @@ export interface IssueSpan extends IssueReference {
   readonly end: number;
 }
 
-export type LinkSpan = PathSpan | IssueSpan;
+/**
+ * A task (`%12`) or an escalation (`!12`) named by DevHub's notation, and
+ * the characters of the text it covers (`docs/orchestrator.md`, Numbers).
+ */
+export type SigilSpan =
+  | {
+      readonly kind: "task";
+      readonly id: number;
+      readonly start: number;
+      readonly end: number;
+    }
+  | {
+      readonly kind: "escalation";
+      readonly id: number;
+      readonly start: number;
+      readonly end: number;
+    };
+
+export type LinkSpan = PathSpan | IssueSpan | SigilSpan;
+
+/**
+ * `%12` (a task) and `!12` (an escalation): the sigil, then a number. Not
+ * run on from an ASCII letter, a digit or `_ / . & @ # % ! -` before it
+ * (`100%2`, `a%20b`, `!!12`) nor into a letter, a digit or `_` after it
+ * (`%12a`); a space, a bracket or CJK may stand either side (`タスク%7を`).
+ * `!` after any letter, CJK included, is the sentence's (`Wow!3`,
+ * `やった!3回`). `100%` has no number after it and is no task.
+ */
+const SIGIL =
+  /(?:(?<![A-Za-z0-9_/.&@#%!-])(?<task>%)|(?<![\p{L}\p{N}_/.&@#%!-])!)(?<id>[1-9]\d{0,8})(?![\p{L}\p{N}_])/gu;
+
+/** Every `%N` and `!N` in `text`, in order. */
+export function sigilSpans(text: string): readonly SigilSpan[] {
+  return [...text.matchAll(SIGIL)].map((match) => ({
+    kind:
+      match.groups!["task"] !== undefined
+        ? ("task" as const)
+        : ("escalation" as const),
+    id: Number(match.groups!["id"]),
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
 
 /**
  * Everything that ends a word, a path's included: what ends a URL too
@@ -114,15 +156,31 @@ const FILE_NAME = /^\.?[\w@+.-]*[A-Za-z][\w@+.-]*\.[A-Za-z0-9]{1,12}$/u;
 const ISSUE =
   /(?<![\w./#&@-])(?:(?<owner>[A-Za-z0-9](?:-?[A-Za-z0-9])*)\/(?<repository>[\w.-]+))?#(?<number>[1-9]\d{0,9})(?!\w)/gu;
 
-/** Every link candidate in `text`, in order, none overlapping. */
-export function linkSpans(text: string): readonly LinkSpan[] {
+/**
+ * Every link candidate in `text`, in order, none overlapping. `sigils`: also
+ * `%N` and `!N` — in an Agent's prose, not in code or a command's output,
+ * where `%12` is as likely tmux's pane and `!12` the shell's history.
+ */
+export function linkSpans(
+  text: string,
+  options: { readonly sigils?: boolean } = {},
+): readonly LinkSpan[] {
   const spans: LinkSpan[] = [];
   for (const match of text.matchAll(WORD)) {
     const word = match[0];
     if (word.includes("://")) continue;
-    const issues = issueSpans(word, match.index);
-    if (issues.length > 0) {
-      spans.push(...issues);
+    const refs: LinkSpan[] = [
+      ...issueSpans(word, match.index),
+      ...(options.sigils === true
+        ? sigilSpans(word).map((one) => ({
+            ...one,
+            start: one.start + match.index,
+            end: one.end + match.index,
+          }))
+        : []),
+    ].sort((a, b) => a.start - b.start);
+    if (refs.length > 0) {
+      spans.push(...refs);
       continue;
     }
     const path = pathSpanOf(word, match.index);

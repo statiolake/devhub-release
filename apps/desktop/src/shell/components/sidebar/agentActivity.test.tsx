@@ -108,7 +108,7 @@ function mount(
 ): void {
   const value = {
     dispatch: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     agentProfiles: {
       sequence: 1,
       availability: "available",
@@ -137,7 +137,7 @@ function mountNamed(
 ): void {
   const value = {
     dispatch: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     agentProfiles: {
       sequence: 1,
       availability: "available",
@@ -548,7 +548,7 @@ describe("an Agent the orchestrator manages", () => {
   function mountManaged(managed: boolean): void {
     const value = {
       dispatch: vi.fn().mockResolvedValue(undefined),
-      openExternalUrl: vi.fn(),
+      openLink: vi.fn(),
       agentProfiles: {
         sequence: 1,
         availability: "available",

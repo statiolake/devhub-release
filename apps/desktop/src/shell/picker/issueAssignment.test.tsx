@@ -458,11 +458,14 @@ describe("assigning an Issue", () => {
       place,
       expect.any(AbortSignal),
     );
-    // And the sessions are read on that host, in the worktree.
-    expect(listAgentSessions).toHaveBeenCalledWith(
-      { ...place, path: "/srv/widget_128" },
-      "claude",
-    );
+    // And the sessions are read on that host, in the worktree: by the agent
+    // step once it is shown, so not necessarily yet as it appears.
+    await vi.waitFor(() => {
+      expect(listAgentSessions).toHaveBeenCalledWith(
+        { ...place, path: "/srv/widget_128" },
+        "claude",
+      );
+    });
   });
 
   it("stops before the branch question for a fork's branch this clone cannot reach", async () => {

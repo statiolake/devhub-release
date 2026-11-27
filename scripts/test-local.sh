@@ -116,6 +116,10 @@ prepare_test_user() {
 		echo "no user $TEST_USER: run 'scripts/test-local.sh provision' (or DEVHUB_TEST_USER=root)" >&2
 		return 1
 	}
+	# Electron's binary is downloaded on first use into node_modules, which
+	# the test user cannot write: fetch it now, as root, when it is missing
+	# (a run with --no-provision in a fresh checkout).
+	apps/desktop/scripts/electron-path.sh >/dev/null || return 1
 	local dir
 	for dir in "${TEST_WRITABLE[@]}"; do
 		mkdir -p "$dir"

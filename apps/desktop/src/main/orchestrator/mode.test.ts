@@ -4,7 +4,7 @@
  * delivery classes, and off at every launch.
  */
 
-import { ANSWER_SPREAD, withoutStanding } from "./events.js";
+import { ANSWER_SPREAD } from "./events.js";
 import { describe, expect, it } from "vitest";
 import type { UsageLimitsWire } from "../../ipc/contract.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
@@ -226,7 +226,7 @@ function dispatcher(
 			init_prompt: undefined,
 			events: ["*"],
 		}),
-		deliver: (_agent, text) => sent.push(withoutStanding(text)),
+		deliver: (_agent, text) => sent.push(text),
 		standing: () => standing.now,
 		now: () => state.now,
 		setTimer: (ms, run) => {
@@ -318,7 +318,7 @@ describe("saving: full's deliveries, each line on its own, at once", () => {
 			agents: [],
 		});
 		expect(saving.sent).toHaveLength(1);
-		expect(saving.sent[0]).toContain("esc=1");
+		expect(saving.sent[0]).toContain("!1");
 		saving.sent.length = 0;
 		saving.events.dispatch({ type: "devhub.init" });
 		saving.advance(1_000);
@@ -408,7 +408,7 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 	"timer.review_plan": {
 		type: "timer.review_plan",
 		open: 1,
-		changed: ["task=1 追加"],
+		changed: ["%1 追加"],
 	},
 	"human.answered": {
 		type: "human.answered",
@@ -593,7 +593,7 @@ describe("off: the timers are off, the person's answers go", () => {
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
 		expect(run.sent.join("\n")).toContain(
-			"[task.needs_handling] task=5「UI」 — gate=1 met (time …)",
+			"[task.needs_handling] %5「UI」 — gate=1 met (time …)",
 		);
 	});
 
@@ -614,8 +614,8 @@ describe("off: the timers are off, the person's answers go", () => {
 		});
 		run.events.dispatch({ type: "custom.x", text: "y" });
 		expect(run.sent).toEqual([
-			expect.stringMatching(/^esc=1 「はい」\n/u),
-			expect.stringContaining("task=3 マスターからの依頼"),
+			expect.stringMatching(/^!1 「はい」\n/u),
+			expect.stringContaining("%3 マスターからの依頼"),
 		]);
 		expect(run.events.held().map((one) => one.type)).toEqual(["custom.x"]);
 		run.events.setMode("full");
@@ -633,7 +633,7 @@ describe("off: the timers are off, the person's answers go", () => {
 				init_prompt: undefined,
 				events: ["*"],
 			}),
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 		});
 		const entry = events.dispatch({
 			type: "human.answered",
@@ -649,7 +649,7 @@ describe("off: the timers are off, the person's answers go", () => {
 		expect(sent).toEqual([]);
 		who.id = "orch";
 		events.flush();
-		expect(sent).toEqual([`esc=1 「はい」\n${ANSWER_SPREAD}`]);
+		expect(sent).toEqual([`!1 「はい」\n${ANSWER_SPREAD}`]);
 		expect(entry.fate).toBe("delivered");
 	});
 });
@@ -674,7 +674,7 @@ describe("the service's mode", () => {
 			],
 			settings: () => settings,
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 			publish: () => undefined,
 			modeChanged: (change, auto) => {
 				changes.push(

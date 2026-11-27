@@ -414,8 +414,8 @@ export function continueAgent(agentId: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.continueAgent, agentId) as Promise<void>;
 }
 
-export function openExternalUrl(url: string): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.openExternalUrl, url) as Promise<void>;
+export function openLink(url: string, agentId?: string): Promise<void> {
+	return ipcRenderer.invoke(CHANNELS.openLink, url, agentId) as Promise<void>;
 }
 
 export function previewLayout(preview: LayoutPreviewWire): Promise<void> {

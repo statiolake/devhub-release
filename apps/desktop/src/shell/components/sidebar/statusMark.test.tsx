@@ -170,8 +170,8 @@ describe("the Agent status mark", () => {
     );
     expect(spinning).toHaveLength(1);
     expect(spinning[0].selectors).toEqual([
-      ".status-mark-working .status-glyph",
-      ".status-mark-background .status-glyph",
+      ".status-mark-working .status-spin",
+      ".status-mark-background .status-spin",
     ]);
     expect(spinning[0].body).toMatch(
       /animation:\s*status-spin var\(--status-spin-period\) linear infinite;/,
@@ -186,11 +186,23 @@ describe("the Agent status mark", () => {
     expect(background).toBeGreaterThanOrEqual(working * 2);
   });
 
+  it("turns a box around the drawing, never the svg", () => {
+    // An animated transform on an svg is not composited, so the main thread
+    // would repaint every frame for as long as an Agent worked.
+    for (const status of ["working", "background"] as const) {
+      cleanup();
+      const { container } = render(<StatusMark status={status} />);
+      const spin = container.querySelector(".status-spin");
+      expect(spin).toBeInstanceOf(HTMLElement);
+      expect(spin?.querySelector(":scope > svg.status-glyph")).not.toBeNull();
+    }
+  });
+
   it("holds both spinning marks still for a reader who asked for less motion", () => {
     const reduced = rulesUnder(shellCss, "(prefers-reduced-motion: reduce)");
     for (const status of ["working", "background"]) {
       const rule = reduced.find((candidate) =>
-        candidate.selectors.includes(`.status-mark-${status} .status-glyph`),
+        candidate.selectors.includes(`.status-mark-${status} .status-spin`),
       );
       expect(rule?.body).toMatch(/animation:\s*none;/);
     }

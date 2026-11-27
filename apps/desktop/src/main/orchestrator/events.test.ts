@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR_EVENTS } from "../../model/orchestratorSettings.js";
 import {
 	ANSWER_SPREAD,
-	withoutStanding,
-	STANDING_BLOCK,
 	BOTH_TYPES,
 	STATE_TYPES,
 	EventDispatcher,
@@ -73,7 +71,7 @@ function world(
 			...(options.resend === undefined ? {} : { state_resend: options.resend }),
 		}),
 		deliver: (_agent, text) => {
-			sent.push(withoutStanding(text));
+			sent.push(text);
 		},
 		...(options.edgeKey === undefined ? {} : { edgeKey: options.edgeKey }),
 		delivered: (events) => {
@@ -116,7 +114,7 @@ describe("an event's line", () => {
 			"[agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 		);
 		expect(eventLine(needsActionTask(), now)).toBe(
-			"[task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"[task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		);
 	});
 
@@ -144,11 +142,11 @@ describe("an event's line", () => {
 				clause: "needs_handling",
 				detail: "実行できるのに担当のエージェントがいない。…",
 				onset:
-					"前に置いたものがすべて満たされて実行できるようになった (task=7 完了)",
+					"前に置いたものがすべて満たされて実行できるようになった (%7 完了)",
 			},
 		} as const;
 		expect(eventLine(event, now)).toBe(
-			"[task.needs_handling] task=12「UI」 — 前に置いたものがすべて満たされて実行できるようになった (task=7 完了)。実行できるのに担当のエージェントがいない。…",
+			"[task.needs_handling] %12「UI」 — 前に置いたものがすべて満たされて実行できるようになった (%7 完了)。実行できるのに担当のエージェントがいない。…",
 		);
 	});
 
@@ -168,7 +166,7 @@ describe("an event's line", () => {
 				now,
 			),
 		).toBe(
-			"[task.needs_handling[ci_failing,unresolved_comments]] task=7「ログイン修正」 — 自分の PR のチェックが失敗している (acme/app#9)。対応が必要 (ci_failing, unresolved_comments)。…",
+			"[task.needs_handling[ci_failing,unresolved_comments]] %7「ログイン修正」 — 自分の PR のチェックが失敗している (acme/app#9)。対応が必要 (ci_failing, unresolved_comments)。…",
 		);
 		// Every state is a type of its own, from its subject and clause; one
 		// is both an event (the onset, with its causes) and a state.
@@ -198,7 +196,7 @@ describe("an event's line", () => {
 			now,
 		);
 		expect(line).toContain(
-			"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (マスターに中継しない。マスターに聞くのは取り返しのつかない判断だけ)",
+			"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (マスターに中継しない)",
 		);
 	});
 
@@ -212,7 +210,7 @@ describe("an event's line", () => {
 			answers: [{ text: "はい" }],
 		});
 		expect(answer).toBe(
-			"esc=12 「はい」\nこの判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)",
+			"!12 「はい」\nこの判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)",
 		);
 		const [request] = humanMessages({
 			type: "human.new_request",
@@ -229,24 +227,24 @@ describe("an event's line", () => {
 			{
 				type: "timer.review_plan",
 				open: 1,
-				changed: ["task=7 完了"],
+				changed: ["%7 完了"],
 				gates: [
 					{
 						id: 3,
 						age: "2日",
-						words: "#9 が変わったら, by carol, task=7 の前",
+						words: "#9 が変わったら, by carol, %7 の前",
 					},
 				],
 			},
 			now,
 		);
 		expect(line).toContain(
-			"開いているゲート: gate=3 (2日前から; #9 が変わったら, by carol, task=7 の前)。",
+			"開いているゲート: gate=3 (2日前から; #9 が変わったら, by carol, %7 の前)。",
 		);
 		expect(line).toContain("満たされたかではなく、まだ待つのが正しいかを問う");
 		expect(line).toContain("待つ相手は正しいか");
 		expect(line).toContain("古くなっていないか");
-		expect(line).toContain("理由を決定ログに残す");
+		expect(line).toContain("外すか付け替える");
 		// None open: no list, no prompt.
 		expect(
 			eventLine({ type: "timer.review_plan", open: 1, changed: ["x"] }, now),
@@ -258,18 +256,18 @@ describe("an event's line", () => {
 			{
 				type: "timer.review_plan",
 				open: 3,
-				changed: ["task=7 完了", "マスターの行い 1 件"],
+				changed: ["%7 完了", "マスターの行い 1 件"],
 			},
 			now,
 		);
 		expect(line).toMatch(
-			/^\[timer\.review_plan\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: task=7 完了、マスターの行い 1 件。/u,
+			/^\[timer\.review_plan\] — 計画の見直しの時期 \(開いているタスク 3 件\)。前回から: %7 完了、マスターの行い 1 件。/u,
 		);
 		expect(line).toContain("devhub --tell --json task plan");
-		expect(line).toContain("task order T1 T2 …");
+		expect(line).toContain("待機・ブロック中のタスクが上に居座っていないか");
 		expect(line).toContain("--rev");
 		expect(line).toContain(
-			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く",
+			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く",
 		);
 		// The plan is not in the line (no queue, no risks): nothing to go stale.
 		expect(line).not.toContain("待ち行列 task=");
@@ -319,7 +317,7 @@ describe("the person's words", () => {
 				agents: [AGENT],
 				answers: [{ text, option: "承認する" }],
 			}),
-		).toEqual([`esc=12 選択肢「承認する」 「${text}」\n${ANSWER_SPREAD}`]);
+		).toEqual([`!12 選択肢「承認する」 「${text}」\n${ANSWER_SPREAD}`]);
 		// The gates the question took off its task, with how to put each back.
 		expect(
 			humanMessages({
@@ -342,8 +340,8 @@ describe("the person's words", () => {
 			}),
 		).toEqual([
 			[
-				"esc=12 「はい」",
-				`この質問を出したときに task=7 の前から外したゲート: gate=5 「Bob の承認」 (計画から外した。戻すなら task gate new --before 7 --until "external:'Bob の承認'")、gate=6 #130 が閉じたら (task=7 の前から外した。戻すなら task after 7 g6)。答えを踏まえてまだ要るゲートだけ付け直す。`,
+				"!12 「はい」",
+				`この質問を出したときに %7 の前から外したゲート: gate=5 「Bob の承認」 (計画から外した。戻すなら task gate new --before 7 --until "external:'Bob の承認'")、gate=6 #130 が閉じたら (%7 の前から外した。戻すなら task after 7 g6)。答えを踏まえてまだ要るゲートだけ付け直す。`,
 				ANSWER_SPREAD,
 			].join("\n"),
 		]);
@@ -360,13 +358,13 @@ describe("the person's words", () => {
 				...(answers === undefined ? {} : { answers }),
 			});
 		expect(answer([{ text: "承認する", option: "承認する" }])).toEqual([
-			`esc=12 「承認する」\n${ANSWER_SPREAD}`,
+			`!12 「承認する」\n${ANSWER_SPREAD}`,
 		]);
 		expect(answer([{ text: "月曜の朝に\n流して" }])).toEqual([
-			`esc=12 「月曜の朝に\n流して」\n${ANSWER_SPREAD}`,
+			`!12 「月曜の朝に\n流して」\n${ANSWER_SPREAD}`,
 		]);
 		expect(answer()).toEqual([
-			`esc=12 にマスターが回答しました (devhub --tell escalation show 12 で読む)\n${ANSWER_SPREAD}`,
+			`!12 にマスターが回答しました (devhub --tell escalation show 12 で読む)\n${ANSWER_SPREAD}`,
 		]);
 	});
 
@@ -384,7 +382,7 @@ describe("the person's words", () => {
 			agents: [],
 			answers: [{ text: "はい" }],
 		});
-		expect(sent).toEqual([`esc=3 「はい」\n${ANSWER_SPREAD}`]);
+		expect(sent).toEqual([`!3 「はい」\n${ANSWER_SPREAD}`]);
 		expect(delivered.map((one) => one.type)).toEqual(["human.answered"]);
 		expect(dispatcher.held()).toHaveLength(1);
 	});
@@ -408,9 +406,9 @@ describe("the person's words", () => {
 			text: "依頼",
 		});
 		expect(sent).toEqual([
-			`esc=3 「一つ目」\n${ANSWER_SPREAD}`,
-			`esc=3 「二つ目」\n${ANSWER_SPREAD}`,
-			expect.stringMatching(/^task=4 マスターからの依頼 .*\n依頼$/u),
+			`!3 「一つ目」\n${ANSWER_SPREAD}`,
+			`!3 「二つ目」\n${ANSWER_SPREAD}`,
+			expect.stringMatching(/^%4 マスターからの依頼 .*\n依頼$/u),
 		]);
 		await dispatcher.resume();
 		expect(sent.slice(3)).toEqual([
@@ -438,7 +436,7 @@ describe("full: every delivery goes the moment it is queued", () => {
 		standing.now = [needsActionTask()];
 		dispatcher.flush();
 		expect(sent).toHaveLength(2);
-		expect(sent[1]).toContain("[task.needs_handling] task=7");
+		expect(sent[1]).toContain("[task.needs_handling] %7");
 	});
 });
 
@@ -455,7 +453,7 @@ describe("the dispatcher", () => {
 		dispatcher.dispatch(needsActionTask());
 		dispatcher.setMode("full");
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -572,7 +570,7 @@ describe("the standing lines (the changes)", () => {
 		dispatcher.setMode("full");
 		expect(sent).toEqual([
 			"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -623,7 +621,7 @@ describe("the standing lines (the changes)", () => {
 		};
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — どのタスクにも紐づいていない",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — どのタスクにも紐づいていない",
 		]);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(1);
@@ -631,7 +629,7 @@ describe("the standing lines (the changes)", () => {
 		standing.now = [task("needs_handling")];
 		flushAfter(600_000);
 		expect(sent.at(-1)).toBe(
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		);
 		flushAfter(600_000);
 		expect(sent).toHaveLength(2);
@@ -642,7 +640,7 @@ describe("the standing lines (the changes)", () => {
 		flushAfter(600_000);
 		expect(sent).toHaveLength(3);
 		expect(sent.at(-1)).toBe(
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		);
 	});
 
@@ -704,7 +702,7 @@ describe("the standing lines (the changes)", () => {
 		dispatcher.setMode("full");
 		expect(sent).toEqual([
 			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -726,7 +724,7 @@ describe("the standing lines (the changes)", () => {
 		});
 		dispatcher.flush();
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 });
@@ -756,9 +754,7 @@ describe("one event, one fork", () => {
 			[
 				"handle: [agent.untasked] agent=a1b2c3d4 (API fix) — どのタスクにも紐づいていない",
 			],
-			[
-				"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
-			],
+			["handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要"],
 		]);
 		expect(run.sent).toEqual([]);
 	});
@@ -870,7 +866,7 @@ describe("the preview", () => {
 		// Each line a delivery of its own: never gathered into one message.
 		expect(preview.messages).toEqual([
 			"handle: [custom.t] — スクリプトか別のツールが送った知らせ (custom.t): t",
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 		expect(preview.when).toEqual({ kind: "paused" });
 		dispatcher.setMode("full");
@@ -901,8 +897,8 @@ describe("the preview", () => {
 			text: "一つ目",
 		});
 		expect(sent).toEqual([
-			`esc=3 「一つ目」\n${ANSWER_SPREAD}`,
-			expect.stringMatching(/^task=1 マスターからの依頼 .*\n一つ目$/u),
+			`!3 「一つ目」\n${ANSWER_SPREAD}`,
+			expect.stringMatching(/^%1 マスターからの依頼 .*\n一つ目$/u),
 		]);
 		sent.length = 0;
 		dispatcher.dispatch({ type: "custom.x", text: "y" });
@@ -924,8 +920,8 @@ describe("the preview", () => {
 		running.id = ORCH;
 		dispatcher.flush();
 		expect(sent).toEqual([
-			`esc=3 「一つ目」\n${ANSWER_SPREAD}`,
-			`esc=3 「二つ目」\n${ANSWER_SPREAD}`,
+			`!3 「一つ目」\n${ANSWER_SPREAD}`,
+			`!3 「二つ目」\n${ANSWER_SPREAD}`,
 		]);
 	});
 
@@ -998,7 +994,7 @@ describe("turning events on", () => {
 		expect(sent).toEqual([]);
 		dispatcher.resume();
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -1015,7 +1011,7 @@ describe("turning events on", () => {
 		standing.now = [needsActionIssue(), needsActionTask()];
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
 		expect(sent).toEqual([
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 		sent.length = 0;
 		dispatcher.resume();
@@ -1042,7 +1038,7 @@ describe("turning events on", () => {
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
 		expect(sent).toEqual([
 			"handle: [custom.a] — スクリプトか別のツールが送った知らせ (custom.a): a",
-			"handle: [task.needs_handling] task=7「ログイン修正」 ws=web — 対応が必要",
+			"handle: [task.needs_handling] %7「ログイン修正」 ws=web — 対応が必要",
 		]);
 	});
 
@@ -1088,7 +1084,7 @@ describe("an agent the person hands over, or takes back", () => {
 			].join("\n"),
 		);
 		const [bound] = humanMessages({ ...handed, task: TASK } as never);
-		expect(bound).toContain("task=7「ログイン修正」 に紐づいています");
+		expect(bound).toContain("%7「ログイン修正」 に紐づいています");
 		expect(bound).toContain("そのタスクのまま進めるか");
 	});
 
@@ -1101,7 +1097,7 @@ describe("an agent the person hands over, or takes back", () => {
 		expect(text).toContain("再開もしないでください");
 		expect(text).toContain("devhub --tell task unbind 7 a1b2c3d4");
 		expect(eventLine(taken, 0)).toBe(
-			"[human.unmanage_agent] agent=a1b2c3d4 (API fix) ws=web task=7「ログイン修正」 — マスターが管理から外しました",
+			"[human.unmanage_agent] agent=a1b2c3d4 (API fix) ws=web %7「ログイン修正」 — マスターが管理から外しました",
 		);
 	});
 
@@ -1177,14 +1173,8 @@ describe("the router's own deliveries", () => {
 		});
 		dispatcher.flush();
 		const batch = raw.find((one) => one.startsWith("[custom.x]"))!;
-		expect(batch.endsWith(`\n\n${STANDING_BLOCK}`)).toBe(true);
-		expect(STANDING_BLOCK).toContain("開いているエスカレーションを");
-		expect(STANDING_BLOCK).toContain("DevHub への要望:");
-		expect(withoutStanding(batch)).toBe(
+		expect(batch).toBe(
 			"[custom.x] — スクリプトか別のツールが送った知らせ (custom.x): y",
-		);
-		expect(raw.find((one) => one.startsWith("esc=3"))).not.toContain(
-			STANDING_BLOCK,
 		);
 	});
 });
@@ -1201,7 +1191,7 @@ describe("the sweep's enqueue (Issue #48)", () => {
 		// The sweep finds the task 放置 and enqueues its line.
 		expect(run.dispatcher.enqueue(standing)).toBe(1);
 		expect(run.sent).toHaveLength(2);
-		expect(run.sent[1]).toMatch(/\[task\.needs_handling\] task=7/u);
+		expect(run.sent[1]).toMatch(/\[task\.needs_handling\] %7/u);
 		// Not doubled by the standing line.
 		run.dispatcher.flush();
 		expect(run.sent).toHaveLength(2);

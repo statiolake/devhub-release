@@ -52,17 +52,11 @@ export function linkPlaces(
         status: agent.status,
       })),
     })),
-    tasks: [
-      ...board.answer,
-      ...board.inProgress,
-      ...board.waiting,
-      ...board.done,
-    ],
+    tasks: [...board.answer, ...board.inProgress, ...board.waiting],
     escalations: [
       ...board.answer,
       ...board.inProgress,
       ...board.waiting,
-      ...board.done,
     ].flatMap((task) => task.escalations),
     orchestrator: true,
   };

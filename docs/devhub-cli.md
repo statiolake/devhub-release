@@ -84,7 +84,7 @@ and its answer says how the command should print it:
 | `{"ok":false,"message","json":…}` | as before; exit 1 |
 | `{"ok":false,"message","usage":true}` | `devhub: --tell: <message>` and the hint; exit 2 |
 | `{"ok":false,"message","stdin":true}` | the words name `-` and no `stdin` was sent: read the pipe (refuse a terminal, exit 2) and ask again with `stdin` |
-| `{"ok":false,"message","files":[paths]}` | the words attach files (`--attach`, `attachment add`): read each, here, and ask again with `"files":{path: base64}` (one that is not there, not a regular file, over 10 MB, or 25 MB in all: `devhub: --attach: …`, exit 1) |
+| `{"ok":false,"message","files":[paths]}` | the words attach files (`--attach`): read each, here, and ask again with `"files":{path: base64}` (one that is not there, not a regular file, over 10 MB, or 25 MB in all: `devhub: --attach: …`, exit 1) |
 
 **Files are read where the command runs.** `--attach shot.png` on an SSH
 host names a file on the host, which the app cannot read; the app makes the
@@ -109,9 +109,9 @@ nobody writes to when `-` was a value and not the text.
 Which `-` is text is the app's to say (`readsStdin` in `tell/request.ts`):
 `agent send` and `orchestrator emit` take their text there; `agent new`,
 `issue assign`, `agent resume` and `orchestrator start` their `--prompt`;
-`task edit` its `--memo`; `escalation new` its `--body`. So
-`devhub --tell task edit 12 --memo - < next.txt` and
-`devhub --tell agent resume task=12 --prompt - <<<'…'` need nothing
+`escalation new` its `--body`. So
+`devhub --tell escalation new … --body - < brief.md` and
+`devhub --tell agent resume %12 --prompt - <<<'…'` need nothing
 new in the Go command: a verb that reads stdin is a line in the app's parser.
 
 **Compatibility.** The command and the app are one build: the launcher on

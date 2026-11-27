@@ -768,7 +768,7 @@ export function agentTooltipFacts(
             orchestration.task.status === "waiting"
               ? "orchestratorWaiting"
               : "orchestrator",
-          text: `Task #${String(orchestration.task.id)} (${TASK_STATUS_WORDS[orchestration.task.status]}): ${orchestration.task.title}`,
+          text: `%${String(orchestration.task.id)} (${TASK_STATUS_WORDS[orchestration.task.status]}): ${orchestration.task.title}`,
           style: "muted",
         },
     orchestration?.needsAction === undefined

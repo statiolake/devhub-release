@@ -129,8 +129,10 @@ describe("card classes, and the task's state from them", () => {
     expect(cardsStateOf([])).toEqual({ kind: "none" });
     expect(cardsStateOf(["parked", "not_mine", "closed"])).toEqual({
       kind: "held",
-      why: ["parked", "not_mine", "closed"],
+      why: ["parked", "not_mine"],
     });
+    // Every card closed is no hold: the task is driven toward Done.
+    expect(cardsStateOf(["closed", "closed"])).toEqual({ kind: "closed" });
     expect(cardsStateOf(["blocked", "parked"])).toEqual({
       kind: "held",
       why: ["parked"],
@@ -150,6 +152,9 @@ describe("card classes, and the task's state from them", () => {
       kind: "neglected",
     });
     expect(taskStateOf({ ...base, cards: { kind: "workable" } })).toEqual({
+      kind: "neglected",
+    });
+    expect(taskStateOf({ ...base, cards: { kind: "closed" } })).toEqual({
       kind: "neglected",
     });
     const parked = taskStateOf({

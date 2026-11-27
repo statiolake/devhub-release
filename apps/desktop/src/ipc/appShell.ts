@@ -171,6 +171,12 @@ export interface AgentWire {
 	/** Under the orchestrator's management (`Agent.managed`); absent is not. */
 	readonly managed?: true;
 	/**
+	 * Direct mode: the person talks with it themselves
+	 * (`OrchestratorService.isDirect`), so it is theirs to look at for now
+	 * (`orchestratorsAgent`); absent is not.
+	 */
+	readonly direct?: true;
+	/**
 	 * The Claude Agent runs on its Agent SDK backend with the API key, put
 	 * there while the subscription is out (`[claude] api_switch`); absent:
 	 * the CLI on its subscription.
@@ -985,7 +991,7 @@ export interface AppSnapshotWire {
 	 */
 	readonly visibleSide?: {
 		readonly workspaceId: string;
-		readonly tab: "terminal" | "browser";
+		readonly tab: "terminal" | "browser" | "review";
 	};
 	/** The keyboard is in that right area. */
 	readonly sideFocus?: true;
@@ -1346,7 +1352,7 @@ export interface WorkspaceWire {
 	 */
 	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
-	readonly sideTab?: "browser";
+	readonly sideTab?: "browser" | "review";
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -1438,7 +1444,10 @@ export function sidebarWorkspaces<
 		readonly managed?: boolean | undefined;
 		readonly pinned?: boolean | undefined;
 		readonly agents?:
-			| readonly { readonly managed?: boolean | undefined }[]
+			| readonly {
+					readonly managed?: boolean | undefined;
+					readonly direct?: boolean | undefined;
+			  }[]
 			| undefined;
 	},
 >(snapshot: {
@@ -1496,19 +1505,38 @@ export function sidebarWorkspaces<
 }
 
 /**
- * A managed Workspace with an agent of the person's own in it (one not
- * managed): drawn under the Orchestrator row with its managed agents, and
- * among the person's rows with theirs.
+ * Whether the Sidebar draws `agent` under the Orchestrator row, as the
+ * orchestrator's work, rather than among the person's rows. Managed, and the
+ * person not in direct mode with it: one they are talking with themselves
+ * is one they are looking at, so it stands among their rows, with their
+ * treatment (unread marks), until direct mode ends. The one rule every
+ * reader of the two sections uses, so the rows drawn and the order walked
+ * cannot disagree.
+ */
+export function orchestratorsAgent(agent: {
+	readonly managed?: boolean | undefined;
+	readonly direct?: boolean | undefined;
+}): boolean {
+	return agent.managed === true && agent.direct !== true;
+}
+
+/**
+ * A managed Workspace with an agent of the person's own in it (one not the
+ * orchestrator's, `orchestratorsAgent`): drawn under the Orchestrator row
+ * with the orchestrator's agents, and among the person's rows with theirs.
  */
 export function holdsOwnAgents(workspace: {
 	readonly managed?: boolean | undefined;
 	readonly agents?:
-		| readonly { readonly managed?: boolean | undefined }[]
+		| readonly {
+				readonly managed?: boolean | undefined;
+				readonly direct?: boolean | undefined;
+		  }[]
 		| undefined;
 }): boolean {
 	return (
 		workspace.managed === true &&
-		(workspace.agents ?? []).some((agent) => agent.managed !== true)
+		(workspace.agents ?? []).some((agent) => !orchestratorsAgent(agent))
 	);
 }
 

@@ -25,6 +25,17 @@ import { forgetEntryStates } from "./orchestratorHistory";
 import { askingTask, questionWire } from "./taskFixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 
+// jsdom lays nothing out, so there is nothing for a node's popover to watch
+// its pane's size by.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 const drawn = vi.hoisted(() => ({ markdown: 0, layout: 0 }));
 
 vi.mock("../conversation/Markdown", async (original) => {
@@ -141,7 +152,7 @@ describe("what typing an answer draws again", () => {
   it("in a node's popover over the diagram: neither the layout nor the Markdown", () => {
     render(page(base, snapshot()));
     fireEvent.click(screen.getByRole("button", { name: /task 1\b/u }));
-    const field = screen.getByRole("textbox", { name: "Your answer to #1" });
+    const field = screen.getByRole("textbox", { name: "Your answer to !1" });
     reset();
     type(field, 30);
     expect(field).toHaveValue("あ".repeat(30));
@@ -152,7 +163,7 @@ describe("what typing an answer draws again", () => {
     render(page(base, snapshot()));
     fireEvent.click(screen.getByRole("button", { name: /task 2\b/u }));
     fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
-    const field = screen.getByRole("textbox", { name: "Your answer to #2" });
+    const field = screen.getByRole("textbox", { name: "Your answer to !2" });
     reset();
     type(field, 30);
     expect(drawn).toEqual({ markdown: 0, layout: 0 });

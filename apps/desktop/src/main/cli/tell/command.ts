@@ -30,18 +30,14 @@ import {
 	parseGateCondition,
 	type GateCondition,
 } from "../../../model/gateConditions.js";
-import {
-	parseNodeRef,
-	type NodeRef,
-	type PlanRank,
-} from "../../../model/plan.js";
+import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
+import type { PriorityPlace } from "../../../model/priority.js";
 import {
 	metaKeyProblem,
 	metaValueProblem,
 	parseMetaPair,
 } from "../../../model/agentMeta.js";
 import { modelProblem } from "../../../model/agentModel.js";
-import type { ReviewDepth, ReviewVerdict } from "../../../model/reviewLoop.js";
 import {
 	WORKER_PURPOSES,
 	isPurpose,
@@ -53,6 +49,10 @@ import {
 	type TokenView,
 } from "../../../ipc/tokenUsage.js";
 import { parseSince, parseUntil, type TokenSince } from "./tokens.js";
+import {
+	DECISION_KINDS,
+	type DecisionKind,
+} from "../../orchestrator/decisions.js";
 import {
 	CPU_PROFILE_DEFAULT_SECONDS,
 	CPU_PROFILE_MAX_SECONDS,
@@ -95,10 +95,9 @@ export interface AgentMetaPair {
 }
 
 /**
- * One `--attach PATH[=CAPTION]` or `--attach att-ID[=CAPTION]`: a picture
- * on the machine the command runs on, made absolute where it was typed and
- * read there (`path`, until the command sends it: `file`), or one a worker
- * put in the shared store (`stored`, `attachment add`).
+ * One `--attach PATH[=CAPTION]`: a picture on the machine the command runs
+ * on, made absolute where it was typed and read there (`path`, until the
+ * command sends it: `file`).
  */
 export type TellAttachment =
 	| { readonly kind: "path"; readonly path: string; readonly caption?: string }
@@ -107,45 +106,9 @@ export type TellAttachment =
 			readonly path: string;
 			readonly base64: string;
 			readonly caption?: string;
-	  }
-	| { readonly kind: "stored"; readonly id: string; readonly caption?: string };
+	  };
 
 export type TellCommand =
-	| {
-			/**
-			 * `review done [--task T] [--note <text>|-]`: the solver says this
-			 * round of the implementation is done; DevHub starts (or asks
-			 * again) the task's reviewer (`model/reviewLoop.ts`).
-			 */
-			readonly verb: "review-done";
-			readonly task?: number;
-			readonly note?: string;
-	  }
-	| {
-			/** `review verdict ok|ng [--task T] [--findings <text>|-]`: the reviewer's verdict. */
-			readonly verb: "review-verdict";
-			readonly task?: number;
-			readonly verdict: ReviewVerdict;
-			readonly findings?: string;
-	  }
-	| {
-			/** `review depth T light|deep --reason R`: the task leader's choice. */
-			readonly verb: "review-depth";
-			readonly task: number;
-			readonly depth: ReviewDepth;
-			readonly reason: string;
-	  }
-	| {
-			/** `review skip T --reason R`: no review for this task, logged. */
-			readonly verb: "review-skip";
-			readonly task: number;
-			readonly reason: string;
-	  }
-	| {
-			/** `review status [T]`: where the loop stands. */
-			readonly verb: "review-status";
-			readonly task?: number;
-	  }
 	| { readonly verb: "help" }
 	/** `sure <confirm-id>`: the held command, confirmed (`confirmations.ts`). */
 	| { readonly verb: "sure"; readonly id: string }
@@ -157,6 +120,8 @@ export type TellCommand =
 			readonly verb: "skill";
 			readonly orchestrator?: true;
 			readonly config?: true;
+			/** `--member`, `--terminal`, `--browser`: that on-demand skill beside /devhub. */
+			readonly name?: "devhub-member" | "devhub-terminal" | "devhub-browser";
 	  }
 	/** `settings check [--file PATH]`: load a settings file through DevHub's parser. */
 	| { readonly verb: "settings-check"; readonly file?: string }
@@ -373,7 +338,7 @@ export type TellCommand =
 	| {
 			/**
 			 * One of them, gone on with in a new GUI Agent — or the latest agent
-			 * of a task (`task=12`), or a task's agent by its id or name
+			 * of a task (`%12`), or a task's agent by its id or name
 			 * (`model/tasks.ts`), on its latest session.
 			 */
 			readonly verb: "agent-resume";
@@ -513,9 +478,9 @@ export type TellCommand =
 			readonly scopes?: readonly string[];
 			/** `--branch NAME@SHA`. */
 			readonly branches?: readonly string[];
-			/** `--after esc=X`: shown once those are answered. */
+			/** `--after !X`: shown once those are answered. */
 			readonly after?: readonly number[];
-			/** `--replaces N`: withdraws esc=N, merged into this one, in the same step. */
+			/** `--replaces N`: withdraws !N, merged into this one, in the same step. */
 			readonly replaces?: number;
 			/** `--agent`: the task's agent the question is from, and the answer for. */
 			readonly agent?: string;
@@ -534,21 +499,8 @@ export type TellCommand =
 	  }
 	| { readonly verb: "escalation-show"; readonly id: number }
 	| {
-			/**
-			 * A worker hands pictures over: kept in the shared store, each
-			 * under an id it passes on (`--attach att-…`).
-			 */
-			readonly verb: "attachment-add";
-			readonly attachments: readonly TellAttachment[];
-	  }
-	| {
 			readonly verb: "escalation-list";
-			readonly state?:
-				| "screening"
-				| "waiting"
-				| "open"
-				| "answered"
-				| "withdrawn";
+			readonly state?: "screening" | "waiting" | "open";
 			readonly task?: number;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
@@ -592,7 +544,6 @@ export type TellCommand =
 			readonly title: string;
 			readonly links: readonly string[];
 			readonly linkLabels?: Readonly<Record<string, string>>;
-			readonly memo?: string;
 			/** `--after A,B`: it comes after these nodes. */
 			readonly after?: readonly NodeRef[];
 			/** `--before C`: these come after it. */
@@ -601,15 +552,15 @@ export type TellCommand =
 			readonly deadline?: number;
 			readonly estimate?: string;
 			readonly scope?: readonly string[];
-			/** `--rank-at N` / `--rank-before T` / `--rank-after T`: its place in the plan order. */
-			readonly rank?: PlanRank;
+			/** `--priority V` / `--priority-before T` / `--priority-after T`: its priority. */
+			readonly priority?: PriorityPlace;
+			/** `--ephemeral`: a custom timer's scratch task (`Task.ephemeral`). */
+			readonly ephemeral?: true;
 	  }
 	| {
 			readonly verb: "task-edit";
 			readonly id: number;
 			readonly title?: string;
-			/** `""`: the memo taken away; `-`: read from stdin. */
-			readonly memo?: string;
 			readonly estimate?: string;
 			/** Replaces the scope (`--no-scope`: `[]`). */
 			readonly scope?: readonly string[];
@@ -631,7 +582,7 @@ export type TellCommand =
 			readonly remove?: true;
 			readonly rev?: number;
 	  }
-	| { readonly verb: "task-plan"; readonly all?: true }
+	| { readonly verb: "task-plan" }
 	| {
 			readonly verb: "task-gate-new";
 			readonly before: readonly NodeRef[];
@@ -649,9 +600,10 @@ export type TellCommand =
 			readonly note?: string;
 	  }
 	| {
-			/** `task order T1 T2 …`: these to the front of the run queue. */
-			readonly verb: "task-order";
-			readonly ids: readonly number[];
+			/** `task priority T V | --before T2 | --after T2`: T's priority. */
+			readonly verb: "task-priority";
+			readonly id: number;
+			readonly place: PriorityPlace;
 	  }
 	| {
 			/** `decisions search <words>`: the decision log, newest first. */
@@ -660,32 +612,14 @@ export type TellCommand =
 			readonly task?: number;
 			/** `--since 3d` (ago, ms) or a date (`at`, ms since the epoch). */
 			readonly since?: { readonly agoMs: number } | { readonly at: number };
-			readonly kind?: string;
+			readonly kind?: DecisionKind;
 			readonly limit?: number;
 	  }
 	| { readonly verb: "decisions-show"; readonly id: number }
 	| {
-			/** `decisions revert <id>`: a handler's changes undone where they can be. */
-			readonly verb: "decisions-revert";
-			readonly id: number;
-	  }
-	| {
-			/** `decisions ng "<why>" [--of <id>] [--task T]`: the reviewer's correction. */
-			readonly verb: "decisions-ng";
-			readonly text: string;
-			readonly of?: number;
-			readonly task?: number;
-	  }
-	| {
 			/** `orchestrator forks stop <fork-N>`: a running handler stopped. */
 			readonly verb: "orchestrator-forks-stop";
 			readonly key: string;
-	  }
-	| {
-			/** `decisions add "<decision and why>" [--task T]`. */
-			readonly verb: "decisions-add";
-			readonly text: string;
-			readonly task?: number;
 	  }
 	| {
 			/** `task unqueue T`: the start held for T's slot, dropped. */
@@ -738,8 +672,9 @@ export type TellCommand =
 			readonly note?: string;
 			readonly rev?: number;
 	  }
+	| { readonly verb: "task-drop"; readonly id: number; readonly rev?: number }
 	| { readonly verb: "task-show"; readonly id: number }
-	| { readonly verb: "task-list"; readonly all?: true }
+	| { readonly verb: "task-list" }
 	/** The lanes. */
 	| { readonly verb: "board" }
 	/** One subject's whole state now: a task, an item (URL, `owner/repo#N`) or an agent. */
@@ -820,6 +755,11 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
   skill --config                   the /devhub-config skill (SKILL.md): every
                                    settings.toml key, the retired ones, and
                                    how to check an edit
+  skill --member | --terminal | --browser
+                                   the on-demand skills beside /devhub: a
+                                   member's work (escalations, completion
+                                   reports), your terminal (tmux), DevHub's
+                                   browser
   settings check [--file PATH]     load DevHub's settings file (or PATH, read
                                    on DevHub's machine) through DevHub's own
                                    parser: OK, or the refusal (code, key,
@@ -919,8 +859,7 @@ agents
                                    refused there (and for issue assign and
                                    DevHub's queued starts; agent resume goes
                                    on in the GUI). --task binds
-                                   it to that task from the start, and
-                                   --prompt carries the task's memo after it.
+                                   it to that task from the start.
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
                                    issue assign <url> --task T, which links
@@ -1017,14 +956,14 @@ agents
                                    sessions, 180 days each
   agent resume <session> [--workspace <w> | --folder <path>] [--profile <p>]
                [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume task=<t>|<agent> [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--prompt <text>|-] [--model <m>]
                                    bring back the latest agent bound to a
-                                   task (task=12) or a task's stopped agent
+                                   task (%12) or a task's stopped agent
                                    by its id or name, on its latest session,
                                    in its folder (an SSH host's too), with
                                    its name, metadata and management, bound
                                    to the task again; --prompt is its first
-                                   message, with the task's memo after it.
+                                   message.
                                    Refused, saying so, when no agent worked
                                    on it or the session cannot be resumed
                                    (start a new agent then).
@@ -1200,56 +1139,52 @@ window would ask, the command takes the answer as an argument.
 
 orchestrator (the Orchestrator row: tasks, escalations, events)
   board                            the board as data: the open tasks by status
-                                   (回答待ち, 処理中, 待機, done ones lately),
+                                   (回答待ち, 処理中, 待機; a done one leaves
+                                   at once),
                                    the plan's gates and run queue, the
                                    mode, the forks, and the states that
                                    hold now (--json needsAction: each
                                    subject and its clause). For the plan
                                    to edit, task plan --json
   status <task|item|agent>         one subject's whole state, as one call: a
-                                   task (task=12) — its status, links (as
+                                   task (%12) — its status, links (as
                                    DevHub read them: state, PR, review,
                                    checks), agents and how each stands,
-                                   memo and questions; an item
+                                   and questions; an item
                                    (its URL, or owner/repo#N) — its state,
                                    whether it is assigned to me and in the
                                    population, its lanes, its pull request,
                                    the tasks that link it; or an agent (id,
                                    prefix or name) — its task and the
                                    clause it fails
-  task new --title <t> [--link <url>[=<label>]]... [--memo <text>]
+  task new --title <t> [--link <url>[=<label>]]...
            [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
            [--estimate S|M|L] [--scope <path>]...
-           [--rank-at <n> | --rank-before <t> | --rank-after <t>]
+           [--priority <v> | --priority-before <t> | --priority-after <t>]
+           [--ephemeral]
                                    a task: one piece of work, a node of the
                                    plan. Links are 0..n Issues, PRs or other
                                    URLs. --after: it waits for these (a task
                                    12, a gate g3); --before: these wait for
-                                   it. Its status is derived: 待機 while
-                                   something before it is unsatisfied, else
-                                   処理中 (runnable — only those are
-                                   dispatched). --deadline on a goal; the
+                                   it. Its state is derived, never set (task
+                                   plan shows it). --deadline on a goal; the
                                    tasks before it get a latest finish.
                                    --estimate: S, M (default), L — half a
                                    unit, one, two (a unit ~2h of an agent).
                                    --scope: the paths or areas it changes;
                                    two unordered tasks on the same paths
-                                   are flagged (plan.scope_conflict) until
-                                   an edge orders them. A merge conflict's
+                                   are refused: order them with an edge. A merge conflict's
                                    fix is an ordinary task between the two
                                    (--after A --before B), owned by an
-                                   agent. Refused on a cycle. --rank-…: its
-                                   place in the plan order (the one
-                                   priority list: the run queue, the graph's
-                                   roots, saving's event queue): position n
-                                   from 1, or just before / after task t;
-                                   none: at the end (then place it with
-                                   task order)
-  task edit <t> [--title <t>] [--memo <text>|- | --clear-memo]
-                [--estimate S|M|L] [--scope <path>]... [--no-scope]
-                                   retitle it, set its one memo (what you
-                                   will do next with it, 500 characters at
-                                   most), its estimate or its scope
+                                   agent. Refused on a cycle. --priority…:
+                                   its priority (see task priority); none:
+                                   below the lowest open task. --ephemeral: only in a
+                                   custom timer's delivery — off the
+                                   board, no escalations, closed by
+                                   task done itself
+  task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
+                [--no-scope]
+                                   retitle it, set its estimate or its scope
   task deadline <t> <datetime> | --clear
                                    its own deadline: the share of work left
                                    and the share of time left are frozen
@@ -1265,8 +1200,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    you read it (task show / task plan: rev
                                    3); refused if it moved since — read it
                                    again and redo the change
-  task order <t>...                the run queue: these go to its front, in
-                                   this order (the rest keep theirs after).
+  task priority <t> <v> | <t> --before <t2> | <t> --after <t2>
+                                   its priority: a real number, unique
+                                   among open tasks (a taken one is refused,
+                                   naming free ones next to it); --before /
+                                   --after: just above / below t2. Higher
+                                   goes first everywhere: the run queue,
+                                   the checks, the lists, the graph's roots.
                                    The runnable tasks with nobody on them
                                    wait in it; at most max_running run at
                                    once (5; saving and off: 2), a task
@@ -1280,7 +1220,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    処理待ち from then on. One per task: a
                                    new start replaces it
   task unqueue <t>                 drop the start held for <t>'s slot
-  task plan [--all]                the plan as text: 処理中 n/m · 処理待ち k
+  task plan                        the plan as text: 処理中 n/m · 処理待ち k
                                    · 確認待ち j and the run queue,
                                    each tree of the DAG with each task's
                                    state (処理中, 確認中, 回答待ち, 処理待ち
@@ -1317,10 +1257,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    blocked with no gate is said
                                    (blocked_no_gate).
                                    --by is required (a time alone is the
-                                   clock's): agent=<a>, task=<t>, or a
+                                   clock's): agent=<a>, %<t>, or a
                                    party outside DevHub ('upstream
                                    maintainer'; never the person: ask them
-                                   with an escalation). task=<t> is
+                                   with an escalation). %<t> is
                                    refused when <t> itself waits on the
                                    task it would free.
                                    --expect is required: past it the gate
@@ -1360,51 +1300,32 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   task bind <t> <a>... | task unbind <t> <a>
                                    the agents working on it (an agent is on
                                    one open task: binding moves it)
-  task done <t> [--note <text>]    a completion report: the person's board
-                                   gets it with the deliverables; the task
-                                   closes only when they answer 完了 (their
-                                   words instead send you back to work)
-  task show <t>                    the task, its agents, memo and every
-                                   question with its answer (this
-                                   acknowledges an answer for 'agent wait
-                                   --any')
-  task list [--all]                the open tasks (--all: done ones too)
-  review done [--task <t>] [--note <text>|-]
-                                   a solver: this round of the work is
-                                   done (what changed, where: branch,
-                                   worktree, PR). DevHub starts the
-                                   task's reviewer with a brief, or asks
-                                   the same reviewer again (its session
-                                   resumed when it stopped)
-  review verdict ok|ng [--task <t>] [--findings <text>|-]
-                                   a reviewer: the verdict on the latest
-                                   round. ng needs --findings (what is
-                                   wrong, where, what makes it OK): they
-                                   go back to the solver. ok lets the task
-                                   raise its completion report. After 3
-                                   NG rounds in a row DevHub asks the
-                                   master instead
-  review depth <t> light|deep --reason <why>
-                                   the task leader: the reviewer's
-                                   purpose (review_light by default;
-                                   review_deep for a large or risky
-                                   change), recorded in the decision log
-  review skip <t> --reason <why>   the task leader or the master: this
-                                   task needs no review; logged in the
-                                   decision log. Until a review OK (or a
-                                   skip), escalation new --review and task
-                                   done are refused on a task with a solver
-  review status [<t>]              where the loop stands: 実装中, レビュー中,
-                                   差し戻し N 回目, レビュー OK, the rounds
+  task done <t> [--note <text>]    close it, once the person answered 完了 to
+                                   its completion report (escalation new
+                                   --review, raised by its member) and its
+                                   linked Issues and pull requests are
+                                   closed; refused before. A done task
+                                   leaves at once
+  task drop <t>                    the leader only: remove a task whose
+                                   every root card is someone else's
+                                   (not done, nothing said; refused with
+                                   no card, a card of the person's or
+                                   unread, or an agent running on it)
+  task show <t>                    the task, its agents and its open
+                                   questions
+  task list                        the open tasks (DevHub keeps no other)
   escalation new --task <t> [--agent <a>] --title <t> --body <text>|-
                  --recommend <what yes does> --reversible [--undo <how>] | --irreversible
                  [--recommend-option <option>] [--action deadline:<t>=<datetime>|after:<t>=<node>]
                  [--about <t>]... [--scope <path>]... [--branch NAME@SHA]... [--after <esc>]
                  [--replaces <esc>]
-                 [--link <url>[=<label>]]... [--attach <file>|<att-id>[=<caption>]]...
+                 [--link <url>[=<label>]]... [--attach <file>[=<caption>]]...
                  [--option <text>]... [--review]
                                    ask the person one question about a
-                                   task; they read it cold (Markdown: code,
+                                   task (a member's: the leader's is
+                                   refused, and a member's goes to the
+                                   leader first, which returns, answers or
+                                   releases it); they read it cold (Markdown: code,
                                    math, mermaid, svg - as the chat
                                    renders). The body needs a '##
                                    決めてほしいこと' and a '## マスターに聞く理由'
@@ -1426,9 +1347,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    makes one), with what it is after '='
                                    (or a space, when the URL has a '?').
                                    --attach: a PNG, JPEG, GIF, WebP or SVG
-                                   on the machine you run this on, or an id
-                                   from 'attachment add'; drawn under the
-                                   body. The task is 回答待ち until the
+                                   on the machine you run this on; drawn
+                                   under the body. The task is 回答待ち until the
                                    person answers; wait for the answer. A
                                    follow-up is a new escalation.
                                    "Yes" in any order must break nothing:
@@ -1448,7 +1368,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    branch) is refused: alternatives are one
                                    escalation with --option each, a question
                                    that depends on another's answer is
-                                   --after esc=X (shown once X is answered).
+                                   --after !X (shown once X is answered).
                                    An irreversible one overlaps nothing.
                                    Its premise (the tasks' revisions,
                                    --branch heads) is watched while it is
@@ -1460,60 +1380,53 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    agents, required — the one the question
                                    is from and the answer is for (its pill
                                    is the one the question shows); its
-                                   id, name or a 4+ character prefix
-  attachment add <file>[=<caption>]...
-                                   hand pictures (screenshots) to the
-                                   orchestrator: kept 14 days, each under an
-                                   id (att-1a2b3c4d) to put in your report;
-                                   it attaches them with --attach <id>
-  escalation show <id>             the question, and the person's answer
-                                   when there is one (this acknowledges it
-                                   for 'agent wait --any')
-  escalation list [--state waiting|open|answered|withdrawn] [--task <t>]
+                                   id, name or a 4+ character prefix.
+                                   A title starting 「DevHub への要望:」 asks
+                                   for a DevHub feature: anyone may raise
+                                   one, it goes straight to the person,
+                                   --recommend and --reversible may be left
+                                   out, and its option is 「DevHub を更新し
+                                   たので読み直してほしい」 unless given
+  escalation show <id>             an open question (a closed one is gone:
+                                   the master's answer is in decisions
+                                   search)
+  escalation list [--state screening|waiting|open] [--task <t>]
                 [--cause <kind>]   --cause: raised in that kind of delivery
-                                   (gate.check, task.idle, timer.review_plan,
+                                   (gate.check, task.needs_handling, timer.review_plan,
                                    router, unknown …), every state unless
                                    --state; each shows 起票のきっかけ
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
-                [--kind escalation.*] [--last <n>]
-                                   the orchestrator's decision log, newest
-                                   first: the person's words, questions and
-                                   answers, plan changes, done notes, each
-                                   delivery's summary
+                [--kind answer|correction|instruction] [--last <n>]
+                                   the master's decisions, newest first:
+                                   what was decided and its scope, from
+                                   their answers, corrections and
+                                   instructions (DevHub keeps it; search
+                                   only)
   decisions show <id>              one decision, whole
-  decisions revert <id>            the reviewer's: undo a handler's changes
-                                   (an action, or every action of the
-                                   handler a summary names) where they can
-                                   be — order, deadline, gate made, agent
-                                   started, escalation raised; the rest are
-                                   listed
-  decisions ng "<why>" [--of <id>] [--task <t>]
-                                   the reviewer's correction, kept for the
-                                   handlers to find
-  decisions add "<decision and why>" [--task <t>]
-                                   keep a decision of your own in the log
   escalation edit <id> --agent <a>
                                    another of the task's agents to contact:
                                    the answer is for it (the words are fixed
                                    once asked)
-  orchestrator forks stop <fork-N> the reviewer's: stop a running handler
   escalation answer <id> --yes|--option <text> --reason "<why>" [--decision <id>]
-                                   DevHub's handler or router answers for
+                                   the leader (or a fork of it) answers for
                                    the person what it can decide from their
                                    intent, earlier answers and the decision
                                    log: --reason says why and cites what it
                                    rests on. Shown on the board as answered
                                    by DevHub, with the reason and the undo;
-                                   the contact agent is told. Refused by
-                                   rule for an --irreversible one, a
-                                   review (--review) and DevHub's own
-                                   questions: those stay with the person
+                                   the contact agent is told. Refused for
+                                   an --irreversible one, accepting a
+                                   review as 完了, a 「DevHub の不具合:」 and a
+                                   「DevHub への要望:」: those stay with the
+                                   person. DevHub's rule-based ones are
+                                   yours: --option リトライ has DevHub run
+                                   again what failed
   escalation return <id> --reason "<why>"
-                                   the router sends a worker's question back
+                                   the leader sends a member's question back
                                    unread by the person: the worker rewrites
                                    it (a new escalation) from the reason
   escalation release <id> --reason "<why>"
-                                   the router passes a worker's question to
+                                   the leader passes a member's question to
                                    the person: only an irreversible
                                    decision or a completion to accept, once
                                    it stands alone and shows its evidence
@@ -1536,7 +1449,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the mode, or choose one: full delivers
                                    each event at once, each on its own;
                                    saving is full with lower concurrency
-                                   (2 handlers, 2 running tasks), nothing
+                                   (2 forks, 2 running tasks), nothing
                                    else differs; off holds everything but the
                                    person's answers, and drops timers (every
                                    launch starts off). Full switches to saving
@@ -1551,6 +1464,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   orchestrator forks [--json]      the forks of its session for each delivery:
                                    waiting, running, the last few that
                                    ended (failed ones say why)
+  orchestrator forks stop <fork-N> stop a running fork
   orchestrator forks drop <fork-N> [--words] | --all-waiting
                                    drop a waiting delivery, or a failed one
                                    held, logged as dropped (person);
@@ -1593,6 +1507,15 @@ export function callerLabelProblem(label: string): string | undefined {
 		: `--as takes a name: a letter or digit, then up to 63 letters, digits, '_', '.', '@' or '-'; not ${JSON.stringify(label)}.`;
 }
 
+/** `skill`'s switches: which skill it prints. */
+const SKILL_SWITCHES = [
+	"--orchestrator",
+	"--config",
+	"--member",
+	"--terminal",
+	"--browser",
+];
+
 /** `orchestrator events` without `--last`. */
 const DEFAULT_EVENTS_LAST = 20;
 /** The most `orchestrator events --last` shows: what the log keeps. */
@@ -1625,6 +1548,15 @@ function secretName(name: string): string {
 	return name;
 }
 
+/** Flags DevHub no longer takes, each refused with where its job went. */
+const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
+	"--tier": () =>
+		`--tier is gone: name the work's purpose with --purpose (${WORKER_PURPOSES.join(", ")}).`,
+	"--memo": () =>
+		"--memo is gone: tasks have no memo. Tell the member in the prompt.",
+	"--clear-memo": () => "--clear-memo is gone: tasks have no memo.",
+};
+
 function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 	const positional: string[] = [];
 	const values = new Map<string, string[]>();
@@ -1649,9 +1581,7 @@ function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 				continue;
 			}
 			throw new Refusal(
-				arg === "--tier" || arg.startsWith("--tier=")
-					? `--tier is gone: name the work's purpose with --purpose (${WORKER_PURPOSES.join(", ")}).`
-					: `${arg} is not an option here.`,
+				RETIRED_FLAGS[name]?.() ?? `${arg} is not an option here.`,
 			);
 		}
 		positional.push(arg);
@@ -1837,19 +1767,26 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "skill": {
 			const flags = readFlags(args.slice(1), {
 				values: [],
-				switches: ["--orchestrator", "--config"],
+				switches: SKILL_SWITCHES,
 			});
 			positionals(flags, []);
-			if (
-				flags.switches.has("--orchestrator") &&
-				flags.switches.has("--config")
-			)
-				throw new Refusal("give one of --orchestrator and --config.");
-			return flags.switches.has("--orchestrator")
-				? { verb: "skill", orchestrator: true }
-				: flags.switches.has("--config")
-					? { verb: "skill", config: true }
-					: { verb: "skill" };
+			const given = SKILL_SWITCHES.filter((one) => flags.switches.has(one));
+			if (given.length > 1)
+				throw new Refusal(`give one of ${SKILL_SWITCHES.join(", ")}.`);
+			switch (given[0]) {
+				case "--orchestrator":
+					return { verb: "skill", orchestrator: true };
+				case "--config":
+					return { verb: "skill", config: true };
+				case "--member":
+					return { verb: "skill", name: "devhub-member" };
+				case "--terminal":
+					return { verb: "skill", name: "devhub-terminal" };
+				case "--browser":
+					return { verb: "skill", name: "devhub-browser" };
+				default:
+					return { verb: "skill" };
+			}
 		}
 		case "settings": {
 			if (sub !== "check")
@@ -2126,31 +2063,16 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return parseEscalation(sub, rest);
 		case "decisions":
 			return parseDecisions(sub, rest);
-		case "attachment": {
-			if (sub !== "add")
-				throw new Refusal("attachment takes: add <file>[=<caption>]...");
-			const files = readFlags(rest, NO_FLAGS).positional;
-			if (files.length === 0)
-				throw new Refusal(
-					"missing <file>: attachment add shot.png[=caption]...",
-				);
-			const attachments = files.map(attachmentOf);
-			if (attachments.some((one) => one.kind === "stored"))
-				throw new Refusal(
-					"attachment add takes files; an att- id is already in the store: pass it on as it is.",
-				);
-			return { verb: "attachment-add", attachments };
-		}
+		case "attachment":
+			throw new Refusal(
+				"attachment is gone: attach a picture to the escalation that shows it, escalation new --attach FILE[=CAPTION].",
+			);
 		case "orchestrator":
 			return parseOrchestrator(sub, rest);
 		case "task":
 			return parseTask(sub, rest);
-		case "review":
-			return parseReview(sub, rest);
 		case "memo":
-			throw new Refusal(
-				"memo is gone: a task has one memo (task edit T --memo <text>|-).",
-			);
+			throw new Refusal("memo is gone: tasks have no memo.");
 		case "notify": {
 			const words = args.slice(1);
 			if (words.length === 0) throw new Refusal("missing <text>.");
@@ -2243,7 +2165,7 @@ function nodeRef(text: string, name: string): NodeRef {
 	const ref = parseNodeRef(text);
 	if (ref === undefined)
 		throw new Refusal(
-			`${name} names nodes of the plan: a task (12, task=12) or a gate (g3, gate=3), not ${JSON.stringify(text)}.`,
+			`${name} names nodes of the plan: a task (12, %12) or a gate (g3, gate=3), not ${JSON.stringify(text)}.`,
 		);
 	return ref;
 }
@@ -2257,24 +2179,31 @@ function tasksFlag(flags: Flags, name: string): number[] {
 		.map((one) => taskId(one));
 }
 
-/** `--rank-at N`, `--rank-before T` or `--rank-after T`: one at most. */
-function rankFlag(flags: Flags): PlanRank | undefined {
-	const at = one(flags, "--rank-at");
-	const before = one(flags, "--rank-before");
-	const after = one(flags, "--rank-after");
-	const given = [at, before, after].filter((one) => one !== undefined);
+/** A priority as typed: a finite number. */
+function priorityValue(text: string): number {
+	const value = Number(text);
+	if (text.trim() === "" || !Number.isFinite(value))
+		throw new Refusal(
+			`a priority is a number (higher goes first), not ${JSON.stringify(text)}.`,
+		);
+	return value;
+}
+
+/** A value flag, or a place just before / after a task: one at most. */
+function priorityFlags(
+	flags: Flags,
+	valueFlag: string | undefined,
+	names: { readonly before: string; readonly after: string },
+): PriorityPlace | undefined {
+	const value = valueFlag === undefined ? undefined : one(flags, valueFlag);
+	const before = one(flags, names.before);
+	const after = one(flags, names.after);
+	const given = [value, before, after].filter((one) => one !== undefined);
 	if (given.length > 1)
 		throw new Refusal(
-			"--rank-at, --rank-before and --rank-after: one of them, not several.",
+			`${[valueFlag, names.before, names.after].filter((one) => one !== undefined).join(", ")}: one of them, not several.`,
 		);
-	if (at !== undefined) {
-		const n = Number(at);
-		if (!Number.isInteger(n) || n < 1)
-			throw new Refusal(
-				`--rank-at takes a position from 1, not ${JSON.stringify(at)}.`,
-			);
-		return { at: n };
-	}
+	if (value !== undefined) return { value: priorityValue(value) };
 	if (before !== undefined) return { before: taskId(before) };
 	if (after !== undefined) return { after: taskId(after) };
 	return undefined;
@@ -2339,9 +2268,9 @@ function actionFlag(
 	return { kind: "after", task, after: nodeRef(match[3]!, "--action after:") };
 }
 
-/** `#12`, `12`, `E12` or `esc=12`. */
+/** `#12`, `12`, `E12` or `!12`. */
 function escalationId(text: string | undefined): number {
-	const match = /^(?:#|e|E|esc=)?(\d{1,9})$/u.exec((text ?? "").trim());
+	const match = /^(?:!|#|e|E|esc=)?(\d{1,9})$/u.exec((text ?? "").trim());
 	const id = match === null ? 0 : Number(match[1]);
 	if (id < 1)
 		throw new Refusal(
@@ -2350,8 +2279,8 @@ function escalationId(text: string | undefined): number {
 	return id;
 }
 
-/** `#12`, `12`, `T12` or `task=12`. */
-/** `decisions search|show|add`: the orchestrator's decision log. */
+/** `#12`, `12`, `T12` or `%12`. */
+/** `decisions search|show`: the master's decisions. */
 function parseDecisions(
 	sub: string | undefined,
 	rest: readonly string[],
@@ -2381,6 +2310,15 @@ function parseDecisions(
 						`--since takes a duration (90m, 12h, 3d) or a date (2026-11-12); not ${sinceText}.`,
 					);
 			}
+			const kindText = one(flags, "--kind");
+			if (
+				kindText !== undefined &&
+				!(DECISION_KINDS as readonly string[]).includes(kindText)
+			)
+				throw new Refusal(
+					`--kind takes ${DECISION_KINDS.join(", ")}; not ${kindText}. The log keeps the master's decisions only.`,
+				);
+			const kind = kindText as DecisionKind | undefined;
 			const task = one(flags, "--task");
 			const last = one(flags, "--last");
 			const limit = last === undefined ? undefined : Number(last);
@@ -2391,7 +2329,7 @@ function parseDecisions(
 				words: flags.positional,
 				...(task === undefined ? {} : { task: taskId(task) }),
 				...(since === undefined ? {} : { since }),
-				...defined({ kind: one(flags, "--kind") }),
+				...(kind === undefined ? {} : { kind }),
 				...(limit === undefined ? {} : { limit }),
 			};
 		}
@@ -2399,46 +2337,15 @@ function parseDecisions(
 			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
 			return { verb: "decisions-show", id: decisionId(id) };
 		}
-		case "revert": {
-			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
-			return { verb: "decisions-revert", id: decisionId(id) };
-		}
-		case "ng": {
-			const flags = readFlags(rest, {
-				values: ["--of", "--task"],
-				switches: [],
-			});
-			const text = flags.positional.join(" ").trim();
-			if (text === "")
-				throw new Refusal(
-					'missing <why>: decisions ng "<how it departs from what the person wants>" [--of <id>] [--task T].',
-				);
-			const of = one(flags, "--of");
-			const task = one(flags, "--task");
-			return {
-				verb: "decisions-ng",
-				text,
-				...(of === undefined ? {} : { of: decisionId(of) }),
-				...(task === undefined ? {} : { task: taskId(task) }),
-			};
-		}
-		case "add": {
-			const flags = readFlags(rest, { values: ["--task"], switches: [] });
-			const text = flags.positional.join(" ").trim();
-			if (text === "")
-				throw new Refusal(
-					'missing <text>: decisions add "<what was decided, and why>" [--task T].',
-				);
-			const task = one(flags, "--task");
-			return {
-				verb: "decisions-add",
-				text,
-				...(task === undefined ? {} : { task: taskId(task) }),
-			};
-		}
+		case "add":
+		case "ng":
+		case "revert":
+			throw new Refusal(
+				`decisions ${sub} is gone: the decision log holds the master's decisions only, which DevHub records from their answers, corrections and instructions. Search it (decisions search); carry your own state in the task (task show, task plan).`,
+			);
 		default:
 			throw new Refusal(
-				'decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind escalation.*] [--last N], show <id>, add "<decision and why>" [--task T], revert <id>, ng "<why>" [--of <id>] [--task T].',
+				"decisions takes: search <words> [--task T] [--since 3d|2026-11-12] [--kind answer|correction|instruction] [--last N], show <id>.",
 			);
 	}
 }
@@ -2453,11 +2360,11 @@ function decisionId(text: string | undefined): number {
 }
 
 function taskId(text: string | undefined): number {
-	const match = /^(?:#|t|T|task=)?(\d{1,9})$/u.exec((text ?? "").trim());
+	const match = /^(?:%|#|t|T|task=)?(\d{1,9})$/u.exec((text ?? "").trim());
 	const id = match === null ? 0 : Number(match[1]);
 	if (id < 1)
 		throw new Refusal(
-			`${JSON.stringify(text ?? "")} is not a task id (like 12, #12 or task=12).`,
+			`${JSON.stringify(text ?? "")} is not a task id (like 12, #12 or %12).`,
 		);
 	return id;
 }
@@ -2485,95 +2392,6 @@ function purposeFlag(flags: Flags): Purpose | undefined {
 			"--purpose and --profile both choose the profile: give one (--profile is the explicit override).",
 		);
 	return value;
-}
-
-const REVIEW_USAGE =
-	"usage: review done [--task T] [--note <text>|-] | review verdict ok|ng [--task T] [--findings <text>|-] | review depth T light|deep --reason R | review skip T --reason R | review status [T].";
-
-/** `review …`: the review loop (`model/reviewLoop.ts`). */
-export function parseReview(
-	sub: string | undefined,
-	rest: readonly string[],
-): TellCommand {
-	switch (sub) {
-		case "done": {
-			const flags = readFlags(rest, {
-				values: ["--task", "--note"],
-				switches: [],
-			});
-			positionals(flags, []);
-			return {
-				verb: "review-done",
-				...defined({ task: taskFlag(flags), note: one(flags, "--note") }),
-			};
-		}
-		case "verdict": {
-			const flags = readFlags(rest, {
-				values: ["--task", "--findings"],
-				switches: [],
-			});
-			const [word] = positionals(flags, ["ok|ng"]);
-			const verdict = word!.toLowerCase();
-			if (verdict !== "ok" && verdict !== "ng")
-				throw new Refusal(
-					`review verdict takes ok or ng, not ${JSON.stringify(word)}.`,
-				);
-			const findings = one(flags, "--findings");
-			if (
-				verdict === "ng" &&
-				(findings === undefined || findings.trim() === "")
-			)
-				throw new Refusal(
-					"review verdict ng needs --findings <text>|- : what is wrong, where, and what would make it OK.",
-				);
-			return {
-				verb: "review-verdict",
-				verdict,
-				...defined({ task: taskFlag(flags), findings }),
-			};
-		}
-		case "depth": {
-			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
-			const [task, word] = positionals(flags, ["<task>", "light|deep"]);
-			const depth =
-				word === "light" || word === "review_light"
-					? "review_light"
-					: word === "deep" || word === "review_deep"
-						? "review_deep"
-						: undefined;
-			if (depth === undefined)
-				throw new Refusal(
-					`review depth takes light or deep, not ${JSON.stringify(word)}.`,
-				);
-			const reason = one(flags, "--reason");
-			if (reason === undefined || reason.trim() === "")
-				throw new Refusal(
-					"--reason is required: why this depth (size, irreversible areas, security, migrations…).",
-				);
-			return { verb: "review-depth", task: taskId(task), depth, reason };
-		}
-		case "skip": {
-			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
-			const [task] = positionals(flags, ["<task>"]);
-			const reason = one(flags, "--reason");
-			if (reason === undefined || reason.trim() === "")
-				throw new Refusal(
-					"--reason is required: why this task needs no review (it is kept in the decision log).",
-				);
-			return { verb: "review-skip", task: taskId(task), reason };
-		}
-		case "status": {
-			const flags = readFlags(rest, NO_FLAGS);
-			if (flags.positional.length > 1)
-				throw new Refusal(`unexpected ${JSON.stringify(flags.positional[1])}.`);
-			const task = flags.positional[0];
-			return task === undefined
-				? { verb: "review-status" }
-				: { verb: "review-status", task: taskId(task) };
-		}
-		default:
-			throw new Refusal(REVIEW_USAGE);
-	}
 }
 
 function taskFlag(flags: Flags): number | undefined {
@@ -2630,7 +2448,7 @@ function linkFlags(flags: Flags): {
 		: { links, linkLabels: labels };
 }
 
-/** `PATH[=CAPTION]` or `att-ID[=CAPTION]`, as typed (paths made absolute later). */
+/** `PATH[=CAPTION]`, as typed (made absolute later). */
 export function attachmentOf(value: string): TellAttachment {
 	const equals = value.indexOf("=");
 	const target = equals < 0 ? value : value.slice(0, equals);
@@ -2638,9 +2456,11 @@ export function attachmentOf(value: string): TellAttachment {
 	if (target.trim() === "")
 		throw new Refusal("--attach needs a file: --attach shot.png[=caption].");
 	const extra = caption === undefined || caption === "" ? {} : { caption };
-	return /^att-[0-9a-f]{8}$/u.test(target)
-		? { kind: "stored", id: target, ...extra }
-		: { kind: "path", path: target, ...extra };
+	if (/^att-[0-9a-f]{8}$/u.test(target))
+		throw new Refusal(
+			`${target}: attachment ids are gone. Attach the file itself: --attach FILE[=CAPTION].`,
+		);
+	return { kind: "path", path: target, ...extra };
 }
 
 function attachFlags(flags: Flags): {
@@ -2754,6 +2574,11 @@ function parseEscalation(
 				switches: [],
 			});
 			positionals(flags, []);
+			const closedState = one(flags, "--state");
+			if (closedState === "answered" || closedState === "withdrawn")
+				throw new Refusal(
+					`--state ${closedState} is gone: DevHub keeps only open escalations (a closed one leaves at once). The master's answers are in decisions search.`,
+				);
 			return {
 				verb: "escalation-list",
 				...defined({
@@ -2762,8 +2587,6 @@ function parseEscalation(
 						"screening",
 						"waiting",
 						"open",
-						"answered",
-						"withdrawn",
 					] as const),
 					task: taskFlag(flags),
 				}),
@@ -2848,22 +2671,24 @@ function parseTask(
 				values: [
 					"--title",
 					"--link",
-					"--memo",
 					"--after",
 					"--before",
 					"--deadline",
 					"--estimate",
 					"--scope",
-					"--rank-at",
-					"--rank-before",
-					"--rank-after",
+					"--priority",
+					"--priority-before",
+					"--priority-after",
 				],
-				switches: [],
+				switches: ["--ephemeral"],
 			});
 			positionals(flags, []);
 			const title = one(flags, "--title");
 			if (title === undefined) throw new Refusal("--title is required.");
-			const rank = rankFlag(flags);
+			const priority = priorityFlags(flags, "--priority", {
+				before: "--priority-before",
+				after: "--priority-after",
+			});
 			const after = refsFlag(flags, "--after");
 			const before = refsFlag(flags, "--before");
 			const scope = flags.values.get("--scope") ?? [];
@@ -2872,32 +2697,30 @@ function parseTask(
 				title,
 				...linkFlags(flags),
 				...defined({
-					memo: one(flags, "--memo"),
 					deadline: atFlag(flags, "--deadline"),
 					estimate: one(flags, "--estimate"),
 				}),
 				...(after.length === 0 ? {} : { after }),
 				...(before.length === 0 ? {} : { before }),
 				...(scope.length === 0 ? {} : { scope }),
-				...(rank === undefined ? {} : { rank }),
+				...(priority === undefined ? {} : { priority }),
+				...(flags.switches.has("--ephemeral")
+					? { ephemeral: true as const }
+					: {}),
 			};
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--title", "--memo", "--estimate", "--scope", "--rev"],
-				switches: ["--clear-memo", "--no-scope"],
+				values: ["--title", "--estimate", "--scope", "--rev"],
+				switches: ["--no-scope"],
 			});
 			const [id] = positionals(flags, ["<task>"]);
-			const memo = flags.switches.has("--clear-memo")
-				? ""
-				: one(flags, "--memo");
 			const scopes = flags.values.get("--scope");
 			if (scopes !== undefined && flags.switches.has("--no-scope"))
 				throw new Refusal("--scope or --no-scope, not both.");
 			const edit = {
 				...defined({
 					title: one(flags, "--title"),
-					memo,
 					estimate: one(flags, "--estimate"),
 				}),
 				...(flags.switches.has("--no-scope")
@@ -2908,7 +2731,7 @@ function parseTask(
 			};
 			if (Object.keys(edit).length === 0)
 				throw new Refusal(
-					"task edit takes --title, --memo <text>|- (or --clear-memo), --estimate S|M|L, or --scope <path>... (or --no-scope).",
+					"task edit takes --title, --estimate S|M|L, or --scope <path>... (or --no-scope).",
 				);
 			return { verb: "task-edit", id: taskId(id), ...edit, ...revFlag(flags) };
 		}
@@ -2957,24 +2780,35 @@ function parseTask(
 			};
 		}
 		case "plan": {
-			const flags = readFlags(rest, { values: [], switches: ["--all"] });
-			positionals(flags, []);
-			return flags.switches.has("--all")
-				? { verb: "task-plan", all: true }
-				: { verb: "task-plan" };
+			if (rest.includes("--all"))
+				throw new Refusal(
+					"task plan --all is gone: DevHub keeps only open tasks (a done one leaves at once). Run task plan.",
+				);
+			positionals(readFlags(rest, NO_FLAGS), []);
+			return { verb: "task-plan" };
 		}
 		case "gate":
 			return parseGate(rest[0], rest.slice(1));
-		case "order": {
-			const ids = readFlags(rest, NO_FLAGS)
-				.positional.flatMap((one) => one.split(","))
-				.filter((one) => one.trim() !== "")
-				.map(taskId);
-			if (ids.length === 0)
-				throw new Refusal(
-					"task order takes <task>...: these go to the front of the run queue, in this order (the rest keep theirs after).",
-				);
-			return { verb: "task-order", ids };
+		case "priority": {
+			const usage =
+				"task priority takes <task> <value>, or <task> --before <task> / --after <task> (just above / below it): higher goes first.";
+			const flags = readFlags(rest, {
+				values: ["--before", "--after"],
+				switches: [],
+			});
+			const [id, value, ...extra] = flags.positional;
+			if (id === undefined || extra.length > 0) throw new Refusal(usage);
+			const near = priorityFlags(flags, undefined, {
+				before: "--before",
+				after: "--after",
+			});
+			if ((value === undefined) === (near === undefined))
+				throw new Refusal(usage);
+			return {
+				verb: "task-priority",
+				id: taskId(id),
+				place: near ?? { value: priorityValue(value!) },
+			};
 		}
 		case "unqueue": {
 			const [id] = readFlags(rest, NO_FLAGS).positional;
@@ -3048,21 +2882,27 @@ function parseTask(
 				...revFlag(flags),
 			};
 		}
+		case "drop": {
+			const flags = readFlags(rest, { values: ["--rev"], switches: [] });
+			const [id] = positionals(flags, ["<task>"]);
+			return { verb: "task-drop", id: taskId(id), ...revFlag(flags) };
+		}
 		case "show": {
 			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<task>"]);
 			return { verb: "task-show", id: taskId(id) };
 		}
 		case "list":
 		case undefined: {
-			const flags = readFlags(rest, { values: [], switches: ["--all"] });
-			positionals(flags, []);
-			return flags.switches.has("--all")
-				? { verb: "task-list", all: true }
-				: { verb: "task-list" };
+			if (rest.includes("--all"))
+				throw new Refusal(
+					"task list --all is gone: DevHub keeps only open tasks (a done one leaves at once). Run task list.",
+				);
+			positionals(readFlags(rest, NO_FLAGS), []);
+			return { verb: "task-list" };
 		}
 		default:
 			throw new Refusal(
-				"task takes: new, edit, deadline, after, before, order, plan, gate, link, unlink, bind, unbind, done, show, list.",
+				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, unlink, bind, unbind, done, show, list.",
 			);
 	}
 }

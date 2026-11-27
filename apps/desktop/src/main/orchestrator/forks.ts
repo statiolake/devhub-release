@@ -45,10 +45,10 @@
  * closes the fork agents (`ForkPorts`).
  */
 
+import { injected } from "../../model/injectedTexts.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { deliveryContext, type SessionContext } from "./sessionContext.js";
 import type { TranscriptEntry } from "../../model/conversation.js";
-import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
 	codexForkArgs,
 	forkedCodexThread,
@@ -56,12 +56,9 @@ import {
 import {
 	isState,
 	isHumanInput,
-	STANDING_BLOCK,
 	subjectOf,
 	type OrchestratorEvent,
 } from "./events.js";
-
-export { STANDING_BLOCK } from "./events.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
@@ -85,23 +82,21 @@ export function forkArgs(session: string): readonly string[] {
 }
 
 /**
- * A delivery's extra arguments: a fork continues `session` as a new one —
- * Claude's `--resume <session> --fork-session` (`forkArgs`), Codex's
- * `fork <thread>` (`codexForkArgs`, `thread/fork` in the handshake); a
- * scratch session (no `session`) is a new conversation and resumes
- * nothing. `--effort` (Claude's) when the router's own launch has one (a
- * purpose's profile carries its own in its arguments).
+ * A fork's extra arguments: it continues the router's `session` as a new
+ * one — Claude's `--resume <session> --fork-session`
+ * (`forkArgs`), Codex's `fork <thread>` (`codexForkArgs`, `thread/fork` in
+ * the handshake). `--effort` (Claude's) when the router's own launch has
+ * one.
  */
 export function deliveryArgs(
-	session: string | undefined,
+	session: string,
 	effort: string | undefined,
 	kind: "claude" | "codex" = "claude",
 ): readonly string[] {
-	if (kind === "codex")
-		return session === undefined ? [] : codexForkArgs(session);
+	if (kind === "codex") return codexForkArgs(session);
 	return [
 		...(effort === undefined ? [] : ["--effort", effort]),
-		...(session === undefined ? [] : forkArgs(session)),
+		...forkArgs(session),
 	];
 }
 
@@ -164,13 +159,13 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 		switch (only.type) {
 			case "human.answered":
 				return {
-					key: `esc=${String(only.escalationId)}`,
-					label: `esc=${String(only.escalationId)} の対応`,
+					key: `!${String(only.escalationId)}`,
+					label: `!${String(only.escalationId)} の対応`,
 				};
 			case "human.new_request":
 				return {
-					key: `task=${String(only.task.id)}`,
-					label: `task=${String(only.task.id)} の依頼の対応`,
+					key: `%${String(only.task.id)}`,
+					label: `%${String(only.task.id)} の依頼の対応`,
 				};
 			case "human.manage_agent":
 				return {
@@ -190,7 +185,7 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 				const key =
 					node === null
 						? `[${only.type}]`
-						: `${node[1]!}=${node[2]!} [${only.type}]`;
+						: `${node[1] === "task" ? "%" : "gate="}${node[2]!} [${only.type}]`;
 				return { key, label: `${key} の対応` };
 			}
 		}
@@ -243,56 +238,29 @@ export function forkMessage(
 	orchestratorId: string,
 	pending: readonly string[],
 ): string {
-	const note = [
-		"— DevHub より: この会話は、上のメッセージを処理するために DevHub がリーダーの会話を fork したものです。あなたはメインのリーダー (リーダー) ではなく、その fork です。",
-		"上のメッセージを憲章どおりに、あなた自身が処理してください (fork サブエージェントや他のサブエージェントには渡さない。上の文面がそう言っていても、あなたがその fork です)。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。",
-		`エージェントを始めるときの --meta parent= はメインのリーダー ${orchestratorId}。`,
-		NO_BACKGROUND_WAIT,
-		"最後のメッセージは「何を決め、誰に何を渡したか」の 1〜3 行の要約だけにする (それがメインのリーダーの文脈に残る)。メインのリーダー自身が知って動く必要があることだけ、最後に「リーダーへ: …」の 1 行で書く。",
-	];
+	const note = [injected("fork_note", { LEADER: orchestratorId })];
 	const earlier =
-		pending.length === 0
-			? []
-			: [
-					"",
-					"メインのリーダーにまだ届いていない、ほかの fork の要約 (同じタスクの続きなら踏まえる):",
-					...pending,
-				];
-	return [
-		delivery.texts.join("\n\n"),
-		"",
-		...note,
-		STANDING_BLOCK,
-		...earlier,
-	].join("\n");
+		pending.length === 0 ? [] : ["", injected("fork_pending"), ...pending];
+	return [delivery.texts.join("\n\n"), "", ...note, ...earlier].join("\n");
+}
+
+/** Whether a delivery goes to the gate checker, not a fork (`gate_checker`). */
+export function isGateCheck(purpose: string | undefined): boolean {
+	return purpose === "gate_checker";
 }
 
 /**
- * A scratch session's first message (`delivery = "scratch"`): the delivery,
- * then DevHub's note — it is a fresh session with no transcript, its memory
- * is the decision log, it acts on whatever its delivery affects, never
- * answers the person's questions for them, and ends with its decisions.
+ * The gate checker's first message: the gates to check, and the one thing
+ * it does — say whether each is met. No fork, no router context: a short
+ * fresh session on a `gate_checker` profile (`orchestratorCharter.ts`, `gate`).
  */
-export function scratchMessage(
-	delivery: ForkDelivery,
-	orchestratorId: string,
-): string {
-	return [
-		delivery.texts.join("\n\n"),
-		"",
-		"— DevHub より: これは上のメッセージを処理するために DevHub が新しく起動したリーダーのセッション (scratch) です。メインのリーダー (リーダー) の会話は引き継いでいません。あなたの記憶は決定ログです。",
-		"1. **まず過去の決定を検索する**: devhub --tell decisions search <語> [--task T] [--kind escalation.*] を、関係するタスク・エスカレーション・Issue の語で、必要なだけ。今の状態は devhub --tell task show T / escalation show N / task plan で読む。",
-		"2. 上のメッセージを憲章どおり、あなた自身が処理する。担当の件だけでなく、分かったことから影響を受けるものにも手を打つ: ほかのタスクの更新や計画の組み直し、答えから決まるほかのタスクの次の一手、答えが分かって要らなくなったリーダー自身の質問の取り下げ (escalation withdraw)。",
-		'3. **マスターの代わりに決めて先に動く**: マスターの訂正 (decisions search <語> --kind person.correction) と過去の答えを引き、取り消せることは自分で決めて実行する。マスターの開いているエスカレーションも代わりに答える: devhub --tell escalation answer <N> --yes|--option <文言> --reason "<理由と根拠の決定・答え>" [--decision <id>] (ボードに「DevHub が回答」と出て、マスターが戻せる)。DevHub のルールのもの (梯子の最後・直接会話・管理外し・期限) は状況を解消してから閉じ、マスターの差し戻しと同じ理由が当てはまるレビューは「直してほしい」で差し戻す。マスターに残るのは --irreversible・レビューを「完了」と受け入れること・「DevHub の不具合:」「DevHub への要望:」だけ (CLI が断る)。マスターに新しく聞けるのも --irreversible と --review だけ。',
-		"4. ほかのセッションが同時に同じタスクを扱っていても遠慮しない。計画の編集には --rev を付け、古ければ断られるので、読み直してやり直す。前提の変わったエスカレーションも DevHub が断る。",
-		`5. エージェントを始めるときの --meta parent= はメインのリーダー ${orchestratorId}。実作業はせず、devhub --tell で振り分け・記録・タスクの更新だけをする。`,
-		STANDING_BLOCK,
-		NO_BACKGROUND_WAIT,
-		'6. 最後のメッセージは「何を決め、なぜそうしたか、誰に何を渡したか」の 1〜3 行の要約だけにする (DevHub がそのまま決定ログに残す)。ほかに残したい決定は devhub --tell decisions add [--task T] "<決定と理由>"。リーダーに頼まず、あとで要ることも自分で手を打つ (計画・タスクのメモ・決定ログ・エスカレーション)。',
-	].join("\n");
+export function gateCheckMessage(delivery: ForkDelivery): string {
+	return [delivery.texts.join("\n\n"), "", injected("gate_check_note")].join(
+		"\n",
+	);
 }
 
-/** A fork's last message as one summary line: `[fork] esc=12: …`. */
+/** A fork's last message as one summary line: `[fork] !12: …`. */
 export function summaryLine(key: string, text: string | undefined): string {
 	const flat = (text ?? "")
 		.split("\n")
@@ -315,10 +283,7 @@ export function needsRouter(summary: string): boolean {
 
 /** The router's message carrying the forks' summaries. */
 export function routerSummaryMessage(summaries: readonly string[]): string {
-	return [
-		"[fork] DevHub が fork で処理した結果の要約です (あなたの文脈に残すため。どれも処理済み)。各行をもう一度処理したり、fork やサブエージェントを起こしたりしないでください。「リーダーへ:」の付いた行があればそれだけに対応し、なければ「了解」とだけ返してください。",
-		...summaries,
-	].join("\n");
+	return [injected("fork_summaries"), ...summaries].join("\n");
 }
 
 export interface ForkPorts {
@@ -382,64 +347,29 @@ export interface ForkPorts {
 		readonly orchestratorId: string;
 		readonly label: string;
 		readonly text: string;
-		/** A fresh session, not a fork of the router's (`delivery = "scratch"`). */
-		readonly scratch?: boolean;
-		/** The delivery's event types: a scratch session's charter is chosen by them. */
-		readonly types?: readonly string[];
 		/**
-		 * The purpose it runs on (`deliveryPurpose`): main picks that purpose's
-		 * first usable profile at this start (`[orchestrator.purposes]`).
+		 * The purpose it runs on (`deliveryPurpose`): absent, a fork on the
+		 * router's own model; `gate_checker`, a fresh gate-check session on
+		 * that purpose's first usable profile (`[orchestrator.purposes]`).
 		 */
 		readonly purpose?: string;
 		/** What the session is for (`DEVHUB_CONTEXT`, `sessionContext.ts`). */
 		readonly context?: SessionContext;
 	}) => Promise<string>;
 	/**
-	 * `[orchestrator] delivery = "scratch"`: each delivery a fresh session
-	 * (`scratchMessage`), with no one-at-a-time per subject. Absent: forks.
+	 * The purpose a delivery of these events is handled on (`deliveryPurpose`);
+	 * undefined: the router's own model.
 	 */
-	readonly scratch?: () => boolean;
-	/** The purpose a delivery of these events is handled on (`deliveryPurpose`). */
-	readonly purposeFor?: (events: readonly OrchestratorEvent[]) => string;
-	/**
-	 * Whether the profile `purpose` picks now can fork the router's
-	 * session: false when it is of another kind than the router (Codex,
-	 * while the router runs Claude) — that delivery alone is a fresh session
-	 * even with `fork`. Asked when the delivery is about to start.
-	 */
-	readonly forkable?: (purpose: string) => boolean;
+	readonly purposeFor?: (
+		events: readonly OrchestratorEvent[],
+	) => string | undefined;
 	/** Every profile of a delivery's purpose was unusable: it is held (`PurposesExhausted`). */
 	readonly exhausted?: (
 		events: readonly OrchestratorEvent[],
 		failure: PurposesExhausted,
 	) => void;
-	/** A fork (or scratch session) started: said in `orchestrator events`. */
+	/** A fork started: said in `orchestrator events`. */
 	readonly started?: (view: ForkView) => void;
-	/** A delivery's summary, once taken: kept in the decision log. */
-	readonly summarized?: (
-		events: readonly OrchestratorEvent[],
-		summary: string,
-		scratch: boolean,
-		handler: {
-			readonly key: string;
-			readonly label: string;
-			readonly agentId: string;
-			readonly startedAt: number;
-			readonly model?: string;
-		},
-	) => void;
-	/**
-	 * Whether summaries go to the router (`[orchestrator] review = "on"`:
-	 * no — the reviewer is sent review items instead). Absent: they do.
-	 */
-	readonly routeSummaries?: () => boolean;
-	/**
-	 * Nothing goes to the router (`delivery = "scratch"`, `review` off): no
-	 * summaries, `devhub.init` to a handler, and a handler that could not
-	 * start or broke goes to the ladder (`passEnded`) instead. The router
-	 * hears only the person typing in its own conversation. Absent: no.
-	 */
-	readonly quiet?: () => boolean;
 	/**
 	 * The router has no session to fork from (`NoRouterSession` from
 	 * `start`): DevHub has it make one — `init`, delivered to the router
@@ -544,20 +474,13 @@ interface Waiting {
 	readonly delivery: ForkDelivery;
 	readonly orchestratorId: string;
 	readonly subjects: ReadonlySet<string>;
-	/** What its summary line names: `esc=12`. */
+	/** What its summary line names: `!12`. */
 	readonly subject: string;
 	readonly label: string;
 	/** When DevHub took the delivery. */
 	readonly queuedAt: number;
 	/** The person's words (or act): ahead of the rest in the queue. */
 	readonly person: boolean;
-	/**
-	 * A fresh session, not a fork: `delivery = "scratch"`, or the profile
-	 * its purpose picks cannot fork the router's session (`forkable`).
-	 * Decided again each time the queue is drained, so it follows the
-	 * profile picked for this delivery's start, not the purpose's list.
-	 */
-	scratch: boolean;
 	/** The purpose it runs on (`deliveryPurpose`). */
 	readonly purpose?: string;
 }
@@ -620,8 +543,6 @@ export interface ForkView {
 	readonly dropped?: boolean;
 	/** The person's own words: dropped only when they say so. */
 	readonly person?: boolean;
-	/** A fresh session, not a fork. */
-	readonly scratch?: boolean;
 	/** The purpose it runs on (`deliveryPurpose`). */
 	readonly model?: string;
 }
@@ -729,7 +650,6 @@ export class ForkPool {
 		const person = delivery.events.some(isHumanInput);
 		const purpose = this.ports.purposeFor?.(delivery.events);
 		const waiting: Waiting = {
-			scratch: this.#scratchFor(purpose),
 			...(purpose === undefined ? {} : { purpose }),
 			key: `fork-${String(this.#seq)}`,
 			delivery,
@@ -752,10 +672,7 @@ export class ForkPool {
 	#cannot(orchestratorId: string, delivery: ForkDelivery): string | undefined {
 		if (!this.ports.enabled()) return "[orchestrator] fork_deliveries is off";
 		// The router's own start: there is no conversation to fork yet.
-		if (
-			this.ports.quiet?.() !== true &&
-			delivery.events.some((event) => event.type === "devhub.init")
-		)
+		if (delivery.events.some((event) => event.type === "devhub.init"))
 			return "init goes to the orchestrator itself";
 		if (delivery.texts.length === 0) return "nothing to deliver";
 		return this.ports.problem(orchestratorId);
@@ -775,22 +692,20 @@ export class ForkPool {
 			this.ports.pinned?.(one.delivery.events) === true;
 		for (let at = 0; at < this.#queue.length; ) {
 			const next = this.#queue[at]!;
-			next.scratch = this.#scratchFor(next.purpose);
 			// A pinned task's delivery starts past the cap, and takes a place
 			// in it while it waits: the rest get what is left.
 			const capped =
 				!pinned(next) &&
 				this.#running.length + this.#queue.filter(pinned).length >=
 					(this.ports.cap?.() ?? FORK_CAP);
-			// A scratch session forks nothing and holds nothing back: it runs
-			// beside any other, on the same subject too — a stale plan edit
-			// is refused by its `--rev`, and it reads again.
+			// A gate check forks nothing: it waits for no router turn.
+			const fork = !isGateCheck(next.purpose);
 			if (
 				capped ||
 				this.ports.holds?.(next.subjects) === true ||
-				(!next.scratch &&
-					(blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
-						this.#sessionless.has(next.orchestratorId) ||
+				blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
+				(fork &&
+					(this.#sessionless.has(next.orchestratorId) ||
 						this.ports.busy(next.orchestratorId)))
 			) {
 				// Held: nothing after it about the same subject may pass it.
@@ -812,20 +727,6 @@ export class ForkPool {
 		}
 	}
 
-	/**
-	 * Whether a delivery on `purpose` starts as a fresh session now:
-	 * `delivery = "scratch"`, or the profile its purpose would pick now
-	 * cannot fork the router's session (a Codex one: the router runs
-	 * Claude). One profile of the list that cannot fork never makes the
-	 * others' deliveries scratch.
-	 */
-	#scratchFor(purpose: string | undefined): boolean {
-		return (
-			this.ports.scratch?.() === true ||
-			(purpose !== undefined && this.ports.forkable?.(purpose) === false)
-		);
-	}
-
 	#start(waiting: Waiting): void {
 		const running: Running = {
 			...waiting,
@@ -838,20 +739,14 @@ export class ForkPool {
 			fingerprint: this.ports.fingerprint?.(waiting.delivery.events),
 		};
 		this.#running.push(running);
-		const text = waiting.scratch
-			? scratchMessage(waiting.delivery, waiting.orchestratorId)
+		const text = isGateCheck(waiting.purpose)
+			? gateCheckMessage(waiting.delivery)
 			: forkMessage(waiting.delivery, waiting.orchestratorId, this.#pending);
 		this.ports
 			.start({
 				orchestratorId: waiting.orchestratorId,
 				label: waiting.label,
 				text,
-				...(waiting.scratch
-					? {
-							scratch: true,
-							types: waiting.delivery.events.map((event) => event.type),
-						}
-					: {}),
 				...(waiting.purpose === undefined ? {} : { purpose: waiting.purpose }),
 				context: deliveryContext(waiting.key, waiting.delivery.events),
 			})
@@ -950,7 +845,6 @@ export class ForkPool {
 			label: running.label,
 			queuedAt: running.queuedAt,
 			person: running.person,
-			scratch: running.scratch,
 			...(running.purpose === undefined ? {} : { purpose: running.purpose }),
 		});
 		// Back in its place: the person's words first, then as they came.
@@ -1162,24 +1056,8 @@ export class ForkPool {
 					endedAt: this.#now(),
 					outcome: { kind: "done", summary: line },
 				});
-				this.ports.summarized?.(
-					running.delivery.events,
-					line,
-					running.scratch,
-					{
-						key: running.key,
-						label: running.label,
-						agentId: id,
-						startedAt: running.startedAt,
-						...(running.purpose === undefined
-							? {}
-							: { model: running.purpose }),
-					},
-				);
-				if (
-					this.ports.quiet?.() === true ||
-					this.ports.routeSummaries?.() === false
-				) {
+				// A gate check's answers are on the gates: the router is not told.
+				if (isGateCheck(running.purpose)) {
 					this.pump();
 					this.ports.changed?.();
 					return;
@@ -1239,12 +1117,7 @@ export class ForkPool {
 			started: running.id !== undefined,
 			startedAt: running.startedAt,
 		});
-		if (this.ports.quiet?.() === true) {
-			// Nothing to the router: the failure is raised (`failed`) and the
-			// ladder retries it in a fresh handler, then escalates.
-			if (ended.outcome.kind === "failed") ended.outcome.routed = true;
-			this.ports.passEnded?.(running.delivery.events);
-		} else if (now) this.#route(ended);
+		if (now) this.#route(ended);
 		else if (ended.outcome.kind === "failed")
 			ended.outcome.hold = this.ports.setTimer?.(FAILED_HOLD_MS, () => {
 				this.#route(ended);
@@ -1316,8 +1189,7 @@ export class ForkPool {
 	}
 
 	/**
-	 * The reviewer's `orchestrator forks stop`: a running fork (or scratch
-	 * session) closed now, its delivery gone nowhere (what it did stands
+	 * The reviewer's `orchestrator forks stop`: a running fork closed now, its delivery gone nowhere (what it did stands
 	 * until reverted). Whether one was running.
 	 */
 	stop(key: string): boolean {
@@ -1386,7 +1258,6 @@ function baseView(one: Waiting): {
 	readonly tasks: readonly number[];
 	readonly queuedAt: number;
 	readonly person?: true;
-	readonly scratch?: true;
 	readonly model?: string;
 } {
 	return {
@@ -1395,7 +1266,6 @@ function baseView(one: Waiting): {
 		tasks: tasksOf(one.subjects),
 		queuedAt: one.queuedAt,
 		...(one.person ? { person: true } : {}),
-		...(one.scratch ? { scratch: true } : {}),
 		...(one.purpose === undefined ? {} : { model: one.purpose }),
 	};
 }

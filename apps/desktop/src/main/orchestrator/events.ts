@@ -11,7 +11,7 @@
  * 2. sends **the person's words** (`human.answered`,
  *    `human.new_request`: `isHumanInput`) at once, each as a message of
  *    its own whose text is what they typed, after the ids naming where it
- *    comes from (`humanMessage`: `esc=12 「…」`) — never inside an event line or the
+ *    comes from (`humanMessage`: `!12 「…」`) — never inside an event line or the
  *    `event_prompt` template, so the orchestrator reads it as the person's
  *    own input. They are what the person did (`by_person`, `mode.ts`), and
  *    nothing holds them in any mode, off included. With no orchestrator
@@ -90,6 +90,7 @@
  * `dispatch` where it happens. See `docs/orchestrator.md`, "Events".
  */
 
+import { injected } from "../../model/injectedTexts.js";
 import {
 	recommendationTakenMessage,
 	wordsAnswerMessage,
@@ -142,7 +143,11 @@ export interface EventTask {
 
 export type OrchestratorEvent =
 	/** The orchestrator has just been started (or restarted). */
-	| { readonly type: "devhub.init" }
+	| {
+			readonly type: "devhub.init";
+			/** DevHub was upgraded since the leader last started: from, to. */
+			readonly upgraded?: { readonly from: string; readonly to: string };
+	  }
 	/**
 	 * The person answered an escalation: it is closed, and its task is
 	 * 処理中 — the answer is work to carry out. Their words, at once.
@@ -203,8 +208,8 @@ export type OrchestratorEvent =
 	/**
 	 * The plan review (`planReview.ts`), every 30m
 	 * (`PLAN_REVIEW_EVERY_MS`) while a task is open: re-check the order and the
-	 * deadlines — every deadline at risk is in it — restructure, re-sort
-	 * the run queue, and say what changed (or "no change" and why).
+	 * deadlines — every deadline at risk is in it — restructure, re-check
+	 * the priorities (`task priority`), and say what changed (or "no change" and why).
 	 */
 	| {
 			readonly type: "timer.review_plan";
@@ -400,6 +405,11 @@ export interface StateEvent {
 	 * or escalated, to recover, or to escalate why not (`PROMPTED_WORDS`).
 	 */
 	readonly prompted?: true;
+	/**
+	 * With `prompted`: the task's several active members (`agent=… (name)`),
+	 * for the leader to pick whom to nudge — one alone is nudged by DevHub.
+	 */
+	readonly members?: readonly string[];
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -477,11 +487,11 @@ export function breachLine(breach: Breach): string {
 	return breach.onset === undefined ? words : `${breach.onset}。${words}`;
 }
 
-/** `task=12「…」` or `gate=3`: a plan node as a line names it. */
+/** `%12「…」` or `gate=3`: a plan node as a line names it. */
 function planNodeToken(subject: PlanSubject): string {
 	const id = subject.node.slice(1);
 	return subject.node.startsWith("t")
-		? `task=${id}${title(subject.title)}`
+		? `%${id}${title(subject.title)}`
 		: `gate=${id}${title(subject.title)}`;
 }
 
@@ -575,29 +585,6 @@ export function offDrops(
 	return event.type === "timer.elapsed" ? undefined : event;
 }
 
-/**
- * The standing block every handler's first message carries, and the router's own deliveries, short: look at
- * every open escalation (DevHub never closes one: withdraw what is moot,
- * apply what was just learned to the others), and a DevHub feature the
- * work needs goes to the person, never into DevHub itself.
- */
-export const STANDING_BLOCK = [
-	"— 毎回: 開いているエスカレーションを (自分のものに限らず) 確認する。前提がなくなったものは escalation withdraw、いま分かったことで決まる・変わるものがあれば対応する (DevHub は質問を自動では閉じない)。",
-	"— DevHub に足りない機能が要るときは、タイトルが「DevHub への要望:」で始まるエスカレーションでマスターに伝える。DevHub 自体を変更しようとしない。",
-].join("\n");
-
-/** A router delivery's text without its standing block (`withStanding`). */
-export function withoutStanding(text: string): string {
-	return text.endsWith(`\n\n${STANDING_BLOCK}`)
-		? text.slice(0, -STANDING_BLOCK.length - 2)
-		: text;
-}
-
-/** A delivery to the router itself, with the standing block after it. */
-export function withStanding(text: string): string {
-	return `${text}\n\n${STANDING_BLOCK}`;
-}
-
 // --- the line ----------------------------------------------------------------
 
 /** The part of an id `--tell` takes as a unique prefix: a UUID's first block. */
@@ -626,9 +613,9 @@ function agentToken(agent: EventAgent): string {
 	return `agent=${shortId(agent.id)}${name}`;
 }
 
-/** `task=12「…」`: a task as a line names it. */
+/** `%12「…」`: a task as a line names it. */
 export function taskToken(task: EventTask): string {
-	return `task=${String(task.id)}${title(task.title)}`;
+	return `%${String(task.id)}${title(task.title)}`;
 }
 
 function title(text: string | undefined): string {
@@ -692,20 +679,22 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 }
 
 /** The ladder's retry, on the line it re-sends (`StateEvent.retry`). */
-export const RETRY_WORDS =
-	"前回の処理で何も起動・キューイングされなかった。止まっている理由を読み、どう進めるかを自分で決めて動かすこと (マスターに中継しない。マスターに聞くのは取り返しのつかない判断だけ)";
+export function retryWords(): string {
+	return injected("retry");
+}
 
 /** The seen ladder's second look, on its line (`StateEvent.prompted`). */
-export const PROMPTED_WORDS =
-	"一度見たのにまだ放置のまま (起動を預けることもエスカレーションもなかった)。なぜ起動もエスカレーションもしなかったかを確かめ、回復できるなら直して動かすこと。できないなら、その理由をエスカレーションでマスターに上げること";
+export function promptedWords(): string {
+	return injected("prompted");
+}
 
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
 	const words =
 		event.prompted === true
-			? `${PROMPTED_WORDS}。${breachLine(event.breach)}`
+			? `${promptedWords()}。${event.members === undefined ? "" : `${injected("pick_member", { MEMBERS: event.members.join(", ") })}。`}${breachLine(event.breach)}`
 			: event.retry === true
-				? `${RETRY_WORDS}。${breachLine(event.breach)}`
+				? `${retryWords()}。${breachLine(event.breach)}`
 				: breachLine(event.breach);
 	// Several gates: each is named on its own line below.
 	if (event.type === "gate.check") return { head: [], summary: words };
@@ -726,7 +715,7 @@ function needsActionParts(event: StateEvent): LineParts {
 
 /**
  * A state's line without its `[type]`: the subject, its Workspace and what
- * it is — `task=12「…」 ws=web — …`, `issue=acme/web#123 — …`.
+ * it is — `%12「…」 ws=web — …`, `issue=acme/web#123 — …`.
  */
 export function needsActionWords(event: StateEvent): string {
 	const parts = needsActionParts(event);
@@ -769,10 +758,18 @@ export function releasedWords(
 		.map((one) =>
 			one.whole
 				? `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (計画から外した。戻すなら task gate new --before ${id} --until ${one.until}${byWords(one.by)})`
-				: `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (task=${id} の前から外した。戻すなら task after ${id} g${String(one.id)})`,
+				: `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (%${id} の前から外した。戻すなら task after ${id} g${String(one.id)})`,
 		)
 		.join("、");
-	return `この質問を出したときに task=${id} の前から外したゲート: ${each}。${why === "answered" ? "答えを踏まえてまだ要るゲートだけ付け直す" : "DevHub は戻していない: 今の状態でまだ要るゲートだけ付け直す"}。`;
+	return `この質問を出したときに %${id} の前から外したゲート: ${each}。${why === "answered" ? "答えを踏まえてまだ要るゲートだけ付け直す" : "DevHub は戻していない: 今の状態でまだ要るゲートだけ付け直す"}。`;
+}
+
+/** To the main leader: DevHub was upgraded, and what that asks of it. */
+export function upgradedWords(upgraded: {
+	readonly from: string;
+	readonly to: string;
+}): string {
+	return injected("upgraded", { FROM: upgraded.from, TO: upgraded.to });
 }
 
 function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
@@ -780,13 +777,13 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "devhub.init":
 			return {
 				head: [],
-				summary: "リーダーが起動しました。devhub --tell board で現状を確認",
+				summary: `リーダーが起動しました。devhub --tell board で現状を確認${event.upgraded === undefined ? "" : `。${upgradedWords(event.upgraded)}`}`,
 			};
 		case "human.answered":
 			return {
 				head: [
 					taskToken(event.task),
-					`esc=${String(event.escalationId)}${title(event.title)}`,
+					`!${String(event.escalationId)}${title(event.title)}`,
 					...event.agents.map(agentToken),
 				],
 				summary: `マスターがこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (Issue をリンクしたタスクは issue assign <URL> --task、なければ agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む。${ANSWER_SPREAD}`,
@@ -798,7 +795,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.review_plan":
 			return {
 				head: [],
-				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、待ち行列を先にやるべき順に並べ替え (task order T1 T2 …)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、待ち行列の順を書く`,
+				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、優先度を見直す (task priority T <値> | --before T2 | --after T2。待機・ブロック中のタスクが上に居座っていないか — 待っているものが上のままで正しいか)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く`,
 			};
 		case "timer.elapsed":
 			return {
@@ -846,7 +843,7 @@ export function othersWords(
 	if (others === undefined) return ANSWER_SPREAD;
 	if (others.length === 0)
 		return "ほかに関係しそうな開いているエスカレーションはない";
-	return `ほかの開いているエスカレーション: ${others.map((one) => `esc=${String(one.id)} task=${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ`;
+	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ`;
 }
 
 /**
@@ -898,11 +895,11 @@ export const REQUEST_FOLD =
 
 /**
  * The message the person's words go as. An answer is only the escalation
- * and their text, exactly as typed and uncut, in 「」: `esc=12 「承認する」`
+ * and their text, exactly as typed and uncut, in 「」: `!12 「承認する」`
  * — no task, no titles, no prose around it (the orchestrator reads the rest
  * with `escalation show`). A quick reply picked is its own text; only an
  * answer whose text is not the option picked names it first
- * (`esc=12 選択肢「承認する」 「…」`). A direct message is `directMessage`.
+ * (`!12 選択肢「承認する」 「…」`). A direct message is `directMessage`.
  */
 export function humanMessage(
 	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
@@ -911,7 +908,7 @@ export function humanMessage(
 	{
 		const id = String(event.escalationId);
 		if (piece === undefined)
-			return `esc=${id} にマスターが回答しました (devhub --tell escalation show ${id} で読む)${event.gatesReleased === undefined || event.gatesReleased.length === 0 ? "" : `\n${releasedWords(event.task.id, event.gatesReleased, "answered")}`}\n${ANSWER_SPREAD}`;
+			return `!${id} にマスターが回答しました (devhub --tell escalation show ${id} で読む)${event.gatesReleased === undefined || event.gatesReleased.length === 0 ? "" : `\n${releasedWords(event.task.id, event.gatesReleased, "answered")}`}\n${ANSWER_SPREAD}`;
 		const option =
 			piece.option === undefined || piece.option === piece.text.trim()
 				? ""
@@ -929,7 +926,7 @@ export function humanMessage(
 			event.gatesReleased,
 			"answered",
 		);
-		return `esc=${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${othersWords(event.others)}`;
+		return `!${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${othersWords(event.others)}`;
 	}
 }
 
@@ -982,7 +979,7 @@ export function humanMessages(event: HumanInputEvent): string[] {
 	if (isHandover(event)) return [handoverMessage(event)];
 	if (event.type === "human.new_request")
 		return [
-			`task=${String(event.task.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください。${REQUEST_FOLD}):\n${event.text}`,
+			`%${String(event.task.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください。${REQUEST_FOLD}):\n${event.text}`,
 		];
 	const pieces = event.answers ?? [];
 	return pieces.length === 0
@@ -1332,7 +1329,7 @@ export class EventDispatcher {
 		// A fork's context is not the orchestrator's: the skill is not
 		// invoked in the orchestrator's by it.
 		if (this.delivery.forward?.(agentId, [text], [entry.event]) !== true) {
-			this.delivery.deliver(agentId, withStanding(text));
+			this.delivery.deliver(agentId, text);
 			this.delivery.routed?.([entry.event]);
 		}
 		entry.fate = "delivered";
@@ -1669,7 +1666,7 @@ export class EventDispatcher {
 				forked = true;
 				return;
 			}
-			this.delivery.deliver(agentId, withStanding(text));
+			this.delivery.deliver(agentId, text);
 			this.delivery.routed?.([event]);
 		});
 		return forked;
@@ -1703,11 +1700,9 @@ export class EventDispatcher {
 		const settings = this.delivery.settings();
 		this.delivery.deliver(
 			agentId,
-			withStanding(
-				eventsMessage([entry.event], settings, now, {
-					more: 0,
-				}),
-			),
+			eventsMessage([entry.event], settings, now, {
+				more: 0,
+			}),
 		);
 		this.delivery.changed?.();
 	}
@@ -1917,5 +1912,5 @@ export function reviewGatesWords(
 	}[],
 ): string {
 	if (gates.length === 0) return "";
-	return `開いているゲート: ${gates.map((one) => `gate=${String(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}。**ゲートごとに、満たされたかではなく、まだ待つのが正しいかを問う**: 待たずに進められないか・分けて一部を進められないか、待つ相手は正しいか (アイテムは実際に止めている人にアサインされているか、blocking レーンにいる理由はまだあるか)、計画が変わった・別の形で済んだなどで古くなっていないか。合わなければ外すか付け替え (task gate remove G / task gate new)、理由を決定ログに残す (decisions add --task T "<理由>"。あなたが付けたゲートはあなたが外してよい)。`;
+	return `開いているゲート: ${gates.map((one) => `gate=${String(one.id)} (${one.age}前から; ${one.words})`).join(" / ")}。**ゲートごとに、満たされたかではなく、まだ待つのが正しいかを問う**: 待たずに進められないか・分けて一部を進められないか、待つ相手は正しいか (アイテムは実際に止めている人にアサインされているか、blocking レーンにいる理由はまだあるか)、計画が変わった・別の形で済んだなどで古くなっていないか。合わなければ外すか付け替える (task gate remove G / task gate new。あなたが付けたゲートはあなたが外してよい)。`;
 }

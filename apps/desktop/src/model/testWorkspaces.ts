@@ -44,7 +44,11 @@ export function scratchModel(path: string = SCRATCH_PATH): AppModel {
  * function, so a test lands where the app would.
  */
 export const drawnWithoutGit: DrawnOrder = (snapshot) =>
-  drawnWorkspaceOrder(snapshot, () => undefined);
+  drawnWorkspaceOrder(
+    snapshot,
+    () => undefined,
+    () => false,
+  );
 
 /** `drawnWithoutGit`, read off a model directly. */
 export function drawn(model: AppModel): readonly WorkspaceId[] {

@@ -21,6 +21,7 @@ function spans(text: string) {
   return linkSpans(text).map((span) => {
     const shown = text.slice(span.start, span.end);
     if (span.kind === "path") return { path: shown };
+    if (span.kind !== "issue") throw new Error(`unasked for: ${span.kind}`);
     const where = span.repository;
     return {
       issue: `${where ? `${where.owner}/${where.repository}` : ""}#${span.number}`,
@@ -254,5 +255,44 @@ describe("pathOfHref", () => {
     expect(pathOfHref("mailto:a@example.com")).toBeUndefined();
     expect(pathOfHref("#usage")).toBeUndefined();
     expect(pathOfHref("")).toBeUndefined();
+  });
+});
+
+describe("%N and !N", () => {
+  const sigils = (text: string) =>
+    linkSpans(text, { sigils: true }).flatMap((span) =>
+      span.kind === "task" || span.kind === "escalation"
+        ? [
+            `${span.kind}:${String(span.id)}:${text.slice(span.start, span.end)}`,
+          ]
+        : [],
+    );
+
+  it("finds a task and an escalation as words of their own", () => {
+    expect(sigils("%12 (!34) を見る")).toEqual([
+      "task:12:%12",
+      "escalation:34:!34",
+    ]);
+    expect(sigils("「%7」とタスク%9、 !8、")).toEqual([
+      "task:7:%7",
+      "task:9:%9",
+      "escalation:8:!8",
+    ]);
+  });
+
+  it("leaves percentages, encodings, prose and repeats alone", () => {
+    expect(
+      sigils("100% done, 50%12, a%20b, Wow!, x!3, やった!3回, !!12, %12a, %0"),
+    ).toEqual([]);
+  });
+
+  it("is not looked for unless asked", () => {
+    expect(linkSpans("%12 !3")).toEqual([]);
+  });
+
+  it("does not take #N from an Issue reference", () => {
+    expect(
+      linkSpans("#5 and %5", { sigils: true }).map((span) => span.kind),
+    ).toEqual(["issue", "task"]);
   });
 });

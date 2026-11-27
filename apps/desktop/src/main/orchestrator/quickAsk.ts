@@ -50,11 +50,11 @@ export function relatedPrompt(
 ): string {
 	return [
 		"You classify. Do not run tools. Reply with escalation ids only, comma-separated, or NONE.",
-		`A person answered escalation ${String(answer.id)} 「${answer.title}」 with:`,
+		`A person answered escalation !${String(answer.id)} 「${answer.title}」 with:`,
 		answer.text,
 		"Which of these other open escalations might this answer settle or change?",
 		...candidates.map(
-			(one) => `${String(one.id)}: task ${String(one.taskId)} 「${one.title}」`,
+			(one) => `!${String(one.id)}: %${String(one.taskId)} 「${one.title}」`,
 		),
 	].join("\n");
 }

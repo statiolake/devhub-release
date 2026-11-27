@@ -11,8 +11,16 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
+import type {
+	ReviewComment,
+	ReviewFile,
+	ReviewListMode,
+	ReviewRow,
+	ReviewScope,
+	ReviewSendMode,
+	ReviewSide,
+} from "../model/review.js";
 import type { TaskState } from "../model/taskState.js";
-import type { TaskReview } from "../model/reviewLoop.js";
 import type { DevhubNeovimApi } from "./neovim.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
@@ -729,7 +737,7 @@ export interface EscalationWire {
 	readonly byDevhub?: true;
 	/** `--review`: a review of a deliverable (the person's call alone). */
 	readonly review?: true;
-	/** The DevHub rule that raised it (`direct agent=…`, `ladder task=7 …`). */
+	/** The DevHub rule that raised it (`direct agent=…`, `ladder %7 …`). */
 	readonly rule?: string;
 	readonly createdAt: number;
 }
@@ -769,6 +777,11 @@ export interface PlanNodeWire {
 /** A task's place in the plan (`model/plan.ts`). */
 export interface TaskPlanWire {
 	readonly state: "runnable" | "waiting" | "done";
+	/**
+	 * Its priority (`model/priority.ts`): unique among the open tasks,
+	 * higher first; absent on a done task.
+	 */
+	readonly priority?: number;
 	/**
 	 * Runnable with nobody on it: its place in the run queue (1: next), and
 	 * whether a slot is free for it now (`scheduled`: it is to start).
@@ -874,8 +887,6 @@ export interface TaskAgentWire {
 	readonly resumable: boolean;
 	readonly stoppedAt?: number;
 	readonly profileId?: string;
-	/** What it was started for (`--purpose`), when recorded. */
-	readonly purpose?: string;
 	readonly kind?: string;
 	/** The model it ran on over its profile's own (`model/agentModel.ts`). */
 	readonly model?: string;
@@ -937,6 +948,8 @@ export interface TaskWire {
 	readonly rev: number;
 	/** 回答待ち (`answer`, derived from an open escalation), 処理中, 待機, done. */
 	readonly status: TaskStatusWire;
+	/** A custom timer's scratch task (`Task.ephemeral`): never on the board. */
+	readonly ephemeral?: true;
 	/** Its place in the plan: 待機 is `plan.state` waiting. */
 	readonly plan: TaskPlanWire;
 	readonly links: readonly string[];
@@ -944,24 +957,10 @@ export interface TaskWire {
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
 	/**
-	 * The one agent `task=N` names (`agent resume task=N`, `agent send
-	 * task=N`): `pickTaskAgent` in `model/tasks.ts`.
+	 * The one agent `%N` names (`agent resume %N`, `agent send
+	 * %N`): `pickTaskAgent` in `model/tasks.ts`.
 	 */
 	readonly pickedAgentId?: string;
-	/**
-	 * The gates before it that were met, newest last: a met gate is
-	 * deleted from the plan, and this is its record (`withGateMet`).
-	 */
-	readonly metGates?: readonly {
-		readonly gate: number;
-		readonly words: string;
-		readonly how: string;
-		readonly at: number;
-		/** Not met: deleted as empty, holding nothing. */
-		readonly emptied?: true;
-	}[];
-	/** The orchestrator's one note: what is next. */
-	readonly memo?: { readonly text: string; readonly at: number };
 	/**
 	 * A start held for a slot (`Task.queuedStart`): DevHub starts it when a
 	 * slot frees and it is its turn. Its profile, and its prompt's start.
@@ -977,13 +976,6 @@ export interface TaskWire {
 	 * mode, past every cap, and counts toward them.
 	 */
 	readonly pinned?: true;
-	/**
-	 * The review loop (`model/reviewLoop.ts`): rounds, verdicts, the
-	 * reviewer; `reviewWords` is the board's 実装中 / レビュー中 /
-	 * 差し戻し N 回目 / レビュー OK.
-	 */
-	readonly review?: TaskReview;
-	readonly reviewWords?: string;
 	/** Made from the person's request: their words; `sentAt` once delivered. */
 	readonly request?: {
 		readonly text: string;
@@ -1078,7 +1070,7 @@ export interface OrchestratorForkWire {
 	readonly key: string;
 	/** Its agent, while it has one: its pane is its transcript. */
 	readonly agentId?: string;
-	/** 「esc=12 の対応」. */
+	/** 「!12 の対応」. */
 	readonly label: string;
 	readonly state: "queued" | "starting" | "working" | "done" | "failed";
 	readonly tasks: readonly number[];
@@ -1097,9 +1089,7 @@ export interface OrchestratorForkWire {
 	readonly dropped?: boolean;
 	/** The person's own words: dropped only when they confirm it. */
 	readonly person?: boolean;
-	/** A fresh session (`delivery = "scratch"`), not a fork of the router. */
-	readonly scratch?: boolean;
-	/** The model it runs on, when `[orchestrator.delivery_models]` chose one. */
+	/** The purpose it runs on, when one chose its profile (`gate_checker`). */
 	readonly model?: string;
 }
 
@@ -1111,8 +1101,6 @@ export interface OrchestratorBoardWire {
 	 * コミット 2 件」). Their row says 要整理; the person closes them.
 	 */
 	readonly tidy?: Readonly<Record<string, string>>;
-	/** `[orchestrator] delivery`: `scratch` when set so; absent: fork. */
-	readonly delivery?: "scratch";
 	/**
 	 * Each purpose's active profile now (`[orchestrator.purposes]`, the first
 	 * usable, fallbacks included): `solver` → `claude-max`, or `exhausted`.
@@ -1122,8 +1110,6 @@ export interface OrchestratorBoardWire {
 		readonly purpose: string;
 		readonly profile: string;
 	}[];
-	/** `[orchestrator] review = "on"` with scratch: the router is the reviewer. */
-	readonly review?: "on";
 	/**
 	 * DevHub's forks of the orchestrator's session (`fork_deliveries`), in
 	 * the order their deliveries came: waiting, running, and those that
@@ -1250,8 +1236,6 @@ export interface OrchestratorBoardWire {
 	readonly inProgress: readonly TaskWire[];
 	/** 待機 (waiting in the plan): the soonest latest finish first, then the oldest. */
 	readonly waiting: readonly TaskWire[];
-	/** Done: most recently completed first; the last few only. */
-	readonly done: readonly TaskWire[];
 	/**
 	 * The plan's gates (met ones only while something they hold is open),
 	 * and the next moment it can change by time alone.
@@ -1276,7 +1260,7 @@ export interface OrchestratorBoardWire {
 			/** The tasks 放置: in no queue (a moment at most; longer, a DevHub bug). */
 			readonly neglected?: readonly number[];
 			/**
-			 * Every open task in the plan order (`task order`): the 質問 tab's
+			 * Every open task in the plan order (highest priority first): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.
 			 */
 			readonly order: readonly number[];
@@ -1296,7 +1280,6 @@ export const EMPTY_BOARD: OrchestratorBoardWire = {
 	answer: [],
 	inProgress: [],
 	waiting: [],
-	done: [],
 	plan: { gates: [] },
 };
 
@@ -2220,7 +2203,12 @@ export interface SidebarBridge
 	 * row menu's Continue in Terminal / Continue in GUI.
 	 */
 	continueAgent(agentId: string): Promise<void>;
-	openExternalUrl(url: string): Promise<void>;
+	/**
+	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * else the page's, else the selected one's — and anything else, or with
+	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 */
+	openLink(url: string, agentId?: string): Promise<void>;
 	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
 	/**
@@ -2395,7 +2383,12 @@ export interface AgentsBridge
 	lightboxOpen(open: boolean): Promise<void>;
 	/** Main asks for the top lightbox to close: a Back or a Forward came. */
 	onCloseLightbox(listener: () => void): () => void;
-	openExternalUrl(url: string): Promise<void>;
+	/**
+	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * else the page's, else the selected one's — and anything else, or with
+	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 */
+	openLink(url: string, agentId?: string): Promise<void>;
 	/**
 	 * Put text on the Mac's clipboard.
 	 *
@@ -2471,7 +2464,12 @@ export interface AgentsBridge
  * and neither page's own bridge has to be reachable from the other's.
  */
 export interface TerminalSurfaceBridge {
-	openExternalUrl(url: string): Promise<void>;
+	/**
+	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * else the page's, else the selected one's — and anything else, or with
+	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 */
+	openLink(url: string, agentId?: string): Promise<void>;
 	writeClipboard(text: string): Promise<void>;
 	readonly terminal: DevhubTerminalApi;
 }
@@ -2747,7 +2745,12 @@ export interface TooltipBridge extends PageBridge {
 	 * catches what a page did not mean to do, and a refusal disappearing into
 	 * it is a click that reports nothing.
 	 */
-	openExternalUrl(url: string): Promise<void>;
+	/**
+	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * else the page's, else the selected one's — and anything else, or with
+	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
+	 */
+	openLink(url: string, agentId?: string): Promise<void>;
 	/**
 	 * Put a path on the clipboard: the box's copy buttons, beside a row's
 	 * folder and the checkout a worktree was cut from. Through main, the way
@@ -3055,7 +3058,7 @@ export interface BrowserChromeWire {
 /** What a Workspace's right area draws (`model/sideArea.ts`). */
 export interface SideWire {
 	readonly workspaceId: string;
-	readonly tab: "terminal" | "browser";
+	readonly tab: "terminal" | "browser" | "review";
 	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
 	readonly terminal: boolean;
 	readonly browser: BrowserChromeWire;
@@ -3063,7 +3066,10 @@ export interface SideWire {
 
 /** Something the person did in a right area's page. */
 export type SideAction =
-	| { readonly kind: "show-tab"; readonly tab: "terminal" | "browser" }
+	| {
+			readonly kind: "show-tab";
+			readonly tab: "terminal" | "browser" | "review";
+	  }
 	| { readonly kind: "start-terminal" }
 	| { readonly kind: "navigate"; readonly url: string }
 	| { readonly kind: "back" }
@@ -3085,7 +3091,107 @@ export type SideAction =
 			readonly remember: boolean;
 	  }
 	| { readonly kind: "show-download"; readonly id: number }
-	| { readonly kind: "focus-page" };
+	| { readonly kind: "focus-page" }
+	| { readonly kind: "open-in-system-browser" };
+
+/**
+ * The right area's レビュー tab (`model/review.ts`, `docs/review.md`): the
+ * Workspace's changed files, the comments, where they go. A file's lines
+ * are asked for on their own (`getReviewFile`).
+ */
+export interface ReviewWire {
+	readonly root: string;
+	readonly scope: ReviewScope;
+	/** What the diff is against, as said to the person (`origin/main @ 1a2b3c4`). */
+	readonly base?: string;
+	readonly loading: boolean;
+	/** Why there is no diff: git's own sentence. */
+	readonly error?: string;
+	readonly files: readonly ReviewFile[];
+	readonly comments: readonly ReviewComment[];
+	readonly mode: ReviewSendMode;
+	/** The revision of the `revision` scope, as the person wrote it. */
+	readonly revision?: string;
+	/** Revisions written before, the latest first. */
+	readonly recent: readonly string[];
+	readonly list: ReviewListMode;
+	/** A file changed since it was viewed opens with only those changes. */
+	readonly sinceViewed: boolean;
+	/** Only the files not viewed (or changed since) are listed. */
+	readonly onlyUnviewed: boolean;
+	/** The Agent comments are sent to: the one beside the area. */
+	readonly agent?: string;
+	/** Bumped whenever git's answer may have changed: files are read again. */
+	readonly generation: number;
+	/** A file main was asked to show (a file link): `seq` tells repeats apart. */
+	readonly reveal?: {
+		readonly path: string;
+		readonly line?: number;
+		readonly seq: number;
+	};
+}
+
+export interface ReviewFileWire {
+	readonly path: string;
+	/** Whether the file differs from the base. */
+	readonly changed: boolean;
+	readonly binary?: true;
+	readonly rows: readonly ReviewRow[];
+	/**
+	 * `since`: the rows are the file as it was viewed against now, only
+	 * what changed since; `full`: against the base.
+	 */
+	readonly view: ReviewFileView;
+	/** In the full view, the new side's lines changed since it was viewed. */
+	readonly sinceLines?: readonly number[];
+}
+
+export type ReviewFileView = "full" | "since";
+
+/** Something the person did on the レビュー tab. */
+export type ReviewAction =
+	| { readonly kind: "refresh" }
+	| {
+			readonly kind: "scope";
+			readonly scope: ReviewScope;
+			/** With the `revision` scope: `X` or `X...` (`parseRevision`). */
+			readonly revision?: string;
+	  }
+	| { readonly kind: "forget-revision"; readonly revision: string }
+	/** Viewed, or not, for every path (a folder's files at once). */
+	| {
+			readonly kind: "viewed";
+			readonly paths: readonly string[];
+			readonly viewed: boolean;
+	  }
+	/** Forget every viewed mark of the diff shown. */
+	| { readonly kind: "clear-viewed" }
+	| { readonly kind: "list"; readonly list: ReviewListMode }
+	| { readonly kind: "since-viewed"; readonly on: boolean }
+	| { readonly kind: "only-unviewed"; readonly on: boolean }
+	| { readonly kind: "mode"; readonly mode: ReviewSendMode }
+	| {
+			readonly kind: "comment";
+			readonly path: string;
+			readonly side: ReviewSide;
+			readonly start: number;
+			readonly end: number;
+			readonly quote: string;
+			readonly body: string;
+			/** A review comment, or a question (always sent at once). */
+			readonly comment: "comment" | "question";
+			/** Sent now, or kept pending for the review. */
+			readonly now: boolean;
+	  }
+	| { readonly kind: "edit"; readonly id: number; readonly body: string }
+	| { readonly kind: "delete"; readonly id: number }
+	| { readonly kind: "submit"; readonly summary: string }
+	| { readonly kind: "clear-sent" }
+	| {
+			readonly kind: "open-editor";
+			readonly path: string;
+			readonly line?: number;
+	  };
 
 /**
  * A right area's page (`side.html#<workspace id>`): the tab strip
@@ -3102,6 +3208,11 @@ export interface SideBridge extends PageBridge {
 	reportChromeHeight(height: number): void;
 	/** `Cmd+L` from the page: put the keys in the address. */
 	onFocusAddress(listener: () => void): () => void;
+	getReview(): Promise<ReviewWire>;
+	onReview(listener: (review: ReviewWire) => void): () => void;
+	/** One file's lines against the base; `path` relative to the root. */
+	getReviewFile(path: string, view: ReviewFileView): Promise<ReviewFileWire>;
+	reviewAct(action: ReviewAction): Promise<void>;
 }
 
 export const CHANNELS = {
@@ -3171,7 +3282,7 @@ export const CHANNELS = {
 	agentActions: "devhub:agent-actions",
 	openSettings: "devhub:open-settings",
 	openMicrophoneSettings: "devhub:open-microphone-settings",
-	openExternalUrl: "devhub:open-external-url",
+	openLink: "devhub:open-link",
 	reportTerminalPanes: "devhub:report-terminal-panes",
 	terminalNeovims: "devhub:terminal-neovims",
 	askTerminalNeovims: "devhub:ask-terminal-neovims",
@@ -3254,6 +3365,11 @@ export const CHANNELS = {
 	sideChromeHeight: "devhub:side:chrome-height",
 	/** `Cmd+L`: put the keys in the browser's address. */
 	sideFocusAddress: "devhub:side:focus-address",
+	/** The レビュー tab (`ReviewWire`): asked, pushed, a file, an action. */
+	getReview: "devhub:review:get",
+	reviewChanged: "devhub:review:changed",
+	getReviewFile: "devhub:review:file",
+	reviewAct: "devhub:review:act",
 	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */

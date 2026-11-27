@@ -25,7 +25,7 @@ import { forgetOrchestratorMemory } from "./orchestratorMemory";
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 window.devhub = {
-  openExternalUrl: vi.fn(() => Promise.resolve()),
+  openLink: vi.fn(() => Promise.resolve()),
   setOrchestratorMode,
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
@@ -104,7 +104,7 @@ describe("the mode control's card", () => {
       paused: true,
       held: 1,
       nextDelivery: {
-        human: ["esc=1 「はい」", "esc=2 「いいえ」"],
+        human: ["!1 「はい」", "!2 「いいえ」"],
         messages: [],
         lines: 0,
         more: 0,

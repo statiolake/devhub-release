@@ -1045,7 +1045,7 @@ the conversation's directory, then its Workspace's folder, and — in the
 orchestrator's conversation and its forks', whose words are about the
 workers' files — each managed agent's folder on the same machine; the first
 that has it is the one linked (`resolveInFolders`). On the Orchestrator
-screen, a task's memo or question is looked up in its agents' folders, the
+screen, a task's question is looked up in its agents' folders, the
 latest first, then the orchestrator's (`taskPlaces`). A link followed to a
 file that has gone since says what was looked for, where and why
 (`main/shell/fileGone.ts`): the absolute path on which machine, the folder it
@@ -1145,7 +1145,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    間に合わない, 期限超過, 未配置) at a glance, with no coloured edges: the
    state word says it. Every node opens a popover beside it — a gate in
    full (every condition uncut, its note), a task in full (state, flags,
-   queue place or 実行中, deadline and risk, memo, agents, Issue and pull
+   queue place or 実行中, deadline and risk, agents, Issue and pull
    request rows, what is before and after it as links that move the
    popover, its recent history), or a 回答待ち node's question in full
    (its whole body scrolled, the composer pinned under it, the task's
@@ -1222,7 +1222,7 @@ keeps (an agent at work, the person's own agents in it) stays in 待機 with
 
 ## URLs in the text
 
-A bare URL in Markdown (an answer, a memo, an escalation's thread, a
+A bare URL in Markdown (an answer, an escalation's thread, a
 document, an editor popup), in the terminal and in an MCP sign-in's output
 is found by one rule (`model/urlText.ts`), so it ends in the same place
 wherever it is drawn; the document pane's Neovim side walks its links with

@@ -724,7 +724,10 @@ describe("the terminal launcher on the host", () => {
 	it("writes the /devhub skill on the host, naming the host's devhub", async () => {
 		const launcher = await runtimeWith().terminalLauncher({
 			...spec,
-			skillText: (cli) => `run ${cli}\n`,
+			skillTexts: (cli) => ({
+				devhub: `run ${cli}\n`,
+				"devhub-member": `member ${cli}\n`,
+			}),
 		});
 		const skill = launcher.skill;
 		expect(skill).toBeDefined();
@@ -817,11 +820,17 @@ describe("the terminal launcher on the host", () => {
 	// launcher in one script (beside the master's stale forward cancelled),
 	// forwards the socket and checks it is bound.
 	it("installs the launcher in as few commands as it has steps", async () => {
-		await runtimeWith().terminalLauncher({ ...spec, skillText: () => "s\n" });
+		await runtimeWith().terminalLauncher({
+			...spec,
+			skillTexts: () => ({ devhub: "s\n" }),
+		});
 		await writeFile(log, "");
 		const launcher = await runtimeWith().terminalLauncher({
 			...spec,
-			skillText: (cli) => `run ${cli}\n`,
+			skillTexts: (cli) => ({
+				devhub: `run ${cli}\n`,
+				"devhub-member": `member ${cli}\n`,
+			}),
 		});
 		expect(launcher.unreachable).toBeUndefined();
 		expect(launcher.skill).toBeDefined();

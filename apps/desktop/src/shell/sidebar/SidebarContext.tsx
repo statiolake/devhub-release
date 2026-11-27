@@ -61,7 +61,7 @@ export interface SidebarValue {
   /** Get rid of a workspace, whatever kind. **The one path**; see the bridge. */
   readonly closeWorkspace: (workspaceId: string) => void;
   /** Hand a destination a row named to the user's browser. */
-  readonly openExternalUrl: (url: string) => void;
+  readonly openLink: (url: string) => void;
   /** Carry an Agent on in its other presentation (the row menu's Continue in …). */
   readonly continueAgent: (agentId: string) => void;
   /** Hand a failure to main. What arrived is never raised again. */
@@ -147,9 +147,9 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
-  const openExternalUrl = useCallback(
+  const openLink = useCallback(
     (url: string) => {
-      void bridge.openExternalUrl(url).catch(reportFailure);
+      void bridge.openLink(url).catch(reportFailure);
     },
     [bridge, reportFailure],
   );
@@ -172,7 +172,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       usageLimits,
       board,
       closeWorkspace,
-      openExternalUrl,
+      openLink,
       continueAgent,
       reportFailure,
     }),
@@ -182,7 +182,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       board,
       closeWorkspace,
       dispatch,
-      openExternalUrl,
+      openLink,
       continueAgent,
       reportFailure,
       repositoryStatus,

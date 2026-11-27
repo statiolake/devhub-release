@@ -186,7 +186,7 @@ function Chip({
       case "task":
         return (
           <>
-            <span className="devhub-link-sub">#{String(target.task.id)}</span>
+            <span className="devhub-link-sub">%{String(target.task.id)}</span>
             <span className="devhub-link-name">{target.task.title}</span>
           </>
         );
@@ -194,7 +194,7 @@ function Chip({
         return (
           <>
             <span className="devhub-link-sub">
-              #{String(target.escalation.id)}
+              !{String(target.escalation.id)}
             </span>
             <span className="devhub-link-name">{target.escalation.title}</span>
           </>

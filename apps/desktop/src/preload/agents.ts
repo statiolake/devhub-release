@@ -22,7 +22,7 @@ import {
 	agentActionsBridge,
 	appearanceBridge,
 	on,
-	openExternalUrl,
+	openLink,
 	openModal,
 	orchestratorBoardBridge,
 	previewLayout,
@@ -126,7 +126,7 @@ const api: AgentsBridge = {
 		>,
 
 	openModal,
-	openExternalUrl,
+	openLink,
 	writeClipboard,
 	writeClipboardImage,
 	writeClipboardRich: (content: RichClipboardWire) =>

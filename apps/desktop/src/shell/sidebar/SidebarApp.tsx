@@ -20,7 +20,7 @@
  *   `menuCommand` — of which it answers `open_workspace_picker`,
  *   `focus_sidebar` and `retry_app`. The other two commands that used to
  *   arrive here belong to other pages now and are delivered to them.
- * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openExternalUrl`,
+ * - **asks**: `dispatch`, `openModal`, `closeWorkspace`, `openLink`,
  *   `previewLayout` (the width under the pointer, while a drag lasts),
  *   `focusSurface` (Escape, which is a request to main because what should get
  *   the keys is usually a native view this document cannot focus).

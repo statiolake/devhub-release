@@ -928,7 +928,7 @@ only new ones, since a pane's grid comes from its engine or its copy
 view's, whose ids differ. (A whole read, `all`, sends every style again for
 the same reason.) The pointer over a link underlines it, cell for cell,
 shows the hand and puts the URI in the tooltip; Cmd+click (Ctrl+click on
-Linux) opens it through `openExternalUrl`, whoever has the mouse. A plain
+Linux) opens it through `openLink`, whoever has the mouse. A plain
 click never opens: a click in a terminal is for the program or the
 selection, and an accidental open of a link someone printed is worse than
 a modifier. Text that is a URL without OSC 8 (`http(s)://`, `mailto:`,

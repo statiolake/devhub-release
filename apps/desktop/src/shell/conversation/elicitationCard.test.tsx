@@ -253,7 +253,7 @@ describe("a URL elicitation", () => {
     fireEvent.click(
       screen.getByRole("link", { name: "https://tracker.example.com/auth" }),
     );
-    expect(actions.openExternalUrl).toHaveBeenCalledWith(
+    expect(actions.openLink).toHaveBeenCalledWith(
       "https://tracker.example.com/auth",
     );
     expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();

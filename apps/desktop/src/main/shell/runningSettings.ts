@@ -28,6 +28,7 @@
  */
 
 import type { AppErrorWire } from "../../ipc/appShell.js";
+import { applyInjectedTexts } from "../../model/injectedTexts.js";
 import {
 	ConfigError,
 	ConfigStore,
@@ -70,7 +71,7 @@ export interface SettingsReader {
 }
 
 export class RunningSettings implements SettingsReader {
-	#config: Config;
+	#config!: Config;
 	/** Whether `#config` came from the file, rather than being the defaults. */
 	#fromFile: boolean;
 	/** The notice the launch raised, if it could not use the file. */
@@ -87,11 +88,11 @@ export class RunningSettings implements SettingsReader {
 			| { readonly kind: "refused"; readonly diagnostic: ConfigDiagnostic },
 	) {
 		if (loaded.kind === "loaded") {
-			this.#config = withProfileRuntimes(loaded.config, profile).config;
+			this.#use(withProfileRuntimes(loaded.config, profile).config);
 			this.#fromFile = true;
 			this.#launchRefusal = undefined;
 		} else {
-			this.#config = withProfileRuntimes(defaultConfig(), profile).config;
+			this.#use(withProfileRuntimes(defaultConfig(), profile).config);
 			this.#fromFile = false;
 			this.#launchRefusal = this.#notice(loaded.diagnostic);
 			this.#lastRefusal = this.#launchRefusal.detail ?? undefined;
@@ -161,6 +162,12 @@ export class RunningSettings implements SettingsReader {
 				diagnostic,
 			});
 		}
+	}
+
+	/** `config` the settings now, its injected texts in force. */
+	#use(config: Config): void {
+		this.#config = config;
+		applyInjectedTexts(config.orchestrator.texts);
 	}
 
 	/** The settings DevHub is running on, now. Never missing. */
@@ -271,7 +278,7 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	#accept(accepted: Config, from: "file" | "settings"): void {
-		this.#config = withProfileRuntimes(accepted, this.profile).config;
+		this.#use(withProfileRuntimes(accepted, this.profile).config);
 		this.#fromFile = true;
 		this.#lastRefusal = undefined;
 		this.#tell((listener) => listener.accepted?.(this.#config, from));

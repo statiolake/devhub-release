@@ -1,4 +1,3 @@
-import { withoutStanding } from "./events.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorTimerConfig } from "../../model/orchestratorSettings.js";
 import { EventDispatcher, type OrchestratorEvent } from "./events.js";
@@ -92,7 +91,7 @@ describe("the orchestrator's timers", () => {
 				init_prompt: undefined,
 				events: ["*"],
 			}),
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 			busy: () => true,
 		});
 		const timers = new OrchestratorTimers({
@@ -129,7 +128,7 @@ describe("the orchestrator's timers", () => {
 				init_prompt: undefined,
 				events: ["timer.*"],
 			}),
-			deliver: (_agent, text) => sent.push(withoutStanding(text)),
+			deliver: (_agent, text) => sent.push(text),
 		});
 		const timers = new OrchestratorTimers({
 			defaults: () => [

@@ -154,7 +154,7 @@ function mount() {
     releaseTooltip: () => undefined,
     openModal,
     closeWorkspace: async () => undefined,
-    openExternalUrl: async () => undefined,
+    openLink: async () => undefined,
     previewLayout: async () => undefined,
     focusSurface: async () => undefined,
     raiseFailure: () => undefined,

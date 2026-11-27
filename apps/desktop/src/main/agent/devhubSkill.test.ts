@@ -13,6 +13,8 @@ import {
 	devhubSkillText,
 	withDevhubSkill,
 	writeDevhubSkill,
+	terminalSkillText,
+	browserSkillText,
 } from "./devhubSkill.js";
 import { configSkillText } from "./configSkill.js";
 
@@ -80,8 +82,10 @@ describe("the /devhub skill", () => {
 	});
 
 	it("says how to show and drive the workspace's terminal, and find a pane the person split", () => {
-		const text = devhubSkillText(skill.cli);
-		expect(text).toContain("## Your terminal");
+		// Its own on-demand skill, not /devhub's.
+		expect(devhubSkillText(skill.cli)).not.toContain("capture-pane");
+		const text = terminalSkillText(skill.cli);
+		expect(text).toContain("name: devhub-terminal");
 		expect(text).toContain("terminal open [--focus]");
 		expect(text).not.toContain("terminal bring");
 		expect(text).toContain("terminal status");
@@ -104,12 +108,15 @@ describe("the /devhub skill", () => {
 		expect(text).not.toContain("Cmd+Q S");
 		// The template literal kept its own quoting: no stray backslash.
 		expect(text).not.toContain("\\`");
-		expect(codexDevhubInstructions(skill)).toContain("terminal");
+		expect(codexDevhubInstructions(skill)).toContain("devhub-terminal");
 	});
 
 	it("says how to use the browser: Playwright MCP's verbs, no waiting of its own, off until switched on", () => {
-		const text = devhubSkillText(skill.cli);
-		expect(text).toContain("## The browser");
+		expect(devhubSkillText(skill.cli)).not.toContain("browser snapshot");
+		const text = browserSkillText(skill.cli);
+		expect(text).toContain("name: devhub-browser");
+		// DevHub's own browser before any other.
+		expect(text).toContain("Prefer it to Playwright MCP, Chrome");
 		expect(text).toContain("devhub --tell browser snapshot");
 		expect(text).toContain("**Nothing waits by itself.**");
 		expect(text).toContain("off for agents until the master switches it on");

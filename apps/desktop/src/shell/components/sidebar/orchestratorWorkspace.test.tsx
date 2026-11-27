@@ -125,7 +125,7 @@ function mount(value: AppSnapshot) {
       value={
         {
           dispatch,
-          openExternalUrl: vi.fn(),
+          openLink: vi.fn(),
           closeWorkspace: vi.fn(),
           reportFailure: vi.fn(),
           retry: vi.fn(),

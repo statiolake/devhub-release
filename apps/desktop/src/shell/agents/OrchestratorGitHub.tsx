@@ -181,7 +181,7 @@ export function GitHubPill({
                         href={url}
                         onClick={(event) => {
                           event.preventDefault();
-                          void devhub().openExternalUrl(url);
+                          void devhub().openLink(url);
                         }}
                       >
                         {board.ref}

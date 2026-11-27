@@ -1,52 +1,32 @@
 /**
  * Screenshots handed to an escalation, from wherever they were taken.
  *
- * `--attach PATH[=CAPTION]` (`escalation new`) and
- * `attachment add PATH[=CAPTION]` name files on the machine the `devhub`
- * command runs on — an SSH host as often as this Mac. The command reads them
- * there and sends their bytes with the request (`cli/attach.go`, the `files`
+ * `--attach PATH[=CAPTION]` (`escalation new`) names files on the machine
+ * the `devhub` command runs on — an SSH host as often as this Mac. The
+ * command reads them there and sends their bytes with the request (`cli/attach.go`, the `files`
  * round trip of `docs/devhub-cli.md`), so nothing here reads another
  * machine's disk.
  *
- * Two places keep them:
- *
- * - **The shared store**, `<userData>/devhub/attachments/<id>/`: what a
- *   worker agent hands over (`attachment add`), addressed by an id
- *   (`att-1a2b3c4d`) it puts in its report, for the orchestrator to pass as
- *   `--attach att-1a2b3c4d`. Kept `KEEP_MS` after it was added.
- * - **The escalation's own folder**, `<userData>/devhub/escalations/<id>/`,
- *   beside the pictures its body names (`escalationFiles.ts`): every
- *   attachment is copied there when the escalation is raised or asked again,
- *   and the entry's Markdown gains a `## 添付` section pointing at the
- *   copies — so the board draws them with the thread's own renderer (and
- *   its lightbox), and `escalation show` lists them.
+ * Each is copied into the escalation's own folder,
+ * `<userData>/devhub/escalations/<id>/`, beside the pictures its body names
+ * (`escalationFiles.ts`), when the escalation is raised or asked again, and
+ * the entry's Markdown gains a `## 添付` section pointing at the copies — so
+ * the board draws them with the thread's own renderer (and its lightbox),
+ * and `escalation show` lists them.
  *
  * Pictures only (PNG, JPEG, GIF, WebP, SVG), checked by their bytes, at most
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
  */
 
-import {
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
-import { randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
 import { ATTACHMENTS_HEADING } from "../../model/escalationAttachments.js";
 
 export { MAX_FILE, MAX_TOTAL };
 
-/** How long the shared store keeps what was added to it. */
-export const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
-
 /** How long a caption may be. */
 export const CAPTION_LIMIT = 300;
-
-export const ATTACHMENT_ID = /^att-[0-9a-f]{8}$/u;
 
 export class AttachmentError extends Error {
 	override readonly name = "AttachmentError";
@@ -151,118 +131,6 @@ function safeName(name: string): string {
 		.replace(/[^\p{L}\p{N}._-]+/gu, "-")
 		.replace(/^-+|-+$/gu, "");
 	return safe === "" || safe.startsWith(".") ? `image${safe}` : safe;
-}
-
-/** What the shared store says of one it keeps. */
-export interface StoredAttachment {
-	readonly id: string;
-	readonly name: string;
-	readonly size: number;
-	readonly caption?: string;
-	readonly at: number;
-}
-
-interface Meta {
-	readonly name: string;
-	readonly caption?: string;
-	readonly at: number;
-}
-
-/**
- * The shared store (see the module's doc): a folder per id, the file under
- * its own name and `meta.json` beside it.
- */
-export class AttachmentStore {
-	constructor(
-		private readonly root: string,
-		private readonly random: () => string = () =>
-			randomBytes(4).toString("hex"),
-	) {}
-
-	/** Keep `files`, each under a new id; drops what is past `KEEP_MS` first. */
-	add(
-		files: readonly AttachmentFile[],
-		now: number,
-	): readonly StoredAttachment[] {
-		checkAttachments(files);
-		this.prune(now);
-		return files.map((file) => {
-			let id = `att-${this.random()}`;
-			while (this.exists(id)) id = `att-${this.random()}`;
-			const folder = join(this.root, id);
-			mkdirSync(folder, { recursive: true, mode: 0o700 });
-			const name = safeName(file.name);
-			const caption = checkCaption(file.caption);
-			writeFileSync(join(folder, name), file.bytes, { mode: 0o600 });
-			const meta: Meta = {
-				name,
-				...(caption === undefined ? {} : { caption }),
-				at: now,
-			};
-			writeFileSync(join(folder, "meta.json"), JSON.stringify(meta), {
-				mode: 0o600,
-			});
-			return { id, size: file.bytes.length, ...meta };
-		});
-	}
-
-	/** The one with `id`, its bytes in hand; refuses an id it does not keep. */
-	read(id: string): AttachmentFile & { readonly id: string } {
-		if (!ATTACHMENT_ID.test(id))
-			throw new AttachmentError(
-				`${JSON.stringify(id)} is not an attachment id (like att-1a2b3c4d).`,
-			);
-		let meta: Meta;
-		try {
-			meta = JSON.parse(
-				readFileSync(join(this.root, id, "meta.json"), "utf8"),
-			) as Meta;
-		} catch {
-			throw new AttachmentError(
-				`there is no attachment ${id}: it was never added ('devhub --tell attachment add FILE'), or it is older than ${String(KEEP_MS / 86_400_000)} days.`,
-			);
-		}
-		return {
-			id,
-			name: meta.name,
-			bytes: readFileSync(join(this.root, id, safeName(meta.name))),
-			...(meta.caption === undefined ? {} : { caption: meta.caption }),
-		};
-	}
-
-	private exists(id: string): boolean {
-		try {
-			statSync(join(this.root, id));
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
-	/** Each one added longer than `KEEP_MS` ago, gone. */
-	prune(now: number): void {
-		let ids: string[];
-		try {
-			ids = readdirSync(this.root);
-		} catch {
-			return;
-		}
-		for (const id of ids) {
-			if (!ATTACHMENT_ID.test(id)) continue;
-			let at: number;
-			try {
-				at = (
-					JSON.parse(
-						readFileSync(join(this.root, id, "meta.json"), "utf8"),
-					) as Meta
-				).at;
-			} catch {
-				at = statSync(join(this.root, id)).mtimeMs;
-			}
-			if (now - at > KEEP_MS)
-				rmSync(join(this.root, id), { recursive: true, force: true });
-		}
-	}
 }
 
 /**

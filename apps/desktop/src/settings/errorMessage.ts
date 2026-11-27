@@ -95,8 +95,16 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return `[orchestrator.tiers] and orchestrator.tier_limit_percent are gone: profiles are mapped by purpose instead. Use [orchestrator.purposes] with ${PURPOSES.join(", ")} (each a profile id or an ordered list of them, e.g. solver = ["claude-max", "codex-pro"]), and orchestrator.usage_limit_percent.`;
     case "retired_orchestrator_presentation":
       return "orchestrator.presentation is gone: the orchestrator always runs as a GUI agent, as everything its side starts does.";
+    case "retired_orchestrator_delivery":
+      return "orchestrator.delivery is gone: delivery is always a fork of the leader's session now (it shares the leader's context, charter and kind). Delete the key; orchestrator.model and orchestrator.effort are what the forks run on.";
+    case "retired_orchestrator_handler":
+      return "orchestrator.purposes.handler is gone: every handler is a fork of the leader, on orchestrator.model and orchestrator.effort. Delete the key (move its model there if you want it).";
+    case "retired_orchestrator_review":
+      return "orchestrator.review is gone: every fork returns its summary to the main leader, and nothing reviews it. Delete the key.";
     case "invalid_orchestrator_purpose":
       return `orchestrator.purposes takes ${PURPOSES.join(", ")} only, each a profile id or an ordered list of the ids of an agent profile shown as a GUI: the orchestrator's side starts GUI agents only, so it must be a Claude or Codex profile shown as a GUI (its presentation, or [agents] default_presentation).`;
+    case "invalid_orchestrator_text":
+      return "orchestrator.texts takes DevHub's injected texts by name, each with only its own placeholders (the /devhub-config skill lists them).";
     case "ambiguous_date_token":
       return DATE_TOKEN_RULE;
     case "invalid_exclusion":

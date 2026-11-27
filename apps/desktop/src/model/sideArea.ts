@@ -36,8 +36,14 @@ export const SIDE_MIN_SHARE = 0.15;
 export const SIDE_MAX_SHARE = 0.85;
 export const SIDE_DEFAULT_SHARE = 0.4;
 
-/** The right area's two tabs. */
-export type SideTab = "terminal" | "browser";
+/** The right area's tabs. */
+export type SideTab = "terminal" | "browser" | "review";
+
+export const SIDE_TABS: readonly SideTab[] = ["terminal", "browser", "review"];
+
+export function isSideTab(value: unknown): value is SideTab {
+  return SIDE_TABS.includes(value as SideTab);
+}
 
 export function clampSideShare(share: number): number {
   if (!Number.isFinite(share)) return SIDE_DEFAULT_SHARE;

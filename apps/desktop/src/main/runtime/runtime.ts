@@ -304,12 +304,15 @@ export interface TerminalLauncherSpec {
 	/** DevHub's control socket, on the machine DevHub is running on. */
 	readonly controlSocketPath: string;
 	/**
-	 * The `/devhub` skill's SKILL.md, given the path of the `devhub` command
-	 * it should tell an Agent to run (`agent/devhubSkill.ts`). Written beside
+	 * The `/devhub` skills' SKILL.md files by skill name (`devhub` and the
+	 * on-demand ones beside it), given the path of the `devhub` command they
+	 * should tell an Agent to run (`agent/devhubSkill.ts`). Written beside
 	 * the command on a machine DevHub is not running on, so that an Agent
-	 * there has the skill too. Absent: no skill is written.
+	 * there has the skills too. Absent: no skill is written.
 	 */
-	readonly skillText?: ((cli: string) => string) | undefined;
+	readonly skillTexts?:
+		| ((cli: string) => Readonly<Record<string, string>>)
+		| undefined;
 }
 
 /**

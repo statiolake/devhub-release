@@ -6,8 +6,7 @@ import {
 	nudgeMessage,
 } from "./backgroundWait.js";
 import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
-import { forkMessage, scratchMessage } from "./forks.js";
-import { reviewMessage } from "./reviews.js";
+import { forkMessage } from "./forks.js";
 
 const S = "a1";
 const bg = [{ id: S, status: "background" }];
@@ -67,12 +66,10 @@ describe("BackgroundWaitWatch", () => {
 });
 
 describe("the rule", () => {
-	it("is in the charter, the handlers' messages and the reviewer's", () => {
+	it("is in the charter alone: a fork inherits it, its message repeats nothing", () => {
 		const delivery = { texts: ["x"], events: [] };
 		expect(ORCHESTRATOR_CHARTER).toContain(NO_BACKGROUND_WAIT);
-		expect(forkMessage(delivery, "o", [])).toContain(NO_BACKGROUND_WAIT);
-		expect(scratchMessage(delivery, "o")).toContain(NO_BACKGROUND_WAIT);
-		expect(reviewMessage([])).toContain(NO_BACKGROUND_WAIT);
+		expect(forkMessage(delivery, "o", [])).not.toContain(NO_BACKGROUND_WAIT);
 		expect(nudgeMessage(60)).toContain("TaskStop");
 	});
 });

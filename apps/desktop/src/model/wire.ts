@@ -371,7 +371,7 @@ function claudeModel(profile: AgentProfile): { readonly model?: string } {
   return model === undefined ? {} : { model };
 }
 
-function agentWire(agent: AgentSnapshot): AgentWire {
+function agentWire(agent: AgentSnapshot, directOf: DirectOf): AgentWire {
   return {
     id: agent.id,
     workspaceId: agent.workspaceId,
@@ -382,6 +382,7 @@ function agentWire(agent: AgentSnapshot): AgentWire {
     ...(agent.named ? { named: true } : {}),
     ...(Object.keys(agent.meta).length === 0 ? {} : { meta: agent.meta }),
     ...(agent.managed ? { managed: true } : {}),
+    ...(directOf(agent.id) ? { direct: true } : {}),
     ...claudeModel(agent.profile),
     ordinal: agent.ordinal,
     status: agent.status,
@@ -434,6 +435,14 @@ export type RepositoryOf = (workspaceId: string) => string | undefined;
 export type HomeOf = (location: WorkspaceLocation) => string | undefined;
 
 /**
+ * Whether the person is in direct mode with an Agent (`AgentWire.direct`).
+ * The orchestrator's to know, not the model's, so it is asked for here, in
+ * the one place the list is projected, as `repositoryOf` is: what the
+ * Sidebar draws and the order a close lands in both read it.
+ */
+export type DirectOf = (agentId: string) => boolean;
+
+/**
  * The Workspaces in the order the Sidebar draws them.
  *
  * The person's arrangement over the automatic rule (`model/workspaceOrder.ts`),
@@ -465,10 +474,17 @@ function drawnWorkspaces(
 export function drawnWorkspaceOrder(
   snapshot: AppSnapshot,
   repositoryOf: RepositoryOf,
+  directOf: DirectOf,
 ): readonly WorkspaceId[] {
   return sidebarOrder(
     sidebarWorkspaces({
-      workspaces: drawnWorkspaces(snapshot, repositoryOf),
+      workspaces: drawnWorkspaces(snapshot, repositoryOf).map((workspace) => ({
+        ...workspace,
+        agents: workspace.agents.map((agent) => ({
+          managed: agent.managed,
+          direct: directOf(agent.id),
+        })),
+      })),
       scratchWorkspaceId: snapshot.scratchWorkspaceId,
       orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
     }),
@@ -480,6 +496,7 @@ export function snapshotWire(
   readiness: AppReadiness,
   repositoryOf: RepositoryOf,
   homeOf: HomeOf,
+  directOf: DirectOf,
 ): AppSnapshotWire {
   if (snapshot.revision > MAX_SAFE_JS_INTEGER) {
     throw new SnapshotWireError("snapshot revision is outside the safe range");
@@ -498,14 +515,14 @@ export function snapshotWire(
     selectedPath: workspace.selectedPath,
     state: workspaceStateWire(workspace.state),
     close: workspaceCloseWire(workspace.close),
-    agents: workspace.agents.map(agentWire),
+    agents: workspace.agents.map((agent) => agentWire(agent, directOf)),
     canCreateAgent: workspace.canCreateAgent,
     ...(workspace.lastAgentId === undefined
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
     ...(workspace.managed ? { managed: true as const } : {}),
     ...(workspace.pinned ? { pinned: true as const } : {}),
-    ...(workspace.sideTab === "browser" ? { sideTab: "browser" as const } : {}),
+    ...(workspace.sideTab === "terminal" ? {} : { sideTab: workspace.sideTab }),
     ...(workspace.terminals.status === "idle" &&
     workspace.terminals.unread === undefined
       ? {}
@@ -651,12 +668,14 @@ export function outcomeWire(
   readiness: AppReadiness,
   repositoryOf: RepositoryOf,
   homeOf: HomeOf,
+  directOf: DirectOf,
 ): AppOutcomeWire {
   const snapshot = snapshotWire(
     outcome.snapshot,
     readiness,
     repositoryOf,
     homeOf,
+    directOf,
   );
   switch (outcome.kind) {
     case "noop":
@@ -688,6 +707,7 @@ export function replayWire(
   readiness: AppReadiness,
   repositoryOf: RepositoryOf,
   homeOf: HomeOf,
+  directOf: DirectOf,
 ): ReplayWire {
   const events = replay.events.flatMap((event) => {
     const kind: ReplayEventKindWire | undefined =
@@ -705,7 +725,13 @@ export function replayWire(
   return {
     cursor: replay.cursor,
     historyGap: replay.historyGap,
-    snapshot: snapshotWire(replay.snapshot, readiness, repositoryOf, homeOf),
+    snapshot: snapshotWire(
+      replay.snapshot,
+      readiness,
+      repositoryOf,
+      homeOf,
+      directOf,
+    ),
     events,
   };
 }

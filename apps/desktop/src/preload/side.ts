@@ -10,6 +10,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
 	CHANNELS,
+	type ReviewAction,
+	type ReviewFileWire,
+	type ReviewWire,
 	type SideAction,
 	type SideBridge,
 	type SideWire,
@@ -27,6 +30,17 @@ const api: SideBridge = {
 	},
 	onFocusAddress: (listener) =>
 		on<undefined>(CHANNELS.sideFocusAddress, () => listener()),
+	getReview: () =>
+		ipcRenderer.invoke(CHANNELS.getReview) as Promise<ReviewWire>,
+	onReview: (listener) => on<ReviewWire>(CHANNELS.reviewChanged, listener),
+	getReviewFile: (path, view) =>
+		ipcRenderer.invoke(
+			CHANNELS.getReviewFile,
+			path,
+			view,
+		) as Promise<ReviewFileWire>,
+	reviewAct: (action: ReviewAction) =>
+		ipcRenderer.invoke(CHANNELS.reviewAct, action) as Promise<void>,
 };
 
 contextBridge.exposeInMainWorld("devhub", api);

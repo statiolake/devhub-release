@@ -29,8 +29,11 @@
  *   every card is blocked or closed and one is blocked; workable when one
  *   is workable; unknown when none is workable and one is not read from
  *   GitHub (waiting, never nudged: DevHub says why it is unread, as a
- *   DevHub problem); none with no card (a plain task); otherwise held (only
- *   parked, not-mine or closed cards): waiting, never nudged.
+ *   DevHub problem); none with no card (a plain task); closed when every
+ *   card is closed (not a hold: the work is done but the task is not, so it
+ *   is driven toward its completion report); otherwise held (only parked,
+ *   not-mine or closed cards, one parked or not mine): waiting, never
+ *   nudged.
  *
  * Pure.
  */
@@ -193,7 +196,7 @@ export function cardClassOf(
 }
 
 /** Why a held task waits: its cards are only these (not blocked, none workable). */
-export type HeldWhy = "parked" | "not_mine" | "closed";
+export type HeldWhy = "parked" | "not_mine";
 
 /** A task's standing from its cards (`cardsStateOf`). */
 export type CardsState =
@@ -202,6 +205,8 @@ export type CardsState =
   | { readonly kind: "blocked" }
   /** No workable card, and one not read from GitHub: not known, never nudged. */
   | { readonly kind: "unknown" }
+  /** Every card closed: not a hold — driven toward its completion report. */
+  | { readonly kind: "closed" }
   | { readonly kind: "held"; readonly why: readonly HeldWhy[] };
 
 /**
@@ -221,7 +226,8 @@ export function cardsStateOf(
     if (classes.every((one) => one === "blocked" || one === "closed"))
       return { kind: "blocked" };
   }
-  const why = (["parked", "not_mine", "closed"] as const).filter((one) =>
+  if (classes.every((one) => one === "closed")) return { kind: "closed" };
+  const why = (["parked", "not_mine"] as const).filter((one) =>
     classes.includes(one),
   );
   return { kind: "held", why };
@@ -231,15 +237,11 @@ export function cardsStateOf(
 export const HELD_WORDS: Readonly<Record<HeldWhy, string>> = {
   parked: "寝かせ中",
   not_mine: "担当が他の人",
-  closed: "閉じた",
 };
 
 /** `寝かせ中・担当が他の人`: a held task's reasons, for its state. */
 export function heldWords(why: readonly HeldWhy[]): string {
-  return why
-    .filter((one) => one !== "closed" || why.length === 1)
-    .map((one) => HELD_WORDS[one])
-    .join("・");
+  return why.map((one) => HELD_WORDS[one]).join("・");
 }
 
 /** The words of each class, as a tree row says it. */

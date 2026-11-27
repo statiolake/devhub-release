@@ -9,7 +9,8 @@
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { pinTimeZone } from "../../../../test/timeZone";
 import type { TooltipLineWire } from "../../../ipc/contract";
 import { UsageLimits } from "./UsageLimits";
 
@@ -17,15 +18,7 @@ afterEach(cleanup);
 
 // The reset reads on the local calendar: the zone is pinned, and NOW is
 // 18:00 on 25 September in it.
-let zone: string | undefined;
-beforeAll(() => {
-  zone = process.env["TZ"];
-  process.env["TZ"] = "Asia/Tokyo";
-});
-afterAll(() => {
-  if (zone === undefined) delete process.env["TZ"];
-  else process.env["TZ"] = zone;
-});
+pinTimeZone("Asia/Tokyo");
 
 const NOW = Date.UTC(2026, 8, 25, 9, 0);
 const HOUR = 60 * 60 * 1000;

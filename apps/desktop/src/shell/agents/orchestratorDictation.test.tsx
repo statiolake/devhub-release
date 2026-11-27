@@ -73,6 +73,16 @@ function installAudio() {
     }
   }
   vi.stubGlobal("AudioContext", FakeAudioContext);
+  // jsdom lays nothing out, so there is nothing for a node's popover to
+  // watch its pane's size by.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 }
 
@@ -124,7 +134,7 @@ function bridge(voice: VoiceApi | undefined) {
   window.devhub = {
     answerEscalation,
     setOrchestratorPaused: vi.fn(() => Promise.resolve()),
-    openExternalUrl: vi.fn(() => Promise.resolve()),
+    openLink: vi.fn(() => Promise.resolve()),
     conversation: { resolvePaths: () => Promise.resolve([]) },
     resolveEscalationPaths: () => Promise.resolve([]),
     readEscalationEmbed: () => Promise.resolve(null),
@@ -189,7 +199,7 @@ function open(voice: VoiceApi | undefined): HTMLTextAreaElement {
 }
 
 function answer(): HTMLTextAreaElement {
-  return screen.getByRole("textbox", { name: "Your answer to #1" });
+  return screen.getByRole("textbox", { name: "Your answer to !1" });
 }
 
 describe("dictating an answer to an escalation", () => {

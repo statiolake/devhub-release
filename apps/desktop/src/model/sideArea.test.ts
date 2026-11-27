@@ -205,3 +205,17 @@ describe("where the right area goes", () => {
     expect(clampSideShare(Number.NaN)).toBe(SIDE_DEFAULT_SHARE);
   });
 });
+
+describe("the Workspace a link opens in", () => {
+  it("is the selected one, else the one last selected while it is open", () => {
+    const m = model();
+    expect(m.linkWorkspaceId()).toBe(WS_A);
+    m.selectContext({ kind: "agent", agentId: AG_C });
+    expect(m.linkWorkspaceId()).toBe(WS_B);
+    m.selectContext({ kind: "orchestrator" });
+    expect(m.linkWorkspaceId()).toBe(WS_B);
+    m.selectContext({ kind: "workspace", workspaceId: WS_A });
+    m.selectContext({ kind: "orchestrator" });
+    expect(m.linkWorkspaceId()).toBe(WS_A);
+  });
+});

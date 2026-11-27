@@ -159,7 +159,7 @@ interface GuiContent {
 /** What a Neovim surface needs of its page's bridge. */
 export interface NeovimSurfaceBridge {
   readonly neovim: DevhubNeovimApi;
-  openExternalUrl(url: string): Promise<void>;
+  openLink(url: string): Promise<void>;
   /** A native menu over the window (a link's, in a `gui.document`; `gui.menu`): the id chosen. */
   showContextMenu?(
     request: ContextMenuRequestWire,
@@ -975,7 +975,7 @@ export function NeovimSurface({
   }, []);
   const openLink = useCallback(
     (url: string) => {
-      void bridge.openExternalUrl(url);
+      void bridge.openLink(url);
     },
     [bridge],
   );

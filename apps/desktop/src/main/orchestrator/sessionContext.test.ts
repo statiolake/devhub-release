@@ -57,9 +57,9 @@ describe("DEVHUB_CONTEXT", () => {
 	});
 
 	it("is read by one helper, acts on another subject said", () => {
-		expect(contextWords(handler)).toBe("handler task=3 esc=5 (fork-2)");
+		expect(contextWords(handler)).toBe("handler %3 !5 (fork-2)");
 		expect(contextWords(handler, { also: true, tasks: [7] })).toBe(
-			"handler task=3 esc=5 (fork-2), also acted on task=7",
+			"handler %3 !5 (fork-2), also acted on %7",
 		);
 	});
 });
@@ -71,6 +71,18 @@ describe("a delivery's context", () => {
 			{ type: "human.answered", task, escalationId: 5, title: "q", agents: [] },
 		] as unknown as OrchestratorEvent[];
 		expect(deliveryContext("fork-2", events)).toEqual(handler);
+	});
+	it("marks a custom timer's delivery, read back from its variable", () => {
+		const events = [
+			{ type: "timer.elapsed", name: "朝会", interval: "1d" },
+		] as unknown as OrchestratorEvent[];
+		const context = deliveryContext("fork-4", events);
+		expect(context).toEqual({
+			role: "handler",
+			delivery: "fork-4",
+			timer: true,
+		});
+		expect(parseContext(formatContext(context))).toEqual(context);
 	});
 	it("is a gate-check of its one gate", () => {
 		const events = [
@@ -188,7 +200,7 @@ describe("the rule table", () => {
 			also: false,
 		});
 		expect(judge(worker, cmd({ verb: "task-edit", id: 7 })).refusal).toMatch(
-			/acts on its own task only: task=7/u,
+			/acts on its own task only: %7/u,
 		);
 		expect(judge(worker, cmd({ verb: "agent-new", task: 7 })).refusal).toMatch(
 			/own task only/u,
@@ -197,10 +209,11 @@ describe("the rule table", () => {
 			judge(worker, cmd({ verb: "escalation-withdraw", id: 1 })).refusal,
 		).toMatch(/upkeep/u);
 		expect(
-			judge(worker, cmd({ verb: "task-order", ids: [12] })).refusal,
+			judge(worker, cmd({ verb: "task-priority", id: 12, place: { value: 1 } }))
+				.refusal,
 		).toMatch(/upkeep/u);
 	});
-	it("a gate-check handler: gates (any) and escalation new only", () => {
+	it("the gate checker: met or not (pass / wait) only", () => {
 		expect(judge(gateCheck, cmd({ verb: "task-gate-pass", id: 4 }))).toEqual({
 			also: false,
 		});
@@ -209,12 +222,12 @@ describe("the rule table", () => {
 		});
 		expect(
 			judge(gateCheck, cmd({ verb: "task-gate-remove", id: 5 })).refusal,
-		).toBeUndefined();
+		).toMatch(/only says whether a gate is met/u);
 		expect(
 			judge(gateCheck, cmd({ verb: "escalation-new", task: 1 })).refusal,
-		).toBeUndefined();
+		).toMatch(/only says whether a gate is met/u);
 		expect(judge(gateCheck, cmd({ verb: "task-edit", id: 1 })).refusal).toMatch(
-			/may only meet, wait on, re-arm or remove a gate/u,
+			/only says whether a gate is met/u,
 		);
 		expect(
 			judge(gateCheck, cmd({ verb: "task-plan" })).refusal,
@@ -233,7 +246,10 @@ describe("the rule table", () => {
 	});
 	it("the router: anything", () => {
 		expect(
-			judge({ role: "router" }, cmd({ verb: "task-order", ids: [1, 2] })),
+			judge(
+				{ role: "router" },
+				cmd({ verb: "task-priority", id: 1, place: { before: 2 } }),
+			),
 		).toEqual({ also: false });
 	});
 });

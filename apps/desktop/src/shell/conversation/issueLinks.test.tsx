@@ -72,15 +72,15 @@ describe("a reference in the Agent's prose", () => {
 
   it("opens the link in the default browser, and says a failure to", async () => {
     const failure = new Error("The browser could not be opened.");
-    const openExternalUrl = vi
+    const openLink = vi
       .fn()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(failure);
-    const actions = fakeActions({ openExternalUrl });
+    const actions = fakeActions({ openLink });
     draw(said("See `#128`.\n"), actions, false, "", WIDGET);
     const [link] = links();
     fireEvent.click(link!);
-    expect(openExternalUrl).toHaveBeenCalledWith(
+    expect(openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
     );
     fireEvent.click(link!);
@@ -165,7 +165,7 @@ describe("a reference in a tool call", () => {
     ];
     expect(found.map((link) => link.textContent)).toEqual(["#128", "#9"]);
     fireEvent.click(found[0]!);
-    expect(actions.openExternalUrl).toHaveBeenCalledWith(
+    expect(actions.openLink).toHaveBeenCalledWith(
       "https://github.com/example/widget/issues/128",
     );
     expect(entry("t1").querySelector("details")).not.toHaveAttribute("open");

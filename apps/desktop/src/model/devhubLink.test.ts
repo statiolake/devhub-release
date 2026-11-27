@@ -301,6 +301,6 @@ describe("a copied link", () => {
     );
     const task = resolveDevhubLink({ kind: "task", id: 3 }, places);
     if (!task.found) throw new Error("not found");
-    expect(targetName(task.target)).toBe("#3 列追加");
+    expect(targetName(task.target)).toBe("%3 列追加");
   });
 });

@@ -80,6 +80,7 @@ import { withinLightbox } from "../conversation/Lightbox";
 import { ModeControl } from "./OrchestratorDelivery";
 import { RequestButton } from "./OrchestratorRequest";
 import { GitHubPill } from "./OrchestratorGitHub";
+import { GraphSummary } from "./OrchestratorSummary";
 import { popoverView } from "../../model/orchestratorView";
 import {
   TASK_STATE_DISPLAY_WORDS,
@@ -512,9 +513,11 @@ export function taskPlaces(
     );
   }
   add(base);
+  const repository = [...(task.pulls ?? []), ...(task.issues ?? [])][0]?.repo;
   return {
     bases,
     workspaces: local.map((one) => ({ id: one.id, root: one.root })),
+    ...(repository === undefined ? {} : { repository }),
   };
 }
 
@@ -625,12 +628,7 @@ function StackPage({
   const now = useNow();
   const under = useRef<HTMLDivElement>(null);
   const all = useMemo(
-    () => [
-      ...board.answer,
-      ...board.inProgress,
-      ...board.waiting,
-      ...board.done,
-    ],
+    () => [...board.answer, ...board.inProgress, ...board.waiting],
     [board],
   );
   // Where the pane was left: that task, again — unless it has gone, or was
@@ -773,20 +771,6 @@ function StackPage({
     },
     [close],
   );
-  // A popover asked for a task the diagram does not draw (done: a link to
-  // it): its full page instead.
-  useEffect(() => {
-    const id = /^t(\d+)$/u.exec(pop ?? "")?.[1];
-    if (id === undefined || reading) return;
-    const done = board.done.find((one) => one.id === Number(id));
-    if (done !== undefined) openTask(done);
-  }, [pop, reading, board.done, openTask]);
-  // The header's 回答待ち: the keys to the first node awaiting an answer.
-  const toAsking = useCallback(() => {
-    under.current
-      ?.querySelector<HTMLElement>('.orchestrator-node[data-state="answer"]')
-      ?.focus();
-  }, []);
   return (
     <div
       className="orchestrator-stage"
@@ -806,31 +790,13 @@ function StackPage({
       >
         {
           <>
-            {board.plan.run === undefined ? null : (
-              <p className="orchestrator-graph-run" data-run="">
-                Running {board.plan.run.running.length}/{board.plan.run.limit}
-                {` · Queued ${String((board.plan.run.queued ?? []).length)}`}
-                {` · Pending check ${String((board.plan.run.pending ?? []).length)}`}
-                {board.answer.length === 0 ? null : (
-                  <>
-                    {" · "}
-                    <button
-                      type="button"
-                      className="orchestrator-graph-asking"
-                      title="Go to the first node needing an answer"
-                      onClick={toAsking}
-                    >
-                      Needs answer {String(board.answer.length)}
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
+            <GraphSummary board={board} graph={under} />
             <PlanGraphView
               board={board}
               now={now}
               onOpen={openTask}
               onFocusAgent={focusAgent}
+              onFocusWorkspace={focusWorkspace}
               workspaces={workspaces}
               pop={reading ? undefined : pop}
               onPop={openPop}
@@ -910,6 +876,7 @@ const PlanGraphView = memo(function PlanGraphView({
   now,
   onOpen,
   onFocusAgent,
+  onFocusWorkspace,
   workspaces,
   pop,
   onPop,
@@ -922,6 +889,8 @@ const PlanGraphView = memo(function PlanGraphView({
   readonly onOpen: (task: TaskWire) => void;
   /** A popover's agent pill: jump to it (a deliberate move). */
   readonly onFocusAgent: (agentId: string) => void;
+  /** A task popover's Terminal: go to that Workspace's terminal. */
+  readonly onFocusWorkspace: (workspaceId: string) => void;
   /** For a question's body: where its relative paths and pictures are. */
   readonly workspaces: AppSnapshot["workspaces"];
   /** The node whose popover is open over the diagram: one at a time. */
@@ -1209,15 +1178,12 @@ const PlanGraphView = memo(function PlanGraphView({
               nodes={nodesByRef}
               onMove={onPop}
               now={now}
-              places={taskPlaces(
-                popTask,
-                workspaces,
-                taskBase(popTask, workspaces, board.start.root),
-              )}
               onOpen={() => {
                 onOpen(popTask);
               }}
               onFocusAgent={onFocusAgent}
+              jumps={taskWorkspaces(popTask, workspaces)}
+              onFocusWorkspace={onFocusWorkspace}
             />
           )}
         </GraphPopover>
@@ -1283,7 +1249,7 @@ function NodeLinks({
               <span>
                 {fallback?.(ref) ?? (
                   <span className="orchestrator-card-id">
-                    {ref.replace(/^g/u, "gate ").replace(/^t/u, "#")}
+                    {ref.replace(/^g/u, "gate ").replace(/^t/u, "%")}
                   </span>
                 )}{" "}
                 (done)
@@ -1313,6 +1279,9 @@ function NodeLinks({
 
 /** A popover's width: wide enough to read a question's body, within the pane. */
 const POPOVER_WIDTH = 600;
+/** Its least size: in an area smaller than this it fills the area. */
+const POPOVER_MIN_WIDTH = 280;
+const POPOVER_MIN_HEIGHT = 160;
 
 /**
  * A node's details over the diagram (a gate's, or the question a node
@@ -1362,17 +1331,37 @@ function GraphPopover({
   /** Focus goes in once, when it opens: a later re-place must not take it. */
   const focused = useRef(false);
   const right = node.x + NODE_WIDTH + 10;
-  const [place, setPlace] = useState({
+  const [place, setPlace] = useState<{
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly maxHeight: number;
+    readonly height: number | undefined;
+    /** The area is smaller than its least size: it fills the area. */
+    readonly full: boolean;
+  }>({
     left: right,
     top: node.y,
     width: POPOVER_WIDTH,
     maxHeight: 440,
+    height: undefined,
+    full: false,
   });
   useLayoutEffect(() => {
     const element = box.current;
     const pane = element?.closest<HTMLElement>(".orchestrator-graph");
     const canvas = element?.parentElement;
     if (!element || !pane || !canvas) return undefined;
+    // Only the first placement takes focus. A board update that moves the
+    // node or widens the canvas places it again: that must not pull focus
+    // from the answer being typed (to the body or a pill, which a space presses).
+    const takeFocus = (focus: boolean) => {
+      if (!focus || focused.current) return;
+      focused.current = true;
+      element
+        .querySelector<HTMLElement>("textarea, button, [tabindex]")
+        ?.focus({ preventScroll: true });
+    };
     const lay = (focus: boolean) => {
       // What the pane shows, in the diagram's own coordinates.
       const shown = pane.getBoundingClientRect();
@@ -1382,17 +1371,56 @@ function GraphPopover({
       if (placed.current && (shown.width <= 16 || shown.height <= 16)) return;
       placed.current = true;
       const origin = canvas.getBoundingClientRect();
-      const view = {
-        left: shown.left - origin.left + 8,
-        right: shown.right - origin.left - 8,
-        top: shown.top - origin.top + 8,
-        bottom: shown.bottom - origin.top - 8,
+      // The counts bar is sticky at the pane's top (`GraphSummary`): what it
+      // covers is not shown, so the popover is placed below it.
+      const bar = pane.querySelector<HTMLElement>(
+        ":scope > .orchestrator-summary",
+      );
+      const barFoot = bar
+        ? Math.max(shown.top, bar.getBoundingClientRect().bottom)
+        : shown.top;
+      // The area left to it, edge to edge: what the pane shows under the bar,
+      // without its scrollbar.
+      const gutter = {
+        x: Math.max(0, pane.offsetWidth - pane.clientWidth),
+        y: Math.max(0, pane.offsetHeight - pane.clientHeight),
       };
+      const area = {
+        left: shown.left - origin.left,
+        right: shown.right - origin.left - gutter.x,
+        top: barFoot - origin.top,
+        bottom: shown.bottom - origin.top - gutter.y,
+      };
+      const view = {
+        left: area.left + 8,
+        right: area.right - 8,
+        top: area.top + 8,
+        bottom: area.bottom - 8,
+      };
+      // Smaller than its least size: it fills the area instead, a panel of
+      // its own that scrolls inside.
+      if (
+        view.right - view.left < POPOVER_MIN_WIDTH ||
+        view.bottom - view.top < POPOVER_MIN_HEIGHT
+      ) {
+        const width = Math.max(0, area.right - area.left);
+        const maxHeight = Math.max(0, area.bottom - area.top);
+        setPlace({
+          left: area.left,
+          top: area.top,
+          width,
+          maxHeight,
+          height: maxHeight,
+          full: true,
+        });
+        takeFocus(focus);
+        return;
+      }
       const width = Math.max(
-        Math.min(280, view.right - view.left),
+        POPOVER_MIN_WIDTH,
         Math.min(POPOVER_WIDTH, view.right - view.left),
       );
-      const maxHeight = Math.max(160, view.bottom - view.top);
+      const maxHeight = view.bottom - view.top;
       // Right of the node; else left of it; else over it, inside the view.
       const left =
         right + width <= view.right
@@ -1403,18 +1431,11 @@ function GraphPopover({
       // Measured at the size it is about to take, so its foot stays shown.
       element.style.width = `${width}px`;
       element.style.maxHeight = `${maxHeight}px`;
+      element.style.height = "";
       const height = Math.min(element.offsetHeight, maxHeight);
       const top = Math.max(view.top, Math.min(node.y, view.bottom - height));
-      setPlace({ left, top, width, maxHeight });
-      // Only the first placement takes focus. A board update that moves the
-      // node or widens the canvas places it again: that must not pull focus
-      // from the answer being typed (to the body or a pill, which a space presses).
-      if (focus && !focused.current) {
-        focused.current = true;
-        element
-          .querySelector<HTMLElement>("textarea, button, [tabindex]")
-          ?.focus({ preventScroll: true });
-      }
+      setPlace({ left, top, width, maxHeight, height: undefined, full: false });
+      takeFocus(focus);
     };
     lay(true);
     // The pane gone and come back (another page, the window resized): the
@@ -1452,7 +1473,14 @@ function GraphPopover({
       className="orchestrator-graph-popover"
       role="dialog"
       aria-label={`${node.label} ${node.title}`}
-      style={place}
+      data-full={place.full || undefined}
+      style={{
+        left: place.left,
+        top: place.top,
+        width: place.width,
+        maxHeight: place.maxHeight,
+        height: place.height,
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -1657,9 +1685,9 @@ function taskPlaceWords(task: TaskWire): string {
 
 /**
  * A task's facts, as its popover says them in full: where it stands, its
- * deadline, its memo, its agents (the contact first), its links — Issues
+ * deadline, its agents (the contact first), its links — Issues
  * and pull requests on rows of their own, the rest as chips — what is
- * before and after it (each a way there), and its recent history.
+ * before and after it (each a way there).
  */
 /**
  * A task's pin, on and off: pinned, its deliveries and its start go as in
@@ -1713,7 +1741,6 @@ function TaskFacts({
   nodes,
   onMove,
   now,
-  places,
   onFocusAgent,
   contact,
 }: {
@@ -1721,7 +1748,6 @@ function TaskFacts({
   readonly nodes: ReadonlyMap<string, GraphNode>;
   readonly onMove: (ref: string) => void;
   readonly now: number;
-  readonly places: ThreadPlaces;
   readonly onFocusAgent: (agentId: string) => void;
   /** An open question's agent: its pill first. */
   readonly contact?: string;
@@ -1736,15 +1762,13 @@ function TaskFacts({
     ...(task.issues ?? []).map((one) => one.url),
   ]);
   const chips = task.links.filter((link) => !rows.has(link));
-  const history = (task.metGates ?? []).slice(-5);
   const after = task.plan.after.map((one) => one.ref);
   const name = (ref: string) => {
     const one = task.plan.after.find((step) => step.ref === ref);
-    return <Titled title={one?.title} id={ref.replace(/^t/u, "#")} />;
+    return <Titled title={one?.title} id={ref.replace(/^t/u, "%")} />;
   };
   return (
     <>
-      <AnsweredForYou task={task} />
       <PassedByRouter task={task} />
       <dl className="orchestrator-popover-facts">
         <dt>State</dt>
@@ -1762,20 +1786,6 @@ function TaskFacts({
             </dd>
           </>
         ) : null}
-        {task.review === undefined ? null : (
-          <>
-            <dt>Review</dt>
-            <dd>
-              {task.reviewWords} · {task.review.depth}
-              {task.review.depthReason === undefined
-                ? ""
-                : ` (${task.review.depthReason})`}
-              {task.review.skipped === undefined
-                ? ""
-                : ` · skipped: ${task.review.skipped.reason}`}
-            </dd>
-          </>
-        )}
         {task.queuedStart === undefined ? null : (
           <>
             <dt>Queued</dt>
@@ -1838,21 +1848,6 @@ function TaskFacts({
           </>
         )}
       </dl>
-      {task.memo === undefined ? null : (
-        <div className="orchestrator-memo" aria-label="Memo">
-          <span className="orchestrator-task-label">Note</span>
-          <span className="orchestrator-entry-time">
-            {span(now - task.memo.at)} ago
-          </span>
-          <div className="orchestrator-memo-text">
-            <RichText
-              source={task.memo.text}
-              cwd={places.bases[0]}
-              places={places}
-            />
-          </div>
-        </div>
-      )}
       {agents.length === 0 && chips.length === 0 ? null : (
         <div className="orchestrator-reading-refs">
           {agents.map((agent) => (
@@ -1868,66 +1863,66 @@ function TaskFacts({
         </div>
       )}
       <ItemRows task={task} />
-      {history.length === 0 ? null : (
-        <p className="orchestrator-reading-met" aria-label="History">
-          {history.map((one) => (
-            <span key={`${String(one.gate)}-${String(one.at)}`}>
-              <LinkedWords text={metWords(one)} />
-            </span>
-          ))}
-        </p>
-      )}
     </>
   );
 }
 
-/** A met (or emptied) gate's record, as a line of a task's history. */
-function metWords(one: NonNullable<TaskWire["metGates"]>[number]): string {
-  const at = new Date(one.at).toLocaleString(undefined, {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return one.emptied === true
-    ? `gate ${String(one.gate)} ${one.words} removed as empty (${at})`
-    : `gate ${String(one.gate)} ${one.words} removed as satisfied (${at}, ${one.how})`;
-}
-
-/** Any task over the diagram, in full: its facts, and 開く for its view. */
+/**
+ * Any task over the diagram, in full: its facts, its Workspaces' terminals
+ * to go to (`t` the first), and 開く for its view.
+ */
 function TaskDetails({
   task,
   node,
   nodes,
   onMove,
   now,
-  places,
   onOpen,
   onFocusAgent,
+  jumps,
+  onFocusWorkspace,
 }: {
   readonly task: TaskWire;
   readonly node: GraphNode;
   readonly nodes: ReadonlyMap<string, GraphNode>;
   readonly onMove: (ref: string) => void;
   readonly now: number;
-  readonly places: ThreadPlaces;
   readonly onOpen: () => void;
   readonly onFocusAgent: (agentId: string) => void;
+  /** The Workspaces its agents work in (`taskWorkspaces`). */
+  readonly jumps: readonly WorkspaceJump[];
+  readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   // The person's pin first: it is why this node runs past the caps.
   const flags = [
     ...(node.pinned === true ? [{ word: PIN_WORD, tone: "pinned" }] : []),
     ...nodeFlags(node),
-    // The review loop: 実装中 / レビュー中 / 差し戻し N 回目 / レビュー OK.
-    ...(task.reviewWords === undefined || task.done !== undefined
-      ? []
-      : [{ word: task.reviewWords, tone: "review" }]),
   ];
+  const first = jumps[0];
   return (
-    <div className="orchestrator-popover-body">
+    <div
+      className="orchestrator-popover-body"
+      onKeyDown={(event) => {
+        // `t`: the first Workspace's terminal, from anywhere in the
+        // popover but a field (it has none; a pill's own keys are Enter).
+        if (
+          event.key !== "t" ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          first === undefined ||
+          (event.target instanceof HTMLElement &&
+            event.target.closest("input, textarea, [contenteditable]") !== null)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onFocusWorkspace(first.id);
+      }}
+    >
       <h3 className="orchestrator-popover-title">
         <span className="orchestrator-popover-heading">{task.title}</span>
-        <span className="orchestrator-card-id">#{task.id}</span>
+        <span className="orchestrator-card-id">%{task.id}</span>
       </h3>
       <p className="orchestrator-popover-flags">
         <span className="orchestrator-node-state">{nodeStateWords(node)}</span>
@@ -1946,9 +1941,33 @@ function TaskDetails({
         nodes={nodes}
         onMove={onMove}
         now={now}
-        places={places}
         onFocusAgent={onFocusAgent}
       />
+      {first === undefined ? null : (
+        <dl className="orchestrator-popover-facts">
+          <dt>Terminal</dt>
+          <dd>
+            {jumps.map((jump, index) => (
+              <button
+                key={jump.id}
+                type="button"
+                className="orchestrator-chip is-link is-workspace"
+                aria-label={`Terminal of ${jump.label}${index === 0 ? " (t)" : ""}`}
+                aria-keyshortcuts={index === 0 ? "t" : undefined}
+                onClick={() => {
+                  onFocusWorkspace(jump.id);
+                }}
+              >
+                <FolderGlyph />
+                {jump.label}
+                {index === 0 ? (
+                  <kbd className="orchestrator-chip-sub">t</kbd>
+                ) : null}
+              </button>
+            ))}
+          </dd>
+        </dl>
+      )}
       <button
         type="button"
         className="orchestrator-popover-open"
@@ -2000,49 +2019,6 @@ function ReleasedGates({
 }
 
 /**
- * The questions DevHub's handler or router answered for the person
- * (`escalation answer`), newest first: each with its answer, the reason,
- * the decision it rests on and the undo, for the person to see and reverse.
- */
-export function AnsweredForYou({ task }: { readonly task: TaskWire }) {
-  const answered = task.escalations
-    .filter((one) => one.answer?.by !== undefined)
-    .slice()
-    .reverse();
-  if (answered.length === 0) return null;
-  return (
-    <ul
-      className="orchestrator-answered-for-you"
-      aria-label="DevHub answered on your behalf"
-    >
-      {answered.map((one) => {
-        const by = one.answer!.by!;
-        return (
-          <li key={one.id} data-answered-by={by.kind}>
-            <strong>
-              {by.kind === "router" ? "リーダー" : "タスクリーダー"} answered
-            </strong>
-            : 「{one.title}」{" "}
-            <span className="orchestrator-card-id">#{one.id}</span> →{" "}
-            {one.answer!.markdown}
-            <br />
-            Reason: {by.reason}
-            {by.decision === undefined ? null : (
-              <> · Basis: decision {by.decision}</>
-            )}
-            {by.undo === undefined ? null : <> · Undo: {by.undo}</>}
-            <span className="orchestrator-answered-for-you-note">
-              {" "}
-              (if that's wrong, tell the orchestrator to revert it)
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/**
  * The questions a worker wrote that the router read and passed to the
  * person (`escalation release`): who passed them and why, so the person
  * sees the question was screened first.
@@ -2060,7 +2036,7 @@ export function PassedByRouter({ task }: { readonly task: TaskWire }) {
       {passed.map((one) => (
         <li key={one.id} data-screened-by={one.screened!.by}>
           <strong>Passed to the person by the router</strong>: “{one.title}”{" "}
-          <span className="orchestrator-card-id">#{one.id}</span>
+          <span className="orchestrator-card-id">%{one.id}</span>
           <br />
           Reason: {one.screened!.reason}
         </li>
@@ -2081,7 +2057,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
         Filed by DevHub (rule
         {escalation.rule === undefined ? null : (
           <>
-            : <RefWords text={escalation.rule} />
+            : <RefWords text={escalation.rule} linked />
           </>
         )}
         )
@@ -2093,7 +2069,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
       className="orchestrator-cause"
       data-cause={escalation.cause.kinds.join(" ")}
     >
-      Filed because: <RefWords text={causeWords(escalation.cause)} />
+      Filed because: <RefWords text={causeWords(escalation.cause)} linked />
     </p>
   );
 }
@@ -2207,7 +2183,7 @@ function QuestionDetails({
     <div className="orchestrator-popover-question">
       <h3 className="orchestrator-popover-title">
         <span className="orchestrator-popover-heading">{question.title}</span>
-        <span className="orchestrator-card-id">Question #{question.id}</span>
+        <span className="orchestrator-card-id">!{question.id}</span>
         <span className="orchestrator-popover-sub">
           {span(now - question.question.at)} ago
         </span>
@@ -2216,7 +2192,7 @@ function QuestionDetails({
         className="orchestrator-popover-scroll conversation-selectable conversation-typeset"
         // The keys scroll it (its body is long), as the full view's do.
         tabIndex={0}
-        aria-label={`Question #${String(question.id)}  body`}
+        aria-label={`!${String(question.id)} body`}
       >
         {recommendation === undefined ? null : (
           <p className="orchestrator-popover-recommend">
@@ -2241,6 +2217,7 @@ function QuestionDetails({
                 key={link}
                 link={link}
                 label={question.linkLabels?.[link]}
+                {...(contact === undefined ? {} : { agentId: contact.agentId })}
               />
             ))}
           </div>
@@ -2253,13 +2230,12 @@ function QuestionDetails({
         </div>
         {/* The task's own facts, as any task's popover has them. */}
         <details className="orchestrator-popover-task">
-          <summary>Task #{task.id} details</summary>
+          <summary>%{task.id} details</summary>
           <TaskFacts
             task={task}
             nodes={nodes}
             onMove={onMove}
             now={now}
-            places={places}
             onFocusAgent={onFocusAgent}
             {...(question.agentId === undefined
               ? {}
@@ -2466,7 +2442,7 @@ const TaskView = memo(function TaskView({
           <span aria-hidden="true">←</span> {backTo}
         </button>
         <div className="orchestrator-reading-title">
-          <span className="orchestrator-card-id">#{task.id}</span>
+          <span className="orchestrator-card-id">%{task.id}</span>
           <h2>{task.title}</h2>
           {task.needsAction === undefined ? null : (
             <span
@@ -2480,15 +2456,6 @@ const TaskView = memo(function TaskView({
             {taskStateDisplayWords(task.plan.place)}
           </span>
         </div>
-        {task.metGates === undefined ? null : (
-          <p className="orchestrator-reading-met">
-            {task.metGates.slice(-3).map((one) => (
-              <span key={`${String(one.gate)}-${String(one.at)}`}>
-                <LinkedWords text={metWords(one)} />
-              </span>
-            ))}
-          </p>
-        )}
         {task.status !== "done" && task.mayBeStale !== undefined ? (
           <p className="orchestrator-reading-stale">
             <span className="orchestrator-chip is-stale">May be stale</span>
@@ -2548,7 +2515,7 @@ const TaskView = memo(function TaskView({
             entries: count,
           });
         }}
-        aria-label={`#${String(task.id)} ${task.title}`}
+        aria-label={`%${String(task.id)} ${task.title}`}
       >
         {task.plan.state === "waiting" ? (
           <div className="orchestrator-task-wait">
@@ -2579,21 +2546,6 @@ const TaskView = memo(function TaskView({
               : ` · ${RISK_WORDS[task.plan.risk]}`}
           </div>
         )}
-        {task.memo === undefined ? null : (
-          <div className="orchestrator-memo" aria-label="Memo">
-            <span className="orchestrator-task-label">Note</span>
-            <span className="orchestrator-entry-time">
-              {span(now - task.memo.at)} ago
-            </span>
-            <div className="orchestrator-memo-text">
-              <RichText
-                source={task.memo.text}
-                cwd={places.bases[0]}
-                places={places}
-              />
-            </div>
-          </div>
-        )}
         {task.request === undefined ? null : (
           <article className="orchestrator-entry" data-role="human">
             <div className="orchestrator-entry-byline">
@@ -2620,7 +2572,7 @@ const TaskView = memo(function TaskView({
             data-escalation-id={one.id}
           >
             <div className="orchestrator-entry-byline">
-              <span className="orchestrator-card-id">Question #{one.id}</span>{" "}
+              <span className="orchestrator-card-id">!{one.id}</span>{" "}
               {one.title}
               <span className="orchestrator-entry-time">
                 {span(now - one.question.at)} ago
@@ -2699,18 +2651,18 @@ function ItemRows({ task }: { readonly task: TaskWire }) {
   );
 }
 
-/** A row's click, Enter and right-click menu: the item in the browser. */
+/** A row's click, Enter and right-click menu: the item in DevHub's browser. */
 function useItemMenus(): (url: string) => ItemRowMenu {
   const reportFailure = useAgentsPart("reportFailure");
   const bridge = devhub();
   return (url) => ({
     open: () => {
-      void bridge.openExternalUrl(url);
+      void bridge.openLink(url).catch(reportFailure);
     },
     ...linkMenuHandlers(
       () =>
         urlMenu(url, {
-          openExternalUrl: (link) => bridge.openExternalUrl(link),
+          openLink: (link) => bridge.openLink(link),
           copyText: (text) => bridge.copyText(text),
         }),
       (request) => bridge.showContextMenu(request),
@@ -2723,9 +2675,12 @@ function useItemMenus(): (url: string) => ItemRowMenu {
 function LinkChip({
   link,
   label: given,
+  agentId,
 }: {
   readonly link: string;
   readonly label: string | undefined;
+  /** The Agent it is about: the link opens in its Workspace's browser. */
+  readonly agentId?: string;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const read = itemTitle(useBoardTitles().item(link));
@@ -2736,7 +2691,7 @@ function LinkChip({
   const menu = linkMenuHandlers(
     () =>
       urlMenu(link, {
-        openExternalUrl: (url) => bridge.openExternalUrl(url),
+        openLink: (url) => bridge.openLink(url, agentId),
         copyText: (text) => bridge.copyText(text),
       }),
     (request) => bridge.showContextMenu(request),
@@ -2748,7 +2703,7 @@ function LinkChip({
       className="orchestrator-chip is-link"
       title={link}
       onClick={() => {
-        void bridge.openExternalUrl(link);
+        void bridge.openLink(link, agentId).catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}
@@ -2973,7 +2928,7 @@ function AnswerComposer({
           <textarea
             ref={input}
             className="conversation-composer-input"
-            aria-label={`Your answer to #${String(escalation.id)}`}
+            aria-label={`Your answer to !${String(escalation.id)}`}
             rows={2}
             value={text}
             placeholder={

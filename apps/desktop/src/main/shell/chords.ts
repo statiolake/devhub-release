@@ -154,6 +154,8 @@ export type ChordEffect =
 	| { readonly kind: "toggle-terminal"; readonly agentId: string }
 	| { readonly kind: "switch-side-tab"; readonly agentId: string }
 	| { readonly kind: "side-terminal"; readonly agentId: string }
+	/** `Cmd+Q Cmd+R`: the right area's レビュー tab and back. */
+	| { readonly kind: "side-review"; readonly agentId: string }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
 	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
@@ -721,6 +723,7 @@ export function resolveChord(
 			return { kind: "browser-take-over", workspaceId: workspace.id };
 
 		case "switch_side_tab":
+		case "show_review":
 		case "toggle_side_area": {
 			// The right area is beside a full Agent (`model/sideArea.ts`).
 			// No Agent, no area; the workbench and a split show the
@@ -737,7 +740,9 @@ export function resolveChord(
 			}
 			return commandId === "switch_side_tab"
 				? { kind: "switch-side-tab", agentId: agent.id }
-				: { kind: "toggle-terminal", agentId: agent.id };
+				: commandId === "show_review"
+					? { kind: "side-review", agentId: agent.id }
+					: { kind: "toggle-terminal", agentId: agent.id };
 		}
 
 		case "toggle_scratch":

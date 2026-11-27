@@ -55,6 +55,7 @@
  * | `Cmd+Q O`                   | `swap_split_focus` (the Orchestrator's halves too) |
  * | `Cmd+Q V`                   | `toggle_side_area`        |
  * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
+ * | `Cmd+Q Cmd+R`               | `show_review`             |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
  * | (palette only)              | `toggle_browser_agents`   |
  * | `Cmd+Q E`                   | `focus_editor`            |
@@ -448,6 +449,7 @@ export type CommandId =
   | "swap_split_focus"
   | "toggle_side_area"
   | "switch_side_tab"
+  | "show_review"
   | "browser_take_over"
   | "toggle_browser_agents"
   | "refresh_repositories"
@@ -703,6 +705,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+v"],
+  },
+  {
+    // The right area's レビュー tab, and back to the Agent: `R` with
+    // Command, as `Cmd+J` goes to its ターミナル. `r` (Refresh
+    // Repositories) and `R` (Restart Agent) keep their own.
+    id: "show_review",
+    label: "Go to the right area's Review tab, or back to the Agent",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: ["Cmd+r"],
   },
   {
     // Take the browser from an Agent, or hand it back (docs/browser.md).

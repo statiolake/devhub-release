@@ -135,7 +135,7 @@ function snapshot(): AppSnapshot {
 function mount(dispatch: (intent: AppIntent) => void) {
   const value = {
     dispatch,
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),

@@ -250,7 +250,9 @@ import {
 	orchestratorFocusMove,
 } from "./boardTerminalKeys.js";
 import { clampSideShare, type SideTab } from "../../model/sideArea.js";
-import { BrowserHost } from "../browser/browserHost.js";
+import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
+import { setLinkOpener } from "./externalLinks.js";
+import { ReviewHost } from "../review/reviewHost.js";
 import type { MarkedPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
@@ -418,6 +420,7 @@ import {
 	PurposesExhausted,
 	forkActivity,
 	deliveryArgs,
+	isGateCheck,
 	forksSession,
 } from "../orchestrator/forks.js";
 import {
@@ -426,7 +429,6 @@ import {
 } from "../orchestrator/root.js";
 import { importEscalationFiles } from "../orchestrator/escalationFiles.js";
 import {
-	AttachmentStore,
 	withAttachmentsSection,
 	writeEscalationAttachments,
 	type AttachmentFile,
@@ -611,7 +613,6 @@ import {
 	orchestratorLaunchProfile,
 	DEFAULT_WORKER_PURPOSE,
 	PURPOSES,
-	isPurpose,
 	pickPurposeProfile,
 	purposeProfile,
 	type Purpose,
@@ -639,7 +640,7 @@ import {
 	configSkillAnswer,
 	devhubSkillAnswer,
 	devhubSkillPaths,
-	devhubSkillText,
+	DEVHUB_SKILLS,
 	writeDevhubSkill,
 	type DevhubSkill,
 } from "../agent/devhubSkill.js";
@@ -650,10 +651,6 @@ import {
 	writeOrchestratorSkill,
 	type OrchestratorSkill,
 } from "../orchestrator/orchestratorSkill.js";
-import {
-	charterRole,
-	type CharterRole,
-} from "../orchestrator/orchestratorCharter.js";
 import {
 	cliBinaryPath,
 	installLauncher,
@@ -1215,7 +1212,7 @@ export class AppController {
 		// only main has — so the model is handed the same order the projection
 		// is in.
 		this.coordinator = new AppCoordinator(model, (snapshot) =>
-			drawnWorkspaceOrder(snapshot, this.repositoryOf),
+			drawnWorkspaceOrder(snapshot, this.repositoryOf, this.directOf),
 		);
 		// A task gone from the board is a place that has gone: Back and
 		// Forward step over it, as they do a closed Agent.
@@ -1272,8 +1269,64 @@ export class AppController {
 				agentId,
 			workspaceOfAgent: (agentId) =>
 				this.coordinator.model.workspaceForAgent(parseAgentId(agentId))?.id,
+			failed: (error) => {
+				this.publishError(
+					errorWire(error, "Opening the page in the system browser"),
+				);
+			},
 		});
 		shellWindow().setBrowserPages(this.browsers.pages());
+		// A link one of DevHub's pages let go of (a `target=_blank`, a
+		// navigation away) opens as a clicked one does.
+		setLinkOpener((url, from) =>
+			this.openLink(url, from, undefined).catch((error: unknown) => {
+				this.publishError(errorWire(error, `Opening ${url}`));
+			}),
+		);
+		this.reviews = new ReviewHost({
+			userData: dirname(stateStore.path),
+			workspace: (workspaceId) => {
+				const workspace = this.coordinator.model.workspace(
+					parseWorkspaceId(workspaceId),
+				);
+				if (workspace === undefined) return undefined;
+				const machine = runtimeIdFor(workspace.location);
+				return {
+					root: workspace.root,
+					machine,
+					runtime: runtimeById(machine),
+				};
+			},
+			git: (runtime) => this.gitCommand(runtime),
+			agentBeside: (workspaceId) => {
+				const model = this.coordinator.model;
+				const context = model.selection.context;
+				if (context.kind !== "agent") return undefined;
+				const agent = model.agent(context.agentId);
+				if (
+					agent === undefined ||
+					model.workspaceForAgent(agent.id)?.id !== workspaceId
+				)
+					return undefined;
+				return { id: agent.id, name: agent.displayName };
+			},
+			deliver: (agentId, text) => {
+				if (
+					agents()?.queueInjection(parseAgentId(agentId), text, false) ===
+					undefined
+				)
+					throw new Error("DevHub's agents are not running yet");
+			},
+			openInEditor: (workspaceId, path, line) =>
+				this.openReviewInEditor(parseWorkspaceId(workspaceId), path, line),
+			sideContents: (workspaceId) =>
+				shellWindowIfCreated()?.sideContents(workspaceId),
+			sideOf: (contents) => shellWindowIfCreated()?.sideOf(contents),
+		});
+		if (this.reviews.refused !== undefined)
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), this.reviews.refused),
+			);
 		// The Sidebar's page started over, so whatever it was floating is
 		// gone with it; the view goes back to its column.
 		shellWindow().onSidebarRestarted(() => {
@@ -1803,21 +1856,23 @@ export class AppController {
 			// this Mac (`orchestrator start`).
 			// …and its forks (`orchestrator/forks.ts`), so a fork's tools and
 			// system prompt are the orchestrator's: its prompt cache is theirs.
-			// Each with the charter of its role (`charterRole`).
+			// One charter for all of them (`orchestratorCharter.ts`).
 			orchestratorSkill: (machine, agentId) => {
 				if (machine !== "local" || orchestratorSkill === undefined)
 					return undefined;
-				if (this.isOrchestratorFork(agentId))
-					return {
-						...orchestratorSkill,
-						role: this.orchestratorForkRole(agentId),
-						permissions: this.config.orchestrator.permissions,
-					};
-				if (!this.isOrchestratorAgent(agentId)) return undefined;
+				if (
+					!this.isOrchestratorFork(agentId) &&
+					!this.isOrchestratorAgent(agentId)
+				)
+					return undefined;
 				return {
 					...orchestratorSkill,
-					role: charterRole(this.config.orchestrator, { kind: "router" }),
-					permissions: this.config.orchestrator.permissions,
+					...(this.isOrchestratorGate(agentId)
+						? { role: "gate" as const }
+						: {}),
+					...(this.config.orchestrator.worker_guide === undefined
+						? {}
+						: { workerGuide: this.config.orchestrator.worker_guide }),
 				};
 			},
 			sessionContext: (agentId) => this.sessionContextOf(agentId),
@@ -2433,6 +2488,9 @@ export class AppController {
 			switchSideTab: (agentId) => {
 				this.switchSideTab(parseAgentId(agentId));
 			},
+			toggleSideReview: (agentId) => {
+				this.toggleSideReview(parseAgentId(agentId));
+			},
 			toggleSideTerminal: (agentId) => {
 				this.toggleSideTerminal(parseAgentId(agentId));
 			},
@@ -2860,26 +2918,92 @@ export class AppController {
 	}
 
 	/**
+	 * `Cmd+Q Cmd+R` on a full Agent: the right area's レビュー tab and back,
+	 * as `Cmd+Q Cmd+J` goes to its ターミナル.
+	 */
+	toggleSideReview(agentId: AgentId): void {
+		this.toggleSideTab(agentId, "review");
+	}
+
+	/**
 	 * `Cmd+Q Cmd+J` on a full Agent: its Workspace's terminal and back. The
 	 * keys go into the right area's ターミナル, showing the area if it was
 	 * hidden; from there they come back to the Agent — the way the same
 	 * chord goes between the Orchestrator screen's ターミナル and グラフ.
 	 */
 	toggleSideTerminal(agentId: AgentId): void {
+		this.toggleSideTab(agentId, "terminal");
+	}
+
+	private toggleSideTab(agentId: AgentId, tab: SideTab): void {
 		const model = this.coordinator.model;
 		const workspaceId = this.workspaceOfAgent(agentId);
 		const side = model.visibleSide();
 		if (
 			model.sideFocus &&
 			side?.workspaceId === workspaceId &&
-			side.tab === "terminal"
+			side.tab === tab
 		) {
 			this.sideChromeKeys = false;
 			this.dispatchOwn({ type: "focus_pane", target: { kind: "content" } });
 			this.placeKeyboardOnSurface();
 			return;
 		}
-		this.showSideArea(workspaceId, "terminal", { focus: true });
+		this.showSideArea(workspaceId, tab, { focus: true });
+	}
+
+	/**
+	 * A link clicked anywhere in DevHub (`docs/browser.md`): a web page opens
+	 * in a Workspace's own browser — the Agent's it is about, else the right
+	 * area's it was clicked in, else the selected Workspace's, else the one
+	 * last selected (the Orchestrator's board) — on screen beside that
+	 * Workspace's Agent, which is selected for it when it is not the one in
+	 * view. Any other scheme (`mailto:`…), or a Workspace with no Agent to
+	 * show its browser beside (the orchestrator has no right area), goes to
+	 * the system's handler.
+	 */
+	private async openLink(
+		url: string,
+		sender: Electron.WebContents,
+		agentId: string | undefined,
+	): Promise<void> {
+		const model = this.coordinator.model;
+		const browsers = this.browsers;
+		const sideWorkspace = shellWindowIfCreated()?.sideOf(sender);
+		const workspaceId =
+			agentId !== undefined
+				? model.workspaceForAgent(parseAgentId(agentId))?.id
+				: sideWorkspace !== undefined
+					? parseWorkspaceId(sideWorkspace)
+					: model.linkWorkspaceId();
+		const shown = model.terminalAgentId();
+		const beside =
+			workspaceId === undefined
+				? undefined
+				: shown !== undefined && model.agent(shown)?.workspaceId === workspaceId
+					? shown
+					: agentId !== undefined
+						? parseAgentId(agentId)
+						: model.pairedAgentIn(workspaceId);
+		if (
+			browsers === undefined ||
+			workspaceId === undefined ||
+			beside === undefined ||
+			// The orchestrator is shown on its own row, with no right area.
+			beside === model.orchestratorAgentId ||
+			!opensInTheBrowser(url)
+		) {
+			await electron.shell.openExternal(url);
+			return;
+		}
+		if (beside !== shown)
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "agent", agentId: beside },
+				presentation: "full",
+			});
+		this.showSideArea(workspaceId, "browser", { focus: true });
+		await browsers.openLink(workspaceId, url);
 	}
 
 	/**
@@ -2893,6 +3017,12 @@ export class AppController {
 		options: { readonly focus: boolean },
 	): void {
 		this.sideChromeKeys = false;
+		// The diff is read again each time the tab is shown: the Agent beside
+		// it has gone on working since.
+		if (tab === "review")
+			void this.reviews?.refresh(workspaceId).catch((error: unknown) => {
+				console.error("[devhub] the review could not be read", error);
+			});
 		this.dispatchOwn({
 			type: "side_area_shown",
 			shown: true,
@@ -3233,6 +3363,7 @@ export class AppController {
 					this.coordinator.readiness,
 					this.repositoryOf,
 					this.homeOf,
+					this.directOf,
 				),
 			);
 		});
@@ -3755,6 +3886,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 	}
 
@@ -4738,11 +4870,41 @@ export class AppController {
 		);
 	}
 
+	/**
+	 * One `quick_text` step (`quickAsk.ts`): the reply of the purpose's
+	 * first usable profile, on `quick_text` alone (no fallback); undefined:
+	 * none usable.
+	 */
+	private async quickText(prompt: string): Promise<string | undefined> {
+		const pick = pickPurposeProfile(
+			this.config.orchestrator.purposes,
+			"quick_text",
+			(id, pass) => this.profileUnusable(id, pass),
+			["quick_text"],
+		);
+		if (pick.kind !== "profile") return undefined;
+		const profile = this.configuredProfile(pick.profile);
+		if (profile === undefined) return undefined;
+		return quickAsk(
+			{
+				...profile,
+				args: this.startArgs(
+					profile.kind,
+					profile.args,
+					false,
+					profile.advisor,
+				),
+			},
+			prompt,
+			this.launchEnvironment,
+			homedir(),
+		);
+	}
+
 	/** What a token report needs of the app besides the index. */
 	private tokenReportContext(): TokenReportContext {
-		// Every task, the done ones in the decision log too: past sessions
-		// are counted against the task they were for.
-		const tasks = this.orchestrator?.tasksWithClosed() ?? [];
+		// The open tasks: DevHub keeps no other.
+		const tasks = this.orchestrator?.tasks() ?? [];
 		const orchestratorId = this.orchestrator?.orchestratorAgentId;
 		const named = this.workspaceLabels();
 		const claude = this.usageLimits
@@ -4845,6 +5007,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 		const fallback = this.apiFallback;
 		if (fallback === undefined) return wire;
@@ -5123,6 +5286,10 @@ export class AppController {
 
 	/** Hosts already being asked, so one slow answer is not asked for twice. */
 	private readonly homesAsked = new Set<RuntimeId>();
+
+	/** `DirectOf`: the orchestrator's answer; none running, nobody is. */
+	private readonly directOf = (agentId: string): boolean =>
+		this.orchestrator?.isDirect(agentId) === true;
 
 	private readonly homeOf = (
 		location: WorkspaceLocation,
@@ -5513,6 +5680,14 @@ export class AppController {
 		shell.syncSideViews([...this.sideShown]);
 		// Each right area's page says its tab as the model has it.
 		for (const id of this.sideShown) this.browsers?.publish(id);
+		// The Agent beside the area is who comments go to: said again.
+		for (const id of this.sideShown) this.reviews?.publish(id);
+		// The レビュー tab on screen follows its folder: the Agent's edits
+		// show as it makes them (`docs/review.md`, Refreshing).
+		this.reviews?.follow(
+			new Set(visibleSide?.tab === "review" ? [visibleSide.workspaceId] : []),
+		);
+		this.reviews?.prune(new Set(model.workspaces.map((one) => one.id)));
 		this.browsers?.prune(
 			new Set(model.workspaces.map((one) => one.id)),
 			this.modelAgentIds(),
@@ -5633,6 +5808,8 @@ export class AppController {
 	 * what `Cmd+Q Cmd+T` and the on/off switch act on.
 	 */
 	private browsers: BrowserHost | undefined;
+	/** The right area's レビュー tab (`review/reviewHost.ts`). */
+	private reviews: ReviewHost | undefined;
 
 	/** The Workspaces whose right area has been shown: each has its page. */
 	private readonly sideShown = new Set<string>();
@@ -6377,6 +6554,7 @@ export class AppController {
 								this.coordinator.readiness,
 								this.repositoryOf,
 								this.homeOf,
+								this.directOf,
 							);
 							break;
 						case "error":
@@ -6685,6 +6863,7 @@ export class AppController {
 				this.coordinator.readiness,
 				this.repositoryOf,
 				this.homeOf,
+				this.directOf,
 			),
 		);
 	}
@@ -6744,6 +6923,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 	}
 
@@ -7720,7 +7900,13 @@ export class AppController {
 		}
 		return runtime.terminalLauncher({
 			controlSocketPath: controlSocketPath(userDataPath),
-			skillText: devhubSkillText,
+			skillTexts: (cli) =>
+				Object.fromEntries(
+					Object.entries(DEVHUB_SKILLS).map(([name, one]) => [
+						name,
+						one.text(cli),
+					]),
+				),
 		});
 	}
 
@@ -7801,6 +7987,7 @@ export class AppController {
 				this.coordinator.readiness,
 				this.repositoryOf,
 				this.homeOf,
+				this.directOf,
 			);
 		}
 		const settled = await this.dispatchAwaiting({
@@ -7819,6 +8006,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 	}
 
@@ -8315,6 +8503,16 @@ export class AppController {
 				`${target.path} is a folder, not a file to open.`,
 			);
 		}
+		// A file of the Agent's own Workspace opens in the right area's
+		// レビュー tab beside it, its change against the base drawn; the tab's
+		// エディタで開く takes it on to the editor (`docs/review.md`).
+		if (
+			!this.isOrchestratorAgent(agentId) &&
+			workspaceRootFor(target.path, [workspace.root]) !== undefined
+		) {
+			await this.revealInReview(workspace, agentId, target.path, selection);
+			return;
+		}
 		const destination = routeAgentOpen(
 			target.path,
 			machine,
@@ -8393,6 +8591,7 @@ export class AppController {
 				this.coordinator.readiness,
 				this.repositoryOf,
 				this.homeOf,
+				this.directOf,
 			),
 			agentId,
 		);
@@ -8516,6 +8715,65 @@ export class AppController {
 				? ", in the Orchestrator's Terminal tab"
 				: "";
 		return `${target.path}${at(position)} is open in the workspace at ${root}${beside}: ${because(destination.reason)}`;
+	}
+
+	/**
+	 * Show a file of `workspace` in the レビュー tab beside `agentId`, at the
+	 * line `position` names.
+	 */
+	private async revealInReview(
+		workspace: Workspace,
+		agentId: AgentId,
+		path: string,
+		position: FileSelection | undefined,
+	): Promise<void> {
+		const reviews = this.reviews;
+		if (reviews === undefined) throw new Error("DevHub is still starting.");
+		await this.dispatchAwaiting({
+			type: "select_context",
+			context: { kind: "agent", agentId },
+			presentation: "full",
+			reason: "explicit",
+		});
+		reviews.reveal(
+			workspace.id,
+			posix.relative(workspace.root, path),
+			position?.line,
+		);
+		this.showSideArea(workspace.id, "review", { focus: true });
+		this.bringToFront();
+	}
+
+	/**
+	 * The レビュー tab's エディタで開く: the file in the Workspace's editor,
+	 * the right area's ターミナル, at `line`.
+	 */
+	private async openReviewInEditor(
+		workspaceId: WorkspaceId,
+		path: string,
+		line: number | undefined,
+	): Promise<void> {
+		this.personStartedAction();
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (workspace === undefined)
+			throw new Error("the workspace that holds this file is no longer open");
+		const machine = runtimeIdFor(workspace.location);
+		const target = await this.checkLinked(machine, path);
+		if (!target.exists)
+			throw fileNotFound(
+				path,
+				await notThereDetail(runtimeById(machine), path, {
+					base: workspace.root,
+					roots: this.rootsOn(machine),
+				}),
+			);
+		this.showSideArea(workspaceId, "terminal", { focus: true });
+		await this.openInEditor(
+			workspace,
+			target,
+			line === undefined ? undefined : { line, column: 1 },
+			undefined,
+		);
 	}
 
 	/**
@@ -9103,21 +9361,21 @@ export class AppController {
 		| {
 				readonly workspaceId: string;
 				readonly before: ReadonlySet<string>;
-				readonly role: CharterRole;
+				/** A gate checker (`gate` charter), not a fork. */
+				readonly gate: boolean;
 				readonly context?: SessionContext;
 		  }
 		| undefined;
 	/** Each handler's context, from its delivery (`sessionContext.ts`). */
 	private readonly orchestratorForkContexts = new Map<string, SessionContext>();
-	/** Each fork's (or scratch session's) charter role, for its restarts. */
-	private readonly orchestratorForkRoles = new Map<string, CharterRole>();
-
-	/** The charter role of a fork being started, or of one DevHub made. */
-	private orchestratorForkRole(agentId: string): CharterRole {
+	/** The gate checkers DevHub started: their charter is the `gate` one. */
+	private readonly orchestratorGateIds = new Set<string>();
+	/** Whether `agentId` is (or is being started as) a gate checker. */
+	private isOrchestratorGate(agentId: string): boolean {
 		return (
-			this.orchestratorForkRoles.get(agentId) ??
-			this.orchestratorForkStarting?.role ??
-			"fork"
+			this.orchestratorGateIds.has(agentId) ||
+			(this.orchestratorForkStarting?.gate === true &&
+				this.isOrchestratorFork(agentId))
 		);
 	}
 	/** One fork created at a time, so `orchestratorForkStarting` is one fork's. */
@@ -9175,25 +9433,8 @@ export class AppController {
 					return "the orchestrator does not run on this Mac";
 				return undefined;
 			},
-			// A fork continues the router's own session, which is Claude's
-			// (`--fork-session`): a delivery forks when the profile its
-			// purpose picks now is Claude too, else that delivery alone is a
-			// fresh session. Unset (the router's own launch) or exhausted (held
-			// anyway): forkable.
-			forkable: (purpose) => {
-				if (!isPurpose(purpose)) return true;
-				const pick = pickPurposeProfile(
-					this.config.orchestrator.purposes,
-					purpose,
-					(id, pass) => this.profileUnusable(id, pass),
-				);
-				return (
-					pick.kind !== "profile" ||
-					this.configuredProfile(pick.profile)?.kind === "claude"
-				);
-			},
 			start: (request) => {
-				// A fork or scratch handler's first message carries the person's
+				// A fork's first message carries the person's
 				// grant (`orchestratorPermissions.ts`).
 				const started = this.orchestratorForkChain.then(() =>
 					this.startOrchestratorFork({
@@ -9250,7 +9491,7 @@ export class AppController {
 				const forget = () => {
 					this.orchestratorForkIds.delete(forkId);
 					this.orchestratorForkSources.delete(forkId);
-					this.orchestratorForkRoles.delete(forkId);
+					this.orchestratorGateIds.delete(forkId);
 				};
 				if (agent === undefined) {
 					forget();
@@ -9276,10 +9517,7 @@ export class AppController {
 		readonly orchestratorId: string;
 		readonly label: string;
 		readonly text: string;
-		/** A fresh session in its folder, on its profile: not a fork. */
-		readonly scratch?: boolean;
-		readonly types?: readonly string[];
-		/** The purpose it runs on (`deliveryPurpose`); absent: the orchestrator's own. */
+		/** The purpose it runs on (`deliveryPurpose`: `gate_checker`); absent: the orchestrator's own. */
 		readonly purpose?: string;
 		readonly context?: SessionContext;
 	}): Promise<string> {
@@ -9310,30 +9548,19 @@ export class AppController {
 			if (pick.kind === "profile")
 				picked = this.configuredProfile(pick.profile);
 		}
-		// A fork continues the router's session, so only a profile of the
-		// router's kind forks it; the pool decides scratch for any other
-		// (`forkable`), this only guards a pick that changed in between.
-		if (
-			picked !== undefined &&
-			request.scratch !== true &&
-			picked.kind !== orchestrator.profile.kind
-		)
-			throw new Error(
-				`${picked.id} runs ${picked.kind}, which cannot fork the router's ${orchestrator.profile.kind} session`,
-			);
+		// A gate check is a fresh, short session on its own profile (any
+		// kind); every other delivery forks the router on its own model.
+		const gate = isGateCheck(request.purpose);
 		const profileId =
 			picked === undefined
 				? orchestrator.profile.id
 				: agentProfileId(picked.id);
 		if (profileId === undefined)
 			throw new Error("the orchestrator was not started from a profile");
-		// A scratch session is a new conversation: the charter and the skill
-		// come with the profile (`isOrchestratorFork` while it starts), and
-		// nothing of the router's. A fork resumes the router's session.
-		const session =
-			request.scratch === true
-				? undefined
-				: await this.orchestratorSession(orchestrator.id);
+		// A fork resumes the router's session.
+		const session = gate
+			? undefined
+			: await this.orchestratorSession(orchestrator.id);
 		if (
 			session !== undefined &&
 			orchestrator.profile.kind === "claude" &&
@@ -9355,26 +9582,23 @@ export class AppController {
 				? undefined
 				: (this.config.orchestrator.model ??
 					this.sessionMeta.modelOf(orchestrator));
-		const args = deliveryArgs(
-			session,
-			picked !== undefined ? undefined : this.config.orchestrator.effort,
-			orchestrator.profile.kind === "codex" ? "codex" : "claude",
-		);
+		const args =
+			session === undefined
+				? []
+				: deliveryArgs(
+						session,
+						picked !== undefined ? undefined : this.config.orchestrator.effort,
+						orchestrator.profile.kind === "codex" ? "codex" : "claude",
+					);
 		if (session !== undefined && !forksSession(args))
 			throw new Error(
 				"the fork's arguments would resume the orchestrator's own session",
 			);
 		const before = this.modelAgentIds();
-		const role = charterRole(
-			this.config.orchestrator,
-			request.scratch === true
-				? { kind: "scratch", types: request.types ?? [] }
-				: { kind: "fork" },
-		);
 		this.orchestratorForkStarting = {
 			workspaceId: workspace.id,
 			before,
-			role,
+			gate,
 			...(request.context === undefined ? {} : { context: request.context }),
 		};
 		let forkId: string | undefined;
@@ -9394,7 +9618,7 @@ export class AppController {
 				.find((agent) => !before.has(agent.id))?.id;
 			if (forkId !== undefined) {
 				this.orchestratorForkIds.add(forkId);
-				this.orchestratorForkRoles.set(forkId, role);
+				if (gate) this.orchestratorGateIds.add(forkId);
 				if (request.context !== undefined)
 					this.orchestratorForkContexts.set(forkId, request.context);
 				if (session !== undefined)
@@ -9524,6 +9748,22 @@ export class AppController {
 			workspaceRootFor(target.path, [routable.root]) === undefined
 		)
 			throw new Error(`${target.path} is not in ${workspace.root}`);
+		// Beside one of the Workspace's Agents, a link opens in its レビュー tab.
+		const context = this.coordinator.model.selection.context;
+		if (
+			context.kind === "agent" &&
+			!this.isOrchestratorAgent(context.agentId) &&
+			this.coordinator.model.workspaceForAgent(context.agentId)?.id ===
+				workspace.id
+		) {
+			await this.revealInReview(
+				workspace,
+				context.agentId,
+				target.path,
+				fileSelection(range),
+			);
+			return;
+		}
 		await this.openRouted(
 			{ kind: "workspace", workspace: routable, reason: "containing" },
 			machine,
@@ -9687,7 +9927,9 @@ export class AppController {
 		if (migrated !== undefined) console.log(`[devhub] ${migrated}`);
 		this.orchestrator = new OrchestratorService({
 			store,
-			decisions: DecisionLog.at(join(userDataPath, "devhub")),
+			decisions: DecisionLog.at(join(userDataPath, "devhub"), (line) => {
+				console.log(line);
+			}),
 			// The model's Workspaces, read directly: no snapshot per lookup.
 			workspaceAt: (machine, folder) =>
 				this.coordinator.model.workspaces.find(
@@ -9826,33 +10068,18 @@ export class AppController {
 			// A start held for a slot, carried out by the command's own path
 			// (`TellService.runQueued`), as its caller asked it.
 			purposesActive: () => this.purposesActive(),
-			// The one `quick_text` step: which open escalations a worded answer
-			// touches. `quick_text` alone (no fallback: it only saves work).
+			// The `quick_text` steps: which open escalations a worded answer
+			// touches, and a master's decision summarised for the log.
+			// `quick_text` alone (no fallback).
+			summarize: async (prompt) => {
+				const reply = await this.quickText(prompt);
+				if (reply === undefined)
+					throw new Error("no usable quick_text profile");
+				return reply;
+			},
 			relatedEscalations: async (answer, candidates) => {
-				const pick = pickPurposeProfile(
-					this.config.orchestrator.purposes,
-					"quick_text",
-					(id, pass) => this.profileUnusable(id, pass),
-					["quick_text"],
-				);
-				if (pick.kind !== "profile") return undefined;
-				const profile = this.configuredProfile(pick.profile);
-				if (profile === undefined) return undefined;
-				const reply = await quickAsk(
-					{
-						...profile,
-						args: this.startArgs(
-							profile.kind,
-							profile.args,
-							false,
-							profile.advisor,
-						),
-					},
-					relatedPrompt(answer, candidates),
-					this.launchEnvironment,
-					homedir(),
-				);
-				return relatedIds(reply, candidates);
+				const reply = await this.quickText(relatedPrompt(answer, candidates));
+				return reply === undefined ? undefined : relatedIds(reply, candidates);
 			},
 			startQueued: async (_task, start) => {
 				const service = new TellService(
@@ -9940,8 +10167,12 @@ export class AppController {
 							: [],
 				);
 			},
-			// The seen ladder's request escalation carries the last
-			// orchestrator transcript of the task (Issue #48).
+			// A change of version is told to the leader at its start.
+			devhubVersion: () => {
+				const { version, commit } = devhubProduct();
+				return version ?? commit;
+			},
+			// A rule's escalation carries the transcript just before it.
 			transcript: async (agentId) => {
 				const conversation = await this.tellPorts().conversation(agentId);
 				const entries = conversation?.entries() ?? [];
@@ -10587,20 +10818,6 @@ export class AppController {
 			// The person answers in the window (`CHANNELS.answerEscalation`);
 			// a command answers only for them, as DevHub's handler, within
 			// `handlerAnswerRefusal` (`orchestrator.answerFor`).
-			...(this.userDataPath === undefined
-				? {}
-				: {
-						attachments: (() => {
-							const store = new AttachmentStore(
-								join(this.userDataPath, "devhub", "attachments"),
-							);
-							return {
-								add: (files: readonly AttachmentFile[]) =>
-									store.add(files, Date.now()),
-								read: (id: string) => store.read(id),
-							};
-						})(),
-					}),
 			orchestrator: {
 				board: () => orchestrator().wire(),
 				isFork: (agentId) => this.isOrchestratorFork(agentId),
@@ -10608,7 +10825,7 @@ export class AppController {
 				handlerActed: (acts) => this.orchestrator?.handlerActed(acts),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
-				tasks: (all) => orchestrator().taskWires(all),
+				tasks: () => orchestrator().taskWires(),
 				newTask: (request) => {
 					const o = orchestrator();
 					return o.taskWire(o.newTask(request));
@@ -10646,7 +10863,7 @@ export class AppController {
 					orchestrator().removeGate(id);
 				},
 				placementProblem: (request) => orchestrator().placementProblem(request),
-				orderQueue: (ids) => orchestrator().orderQueue(ids),
+				setPriority: (id, place) => orchestrator().setPriority(id, place),
 				queueStart: (task, start) => orchestrator().queueStart(task, start),
 				unqueueStart: (task) => orchestrator().unqueueStart(task),
 				admit: (task, via) => orchestrator().admit(task, via),
@@ -10672,22 +10889,15 @@ export class AppController {
 				},
 				beginStart: (task) => orchestrator().beginStart(task),
 				decisions: () => orchestrator().decisions,
+				gateMetHow: (id) => orchestrator().gateMetHow(id),
+				escalationClosed: (id) => orchestrator().escalationClosed(id),
+				taskFinished: (id) => orchestrator().taskFinished(id),
 				stopFork: (key) => orchestrator().stopFork(key),
-				reportDone: (id, note) => orchestrator().reportDone(id, note),
-				setReview: (id, review) => {
+				finishTask: (id, note) => {
 					const o = orchestrator();
-					return o.taskWire(o.setReview(id, review));
+					return o.taskWire(o.finishTask(id, note));
 				},
-				notePurpose: (id, agentId, purpose) => {
-					orchestrator().notePurpose(id, agentId, purpose);
-				},
-				decideReview: (kind, task, text, by) => {
-					orchestrator().decideReview(kind, task, text, by);
-				},
-				reviewDeadlock: (id) => {
-					const raised = orchestrator().raiseReviewDeadlock(id);
-					return raised === undefined ? undefined : escalationWire(raised);
-				},
+				dropTask: (id) => orchestrator().dropTask(id),
 				pickAgent: (taskId, liveOnly) =>
 					orchestrator().pickAgent(taskId, liveOnly),
 				resumeTarget: (text) => {
@@ -10697,8 +10907,7 @@ export class AppController {
 						? undefined
 						: { ...found, task: o.taskWire(found.task) };
 				},
-				escalations: () =>
-					orchestrator().escalationsWithClosed().map(escalationWire),
+				escalations: () => orchestrator().escalations().map(escalationWire),
 				acknowledge: (id) => {
 					orchestrator().acknowledge(id);
 				},
@@ -10807,10 +11016,10 @@ export class AppController {
 				},
 			},
 			// What `writeAgentSkill` wrote for this run, word for word.
-			skill: () => {
+			skill: (name) => {
 				if (this.userDataPath === undefined)
 					throw new Error("DevHub has not finished starting.");
-				return devhubSkillAnswer(this.userDataPath);
+				return devhubSkillAnswer(this.userDataPath, name);
 			},
 			// What `writeOrchestratorSkill` wrote, for `skill --orchestrator`.
 			orchestratorSkill: () => {
@@ -11953,6 +12162,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 	}
 
@@ -12162,6 +12372,7 @@ export class AppController {
 			this.coordinator.readiness,
 			this.repositoryOf,
 			this.homeOf,
+			this.directOf,
 		);
 	}
 
@@ -12318,6 +12529,7 @@ export class AppController {
 			electron.ipcMain.handle.bind(electron.ipcMain) as never,
 			receive as never,
 		);
+		this.reviews?.install(handle as never);
 
 		// The Neovim editor's page: attach, then calls in order, unanswered.
 		handle(NEOVIM_CHANNELS.attach, (event, request: NeovimAttachRequest) => {
@@ -12407,6 +12619,7 @@ export class AppController {
 					this.coordinator.readiness,
 					this.repositoryOf,
 					this.homeOf,
+					this.directOf,
 				);
 			this.personStartedAction();
 			// An answer to a question — Go to's row, above all — is a move the
@@ -12426,6 +12639,7 @@ export class AppController {
 					this.coordinator.readiness,
 					this.repositoryOf,
 					this.homeOf,
+					this.directOf,
 				),
 		);
 
@@ -13016,6 +13230,7 @@ export class AppController {
 						this.coordinator.readiness,
 						this.repositoryOf,
 						this.homeOf,
+						this.directOf,
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -13034,6 +13249,7 @@ export class AppController {
 						this.coordinator.readiness,
 						this.repositoryOf,
 						this.homeOf,
+						this.directOf,
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -13049,14 +13265,20 @@ export class AppController {
 		handle(CHANNELS.openMicrophoneSettings, () =>
 			electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
 		);
-		handle(CHANNELS.openExternalUrl, (_event, url: string) => {
+		handle(CHANNELS.openLink, async (event, url: unknown, agentId: unknown) => {
 			// A `devhub:` link is a place inside DevHub, never the system's to
 			// open (`model/devhubLink.ts`); the page navigates it itself.
 			if (typeof url !== "string" || isDevhubLink(url))
 				throw namedFailure(
 					new Error(`${String(url)} is not a link to open outside DevHub`),
 				);
-			return electron.shell.openExternal(url);
+			if (agentId !== undefined && typeof agentId !== "string")
+				throw namedFailure(new Error(`${String(agentId)} is not an agent`));
+			try {
+				await this.openLink(url, event.sender, agentId);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
 		});
 		// A `devhub:file` link, clicked: the file opened in the workspace that
 		// holds it, as an explicit move (`openLinkedFile`).

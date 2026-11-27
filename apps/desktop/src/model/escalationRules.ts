@@ -14,7 +14,7 @@
  *   escalations never share any of it: at registration one that would is
  *   refused — two incompatible alternatives are one escalation with both
  *   as options — or, when its question depends on the other's answer,
- *   waits after it (`--after esc=X`, `waiting`), shown once the other is
+ *   waits after it (`--after !X`, `waiting`), shown once the other is
  *   closed and nothing open overlaps it. Together, their actions must be
  *   acyclic. An irreversible one (force-push, delete, publish) may not
  *   overlap any other pending escalation at all.
@@ -22,10 +22,10 @@
  *   or screening) **on** a task — whose own task (`taskId`) it is. A second
  *   question on it is refused: the two are combined into one, covering
  *   both (an --option each, or one joint decision), raised with
- *   `--replaces N` (N withdrawn as "merged into esc=M" in the same write).
+ *   `--replaces N` (N withdrawn as "merged into !M" in the same write).
  *   DevHub's direct-conversation and DevHub-bug ones (`supersede`)
  *   withdraw the pending ones on their task as stale ("superseded by
- *   esc=M") and take their place — a bug one waits behind a direct
+ *   !M") and take their place — a bug one waits behind a direct
  *   conversation or another bug instead; DevHub's other ones (`autoAfter`:
  *   a ladder's end, a deadline, a completion report) wait behind the one
  *   on their task. A file from before the rule may hold several on a
@@ -71,7 +71,6 @@
 import {
   EscalationError,
   answerEscalation,
-  TASK_DONE_RULE,
   createEscalation,
   escalationState,
   screenEscalation,
@@ -107,7 +106,6 @@ import {
   setDeadline,
   withEdges,
   withoutEmptyGates,
-  type Task,
   type TasksFile,
 } from "./tasks.js";
 
@@ -191,7 +189,7 @@ export function overlapWords(
   return [
     ...a.tasks
       .filter((one) => b.tasks.includes(one))
-      .map((one) => `task=${String(one)}`),
+      .map((one) => `%${String(one)}`),
     ...overlappingScopes(a.scopes, b.scopes).map((one) => `scope ${one}`),
     ...a.branches
       .filter((one) => b.branches.includes(one))
@@ -237,7 +235,7 @@ function checkActionsTogether(
   } catch (error: unknown) {
     if (!(error instanceof PlanError)) throw error;
     refuse(
-      `its action and those of ${pending.map((one) => `esc=${String(one.id)}`).join(", ")} cannot both be carried out (${error.message}): they are incompatible alternatives — make them one escalation, with each as an --option.`,
+      `its action and those of ${pending.map((one) => `!${String(one.id)}`).join(", ")} cannot both be carried out (${error.message}): they are incompatible alternatives — make them one escalation, with each as an --option.`,
     );
   }
 }
@@ -248,16 +246,16 @@ export interface RaiseOptions {
    * escalation waits after it instead of being refused.
    */
   readonly autoAfter?: boolean;
-  /** A done task the file no longer holds (its record): still a task. */
-  readonly closedTask?: (id: number) => Task | undefined;
+  /** Whether a task the file no longer holds was one (done, or dropped). */
+  readonly finished?: (id: number) => boolean;
   /**
-   * `escalation new --replaces N`: pending esc=N is withdrawn ("merged
-   * into esc=M") and the new one raised in its place, in one write.
+   * `escalation new --replaces N`: pending !N is withdrawn ("merged
+   * into !M") and the new one raised in its place, in one write.
    */
   readonly replaces?: number;
   /**
    * DevHub's direct-conversation and DevHub-bug ones: the pending ones on
-   * its task are withdrawn as stale ("superseded by esc=M") and it takes
+   * its task are withdrawn as stale ("superseded by !M") and it takes
    * their place (`supersedes`).
    */
   readonly supersede?: true;
@@ -287,12 +285,12 @@ function supersedes(rule: string | undefined, other: Escalation): boolean {
 
 /** The note on one withdrawn by `--replaces`. */
 export function mergedNote(into: number): string {
-  return `esc=${String(into)} に統合して取り下げ (merged into esc=${String(into)})`;
+  return `!${String(into)} に統合して取り下げ (merged into !${String(into)})`;
 }
 
 /** The note on one a DevHub rule's escalation withdrew (`supersede`). */
 export function supersededNote(by: number, rule: string | undefined): string {
-  return `esc=${String(by)} に置き換えて DevHub が取り下げ (superseded by esc=${String(by)}${rule === undefined ? "" : `, ${rule}`})`;
+  return `!${String(by)} に置き換えて DevHub が取り下げ (superseded by !${String(by)}${rule === undefined ? "" : `, ${rule}`})`;
 }
 
 /**
@@ -322,21 +320,21 @@ export function raiseEscalation(
   readonly withdrawn: readonly Escalation[];
 } {
   let file = given;
-  const task =
-    file.tasks.find((one) => one.id === request.taskId) ??
-    options.closedTask?.(request.taskId);
+  const task = file.tasks.find((one) => one.id === request.taskId);
   if (task === undefined)
-    refuse(`there is no task #${String(request.taskId)}.`);
-  if (task.done !== undefined)
     refuse(
-      `task #${String(task.id)} is done: an escalation is about open work.`,
+      options.finished?.(request.taskId) === true
+        ? `%${String(request.taskId)} is finished: an escalation is about open work.`
+        : `there is no %${String(request.taskId)}.`,
     );
+  if (task.done !== undefined)
+    refuse(`%${String(task.id)} is done: an escalation is about open work.`);
   for (const id of request.about ?? [])
     if (
       !file.tasks.some((one) => one.id === id) &&
-      options.closedTask?.(id) === undefined
+      options.finished?.(id) !== true
     )
-      refuse(`--about: there is no task #${String(id)}.`);
+      refuse(`--about: there is no %${String(id)}.`);
   const made = createEscalation(file.nextEscalation, request, now);
   const id = file.nextEscalation;
   // Withdrawn first, in this same write: the one it is merged with
@@ -346,11 +344,11 @@ export function raiseEscalation(
     const old = file.escalations.find((one) => one.id === options.replaces);
     if (old === undefined || !isPending(old))
       refuse(
-        `--replaces esc=${String(options.replaces)}: there is no pending escalation with that id.`,
+        `--replaces !${String(options.replaces)}: there is no pending escalation with that id.`,
       );
     if (isDirectModeRule(old.rule))
       refuse(
-        `--replaces esc=${String(old.id)}: it is the person's direct conversation with the agent; only they close it.`,
+        `--replaces !${String(old.id)}: it is the person's direct conversation with the agent; only they close it.`,
       );
     replaced.set(old.id, mergedNote(id));
   }
@@ -391,8 +389,8 @@ export function raiseEscalation(
     }
     refuse(
       isDirectModeRule(other.rule)
-        ? `task=${String(request.taskId)} already has an open escalation: esc=${String(other.id)}「${other.title}」 — the person is talking with its agent directly. One escalation per task: ask once they close it.`
-        : `task=${String(request.taskId)} already has an open escalation: esc=${String(other.id)}「${other.title}」. One escalation per task: combine them — one escalation that covers both questions (each with its own --option, or one joint decision). Raise it with --replaces ${String(other.id)} (withdraws esc=${String(other.id)} as merged into the new one, in the same step), or withdraw esc=${String(other.id)} first.`,
+        ? `%${String(request.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」 — the person is talking with its agent directly. One escalation per task: ask once they close it.`
+        : `%${String(request.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」. One escalation per task: combine them — one escalation that covers both questions (each with its own --option, or one joint decision). Raise it with --replaces ${String(other.id)} (withdraws !${String(other.id)} as merged into the new one, in the same step), or withdraw !${String(other.id)} first.`,
     );
   }
   // One closed already (no longer held, its id given before: ids go in
@@ -403,22 +401,19 @@ export function raiseEscalation(
     if (dep !== undefined && isPending(dep)) continue;
     if (dep !== undefined || (id >= 1 && id < file.nextEscalation))
       after.delete(id);
-    else refuse(`--after esc=${String(id)}: there is no such escalation.`);
+    else refuse(`--after !${String(id)}: there is no such escalation.`);
   }
   // Direct mode's escalation decides nothing — the person talks with the
   // agent meanwhile — so it overlaps no question, nor any it.
-  // A completion report too (project-items#49): "完了" closes the task and
-  // withdraws what is still open on it, so no order of answers breaks
-  // anything, and it must always reach the person's board.
   const holdsDirect = (rule: string | undefined) =>
-    rule?.startsWith("direct-mode ") === true || rule === TASK_DONE_RULE;
+    rule?.startsWith("direct-mode ") === true;
   for (const other of file.escalations.filter(isPending)) {
     if (holdsDirect(made.rule) || holdsDirect(other.rule)) continue;
     const shared = overlapWords(footprint, footprintOfEscalation(other));
     if (shared.length === 0) continue;
     if (irreversible(made) || irreversible(other))
       refuse(
-        `${irreversible(made) ? "this one cannot be undone" : `esc=${String(other.id)} cannot be undone`} and it overlaps esc=${String(other.id)} (${shared.join(", ")}): an irreversible question stands alone. Ask it once esc=${String(other.id)} is closed, or fold both into one.`,
+        `${irreversible(made) ? "this one cannot be undone" : `!${String(other.id)} cannot be undone`} and it overlaps !${String(other.id)} (${shared.join(", ")}): an irreversible question stands alone. Ask it once !${String(other.id)} is closed, or fold both into one.`,
       );
     if (after.has(other.id) || escalationState(other) === "waiting") continue;
     if (options.autoAfter === true) {
@@ -426,7 +421,7 @@ export function raiseEscalation(
       continue;
     }
     refuse(
-      `it overlaps open esc=${String(other.id)}「${other.title}」 (${shared.join(", ")}), and "yes" to both in either order must break nothing: if they are alternatives, make them one escalation (withdraw esc=${String(other.id)}, then one escalation with each as an --option); if this question depends on its answer, add --after esc=${String(other.id)} (shown once that one is answered).`,
+      `it overlaps open !${String(other.id)}「${other.title}」 (${shared.join(", ")}), and "yes" to both in either order must break nothing: if they are alternatives, make them one escalation (withdraw !${String(other.id)}, then one escalation with each as an --option); if this question depends on its answer, add --after !${String(other.id)} (shown once that one is answered).`,
     );
   }
   checkActionsTogether(file, made.recommendation?.action, now);
@@ -546,7 +541,7 @@ export function refuseGatesOnAsked(file: TasksFile, next: TasksFile): void {
     );
     if (asked === undefined) continue;
     throw new PlanError(
-      `task #${String(task)} has open esc=${String(asked.id)}「${asked.title}」: it waits on the answer, not on a gate, so no gate goes before it while the question is open. Once it is answered or withdrawn, add the gate then if it is still needed.`,
+      `%${String(task)} has open !${String(asked.id)}「${asked.title}」: it waits on the answer, not on a gate, so no gate goes before it while the question is open. Once it is answered or withdrawn, add the gate then if it is still needed.`,
     );
   }
 }
@@ -629,7 +624,7 @@ export function activateWaiting(file: TasksFile, now: number): TasksFile {
     if (goneAt >= 0) {
       escalations[index] = withdrawEscalation(
         one,
-        `前提の質問 esc=${String((one.after ?? [])[goneAt] ?? "?")} が取り下げられたので取り下げ`,
+        `前提の質問 !${String((one.after ?? [])[goneAt] ?? "?")} が取り下げられたので取り下げ`,
         now,
       );
       continue;
@@ -677,10 +672,10 @@ export function premiseProblems(
   const out: string[] = [];
   for (const [id, rev] of Object.entries(premise.tasks)) {
     const task = file.tasks.find((candidate) => String(candidate.id) === id);
-    if (task === undefined) out.push(`task=${id} がなくなった`);
+    if (task === undefined) out.push(`%${id} がなくなった`);
     else if (task.premiseRev !== rev)
       out.push(
-        `task=${id} が変わった (rev ${String(rev)} → ${String(task.premiseRev)})`,
+        `%${id} が変わった (rev ${String(rev)} → ${String(task.premiseRev)})`,
       );
   }
   for (const [name, head] of Object.entries(premise.branches)) {
@@ -753,7 +748,7 @@ export function applyAction(
 ): { readonly file: TasksFile; readonly words: string } {
   const task = file.tasks.find((one) => one.id === action.task);
   if (task === undefined)
-    throw new PlanError(`there is no task #${String(action.task)}.`);
+    throw new PlanError(`there is no %${String(action.task)}.`);
   if (action.kind === "deadline") {
     if (action.at <= now)
       throw new PlanError("the deadline it would set has passed.");
@@ -764,7 +759,7 @@ export function applyAction(
         ...file,
         tasks: file.tasks.map((one) => (one.id === task.id ? next : one)),
       },
-      words: `task=${String(task.id)} の期限を ${new Date(action.at).toISOString()} にした`,
+      words: `%${String(task.id)} の期限を ${new Date(action.at).toISOString()} にした`,
     };
   }
   if (action.kind === "after") {
@@ -773,7 +768,7 @@ export function applyAction(
       throw new PlanError(`${action.after} is not a node of the plan.`);
     return {
       file: withEdges(file, [{ from: after, to: taskRef(task.id) }], now),
-      words: `task=${String(task.id)} を ${refWords(after)} の後にした`,
+      words: `%${String(task.id)} を ${refWords(after)} の後にした`,
     };
   }
   throw new PlanError("an escalation's action is a deadline or an edge.");

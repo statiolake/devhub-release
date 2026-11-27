@@ -1458,7 +1458,11 @@ export abstract class RemoteShellRuntime {
 			socketPath: paths.socket,
 			machine: this.id,
 		});
-		const skillText = spec.skillText?.(paths.cli);
+		const skills = spec.skillTexts?.(paths.cli);
+		const skillText = skills?.["devhub"];
+		const others = Object.entries(skills ?? {}).filter(
+			([name]) => name !== "devhub",
+		);
 		const skillDirectory = posix.dirname(paths.skillFile);
 		const q = shellQuote;
 		const result = await this.sh(
@@ -1478,6 +1482,16 @@ export abstract class RemoteShellRuntime {
 					: [
 							`mkdir -p -- ${q(skillDirectory)} && chmod 700 ${q(paths.skillRoot)} || fail 13`,
 							`( : > ${q(paths.skillFile)} && chmod 0600 ${q(paths.skillFile)} && cat > ${q(paths.skillFile)} ) || fail 14`,
+							...others.map(([name, text]) => {
+								const file = posix.join(
+									paths.skillRoot,
+									".claude",
+									"skills",
+									name,
+									"SKILL.md",
+								);
+								return `( mkdir -p -- ${q(posix.dirname(file))} && : > ${q(file)} && chmod 0600 ${q(file)} && printf '%s' ${q(text)} > ${q(file)} ) || fail 14`;
+							}),
 						]),
 			].join("\n"),
 			skillText === undefined ? {} : { stdin: Buffer.from(skillText, "utf8") },

@@ -7,7 +7,7 @@
  * plan` / `--json` and the header all read it; nothing else decides.
  *
  * - 処理中 (`processing`): an agent of the task is working right now;
- * - 確認中 (`checking`): an orchestrator handler (fork or scratch) is
+ * - 確認中 (`checking`): an orchestrator handler (a fork) is
  *   handling a delivery about it right now;
  * - 回答待ち (`answer`): an escalation of it awaits the person's answer;
  * - 処理待ち N (`queued`): a start of it is queued in the agent start queue
@@ -34,11 +34,12 @@
  *
  * **Its cards** (`model/cardTree.ts`, `cardsStateOf`) hold it too: a task
  * whose cards are blocked waits on its gates, and one whose cards are only
- * parked, not the person's or closed waits by itself — 待機 either way,
+ * parked or not the person's (closed ones aside) waits by itself — 待機 either way,
  * with the reason (「寝かせ中」「担当が他の人」), never 放置, so nothing nudges
  * it. A task with no workable card and one not read from GitHub waits too
  * (「カード未読」): unknown, never 放置. A task with a workable card, or with no
- * card, is as above.
+ * card, is as above, and so is one whose cards are all closed: not a hold,
+ * it is driven (放置 → the sweep) until its completion report is accepted.
  *
  * Pure.
  */
@@ -77,7 +78,7 @@ export interface TaskStateFacts {
   readonly done: boolean;
   /** An agent of it at work (working or background, not stopping, not upkeep). */
   readonly atWork: boolean;
-  /** A handler (fork or scratch) is on a delivery about it now. */
+  /** A handler (a fork) is on a delivery about it now. */
   readonly handling: boolean;
   /** An escalation of it is open. */
   readonly answer: boolean;
@@ -169,7 +170,6 @@ export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
 const HELD_DISPLAY = {
   parked: "parked",
   not_mine: "not mine",
-  closed: "closed",
 } as const;
 
 /** A state in words for the screen: `Queued 2`, `Waiting`; none: nothing. */

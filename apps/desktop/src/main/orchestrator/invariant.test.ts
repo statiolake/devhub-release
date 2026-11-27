@@ -164,9 +164,37 @@ describe("the invariant, about tasks", () => {
 		watch.observe(reading);
 		const [line] = watch.due().map((event) => eventLine(event, 0));
 		expect(line).toMatch(
-			/^\[task\.needs_handling\[not_blocked\]\] task=7「API整理」 ws=api — 担当 \(agent=a1b2c3d4:idle\) が止まった。実行できる。対応が必要 \(not_blocked\)。not_blocked: 担当 \(agent=a1b2c3d4\) が止まっていて、誰も進めていない。/u,
+			/^\[task\.needs_handling\[not_blocked\]\] %7「API整理」 ws=api — 担当 \(agent=a1b2c3d4:idle\) が止まった。実行できる。対応が必要 \(not_blocked\)。not_blocked: 担当 \(agent=a1b2c3d4\) が止まっていて、誰も進めていない。/u,
 		);
 		expect(line).toContain("解決: ");
+	});
+});
+
+describe("a task whose cards are all closed", () => {
+	it("is no hold: not_blocked, telling its member to raise the completion report", () => {
+		const reading = readInvariant({
+			items: [issue()],
+			agents: [agent({ status: "idle" })],
+			tasks: [
+				task({
+					cards: {
+						laneSet: [URL],
+						classes: new Map([[URL, "closed" as const]]),
+						state: { kind: "closed" },
+					},
+				}),
+			],
+		});
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => 0,
+		});
+		watch.observe(reading);
+		const [line] = watch.due().map((event) => eventLine(event, 0));
+		expect(line).toMatch(/^\[task\.needs_handling\[not_blocked/u);
+		expect(line).toContain(
+			"not_blocked: カードがすべて閉じたが未完了。担当 (agent=a1b2c3d4) に完了報告 (escalation new --review) を上げさせる",
+		);
 	});
 });
 
@@ -224,7 +252,7 @@ describe("task.needs_handling: one state, every reason that holds", () => {
 		]);
 		const line = eventLine(eventOf(reading.needsAction[0]!), 0);
 		expect(line).toMatch(
-			/^\[task\.needs_handling\[not_blocked,ci_failing,unresolved_comments,links_closed\]\] task=7/u,
+			/^\[task\.needs_handling\[not_blocked,ci_failing,unresolved_comments,links_closed\]\] %7/u,
 		);
 		expect(line).toContain("head abc1234");
 		expect(line).toContain(`${PR}: 2 件`);

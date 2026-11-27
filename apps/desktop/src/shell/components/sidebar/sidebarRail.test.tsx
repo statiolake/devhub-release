@@ -131,13 +131,13 @@ const REPOSITORY = {
 function mount(
   collapsed: boolean,
   repository?: typeof REPOSITORY,
-  openExternalUrl = vi.fn(),
+  openLink = vi.fn(),
   agent: Record<string, unknown> = {},
 ) {
   const dispatch = vi.fn().mockResolvedValue(undefined);
   const value = {
     dispatch,
-    openExternalUrl,
+    openLink,
     answerWorktreeClose: vi.fn(() => Promise.resolve({})),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
@@ -156,7 +156,7 @@ function mount(
   );
   return Object.assign(
     screen.getByRole("complementary", { name: "Workspace navigation" }),
-    { dispatch, openExternalUrl },
+    { dispatch, openLink },
   );
 }
 
@@ -281,7 +281,7 @@ describe("what a rail entry does under the pointer", () => {
     const rail = mount(true, REPOSITORY);
     expect(screen.queryByRole("button", { name: /on GitHub$/u })).toBeNull();
     selectButton("workspace:w-1").click();
-    expect(rail.openExternalUrl).not.toHaveBeenCalled();
+    expect(rail.openLink).not.toHaveBeenCalled();
     expect(rail.dispatch).toHaveBeenCalledWith({
       type: "select_context",
       context: { kind: "workspace", workspaceId: "w-1" },

@@ -117,12 +117,12 @@ function useDocumentActions(
       showContextMenu: (request) =>
         hostRef.current.bridge.showContextMenu?.(request) ??
         Promise.resolve(undefined),
-      openExternalUrl: (url) => {
+      openLink: (url) => {
         if (url.startsWith("#")) {
           jumpRef.current(url.slice(1));
           return Promise.resolve();
         }
-        return hostRef.current.bridge.openExternalUrl(url);
+        return hostRef.current.bridge.openLink(url);
       },
       copyText: (text) =>
         hostRef.current.bridge.copyText?.(text) ?? write(text),

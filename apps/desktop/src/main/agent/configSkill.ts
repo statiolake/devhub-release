@@ -18,6 +18,7 @@ import {
 	type ConfigKeyReference,
 } from "../../model/configReference.js";
 import { RETIRED_EVENT_TYPES } from "../../model/orchestratorSettings.js";
+import { injectedTextsDoc } from "../../model/injectedTexts.js";
 
 export const CONFIG_SKILL_NAME = "devhub-config";
 
@@ -105,6 +106,12 @@ default (none: unset), what it means. "(this machine)": a path or program
 true of one machine only. \`[[...]]\` is an array of tables, one per entry.
 
 ${sections.join("\n\n")}
+
+## Injected texts (\`[orchestrator.texts]\`)
+
+Name ({placeholders}): what it is. Default.
+
+${injectedTextsDoc()}
 
 ## Retired keys
 

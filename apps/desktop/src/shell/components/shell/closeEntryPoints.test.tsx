@@ -121,7 +121,7 @@ function mount(where: "sidebar" | "surface", row: Row) {
   const value = {
     dispatch,
     closeWorkspace,
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     reportFailure: vi.fn(),
     dismissIntentError: vi.fn(),
     chooseWorkspaceFolder: vi.fn(),

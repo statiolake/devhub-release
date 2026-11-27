@@ -333,7 +333,7 @@ func TestTellRefusesFilesItCannotSend(t *testing.T) {
 		requests := fakeDevhub(t, socket, func(map[string]any) map[string]any {
 			return map[string]any{"ok": false, "files": []string{c.path}, "message": "send the files"}
 		})
-		code, _, stderr := run(t, []string{"--tell", "attachment", "add", c.path}, localEnv(socket), "", true)
+		code, _, stderr := run(t, []string{"--tell", "escalation", "new", "--attach", c.path}, localEnv(socket), "", true)
 		if code != 1 || !strings.Contains(stderr, "devhub: --attach: ") || !strings.Contains(stderr, c.says) {
 			t.Errorf("%s: code %d stderr %q", c.path, code, stderr)
 		}

@@ -340,38 +340,45 @@ export function ProgressMark({
   const r = 4.3;
   const around = 2 * Math.PI * r;
   const percent = progress.percent;
+  const turning = !progress.done && percent === undefined;
   return (
-    <svg className="nvim-toast-mark" viewBox="0 0 10 10" aria-hidden>
-      {progress.done ? (
-        <path
-          className="nvim-toast-check"
-          d="M1.4 5.4 L4 8 L8.8 2.2"
-          fill="none"
-          strokeWidth={1.6}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ) : percent !== undefined ? (
-        <g transform="rotate(-90 5 5)">
-          <circle className="nvim-toast-track" cx={5} cy={5} r={r} />
+    // What turns is this box and not anything in the svg (docs/motion.md).
+    <span
+      className={`nvim-toast-mark${turning ? " nvim-toast-turning" : ""}`}
+      aria-hidden
+    >
+      <svg viewBox="0 0 10 10">
+        {progress.done ? (
+          <path
+            className="nvim-toast-check"
+            d="M1.4 5.4 L4 8 L8.8 2.2"
+            fill="none"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : percent !== undefined ? (
+          <g transform="rotate(-90 5 5)">
+            <circle className="nvim-toast-track" cx={5} cy={5} r={r} />
+            <circle
+              className="nvim-toast-arc"
+              cx={5}
+              cy={5}
+              r={r}
+              strokeDasharray={`${String((Math.min(100, Math.max(0, percent)) / 100) * around)} ${String(around)}`}
+            />
+          </g>
+        ) : (
           <circle
             className="nvim-toast-arc"
             cx={5}
             cy={5}
             r={r}
-            strokeDasharray={`${String((Math.min(100, Math.max(0, percent)) / 100) * around)} ${String(around)}`}
+            strokeDasharray={`${String(0.75 * around)} ${String(around)}`}
           />
-        </g>
-      ) : (
-        <circle
-          className="nvim-toast-arc nvim-toast-turning"
-          cx={5}
-          cy={5}
-          r={r}
-          strokeDasharray={`${String(0.75 * around)} ${String(around)}`}
-        />
-      )}
-    </svg>
+        )}
+      </svg>
+    </span>
   );
 }
 

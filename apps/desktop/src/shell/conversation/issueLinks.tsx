@@ -11,7 +11,7 @@
  *
  * The link is `https://github.com/owner/repo/issues/12`, which GitHub sends on
  * to the pull request when 12 is one, opened in the default browser through
- * the page's `openExternalUrl`. Nothing is asked of GitHub to draw it: a title
+ * the page's `openLink`. Nothing is asked of GitHub to draw it: a title
  * is shown on hover only for the numbers DevHub already knows the title of —
  * the Workspace's own Issue and pull request.
  */
@@ -86,12 +86,12 @@ export function IssueLink({
   readonly children: ReactNode;
 }) {
   const here = useContext(IssueRepositoryContext);
-  const { openExternalUrl, reportFailure, showContextMenu, copyText } =
+  const { openLink, reportFailure, showContextMenu, copyText } =
     useConversationActions();
   const url = issueUrl(reference, here);
   if (url === undefined) return <>{children}</>;
   const menu = linkMenuHandlers(
-    () => urlMenu(url, { openExternalUrl, copyText }),
+    () => urlMenu(url, { openLink, copyText }),
     showContextMenu,
     reportFailure,
   );
@@ -106,7 +106,7 @@ export function IssueLink({
         // was: the link is followed outside DevHub and nothing else happens.
         event.preventDefault();
         event.stopPropagation();
-        void openExternalUrl(url).catch(reportFailure);
+        void openLink(url).catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}

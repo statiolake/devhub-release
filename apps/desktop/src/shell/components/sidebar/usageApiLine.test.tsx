@@ -97,7 +97,7 @@ beforeEach(() => {
     },
     reportTooltipSize: () => undefined,
     reportTooltipPointer: () => undefined,
-    openExternalUrl: (url: string) => {
+    openLink: (url: string) => {
       opened.push(url);
       return Promise.resolve();
     },

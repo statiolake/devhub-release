@@ -21,6 +21,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { injectedTextProblem } from "./injectedTexts.js";
 import { constants } from "node:fs";
 import {
   chmod,
@@ -1056,7 +1057,11 @@ export type ValidationCode =
   | "retired_orchestrator_profile"
   | "retired_orchestrator_tiers"
   | "retired_orchestrator_presentation"
+  | "retired_orchestrator_delivery"
+  | "retired_orchestrator_handler"
+  | "retired_orchestrator_review"
   | "invalid_orchestrator_purpose"
+  | "invalid_orchestrator_text"
   | "ambiguous_date_token"
   | "invalid_exclusion"
   | "invalid_command"
@@ -1878,6 +1883,15 @@ export function validateConfig(config: Config): void {
         fail("invalid_orchestrator_purpose", path);
     }
   }
+  for (const [name, text] of Object.entries(config.orchestrator.texts)) {
+    const problem = injectedTextProblem(name, text);
+    if (problem !== undefined)
+      throw new ConfigError({
+        code: "invalid_orchestrator_text",
+        path: `orchestrator.texts.${name}`,
+        hint: problem,
+      });
+  }
   for (const [key, value] of Object.entries(config.orchestrator.env)) {
     if (!isEnvironmentName(key))
       fail("invalid_environment_key", "orchestrator.env");
@@ -2483,9 +2497,15 @@ export function interpretConfig(document: unknown): Config {
     fail("retired_orchestrator_tiers", "orchestrator.tiers");
   if (orchestratorTable["tier_limit_percent"] !== undefined)
     fail("retired_orchestrator_tiers", "orchestrator.tier_limit_percent");
+  // Every delivery is a fork of the router now: no `delivery` to choose.
+  if (orchestratorTable["delivery"] !== undefined)
+    fail("retired_orchestrator_delivery", "orchestrator.delivery");
   // It is always a GUI agent: the orchestrator's side starts nothing else.
   if (orchestratorTable["presentation"] !== undefined)
     fail("retired_orchestrator_presentation", "orchestrator.presentation");
+  // Forks always return their summary to the main leader: no reviewer.
+  if (orchestratorTable["review"] !== undefined)
+    fail("retired_orchestrator_review", "orchestrator.review");
   checkKeys(orchestratorTable, ORCHESTRATOR_KEYS, "orchestrator");
   const orchestratorText = (key: string): string | undefined => {
     const value = orchestratorTable[key];
@@ -2524,6 +2544,9 @@ export function interpretConfig(document: unknown): Config {
     orchestratorTable["purposes"] ?? {},
     "orchestrator.purposes",
   );
+  // Leaders are forks of the router, on its model: no `handler`.
+  if (purposesTable["handler"] !== undefined)
+    fail("retired_orchestrator_handler", "orchestrator.purposes.handler");
   checkKeys(purposesTable, PURPOSES, "orchestrator.purposes");
   const orchestratorPurposes: Partial<Record<Purpose, readonly string[]>> = {};
   for (const purpose of PURPOSES) {
@@ -2905,6 +2928,23 @@ export function interpretConfig(document: unknown): Config {
       event_prompt:
         orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
       init_prompt: orchestratorText("init_prompt"),
+      worker_guide: (() => {
+        const guide = orchestratorText("worker_guide");
+        return guide === undefined || guide.trim() === "" ? undefined : guide;
+      })(),
+      texts: (() => {
+        const table = requireTable(
+          orchestratorTable["texts"] ?? {},
+          "orchestrator.texts",
+        );
+        const texts: Record<string, string> = {};
+        for (const [key, value] of Object.entries(table)) {
+          if (typeof value !== "string")
+            fail("invalid_type", `orchestrator.texts.${key}`);
+          texts[key] = value;
+        }
+        return texts;
+      })(),
       // A pattern naming a retired type is left out (`retiredKeysIn` says so).
       events: optionalStringArray(
         orchestratorTable,
@@ -2936,18 +2976,6 @@ export function interpretConfig(document: unknown): Config {
         "orchestrator",
         DEFAULT_ORCHESTRATOR.fork_deliveries,
       ),
-      delivery: optionalString(
-        orchestratorTable,
-        "delivery",
-        "orchestrator",
-        DEFAULT_ORCHESTRATOR.delivery,
-      ) as "fork" | "scratch",
-      review: optionalString(
-        orchestratorTable,
-        "review",
-        "orchestrator",
-        DEFAULT_ORCHESTRATOR.review,
-      ) as "on" | "off",
       purposes: orchestratorPurposes,
       usage_limit_percent: (() => {
         const value = orchestratorTable["usage_limit_percent"];

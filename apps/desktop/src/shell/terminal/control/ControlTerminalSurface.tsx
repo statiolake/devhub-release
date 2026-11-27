@@ -2293,7 +2293,7 @@ export function ControlTerminalSurface({
         return;
       }
       surfaceBridge()
-        .openExternalUrl(uri)
+        .openLink(uri)
         .catch((error: unknown) => {
           say(error instanceof Error ? error.message : String(error));
         });

@@ -111,10 +111,13 @@ export function StatusMark({ status, unread, subject }: StatusMarkProps) {
       aria-label={label}
       role="img"
     >
-      <Glyph
-        name={showsUnread ? "statusUnread" : GLYPH_FOR[status]}
-        className="status-glyph"
-      />
+      {/* What turns is this box and not the svg: see `.status-spin`. */}
+      <span className="status-spin">
+        <Glyph
+          name={showsUnread ? "statusUnread" : GLYPH_FOR[status]}
+          className="status-glyph"
+        />
+      </span>
     </span>
   );
 }

@@ -24,9 +24,9 @@ import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { popupOpen } from "../popups";
 
-const openExternalUrl = vi.fn(() => Promise.resolve());
+const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
-  openExternalUrl,
+  openLink,
   setOrchestratorMode: vi.fn(() => Promise.resolve()),
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
@@ -137,7 +137,7 @@ describe("the GitHub pill", () => {
       "https://github.com/orgs/acme/projects/7",
     );
     fireEvent.click(link);
-    expect(openExternalUrl).toHaveBeenCalledWith(
+    expect(openLink).toHaveBeenCalledWith(
       "https://github.com/orgs/acme/projects/7",
     );
     expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();

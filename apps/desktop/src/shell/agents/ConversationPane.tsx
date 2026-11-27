@@ -94,7 +94,7 @@ export function ConversationPane({
         bridge.saveSlideImages(request),
       showContextMenu: (request: ContextMenuRequestWire) =>
         bridge.showContextMenu(request),
-      openExternalUrl: (url: string) => bridge.openExternalUrl(url),
+      openLink: (url: string) => bridge.openLink(url),
       send: (text: string, images: readonly ImageRef[]) =>
         bridge.conversation.send(agentId, text, images),
       startEditingPending: (pending: PendingId) =>
@@ -151,7 +151,7 @@ export function ConversationPane({
       signInInput: (text) => bridge.conversation.signInInput(agentId, text),
       cancelSignIn: () => bridge.conversation.cancelSignIn(agentId),
       dismissSignIn: () => bridge.conversation.dismissSignIn(agentId),
-      openExternalUrl: (url) => bridge.openExternalUrl(url),
+      openLink: (url) => bridge.openLink(url),
       reportFailure,
     };
   }, [agentId, reportFailure]);

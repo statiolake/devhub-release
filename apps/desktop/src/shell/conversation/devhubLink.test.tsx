@@ -103,7 +103,7 @@ describe("a devhub: link in Markdown", () => {
       ["agent", "AgentAPI fix"],
       ["workspace", "Workspacelogin-fix"],
       ["file", "Filea b.ts:40:2"],
-      ["escalation", "Escalation#12列を追加してよいか"],
+      ["escalation", "Escalation!12列を追加してよいか"],
       ["orchestrator", "OrchestratorOrchestrator"],
     ]);
     // The agent's status mark, as the Sidebar draws it.
@@ -152,7 +152,7 @@ describe("a devhub: link in Markdown", () => {
       line: 3,
       workspace: PLACES.workspaces[0],
     });
-    expect(actions.openExternalUrl).not.toHaveBeenCalled();
+    expect(actions.openLink).not.toHaveBeenCalled();
   });
 
   it("draws a session as the agent running it, or not found", async () => {
@@ -172,9 +172,7 @@ describe("a devhub: link in Markdown", () => {
   it("leaves an http(s) link to open in the browser", () => {
     const { actions } = drawn("[docs](https://example.com/a)");
     fireEvent.click(document.querySelector("a")!);
-    expect(actions.openExternalUrl).toHaveBeenCalledWith(
-      "https://example.com/a",
-    );
+    expect(actions.openLink).toHaveBeenCalledWith("https://example.com/a");
   });
 });
 
@@ -291,5 +289,43 @@ describe("following a link on the Agents page", () => {
       { answer: [], inProgress: [], waiting: [], done: [] } as never,
     );
     expect(places.workspaces[0]?.label).toBe("Scratch");
+  });
+});
+
+describe("%N and !N in the prose", () => {
+  const refs = () => [
+    ...document.querySelectorAll<HTMLElement>("button.conversation-ref-link"),
+  ];
+
+  it("links a known task and escalation as written, and leaves the rest as text", () => {
+    drawn("%3 (!12) を見る。%99 と !98 は無い、`%3` はコード、100% は割合");
+    expect(refs().map((one) => [one.dataset["kind"], one.textContent])).toEqual(
+      [
+        ["task", "%3"],
+        ["escalation", "!12"],
+      ],
+    );
+    expect(refs()[0]).toHaveAttribute("role", "link");
+    expect(refs()[0]).toHaveAttribute("title", "%3 列追加の作業");
+  });
+
+  it("goes to the task or the escalation on a click, as a devhub: link does", () => {
+    const { value } = drawn("%3 と !12");
+    fireEvent.click(refs()[0]!);
+    fireEvent.click(refs()[1]!);
+    expect(value!.navigate).toHaveBeenNthCalledWith(1, {
+      kind: "task",
+      task: PLACES.tasks[0],
+    });
+    expect(value!.navigate).toHaveBeenNthCalledWith(2, {
+      kind: "escalation",
+      escalation: PLACES.escalations[0],
+      task: PLACES.tasks[0],
+    });
+  });
+
+  it("is plain text on a page with no devhub: links", () => {
+    drawn("%3 と !12", null);
+    expect(refs()).toEqual([]);
   });
 });

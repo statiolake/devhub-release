@@ -46,7 +46,7 @@ export interface McpPanelActions {
   readonly signInInput: (text: string) => Promise<void>;
   readonly cancelSignIn: () => Promise<void>;
   readonly dismissSignIn: () => Promise<void>;
-  readonly openExternalUrl: (url: string) => Promise<void>;
+  readonly openLink: (url: string) => Promise<void>;
   readonly reportFailure: (error: unknown) => void;
 }
 
@@ -383,7 +383,7 @@ function SignInView({
         <Linked
           text={signIn.output}
           open={(url) => {
-            void actions.openExternalUrl(url).catch(reportFailure);
+            void actions.openLink(url).catch(reportFailure);
           }}
         />
       </pre>

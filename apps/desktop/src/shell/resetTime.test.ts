@@ -5,18 +5,11 @@
  * pinned here.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { pinTimeZone } from "../../test/timeZone";
 import { resetsIn, resetTime } from "./resetTime";
 
-let zone: string | undefined;
-beforeAll(() => {
-  zone = process.env["TZ"];
-  process.env["TZ"] = "Asia/Tokyo";
-});
-afterAll(() => {
-  if (zone === undefined) delete process.env["TZ"];
-  else process.env["TZ"] = zone;
-});
+pinTimeZone("Asia/Tokyo");
 
 /** A local moment in Tokyo (UTC+9, no daylight saving). */
 function tokyo(month: number, day: number, hour: number, minute = 0): number {

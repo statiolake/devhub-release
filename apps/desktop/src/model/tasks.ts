@@ -5,7 +5,7 @@
  * work is (a title), what it is about (0..n links: Issues and pull
  * requests by URL, or anything else), which agents work on it (bound, with
  * the CLI sessions they ran, so `agent resume <task>` brings the same
- * agent back), one memo of what is next, and whether it is done. The
+ * agent back), and whether it is done. The
  * orchestrator creates, edits and completes tasks freely (`devhub --tell
  * task …`); the person makes one with the board's +. DevHub's nudges and
  * events are about tasks (`main/orchestrator/`), and the person's
@@ -25,14 +25,14 @@
  *
  * **`rev`** counts every change to it a plan edit can race with — its
  * title, links, estimate, scope, deadline, edges and completion (not its
- * memo, its agents or its request): a plan edit names the one it read
+ * its agents or its request): a plan edit names the one it read
  * (`--rev`) and is refused if it moved.
  *
  * **`premiseRev`** counts only the changes to its substance — its title,
  * scope, links and completion: an escalation's premise records it, and a
  * question is withdrawn (a "yes" not carried out) on a task whose
  * substance moved since (`model/escalationRules.ts`). Plan bookkeeping —
- * the deadline, the estimate, edges, gates, the run queue's order — never
+ * the deadline, the estimate, edges, gates, the priority — never
  * moves it: a question about what the task is does not change when its
  * schedule does.
  *
@@ -63,7 +63,7 @@ import {
   type Escalation,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
-import { reviewFrom, type TaskReview } from "./reviewLoop.js";
+import { withPriorities } from "./priority.js";
 import {
   ESTIMATES,
   Plan,
@@ -110,11 +110,6 @@ export interface TaskAgent {
   /** The name was given by a person or the orchestrator (`--name`). */
   readonly named?: boolean;
   readonly profileId?: string;
-  /**
-   * What it was started for (`--purpose`), when the orchestrator's side
-   * started it: the review loop reads a solver as a deliverable's maker.
-   */
-  readonly purpose?: string;
   /** The CLI: only Claude's and Codex's sessions are resumed. */
   readonly kind?: string;
   /** The model it ran on over its profile's own (`agentModel.ts`). */
@@ -138,36 +133,23 @@ export interface TaskAgent {
   readonly workedAt?: number;
 }
 
-/** A gate that was before a task, met and deleted: its record on the task. */
-export interface MetGate {
-  readonly gate: number;
-  /** Its conditions, short: 「Bob の承認」. */
-  readonly words: string;
-  /** What met it: `issue-closed acme/web#1`, `passed by the orchestrator: …`. */
-  readonly how: string;
-  readonly at: number;
-  /** Not met: deleted as empty, holding nothing (`withoutEmptyGates`). */
-  readonly emptied?: true;
-}
-
-/** A gate deleted as empty (`withoutEmptyGates`): the file's own record. */
+/**
+ * A gate deleted (`withoutEmptyGates`, `withGateMet`): the file's own
+ * record, so a later reference to its id is told what became of it.
+ */
 export interface EmptiedGate {
   readonly gate: number;
   readonly words: string;
   readonly at: number;
+  /** Met, and what met it (`issue-closed acme/web#1`); absent: emptied. */
+  readonly how?: string;
 }
 
-/** How many emptied gates the file keeps on record. */
+/** How many deleted gates the file keeps on record. */
 export const EMPTIED_GATES_MAX = 30;
 
-/** The words an emptied gate's record says what became of it with. */
-export const EMPTIED_HOW = "空になったので削除";
-
-/** How many met gates a task keeps on record. */
-export const TASK_HISTORY_MAX = 10;
-
 export interface Task {
-  /** A small number, shown as `#12` and said `task=12`; never reused. */
+  /** A small number, shown as `#12` and said `%12`; never reused. */
   readonly id: number;
   readonly title: string;
   /** Every change a plan edit can race with, counted (see the module). */
@@ -178,6 +160,11 @@ export interface Task {
   readonly estimate?: Estimate;
   /** The paths or areas it changes, normalized (`normalizeScope`). */
   readonly scope?: readonly string[];
+  /**
+   * A custom timer's scratch work (`task new --ephemeral`): off the person's
+   * board, never escalated, closed by the leader itself (`task done`).
+   */
+  readonly ephemeral?: true;
   /** Its own deadline, with the denominators frozen when it was set. */
   readonly deadline?: Deadline;
   /** Issues, pull requests, anything: `https://` or `devhub:` links. */
@@ -190,8 +177,6 @@ export interface Task {
   readonly relations?: ManualRelations;
   /** Oldest first; the last is the one `agent resume <task>` brings back. */
   readonly agents: readonly TaskAgent[];
-  /** The one note: what the orchestrator means to do next with it. */
-  readonly memo?: { readonly text: string; readonly at: number };
   /** Made from the person's request (the board's +): their words. */
   readonly request?: {
     readonly text: string;
@@ -203,11 +188,14 @@ export interface Task {
   readonly updatedAt: number;
   readonly done?: { readonly at: number; readonly note?: string };
   /**
-   * The gates before it that were met, newest last (at most
-   * `TASK_HISTORY_MAX`): a met gate is deleted from the plan
-   * (`withGateMet`), and this is its record.
+   * Its latest completion report the master answered
+   * (`escalation new --review`): whether they accepted it (完了). What
+   * `task done` reads; the escalation itself leaves the store as it closes.
    */
-  readonly history?: readonly MetGate[];
+  readonly lastReview?: {
+    readonly escalation: number;
+    readonly accepted: boolean;
+  };
   /**
    * A start the orchestrator asked for while every running slot was taken
    * (`agent new --task`, `issue assign --task`, `agent resume task=`):
@@ -224,10 +212,11 @@ export interface Task {
    */
   readonly pinned?: true;
   /**
-   * The review loop (`model/reviewLoop.ts`): its rounds, the reviewer,
-   * the verdicts. Absent: no round reported yet, default depth.
+   * Its priority (`model/priority.ts`): a real number, unique among the
+   * open tasks, higher first — the run queue, the checks and every list
+   * read the tasks by it. Every open task has one; a done task drops it.
    */
-  readonly review?: TaskReview;
+  readonly priority?: number;
 }
 
 /** A start held for a slot: the command as asked, whole. */
@@ -288,7 +277,6 @@ function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
  */
 export const DEFAULT_DEADLINE_MS = 7 * 24 * 3_600_000;
 
-export const MEMO_LIMIT = 500;
 export const REQUEST_LIMIT = 20_000;
 export const TASK_AGENTS_MAX = 8;
 export const TASK_SESSIONS_MAX = 10;
@@ -333,16 +321,6 @@ export function taskStatus(
 
 // --- checking ---------------------------------------------------------------
 
-export function checkMemo(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) refuse("the memo is empty.");
-  if (trimmed.length > MEMO_LIMIT)
-    refuse(
-      `the memo is ${String(trimmed.length)} characters; keep it to ${String(MEMO_LIMIT)}: what you will do next with this task, in a line or a few. The details belong to the agent, the Issue or an escalation.`,
-    );
-  return trimmed;
-}
-
 export function checkEstimate(text: string): Estimate {
   const upper = text.trim().toUpperCase();
   if (!(ESTIMATES as readonly string[]).includes(upper))
@@ -364,7 +342,7 @@ export function checkScopes(scopes: readonly string[]): readonly string[] {
 
 function openOnly(task: Task): void {
   if (task.done !== undefined)
-    refuse(`task #${String(task.id)} is done: make a new task for new work.`);
+    refuse(`%${String(task.id)} is done: make a new task for new work.`);
 }
 
 /** What a decision rests on moved: counted (`rev`). */
@@ -383,10 +361,10 @@ export interface NewTask {
   readonly title: string;
   readonly links?: readonly string[];
   readonly linkLabels?: Readonly<Record<string, string>>;
-  readonly memo?: string;
   readonly request?: string;
   readonly estimate?: Estimate;
   readonly scope?: readonly string[];
+  readonly ephemeral?: true;
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
@@ -398,13 +376,11 @@ export function createTask(id: number, request: NewTask, now: number): Task {
     premiseRev: 1,
     ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
     ...(scope.length === 0 ? {} : { scope }),
+    ...(request.ephemeral === true ? { ephemeral: true as const } : {}),
     ...checkLinks(request.links ?? [], request.linkLabels),
     agents: [],
     createdAt: now,
     updatedAt: now,
-    ...(request.memo === undefined
-      ? {}
-      : { memo: { text: checkMemo(request.memo), at: now } }),
     ...(request.request === undefined
       ? {}
       : {
@@ -421,8 +397,6 @@ export function createTask(id: number, request: NewTask, now: number): Task {
 
 export interface TaskEdit {
   readonly title?: string;
-  /** `""` takes the memo away. */
-  readonly memo?: string;
   readonly estimate?: Estimate;
   /** Replaces the scope; `[]` clears it. */
   readonly scope?: readonly string[];
@@ -431,12 +405,11 @@ export interface TaskEdit {
 export function editTask(task: Task, edit: TaskEdit, now: number): Task {
   if (
     edit.title === undefined &&
-    edit.memo === undefined &&
     edit.estimate === undefined &&
     edit.scope === undefined
   )
     refuse(
-      "task edit gives --title, --memo, --estimate or --scope (a deadline is task deadline; edges are task after / task before).",
+      "task edit gives --title, --estimate or --scope (a deadline is task deadline; edges are task after / task before).",
     );
   let next: Task = task;
   let moved = false;
@@ -456,13 +429,6 @@ export function editTask(task: Task, edit: TaskEdit, now: number): Task {
     substance ||= JSON.stringify(scope) !== JSON.stringify(task.scope ?? []);
     const { scope: _scope, ...rest } = next;
     next = scope.length === 0 ? rest : { ...rest, scope };
-  }
-  if (edit.memo !== undefined) {
-    const { memo: _memo, ...rest } = next;
-    next =
-      edit.memo.trim() === ""
-        ? rest
-        : { ...rest, memo: { text: checkMemo(edit.memo), at: now } };
   }
   return substance
     ? substantive(next, now)
@@ -584,7 +550,7 @@ export function unlinkTask(
       !task.links.some((link) => cardKey(link) === cardKey(one)) &&
       ![...relations.under, ...relations.notUnder].some(related)
     )
-      refuse(`task #${String(task.id)} has no link ${one}.`);
+      refuse(`%${String(task.id)} has no link ${one}.`);
   const kept = task.links.filter(
     (one) => !gone.has(one) && !keys.has(cardKey(one) ?? ""),
   );
@@ -647,7 +613,7 @@ export interface TaskAgentPick {
 
 /**
  * The one agent a task names when an agent is wanted for it (`agent resume
- * task=T`, `agent send task=T`, a stall's nudge): in this order, never by
+ * %T`, `agent send %T`, a stall's nudge): in this order, never by
  * the order of the list —
  *
  * 1. the contact agent (`escalation new --agent`) of the task's most
@@ -704,7 +670,7 @@ export function pickTaskAgent(
 export function pickWords(pick: TaskAgentPick): string {
   switch (pick.why) {
     case "contact":
-      return `直近のエスカレーション (esc=${String(pick.escalationId)}) の連絡先`;
+      return `直近のエスカレーション (!${String(pick.escalationId)}) の連絡先`;
     case "worked":
       return "最後に作業した";
     case "bound":
@@ -725,7 +691,7 @@ export function markWorked(task: Task, agentId: string, now: number): Task {
 
 export function unbindAgent(task: Task, agentId: string, now: number): Task {
   if (!task.agents.some((one) => one.agentId === agentId))
-    refuse(`agent ${agentId} is not bound to task #${String(task.id)}.`);
+    refuse(`agent ${agentId} is not bound to %${String(task.id)}.`);
   return {
     ...task,
     agents: task.agents.filter((one) => one.agentId !== agentId),
@@ -742,7 +708,13 @@ export function completeTask(
   const checked = checkNote(note);
   // A start held for it is dropped with it: a done task starts nothing.
   // Nor is it pinned: there is nothing left to push through.
-  const { queuedStart: _dropped, pinned: _pinned, ...rest } = task;
+  // Its priority goes too: only open tasks hold one.
+  const {
+    queuedStart: _dropped,
+    pinned: _pinned,
+    priority: _priority,
+    ...rest
+  } = task;
   return substantive(
     {
       ...rest,
@@ -793,7 +765,6 @@ export function observedAgent(
     name: live.name,
     ...(live.named ? { named: true } : {}),
     profileId: live.profileId,
-    ...(entry.purpose === undefined ? {} : { purpose: entry.purpose }),
     kind: live.kind,
     ...(live.model === undefined ? {} : { model: live.model }),
     presentation: live.presentation,
@@ -829,17 +800,13 @@ export interface TasksFile {
   readonly nextEscalation: number;
   /** The agent assigned to the Orchestrator row, when one is. */
   readonly orchestratorAgentId?: string;
+  /** The DevHub version the leader last started on: a change is told to it. */
+  readonly devhubVersion?: string;
   /**
    * When the last plan review (`timer.review_plan`) went to the orchestrator, epoch ms:
    * The plan review (`PLAN_REVIEW_EVERY_MS`, 30m) counts the next one from it, across launches.
    */
   readonly reviewedAt?: number;
-  /**
-   * The run queue as the orchestrator ordered it (`task order`): task ids,
-   * first to start first. The runnable tasks with nobody on it are run in
-   * this order; one not in it goes after, oldest first (`runQueue`).
-   */
-  readonly queue?: readonly number[];
   readonly tasks: readonly Task[];
   readonly escalations: readonly Escalation[];
   /** The plan's gates (`model/plan.ts`), numbered apart from the tasks. */
@@ -876,7 +843,6 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     name: typeof name === "string" ? name : agentId,
     ...(value["named"] === true ? { named: true } : {}),
     ...text("profileId"),
-    ...text("purpose"),
     ...text("kind"),
     ...text("model"),
     ...(presentation === "gui" || presentation === "tui"
@@ -907,7 +873,6 @@ function taskFrom(value: unknown, index: number): Task {
     refuse(`${where}'s id is not a positive whole number.`);
   if (typeof value["title"] !== "string") refuse(`${where} has no title.`);
   const agents = Array.isArray(value["agents"]) ? value["agents"] : [];
-  const memo = value["memo"];
   const request = value["request"];
   const done = value["done"];
   const rev = value["rev"];
@@ -932,6 +897,7 @@ function taskFrom(value: unknown, index: number): Task {
       ? { estimate: estimate as Estimate }
       : {}),
     ...(scope.length === 0 ? {} : { scope: checkScopes(scope) }),
+    ...(value["ephemeral"] === true ? { ephemeral: true as const } : {}),
     ...(isRecord(deadline) &&
     typeof deadline["at"] === "number" &&
     typeof deadline["setAt"] === "number" &&
@@ -955,14 +921,6 @@ function taskFrom(value: unknown, index: number): Task {
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
-    ...(isRecord(memo) && typeof memo["text"] === "string"
-      ? {
-          memo: {
-            text: memo["text"],
-            at: finiteTime(memo["at"], `${where}'s memo time`),
-          },
-        }
-      : {}),
     ...(isRecord(request) && typeof request["text"] === "string"
       ? {
           request: {
@@ -986,35 +944,33 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
-    ...historyFrom(value["history"]),
+    ...lastReviewFrom(value["lastReview"]),
     ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
       : {}),
-    ...(reviewFrom(value["review"]) === undefined
-      ? {}
-      : { review: reviewFrom(value["review"])! }),
+    ...(!isRecord(done) &&
+    typeof value["priority"] === "number" &&
+    Number.isFinite(value["priority"])
+      ? { priority: value["priority"] }
+      : {}),
   };
 }
 
-/** A task's met gates, read back; an entry that does not read is left out. */
-function historyFrom(value: unknown): { history?: MetGate[] } {
-  if (!Array.isArray(value)) return {};
-  const out: MetGate[] = [];
-  for (const one of value as unknown[]) {
-    if (!isRecord(one)) continue;
-    const gate = one["gate"];
-    const at = one["at"];
-    if (typeof gate !== "number" || typeof at !== "number") continue;
-    out.push({
-      gate,
-      words: typeof one["words"] === "string" ? one["words"] : "",
-      how: typeof one["how"] === "string" ? one["how"] : "",
-      at,
-      ...(one["emptied"] === true ? { emptied: true as const } : {}),
-    });
-  }
-  return out.length === 0 ? {} : { history: out.slice(-TASK_HISTORY_MAX) };
+/** A task's `lastReview`, read back; one that does not read is left out. */
+function lastReviewFrom(value: unknown): {
+  lastReview?: { escalation: number; accepted: boolean };
+} {
+  return isRecord(value) &&
+    typeof value["escalation"] === "number" &&
+    typeof value["accepted"] === "boolean"
+    ? {
+        lastReview: {
+          escalation: value["escalation"],
+          accepted: value["accepted"],
+        },
+      }
+    : {};
 }
 
 function nextNumber(value: unknown, highest: number): number {
@@ -1032,7 +988,23 @@ export function tasksFromJson(value: unknown): TasksFile {
     );
   if (!Array.isArray(value["tasks"]) || !Array.isArray(value["escalations"]))
     refuse("the tasks file has no list of tasks and escalations.");
-  const tasks = value["tasks"].map(taskFrom);
+  const read = value["tasks"].map(taskFrom);
+  // An old file's order (the run-queue list, then by id) becomes the
+  // priorities of the open tasks that have none; the list is not kept.
+  const legacy = Array.isArray(value["queue"])
+    ? value["queue"].filter((one): one is number => typeof one === "number")
+    : [];
+  const tasks = withPriorities(read, legacy);
+  const seen = new Map<number, number>();
+  for (const one of tasks) {
+    if (one.done !== undefined || one.priority === undefined) continue;
+    const other = seen.get(one.priority);
+    if (other !== undefined)
+      refuse(
+        `tasks #${String(other)} and #${String(one.id)} are open with one priority, ${String(one.priority)}.`,
+      );
+    seen.set(one.priority, one.id);
+  }
   const agentsOf = new Map(tasks.map((one) => [one.id, one.agents]));
   const escalations = value["escalations"].map((one: unknown, at: number) => {
     const read = escalationFrom(one, `escalation ${String(at + 1)}`);
@@ -1050,18 +1022,13 @@ export function tasksFromJson(value: unknown): TasksFile {
   for (const one of escalations)
     if (!taskIds.has(one.taskId))
       refuse(
-        `escalation #${String(one.id)} belongs to task #${String(one.taskId)}, which is not there.`,
+        `!${String(one.id)} belongs to %${String(one.taskId)}, which is not there.`,
       );
   const orchestrator = value["orchestratorAgentId"];
   if (orchestrator !== undefined && typeof orchestrator !== "string")
     refuse("the tasks file's orchestrator is not an agent id.");
   const reviewedAt = value["reviewedAt"];
-  const queue = Array.isArray(value["queue"])
-    ? value["queue"].filter(
-        (one): one is number =>
-          typeof one === "number" && Number.isInteger(one) && taskIds.has(one),
-      )
-    : [];
+  const devhubVersion = value["devhubVersion"];
   const gates = Array.isArray(value["gates"])
     ? value["gates"].flatMap((one: unknown) => {
         const gate = gateFrom(one);
@@ -1089,12 +1056,11 @@ export function tasksFromJson(value: unknown): TasksFile {
     ...(orchestrator === undefined
       ? {}
       : { orchestratorAgentId: orchestrator }),
+    ...(typeof devhubVersion === "string" ? { devhubVersion } : {}),
     // A time that is not one is left out: the next review is due.
     ...(typeof reviewedAt === "number" && Number.isFinite(reviewedAt)
       ? { reviewedAt }
       : {}),
-    // What is not a task's id is left out of the order: it goes last.
-    ...(queue.length === 0 ? {} : { queue: [...new Set(queue)] }),
     tasks,
     escalations,
     gates,
@@ -1139,15 +1105,14 @@ export function latestMoment(file: TasksFile): number {
  * done, its edges out removed, an escalation releasing it, its successors
  * gone) — or one with no condition left. Repeated until none is: a gate
  * whose only successor was an empty gate is empty in turn. Each one goes
- * with its edges, its record on the file (`emptiedGates`) and on the last
- * task it held (`before`'s edges when this file has none left), with
- * `EMPTIED_HOW`. Plan bookkeeping and nothing more: no task's `rev`
- * moves, and nothing is said of it — it held nothing.
+ * with its edges and its record on the file (`emptiedGates`). Plan
+ * bookkeeping and nothing more: no task's `rev` moves, and nothing is
+ * said of it — it held nothing.
  */
 export function withoutEmptyGates(
   file: TasksFile,
   now: number,
-  before?: TasksFile,
+  _before?: TasksFile,
 ): TasksFile {
   let next = file;
   for (;;) {
@@ -1168,38 +1133,11 @@ export function withoutEmptyGates(
     });
     if (empty === undefined) return next;
     const ref = gateRef(empty.id);
-    const heldBy = (edges: readonly PlanEdge[]) =>
-      edges
-        .filter((edge) => edge.from === ref && isTaskRef(edge.to))
-        .map((edge) => refId(edge.to))
-        .filter((id) => next.tasks.some((one) => one.id === id));
-    const held = heldBy(next.edges);
-    const last = Math.max(
-      0,
-      ...(held.length > 0 ? held : heldBy(before?.edges ?? [])),
-    );
     const words = empty.conditions.map(conditionShort).join(" / ");
-    const record: MetGate = {
-      gate: empty.id,
-      words,
-      how: EMPTIED_HOW,
-      at: now,
-      emptied: true,
-    };
     next = {
       ...next,
       gates: next.gates.filter((one) => one.id !== empty.id),
       edges: next.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
-      tasks: next.tasks.map((one) =>
-        one.id === last
-          ? {
-              ...one,
-              history: [...(one.history ?? []), record].slice(
-                -TASK_HISTORY_MAX,
-              ),
-            }
-          : one,
-      ),
       emptiedGates: [
         ...(next.emptiedGates ?? []),
         { gate: empty.id, words, at: now },
@@ -1221,6 +1159,7 @@ function emptiedFrom(value: unknown): EmptiedGate[] {
               gate: one["gate"],
               words: typeof one["words"] === "string" ? one["words"] : "",
               at: one["at"],
+              ...(typeof one["how"] === "string" ? { how: one["how"] } : {}),
             },
           ]
         : [],
@@ -1228,9 +1167,9 @@ function emptiedFrom(value: unknown): EmptiedGate[] {
     .slice(-EMPTIED_GATES_MAX);
 }
 
-/** `#12`, `12`, `T12` or `task=12`: the id it names, or undefined. */
+/** `#12`, `12`, `T12` or `%12`: the id it names, or undefined. */
 export function parseTaskId(text: string): number | undefined {
-  const match = /^(?:#|t|T|task=)?(\d{1,9})$/u.exec(text.trim());
+  const match = /^(?:%|#|t|T|task=)?(\d{1,9})$/u.exec(text.trim());
   if (match === null) return undefined;
   const id = Number(match[1]);
   return id >= 1 ? id : undefined;
@@ -1275,9 +1214,10 @@ export function withEdges(
 
 /**
  * The file with gate `id` met and deleted (a met gate holds nothing):
- * the gate and its edges out of the plan, each task after it given its
- * record (`history`) and counted as moved for a plan edit (`rev`, not
- * `premiseRev`: plan bookkeeping), so a task it alone held is a root. If
+ * the gate and its edges out of the plan, its record on the file
+ * (`emptiedGates`, with what met it), each task after it counted as moved
+ * for a plan edit (`rev`, not `premiseRev`: plan bookkeeping), so a task
+ * it alone held is a root. If
  * the orchestrator needs to wait again, it adds a new gate.
  */
 export function withGateMet(
@@ -1296,23 +1236,21 @@ export function withGateMet(
       .filter((edge) => edge.from === ref && isTaskRef(edge.to))
       .map((edge) => refId(edge.to)),
   );
-  const record: MetGate = {
+  const record: EmptiedGate = {
     gate: id,
     words: gate.conditions.map(conditionShort).join(" / "),
-    how,
     at: now,
+    how,
   };
   return {
     ...file,
     gates: file.gates.filter((one) => one.id !== id),
     edges: file.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
     tasks: file.tasks.map((one) =>
-      after.has(one.id)
-        ? {
-            ...(count ? bumped(one, now) : one),
-            history: [...(one.history ?? []), record].slice(-TASK_HISTORY_MAX),
-          }
-        : one,
+      after.has(one.id) && count ? bumped(one, now) : one,
+    ),
+    emptiedGates: [...(file.emptiedGates ?? []), record].slice(
+      -EMPTIED_GATES_MAX,
     ),
   };
 }

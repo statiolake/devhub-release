@@ -54,7 +54,6 @@ function board(tasks: number) {
 		// Handlers that never finish: the deliveries after the cap wait.
 		forks: {
 			problem: () => undefined,
-			forkable: () => true,
 			start: () => {
 				forkCount += 1;
 				const id = `f${String(forkCount)}${"0".repeat(30)}`;
@@ -466,16 +465,10 @@ describe("a production-sized store: 400 done tasks, 20 open", () => {
 			report(
 				`400 done + 20 open: observe ${large.observe.toFixed(2)} ms, wire ${large.wire.toFixed(2)} ms (20 open alone: ${small.observe.toFixed(2)} / ${small.wire.toFixed(2)} ms); store holds ${String(run.store.tasks().length)}`,
 			);
-			// Held: the open ones, and the done ones an open task comes after.
-			expect(
-				run.store.tasks().filter((one) => one.done === undefined),
-			).toHaveLength(20);
-			expect(run.store.tasks().length).toBeLessThanOrEqual(40);
-			// Every done one let go is in the log, whole, and read back by id.
-			expect(run.service.tasksWithClosed()).toHaveLength(420);
-			expect(run.store.task(3)?.done?.note).toBe("merged");
-			// The board's recent history stays bounded.
-			expect(run.service.wire().done.length).toBeLessThanOrEqual(30);
+			// Held: exactly the open ones; a done one is finished and gone.
+			expect(run.store.tasks()).toHaveLength(20);
+			expect(run.store.task(3)).toBeUndefined();
+			expect(run.store.wasFinished(3)).toBe(true);
 			// Generous: a slow CI runner, not a target.
 			expect(large.wire).toBeLessThan(small.wire * 3 + 5);
 			expect(large.observe).toBeLessThan(small.observe * 3 + 5);

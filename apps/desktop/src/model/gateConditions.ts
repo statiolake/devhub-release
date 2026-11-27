@@ -266,7 +266,7 @@ export function parseGateCondition(
 }
 
 /**
- * `--by`: who satisfies a gate. `task=7` (`#7`, `t7`) a task; `agent=<id>`
+ * `--by`: who satisfies a gate. `%7` (`#7`, `t7`) a task; `agent=<id>`
  * an agent (the caller resolves the id or name); `clock` the clock (a gate
  * of times only); anything else a named party outside DevHub.
  */
@@ -274,9 +274,9 @@ export function parseSatisfier(text: string): Satisfier {
   const trimmed = text.trim();
   if (trimmed === "")
     refuse(
-      "--by names who satisfies the gate: an agent (agent=<id>), a task (task=7) or a party outside DevHub ('upstream maintainer', 'acme security team').",
+      "--by names who satisfies the gate: an agent (agent=<id>), a task (%7) or a party outside DevHub ('upstream maintainer', 'acme security team').",
     );
-  const task = /^(?:task=|#|t)(\d{1,9})$/u.exec(trimmed);
+  const task = /^(?:task=|%|#|t)(\d{1,9})$/u.exec(trimmed);
   if (task !== null) return { kind: "task", task: Number(task[1]) };
   const agent = /^agent=(\S+)$/u.exec(trimmed);
   if (agent !== null) return { kind: "agent", agentId: agent[1]! };
@@ -298,11 +298,11 @@ export function parseSatisfier(text: string): Satisfier {
 export const PERSON_GATE_REFUSAL =
   "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — raise an escalation, which is on their board.";
 
-/** `task=7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
+/** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {
   switch (by.kind) {
     case "task":
-      return `task=${String(by.task)}`;
+      return `%${String(by.task)}`;
     case "agent":
       return `agent=${by.agentId.slice(0, 8)}${by.name === undefined ? "" : ` (${by.name})`}`;
     case "party":
@@ -365,7 +365,7 @@ export function conditionArg(condition: GateCondition): string {
 export function satisfierArg(by: Satisfier): string {
   switch (by.kind) {
     case "task":
-      return `task=${String(by.task)}`;
+      return `%${String(by.task)}`;
     case "agent":
       return `agent=${by.agentId}`;
     case "party":

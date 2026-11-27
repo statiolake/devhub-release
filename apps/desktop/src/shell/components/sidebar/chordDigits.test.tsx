@@ -72,7 +72,7 @@ function mount(count: number) {
   } as unknown as AppSnapshot;
   const context = {
     dispatch: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn(),
+    openLink: vi.fn(),
     closeWorkspace: vi.fn(),
     reportFailure: vi.fn(),
     retry: vi.fn(),

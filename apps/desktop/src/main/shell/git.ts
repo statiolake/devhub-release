@@ -96,6 +96,8 @@ export interface GitCommand {
 export interface GitRunOptions {
 	readonly cwd?: string;
 	readonly timeoutMs?: number;
+	/** What git reads on stdin (`hash-object --stdin-paths`, `mktree`). */
+	readonly stdin?: string;
 	/**
 	 * The token that abandons this git, and kills the process with it.
 	 *
@@ -158,6 +160,9 @@ export async function runGit(
 			argv: [command.git, ...args],
 			cwd: options.cwd,
 			env,
+			...(options.stdin === undefined
+				? {}
+				: { stdin: new TextEncoder().encode(options.stdin) }),
 			deadline: OperationDeadline.in(timeoutMs),
 			cancel: options.cancel ?? new CancellationToken(),
 			limits: GIT_LIMITS,

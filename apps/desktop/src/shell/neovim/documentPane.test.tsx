@@ -82,7 +82,7 @@ function fakeHost() {
     if (fn === "_document_signature") return Promise.resolve("1");
     return Promise.resolve(null);
   });
-  const openExternalUrl = vi.fn(() => Promise.resolve());
+  const openLink = vi.fn(() => Promise.resolve());
   const copyText = vi.fn((_text: string) => Promise.resolve());
   const showContextMenu = vi.fn(() =>
     Promise.resolve<string | undefined>("copy"),
@@ -102,13 +102,13 @@ function fakeHost() {
     refocus,
     ride: () => undefined,
     over: () => document.body,
-    bridge: { openExternalUrl, copyText, showContextMenu },
+    bridge: { openLink, copyText, showContextMenu },
   } satisfies LayerHost;
   return {
     host,
     lua,
     request,
-    openExternalUrl,
+    openLink,
     copyText,
     showContextMenu,
     refocus,
@@ -219,7 +219,7 @@ describe("a document DevHub draws over a Neovim window", () => {
   });
 
   it("opens a file link in Neovim, a URL in the browser, an anchor in itself", async () => {
-    const { host, lua, openExternalUrl } = fakeHost();
+    const { host, lua, openLink } = fakeHost();
     draw(host);
     // A link once the file is found.
     fireEvent.click(await screen.findByRole("link", { name: "the plan" }));
@@ -232,14 +232,14 @@ describe("a document DevHub draws over a Neovim window", () => {
       ]);
     });
     fireEvent.click(screen.getByRole("link", { name: "the site" }));
-    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com");
-    openExternalUrl.mockClear();
+    expect(openLink).toHaveBeenCalledWith("https://example.com");
+    openLink.mockClear();
     fireEvent.click(screen.getByRole("link", { name: "the top" }));
-    expect(openExternalUrl).not.toHaveBeenCalled();
+    expect(openLink).not.toHaveBeenCalled();
   });
 
   it("rings the link the keys are on, and follows it when they say so", () => {
-    const { host, openExternalUrl } = fakeHost();
+    const { host, openLink } = fakeHost();
     const focus = { line: 3, href: "https://example.com" };
     const { rerender } = draw(host, { place: { ...PLACE, focus } });
     expect(screen.getByRole("link", { name: "the site" })).toHaveAttribute(
@@ -256,7 +256,7 @@ describe("a document DevHub draws over a Neovim window", () => {
         height={400}
       />,
     );
-    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com");
+    expect(openLink).toHaveBeenCalledWith("https://example.com");
   });
 
   it("takes a file Lua read as bytes", () => {
@@ -482,22 +482,22 @@ describe("a document's text, selected with the mouse", () => {
   });
 
   it("follows a link on a click, not on the click that ends a drag", () => {
-    const { host, openExternalUrl, lua } = fakeHost();
+    const { host, openLink, lua } = fakeHost();
     draw(host);
     const link = screen.getByRole("link", { name: "the site" });
     fireEvent.mouseDown(link, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.click(link, { button: 0, clientX: 80, clientY: 14 });
-    expect(openExternalUrl).not.toHaveBeenCalled();
+    expect(openLink).not.toHaveBeenCalled();
     fireEvent.mouseDown(link, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.click(link, { button: 0, clientX: 11, clientY: 10 });
-    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com");
+    expect(openLink).toHaveBeenCalledWith("https://example.com");
     // A press makes its window Neovim's current one; the mouse is never
     // Neovim's here.
     expect(lua).toHaveBeenCalledWith("_document_focus", [3]);
   });
 
   it("takes an Alt-click to its place in the source, not to the link", () => {
-    const { host, openExternalUrl, lua } = fakeHost();
+    const { host, openLink, lua } = fakeHost();
     const { container } = draw(host);
     const link = screen.getByRole("link", { name: "the site" });
     const text = link.firstChild!;
@@ -515,7 +515,7 @@ describe("a document's text, selected with the mouse", () => {
       at(text, 6); // the si|te
       fireEvent.mouseDown(link, { button: 0, altKey: true });
       fireEvent.click(link, { button: 0, altKey: true });
-      expect(openExternalUrl).not.toHaveBeenCalled();
+      expect(openLink).not.toHaveBeenCalled();
       const line3 = SOURCE.split("\n")[2]!;
       expect(lua).toHaveBeenLastCalledWith("_document_source_click", [
         3,

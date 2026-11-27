@@ -1366,8 +1366,8 @@ body.is-resizing-sidebar {
   color: var(--status-idle);
   /* The same drop the folder glyph takes: an Agent's status mark is a row's
      leading glyph, and it sits level with the Agent's name for the same
-     reason. Carried here rather than on `.status-glyph`, which is the element
-     the moving statuses spin — a transform there would be overwritten by the
+     reason. Carried here rather than on `.status-spin`, which is the element
+     the moving statuses turn — a transform there would be overwritten by the
      animation on every frame. */
   transform: translateY(var(--sidebar-glyph-optical-shift));
 }
@@ -1376,11 +1376,18 @@ body.is-resizing-sidebar {
    check, a triangle and a dash — so it survives greyscale, Increase Contrast
    and a colour-blind reader, and the colour is the second telling and never
    the only one. Weight, caps and colour come from `.sidebar-glyph`; what is
-   left here is the size and the origin the spin turns about. */
+   left here is the size. */
 .status-glyph {
   width: var(--sidebar-glyph-ink);
   height: var(--sidebar-glyph-ink);
-  transform-origin: 50% 50%;
+}
+
+/* The box the glyph turns in: as big as the glyph, so it turns about the
+   glyph's middle. An HTML element and not the svg, because Chromium 150
+   cannot run a transform animation of an svg on the compositor, and repaints
+   it on the main thread every frame (docs/motion.md). */
+.status-spin {
+  display: flex;
 }
 
 .status-mark-working {
@@ -1442,8 +1449,8 @@ body.is-resizing-sidebar {
   --status-spin-period: 4.5s;
 }
 
-.status-mark-working .status-glyph,
-.status-mark-background .status-glyph {
+.status-mark-working .status-spin,
+.status-mark-background .status-spin {
   animation: status-spin var(--status-spin-period) linear infinite;
 }
 
@@ -1454,8 +1461,8 @@ body.is-resizing-sidebar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-mark-working .status-glyph,
-  .status-mark-background .status-glyph {
+  .status-mark-working .status-spin,
+  .status-mark-background .status-spin {
     animation: none;
   }
 }

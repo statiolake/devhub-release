@@ -27,7 +27,11 @@ What the person asked for:
    value; nothing snaps at the end of a motion.
 4. **Only transform and opacity animate.** Never `top`, `left`, `width`,
    `height`, `margin`, `padding`, `max-height`, `grid-*`, `flex-*` or
-   `font-size`. A change of place or size is laid out at once, at its final
+   `font-size`. A `transform` animation goes on an HTML element, never on
+   an `<svg>` or anything inside one: to turn a drawing, turn a box around
+   it. DevHub's Chromium (150) cannot run it on the compositor there
+   (`compositeFailed: 1024`), so the main thread repaints every frame for
+   as long as it moves. A change of place or size is laid out at once, at its final
    value, and _shown_ moving with FLIP (below). The three exceptions are
    written beside their rules and in `motionRules.test.ts`: a disclosure's
    own height (`details::details-content`, which moves only what is under

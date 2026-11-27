@@ -186,9 +186,7 @@ describe("every entry kind", () => {
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     link.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
-    expect(actions.openExternalUrl).toHaveBeenCalledWith(
-      "https://example.com/x",
-    );
+    expect(actions.openLink).toHaveBeenCalledWith("https://example.com/x");
   });
 
   it("opens a Markdown link to a file in the editor, not the browser", async () => {
@@ -214,7 +212,7 @@ describe("every entry kind", () => {
         column: 1,
       }),
     );
-    expect(actions.openExternalUrl).not.toHaveBeenCalled();
+    expect(actions.openLink).not.toHaveBeenCalled();
   });
 
   it("draws no fold for thinking that came with no text", () => {

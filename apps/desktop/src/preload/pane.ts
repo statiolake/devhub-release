@@ -20,7 +20,7 @@ import {
 import {
 	appearanceBridge,
 	on,
-	openExternalUrl,
+	openLink,
 	pageBridge,
 	projectionBridge,
 	writeClipboard,
@@ -33,7 +33,7 @@ const api: PaneBridge = {
 	...projectionBridge(),
 	...appearanceBridge(),
 
-	openExternalUrl,
+	openLink,
 	writeClipboard,
 	terminal: terminalApi,
 	neovim: neovimApi,

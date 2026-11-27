@@ -49,7 +49,7 @@ describe("the quick_text step", () => {
 			candidates,
 		);
 		expect(prompt).toContain("月曜に");
-		expect(prompt).toContain("7: task 2 「リリース日」");
+		expect(prompt).toContain("!7: %2 「リリース日」");
 		expect(relatedIds("7, 99", candidates)).toEqual([7]);
 		expect(relatedIds("NONE", candidates)).toEqual([]);
 		expect(relatedIds("I am not sure", candidates)).toBeUndefined();

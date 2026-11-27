@@ -217,7 +217,7 @@ describe("a gate's conditions (task gate new --until)", () => {
   });
 
   it("names who satisfies a gate: a task, an agent, a party, the clock", () => {
-    expect(parseSatisfier("task=7")).toEqual({ kind: "task", task: 7 });
+    expect(parseSatisfier("%7")).toEqual({ kind: "task", task: 7 });
     expect(parseSatisfier("#7")).toEqual({ kind: "task", task: 7 });
     expect(parseSatisfier("agent=1a2b3c4d")).toEqual({
       kind: "agent",
@@ -235,7 +235,7 @@ describe("a gate's conditions (task gate new --until)", () => {
         /does not wait on the person/u,
       );
     expect(() => parseSatisfier("  ")).toThrow(/--by names who satisfies/u);
-    expect(satisfierWords({ kind: "task", task: 7 })).toBe("task=7");
+    expect(satisfierWords({ kind: "task", task: 7 })).toBe("%7");
     expect(satisfierFrom(JSON.parse(JSON.stringify(party)))).toEqual(party);
     expect(satisfierFrom({ kind: "party", name: "" })).toBeUndefined();
   });

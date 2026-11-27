@@ -8,7 +8,7 @@
  * conversation — the router never sees the delivery, only the summaries
  * later — so it is pinned by the composer, as a background subagent is, and
  * not put into the timeline. Each row is the fork's state as the glyph a
- * tool call's row has, ⑂ and what it handles (「esc=12 の対応」), what it is
+ * tool call's row has, ⑂ and what it handles (「!12 の対応」), what it is
  * doing (the call it runs, or its last line), and how long it has run,
  * ticking. A working fork opens its transcript: its own conversation, live,
  * filling the pane as a maximized subagent does (`ForkPaneHeader` is the way
@@ -177,7 +177,7 @@ function ForkLine({
     <>
       <StatusMark state={MARK[fork.state]} />
       <span className="conversation-background-title">
-        {fork.scratch === true ? "◇" : "⑂"} <RefWords text={fork.label} />
+        ⑂ <RefWords text={fork.label} />
       </span>
       {fork.model === undefined ? null : (
         <span className="conversation-background-kind orchestrator-fork-model">
@@ -340,7 +340,7 @@ export function ForkPaneHeader({
         <>
           <StatusMark state={MARK[fork.state]} />
           <span className="orchestrator-fork-header-label">
-            ⑂ <RefWords text={fork.label} />
+            ⑂ <RefWords text={fork.label} linked />
           </span>
           <span className="orchestrator-fork-words">{forkWords(fork)}</span>
           <span className="conversation-background-elapsed">

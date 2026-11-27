@@ -30,15 +30,17 @@ export interface OrchestratorConfig {
    * The model of the orchestrator's own session (the router, the reviewer):
    * its one `--model`. Absent: `[agents.claude] model`, as for every Claude
    * session DevHub starts (`model/cliDefaults.ts`). The orchestrator always
-   * runs Claude Code; there is no profile of its own. It is also what a
-   * handler runs on when `[orchestrator.purposes]` has no `handler` (every purpose falls back to it).
+   * runs Claude Code; there is no profile of its own. It is also what
+   * every fork of it runs on: each delivery is a fork of the router's
+   * session (`main/orchestrator/forks.ts`), so it shares the router's
+   * context, charter and kind, and runs this model and `effort` — except a
+   * gate check, a fresh session on `[orchestrator.purposes] gate_checker`.
    */
   readonly model: string | undefined;
   /** Its `--effort` (`CLAUDE_EFFORTS`); absent: `[agents.claude] effort`. */
   readonly effort: string | undefined;
   /**
-   * The environment of every orchestrator session (the router, forks and
-   * scratch handlers): `CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000"`, say.
+   * The environment of every orchestrator session (the router and its forks): `CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000"`, say.
    * Over DevHub's own launch environment.
    */
   readonly env: Readonly<Record<string, string>>;
@@ -49,6 +51,18 @@ export interface OrchestratorConfig {
    * event as `{EVENT}`.
    */
   readonly init_prompt: string | undefined;
+  /**
+   * The person's policy, in their own words, for choosing a member's purpose
+   * or profile (`--purpose`, `--profile`): 「実装は通常は Sonnet、重ければ
+   * Opus。レビュー系は Codex が得意」. Put in the leader's charter (section
+   * 14); absent: the charter's short default (`DEFAULT_WORKER_GUIDE`).
+   */
+  readonly worker_guide: string | undefined;
+  /**
+   * `[orchestrator.texts]`: DevHub's injected texts the person replaced, by
+   * name (`model/injectedTexts.ts`); each takes only its own placeholders.
+   */
+  readonly texts: Readonly<Record<string, string>>;
   /**
    * Which events reach the orchestrator, as patterns over their type:
    * `task.*`, `gate.check`, `*`; a pattern starting with `!` takes
@@ -84,26 +98,9 @@ export interface OrchestratorConfig {
    */
   readonly fork_deliveries: boolean;
   /**
-   * How a delivery is handled when DevHub hands it off
-   * (`main/orchestrator/forks.ts`): `fork` (the default) forks the
-   * router's session, its whole conversation; `scratch` starts a new,
-   * independent session per delivery — the charter, the skill and the
-   * delivery only — whose memory is the decision log
-   * (`main/orchestrator/decisions.ts`), with no per-subject serialisation.
-   */
-  readonly delivery: "fork" | "scratch";
-  /**
-   * `on` (with `delivery = "scratch"`): the main session is the reviewer —
-   * it handles no event, and is sent each handler run's decisions to judge
-   * against the person's intent (`main/orchestrator/reviews.ts`). With
-   * `fork` it does nothing (a fork's decisions are the router's own
-   * context already). Default `off`.
-   */
-  readonly review: "on" | "off";
-  /**
    * `[orchestrator.purposes]`: the profiles each purpose (`PURPOSES`) runs
    * on, by priority. DevHub fixes which purpose its own launches use
-   * (`deliveryPurpose` for handlers, `quick_text` for its one-shot steps);
+   * (`deliveryPurpose` for gate checks, `quick_text` for its one-shot steps);
    * the orchestrator names a worker's with `--purpose` (`solver` without
    * one). See `pickPurposeProfile`.
    */
@@ -136,20 +133,22 @@ export interface OrchestratorConfig {
  * - `quick_text`: one-shot natural-language steps with no tools and no
  *   session (`quickAsk.ts`): picking the open escalations a worded answer
  *   touches; also text-only workers;
- * - `gate_checker`: the handler of a delivery of `gate.check` events alone
- *   (reading whether a condition is met, with the CLI);
- * - `handler`: every other event handler (fork or scratch), acting for the
- *   person — the floor everything falls back to;
+ * - `gate_checker`: a delivery of `gate.check` events alone — a short fresh
+ *   session (not a fork) on a lightweight model, any kind, that only says
+ *   whether each gate's condition is met (`orchestratorCharter.ts`, `gate`);
+ *   whether a gate is still right is the plan review's;
  * - `chore`: a worker on a simple, mechanical chore;
  * - `research`: a worker that investigates and reports, changing nothing;
  * - `solver`: a worker that implements (the default worker);
  * - `review_light`: a worker reviewing a change for plain mistakes;
  * - `review_deep`: a worker reviewing at the level of analysis and design.
+ *
+ * There is no `handler`: every other delivery is a fork of the router on
+ * `[orchestrator] model` / `effort`.
  */
 export const PURPOSES = [
   "quick_text",
   "gate_checker",
-  "handler",
   "chore",
   "research",
   "solver",
@@ -182,20 +181,20 @@ export function isPurpose(value: string): value is Purpose {
 
 /**
  * DevHub's fixed fallbacks, the purpose itself first, used when a purpose
- * is unset or every profile of it is unusable; every chain ends at
- * `handler`, and an empty chain is the orchestrator's own launch
+ * is unset or every profile of it is unusable. A worker's chain ends at
+ * `solver` (`quick_text` and the gate checker's through `chore`); when no
+ * purpose in the chain names a profile, the orchestrator's own launch
  * (`[orchestrator] model`). A step that is only an optimisation reads
  * `quick_text` alone and is skipped without it (`relatedEscalations`).
  */
 export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
-  quick_text: ["quick_text", "chore", "handler"],
-  gate_checker: ["gate_checker", "chore", "handler"],
-  handler: ["handler"],
-  chore: ["chore", "handler"],
-  research: ["research", "solver", "handler"],
-  solver: ["solver", "handler"],
-  review_light: ["review_light", "review_deep", "solver", "handler"],
-  review_deep: ["review_deep", "solver", "handler"],
+  quick_text: ["quick_text", "chore", "solver"],
+  gate_checker: ["gate_checker", "chore", "solver"],
+  chore: ["chore", "solver"],
+  research: ["research", "solver"],
+  solver: ["solver"],
+  review_light: ["review_light", "review_deep", "solver"],
+  review_deep: ["review_deep", "solver"],
 };
 
 /** Why a profile cannot start a session now. */
@@ -291,13 +290,16 @@ export const DEFAULT_USAGE_LIMIT_PERCENT = 90;
 /**
  * The purpose a delivery of these kinds is handled on, fixed by DevHub:
  * `gate_checker` when every one is a `gate.check` (reading whether a
- * condition is met, with the CLI, acts for nobody), else `handler` — never
- * below it, a batch with anything else included.
+ * condition is met, with the CLI, acts for nobody), else none — the
+ * router's own model, `[orchestrator] model` / `effort`, as a fork of the
+ * router's session. A gate check is a fresh session, not a fork.
  */
-export function deliveryPurpose(kinds: readonly string[]): Purpose {
+export function deliveryPurpose(
+  kinds: readonly string[],
+): "gate_checker" | undefined {
   return kinds.length > 0 && kinds.every((kind) => kind === "gate.check")
     ? "gate_checker"
-    : "handler";
+    : undefined;
 }
 
 export interface OrchestratorGitHubConfig {
@@ -409,7 +411,7 @@ export interface OrchestratorAutoOffConfig {
 }
 
 export const DEFAULT_AUTO_OFF: OrchestratorAutoOffConfig = {
-  enabled: true,
+  enabled: false,
   from: "20:00",
   until: "05:00",
 };
@@ -481,7 +483,7 @@ export function autoOffProblem(
 }
 
 export const ORCHESTRATOR_AUTO_OFF_RULE =
-  "orchestrator.auto_off.from and until are clock times like 20:00 and 05:00, not the same (the window may wrap midnight); at every hour on the hour in it, the Orchestrator goes off. enabled = false turns it off.";
+  "orchestrator.auto_off.from and until are clock times like 20:00 and 05:00, not the same (the window may wrap midnight); at every hour on the hour in it, the Orchestrator goes off. enabled = true turns it on (off by default).";
 
 export const ORCHESTRATOR_AUTO_OFF_KEYS = ["enabled", "from", "until"] as const;
 
@@ -683,13 +685,13 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   env: {},
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
+  worker_guide: undefined,
+  texts: {},
   events: DEFAULT_ORCHESTRATOR_EVENTS,
   permissions: DEFAULT_ORCHESTRATOR_PERMISSIONS,
   saving_threshold: DEFAULT_SAVING_THRESHOLD,
   max_running: DEFAULT_MAX_RUNNING,
   fork_deliveries: true,
-  delivery: "fork",
-  review: "off",
   purposes: {},
   usage_limit_percent: DEFAULT_USAGE_LIMIT_PERCENT,
   github: {
@@ -709,13 +711,13 @@ export const ORCHESTRATOR_KEYS = [
   "env",
   "event_prompt",
   "init_prompt",
+  "worker_guide",
+  "texts",
   "events",
   "permissions",
   "saving_threshold",
   "max_running",
   "fork_deliveries",
-  "delivery",
-  "review",
   "purposes",
   "usage_limit_percent",
   "github",
@@ -763,9 +765,6 @@ export function orchestratorProblem(
   if (savingThresholdProblem(config.saving_threshold))
     return "saving_threshold";
   if (maxRunningProblem(config.max_running)) return "max_running";
-  if (config.delivery !== "fork" && config.delivery !== "scratch")
-    return "delivery";
-  if (config.review !== "on" && config.review !== "off") return "review";
   for (const [purpose, profiles] of Object.entries(config.purposes))
     if (
       !isPurpose(purpose) ||
@@ -1063,11 +1062,14 @@ export function orchestratorDocument(
     "effort",
     "event_prompt",
     "init_prompt",
+    "worker_guide",
   ] as const) {
     const value = config[key];
     if (value !== undefined) document[key] = value;
   }
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
+  if (Object.keys(config.texts).length > 0)
+    document["texts"] = { ...config.texts };
   if (
     config.events.length !== DEFAULT_ORCHESTRATOR_EVENTS.length ||
     config.events.some(
@@ -1087,8 +1089,6 @@ export function orchestratorDocument(
   if (config.max_running !== DEFAULT_MAX_RUNNING)
     document["max_running"] = config.max_running;
   if (!config.fork_deliveries) document["fork_deliveries"] = false;
-  if (config.delivery !== "fork") document["delivery"] = config.delivery;
-  if (config.review !== "off") document["review"] = config.review;
   const purposes = PURPOSES.flatMap((purpose) => {
     const profiles = config.purposes[purpose];
     if (profiles === undefined || profiles.length === 0) return [];
@@ -1114,7 +1114,8 @@ export function orchestratorDocument(
       }));
   if (Object.keys(github).length > 0) document["github"] = github;
   const autoOff: Record<string, TomlValue> = {};
-  if (!config.auto_off.enabled) autoOff["enabled"] = false;
+  if (config.auto_off.enabled !== DEFAULT_AUTO_OFF.enabled)
+    autoOff["enabled"] = config.auto_off.enabled;
   if (config.auto_off.from !== DEFAULT_AUTO_OFF.from)
     autoOff["from"] = config.auto_off.from;
   if (config.auto_off.until !== DEFAULT_AUTO_OFF.until)

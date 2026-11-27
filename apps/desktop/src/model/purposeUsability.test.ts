@@ -77,7 +77,7 @@ describe("whether a purpose's profile is usable now", () => {
       sonnet: { ...base, limitStops: [2_000] },
     };
     const pick = pickPurposeProfile(
-      { quick_text: ["luna", "haiku"], handler: ["sonnet"] },
+      { quick_text: ["luna", "haiku"], solver: ["sonnet"] },
       "quick_text",
       (id) => unusableFrom(facts[id]!),
     );
@@ -170,12 +170,12 @@ describe("subscriptions before pay-per-use", () => {
   const pick = (
     purposes: Parameters<typeof pickPurposeProfile>[0],
     facts: Record<string, UsabilityFacts>,
-    purpose: Parameters<typeof pickPurposeProfile>[1] = "handler",
+    purpose: Parameters<typeof pickPurposeProfile>[1] = "solver",
   ) =>
     pickPurposeProfile(purposes, purpose, (id, pass) =>
       purposeUsability(facts[id]!, pass),
     );
-  const list = { handler: ["claude", "codex"] };
+  const list = { solver: ["claude", "codex"] };
 
   it("takes Codex's subscription before Claude's API key or extra usage", () => {
     expect(
@@ -183,7 +183,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: true, extraUsageRemains: true },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
   });
 
   it("takes Codex when Claude has a key but the API is not allowed (limit reached, no credit)", () => {
@@ -193,7 +193,7 @@ describe("subscriptions before pay-per-use", () => {
         claude: { ...claudeOut, viaApi: false },
         codex: codexFine,
       }),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
   });
 
   it("goes to Claude via the API key when every plan is out", () => {
@@ -205,7 +205,7 @@ describe("subscriptions before pay-per-use", () => {
     ).toEqual({
       kind: "profile",
       profile: "claude",
-      purpose: "handler",
+      purpose: "solver",
       route: "api",
     });
   });
@@ -237,14 +237,14 @@ describe("subscriptions before pay-per-use", () => {
   it("tries every fallback purpose's plans before any paid route", () => {
     expect(
       pick(
-        { chore: ["claude"], handler: ["codex"] },
+        { chore: ["claude"], solver: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexFine },
         "chore",
       ),
-    ).toEqual({ kind: "profile", profile: "codex", purpose: "handler" });
+    ).toEqual({ kind: "profile", profile: "codex", purpose: "solver" });
     expect(
       pick(
-        { chore: ["claude"], handler: ["codex"] },
+        { chore: ["claude"], solver: ["codex"] },
         { claude: { ...claudeOut, viaApi: true }, codex: codexOut },
         "chore",
       ),
@@ -252,11 +252,11 @@ describe("subscriptions before pay-per-use", () => {
   });
 
   it("keeps a single profile's order: plan, then API, then extra usage", () => {
-    const one = { handler: ["claude"] };
+    const one = { solver: ["claude"] };
     expect(pick(one, { claude: base })).toEqual({
       kind: "profile",
       profile: "claude",
-      purpose: "handler",
+      purpose: "solver",
     });
     expect(
       pick(one, {

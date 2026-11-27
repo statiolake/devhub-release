@@ -1,7 +1,7 @@
 /**
  * The one-time conversion of the orchestrator's files from before tasks
  * (`docs/orchestrator.md`, "Tasks: where they came from"): the escalations
- * (threads with lanes), the work records, the memos and the person's
+ * (threads with lanes), the work records and the person's
  * requests become tasks and escalations (`model/tasks.ts`).
  *
  * - **Each escalation** becomes task #(its id), keeping its title, links,
@@ -20,8 +20,7 @@
  * - **The work records**: an item's agents join the task linking that
  *   item (else a new task, linked to it, titled with its ref); an agent's
  *   (`issue=pending` work) join the task it is bound to, else a new one.
- * - **The memos** land on the same task (an escalation's on its own, a
- *   request's on its task), a new one made when none fits.
+ * - **The memos** are not read (tasks have none any more).
  * - **The priorities** (`orchestrator-priorities.json`) are not read: the
  *   file is moved aside with the rest (`main/orchestrator/taskStore.ts`).
  *
@@ -487,71 +486,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
     });
   }
 
-  // 4. Where a memo lands: the task its subject became, else a new one.
-  const landing = (subject: string): V1Task | undefined => {
-    const esc = /^esc (\d+)$/u.exec(subject);
-    if (esc !== null) return tasks.get(Number(esc[1]));
-    const req = /^req (\d+)$/u.exec(subject);
-    if (req !== null) {
-      const id = requestTask.get(Number(req[1]));
-      return id === undefined ? undefined : tasks.get(id);
-    }
-    if (subject.startsWith("item ")) {
-      const ref = subject.slice(5).toLowerCase();
-      const there = taskLinking(ref);
-      if (there !== undefined) return there;
-      const match = /^([\w.-]+\/[\w.-]+)#(\d+)$/u.exec(ref);
-      return made({
-        title: subject.slice(5),
-        status: "waiting",
-        ...(match === null
-          ? { links: [] }
-          : safeLinks(
-              [`https://github.com/${match[1]!}/issues/${match[2]!}`],
-              undefined,
-            )),
-        agents: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    if (subject.startsWith("agent ")) {
-      const agentId = subject.slice(6);
-      const there = taskBinding(agentId);
-      if (there !== undefined) return there;
-      const agent = agentEntry(agentId, now);
-      return made({
-        title: agent.name,
-        status: "waiting",
-        links: [],
-        agents: [agent],
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    return undefined;
-  };
-
-  const memos = isRecord(old.memos) ? list(old.memos["memos"]) : [];
-  const v1 = isRecord(old.memos) && old.memos["version"] === 1;
-  for (const value of memos) {
-    if (!isRecord(value)) continue;
-    const subject = str(value["subject"]);
-    let text = str(value["text"]);
-    let at = num(value["at"]);
-    if (v1) {
-      const latest = list(value["entries"]).filter(isRecord).at(-1);
-      text = str(latest?.["text"]);
-      at = num(latest?.["at"]);
-    }
-    if (subject === undefined || !text?.trim() || at === undefined) continue;
-    const task = landing(subject);
-    if (task === undefined || (task.memo !== undefined && task.memo.at >= at))
-      continue;
-    put({ ...task, memo: { text: text.trim().slice(0, 500), at } });
-  }
-
-  // 5. One open task per agent: the newest it is on.
+  // 4. One open task per agent: the newest it is on.
   const claimed = new Set<string>();
   for (const task of [...tasks.values()].sort((a, b) => b.id - a.id)) {
     if (task.done !== undefined) continue;
