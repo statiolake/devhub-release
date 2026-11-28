@@ -1,12 +1,11 @@
 import { useEffect, useRef } from "react";
-import { familyOf, kindOf, markPath, type Kind } from "../neovim/kinds";
+import { familyOf, kindOf, markPath, type Kind } from "./kinds";
 import "./completionMenu.css";
 
 /**
- * A completion menu, one look across DevHub (`completionMenu.css`): the
- * Neovim editor's (`ext_popupmenu`, `neovim/NeovimApp.tsx`) and the tmux
- * prompt's in a control-mode terminal (`terminal/control/`). Words on the
- * editor's rows; the kind as a mark in the kind's own colour (`kinds.ts`);
+ * A completion menu (`completionMenu.css`): the tmux prompt's in a
+ * control-mode terminal (`terminal/control/`). Words on the grid's rows;
+ * the kind as a mark in the kind's own colour (`kinds.ts`);
  * the kind's name and the item's source in the UI face, labels about the
  * word. The selected row is kept in view. Where it is and its colours are
  * the caller's (`style`).
@@ -14,7 +13,7 @@ import "./completionMenu.css";
 
 export interface CompletionItem {
   readonly word: string;
-  /** A kind as Neovim or LSP names it (`kindOf`), or `""`: its label. */
+  /** A kind as LSP names it (`kindOf`), or `""`: its label. */
   readonly kind: string;
   /** The mark, when `kind` is a name of the caller's own (tmux's "option"). */
   readonly mark?: Kind;

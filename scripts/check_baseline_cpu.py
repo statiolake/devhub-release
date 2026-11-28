@@ -14,8 +14,7 @@ with SIGILL (`Illegal instruction`) before it prints anything. So:
   builds itself (`build_tmux.py`, `build_bash.py`), a `--version` run only
   reaches the code on its own path, so the whole `.text` is disassembled too
   and any AVX/AVX-512/BMI instruction (x86-64) or LSE/RCpc instruction
-  (aarch64) fails the check. Upstream releases (Node, Neovim) are not held to
-  this: they choose such code at run time by asking the CPU, which is fine.
+  (aarch64) fails the check.
 
 The paths are tarballs or directories; tarballs inside tarballs (the tools
 release holds one per tool) are unpacked too. Only binaries for this

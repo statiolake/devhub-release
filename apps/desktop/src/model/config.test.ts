@@ -120,7 +120,7 @@ kind = "codex"
       ).toBe(path);
   });
 
-  it('refuses neovim_terminal_overlay: Neovim over terminals is what editor = "neovim" is', () => {
+  it("refuses neovim_terminal_overlay, a key of the removed Neovim editor", () => {
     expect(
       pathOf(() =>
         parseConfig("version = 1\n[general]\nneovim_terminal_overlay = true\n"),
@@ -820,8 +820,8 @@ kind = "codex"
 
   describe("general.workbench", () => {
     it("is retired: loaded, ignored, said once, and dropped by the next save", () => {
-      // Every Workspace's editor is its Neovim now, so a file
-      // that still says which one DevHub is in is not refused over it.
+      // There is no workbench any more, so a file that still says which
+      // one DevHub is in is not refused over it.
       const text = 'version = 1\n[general]\nworkbench = "terminal"\n';
       const config = parseConfig(text);
       expect(configToToml(config)).not.toContain("workbench =");
@@ -872,6 +872,34 @@ kind = "codex"
           ),
         ),
       ).toBe("invalid_type");
+    });
+  });
+
+  describe("editor.options", () => {
+    it("is empty unless the file says otherwise, and is written back", () => {
+      expect(defaultConfig().editor.options).toEqual({});
+      expect(parseConfig(MINIMAL).editor.options).toEqual({});
+      const set = parseConfig(
+        'version = 1\n[editor.options]\nts = 2\nignorecase = true\nqe = "\\\\"\n',
+      );
+      expect(set.editor.options).toEqual({
+        ts: 2,
+        ignorecase: true,
+        qe: "\\",
+      });
+      expect(parseConfig(configToToml(set)).editor.options).toEqual(
+        set.editor.options,
+      );
+    });
+
+    it("refuses a value that is no boolean, integer or string, and an unknown key", () => {
+      for (const bad of ["ts = 2.5", "ts = [1]", "ts = { a = 1 }"])
+        expect(
+          codeOf(() => parseConfig(`version = 1\n[editor.options]\n${bad}\n`)),
+        ).toBe("invalid_type");
+      expect(
+        codeOf(() => parseConfig("version = 1\n[editor]\nnope = 1\n")),
+      ).toBe("unknown_key");
     });
   });
 
@@ -2357,7 +2385,7 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
     expect(parseConfig(over).themes).toEqual(config.themes);
   });
 
-  it("reads a custom theme's Neovim colorscheme and its plugin, and writes them back", () => {
+  it("ignores a custom theme's retired Neovim colorscheme and plugin, and says so", () => {
     const source = [
       version,
       '[themes."Min Dark"]',
@@ -2369,12 +2397,14 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
       "",
     ].join("\n");
     const config = parseConfig(source);
-    expect(config.themes[0]?.neovimColorscheme).toBe("min-dark");
-    expect(config.themes[0]?.neovimPlugin).toBe("statiolake/min-theme.nvim");
-    const [mine] = customThemesOf(config);
-    expect(mine?.neovimColorscheme).toBe("min-dark");
-    expect(mine?.neovimPlugin).toBe("statiolake/min-theme.nvim");
-    expect(parseConfig(configToToml(config)).themes).toEqual(config.themes);
+    expect(config.themes[0]?.name).toBe("Min Dark");
+    expect(config.themes[0]).not.toHaveProperty("neovimColorscheme");
+    expect(
+      retiredKeysIn(parseConfigText(source)).map((notice) => notice.key),
+    ).toEqual([
+      "themes.Min Dark.neovim_colorscheme",
+      "themes.Min Dark.neovim_plugin",
+    ]);
   });
 
   it("refuses a custom theme's bad field by its path", () => {
@@ -2418,26 +2448,6 @@ describe("the colour theme, as [appearance] theme and [themes.*] say", () => {
         ],
         "unknown_key",
         "themes.Mine.bold",
-      ],
-      [
-        [
-          `background = "#000"`,
-          `foreground = "#fff"`,
-          `palette = [${palette}]`,
-          `neovim_colorscheme = "min dark"`,
-        ],
-        "invalid_theme",
-        "themes.Mine.neovim_colorscheme",
-      ],
-      [
-        [
-          `background = "#000"`,
-          `foreground = "#fff"`,
-          `palette = [${palette}]`,
-          `neovim_plugin = "min-theme.nvim"`,
-        ],
-        "invalid_theme",
-        "themes.Mine.neovim_plugin",
       ],
     ];
     for (const [lines, code, path] of cases) {

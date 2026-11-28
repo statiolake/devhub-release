@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 /**
  * What is being asked, and why: one band, the title over its sentence. On
  * a grid of cells (`row`: tmux's chooser) the band is a title band as every
- * floating surface's is (docs/neovim-editor.md, "Floating surfaces"): one
+ * floating surface's is (`tokens.css`, "Floating surfaces"): one
  * row tall, the title and its sentence on that one line in the bands' type
  * (`--float-header-*`), so the band keeps room above and below its text
  * instead of two lines squeezed into two rows.

@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { NeovimStartFailure } from "../editor/managedNeovim.js";
-import { checkLinkedFile, openOnceMore } from "./fileGone.js";
+import { describe, expect, it } from "vitest";
+import { checkLinkedFile } from "./fileGone.js";
 
 /** A machine whose channel is dead until `alive` says otherwise. */
 function machine(state: { alive: boolean; files: readonly string[] }) {
@@ -57,62 +56,5 @@ describe("a linked file's check, over a channel that went stale", () => {
 		await expect(
 			checkLinkedFile(host, "/work/app/src/gone.ts", "x"),
 		).resolves.toMatchObject({ exists: false });
-	});
-});
-
-describe("an open in the editor, over a stale connection", () => {
-	it("tries once more, and the second open — the editor reached again — succeeds", async () => {
-		const open = vi
-			.fn<() => Promise<string>>()
-			.mockRejectedValueOnce(new Error("the connection to Neovim closed"))
-			.mockResolvedValueOnce("opened");
-		const log = vi.fn();
-		await expect(
-			openOnceMore(
-				open,
-				"/work/app/src/a.ts",
-				"DevHub's Neovim for /work/app",
-				log,
-			),
-		).resolves.toBe("opened");
-		expect(open).toHaveBeenCalledTimes(2);
-		expect(log).toHaveBeenCalledWith(
-			expect.stringContaining("trying once more"),
-		);
-	});
-
-	it("says the editor's failure as the editor's — the file is there — when the second fails too", async () => {
-		const open = vi
-			.fn<() => Promise<void>>()
-			.mockRejectedValue(
-				new Error("the connection to Neovim is closed (nvim_exec_lua)"),
-			);
-		const failed = await openOnceMore(
-			open,
-			"/work/app/src/a.ts",
-			"DevHub's Neovim for /work/app",
-			() => undefined,
-		).catch((error: unknown) => error);
-		expect(failed).toMatchObject({
-			wire: {
-				code: "editor_unavailable",
-				summary:
-					"/work/app/src/a.ts is there, but DevHub's Neovim for /work/app could not open it",
-			},
-		});
-	});
-
-	it("lets a Neovim that could not start say so itself, without a second try", async () => {
-		const start = new NeovimStartFailure(
-			"its config failed",
-			"設定",
-			undefined,
-			undefined,
-		);
-		const open = vi.fn<() => Promise<void>>().mockRejectedValue(start);
-		await expect(openOnceMore(open, "/a", "x", () => undefined)).rejects.toBe(
-			start,
-		);
-		expect(open).toHaveBeenCalledTimes(1);
 	});
 });

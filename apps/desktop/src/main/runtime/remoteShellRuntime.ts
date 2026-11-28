@@ -62,14 +62,6 @@ import {
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
 import { openByteStream, type StreamLaunch } from "./byteStream.js";
-import {
-	GLIBC_VERSION_PROBE,
-	LIBC_PROBE,
-	neovimHostRefusal,
-	parseGlibcVersion,
-	parseLibc,
-	type Libc,
-} from "./libc.js";
 import { shellQuote } from "./quote.js";
 import {
 	NO_USER_TMUX_CONFIG,
@@ -89,25 +81,18 @@ import {
 	type StreamRequest,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
-	type NeovimProgram,
+	type ToolProgram,
 	type RuntimeId,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
 } from "./runtime.js";
 import {
-	CARRIED_NEOVIM_TOOLS,
 	toolBinaryPath,
 	toolVersionArgument,
 	type HostTool,
 	type ToolDelivery,
 } from "./toolDelivery.js";
-import {
-	carriedPaths,
-	HostCarry,
-	type NeovimConfigSource,
-	type ToolOutcome,
-} from "./carryHost.js";
 import { deliveredClaudeShell, type DeliveredBash } from "./agentShell.js";
 
 /**
@@ -431,22 +416,6 @@ export abstract class RemoteShellRuntime {
 	protected abstract delivery(tool: HostTool): ToolDelivery;
 
 	/**
-	 * A tool this machine may have and need not (the ones beside the carried
-	 * Neovim): `undefined` when this runtime was built without it.
-	 */
-	protected optionalDelivery(_tool: HostTool): ToolDelivery | undefined {
-		return undefined;
-	}
-
-	/**
-	 * This Mac's Neovim setup, when it is carried to this machine
-	 * (`carryHost.ts`); `undefined`: its Neovim reads the machine's own config.
-	 */
-	protected neovimConfigSource(): NeovimConfigSource | undefined {
-		return undefined;
-	}
-
-	/**
 	 * DevHub's control socket, made answerable at `remoteSocketPath`.
 	 *
 	 * `undefined` when it is answerable; the sentence saying why it is not,
@@ -493,9 +462,7 @@ export abstract class RemoteShellRuntime {
 	#launcher: Promise<TerminalLauncher> | undefined;
 	#tmux: Promise<TmuxProgram> | undefined;
 	#bash: Promise<string> | undefined;
-	#nvim: Promise<string> | undefined;
 	#devhub: Promise<string> | undefined;
-	#carry: Promise<HostCarry> | undefined;
 
 	/**
 	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
@@ -793,109 +760,8 @@ export abstract class RemoteShellRuntime {
 		}
 	}
 
-	/**
-	 * DevHub's Neovim on this machine: Neovim's own release archive, delivered
-	 * like tmux under `~/.devhub-server/nvim/<version>` and run by its full
-	 * path (it finds its runtime beside itself).
-	 *
-	 * The archive is built against glibc 2.34, so a musl machine, an older
-	 * glibc and a machine with no archive pinned are refused by name before
-	 * anything is sent (`neovimHostRefusal`), as the Node of the `devhub`
-	 * command is on musl. None falls back to a Neovim the host has: DevHub is
-	 * written against 0.12.
-	 */
-	async neovimProgram(): Promise<NeovimProgram> {
-		const delivery = this.delivery("nvim");
-		this.#nvim ??= this.#installNeovim(delivery);
-		let real: string;
-		try {
-			real = await this.#nvim;
-		} catch (failure: unknown) {
-			this.#nvim = undefined;
-			return { kind: "unavailable", reason: describeFailure(failure) };
-		}
-		const source = this.neovimConfigSource();
-		if (source === undefined) return { kind: "resolved", path: real };
-		this.#carry ??= this.#startCarry(source, real);
-		try {
-			const carry = await this.#carry;
-			// A sync that did not finish (the connection dropped, this Mac
-			// could not read its setup) is tried again by the next Neovim.
-			if (carry.stale) void carry.sync("connect");
-			return { kind: "resolved", path: carry.launcher };
-		} catch (failure: unknown) {
-			this.#carry = undefined;
-			console.error(
-				`[devhub] ${this.machineName} runs DevHub's Neovim without your config: ${describeFailure(failure)}`,
-			);
-			return { kind: "resolved", path: real };
-		}
-	}
-
-	/**
-	 * Your Neovim setup on this machine (`docs/remote-neovim-config.md`): the
-	 * launcher and the guard written, and the first sync claimed — so a
-	 * Neovim started from now on waits for it — before `neovimProgram`
-	 * answers. The sync itself, and the tools beside it, go on in the
-	 * background; a change here syncs again.
-	 */
-	async #startCarry(
-		source: NeovimConfigSource,
-		real: string,
-	): Promise<HostCarry> {
-		const { home, login } = await this.describeRemote();
-		const server = posix.dirname(this.delivery("nvim").directory);
-		const tools = CARRIED_NEOVIM_TOOLS.flatMap((tool) => {
-			const delivery = this.optionalDelivery(tool);
-			return delivery === undefined ? [] : [{ tool, delivery }];
-		});
-		const toolDirectory = (delivery: ToolDelivery) =>
-			posix.dirname(
-				posix.join(
-					home,
-					delivery.directory,
-					delivery.version,
-					toolBinaryPath(delivery.tool),
-				),
-			);
-		const carry = new HostCarry({
-			access: {
-				machine: this.machineName,
-				sh: (script, extra) => this.sh(script, extra),
-			},
-			paths: {
-				directory: posix.join(home, server, "nvim-config"),
-				...carriedPaths(home, login),
-				nvim: real,
-				toolDirectories: tools.map(({ delivery }) => toolDirectory(delivery)),
-			},
-			source,
-			installTimeoutMs: INSTALL_TIMEOUT_MS,
-		});
-		await carry.prepare();
-		const delivered = Promise.all(
-			tools.map(async ({ tool, delivery }): Promise<ToolOutcome> => {
-				try {
-					await this.#installTool(delivery);
-					return { tool };
-				} catch (failure: unknown) {
-					return { tool, failure: describeFailure(failure) };
-				}
-			}),
-		);
-		void carry.sync("connect", delivered);
-		carry.follow();
-		// The first sync's claim, not the sync: a Neovim started from here on
-		// finds `syncing` and waits for the tree, and none reads half of it.
-		await Promise.race([
-			carry.claimed(),
-			new Promise((done) => setTimeout(done, 15_000).unref()),
-		]);
-		return carry;
-	}
-
 	/** The `devhub` command, installed as `terminalLauncher` installs it. */
-	async devhubProgram(): Promise<NeovimProgram> {
+	async devhubProgram(): Promise<ToolProgram> {
 		const delivery = this.delivery("devhub");
 		this.#devhub ??= this.#installTool(delivery).then(({ program }) => program);
 		try {
@@ -904,25 +770,6 @@ export abstract class RemoteShellRuntime {
 			this.#devhub = undefined;
 			return { kind: "unavailable", reason: describeFailure(failure) };
 		}
-	}
-
-	async #installNeovim(delivery: ToolDelivery): Promise<string> {
-		const { platform, architecture } = await this.describeRemote();
-		const linux = platform === "Linux";
-		const refusal = neovimHostRefusal({
-			machine: this.machineName,
-			platform,
-			architecture,
-			libc: linux ? await this.#libc() : "unknown",
-			glibc: linux
-				? parseGlibcVersion(
-						(await this.sh(GLIBC_VERSION_PROBE)).stdout.toString("utf8"),
-					)
-				: undefined,
-			version: delivery.version,
-		});
-		if (refusal !== undefined) throw new Error(refusal);
-		return (await this.#installTool(delivery)).program;
 	}
 
 	/**
@@ -1047,17 +894,6 @@ export abstract class RemoteShellRuntime {
 					`on ${this.machineName}: ${lastLine(written.stderr.toString("utf8"))}`,
 			);
 		}
-	}
-
-	#libcAnswer: Promise<Libc> | undefined;
-	#libc(): Promise<Libc> {
-		const pending = (this.#libcAnswer ??= this.sh(LIBC_PROBE).then((result) =>
-			parseLibc(result.stdout.toString("utf8")),
-		));
-		pending.catch(() => {
-			if (this.#libcAnswer === pending) this.#libcAnswer = undefined;
-		});
-		return pending;
 	}
 
 	/**
@@ -1392,8 +1228,8 @@ export abstract class RemoteShellRuntime {
 	async #installLauncher(
 		spec: TerminalLauncherSpec,
 	): Promise<TerminalLauncher> {
-		// The same install as a pane's `nvim` copies (`devhubProgram`): one,
-		// whichever asks first.
+		// The same install as the pane tools' clipboard scripts run
+		// (`devhubProgram`): one, whichever asks first.
 		this.#devhub ??= this.#installTool(this.delivery("devhub")).then(
 			({ program }) => program,
 		);

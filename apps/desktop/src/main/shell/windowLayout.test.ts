@@ -26,7 +26,7 @@ import {
 	type LayoutInput,
 	type TooltipPlacement,
 	type LayoutState,
-	onScreenNeovim,
+	onScreenWorkspaceTerminal,
 } from "./windowLayout.js";
 
 const WINDOW = { width: 1440, height: 900 };
@@ -46,7 +46,7 @@ function input(overrides: Partial<LayoutInput> = {}): LayoutInput {
 	return {
 		windowSize: WINDOW,
 		state: state(),
-		neovims: ["/a", "/b"],
+		workspaceTerminals: ["/a", "/b"],
 		toasts: undefined,
 		picker: false,
 		tooltip: undefined,
@@ -127,8 +127,8 @@ describe("the child list", () => {
 		expect(kinds(children)).toEqual([
 			"shell",
 			"sidebar",
-			"neovim",
-			"neovim",
+			"workspaceTerminal",
+			"workspaceTerminal",
 			"agents",
 			"conversations",
 			"toasts",
@@ -140,10 +140,13 @@ describe("the child list", () => {
 	it("holds exactly one visible editor when a Workspace is selected", () => {
 		const children = windowLayout(input());
 		const visible = children.filter(
-			(child) => child.identity.kind === "neovim" && child.visible,
+			(child) => child.identity.kind === "workspaceTerminal" && child.visible,
 		);
 		expect(visible).toHaveLength(1);
-		expect(visible[0]?.identity).toEqual({ kind: "neovim", editorKey: "/a" });
+		expect(visible[0]?.identity).toEqual({
+			kind: "workspaceTerminal",
+			editorKey: "/a",
+		});
 	});
 
 	it("puts the visible editor last among the editor areas", () => {
@@ -151,11 +154,11 @@ describe("the child list", () => {
 			input({ state: state({ surface: { kind: "editor", editorKey: "/b" } }) }),
 		);
 		const editors = children.filter(
-			(child) => child.identity.kind === "neovim",
+			(child) => child.identity.kind === "workspaceTerminal",
 		);
 		expect(editors.at(-1)?.visible).toBe(true);
 		expect(editors.at(-1)?.identity).toEqual({
-			kind: "neovim",
+			kind: "workspaceTerminal",
 			editorKey: "/b",
 		});
 	});
@@ -168,13 +171,14 @@ describe("the child list", () => {
 			const children = windowLayout(input({ state: state({ surface }) }));
 			expect(
 				children.filter(
-					(child) => child.identity.kind === "neovim" && child.visible,
+					(child) =>
+						child.identity.kind === "workspaceTerminal" && child.visible,
 				),
 			).toHaveLength(0);
 			// The views stay in the list, and stay sized: this is the Agent
 			// covering the editor, not the editor going away.
 			expect(
-				children.filter((child) => child.identity.kind === "neovim"),
+				children.filter((child) => child.identity.kind === "workspaceTerminal"),
 			).toHaveLength(2);
 		}
 	});
@@ -182,7 +186,7 @@ describe("the child list", () => {
 	it("sizes every editor, shown or not", () => {
 		const children = windowLayout(input());
 		const editors = children.filter(
-			(child) => child.identity.kind === "neovim",
+			(child) => child.identity.kind === "workspaceTerminal",
 		);
 		expect(
 			new Set(editors.map((child) => JSON.stringify(child.rect))).size,
@@ -206,8 +210,8 @@ describe("the child list", () => {
 			expect(kinds(children)).toEqual([
 				"shell",
 				"sidebar",
-				"neovim",
-				"neovim",
+				"workspaceTerminal",
+				"workspaceTerminal",
 				"agents",
 				"conversations",
 				"toasts",
@@ -228,19 +232,20 @@ describe("the child list", () => {
 			input(),
 			input({ picker: true, toasts: { width: 300, height: 80 } }),
 			input({ state: state({ surface: { kind: "agent" } }) }),
-			input({ neovims: [] }),
+			input({ workspaceTerminals: [] }),
 		];
 		for (const arrangement of arrangements) {
 			const order = kinds(windowLayout(arrangement));
 			const rank = {
 				shell: 0,
 				sidebar: 1,
-				neovim: 2,
+				workspaceTerminal: 2,
 				agents: 4,
 				conversations: 4,
 				terminal: 5,
 				side: 5,
 				browserPage: 5,
+				editor: 5,
 				toasts: 6,
 				picker: 7,
 				tooltip: 8,
@@ -257,7 +262,10 @@ describe("the child list", () => {
 
 describe("where the keyboard goes", () => {
 	it("goes to the editor on screen", () => {
-		expect(keyboardChild(input())).toEqual({ kind: "neovim", editorKey: "/a" });
+		expect(keyboardChild(input())).toEqual({
+			kind: "workspaceTerminal",
+			editorKey: "/a",
+		});
 	});
 
 	it("goes to the Agent beside an editor, not to the editor", () => {
@@ -340,7 +348,10 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		expect(keyboardChild(terminal)).toEqual({ kind: "agents" });
 		const editor = input({ state: state({ conversation: "whole" }) });
 		expect(child(windowLayout(editor), "conversations").visible).toBe(false);
-		expect(keyboardChild(editor)).toEqual({ kind: "neovim", editorKey: "/a" });
+		expect(keyboardChild(editor)).toEqual({
+			kind: "workspaceTerminal",
+			editorKey: "/a",
+		});
 	});
 
 	it("stands right of the Orchestrator's board, which the Agents view still draws", () => {
@@ -554,7 +565,7 @@ describe("the Sidebar and the Agents as children of their own", () => {
 	it("is always in the window, in every arrangement", () => {
 		for (const arrangement of [
 			input(),
-			input({ neovims: [] }),
+			input({ workspaceTerminals: [] }),
 			input({ state: state({ surface: { kind: "none" } }) }),
 			input({ picker: true, toasts: { width: 10, height: 10 } }),
 		]) {
@@ -589,9 +600,9 @@ describe("the Sidebar and the Agents as children of their own", () => {
 			windowLayout(arrangement)
 				.filter((child) => child.visible)
 				.map((child) => child.identity.kind)
-				.filter((kind) => kind === "neovim" || kind === "agents");
+				.filter((kind) => kind === "workspaceTerminal" || kind === "agents");
 
-		expect(onScreen(input())).toEqual(["neovim"]);
+		expect(onScreen(input())).toEqual(["workspaceTerminal"]);
 		expect(
 			onScreen(input({ state: state({ surface: { kind: "agent" } }) })),
 		).toEqual(["agents"]);
@@ -604,7 +615,7 @@ describe("the Sidebar and the Agents as children of their own", () => {
 					}),
 				}),
 			),
-		).toEqual(["neovim", "agents"]);
+		).toEqual(["workspaceTerminal", "agents"]);
 		expect(
 			onScreen(input({ state: state({ surface: { kind: "none" } }) })),
 		).toEqual([]);
@@ -777,8 +788,8 @@ describe("where a tooltip goes", () => {
 		expect(kinds(children)).toEqual([
 			"shell",
 			"sidebar",
-			"neovim",
-			"neovim",
+			"workspaceTerminal",
+			"workspaceTerminal",
 			"agents",
 			"conversations",
 			"toasts",
@@ -847,12 +858,12 @@ describe("the right area beside a full Agent", () => {
 	const full = state({ surface: { kind: "agent" }, side: onTerminal });
 	const child = (
 		layoutState: LayoutState,
-		kind: "side" | "browserPage" | "neovim",
+		kind: "side" | "browserPage" | "workspaceTerminal",
 	) =>
 		windowLayout(input({ state: layoutState, sides: [W] })).find(
 			(one) =>
 				one.identity.kind === kind &&
-				(kind !== "neovim" ||
+				(kind !== "workspaceTerminal" ||
 					(one.identity as { editorKey: string }).editorKey === "/a"),
 		);
 
@@ -876,7 +887,7 @@ describe("the right area beside a full Agent", () => {
 		};
 		expect(child(full, "side")).toMatchObject({ visible: true, rect: slot });
 		// The Workspace's terminal is its editor page, under the strip.
-		expect(child(full, "neovim")).toMatchObject({
+		expect(child(full, "workspaceTerminal")).toMatchObject({
 			visible: true,
 			rect: belowChrome(slot, SIDE_STRIP_HEIGHT),
 		});
@@ -891,7 +902,7 @@ describe("the right area beside a full Agent", () => {
 			rect: { ...slot, y: slot.y + 110, height: slot.height - 110 },
 		});
 		// The editor page is not there: it is hidden like any other.
-		expect(child(browsing, "neovim")?.visible).toBe(false);
+		expect(child(browsing, "workspaceTerminal")?.visible).toBe(false);
 	});
 
 	it("is never drawn with the editor alone, or in a split", () => {
@@ -926,7 +937,10 @@ describe("the right area beside a full Agent", () => {
 					sides: [W],
 				}),
 			);
-		expect(keys("terminal")).toEqual({ kind: "neovim", editorKey: "/a" });
+		expect(keys("terminal")).toEqual({
+			kind: "workspaceTerminal",
+			editorKey: "/a",
+		});
 		expect(keys("chrome")).toEqual({ kind: "side", workspaceId: W });
 		expect(keys("page", onBrowser)).toEqual({
 			kind: "browserPage",
@@ -951,14 +965,67 @@ describe("the right area beside a full Agent", () => {
 	it("stacks the area over the content's views and under every layer", () => {
 		const order = kinds(windowLayout(input({ state: full, sides: [W] })));
 		expect(order.indexOf("side")).toBeGreaterThan(order.indexOf("agents"));
-		expect(order.lastIndexOf("neovim")).toBeGreaterThan(order.indexOf("side"));
+		expect(order.lastIndexOf("workspaceTerminal")).toBeGreaterThan(
+			order.indexOf("side"),
+		);
 		expect(order.indexOf("browserPage")).toBeLessThan(order.indexOf("toasts"));
+	});
+
+	describe("on エディタ", () => {
+		const onEditor = {
+			workspaceId: W,
+			share: 0.4,
+			tab: "editor",
+			chromeHeight: SIDE_STRIP_HEIGHT,
+		} as const;
+		const editing = state({ surface: { kind: "agent" }, side: onEditor });
+		const editorOf = (layoutState: LayoutState, editors = [W]) =>
+			windowLayout(input({ state: layoutState, sides: [W], editors })).find(
+				(one) => one.identity.kind === "editor",
+			);
+
+		it("lays the Editor page under the strip, above the area's own page", () => {
+			const slot = child(editing, "side")!.rect;
+			expect(editorOf(editing)).toMatchObject({
+				visible: true,
+				rect: belowChrome(slot, SIDE_STRIP_HEIGHT),
+			});
+			const order = kinds(
+				windowLayout(input({ state: editing, sides: [W], editors: [W] })),
+			);
+			expect(order.indexOf("editor")).toBeGreaterThan(order.indexOf("side"));
+			expect(order.indexOf("editor")).toBeLessThan(order.indexOf("toasts"));
+		});
+
+		it("keeps the page hidden at the content's size on any other tab", () => {
+			expect(editorOf(full)).toMatchObject({
+				visible: false,
+				rect: surfaceRect(WINDOW, full),
+			});
+		});
+
+		it("gives the page the keys, once it has a view", () => {
+			const keys = (editors: string[]) =>
+				keyboardChild(
+					input({
+						state: state({
+							surface: { kind: "agent" },
+							side: onEditor,
+							keyboard: { side: W, part: "page" },
+						}),
+						sides: [W],
+						editors,
+					}),
+				);
+			expect(keys([W])).toEqual({ kind: "editor", workspaceId: W });
+			expect(keys([])).toEqual({ kind: "side", workspaceId: W });
+		});
 	});
 });
 
-describe("the editor area's Neovim page", () => {
-	// A Neovim page per Workspace whose Neovim was shown, in the editor's
-	// rectangle (`docs/neovim-editor.md`).
+describe("the editor area's terminal page", () => {
+	// A terminal page per Workspace whose terminal was shown, in the
+	// editor's rectangle (`docs/terminal-mode.md`).
 	const showing = (overrides: Partial<LayoutState> = {}) =>
 		input({ state: state(overrides) });
 	const splitTerminal = {
@@ -970,18 +1037,18 @@ describe("the editor area's Neovim page", () => {
 	it("lays the selected Workspace's terminal in the editor's rectangle", () => {
 		const children = windowLayout(showing());
 		const terminals = children.filter(
-			(child) => child.identity.kind === "neovim",
+			(child) => child.identity.kind === "workspaceTerminal",
 		);
 		expect(terminals.map((child) => [child.identity, child.visible])).toEqual([
-			[{ kind: "neovim", editorKey: "/b" }, false],
-			[{ kind: "neovim", editorKey: "/a" }, true],
+			[{ kind: "workspaceTerminal", editorKey: "/b" }, false],
+			[{ kind: "workspaceTerminal", editorKey: "/a" }, true],
 		]);
 		// Hidden ones are sized too, so coming back is a move, not a reflow.
 		for (const child of terminals) {
 			expect(child.rect).toEqual(workbenchRect(WINDOW, state()));
 		}
 		expect(keyboardChild(showing())).toEqual({
-			kind: "neovim",
+			kind: "workspaceTerminal",
 			editorKey: "/a",
 		});
 	});
@@ -991,7 +1058,7 @@ describe("the editor area's Neovim page", () => {
 			showing({ surface: splitTerminal, keyboard: "agents" }),
 		);
 		const shown = children.find(
-			(child) => child.identity.kind === "neovim" && child.visible,
+			(child) => child.identity.kind === "workspaceTerminal" && child.visible,
 		);
 		expect(shown?.rect).toEqual(
 			workbenchRect(WINDOW, state({ surface: splitTerminal })),
@@ -1007,10 +1074,10 @@ describe("the editor area's Neovim page", () => {
 		const children = windowLayout(showing({ surface: { kind: "agent" } }));
 		expect(
 			children.filter(
-				(child) => child.identity.kind === "neovim" && child.visible,
+				(child) => child.identity.kind === "workspaceTerminal" && child.visible,
 			),
 		).toEqual([]);
-		expect(onScreenNeovim(showing())).toBe("/a");
+		expect(onScreenWorkspaceTerminal(showing())).toBe("/a");
 	});
 
 	it("draws nothing for a Workspace whose terminal has no view yet", () => {
@@ -1021,14 +1088,14 @@ describe("the editor area's Neovim page", () => {
 		);
 		expect(
 			children.some(
-				(child) => child.identity.kind === "neovim" && child.visible,
+				(child) => child.identity.kind === "workspaceTerminal" && child.visible,
 			),
 		).toBe(false);
 	});
 
 	it("takes the keyboard as the editor half, in the split and alone", () => {
 		expect(keyboardChild(showing({ surface: splitTerminal }))).toEqual({
-			kind: "neovim",
+			kind: "workspaceTerminal",
 			editorKey: "/a",
 		});
 		expect(
@@ -1045,7 +1112,7 @@ describe("the editor area's Neovim page", () => {
 				}),
 			),
 		).toEqual({
-			kind: "neovim",
+			kind: "workspaceTerminal",
 			editorKey: "/a",
 		});
 	});
@@ -1117,7 +1184,7 @@ describe("the floating Sidebar", () => {
 		const order = kinds(children);
 		const sidebar = order.indexOf("sidebar");
 		for (const content of [
-			"neovim",
+			"workspaceTerminal",
 			"agents",
 			"conversations",
 			"side",
@@ -1384,9 +1451,14 @@ describe("which moves would show a stale picture", () => {
 });
 
 describe("the Orchestrator's Terminal tab", () => {
-	const neovim = (children: ReturnType<typeof windowLayout>, key: string) =>
+	const terminalPage = (
+		children: ReturnType<typeof windowLayout>,
+		key: string,
+	) =>
 		children.find(
-			(one) => one.identity.kind === "neovim" && one.identity.editorKey === key,
+			(one) =>
+				one.identity.kind === "workspaceTerminal" &&
+				one.identity.editorKey === key,
 		)!;
 	const agentsOf = (children: ReturnType<typeof windowLayout>) =>
 		children.find((one) => one.identity.kind === "agents")!;
@@ -1404,16 +1476,16 @@ describe("the Orchestrator's Terminal tab", () => {
 				}),
 			);
 		const closed = tab();
-		expect(closed.indexOf(neovim(closed, "/b"))).toBeGreaterThan(
+		expect(closed.indexOf(terminalPage(closed, "/b"))).toBeGreaterThan(
 			closed.indexOf(agentsOf(closed)),
 		);
 		// A popover dropping from the board's header, over the terminal
 		// (statiolake/project-items#1): the board's view is above it.
 		const open = tab(["agents"]);
 		expect(open.indexOf(agentsOf(open))).toBeGreaterThan(
-			open.indexOf(neovim(open, "/b")),
+			open.indexOf(terminalPage(open, "/b")),
 		);
-		expect(neovim(open, "/b")).toEqual(neovim(closed, "/b"));
+		expect(terminalPage(open, "/b")).toEqual(terminalPage(closed, "/b"));
 		expect(open.map((one) => one.identity.kind).slice(-3)).toEqual([
 			"toasts",
 			"picker",
@@ -1431,10 +1503,10 @@ describe("the Orchestrator's Terminal tab", () => {
 		});
 		const children = windowLayout(tab);
 		const agents = agentsOf(children);
-		const terminal = neovim(children, "/b");
+		const terminal = terminalPage(children, "/b");
 		const board = orchestratorBoardWidth(agents.rect.width);
 		expect(terminal).toEqual({
-			identity: { kind: "neovim", editorKey: "/b" },
+			identity: { kind: "workspaceTerminal", editorKey: "/b" },
 			rect: {
 				x: agents.rect.x,
 				y: agents.rect.y + ORCHESTRATOR_BOARD_HEADER,
@@ -1451,8 +1523,8 @@ describe("the Orchestrator's Terminal tab", () => {
 		expect(children.indexOf(terminal)).toBeGreaterThan(
 			children.indexOf(agents),
 		);
-		expect(neovim(children, "/a").visible).toBe(false);
-		expect(onScreenNeovim(tab)).toBe("/b");
+		expect(terminalPage(children, "/a").visible).toBe(false);
+		expect(onScreenWorkspaceTerminal(tab)).toBe("/b");
 	});
 
 	it("stays beside a GUI orchestrator's conversation, never under it", () => {
@@ -1465,7 +1537,7 @@ describe("the Orchestrator's Terminal tab", () => {
 			}),
 		});
 		const children = windowLayout(tab);
-		const terminal = neovim(children, "/b").rect;
+		const terminal = terminalPage(children, "/b").rect;
 		const conversation = children.find(
 			(one) => one.identity.kind === "conversations",
 		)!.rect;
@@ -1480,7 +1552,10 @@ describe("the Orchestrator's Terminal tab", () => {
 				boardTerminal: "/b",
 			}),
 		});
-		expect(keyboardChild(editor)).toEqual({ kind: "neovim", editorKey: "/b" });
+		expect(keyboardChild(editor)).toEqual({
+			kind: "workspaceTerminal",
+			editorKey: "/b",
+		});
 		expect(
 			keyboardChild({
 				...editor,
@@ -1491,17 +1566,73 @@ describe("the Orchestrator's Terminal tab", () => {
 
 	it("is not drawn before its page exists, nor with anything but the row's Agent surface", () => {
 		const unmade = input({
-			neovims: ["/a"],
+			workspaceTerminals: ["/a"],
 			state: state({
 				surface: { kind: "agent" },
 				keyboard: "editor",
 				boardTerminal: "/b",
 			}),
 		});
-		expect(onScreenNeovim(unmade)).toBeUndefined();
+		expect(onScreenWorkspaceTerminal(unmade)).toBeUndefined();
 		expect(keyboardChild(unmade)).toEqual({ kind: "shell" });
 		const editor = input({ state: state({ boardTerminal: "/b" }) });
-		expect(onScreenNeovim(editor)).toBe("/a");
-		expect(neovim(windowLayout(editor), "/b").visible).toBe(false);
+		expect(onScreenWorkspaceTerminal(editor)).toBe("/a");
+		expect(terminalPage(windowLayout(editor), "/b").visible).toBe(false);
+	});
+});
+
+describe("the Orchestrator's Editor tab", () => {
+	const editorPage = (children: ReturnType<typeof windowLayout>, id: string) =>
+		children.find(
+			(one) =>
+				one.identity.kind === "editor" && one.identity.workspaceId === id,
+		)!;
+	const tab = (keyboard: "agents" | "editor") =>
+		input({
+			editors: ["w-orch", "w-other"],
+			state: state({
+				surface: { kind: "agent" },
+				keyboard,
+				boardEditor: "w-orch",
+			}),
+		});
+
+	it("lays the row's Workspace's Editor page where the Terminal tab lays its terminal, over the board", () => {
+		const children = windowLayout(tab("agents"));
+		const editor = editorPage(children, "w-orch");
+		expect(editor.visible).toBe(true);
+		expect(editor.rect).toEqual(boardTerminalRect(WINDOW, tab("agents").state));
+		const agents = children.find((one) => one.identity.kind === "agents")!;
+		expect(agents.visible).toBe(true);
+		expect(children.indexOf(editor)).toBeGreaterThan(children.indexOf(agents));
+		// Another Workspace's Editor page stays hidden, and no terminal is on
+		// the board.
+		expect(editorPage(children, "w-other").visible).toBe(false);
+		expect(onScreenWorkspaceTerminal(tab("agents"))).toBeUndefined();
+	});
+
+	it("takes the keys when the editor half has them, and gives them back to the board", () => {
+		expect(keyboardChild(tab("editor"))).toEqual({
+			kind: "editor",
+			workspaceId: "w-orch",
+		});
+		expect(keyboardChild(tab("agents"))).toEqual({ kind: "agents" });
+	});
+
+	it("is not drawn before its page exists, nor with anything but the row's Agent surface", () => {
+		const unmade = input({
+			editors: ["w-other"],
+			state: state({
+				surface: { kind: "agent" },
+				keyboard: "editor",
+				boardEditor: "w-orch",
+			}),
+		});
+		expect(keyboardChild(unmade)).toEqual({ kind: "shell" });
+		const onEditor = input({
+			editors: ["w-orch"],
+			state: state({ boardEditor: "w-orch" }),
+		});
+		expect(editorPage(windowLayout(onEditor), "w-orch").visible).toBe(false);
 	});
 });

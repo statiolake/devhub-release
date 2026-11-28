@@ -44,6 +44,7 @@ export type ShellWindowKind =
 	| "agents"
 	| "pane"
 	| "side"
+	| "editor"
 	| "tooltip";
 
 export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
@@ -61,6 +62,7 @@ export const WINDOW_TITLES: Readonly<Record<ShellWindowKind, string>> = {
 	agents: "DevHub",
 	pane: "DevHub",
 	side: "DevHub",
+	editor: "DevHub",
 	tooltip: "DevHub",
 };
 

@@ -20,10 +20,9 @@
  * the old one is and at its velocity, or faster: position is continuous,
  * and velocity never drops at a retarget, however often it changes.
  *
- * Pure and framework-free: pixel scrolling of Neovim's windows
- * (`neovim/smoothScroll.ts`) lands on a row with it, and a `gui.document`'s
- * scroll (`neovim/documentMotion.ts`) moves on its curves; anything that
- * scrolls to an exact place after a gesture can.
+ * Pure and framework-free: a tmux pane's copy-mode glide
+ * (`grid/scrollGlide.ts`) lands on a row with it; anything that scrolls to
+ * an exact place after a gesture can.
  */
 
 export interface Landing {
@@ -83,7 +82,7 @@ export function land(
  * ease-out cubic `1 - (1 - t)³`, which leaves at three times its mean speed
  * — over `GLIDE_MS` (120 ms) its first 16 ms frame covers 36% of the way,
  * half in 25 ms, 90% in 65 — and only slows from there. A glide taken on
- * mid-way (a notch while the last one glides, the rows Neovim drew coming)
+ * mid-way (a notch while the last one glides, the next rows coming)
  * starts from where it is and at least as fast as it goes: faster than its
  * ease-out would leave, it is shortened so it leaves at its own speed
  * (`3·d / v`), never longer than `ms`. Velocity never drops at a retarget,

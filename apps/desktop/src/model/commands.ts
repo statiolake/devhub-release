@@ -56,6 +56,7 @@
  * | `Cmd+Q V`                   | `toggle_side_area`        |
  * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
  * | `Cmd+Q Cmd+R`               | `show_review`             |
+ * | `Cmd+Q Cmd+E`               | `show_editor`             |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
  * | (palette only)              | `toggle_browser_agents`   |
  * | `Cmd+Q E`                   | `focus_editor`            |
@@ -450,6 +451,7 @@ export type CommandId =
   | "toggle_side_area"
   | "switch_side_tab"
   | "show_review"
+  | "show_editor"
   | "browser_take_over"
   | "toggle_browser_agents"
   | "refresh_repositories"
@@ -715,6 +717,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+r"],
+  },
+  {
+    // The right area's エディタ tab (`docs/editor.md`), and back to the
+    // Agent: `E` with Command, as `Cmd+R` goes to its レビュー. `E`
+    // (Focus Editor) keeps its own.
+    id: "show_editor",
+    label: "Go to the right area's Editor tab, or back to the Agent",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: ["Cmd+e"],
   },
   {
     // Take the browser from an Agent, or hand it back (docs/browser.md).

@@ -10,11 +10,8 @@
  * - the shell's palette (`palette()`): the window, every DevHub page, the
  *   questions' dim;
  * - DevHub's terminals (`terminalPalette()`): the theme's own colours;
- * - the published theme (`themePublication.ts`) and with it the Neovims
- *   DevHub draws (`model/themes/neovimColorscheme.ts`).
- *
- * A VS Code workbench is not told anything: with `editor = "vscode"` it
- * keeps the theme its own settings name.
+ * - the published theme (`themePublication.ts`);
+ * - the Editor's colours (`model/themes/editorRoles.ts`).
  */
 
 import type { TerminalPaletteWire } from "../../ipc/appShell.js";

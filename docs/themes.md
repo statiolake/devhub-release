@@ -4,7 +4,7 @@ DevHub's colours are its own. A theme is a terminal palette, the way Ghostty's
 are — sixteen ANSI colours, the background and foreground, the cursor and the
 text under it, the selection — and everything DevHub paints is derived from
 the one the settings select: the window and every page, the terminals, and
-the Neovims DevHub draws.
+the Editor.
 
 ## Choosing one
 
@@ -21,7 +21,7 @@ once (a notice) and DevHub's own theme is worn for that half. The default is
 `light:DevHub Light,dark:DevHub Dark`.
 
 A change to the file applies at once: the window, the terminals and the
-Neovims are recoloured live. **Theme: Preview…** (the command palette, or
+Editor are recoloured live. **Theme: Preview…** (the command palette, or
 Settings ▸ General ▸ Appearance ▸ Preview Themes…) lists every theme and wears
 the one under the cursor while the list is open; Return keeps it for the
 session and Escape goes back. It writes nothing: `settings.toml` stays the
@@ -70,8 +70,6 @@ palette = [                        # ANSI 0–15: black, red, green, yellow, blu
   "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
   "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
 ]
-neovim_colorscheme = "catppuccin-mocha"   # optional: the theme's own Neovim colorscheme
-neovim_plugin = "catppuccin/nvim"         # optional: the plugin that has it (named in a hint)
 ```
 
 and name it in `[appearance] theme`. One named like a built-in theme replaces
@@ -80,8 +78,9 @@ it. A table DevHub cannot use is refused with its path, as any setting is
 `#rrggbb` / `#rgb`, a palette that is not exactly sixteen colours, a key it
 does not know, a missing `background`, `foreground` or `palette`, or a name
 `appearance.theme` could not spell (one with a comma, or starting `light:` /
-`dark:`), or a `neovim_colorscheme` with a space in it or a `neovim_plugin` that is
-not `owner/repo`.
+`dark:`). `neovim_colorscheme` and `neovim_plugin`, which named a theme's
+own colorscheme for the Neovim DevHub used to host, are retired: a theme that
+still has them loads, the keys are ignored and Settings names them once.
 
 ## What is derived from it
 
@@ -102,104 +101,60 @@ colours) is derived from those in `tokens.css`, as before.
 **The terminals**: the theme's colours as they are.
 
 **The programs in the terminals**: the theme is published as before
-(`DEVHUB_THEME`, `DEVHUB_FZF_COLORS`, `~/.local/state/devhub/theme.json`,
-`User DevhubTheme`; [window-and-pages.md](window-and-pages.md), "Terminal
+(`DEVHUB_THEME`, `DEVHUB_FZF_COLORS`, `~/.local/state/devhub/theme.json`;
+[window-and-pages.md](window-and-pages.md), "Terminal
 programs").
 
-**The Neovims DevHub draws**: a colorscheme generated from the theme
-(`model/themes/neovimColorscheme.ts`), below.
+**The Editor**: VS Code's workbench colours and TextMate token colours
+made from the theme (`model/themes/editorRoles.ts`), below.
 
-## Neovim
+## The Editor's colours
 
-### A theme's own colorscheme
+The Editor (`docs/editor.md`) is Monaco, which is themed the way VS Code is:
+workbench colours by their ids, and token colours by TextMate scopes. A
+DevHub theme is a terminal palette, so the step from one to the other is
+fixed in one place, `editorRoles(theme)` (`model/themes/editorRoles.ts`);
+`monacoTheme.ts` turns that into Monaco's theme (each Monarch token to its
+scope, `MONARCH_SCOPES`, the longest scope that has a colour winning) and
+the page's own colours (the status lines, the tab line, the command line).
 
-A theme made with a Neovim colorscheme of its own is worn as that one, so the
-editor looks as its authors meant: their syntax roles, their UI, their plugin
-groups. The built-in ones that have one (`model/themes/neovimPlugins.ts`),
-listed only where the plugin's palette is the one the theme is:
+**Workbench colours** (`EditorColors`):
 
-| Theme                                         | `:colorscheme`                                        | Plugin                              |
-| --------------------------------------------- | ----------------------------------------------------- | ----------------------------------- |
-| DevHub Dark, DevHub Light                     | `vscode-2026-dark`, `vscode-2026-light`               | `statiolake/vscode-2026-theme.nvim` |
-| TokyoNight (= Night), Night, Storm, Moon, Day | `tokyonight-night`, `-storm`, `-moon`, `-day`         | `folke/tokyonight.nvim`             |
-| Catppuccin Mocha, Macchiato, Frappe, Latte    | `catppuccin-mocha`, `-macchiato`, `-frappe`, `-latte` | `catppuccin/nvim`                   |
-| Kanagawa Wave, Dragon                         | `kanagawa-wave`, `kanagawa-dragon`                    | `rebelot/kanagawa.nvim`             |
-| Rose Pine, Rose Pine Moon, Rose Pine Dawn     | `rose-pine-main`, `rose-pine-moon`, `rose-pine-dawn`  | `rose-pine/neovim`                  |
-| Gruvbox Dark, Gruvbox Light                   | `gruvbox` (it follows `background`, set first)        | `ellisonleao/gruvbox.nvim`          |
-| Nightfox                                      | `nightfox`                                            | `EdenEast/nightfox.nvim`            |
+| VS Code id | From |
+| --- | --- |
+| `editor.background`, `editor.foreground` | the theme's background and foreground |
+| `editor.lineHighlightBackground` | background → foreground, 7% (OKLab): a step without a new hue |
+| `editor.selectionBackground` | the theme's selection, while the text reads on it at 3.5:1; else the ground tinted toward a bluish foreground |
+| `editor.findMatchHighlightBackground` | yellow mixed 30% into the ground, the text kept |
+| `editor.findMatchBackground` | orange (the match being typed toward) |
+| `editor.rangeHighlightBackground` | blue (a yank's flash) |
+| `editorCursor.foreground`, `editorCursor.background` | the theme's `cursor` and `cursor_text` |
+| `editorLineNumber.foreground` | the comment colour 30% toward the background; the current line's is the foreground |
+| `editorWhitespace.foreground`, `editorIndentGuide.*` | 18% (the active guide 28%) |
+| `editorBracketMatch.background` | 20% |
+| `editorGroup.border` | 28%: between windows, around the command line |
+| `statusBar.*` | 13%, the foreground on it: the current window's status line and tab page |
+| `tab.inactive*` | 7%, the comment colour on it: every other window's and tab page |
+| `focusBorder` | blue |
+| `editorError.foreground`, `editorWarning.foreground` | red, yellow |
 
-A custom theme names its own with `neovim_colorscheme` (and `neovim_plugin`
-for the hint). DevHub sets `background` and the terminal colours from the
-theme and runs `:colorscheme <name>`. With lazy.nvim the plugin can be
-`lazy = true`: lazy loads a colorscheme plugin when `:colorscheme` asks for one
-of its colorschemes (its `ColorSchemePre` handler), so listing several costs
-nothing at startup:
+**Token colours** (TextMate scopes, a rule matching a scope and every scope
+under it):
 
-```lua
-{ 'statiolake/min-theme.nvim', lazy = true },
-```
-
-Where it is not installed, the generated colorscheme below is worn instead and
-DevHub says once per Neovim which plugin would be worn. Why not install it for
-you? A Neovim's plugins are its config's to choose; DevHub only names one.
-
-### How it is worn
-
-DevHub applies the theme's own colorscheme, or the generated one named
-`devhub`, to every Neovim it draws — the managed one and each terminal's
-`nvim` — when it attaches and again on every theme change, **unless the
-person's config has chosen another colorscheme** (`g:colors_name` set to
-anything but `devhub` or the colorscheme DevHub itself put on,
-`g:devhub_colorscheme`). A `colorscheme tokyonight` in your config wins and is
-never painted over; with none, or with devhub.nvim's own `devhub`, DevHub's is
-worn. A theme's own colorscheme already worn is not redone when the same theme
-is told again. It is applied the way a colorscheme file
-applies itself (`highlight clear`, `background`, every group,
-`g:terminal_color_0`…`15`, `g:colors_name = 'devhub'`) and ends with the
-`ColorScheme` event, so your `ColorScheme` autocommands (a status line built
-from `StatusLine`, `hi link FloatBorder NormalFloat`) run on it as on any
-other. It runs after `User DevhubTheme`, so a plugin that recolours on that
-event is drawn over.
-
-Why not opt-in (`colorscheme devhub` in your config)? A Neovim DevHub draws
-should match the window around it without configuration, the way the terminal
-does; and a config that already names a colorscheme keeps it. Why not a
-`colors/devhub.lua` file? A Neovim on an SSH host has no DevHub files; the
-table travels over the RPC socket DevHub already holds. The same table is in
-`theme.json` (`neovim`), so a Neovim DevHub does not draw can apply it too.
-
-### Roles
-
-Reference schemes, read from their source: Neovim's default (0.10+,
-`highlight_group.c`) and its `vim` colorscheme, tokyonight, catppuccin,
-kanagawa, gruvbox (ellisonleao), onedark (navarasu), nightfox, base16 (RRethy's
-base16-nvim and mini.base16) and mini.hues. "n/9" counts the nine families.
-
-| Role                   | From                                                                       | Why                                                                                                                                                                |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| keyword                | magenta (5)                                                                | 6/9: tokyonight, catppuccin, kanagawa, onedark, nightfox, base16. gruvbox is red; Neovim and mini.hues use the foreground in bold                                  |
-| function               | blue (4)                                                                   | 7/9; gruvbox green, Neovim cyan                                                                                                                                    |
-| type                   | yellow (3)                                                                 | 5/9: catppuccin, onedark, gruvbox, nightfox, base16                                                                                                                |
-| string                 | green (2)                                                                  | 9/9                                                                                                                                                                |
-| constant, number       | orange, made half-way between red and yellow in OKLCH                      | 6/9 use an orange; ANSI has none                                                                                                                                   |
-| special                | cyan (6): escapes, regexps, built-in types and functions                   | Neovim's default links `@type.builtin`, `@function.builtin` and escapes to `Special`, which it, base16 and mini.hues make cyan                                     |
-| variable               | the foreground                                                             | 9/9                                                                                                                                                                |
-| field, property        | blue mixed 45% toward the foreground                                       | the families split; blue-ish is the largest group (catppuccin's lavender, nightfox, gruvbox). Mixed so it is not read as a function                                |
-| parameter              | red mixed 45% toward the foreground                                        | split again; catppuccin's maroon and onedark's red. Mixed so it is not read as an error                                                                            |
-| `self`, `this`         | red (1)                                                                    | tokyonight, catppuccin, onedark, nightfox                                                                                                                          |
-| operator, punctuation  | the foreground 25% toward the background                                   | Neovim, mini.hues, nightfox, onedark: the foreground or a quieter grey                                                                                             |
-| `Identifier`           | as field                                                                   | Vim's own syntax files (TypeScript's, without Tree-sitter) put `const` / `let` there; Neovim's default and gruvbox make it blue                                    |
-| comment                | ANSI 8 (bright black), italic                                              | the terminal's own "dim" colour; italic in tokyonight, catppuccin, kanagawa, gruvbox. The foreground half-way to the background when ANSI 8 is not between the two |
-| line numbers           | the comment 30% toward the background                                      | quieter than comments, as every family has them                                                                                                                    |
-| floats, menu           | the background 0.035 toward its edge (darker when dark)                    | where Neovim's default, tokyonight, catppuccin and mini.hues put floats; toward the foreground (7%) when the background is already black or white                  |
-| cursor line            | background → foreground, 7% (OKLab)                                        | a step without a new hue, mini.hues' `bg_mid` idea                                                                                                                 |
-| status line            | 13%                                                                        |                                                                                                                                                                    |
-| matching bracket       | 20%, bold                                                                  | Neovim's default: a grey ground, bold                                                                                                                              |
-| Visual, menu selection | the theme's selection; else the ground tinted toward a bluish foreground   | a terminal's selection may assume the text is recoloured (Catppuccin's is); used only when the foreground reads on it at 3.5:1                                     |
-| search                 | yellow mixed 30% into the ground, the text kept                            | yellow in Neovim, gruvbox, onedark, base16                                                                                                                         |
-| current match          | orange, filled, the ground as ink, bold                                    | tokyonight, onedark, gruvbox, base16                                                                                                                               |
-| diagnostics            | error red, warn yellow, info cyan, hint blue, ok green                     | Neovim's default levels. Virtual text on its colour mixed 10% into the ground (tokyonight, catppuccin); undercurl with `sp`                                        |
-| diffs                  | green / red / blue mixed 18% / 14% / 12% into the ground; changed text 30% | backgrounds, so the syntax stays; tokyonight's tints                                                                                                               |
+| Scope | From | Why |
+| --- | --- | --- |
+| `comment` | ANSI 8 (bright black), italic | the terminal's own "dim" colour, used when it sits between the ground and the text, else the foreground half-way to the background |
+| `keyword`, `storage`, `entity.name.tag`, `markup.heading` | magenta (5); in a grey theme the foreground in bold | Dark+, One Dark Pro, Tokyo Night and Catppuccin agree |
+| `keyword.operator`, `punctuation` | the foreground 25% toward the background | quieter than the words |
+| `string` | green (2) | every family |
+| `constant.character.escape`, `string.regexp`, `meta.annotation`, `meta.preprocessor` | cyan (6) | |
+| `constant.numeric`, `constant.language`, `constant` | orange, made half-way between red and yellow in OKLCH | ANSI has none |
+| `entity.name.type`, `support.type`, `entity.name.namespace` | yellow (3) | |
+| `entity.name.function`, `support.function` | blue (4) | |
+| `variable` | the foreground | |
+| `variable.language` (`this`, `self`), `support.variable` | red (1) | |
+| `entity.other.attribute-name`, `variable.other.property` | blue mixed 45% toward the foreground | so it is not read as a function |
+| `invalid` | red | |
 
 Every text role reaches 4.5:1 on the background (WCAG AA), comments 3:1,
 line numbers 2.2:1: a colour that does not is moved in lightness only, hue and
@@ -209,16 +164,6 @@ with no hue in a theme whose others have one, or a copy of an earlier slot, is g
 theme's typical lightness and chroma. A theme that is grey throughout stays
 grey, and keywords are told by weight instead.
 
-### Groups
-
-Every group a colorscheme usually sets, most as links so overriding one group
-carries to the rest: the editor (`Normal`, floats, `Pmenu*`, `StatusLine*`,
-`WinSeparator`, `CursorLine`, `Visual`, `Search`, `CurSearch`, `MatchParen`,
-`LineNr`, `Folded`, `NonText`, …), legacy syntax, the Tree-sitter captures
-that should not simply be their legacy group (`@variable*`, `@property`,
-`@type.builtin`, `@markup.*`, `@diff.*`, `@tag*`, …), LSP semantic tokens
-where Neovim's default links fall short (`@lsp.type.variable` cleared so
-Tree-sitter's finer captures show, `defaultLibrary` to the built-in captures,
-`unresolvedReference` as an error undercurl), diagnostics and diffs. No
-plugin's groups: DevHub knows Neovim, not the plugins; a plugin's groups link
-to these by its own defaults. The full table is `neovimColorscheme()`.
+A Neovim run in a terminal wears its own colorscheme; the theme reaches it
+only as any terminal program's does (the `DEVHUB_THEME*` variables and
+`theme.json`, above). DevHub no longer pushes a colorscheme into one.

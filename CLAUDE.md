@@ -17,7 +17,7 @@
   server. Never launch a DevHub (Electron) by hand with the inherited
   environment: it joins that server and its startup sweep can kill the
   person's sessions and your own shell (seen as exit 137). Isolate it as
-  `apps/desktop/test/stability/app.mjs` does: drop `TMUX*`, `CLAUDE*`,
+  `apps/desktop/test/harness/app.mjs` does: drop `TMUX*`, `CLAUDE*`,
   `NVIM*`, and point `HOME`, `XDG_*_HOME` and `TMUX_TMPDIR` at a scratch
   directory (plus its own `--user-data-dir`). The test stages already do this.
 - See `CONTRIBUTING.md` (Local checks) and `docs/ci.md` for what runs where.

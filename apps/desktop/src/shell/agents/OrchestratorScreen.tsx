@@ -152,11 +152,15 @@ export { NAV_MS } from "./navStack";
  */
 export type { BoardTab } from "./orchestratorMemory";
 
-/** The tabs, in their order on screen: the plan, the terminal. */
+/** The tabs, in their order on screen: the plan, the terminal, the Editor. */
 const TABS: readonly { readonly tab: BoardTab; readonly label: string }[] = [
   { tab: "graph", label: "Graph" },
   { tab: "terminal", label: "Terminal" },
+  { tab: "editor", label: "Editor" },
 ];
+
+/** A tab main lays a page of its own over (the terminal's, the Editor's). */
+const laidOver = (tab: BoardTab) => tab === "terminal" || tab === "editor";
 
 export function OrchestratorBoard({
   snapshot,
@@ -198,8 +202,8 @@ export function OrchestratorBoard({
   }, []);
   // A tab chosen is the same place, showing another page: the entry on
   // screen is written over (`orchestratorHistory.ts`). Main reads the
-  // model's view, so the Terminal tab's view is laid over its body and the
-  // keys go into it (`LayoutState.boardTerminal`).
+  // model's view, so the Terminal or Editor tab's view is laid over its body
+  // and the keys go into it (`LayoutState.boardTerminal`, `boardEditor`).
   const choose = useCallback(
     (next: BoardTab) => {
       show(next);
@@ -254,8 +258,8 @@ export function OrchestratorBoard({
       focusAgentPane();
       return;
     }
-    if (half === "toggle" && shown.current.tab === "terminal") {
-      shown.current.choose("terminal");
+    if (half === "toggle" && laidOver(shown.current.tab)) {
+      shown.current.choose(shown.current.tab);
       return;
     }
     focusBoard(board, lastOnBoard.current);
@@ -311,11 +315,11 @@ export function OrchestratorBoard({
                 aria-controls={`orchestrator-panel-${one.tab}`}
                 tabIndex={tab === one.tab ? 0 : -1}
                 onClick={() => {
-                  // The Terminal tab, even when it is the one shown: choosing
-                  // it is the keys put in it, and the press on it (in the
-                  // header) has just taken them out (main's `paneFocused`).
-                  if (tab !== one.tab || one.tab === "terminal")
-                    choose(one.tab);
+                  // The Terminal or Editor tab, even when it is the one
+                  // shown: choosing it is the keys put in it, and the press
+                  // on it (in the header) has just taken them out (main's
+                  // `paneFocused`).
+                  if (tab !== one.tab || laidOver(one.tab)) choose(one.tab);
                 }}
               >
                 {one.label}
@@ -343,6 +347,8 @@ export function OrchestratorBoard({
       </header>
       {tab === "terminal" ? (
         <TerminalPage snapshot={snapshot} />
+      ) : tab === "editor" ? (
+        <EditorPage snapshot={snapshot} />
       ) : (
         <StackPage
           pane={section}
@@ -437,9 +443,8 @@ function BoardDivider({
  * The Terminal tab's body: the hole main lays the Orchestrator row's
  * Workspace's terminal page into (`boardTerminalRect` in
  * `main/shell/windowLayout.ts`) — the same page, attached to the same `ws-`
- * tmux session, as that Workspace's editor area, so tmux control mode, the
- * Neovim GUI over its panes, `devhub <file>`, copy and links are all its
- * own. What is drawn here is only seen until that view is over it.
+ * tmux session, as that Workspace's editor area, so tmux control mode,
+ * copy and links are all its own. What is drawn here is only seen until that view is over it.
  */
 function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
   const id = snapshot.orchestratorWorkspaceId;
@@ -461,6 +466,39 @@ function TerminalPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
         {workspace === undefined
           ? "Opening the orchestrator's folder…"
           : `${workspace.root} Connecting…`}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The Editor tab's body: the hole main lays the Orchestrator row's
+ * Workspace's Editor page into (`boardEditor`, the Terminal tab's rectangle
+ * in `main/shell/windowLayout.ts`) — the same page as that Workspace's
+ * エディタ tab beside an Agent (`docs/editor.md`), so its buffers and windows
+ * are one. A file of the orchestrator's folder opens here (`docs/orchestrator.md`).
+ * What is drawn here is only seen until that view is over it.
+ */
+function EditorPage({ snapshot }: { readonly snapshot: AppSnapshot }) {
+  const id = snapshot.orchestratorWorkspaceId;
+  const workspace =
+    id === undefined
+      ? undefined
+      : snapshot.workspaces.find((one) => one.id === id);
+  return (
+    <div
+      className="orchestrator-stage orchestrator-terminal"
+      // The Workspace's Editor page is laid over it (`popups.ts`).
+      data-laid-over=""
+      role="tabpanel"
+      id="orchestrator-panel-editor"
+      aria-labelledby="orchestrator-tab-editor"
+      data-workspace-id={workspace?.id}
+    >
+      <p className="orchestrator-lane-empty">
+        {workspace === undefined
+          ? "Opening the orchestrator's folder…"
+          : `${workspace.root} Opening the Editor…`}
       </p>
     </div>
   );

@@ -26,16 +26,12 @@ export interface DevhubProduct {
 	 * what it runs and delivers is in `out/`, and nothing is downloaded.
 	 *
 	 * `tools` is DevHub's own release (`scripts/build_tools.py`) holding tmux
-	 * and bash; `nvim`, `node`, `rg` and `fd` are upstream's.
+	 * and bash.
 	 */
 	readonly toolsVersion?: string;
 	readonly tmuxVersion?: string;
 	/** The bash Claude Code runs in: delivered to hosts, and in the app here (`out/bash`). */
 	readonly bashVersion?: string;
-	readonly nvimVersion?: string;
-	readonly nodeVersion?: string;
-	readonly rgVersion?: string;
-	readonly fdVersion?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
 	readonly dockerPath?: string;
 	readonly devcontainerPath?: string;

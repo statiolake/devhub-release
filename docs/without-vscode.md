@@ -2,8 +2,8 @@
 
 DevHub began as a patched VS Code: the `vscode` submodule, DevHub's patches
 and overlay on it, and DevHub's main process booted inside VS Code's. Its
-editor is Neovim now, drawn by DevHub over each Workspace's terminal, so VS
-Code was deleted: DevHub builds, tests, packages and runs without it.
+editor is DevHub's own now (the Monaco-based Editor, `docs/editor.md`), so
+VS Code was deleted: DevHub builds, tests, packages and runs without it.
 
 **To look at or restore the VS Code code**, check out the commit before the
 removal — every file (the submodule pointer, `patches/`, `extensions/`, the
@@ -43,11 +43,12 @@ VS Code deleted"; the submodule entry went in "Remove the vscode submodule".
 
 ### `editor`: retired
 
-Neovim is the only editor, so there is nothing to choose. `general.editor`
+DevHub has one editor, its own, so there is nothing to choose.
+`general.editor`
 is in `RETIRED_KEYS` (`model/config.ts`): a `settings.toml` that still says
 `editor = "vscode"` or `"neovim"` loads, the key is ignored, Settings names it
-once, and the next save drops it. Accepting `"neovim"` while rejecting
-`"vscode"` would keep a setting whose only valid value is the default.
+once, and the next save drops it. The Neovim DevHub used to host in its
+place is gone too (`docs/editor.md`).
 
 ## User data
 

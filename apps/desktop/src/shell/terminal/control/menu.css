@@ -21,7 +21,7 @@
     var(--terminal-foreground, currentColor) 38%,
     transparent
   );
-  /* The item the keys are on: the selection's colour, Neovim's Visual. */
+  /* The item the keys are on: the selection's colour. */
   --menu-chosen: var(
     --terminal-selection,
     color-mix(

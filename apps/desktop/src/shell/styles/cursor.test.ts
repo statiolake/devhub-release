@@ -121,3 +121,59 @@ describe("the pointer", () => {
     ).toEqual(["default"]);
   });
 });
+
+/*
+ * The Editor page (`editor/page/editor.css`, `docs/editor.md` "DevHub's UI
+ * rules"): Monaco's stylesheets bring the hand over what they draw as
+ * controls. The page wears tokens.css like every page, and editor.css gives
+ * every one of Monaco's hands back what it inherits — the arrow — with a
+ * selector that outranks Monaco's own.
+ */
+describe("the pointer on the Editor page", () => {
+  const MONACO = join(SRC, "../node_modules/monaco-editor/esm");
+  const EDITOR_CSS = "editor/page/editor.css";
+
+  /** Every selector of Monaco's that sets the hand (nested CSS, a widget the page never loads, aside). */
+  function monacoHands(): string[] {
+    const hands = new Set<string>();
+    for (const path of stylesheets(MONACO)) {
+      for (const rule of rules(readFileSync(path, "utf8"))) {
+        if (cursorOf(rule.body) !== "pointer") continue;
+        for (const one of rule.selector.split(",")) {
+          const selector = one.trim();
+          // CSS nesting (only the multi-diff editor's, which the page does
+          // not load) reads as a declaration and a `&` here.
+          if (selector.includes(";") || selector.startsWith("&")) continue;
+          hands.add(selector);
+        }
+      }
+    }
+    return [...hands];
+  }
+
+  it("is the arrow over every control Monaco draws: each of its hands is reset", () => {
+    const css = rules(read(EDITOR_CSS));
+    const resets = css.filter((rule) => cursorOf(rule.body) === "inherit");
+    const hands = monacoHands();
+    expect(hands.length).toBeGreaterThan(20);
+    for (const hand of hands) {
+      const reset = resets.some(
+        (rule) =>
+          rule.selector.startsWith(".devhub-editor-page") &&
+          rule.selector.includes(hand),
+      );
+      expect(reset, hand).toBe(true);
+    }
+  });
+
+  it("wears tokens.css, and sets no hand or arrow of its own", () => {
+    expect(read("editor/page/main.tsx")).toContain(
+      'import "../../shell/styles/tokens.css";',
+    );
+    const own = rules(read(EDITOR_CSS)).filter((rule) => {
+      const cursor = cursorOf(rule.body);
+      return cursor === "pointer" || cursor === "default";
+    });
+    expect(own).toEqual([]);
+  });
+});

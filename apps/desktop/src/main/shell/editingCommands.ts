@@ -108,6 +108,15 @@ function isShellChrome(surfaceUrl: string): boolean {
 }
 
 /**
+ * The Editor page (`editor.html#<workspace id>`, `docs/editor.md` "Keys:
+ * what reaches Monaco"): DevHub's own Vim, which takes Cmd+Z, Cmd+C, Cmd+X
+ * and Cmd+A as keys (`<D-z>` and friends).
+ */
+function isEditorPage(surfaceUrl: string): boolean {
+	return surfaceUrl.startsWith(`${SHELL_ORIGIN}/editor.html`);
+}
+
+/**
  * What this keystroke means on this surface, or nothing.
  *
  * Nothing is the answer for every key on a surface that is not DevHub's own
@@ -118,7 +127,6 @@ function isShellChrome(surfaceUrl: string): boolean {
 export function editingCommandFor(
 	surfaceUrl: string,
 	stroke: KeyStroke,
-	inNeovim = false,
 ): EditingCommand | undefined {
 	if (!isShellChrome(surfaceUrl)) return undefined;
 	if (!stroke.command || stroke.option || stroke.control) return undefined;
@@ -131,12 +139,10 @@ export function editingCommandFor(
 			one.key.toLowerCase() === stroke.key?.toLowerCase() &&
 			(one.shift ?? false) === stroke.shift,
 	);
-	// A Neovim drawn over a terminal pane, with the page's keys, is a whole
-	// editor with its own keys: Cmd+C, Cmd+X, Cmd+A and Cmd+Z reach it as `<D-c>` and
-	// friends, which Neovim maps (`neovimUi.ts`) — yank the selection, select
-	// all, undo. Paste stays a command: the page hands the pasted text to
-	// `nvim_paste`, which pastes it as one undoable change in any mode.
-	if (command && inNeovim && command.role !== "paste") {
+	// The Editor page is a whole editor with its own keys: Cmd+C, Cmd+X,
+	// Cmd+A and Cmd+Z are its Vim's. Paste stays a command: the page takes
+	// the DOM `paste` event.
+	if (command && isEditorPage(surfaceUrl) && command.role !== "paste") {
 		return undefined;
 	}
 	return command;

@@ -10,10 +10,9 @@
  * button inherits it (a control does not, unless told). It is turned off —
  * `no-autospace` and `space-all` — by:
  *
- * - every rule that sets a monospace face (`--font-mono`, the Neovim grid's
- *   `--nvim-grid-font`), and the browser's `code, kbd, pre, samp`: code
- *   blocks, inline code, diffs, command output, the permission prompt's
- *   command, Neovim's DOM text on its grid;
+ * - every rule that sets a monospace face (`--font-mono`), and the
+ *   browser's `code, kbd, pre, samp`: code blocks, inline code, diffs,
+ *   command output, the permission prompt's command;
  * - paths and URLs drawn as text or links.
  *
  * Whether the spacing is actually drawn is `autospace.test.ts`'s, in
@@ -62,10 +61,10 @@ const OFF =
 const INHERITED =
   /text-autospace:\s*inherit;[\s\S]*text-spacing-trim:\s*inherit;/;
 
-// A monospace face — perhaps behind the Neovim page's icon font (its
+// A monospace face — perhaps behind the grid's icon font (its
 // `unicode-range` is the Nerd Font icons only) — in `font-family` or `font`.
 const MONO_FACE =
-  /(?:font-family:\s*(?:"DevHub Nerd Symbols",\s*)?|(?<![-\w])font:[^;]*)var\(--(?:font-mono|nvim-grid-font)\)/;
+  /(?:font-family:\s*(?:"DevHub Nerd Symbols",\s*)?|(?<![-\w])font:[^;]*)var\(--font-mono\)/;
 
 // A rule whose subject is `code`, `kbd`, `pre` or `samp`: the browser's own
 // rule for them (`tokens.css`) already turns it off, whatever face this one

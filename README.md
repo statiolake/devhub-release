@@ -2,7 +2,7 @@
 
 DevHub is a workspace- and agent-centred development environment for macOS,
 built terminal-first: every Workspace is its tmux session, and the editor is
-Neovim, drawn by DevHub over the terminal it runs in. It is an Electron app of
+DevHub's own, a Monaco-based editor with Vim's keys beside each Agent. It is an Electron app of
 its own; it used to be built inside a patched VS Code, and that is gone
 ([docs/without-vscode.md](docs/without-vscode.md)).
 
@@ -30,7 +30,7 @@ and one main surface on the right.
 │ Scratch       │                       │              │
 │               │                       │              │
 │ ▼ foo         │  Workspace terminal   │  Agent pane  │
-│    Claude 1 ● │  (+ its Neovims)      │              │
+│    Claude 1 ● │                       │              │
 │    Codex  2 ○ │                       │              │
 │ ▼ bar         │                       │              │
 │    Claude 1 ● │                       │              │
@@ -39,8 +39,7 @@ and one main surface on the right.
 
 There is no activity switcher, no subtitle strip and no status bar. A
 Workspace **is** its terminal — its `ws-` tmux session — full width and full
-height, with every Neovim in it drawn by DevHub's GUI over its pane; the
-sidebar's one control collapses it to an icon rail.
+height; the sidebar's one control collapses it to an icon rail.
 
 The left pane selects what you are working on, and that is the whole selection:
 
@@ -111,12 +110,11 @@ called "Scratch", with the real folder in its tooltip and its accessible name; `
 
 ## Subsystems
 
-**Editor** — Neovim. A Workspace's editor area is its terminal, and every
-Neovim in it — `nvim` typed in any DevHub terminal, `git commit`'s, and the
-`devhub-nvim` window files DevHub is asked to open go to — is DevHub's own GUI
-drawn over its tmux pane: Neovim's UI protocol drawn natively, with GUI
-windows that live inside Neovim windows. See
-[`docs/neovim-editor.md`](docs/neovim-editor.md).
+**Editor** — DevHub's own, on Monaco, with Vim's keys, in the right area's
+エディタ tab beside an Agent. Every file DevHub is asked to open goes there:
+`devhub <file>` (and `devhub --wait`, as `EDITOR` for `git commit`), a
+conversation's file link, the Review tab's エディタで開く. `nvim` is an
+ordinary program in a terminal. See [`docs/editor.md`](docs/editor.md).
 
 **Agents** — an Agent is a tmux session, with no runtime in between. It lives
 on DevHub's own tmux socket, carries DevHub's own markers, and is attached by
@@ -132,7 +130,7 @@ conversation itself. See [`docs/agent-gui.md`](docs/agent-gui.md).
 the same build an SSH host is given), never the `tmux` on your PATH, which
 DevHub's panes also find first ([`docs/terminal-mode.md`](docs/terminal-mode.md),
 "DevHub's tmux"). DevHub is the clipboard of what runs in it: a yank in
-Neovim, a `pbcopy` or `xclip` in a host's pane, a program's OSC 52 land on
+a Neovim in a pane, a `pbcopy` or `xclip` in a host's pane, a program's OSC 52 land on
 this Mac's ([`docs/clipboard.md`](docs/clipboard.md)). One persistent session per Workspace — Scratch is one.
 It is what the Workspace shows, so quitting DevHub does not end it. Each tmux server also has an anchor session
 named `scratch`, which the bootstrap creates with the server so it carries
@@ -145,11 +143,10 @@ for (which is also what happens to the old folderless Scratch's terminal).
 One Electron app (`apps/desktop`), on npm's Electron at the version
 `apps/desktop/package.json` pins. Main is `src/main/main.ts`; the pages are
 React, built by Vite; the work that would hold main up runs in utility
-processes (the process host, the pty host with node-pty, the Neovim host, the
-conversation engine) — see [docs/process-model.md](docs/process-model.md) and
+processes (the process host, the pty host with node-pty, the conversation engine) — see [docs/process-model.md](docs/process-model.md) and
 [docs/window-and-pages.md](docs/window-and-pages.md).
 
-DevHub runs only the binaries it bundles or delivers — Neovim, bash, tmux,
+DevHub runs only the binaries it bundles or delivers — bash, tmux,
 the `devhub` command, Electron's Node — never a `node`, `bash` or `tmux` that
 happens to be installed; what it does run of the system's or the person's
 (`/bin/sh`, ssh, git) is listed with the reason in
@@ -519,7 +516,7 @@ terminal_idle_seconds = 5   # a Workspace row wears the Agents' working mark whi
 [appearance]
 theme = "light:DevHub Light,dark:DevHub Dark"
                             # the colour theme DevHub wears: its window, its
-                            # terminals and the Neovims it draws. One name for
+                            # terminals and its Editor. One name for
                             # both appearances, or light:<name>,dark:<name>
                             # (`mode` picks; auto is the OS's). 267 built-in
                             # themes (iTerm2-Color-Schemes, as Ghostty ships
@@ -543,7 +540,7 @@ mac_option_is_meta = false  # macOS Option in DevHub's terminals: false types th
                             # false.
                             # Settings > Terminal. See docs/terminal-mode.md.
 remote_clipboard_read = true  # programs on SSH hosts may read this Mac's clipboard
-                            # (a host Neovim's "+p, pbpaste, xclip -o there); false
+                            # (pbpaste, xclip -o, tmux's paste there); false
                             # refuses them, copies still arrive. docs/clipboard.md.
 
 [scratch]

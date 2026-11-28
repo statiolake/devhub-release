@@ -4,16 +4,14 @@
  *
  * It *publishes* the theme — its name, its kind, and the sixteen ANSI colours
  * with the background, foreground, cursor and selection its own terminals
- * were given — for a person's config to use (fzf, a shell prompt, a Neovim
- * DevHub does not draw). Three channels carry the same
- * value (`main/shell/themePublication.ts` sends it):
+ * were given — for a person's config to use (fzf, a shell prompt, an
+ * editor). Two channels carry the same value
+ * (`main/shell/themePublication.ts` sends it):
  *
  * - **the environment** of every new pane (`themeEnvironment`), stated in each
  *   DevHub tmux server's global environment;
  * - **a file** (`themeFileText`, at `themeFilePath`), rewritten atomically on
- *   every change, for programs already running to watch;
- * - **the managed Neovim**, told over msgpack-rpc (`g:devhub_theme`, then
- *   `User DevhubTheme`).
+ *   every change, for programs already running to watch.
  *
  * This module is the value and its spellings, with nothing to do with how they
  * are delivered. The documented interface is `docs/window-and-pages.md`,
@@ -24,10 +22,6 @@ import { join } from "node:path";
 import type { TerminalPaletteWire } from "../ipc/appShell.js";
 import type { ProfileLocations } from "./profile.js";
 import { themeKindOf, type Theme, type ThemeKind } from "./themes/theme.js";
-import {
-  neovimColorscheme,
-  type NeovimColorscheme,
-} from "./themes/neovimColorscheme.js";
 
 /** `dark` or `light`, by the theme's background. */
 export type PublishedThemeKind = ThemeKind;
@@ -48,7 +42,7 @@ export interface PublishedThemeColors {
 /** The value itself, as `theme.json` holds it. */
 export interface PublishedTheme {
   /** The format of this object; a reader may refuse one it does not know. */
-  readonly version: 1;
+  readonly version: 2;
   /** What `[appearance] theme` names it by. */
   readonly name: string;
   readonly kind: PublishedThemeKind;
@@ -57,15 +51,6 @@ export interface PublishedTheme {
   /** True while a theme is only being worn for this session (Theme: Preview…). */
   readonly temporary: boolean;
   readonly colors: PublishedThemeColors;
-  /**
-   * DevHub's Neovim colorscheme for the theme (`themes/neovimColorscheme.ts`):
-   * `background`, every highlight group as an `nvim_set_hl` spec, and the
-   * sixteen terminal colours; with `colorscheme` and `plugin` when the theme
-   * has a Neovim colorscheme of its own, which is worn instead where it is
-   * installed. DevHub applies it to the Neovims it draws; a Neovim it does
-   * not draw can apply the same from `theme.json`.
-   */
-  readonly neovim: NeovimColorscheme;
   /** A ready `fzf --color=` value. */
   readonly fzf: string;
 }
@@ -233,21 +218,12 @@ export function publishedThemeOf(source: PublishedThemeSource): PublishedTheme {
   const colors = publishedColorsOf(source.terminal);
   const kind = themeKindOf(source.theme);
   return {
-    version: 1,
+    version: 2,
     name: source.theme.name,
     kind,
     background: kind,
     temporary: source.temporary,
     colors,
-    neovim: {
-      ...neovimColorscheme(source.theme),
-      ...(source.theme.neovimColorscheme === undefined
-        ? {}
-        : { colorscheme: source.theme.neovimColorscheme }),
-      ...(source.theme.neovimPlugin === undefined
-        ? {}
-        : { plugin: source.theme.neovimPlugin }),
-    },
     fzf: fzfColorsOf(colors),
   };
 }

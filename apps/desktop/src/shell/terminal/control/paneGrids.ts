@@ -1,9 +1,8 @@
 /**
- * The control client's news (`ipc/terminalControl.ts`) as the Neovim
- * editor's painter takes it (`../../neovim/painter.ts`): one grid per tmux
- * pane, placed at the pane's rectangle in the window, and the panes' styles
- * as highlights. One painter, one font measurement and one baseline for
- * Neovim and the terminal alike (`docs/terminal-mode.md`, "The font, once").
+ * The control client's news (`ipc/terminalControl.ts`) as the grid painter
+ * takes it (`../../grid/painter.ts`): one grid per tmux pane, placed at the
+ * pane's rectangle in the window, and the panes' styles as the grids'
+ * styles.
  *
  * Pure: the surface (`ControlTerminalSurface.tsx`) owns the painter.
  */
@@ -22,16 +21,16 @@ import type {
   WindowInfo,
 } from "../../../ipc/terminalControl";
 import { copySelectionSpans } from "../../../ipc/terminalControl";
-import { mixColors } from "../../neovim/painter";
-import { borders as traceBorders, type BorderLine } from "../../neovim/chrome";
+import { mixColors } from "../../grid/painter";
+import { borders as traceBorders, type BorderLine } from "../../grid/borders";
 import {
   emptyChanges,
-  initialUiState,
+  initialGridState,
   type GridBox,
   type HlAttr,
-  type NeovimUiState,
-  type RedrawChanges,
-} from "../../neovim/redraw";
+  type GridState,
+  type GridChanges,
+} from "../../grid/state";
 
 const UNDERLINES: Readonly<Record<number, keyof HlAttr>> = {
   1: "underline",
@@ -42,7 +41,7 @@ const UNDERLINES: Readonly<Record<number, keyof HlAttr>> = {
 };
 
 /**
- * A pane's style as a Neovim highlight. `defaults` are the terminal's own
+ * A pane's style as a grid style. `defaults` are the terminal's own
  * colours, which hidden and faint text are drawn against.
  */
 export function hlOf(
@@ -73,7 +72,7 @@ export function hlOf(
 export const gridOf = (pane: number): number => pane + 2;
 
 export interface ControlView {
-  readonly state: NeovimUiState;
+  readonly state: GridState;
   cols: number;
   rows: number;
   session: string;
@@ -119,7 +118,7 @@ export interface ControlView {
   /**
    * The rows a pane's copy mode scrolled (down positive) whose picture has
    * not come yet: the next frame of the pane is its new view, and goes
-   * with them to the painter (`RedrawChanges.scrolled`), which slides it in
+   * with them to the painter (`GridChanges.scrolled`), which slides it in
    * from where the old one was (`smoothScroll.ts`).
    */
   readonly copyShift: Map<number, number>;
@@ -149,7 +148,7 @@ export interface ControlView {
   readonly wrapped: Map<number, Set<number>>;
   /** Cells of a grid drawn in another look (a selection), and their own hl. */
   readonly overrides: Map<number, Map<number, number>>;
-  /** The selection's colour (Neovim's Visual, the theme's selection). */
+  /** The selection's colour (the theme's selection). */
   selection: number;
   /** The `display-menu` open now. */
   menu: Omit<Extract<ControlToPage, { kind: "menu" }>, "kind"> | undefined;
@@ -175,7 +174,7 @@ export function newControlView(fallback: {
   background: number;
 }): ControlView {
   return {
-    state: initialUiState({ ...fallback, special: fallback.foreground }),
+    state: initialGridState({ ...fallback, special: fallback.foreground }),
     cols: 0,
     rows: 0,
     session: "",
@@ -232,7 +231,7 @@ function applyFrame(
   owner: string,
   id: number,
   frame: VtFrame,
-  changes: RedrawChanges,
+  changes: GridChanges,
 ): void {
   // A popup's cells stand on the popup's ground, not the panes'.
   const ground =
@@ -341,7 +340,7 @@ export function copyScrolled(
 export function applyControl(
   view: ControlView,
   message: ControlToPage,
-): RedrawChanges {
+): GridChanges {
   const changes = emptyChanges();
   switch (message.kind) {
     case "layout": {
@@ -554,7 +553,7 @@ export function setMarks(
   view: ControlView,
   pane: number,
   marks: Marks,
-): RedrawChanges {
+): GridChanges {
   const changes = emptyChanges();
   const before = view.marks.get(pane);
   if (before !== undefined && JSON.stringify(before) === JSON.stringify(marks))
@@ -582,7 +581,7 @@ export function pictureTop(
 
 /**
  * Copy mode's selection and search matches over a pane's rows, in the
- * selection colour (Neovim's Visual) and half of it; then DevHub's own
+ * selection colour and half of it; then DevHub's own
  * selection in that colour, and the hovered link underlined (`marks`).
  *
  * The picture the grid shows may not be the view the newest state was
@@ -669,9 +668,6 @@ export function paneBoxes(view: ControlView): GridBox[] {
             width: popup.width - 2 * inset,
             height: popup.height - 2 * inset,
             z: CONTROL_Z.popup,
-            float: true,
-            bare: true,
-            win: undefined,
           },
         ];
   const chooser = view.chooser;
@@ -686,9 +682,6 @@ export function paneBoxes(view: ControlView): GridBox[] {
             width: chooser.preview.width,
             height: chooser.preview.height,
             z: CONTROL_Z.chooserPreview,
-            float: true,
-            bare: true,
-            win: undefined,
           },
         ];
   return [...panesBoxes(view), ...popupBox, ...chooserBox];
@@ -704,8 +697,6 @@ function panesBoxes(view: ControlView): GridBox[] {
       width: box.width,
       height: box.height,
       z: CONTROL_Z.panes,
-      float: false,
-      win: undefined,
     }));
 }
 
@@ -727,7 +718,7 @@ export function paneAt(
 /**
  * The lines between panes: tmux leaves one cell between neighbours, and
  * DevHub draws a hairline down its middle instead of a character border,
- * joined where lines meet (`borders`, shared with Neovim's windows).
+ * joined where lines meet (`../../grid/borders.ts`).
  */
 export function borders(panes: readonly PaneBox[]): BorderLine[] {
   return traceBorders(panes);
@@ -839,8 +830,7 @@ export function plainBorders(
  * Where a boundary line in tmux's border cell `at` lies across, in CSS
  * pixels from the panes' first cell: centred on the cell's middle, `thick`
  * wide (a 1px hairline, a 2px outline). On whole CSS pixels, a half
- * pixel off the middle at most; the panes' grounds (a Neovim's in its pane
- * among them) end under the line.
+ * pixel off the middle at most; the panes' grounds end under the line.
  */
 export function boundaryLine(
   at: number,

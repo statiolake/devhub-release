@@ -156,6 +156,7 @@ export type ChordEffect =
 	| { readonly kind: "side-terminal"; readonly agentId: string }
 	/** `Cmd+Q Cmd+R`: the right area's レビュー tab and back. */
 	| { readonly kind: "side-review"; readonly agentId: string }
+	| { readonly kind: "side-editor"; readonly agentId: string }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
 	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
@@ -677,8 +678,8 @@ export function resolveChord(
 		}
 
 		case "focus_editor":
-			// The Orchestrator row's editor is its Terminal tab: the row's
-			// Workspace's terminal, where its `devhub-nvim` window is.
+			// The Orchestrator row's editor area is its Terminal tab: the
+			// row's Workspace's terminal.
 			if (snapshot.selection.context.kind === "orchestrator")
 				return { kind: "orchestrator-terminal" };
 			// What "focused" means for DevHub's content area is what is selected:
@@ -724,6 +725,7 @@ export function resolveChord(
 
 		case "switch_side_tab":
 		case "show_review":
+		case "show_editor":
 		case "toggle_side_area": {
 			// The right area is beside a full Agent (`model/sideArea.ts`).
 			// No Agent, no area; the workbench and a split show the
@@ -742,7 +744,9 @@ export function resolveChord(
 				? { kind: "switch-side-tab", agentId: agent.id }
 				: commandId === "show_review"
 					? { kind: "side-review", agentId: agent.id }
-					: { kind: "toggle-terminal", agentId: agent.id };
+					: commandId === "show_editor"
+						? { kind: "side-editor", agentId: agent.id }
+						: { kind: "toggle-terminal", agentId: agent.id };
 		}
 
 		case "toggle_scratch":

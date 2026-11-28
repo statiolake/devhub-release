@@ -2,10 +2,11 @@
 
 DevHub is one window with several web contents in it. This is what owns what.
 
-A Workspace's editor area is its terminal page, with the Neovims in it drawn
-over their panes (`docs/neovim-editor.md`). It used to be a VS Code workbench
-laid into the window as a view; that went with VS Code
-(`docs/without-vscode.md`).
+A Workspace's editor area is its terminal page; its files are edited in the
+Editor, the right area's エディタ tab beside an Agent (`docs/editor.md`). It
+used to be a VS Code workbench laid into the window as a view; that went with
+VS Code (`docs/without-vscode.md`), and the Neovim DevHub drew over the
+terminal's panes after it is gone too.
 
 It is written as the answer to five questions that used to have more than one
 answer each: where anything is drawn, what each page may ask for, where a
@@ -76,8 +77,7 @@ appears. The same view, at the same rectangle on screen, added to the window's
 own `contentView` draws and animates. Nothing automated can show this —
 `win.capturePage()` does not include child views either — so it is written
 down here rather than guarded by a screenshot test: every view in this
-window is a **sibling** in the window's own child list, the Neovims drawn over
-a terminal's panes included.
+window is a **sibling** in the window's own child list.
 
 No page measures anything the owner decides. The window's own page used to
 leave a hole for the editor, measure it with a `ResizeObserver` and report
@@ -107,7 +107,7 @@ role.)
 | the Sidebar           | `sidebar.html`       | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle               | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openLink`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
 | the Agents            | `agents.html`        | every running terminal Agent's pane, all mounted, the selected one not hidden, and the Orchestrator's board                | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openLink`, `writeClipboard`                                                                                                |
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
-| a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area beside an Agent (`editor = "neovim"`): a terminal surface, and every Neovim DevHub draws in one of its panes | the projection, the appearance, the terminal transport, `neovim` (attach, calls, GUI windows: [neovim-editor.md](neovim-editor.md)), the Neovims over its panes and their keys, `openLink`, `writeClipboard` |
+| a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area beside an Agent: a terminal surface | the projection, the appearance, the terminal transport, `openLink`, `writeClipboard` |
 | a right area          | `side.html`          | a Workspace's right area: the tab strip (ターミナル, ブラウザ), its browser's tabs and toolbar, what the browser says, the empty states ([browser.md](browser.md)) | what it draws (`getSide`, `onSide`), `act` (every thing the person does in it), `reportChromeHeight`, `onFocusAddress` |
 | the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openLink` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
@@ -227,7 +227,8 @@ one confirmation on the picker (`close-confirmation`); a dirty worktree is the
 three-way sheet before it, because whether the folder survives decides whether
 there is anything left to close. When the close removes a worktree, the
 confirmation carries that disposition and the sheet says so in a "Worktree"
-row. A Neovim's unsaved buffers are its own to ask about (`:qa` in it).
+row. The Editor's unsaved buffers are kept through a close (`docs/editor.md`,
+hot exit); a program in the terminal asks about its own.
 
 Once the person has chosen to close, the close carries the answer out. Every
 step has a deadline, and a step that fails reaches the person down the one
@@ -409,8 +410,8 @@ spells it — among DevHub's built-in themes and the file's own
 (`appearance.mode`, the OS under `auto`) picks the half
 (`main/shell/shellTheme.ts`). A theme is a terminal palette: sixteen ANSI
 colours, the background and foreground, the cursor, the selection. The
-shell's anchors, its accent, the terminals' colours and the Neovims DevHub
-draws are all derived from it (`model/themes/theme.ts`); see
+shell's anchors, its accent, the terminals' colours and the Editor's are all
+derived from it (`model/themes/theme.ts`); see
 [themes.md](themes.md) for the themes, the settings and the derivation. A
 name no theme has is said once (`color_theme_unavailable`) and DevHub's own
 theme for that half is worn instead.
@@ -422,7 +423,7 @@ only) and Settings' Preview Themes… open a picker of every theme that can be
 worn (`themePreview.ts`), the one worn now first. The row under the cursor is
 worn at once — `ShellTheme.wearTemporarily(name, "preview")`, which is the
 same change as any other: the window and its pages, the terminals, the
-Neovims DevHub draws, and the programs in the terminals through the
+Editor, and the programs in the terminals through the
 publication below. Return keeps it
 for the session; Escape puts back what was worn before the picker opened.
 Nothing is written: the settings still name what they named, and the next
@@ -433,9 +434,8 @@ one is worn, the published theme says `temporary: true`.
 ### Terminal programs
 
 DevHub tells the programs in its own terminals — the Workspaces' `ws-` tmux
-sessions, Scratch, the Agents' sessions, the managed Neovim — which theme it
-wears, so that an fzf, a prompt or a Neovim DevHub does not draw can follow
-it. The value is `model/publishedTheme.ts`'s and its delivery
+sessions, Scratch, the Agents' sessions — which theme it wears, so that an
+fzf, a prompt or a Neovim can follow it. The value is `model/publishedTheme.ts`'s and its delivery
 `main/shell/themePublication.ts`'s; it is the theme worn now (a temporary one
 included) with the palette DevHub's own terminals are given under it.
 
@@ -461,11 +461,13 @@ starts — synchronously, so a Neovim colouring its first frame from it never
 finds it missing — and again a moment after every change (one write per pause
 while the preview moves), always whole: written beside and renamed into place,
 so a watcher (`fs_event`, `inotify`, kqueue) sees only complete files. Its
-object, `version: 1`:
+object, `version: 2` (version 1 also carried a `neovim` field, the
+colorscheme DevHub put on the Neovim it hosted; it went with that Neovim, so
+a reader that wants it should check `version`):
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "name": "Nord",
   "kind": "dark",
   "background": "dark",
@@ -479,35 +481,15 @@ object, `version: 1`:
     "selectionForeground": "…",
     "ansi": ["#3b4252", "… sixteen …"]
   },
-  "neovim": {
-    "background": "dark",
-    "highlights": { "Normal": { "fg": "#d8dee9", "bg": "#2e3440" }, "…": {} },
-    "terminal": ["#3b4252", "… sixteen …"]
-  },
   "fzf": "fg:#d8dee9,bg:#2e3440,…"
 }
 ```
 
 Every colour is `#rrggbb`.
 
-**The Neovims DevHub draws** — the managed one, and each terminal's `nvim`
-once DevHub's UI is attached to it — are told over their msgpack-rpc socket
-as they are started, adopted or attached and whenever the theme changes:
-`g:devhub_theme` (the name), `g:devhub_theme_kind`,
-`g:devhub_theme_background`, `g:devhub_theme_info` (the whole object above),
-the `DEVHUB_*` variables in its environment, and then `User DevhubTheme` fires
-with the object as its `data`. Then DevHub's colorscheme (`neovim` in the
-object) is applied as `devhub`, unless the person's config chose another
-colorscheme; see [themes.md](themes.md), "Neovim". A handler that throws is
-logged and changes nothing else.
-
-**devhub.nvim** wears this very table (`:colorscheme devhub`), applied the
-same way, in a Neovim DevHub does not draw: it reads the file synchronously
-from its `plugin/`, before the first redraw, and follows `User DevhubTheme` and
-the file. In a Neovim DevHub draws it gives the colours DevHub applies, so
-neither order shows a frame of other colours. A host's panes have no file, so
-there it wears nothing; a Neovim DevHub draws there is dressed by DevHub.
-See its README.
+A Neovim in a terminal follows the theme from these alone: the variables,
+or the file watched. devhub.nvim read the dropped `neovim` field; see its
+README.
 
 Three scopes survive underneath this, and they are about _subject_ rather than
 about routing: an Agent's own failure is drawn over that Agent's pane, a
@@ -659,10 +641,11 @@ Beside a full Agent there is one more pane, **the right area**
 browser ([browser.md](browser.md)).
 
 **The terminal is the Workspace's one terminal**: its `ws-` tmux session,
-the editor's, with every Neovim drawn over its panes — the same page the
+the editor's — the same page the
 Workspace's row shows full, laid in the right area instead
 (`LayoutState.side.terminalKey`). Every Agent of the Workspace shows the
-same one, and a file an Agent opens is in its editor, beside the Agent.
+same one, and a file an Agent opens is in its Editor, the エディタ tab
+beside the Agent.
 Agents used to have a terminal each (`tm-<agent id>`); those sessions are
 swept as strays, and nothing reads the old state keys.
 
@@ -763,8 +746,8 @@ table and not in the Chord Help sheet, which lists what `Cmd+Q` leads to.
 
 They are decided **per web contents**, the way the Mac's editing keys are
 (`main/shell/editingCommands.ts`, and `main/shell/terminalZoom.ts` beside it).
-Claiming these keys for the application would take them from Neovim and the
-terminal. The rule is one line: they mean a zoom **only on the Agents page**, and
+Claiming these keys for the application would take them from the terminal
+and the programs in it. The rule is one line: they mean a zoom **only on the Agents page**, and
 everywhere else they are not touched. A modal is not an exception to that, it
 is an instance of it — a question that is up holds the keyboard, so the
 keystroke arrives from the picker's view and matches nothing. Main asks its own
@@ -780,13 +763,10 @@ and the character does: Shift and the key printed `-` is `_` on a US keyboard
 and `=` on a JIS one. What the person means is the key they are looking at, so
 the key is what is matched.
 
-Plain `Cmd+0` is a reset too, except while a Neovim has the keys. It was
-left unbound because an unbound chord over a terminal is one the terminal
-gets — but a tmux pane sends nothing for a chord with Command in it
-(`controlKeys.ts`) and neither does a composer, so it took nothing from them.
-The one surface that is typed it is a Neovim drawn over a pane, as `<D-0>`,
-which a config may map; there it is left to Neovim (`neovimHasKeys`), and
-`Cmd+Shift+0` is the reset that works over a Neovim as well.
+Plain `Cmd+0` is a reset too. It was left unbound because an unbound chord
+over a terminal is one the terminal gets — but a tmux pane sends nothing for
+a chord with Command in it (`controlKeys.ts`) and neither does a composer, so
+it takes nothing from them.
 
 **The zoom is a scale, and it lives in main.** It is a percentage on a
 ladder — 67, 75, 80, 90, 100, 110, 125, 150, 175, 200 — kept in DevHub's own
@@ -799,8 +779,8 @@ default 13 px it reaches 8.7 to 26 px, the 9–24 px the offset allowed and a
 little more each way. `model/terminalZoom.ts` holds the ladder.
 
 **Applied as each page's own zoom.** The pages that draw the Agent panes —
-every terminal page (an Agent's terminal and each Workspace's Neovim editor)
-and the conversations — are zoomed as pages: their bridge asks main for the
+every terminal page (an Agent's terminal and each Workspace's terminal) and
+the conversations — are zoomed as pages: their bridge asks main for the
 factor as it starts (`getPageZoom`) and follows it (`pageZoomChanged`) with
 `webFrame.setZoomFactor`. Not main's `webContents.setZoomFactor`: that is
 Chromium's zoom per origin, every DevHub page is one origin, and measured, it
@@ -808,12 +788,11 @@ zoomed the Sidebar along with the pane. A page zoom is uniform scaling for
 free — the font stays its CSS size and every length is the unzoomed one, laid
 out on `zoom` times the device pixels — where growing the font alone (what the
 zoom used to do) grew the text inside rows, paddings, badges and frames that
-kept their pixel sizes, which is what made a zoomed Neovim look cramped
-(`neovim-editor.md`). The canvases follow because they already drew at
-`devicePixelRatio`, which is the screen's times the zoom; the terminal and the
-Neovim grids measure their cell again when it moves, as on a move to a denser
-screen, and refit, so tmux and Neovim (`ui_try_resize`) are told the cells the
-view now holds. The view keeps its window size; what crosses between the page
+kept their pixel sizes, which is what made a zoomed grid look cramped. The
+canvases follow because they already drew at
+`devicePixelRatio`, which is the screen's times the zoom; the terminal grids
+measure their cell again when it moves, as on a move to a denser screen, and
+refit, so tmux is told the cells the view now holds. The view keeps its window size; what crosses between the page
 and main in its own coordinates is scaled at the boundary (a context menu's
 point, the size a settle waits for). The Agents page, the Sidebar and every
 other page stay at 100 %. A badge says the new percentage for a moment
@@ -886,8 +865,7 @@ there** — not when the selection only passes over it:
 | Back and Forward themselves (the arrows, keys, side buttons, swipes)                                                                                                                                                                                                                                                                                                                              | no                    |
 
 "In it" means its views: the Agents' page (a GUI conversation, a TUI's
-terminal, the board) and a terminal pane (`pane.html`, the Neovim editor's
-too) — `isDestinationSurface` in `historyKeys.ts`. The Sidebar is choosing
+terminal, the board) and a terminal pane (`pane.html`) — `isDestinationSurface` in `historyKeys.ts`. The Sidebar is choosing
 where to go, not being somewhere, and the window's own page holds the arrows,
 so neither counts; nor do the modals, the notices, the tooltip, Settings or a
 Web Inspector. Main sees it all without the pages' help: keys in the chord
@@ -1148,8 +1126,8 @@ window, and nothing is set there.
 ## What it costs
 
 One main process and one renderer per page (Settings and the Task Manager
-exist only while they are open, a terminal pane once per terminal, and a
-Neovim's page once per Neovim on screen).
+exist only while they are open, a terminal pane once per terminal, and an
+Editor page once per Workspace whose エディタ tab was shown).
 
 Time to the first editor, measured on an isolated instance from the process's
 own start to the first editor's `did-finish-load`, six runs each, before

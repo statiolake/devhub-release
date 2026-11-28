@@ -122,12 +122,15 @@ import {
 import {
 	cardClassOf,
 	cardKey as cardKeyOf,
+	cardRef,
 	cardsStateOf,
 	cardTreeOf,
 	heldWords,
+	openPrsUnderClosedIssues,
 	type CardClass,
 	type CardsState,
 	type CardTree,
+	type PrUnderClosedIssue,
 } from "../../model/cardTree.js";
 import type { LinkPlace } from "../../model/tasks.js";
 import {
@@ -1658,7 +1661,18 @@ export class OrchestratorService {
 					? undefined
 					: cardClassOf(laneItem(byKey, key), lanes),
 			);
-		const cards = { tree, classes, state: cardsStateOf([...classes.values()]) };
+		// A pull request under an Issue has no class, but an open one under a
+		// closed Issue is said (`pr_under_closed_issue`).
+		const orphans =
+			byKey === undefined
+				? []
+				: openPrsUnderClosedIssues(tree, (key) => laneItem(byKey, key)?.state);
+		const cards = {
+			tree,
+			classes,
+			state: cardsStateOf([...classes.values()]),
+			orphans,
+		};
 		reading.memo.set(task, cards);
 		return cards;
 	}
@@ -4329,6 +4343,14 @@ export class OrchestratorService {
 								laneSet: cards.tree.laneSet,
 								classes: cards.classes,
 								state: cards.state,
+								...(cards.orphans.length === 0
+									? {}
+									: {
+											orphans: cards.orphans.map((one) => ({
+												pr: cardRef(one.pr),
+												issue: cardRef(one.issue),
+											})),
+										}),
 							},
 							// Not while an agent is at work on it (処理中).
 							...(cards.state.kind === "blocked" &&
@@ -6465,6 +6487,8 @@ interface CardsReading {
 	readonly tree: CardTree;
 	readonly classes: ReadonlyMap<string, CardClass | undefined>;
 	readonly state: CardsState;
+	/** Its open pull requests under a closed Issue. */
+	readonly orphans: readonly PrUnderClosedIssue[];
 }
 
 /** What a stalled gate's nudge asks, by who satisfies it. */

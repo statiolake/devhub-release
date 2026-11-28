@@ -6,8 +6,8 @@
  * shows nothing new while its keys still reach tmux.
  *
  * Two ways that happened: the count outlived its client — each client numbers
- * its frames from 1, and one attached anew (its session ended by a Neovim's
- * `:q` and made again, the pty host restarted, an SSH host reconnected) sent
+ * its frames from 1, and one attached anew (its session ended by its last
+ * window's `exit` and made again, the pty host restarted, an SSH host reconnected) sent
  * frames all below the old count, none acknowledged — and an ack made while
  * no client was attached (frames drawn before an attach's answer) was counted
  * as sent and dropped.

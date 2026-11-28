@@ -1054,14 +1054,9 @@ worktree or checkout removed since), and the same path under another open
 Workspace — the main checkout, another worktree — when it is there. A
 check that could not be made — the machine, its connection or the probe
 failed — is said as that (`Could not check <path>: the connection to <host>
-did not answer`), never as "not found": the file was not looked at. And an
-open the editor could not do is the editor's (`<path> is there, but DevHub's
-Neovim for <folder> could not open it`): it is tried once more first, so a
-connection to the Workspace's Neovim that went stale is found closed and the
-Neovim reached again — adopted from its socket, or started — as restarting
-the terminal side would; a Neovim that could not start says so in its
-window, once. A document drawn over Neovim whose Neovim no longer holds it
-(it restarted under the page) says that, not that its files are missing; a word that named nothing is
+did not answer`), never as "not found": the file was not looked at. A file
+that is there is handed to the Workspace's Editor (`docs/editor.md`,
+"Opening a file from outside"), which reads it itself; a word that named nothing is
 checked again when the Agent's turn ends, since the turn may have made it. A
 folder is not a link.
 
@@ -1225,8 +1220,7 @@ keeps (an agent at work, the person's own agents in it) stays in 待機 with
 A bare URL in Markdown (an answer, an escalation's thread, a
 document, an editor popup), in the terminal and in an MCP sign-in's output
 is found by one rule (`model/urlText.ts`), so it ends in the same place
-wherever it is drawn; the document pane's Neovim side walks its links with
-a Lua port of it. remark-gfm's own literal autolinks are replaced by it
+wherever it is drawn. remark-gfm's own literal autolinks are replaced by it
 (`remarkUrls.ts`): they ran on through Japanese and full-width brackets.
 
 - **Start.** `http://`, `https://`, `ftp://`, `mailto:`, `devhub:` or

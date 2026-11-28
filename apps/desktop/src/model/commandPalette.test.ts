@@ -51,6 +51,11 @@ describe("the command palette's rows", () => {
     expect(row?.chords).toEqual(["⌘Q f"]);
     const back = rows().find((one) => one.commandId === "navigate_back");
     expect(back?.chords).toEqual(["⌘Q h"]);
+    const editor = rows().find((one) => one.commandId === "show_editor");
+    expect(editor?.title).toBe(
+      "Terminal: Go to the right area's Editor tab, or back to the Agent",
+    );
+    expect(editor?.chords).toEqual(["⌘Q ⌘E"]);
   });
 
   it("hides what would do nothing now", () => {

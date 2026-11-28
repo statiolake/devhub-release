@@ -5,8 +5,8 @@
  * bridge; a file it draws (`![…](path)`) is read on this Mac, relative to
  * `cwd`. A file path in it is a link when it names a file under any of the
  * task's folders (`bases`, first match wins), and opens in the editor of the
- * open Workspace that holds it — else in the Orchestrator's own Neovim, in
- * the board's Terminal tab.
+ * open Workspace that holds it — else in the Editor of the Orchestrator
+ * row's Workspace.
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -155,9 +155,9 @@ function useThreadActions(
         ),
       readEmbedFile: (path) => bridge.readEscalationEmbed(path),
       embedSignature: (path) => bridge.escalationEmbedSignature(path),
-      // In the editor of the open Workspace that holds it, as a `devhub:file`
-      // link goes (the Orchestrator's own folder: its Terminal tab); a file
-      // in none of them, in the Orchestrator's own Neovim, in that tab.
+      // In the Editor of the open Workspace that holds it, as a
+      // `devhub:file` link goes; a file in none of them, in the Editor of
+      // the Orchestrator row's Workspace.
       openFile: (path, range) => {
         const workspace = workspaceHolding(places.workspaces, path);
         if (workspace !== undefined)

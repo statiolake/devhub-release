@@ -1,10 +1,7 @@
 /**
  * A wheel gesture's motion as its events tell it, shared by every surface
  * that scrolls by lines (`docs/motion.md`, "Scrolling"): a tmux pane's
- * copy mode (`neovim/wheelLines.ts`) and a Neovim window
- * (`neovim/smoothScroll.ts`). Only what is done with the lines differs:
- * tmux sends copy-mode scroll commands, Neovim is asked for lines and the
- * display glides on its grid.
+ * copy mode (`grid/wheelLines.ts`), which sends copy-mode scroll commands.
  *
  * - *Velocity*: the gesture's speed over the last `RATE_MS` (px/ms).
  * - *Momentum*: whether its events are a trackpad's momentum — come after

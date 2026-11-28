@@ -21,7 +21,7 @@ import type {
 	ReviewSide,
 } from "../model/review.js";
 import type { TaskState } from "../model/taskState.js";
-import type { DevhubNeovimApi } from "./neovim.js";
+import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
 import type { ConversationApi, FileRange } from "./conversation.js";
@@ -1292,15 +1292,16 @@ export interface OrchestratorBoardBridge {
 }
 
 /**
- * The Orchestrator's own Neovim, in its Terminal tab: the editor of the
- * Orchestrator row's Workspace (`docs/orchestrator.md`).
+ * Files the Orchestrator screen opens: in the Editor of the Orchestrator
+ * row's Workspace (`docs/orchestrator.md`, `docs/editor.md` "Opening a
+ * file from outside").
  */
 export interface OrchestratorTerminalBridge {
 	/**
 	 * Open an absolute path on this Mac — a file in no open Workspace — in
-	 * the `devhub-nvim` window of the Orchestrator's Workspace, and show it
-	 * in the Terminal tab. The folder is opened (unselected) first when no
-	 * Workspace is the Orchestrator row's yet.
+	 * the Editor of the Orchestrator's Workspace, beside its Agent. The
+	 * folder is opened (unselected) first when no Workspace is the
+	 * Orchestrator row's yet.
 	 */
 	openOrchestratorFile(path: string, range?: FileRange): Promise<void>;
 }
@@ -2476,9 +2477,8 @@ export interface TerminalSurfaceBridge {
 
 /**
  * One terminal pane — `pane.html`, one view per Agent terminal, the
- * terminal named by the page's fragment (`pane.html#<id>`), and with
- * `general.editor = "neovim"` one per Workspace whose editor area it is
- * (`pane.html#ws:<workspace id>`, its `ws-` session).
+ * terminal named by the page's fragment (`pane.html#<id>`), and one per
+ * Workspace's terminal (`pane.html#ws:<workspace id>`, its `ws-` session).
  *
  * The page is a terminal surface on that session and nothing else: no header,
  * no buttons. It reads the projection for its name and the appearance
@@ -2489,113 +2489,7 @@ export interface PaneBridge
 	extends PageBridge,
 		ProjectionBridge,
 		AppearanceBridge,
-		TerminalSurfaceBridge {
-	/**
-	 * Put a Neovim's menu up over the window, as a native menu (a link's
-	 * right-click in a `gui.document`; `gui.menu`, a view's
-	 * `on_context_menu`). Resolves to the id chosen, or
-	 * `undefined`. `at` is in this page's coordinates.
-	 */
-	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
-	/** Copy text, with DevHub's "copied" notice (a link menu's Copy Link). */
-	copyText(text: string): Promise<void>;
-	/**
-	 * What the terminal's panes are — the shown window's, which is active,
-	 * every pane's mode and `@devhub-nvim` — for the Neovims drawn over them;
-	 * `null` once the surface goes (`main/editor/terminalNeovims.ts`, "Where
-	 * an overlay goes"). Where a pane is drawn is the page's own business.
-	 */
-	reportTerminalPanes(
-		terminalId: string,
-		panes: TerminalPanesWire | null,
-	): void;
-	/**
-	 * The Neovims drawn over the terminal's panes, and which has the keys:
-	 * as it stands, then each change (`TerminalNeovimsWire`).
-	 */
-	onTerminalNeovims(
-		terminalId: string,
-		listener: (neovims: TerminalNeovimsWire) => void,
-	): () => void;
-	/**
-	 * A keystroke main took on its way into this page, to be typed where it
-	 * belongs: into an overlay's Neovim that takes the keys with it, or the
-	 * terminal (tmux's prefix, typed in a Neovim).
-	 */
-	onTerminalNeovimKey(
-		listener: (key: TerminalNeovimKeyWire) => void,
-	): () => void;
-	/**
-	 * Keys main handed this page for its terminal (tmux's prefix typed in a
-	 * Neovim, and the key after it) that its terminal surface could not
-	 * type: none was there, or it was not attached. As tmux names them; main
-	 * sends them through DevHub's control client on the session, or says
-	 * they were lost and gives the keys back to the Neovim.
-	 */
-	reportUntypedTerminalKeys(terminalId: string, keys: readonly string[]): void;
-	/**
-	 * A press in the page: into an overlay's Neovim (its key), or into the
-	 * terminal beside it (`null`). The keys go where the person put them.
-	 */
-	reportNeovimPointer(terminalId: string, key: string | null): void;
-	/** The UIs of the Neovims drawn over this terminal's panes. */
-	readonly neovim: DevhubNeovimApi;
-}
-
-/**
- * `PaneBridge.onTerminalNeovims`: every Neovim DevHub draws over one of the
- * terminal's panes (`main/editor/terminalNeovims.ts`). The page draws each
- * in its pane, among the panes' own layers (docs/rendering-layers.md).
- */
-export interface TerminalNeovimsWire {
-	readonly overlays: readonly TerminalNeovimWire[];
-	/** The overlay whose Neovim has the terminal's keys; absent: the terminal's. */
-	readonly keys?: string;
-}
-
-export interface TerminalNeovimWire {
-	/** The id its UI attaches as (`tnv:<n>`). */
-	readonly key: string;
-	/** Its tmux pane's number (`%N`'s N). */
-	readonly pane: number;
-	/** tmux shows the pane: its window, not a zoomed sibling, not in a mode. */
-	readonly shown: boolean;
-}
-
-/** `PaneBridge.onTerminalNeovimKey`: a keystroke as `before-input-event` had it. */
-export interface TerminalNeovimKeyWire {
-	/** The overlay's key, or `""`: the terminal. */
-	readonly to: string;
-	readonly key: string;
-	readonly code: string;
-	readonly control: boolean;
-	readonly alt: boolean;
-	readonly shift: boolean;
-	readonly meta: boolean;
-	/** The left Option is held (`mac_option_is_meta = "left"`). */
-	readonly leftOption: boolean;
-}
-
-/** `PaneBridge.reportTerminalPanes`. */
-export interface TerminalPanesWire {
-	readonly client: string;
-	readonly prefixes: readonly string[];
-	/** The shown window's panes (a zoomed pane alone). */
-	readonly shown: readonly {
-		readonly pane: number;
-		readonly active: boolean;
-	}[];
-	readonly panes: readonly {
-		readonly pane: number;
-		readonly inMode: boolean;
-		readonly socket: string;
-	}[];
-	/**
-	 * Something DevHub draws over the panes is open (a popup, a prompt, a
-	 * menu, the chooser, `display-panes`): it has the keys.
-	 */
-	readonly covered: boolean;
-}
+		TerminalSurfaceBridge {}
 
 /** `general.notice_seconds`, the one setting the notices page reads. */
 export interface NoticeSettingsWire {
@@ -3058,7 +2952,7 @@ export interface BrowserChromeWire {
 /** What a Workspace's right area draws (`model/sideArea.ts`). */
 export interface SideWire {
 	readonly workspaceId: string;
-	readonly tab: "terminal" | "browser" | "review";
+	readonly tab: "terminal" | "browser" | "review" | "editor";
 	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
 	readonly terminal: boolean;
 	readonly browser: BrowserChromeWire;
@@ -3068,7 +2962,7 @@ export interface SideWire {
 export type SideAction =
 	| {
 			readonly kind: "show-tab";
-			readonly tab: "terminal" | "browser" | "review";
+			readonly tab: "terminal" | "browser" | "review" | "editor";
 	  }
 	| { readonly kind: "start-terminal" }
 	| { readonly kind: "navigate"; readonly url: string }
@@ -3215,6 +3109,302 @@ export interface SideBridge extends PageBridge {
 	reviewAct(action: ReviewAction): Promise<void>;
 }
 
+/**
+ * What the Editor page starts from (`editor.html#<workspace id>`): the
+ * Workspace's folder (Vim's cwd) and the session main kept for it
+ * (`main/editorHost/session.ts`), as `serializeSession` wrote it.
+ */
+export interface EditorStartWire {
+	readonly root: string;
+	/** The Workspace machine's home directory (`~` in file names). */
+	readonly home: string;
+	readonly session?: string;
+	/** `[editor.options]`: the options to start with, by name (the page checks them). */
+	readonly options: Readonly<Record<string, boolean | number | string>>;
+	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
+	readonly hotExit?: readonly EditorHotExitBufferWire[];
+	/** The file tree as this Workspace last had it (`main/editorHost/session.ts`). */
+	readonly tree?: EditorTreeWire;
+}
+
+/** The file tree's place, kept per Workspace: whether it is open, and its width. */
+export interface EditorTreeWire {
+	readonly open: boolean;
+	/** In CSS pixels. */
+	readonly width: number;
+}
+
+/** One entry of a directory the file tree lists. */
+export interface EditorDirEntryWire {
+	readonly name: string;
+	readonly directory: boolean;
+}
+
+/** A directory's entries, as the file tree lists it (`main/editorHost/files.ts`). */
+export type EditorListingWire =
+	| {
+			readonly kind: "entries";
+			readonly entries: readonly EditorDirEntryWire[];
+	  }
+	| { readonly kind: "failed"; readonly reason: string };
+
+/** A followed directory's entries changed. */
+export interface EditorDirectoryChangeWire {
+	readonly directory: string;
+	readonly listing: EditorListingWire;
+}
+
+/** A create, rename or delete of the file tree's: done, or why not. */
+export type EditorPathDoneWire =
+	| { readonly kind: "done" }
+	| { readonly kind: "failed"; readonly reason: string };
+
+/**
+ * A modified buffer as hot exit keeps it (`docs/editor.md` "Hot exit"):
+ * its text, which buffer it was (its number, a file's path or untitled),
+ * the hash of the disk version it was read at and its cursors.
+ */
+export interface EditorHotExitBufferWire {
+	readonly number: number;
+	readonly kind: "file" | "untitled";
+	/** A file's absolute path on the Workspace's machine. */
+	readonly path?: string;
+	/** Without the BOM; line ends as the buffer has them. */
+	readonly text: string;
+	/** The hash the buffer was read or last written at; `null`: not on disk then. */
+	readonly base: string | null;
+	readonly bom: boolean;
+	/** The primary cursor's place, a fallback for a buffer the session does not show. */
+	readonly cursor: { readonly lineNumber: number; readonly column: number };
+}
+
+/** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
+export interface EditorThemeWire {
+	readonly theme: EditorTheme;
+	readonly fontFamily: string;
+	readonly fontSize: number;
+}
+
+/** A file as the Editor reads it (`main/editorHost/files.ts`). */
+export type EditorFileReadWire =
+	| {
+			readonly kind: "text";
+			/** Without the BOM; line ends as the file has them. */
+			readonly text: string;
+			readonly bom: boolean;
+			/** sha256 of the file's bytes. */
+			readonly hash: string;
+	  }
+	/** Nothing at the path: a new file. */
+	| { readonly kind: "absent" }
+	/** Not opened, and why (`binary or not UTF-8, not opened`). */
+	| { readonly kind: "refused"; readonly reason: string };
+
+/** `:w`: the text, and the hash the buffer was read at (`null`: the file was not there). */
+export interface EditorFileWriteWire {
+	readonly path: string;
+	/** Without the BOM; its line ends are written as they are. */
+	readonly text: string;
+	readonly bom: boolean;
+	readonly hash: string | null;
+	/** `:w!`: write whatever is on disk now. */
+	readonly force: boolean;
+}
+
+export type EditorFileWrittenWire =
+	| {
+			readonly kind: "written";
+			readonly hash: string;
+			/** The bytes written, BOM included. */
+			readonly bytes: number;
+			/** The file was not there before. */
+			readonly created: boolean;
+	  }
+	/** The file is not what the buffer was read at (`E949`). */
+	| { readonly kind: "changed" }
+	| { readonly kind: "failed"; readonly reason: string };
+
+/** A watched file changed on disk: what it reads now (`absent`: deleted). */
+export interface EditorFileChangeWire {
+	readonly path: string;
+	readonly read: EditorFileReadWire;
+}
+
+/**
+ * A file main opens in the Editor (`docs/editor.md` "Opening a file from
+ * outside"): an absolute path on the Workspace's machine, at a 1-based line
+ * and column. `wait`: a `devhub --wait` follows it, so the page says when
+ * it is closed (`tellEditorClosed`).
+ */
+export interface EditorOpenWire {
+	readonly path: string;
+	readonly line?: number;
+	readonly column?: number;
+	readonly wait: boolean;
+}
+
+/** What the page takes once it is ready: the opens held for it, and the files still waited on. */
+export interface EditorOpensWire {
+	readonly opens: readonly EditorOpenWire[];
+	readonly waited: readonly string[];
+}
+
+/**
+ * The Editor page's bridge (`docs/editor.md` "The page"). Which Workspace
+ * it edits is its fragment; main answers by the asking page.
+ */
+export interface ShellRequestWire {
+	readonly command: string;
+	readonly stdin?: string;
+}
+
+/** What `:!` and its kin got back: each request's output (stdout and stderr as written) and exit, or why not. */
+export type ShellOutcomeWire =
+	| {
+			readonly results: readonly {
+				readonly output: string;
+				readonly code: number | null;
+				readonly signal: string | null;
+			}[];
+	  }
+	| { readonly error: string };
+
+/**
+ * A search of the Workspace's folder on its machine (`main/editorHost/search.ts`):
+ * its files, or the lines matching a pattern. `id` is the page's; a newer
+ * request cancels the older one, whatever its id.
+ */
+export type EditorSearchRequestWire =
+	| { readonly id: number; readonly kind: "files" }
+	| {
+			readonly id: number;
+			readonly kind: "grep";
+			/** A regex (ripgrep's), smart case. */
+			readonly pattern: string;
+			/** Only the files matching this glob (`rg -g`). */
+			readonly glob?: string;
+	  };
+
+/** One match of a grep: `path` relative to the Workspace's folder, 1-based line and column. */
+export interface EditorGrepMatchWire {
+	readonly path: string;
+	readonly line: number;
+	readonly column: number;
+	readonly text: string;
+}
+
+/**
+ * What a search says, in order: `batch`es as results come, then one `done`
+ * or `error`. Nothing follows a cancelled search.
+ */
+export type EditorSearchEventWire =
+	| {
+			readonly id: number;
+			readonly kind: "files";
+			/** Paths relative to the Workspace's folder. */
+			readonly paths: readonly string[];
+	  }
+	| {
+			readonly id: number;
+			readonly kind: "matches";
+			readonly matches: readonly EditorGrepMatchWire[];
+	  }
+	| {
+			readonly id: number;
+			readonly kind: "done";
+			/** How many results were sent. */
+			readonly count: number;
+			/** The search was stopped at `count` results: there are more. */
+			readonly capped: boolean;
+			/** Results came, but the search met trouble on the way (an unreadable folder). */
+			readonly warning?: string;
+	  }
+	| {
+			readonly id: number;
+			readonly kind: "error";
+			/** Why there are no results: no `rg`, a pattern it refuses, the machine. */
+			readonly message: string;
+	  };
+
+export interface EditorBridge extends PageBridge {
+	getEditorStart(): Promise<EditorStartWire>;
+	/** Keep the session (debounced and written by main). */
+	saveEditorSession(session: string): void;
+	/**
+	 * The theme as it stands, then every change. Nothing is heard until main
+	 * has a theme to tell, so the page creates no editor before it has one.
+	 */
+	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
+	/** The system clipboard (`"+`): main's, so a page out of focus can use it. */
+	readClipboard(): Promise<string>;
+	writeClipboard(text: string): Promise<void>;
+	/**
+	 * `:!` and its kin: run each request as `sh -c` on the Workspace's
+	 * machine, in its folder (`main/editorHost/shell.ts`). `id` is the
+	 * page's, for `cancelShell`.
+	 */
+	runShell(
+		id: number,
+		requests: readonly ShellRequestWire[],
+	): Promise<ShellOutcomeWire>;
+	/** CTRL-C: stop what `runShell(id)` started. */
+	cancelShell(id: number): void;
+	/** A file on the Workspace's machine, by its absolute path (`docs/editor.md` "Files"). */
+	readEditorFile(path: string): Promise<EditorFileReadWire>;
+	/** Write a buffer, checked against the hash it was read at unless `force`. */
+	writeEditorFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
+	/** Follow exactly these files (the loaded file buffers) for changes on disk. */
+	watchEditorFiles(paths: readonly string[]): void;
+	/** Every change on disk to a followed file. */
+	onEditorFileChanged(
+		listener: (change: EditorFileChangeWire) => void,
+	): () => void;
+	/**
+	 * List the Workspace's files or grep them, on its machine, streamed
+	 * through `onEditorSearch`. A newer request cancels the older.
+	 */
+	searchEditorFiles(request: EditorSearchRequestWire): void;
+	/** Stop the search `id` (nothing more is said for it). */
+	cancelEditorSearch(id: number): void;
+	onEditorSearch(listener: (event: EditorSearchEventWire) => void): () => void;
+	/** The modified buffers' names, whenever they change: what a Workspace close asks about. */
+	tellEditorModified(names: readonly string[]): void;
+	/**
+	 * Every file main opens here (`EditorOpenWire`): those held until now,
+	 * then each as it comes. Called once the page has its session; the
+	 * answer also names the files a `--wait` still follows.
+	 */
+	onEditorOpen(
+		listener: (open: EditorOpenWire) => void,
+	): Promise<readonly string[]>;
+	/** A file a `--wait` follows is closed here: the waiting `devhub` returns. */
+	tellEditorClosed(path: string): void;
+	/** Hot exit: every modified buffer, whenever one changes (`main/editorHost/hotExit.ts`). */
+	saveEditorHotExit(buffers: readonly EditorHotExitBufferWire[]): void;
+	/** Main asks for what the page has not sent yet (quitting): send it, then `editorFlushed`. */
+	onEditorFlush(listener: () => void): () => void;
+	editorFlushed(): void;
+	/** The file tree: a directory's entries, on the Workspace's machine. */
+	listEditorDirectory(path: string): Promise<EditorListingWire>;
+	/** Make a directory or an empty file (and the directories on the way). */
+	createEditorPath(
+		path: string,
+		directory: boolean,
+	): Promise<EditorPathDoneWire>;
+	renameEditorPath(from: string, to: string): Promise<EditorPathDoneWire>;
+	/** Delete a file or a directory and everything in it. */
+	deleteEditorPath(path: string): Promise<EditorPathDoneWire>;
+	/** Follow exactly these directories' entries (the tree's open ones). */
+	watchEditorDirectories(paths: readonly string[]): void;
+	onEditorDirectoryChanged(
+		listener: (change: EditorDirectoryChangeWire) => void,
+	): () => void;
+	/** A question in DevHub's quick pick: the row's index, the text typed, or -1 when cancelled. */
+	askEditor(request: QuickPickRequestWire): Promise<number | string>;
+	/** Keep the file tree's place for this Workspace. */
+	saveEditorTree(tree: EditorTreeWire): void;
+}
+
 export const CHANNELS = {
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
@@ -3283,12 +3473,6 @@ export const CHANNELS = {
 	openSettings: "devhub:open-settings",
 	openMicrophoneSettings: "devhub:open-microphone-settings",
 	openLink: "devhub:open-link",
-	reportTerminalPanes: "devhub:report-terminal-panes",
-	terminalNeovims: "devhub:terminal-neovims",
-	askTerminalNeovims: "devhub:ask-terminal-neovims",
-	terminalNeovimKey: "devhub:terminal-neovim-key",
-	reportUntypedTerminalKeys: "devhub:report-untyped-terminal-keys",
-	reportNeovimPointer: "devhub:report-neovim-pointer",
 	writeClipboard: "devhub:write-clipboard",
 	writeClipboardImage: "devhub:write-clipboard-image",
 	writeClipboardRich: "devhub:write-clipboard-rich",
@@ -3370,6 +3554,35 @@ export const CHANNELS = {
 	reviewChanged: "devhub:review:changed",
 	getReviewFile: "devhub:review:file",
 	reviewAct: "devhub:review:act",
+	getEditorStart: "devhub:editor:get-start",
+	saveEditorSession: "devhub:editor:save-session",
+	getEditorTheme: "devhub:editor:get-theme",
+	editorThemeChanged: "devhub:editor:theme-changed",
+	readEditorFile: "devhub:editor:read-file",
+	writeEditorFile: "devhub:editor:write-file",
+	watchEditorFiles: "devhub:editor:watch-files",
+	editorFileChanged: "devhub:editor:file-changed",
+	searchEditorFiles: "devhub:editor:search",
+	cancelEditorSearch: "devhub:editor:cancel-search",
+	editorSearchEvent: "devhub:editor:search-event",
+	editorModified: "devhub:editor:modified",
+	takeEditorOpens: "devhub:editor:take-opens",
+	editorOpen: "devhub:editor:open",
+	editorClosed: "devhub:editor:closed",
+	saveEditorHotExit: "devhub:editor:save-hot-exit",
+	flushEditor: "devhub:editor:flush",
+	editorFlushed: "devhub:editor:flushed",
+	listEditorDirectory: "devhub:editor:list-directory",
+	createEditorPath: "devhub:editor:create-path",
+	renameEditorPath: "devhub:editor:rename-path",
+	deleteEditorPath: "devhub:editor:delete-path",
+	watchEditorDirectories: "devhub:editor:watch-directories",
+	editorDirectoryChanged: "devhub:editor:directory-changed",
+	askEditor: "devhub:editor:ask",
+	saveEditorTree: "devhub:editor:save-tree",
+	readClipboard: "devhub:read-clipboard",
+	runShell: "devhub:editor:run-shell",
+	cancelShell: "devhub:editor:cancel-shell",
 	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */
@@ -3452,25 +3665,26 @@ export interface CommandPaletteRowWire {
 	readonly recent: boolean;
 }
 
-/** One row of a quick pick a program asked for (Neovim's `vim.ui.select`). */
+/** One row of a quick pick a page asked for (the Editor's file tree). */
 export interface QuickPickRowWire {
 	readonly label: string;
-	/** The second line, dimmer: what the program said about the row. */
+	/** The second line, dimmer: what the asker said about the row. */
 	readonly detail?: string;
 }
 
 /**
- * A question a program asked DevHub to put to the person in its own quick
- * pick (`docs/native-picker.md`): Neovim's `vim.ui.select` (rows; the answer
- * is the index chosen) or `vim.ui.input` (no rows; the answer is the text).
+ * A question a page asked DevHub to put to the person in its own quick
+ * pick (`docs/native-picker.md`): rows to choose from (the answer is the
+ * index chosen) or, with `input`, a line to type (the answer is the text).
+ * The Editor's file tree asks its create, rename and delete this way.
  */
 export interface QuickPickRequestWire {
-	/** Who is asking: drawn as the title ("Neovim"). */
+	/** Who is asking: drawn as the title. */
 	readonly title: string;
-	/** The program's prompt, as the question under the title. */
+	/** The asker's prompt, as the question under the title. */
 	readonly question: string;
 	readonly rows: readonly QuickPickRowWire[];
-	/** `vim.ui.input`: a line to type, starting with `default`. */
+	/** A line to type, starting with `default`. */
 	readonly input?: { readonly default: string };
 }
 
@@ -3555,9 +3769,9 @@ export type ModalRequest =
 			readonly rows: readonly CommandPaletteRowWire[];
 	  }
 	/**
-	 * A program's question in the quick pick: Neovim's `vim.ui.select` and
-	 * `vim.ui.input`. Closes with the row's index (a select) or the text (an
-	 * input) as its response; Escape answers -1.
+	 * A page's question in the quick pick (`QuickPickRequestWire`). Closes
+	 * with the row's index (rows) or the text (an input) as its response;
+	 * Escape answers -1.
 	 */
 	| ({ readonly kind: "quick-pick" } & QuickPickRequestWire)
 	/**

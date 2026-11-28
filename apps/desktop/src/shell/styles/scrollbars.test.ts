@@ -60,7 +60,7 @@ describe("scrollbars", () => {
     );
   });
 
-  it("are hidden by one class, for a strip that fades its edges instead", () => {
+  it("are hidden by one class, for what draws none", () => {
     const tokens = read("shell/styles/tokens.css");
     expect(tokens).toMatch(
       /\n\.scrollbar-none,\n[^{]*\{\s*scrollbar-width: none;\s*\}/,
@@ -68,7 +68,6 @@ describe("scrollbars", () => {
     expect(tokens).toMatch(
       /\n\.scrollbar-none::-webkit-scrollbar,\n[^{]*\{\s*display: none;\s*\}/,
     );
-    expect(read("shell/neovim/TabStrip.tsx")).toContain('"scrollbar-none"');
   });
 
   /*

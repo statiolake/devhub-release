@@ -193,8 +193,8 @@ export interface PickerProps {
    * rows. Every caller has to answer "what am I asking, and why now?", because
    * the one that does not is exactly the one that needed to.
    *
-   * `undefined` only where the title *is* the question — a program's own
-   * prompt (`QuickPickSheet`) — and a sentence under it would say it twice.
+   * `undefined` only where the title *is* the question, and a sentence
+   * under it would say it twice.
    */
   readonly question: string | undefined;
   /**

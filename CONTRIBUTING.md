@@ -36,13 +36,8 @@ stage installs what the tests need (system packages, the test user, tmux,
 Name stages to run only those (`scripts/test-local.sh --no-provision vitest
 pty`; `--help` lists them). It runs its tests on one worker, since other
 agents test on the same machine at once, beside a second for the few files
-that mostly wait on a real tmux, ssh or Neovim (`apps/desktop/vite.config.ts`). The `stability` stage (about an
-hour, so not in a bare run; start it with `pnpm test:stability`) is the
-visual-stability suite ([docs/visual-stability.md](docs/visual-stability.md)): the app under
-Xvfb, each scenario recorded frame by frame and checked for anything drawn
-in an intermediate form; run it after a change to how something is drawn
-(`apps/desktop/test/stability/run.sh --only picker` for one scenario), and
-add the scenario a visual fix is for. Under root the test stages run as an
+that mostly wait on a real tmux or ssh (`apps/desktop/vite.config.ts`).
+A bare run runs every stage. Under root the test stages run as an
 unprivileged `devhub-test` user, so tests that rely on a permission being
 refused behave as on CI. Iterate with it; push and let CI be the final check.
 

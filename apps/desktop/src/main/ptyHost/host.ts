@@ -73,8 +73,6 @@ interface Control {
 	/** Its place in the pool, if it is pooled: it outlives its pages. */
 	readonly pool: string | undefined;
 	binding: Binding | undefined;
-	/** The Neovims its panes run, so a page that comes later hears of them. */
-	readonly sockets: Map<number, { socket: string; cols: number; rows: number }>;
 }
 
 function failureOf(failure: unknown): TerminalResult<void> {
@@ -285,12 +283,6 @@ export class PtyHost {
 					}),
 			cols: spec.size.cols,
 			rows: spec.size.rows,
-			socket: (pane, socket, cols, rows) => {
-				const control = made.control;
-				if (control === undefined) return;
-				control.sockets.set(pane, { socket, cols, rows });
-				this.#announce(control, pane);
-			},
 			post: (message) => {
 				const binding = made.control?.binding;
 				if (binding === undefined) return;
@@ -335,7 +327,6 @@ export class PtyHost {
 			surfaceKey: spec.surfaceKey,
 			pool: spec.pool,
 			binding: undefined,
-			sockets: new Map(),
 		};
 		made.control = control;
 		if (spec.pool !== undefined) this.#pool.set(spec.pool, control);
@@ -359,7 +350,6 @@ export class PtyHost {
 			});
 			control.client.adopt();
 		}
-		for (const pane of control.sockets.keys()) this.#announce(control, pane);
 	}
 
 	/**
@@ -385,22 +375,6 @@ export class PtyHost {
 		}
 		control.client.orphan();
 		this.#options.post({ type: "ended", id: binding.id, reason: "detached" });
-	}
-
-	/** Tell main of a Neovim in a pane of a client that is on a page. */
-	#announce(control: Control, pane: number): void {
-		const binding = control.binding;
-		const socket = control.sockets.get(pane);
-		if (binding === undefined || socket === undefined) return;
-		this.#options.post({
-			type: "nvim-socket",
-			surfaceKey: binding.surfaceKey,
-			page: binding.page,
-			pane,
-			socket: socket.socket,
-			cols: socket.cols,
-			rows: socket.rows,
-		});
 	}
 
 	#ownedControl(page: Page, request: ControlRequest): ControlClient {

@@ -227,7 +227,7 @@ export function GeneralSection({
       <Group heading="Environment" note={runtime.loginEnvironment}>
         <SwitchRow
           label="Login shell"
-          help="Use your login shell's environment for everything DevHub runs — terminals, Neovim and agents. Takes effect the next time DevHub starts."
+          help="Use your login shell's environment for everything DevHub runs — terminals and agents. Takes effect the next time DevHub starts."
           checked={config.general.importLoginEnvironment}
           onChange={(importLoginEnvironment) => {
             update({
@@ -308,7 +308,7 @@ export function GeneralSection({
 
       <Group
         heading="Appearance"
-        note="DevHub wears the colour theme named here — its window, its terminals and the Neovims it draws. Mode decides which half of a light/dark pair applies; Light and Dark tell the system DevHub is in that appearance."
+        note="DevHub wears the colour theme named here — its window, its terminals and its Editor. Mode decides which half of a light/dark pair applies; Light and Dark tell the system DevHub is in that appearance."
       >
         <Row
           label="Theme"
@@ -1171,7 +1171,7 @@ export function GeneralSection({
 
       <Group
         heading="Agent panes"
-        note="DevHub's terminals and the Neovims it draws over them are set in this. The font family is also DevHub's one monospace face: a GUI Agent's code, diffs and command output, and every other fixed-width line in DevHub's own windows, are set in it."
+        note="DevHub's terminals are set in this. The font family is also DevHub's one monospace face: a GUI Agent's code, diffs and command output, and every other fixed-width line in DevHub's own windows, are set in it."
       >
         <Row label="Font">
           <TextField
@@ -1207,7 +1207,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Line height"
-          help="Multiplies the row height above the font's own line box, in the panes and in every Neovim DevHub draws over them (unless its config sets linespace). The extra space is shared above and below the line."
+          help="Multiplies the row height above the font's own line box, in the panes. The extra space is shared above and below the line."
         >
           <NumberField
             label="Agent pane line height"
@@ -1225,7 +1225,7 @@ export function GeneralSection({
         </Row>
         <SwitchRow
           label="Thicken text"
-          help="Draws the panes' and Neovim's text a little bolder, as Ghostty's font-thicken does. The cells stay the same size."
+          help="Draws the panes' text a little bolder, as Ghostty's font-thicken does. The cells stay the same size."
           checked={config.appearance.terminalFontThicken}
           onChange={(terminalFontThicken) => {
             update({
@@ -1248,24 +1248,6 @@ export function GeneralSection({
               update({
                 ...config,
                 appearance: { ...config.appearance, terminalScrollSensitivity },
-              });
-            }}
-          />
-        </Row>
-        <Row
-          label="Editor fast scroll"
-          help="A wheel faster than this in the editor sends Neovim its lines at once and glides on Neovim's own scrolls; slower, the editor follows the wheel pixel for pixel."
-        >
-          <NumberField
-            label="Editor fast scroll speed"
-            value={config.appearance.editorFastScrollSpeed}
-            min={1}
-            max={2000}
-            unit="lines/s"
-            onCommit={(editorFastScrollSpeed) => {
-              update({
-                ...config,
-                appearance: { ...config.appearance, editorFastScrollSpeed },
               });
             }}
           />
@@ -2176,11 +2158,11 @@ export function TerminalSection({
 
       <Group
         heading="Clipboard"
-        note="A copy in a Neovim, a pane's pbcopy, xclip or wl-copy, or a program's OSC 52 goes to this Mac's clipboard, on this Mac and on SSH hosts alike."
+        note="A copy in a pane's pbcopy, xclip or wl-copy, or a program's OSC 52 goes to this Mac's clipboard, on this Mac and on SSH hosts alike."
       >
         <SwitchRow
           label="Paste from hosts"
-          help="Let programs on SSH hosts read this Mac's clipboard: a paste in a host's Neovim, and pbpaste, xclip -o or devhub clipboard paste there. Any program of your user on that host can then read it. Off, a paste there gets an error, and copies still reach the Mac."
+          help="Let programs on SSH hosts read this Mac's clipboard: pbpaste, xclip -o or devhub clipboard paste there. Any program of your user on that host can then read it. Off, a paste there gets an error, and copies still reach the Mac."
           checked={config.terminal.remoteClipboardRead}
           onChange={(remoteClipboardRead) => {
             update({

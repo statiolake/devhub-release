@@ -4,7 +4,8 @@ Open a folder on another machine and work in it as if it were local. DevHub
 already holds a connection to the host — a ControlMaster, for git, terminals
 and Agents — and runs everything a Workspace there needs over it: the
 Workspace's terminal (its `ws-` tmux session, on the host), its Agents, and its
-editor, the Neovim DevHub draws over that terminal (`docs/neovim-editor.md`).
+Editor, which reads and writes the files on the host over that connection
+(`docs/editor.md`).
 Nothing on the host has to be installed by hand.
 
 DevHub used to open a VS Code window on the host instead, with VS Code's
@@ -49,7 +50,7 @@ turns it off.
 
 ## Everything a host is given comes from inside the app
 
-tmux, bash, Neovim, Node, ripgrep and fd reach a host the same way. The app
+tmux and bash reach a host the same way. The app
 build (`apps/desktop/scripts/fetch-binaries.mjs`, `build:binaries`) downloads
 every pinned asset for both Linux architectures, checks it against the sha256
 `apps/desktop/product.json` pins, and keeps it compressed in the app:
@@ -58,10 +59,6 @@ every pinned asset for both Linux architectures, checks it against the sha256
 out/host-tools/manifest.json                 per tool: version, binary path; per platform: file, sha256, directory
 out/host-tools/linux-x64/tmux-3.7c.tar.gz    DevHub's tools release (tools-<toolsVersion>)
 out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's tools release
-out/host-tools/linux-x64/nvim-0.12.6.tar.gz  Neovim's release
-out/host-tools/linux-x64/node-26.13.0.tar.gz nodejs.org, the official LTS
-out/host-tools/linux-x64/rg-15.2.0.tar.gz    ripgrep's static musl build
-out/host-tools/linux-x64/fd-10.5.1.tar.gz    fd's static musl build
 out/host-tools/linux-arm64/…                 the same for arm64
 ```
 
@@ -273,35 +270,12 @@ patch` on Ubuntu): `scripts/build_bash.py linux-x64`. To install one by hand, as
 for tmux: unpack `devhub-bash-<platform>-<version>.tar.gz` and move its one
 directory to `~/.devhub-server/bash/<version>`.
 
-## The Neovim DevHub draws on a host
+## Neovim on a host
 
-The Neovim of a Workspace on a host — its `devhub-nvim` window, and `nvim`
-typed in its panes (`docs/neovim-editor.md`, "Which Neovim") — is DevHub's,
-never the host's: Neovim's own release archive for the host's platform
-(`nvim-linux-x86_64.tar.gz`, `nvim-linux-arm64.tar.gz` from
-github.com/neovim/neovim), at the version `product.json` pins
-(`nvimVersion`) and checked against `nvimDownloadSha256` when the app is
-built. Like tmux it is carried in the app (`out/host-tools`) and unpacked on
-the host from stdin, the first time a session there is made, into
-
-```
-~/.devhub-server/nvim/<version>/bin/nvim
-~/.devhub-server/nvim/<version>/share/nvim/runtime
-```
-
-and run by that path (it finds its runtime beside itself). Neovim's Linux
-build needs glibc 2.34 or later: a musl host, an older glibc and a host that
-is not Linux on x86_64 or arm64 are refused before anything is sent, with
-the host and the reason in the notice; its panes' `nvim` is then the host's
-own. DevHub publishes nothing for it: Neovim's own release is what the app
-bundles. To install one by hand: unpack
-the archive and move its one directory to `~/.devhub-server/nvim/<version>`.
-
-It runs with your Neovim setup from this Mac: DevHub carries the config and
-the plugin tree to the host under `NVIM_APPNAME=devhub-nvim`, with `rg`,
-`fd` and Node beside it, and runs it through a launcher at
-`~/.devhub-server/nvim-config/nvim` (`docs/remote-neovim-config.md`). The
-host's own `~/.config/nvim` is never read or written.
+DevHub no longer carries a Neovim to a host. `nvim` typed in a host's pane is
+the host's own, run as any program is. What an earlier DevHub installed is
+safe to delete by hand: `~/.devhub-server/{nvim,node,rg,fd}/` and
+`~/.devhub-server/nvim-config/`.
 
 ## Pointing one host somewhere else
 
@@ -525,7 +499,7 @@ nothing that names the length. Point isolated runs at something like `~/.dhX`.
 
 ## Clipboard
 
-The whole of it — Neovim's provider, `devhub clipboard`, the `pbcopy`/`xclip`
+The whole of it — `devhub clipboard`, the `pbcopy`/`xclip`
 on a host's panes, tmux buffers, OSC 52, and reading the Mac's clipboard from
 a host — is `docs/clipboard.md`. This section is copy mode's part.
 

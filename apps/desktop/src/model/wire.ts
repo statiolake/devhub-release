@@ -192,7 +192,6 @@ export function appearanceWire(
     terminalZoom: terminalZoomFactor(zoomPercent),
     terminalFontThicken: config.terminalFontThicken,
     terminalScrollSensitivity: config.terminalScrollSensitivity,
-    editorFastScrollSpeed: config.editorFastScrollSpeed,
     terminalMargin: config.terminalMargin,
     terminalTheme: terminalThemeWire(terminal),
     terminalMacOptionIsMeta: macOptionIsMeta,
@@ -219,9 +218,6 @@ function validateAppearanceWire(wire: AppAppearanceWire): void {
     !Number.isFinite(wire.terminalScrollSensitivity) ||
     wire.terminalScrollSensitivity < 0.1 ||
     wire.terminalScrollSensitivity > 20 ||
-    !Number.isFinite(wire.editorFastScrollSpeed) ||
-    wire.editorFastScrollSpeed < 1 ||
-    wire.editorFastScrollSpeed > 2000 ||
     wire.terminalMargin > 64 ||
     !isMacOptionIsMeta(wire.terminalMacOptionIsMeta) ||
     !terminalPaletteIsValid(wire.terminalTheme.light) ||
@@ -785,7 +781,6 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "file_not_found":
     case "editor_unavailable":
     case "editor_restart_exhausted":
-    case "neovim_config_incomplete":
       return "editor";
     case "agent_not_connected":
     case "agent_exited":
@@ -838,7 +833,6 @@ export function errorWireAt(
     code === "api_billing_switched" ||
     code === "input_source_unavailable" ||
     code === "usage_unreadable" ||
-    code === "neovim_config_incomplete" ||
     code === "terminal_needs_agent" ||
     code === "terminal_needs_agent_view" ||
     // Installed once per machine per run: there is no later attempt for a
@@ -1415,26 +1409,6 @@ export function fileUncheckable(
         `Could not check ${path}: ${channel} did not answer`,
       ),
       `${reason} — the file was not looked at, so it may well be there. Try the link again; if it fails the same way, reconnect ${channel}.`,
-    ),
-  );
-}
-
-/**
- * A file that is there, which the editor could not open: the editor's
- * failure, said as the editor's.
- */
-export function fileUnopened(
-  path: string,
-  editor: string,
-  reason: string,
-): NamedFailure {
-  return new NamedFailure(
-    withDetail(
-      withSummary(
-        errorWireAt("editor_unavailable"),
-        `${path} is there, but ${editor} could not open it`,
-      ),
-      `${reason} — DevHub reconnected to it once and tried again. If it keeps failing, restart that editor (close its window in the Workspace's terminal) and follow the link again.`,
     ),
   );
 }

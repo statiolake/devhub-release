@@ -51,7 +51,7 @@ import type {
 	RuntimeId,
 	TerminalLauncher,
 	TerminalLauncherSpec,
-	NeovimProgram,
+	ToolProgram,
 	TmuxProgram,
 	UserTmuxConfig,
 	Watcher,
@@ -103,9 +103,6 @@ class FakeMachine implements Runtime {
 	forwardLoopbackPort() {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
 	}
-	forwardUnixSocket(remotePath: string) {
-		return Promise.resolve(remotePath);
-	}
 	resolveProgram(configured: string): Promise<SettingsResolvedRuntimeWire> {
 		return Promise.resolve({ kind: "command_name", value: configured });
 	}
@@ -138,11 +135,7 @@ class FakeMachine implements Runtime {
 		return Promise.resolve({});
 	}
 
-	neovimProgram(): Promise<NeovimProgram> {
-		return Promise.resolve({ kind: "resolved" as const, path: "nvim" });
-	}
-
-	devhubProgram(): Promise<NeovimProgram> {
+	devhubProgram(): Promise<ToolProgram> {
 		return Promise.resolve({ kind: "resolved" as const, path: "devhub" });
 	}
 

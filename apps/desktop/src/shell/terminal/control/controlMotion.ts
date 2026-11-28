@@ -6,11 +6,7 @@
  */
 
 import type { ControlToPage, PaneBox } from "../../../ipc/terminalControl";
-import {
-  PART_Z,
-  type GridPainter,
-  type MotionGroup,
-} from "../../neovim/painter";
+import { PART_Z, type GridPainter, type MotionGroup } from "../../grid/painter";
 import {
   classify,
   placeGroup,
@@ -20,7 +16,7 @@ import {
   type Place,
   type Rect,
   type Transition,
-} from "../../neovim/paneMotion";
+} from "../../grid/paneMotion";
 import { gridOf, type ControlView } from "./paneGrids";
 import { CONTROL_Z } from "./stacking";
 
@@ -233,7 +229,7 @@ export function leaving(
     above > 0
       ? `inset(0 0 ${String((oldRows - above) * h)}px 0)`
       : `inset(${String((oldRows - below) * h)}px 0 0 0)`;
-  picture.className = "nvim-grid control-motion-leaving";
+  picture.className = "grid-canvas control-motion-leaving";
   picture.style.left = `${String(box.x * cell.width)}px`;
   picture.style.top = `${String((box.y - shift) * h)}px`;
   picture.style.clipPath = cut;
@@ -259,8 +255,7 @@ export interface Moving {
  * two clips to its rectangle, its content to its origin, the lines on its
  * edges along them. `size` is the surface's, the clips' own size; `ground`
  * the panes' ground colour; `extent` the window's cells' (a side on its
- * edge has no line). A pane with a group of its own in `own` (a Neovim
- * drawn in it, `PaneNeovims`) is moved there instead, with that ground.
+ * edge has no line).
  */
 export function applyMotion(
   painter: GridPainter,
@@ -272,26 +267,20 @@ export function applyMotion(
   size: { readonly width: number; readonly height: number },
   ground: string,
   extent: { readonly width: number; readonly height: number },
-  own: ReadonlyMap<
-    number,
-    { readonly group: MotionGroup; readonly ground: string }
-  > = new Map(),
 ): Map<number, Place> {
   const at = transition.at(now, dpr);
   for (const [pane, place] of at) {
     const track = transition.tracks.get(pane);
     const m = moving.get(pane);
     if (track === undefined || m === undefined) continue;
-    const mine = own.get(pane);
-    const group =
-      mine?.group ?? painter.motionGroup(gridOf(pane), CONTROL_Z.panes);
+    const group = painter.motionGroup(gridOf(pane), CONTROL_Z.panes);
     placeGroup(
       group,
       place,
       track.layer,
       { x: m.box.x * cell.width, y: m.box.y * cell.height },
       size,
-      mine?.ground ?? ground,
+      ground,
     );
     edgesOf(group, place.rect, extent, m.active);
   }
@@ -319,7 +308,7 @@ function edgesOf(
   ];
   while (group.edges.childElementCount < 4) {
     const el = document.createElement("div");
-    el.className = "nvim-motion-edge control-motion-edge";
+    el.className = "grid-motion-edge control-motion-edge";
     group.edges.append(el);
   }
   sides.forEach((side, i) => {

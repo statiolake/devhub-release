@@ -196,10 +196,7 @@ export const TERMINAL_CHANNELS = {
 	restarted: "devhub:terminal:restarted",
 	/**
 	 * Main → every page: the terminals were restarted (`restart`). A surface
-	 * that could not attach (`pty_unavailable`) attaches again. Also sent to
-	 * one terminal's page when a file is opened into its Workspace: a surface
-	 * there with no client attaches again, so the Neovim the file went to is
-	 * drawn.
+	 * that could not attach (`pty_unavailable`) attaches again.
 	 */
 	revived: "devhub:terminal:revived",
 } as const;
@@ -322,9 +319,8 @@ export function workspaceTerminalSurfaceKey(workspaceId: string): string {
 
 /**
  * What a Workspace's terminal page (`pane.html#ws:<id>`) is called where an
- * Agent's terminal is called by its id: the page's fragment, and the
- * terminal the Neovims over its panes belong to (`editor = "neovim"`, the
- * editor area). Its surface is `workspaceTerminalSurfaceKey`.
+ * Agent's terminal is called by its id: the page's fragment (the editor
+ * area). Its surface is `workspaceTerminalSurfaceKey`.
  */
 export const WORKSPACE_TERMINAL_PAGE_PREFIX = "ws:";
 

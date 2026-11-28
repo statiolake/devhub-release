@@ -42,7 +42,7 @@ import {
   workspaceDigest,
 } from "../../src/main/terminal/tmux";
 import { AgentSessions } from "../../src/main/agent/sessions";
-import { CLIPBOARD_TOOLS } from "../../src/main/editor/terminalClipboardShims";
+import { CLIPBOARD_TOOLS } from "../../src/main/terminal/clipboardShims";
 import {
   agentStateDirectory,
   hostSessionCommand,
@@ -150,10 +150,7 @@ function fixture(
     readonly host?: Runtime;
     readonly paneBinDirectory?: string;
     readonly themeEnvironment?: () => Readonly<Record<string, string>>;
-    readonly neovimShim?: {
-      readonly directory: string;
-      readonly wanted: () => boolean;
-    };
+    readonly paneTools?: { readonly directory: string };
     readonly controlSocketPath?: string;
     /** The home as given to the runtime, in place of its canonical path. */
     readonly home?: (canonical: string) => string;
@@ -196,9 +193,9 @@ function fixture(
     ...(options?.themeEnvironment === undefined
       ? {}
       : { themeEnvironment: options.themeEnvironment }),
-    ...(options?.neovimShim === undefined
+    ...(options?.paneTools === undefined
       ? {}
-      : { neovimShim: options.neovimShim }),
+      : { paneTools: options.paneTools }),
     ...(options?.controlSocketPath === undefined
       ? {}
       : { controlSocketPath: options.controlSocketPath }),
@@ -700,52 +697,22 @@ describe.skipIf(TMUX === undefined)(
       );
     });
 
-    it("keeps a program in a hidden window of a workspace's session, and reads its pane back", async () => {
-      const test = fixture("editorwindow");
-      mkdirSync(join(test.home, "workspace"), { recursive: true });
-      const root = realpathSync(join(test.home, "workspace"));
-      const target = {
-        machine: "local" as const,
-        workspaceId: "00000000-0000-4000-8000-000000000043",
-        root,
-      };
-      const paneId = await test.runtime.openEditorWindow(target, [
-        "sleep",
-        "600",
-      ]);
-      expect(paneId).toMatch(/^%[0-9]+$/u);
-      expect(await test.runtime.editorPaneState(target, paneId)).toBe("alive");
-      // A show answers the state its own lookup read: one command for both.
-      expect(
-        await test.runtime.showEditorPane(target, paneId, "/tmp/nvim.sock"),
-      ).toBe("alive");
-      await test.runtime.killEditorPane(target, paneId);
-      expect(await test.runtime.editorPaneState(target, paneId)).toBe("gone");
-      expect(
-        await test.runtime.showEditorPane(target, paneId, "/tmp/nvim.sock"),
-      ).toBe("gone");
-    });
-
-    it("makes a workspace's session once when its terminal and an editor window ask for it at once", async () => {
-      // `devhub <folder>` then `devhub <file>` at once, or a file opened as
-      // the terminal makes its ended session again: both find no session,
-      // and both create it. The one that loses finds the session it asked
-      // for there, with its identity, and goes on.
+    it("makes a workspace's session once when it is asked for several times at once", async () => {
+      // `devhub <folder>` twice at once, or the terminal making its ended
+      // session again as it is opened: each finds no session, and each
+      // creates it. The ones that lose find the session they asked for
+      // there, with its identity, and go on.
       const test = fixture("racedsession");
       mkdirSync(join(test.home, "workspace"), { recursive: true });
       const root = realpathSync(join(test.home, "workspace"));
       const workspaceId = "00000000-0000-4000-8000-000000000044";
       const target = workspaceTarget("local", workspaceId, root);
       for (let round = 0; round < 5; round += 1) {
-        const [, , paneId] = await Promise.all([
+        await Promise.all([
           test.runtime.ensure(target),
           test.runtime.ensure(target),
-          test.runtime.openEditorWindow(
-            { machine: "local", workspaceId, root },
-            ["sleep", "600"],
-          ),
+          test.runtime.ensure(target),
         ]);
-        expect(paneId).toMatch(/^%[0-9]+$/u);
         const sessions = await test.runtime.listSessions(
           test.socket,
           test.cancel,
@@ -761,20 +728,19 @@ describe.skipIf(TMUX === undefined)(
       }
     });
 
-    it("puts the clipboard tools beside DevHub's nvim and tmux, on the Mac's socket here and the host's devhub there", async () => {
+    it("puts the clipboard tools beside DevHub's tmux, on the Mac's socket here and the host's devhub there", async () => {
       let shim = "";
       const here = fixture("cliplocal", undefined, {
-        neovimShim: {
+        paneTools: {
           get directory() {
             return shim;
           },
-          wanted: () => true,
         },
         controlSocketPath: "/sock/control.sock",
       });
       shim = join(here.home, "shim");
       await here.runtime.ensure(SCRATCH_TARGET);
-      await here.runtime.ensureNeovimShim();
+      await here.runtime.ensurePaneTools();
       for (const tool of CLIPBOARD_TOOLS) {
         const script = readFileSync(join(shim, tool), "utf8");
         expect(script).toContain("DEVHUB_CONTROL_SOCKET='/sock/control.sock'");
@@ -787,61 +753,55 @@ describe.skipIf(TMUX === undefined)(
 
       let hostShim = "";
       const host = fixture("clipremote", undefined, {
-        neovimShim: {
+        paneTools: {
           get directory() {
             return hostShim;
           },
-          wanted: () => true,
         },
         paneBinDirectory: "/home/u/.devhub/terminal/bin-abc",
       });
       hostShim = join(host.home, "shim");
       await host.runtime.ensure(SCRATCH_TARGET);
-      await host.runtime.ensureNeovimShim();
+      await host.runtime.ensurePaneTools();
       expect(readFileSync(join(hostShim, "xclip"), "utf8")).toContain(
         `exec '/home/u/.devhub/terminal/bin-abc/devhub' clipboard --as xclip -- "$@"`,
       );
     });
 
-    it("gives a session made before DevHub's nvim was wanted its PATH and zsh's ZDOTDIR", async () => {
-      let wanted = false;
-      // In the fixture's home, which exists once the fixture does.
-      let shim = "";
-      const test = fixture("shimlate", undefined, {
-        neovimShim: {
-          get directory() {
-            return shim;
-          },
-          wanted: () => wanted,
-        },
-      });
-      shim = join(test.home, "shim");
-      mkdirSync(join(test.home, "workspace"), { recursive: true });
-      const root = realpathSync(join(test.home, "workspace"));
+    it("gives a session made before the pane tools were written their PATH and zsh's ZDOTDIR", async () => {
+      // An older DevHub, or one without the tools, made the session.
+      const before = fixture("toolslate");
+      mkdirSync(join(before.home, "workspace"), { recursive: true });
+      const root = realpathSync(join(before.home, "workspace"));
       const target = workspaceTarget(
         "local",
         "00000000-0000-4000-8000-000000000043",
         root,
       );
-      await test.runtime.ensure(target);
+      await before.runtime.ensure(target);
       const session = `ws-${workspaceDigest(root).slice(0, 20)}`;
-      expect(sessionEnvironment(test.socket, session, "DEVHUB_NVIM_SHIM")).toBe(
-        undefined,
-      );
+      expect(
+        sessionEnvironment(before.socket, session, "DEVHUB_PANE_TOOLS"),
+      ).toBe(undefined);
 
-      // The setting is turned on, or a newer DevHub meets the old session:
-      // a pane made in it from now on (tmux's own new-window among them)
-      // has the shim first.
-      wanted = true;
-      await test.runtime.ensure(target);
-      expect(sessionEnvironment(test.socket, session, "DEVHUB_NVIM_SHIM")).toBe(
-        shim,
-      );
-      expect(sessionEnvironment(test.socket, session, "ZDOTDIR")).toBe(
+      // A DevHub with them meets the old session on the same server: a
+      // pane made in it from now on (tmux's own new-window among them) has
+      // the tools first.
+      const shim = join(before.home, "shim");
+      const after = fixture("toolslate2", undefined, {
+        socket: before.socket,
+        home: () => before.home,
+        paneTools: { directory: shim },
+      });
+      await after.runtime.ensure(target);
+      expect(
+        sessionEnvironment(before.socket, session, "DEVHUB_PANE_TOOLS"),
+      ).toBe(shim);
+      expect(sessionEnvironment(before.socket, session, "ZDOTDIR")).toBe(
         join(shim, "zsh"),
       );
       expect(
-        sessionEnvironment(test.socket, session, "PATH")?.split(":")[0],
+        sessionEnvironment(before.socket, session, "PATH")?.split(":")[0],
       ).toBe(shim);
     });
 

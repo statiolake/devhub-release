@@ -1,0 +1,289 @@
+import { describe, expect, it } from "vitest";
+import { setModified, updateBuffer } from "../../../session/buffers";
+import { SessionStore } from "../../../session/host";
+import { emptySession, type Session } from "../../../session/model";
+import { openPath } from "../../../session/open";
+import { defineEx } from "../../registry";
+import { vim } from "../../testing/vim";
+
+/** Buffer 1 as the file `/work/a.txt`, or untitled. */
+function store(file = true, patch?: (s: Session) => Session): SessionStore {
+  let s = emptySession("/work").session;
+  if (file) s = openPath(s, { path: "a.txt" }).session;
+  if (patch) s = patch(s);
+  return new SessionStore({ session: s, effects: [] });
+}
+
+const writes = (s: SessionStore) =>
+  s.effects.filter((effect) => effect.type === "writeBuffer");
+
+describe(":w", () => {
+  it("hands the page the buffer to write, checked", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":w<CR>").is("a|bc");
+    expect(writes(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: false },
+    ]);
+  });
+
+  it(":w! and :write! overwrite", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":w!<CR>:write!<CR>");
+    expect(writes(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: true },
+      { type: "writeBuffer", buffer: 1, force: true },
+    ]);
+  });
+
+  it("writes once with N cursors", () => {
+    const s = store();
+    vim("|a\n‖b\n|c", { session: s }).keys(":w<CR>").is("|a\n‖b\n|c");
+    expect(writes(s)).toHaveLength(1);
+  });
+
+  it("an untitled buffer has no file name: E32", () => {
+    const s = store(false);
+    const v = vim("a|bc", { session: s }).keys(":w<CR>");
+    expect(v.engine.message).toEqual({
+      text: "E32: No file name",
+      error: true,
+    });
+    expect(writes(s)).toEqual([]);
+  });
+
+  it("a readonly buffer needs !: E45", () => {
+    const s = store(true, (now) => updateBuffer(now, 1, { readOnly: true }));
+    const v = vim("a|bc", { session: s }).keys(":w<CR>");
+    expect(v.engine.message?.text).toMatch(/^E45: /u);
+    expect(writes(s)).toEqual([]);
+    v.keys(":w!<CR>");
+    expect(writes(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: true },
+    ]);
+  });
+});
+
+const effects = (s: SessionStore) =>
+  s.effects.filter((e) => e.type !== "loadBuffer" && e.type !== "openWindow");
+
+describe(":w {file}, :w >>, :[range]w", () => {
+  it("writes to another file without saving this one", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":w sub/other.txt<CR>");
+    expect(effects(s)).toEqual([
+      {
+        type: "writeFile",
+        buffer: 1,
+        path: "/work/sub/other.txt",
+        append: false,
+        force: false,
+        rename: false,
+      },
+    ]);
+  });
+
+  it("!, >> and >> alone (the buffer's own file)", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":w! x<CR>:w >> log<CR>:w>><CR>");
+    expect(effects(s)).toMatchObject([
+      { path: "/work/x", force: true, append: false },
+      { path: "/work/log", force: false, append: true },
+      { path: "/work/a.txt", force: false, append: true },
+    ]);
+  });
+
+  it("names an untitled buffer, but only for the whole buffer", () => {
+    const s = store(false);
+    vim("a|bc\nd", { session: s }).keys(":w new.txt<CR>:1w part.txt<CR>");
+    expect(effects(s)).toMatchObject([
+      { path: "/work/new.txt", rename: true },
+      { path: "/work/part.txt", rename: false, spans: [{ start: 1, end: 1 }] },
+    ]);
+  });
+
+  it("a range writes those lines; a part of its own file needs ! (E140)", () => {
+    const s = store();
+    const v = vim("a|bc\nd\ne", { session: s }).keys(":2,3w part<CR>");
+    expect(effects(s)).toMatchObject([
+      { path: "/work/part", spans: [{ start: 2, end: 3 }] },
+    ]);
+    v.keys(":1w<CR>");
+    expect(v.engine.message?.text).toMatch(/^E140: /u);
+    v.keys(":1w!<CR>");
+    expect(effects(s)).toHaveLength(2);
+    expect(effects(s)[1]).toMatchObject({
+      path: "/work/a.txt",
+      force: true,
+      spans: [{ start: 1, end: 1 }],
+    });
+  });
+
+  it("a range covering the buffer is the whole buffer", () => {
+    const s = store();
+    vim("a|bc\nd", { session: s }).keys(":%w<CR>");
+    expect(effects(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: false },
+    ]);
+  });
+
+  it("an N-cursor :w to a file writes once, the lines of every cursor's range", () => {
+    const s = store();
+    vim("|a\n‖b\n|c", { session: s }).keys(":.w part<CR>");
+    expect(effects(s)).toHaveLength(1);
+    expect(effects(s)[0]).toMatchObject({
+      spans: [
+        { start: 1, end: 1 },
+        { start: 2, end: 2 },
+        { start: 3, end: 3 },
+      ],
+    });
+  });
+
+  it("%, %:h and ~ in the name; E499 without a file; ++enc is E474", () => {
+    const s = store();
+    const v = vim("a|bc", { session: s }).keys(":w %.bak<CR>:w %:h/n<CR>");
+    expect(effects(s)).toMatchObject([
+      { path: "/work/a.txt.bak" },
+      { path: "/work/n" },
+    ]);
+    v.keys(":w ++enc=sjis x<CR>");
+    expect(v.engine.message?.text).toMatch(/^E474: /u);
+    const u = vim("a|bc", { session: store(false) }).keys(":w %<CR>");
+    expect(u.engine.message?.text).toMatch(/^E499: /u);
+  });
+
+  it(":up writes a modified buffer only; :wa every modified one", () => {
+    const s = store(true, (now) =>
+      setModified(
+        openPath(now, { path: "b.txt", split: "below" }).session,
+        1,
+        true,
+      ),
+    );
+    vim("a|bc", { session: s }).keys(":up<CR>");
+    expect(effects(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: false },
+    ]);
+    vim("a|bc", { session: s }).keys(":wa!<CR>");
+    expect(effects(s).slice(1)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: true },
+    ]);
+    const t = store(true, (now) => setModified(now, 1, false));
+    vim("a|bc", { session: t }).keys(":up<CR>");
+    expect(effects(t)).toEqual([]);
+  });
+
+  it(":wa says E141 for a modified untitled buffer", () => {
+    const s = store(false, (now) => setModified(now, 1, true));
+    const v = vim("a|bc", { session: s }).keys(":wa<CR>");
+    expect(v.engine.message?.text).toMatch(/^E141: /u);
+  });
+});
+
+describe(":sav", () => {
+  it("writes the buffer to the file and becomes it", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":sav! b.txt<CR>");
+    expect(effects(s)).toEqual([
+      {
+        type: "writeFile",
+        buffer: 1,
+        path: "/work/b.txt",
+        append: false,
+        force: true,
+        rename: true,
+      },
+    ]);
+  });
+
+  it("needs a name (E471) and not one another buffer has (E139)", () => {
+    const s = store(
+      true,
+      (now) => openPath(now, { path: "b.txt", split: "below" }).session,
+    );
+    const v = vim("a|bc", { session: s }).keys(":sav<CR>");
+    expect(v.engine.message?.text).toMatch(/^E471: /u);
+    v.keys(":sav b.txt<CR>");
+    expect(v.engine.message?.text).toMatch(/^E139: /u);
+    expect(effects(s).filter((e) => e.type === "writeFile")).toEqual([]);
+  });
+});
+
+describe(":r", () => {
+  it("reads below the line, :0r above the first, :r alone the buffer's file", () => {
+    const s = store();
+    vim("a\n|b\nc", { session: s }).keys(":r x<CR>:0r x<CR>:r<CR>");
+    expect(effects(s)).toEqual([
+      { type: "readFileInto", buffer: 1, path: "/work/x", after: [2] },
+      { type: "readFileInto", buffer: 1, path: "/work/x", after: [0] },
+      { type: "readFileInto", buffer: 1, path: "/work/a.txt", after: [2] },
+    ]);
+  });
+
+  it("reads below each cursor's line with N cursors", () => {
+    const s = store();
+    vim("|a\nb\n‖c", { session: s }).keys(":r x<CR>");
+    expect(effects(s)).toEqual([
+      { type: "readFileInto", buffer: 1, path: "/work/x", after: [1, 3] },
+    ]);
+  });
+});
+
+describe(":e, :ene", () => {
+  it(":e {file} opens it in the window, a hidden modified buffer keeps its changes", () => {
+    const s = store(true, (now) => setModified(now, 1, true));
+    vim("a|bc", { session: s }).keys(":e b.txt<CR>");
+    expect(effects(s)).toEqual([{ type: "loadBuffer", buffer: 2 }].slice(1));
+    expect(s.state.buffers.get(2)?.path).toBe("/work/b.txt");
+    expect(s.state.buffers.get(1)?.modified).toBe(true);
+  });
+
+  it(":e re-edits: reloadBuffer; E37 when modified, :e! anyway; E32 untitled", () => {
+    const s = store(true, (now) => setModified(now, 1, true));
+    const v = vim("a|bc", { session: s }).keys(":e<CR>");
+    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    v.keys(":e!<CR>:e! %<CR>");
+    expect(effects(s)).toEqual([
+      { type: "reloadBuffer", buffer: 1 },
+      { type: "reloadBuffer", buffer: 1 },
+    ]);
+    const u = vim("a|bc", { session: store(false) }).keys(":e<CR>");
+    expect(u.engine.message?.text).toMatch(/^E32: /u);
+  });
+
+  it(":ene shows a new empty buffer", () => {
+    const s = store();
+    vim("a|bc", { session: s }).keys(":ene<CR>");
+    expect(s.state.buffers.get(2)?.kind).toBe("untitled");
+  });
+});
+
+describe("ZZ and ZQ", () => {
+  const said: string[] = [];
+  const entries = [
+    defineEx({
+      name: "xit",
+      abbrev: "x",
+      bang: true,
+      run: (ctx, command) => {
+        said.push(`x${command.bang ? "!" : ""}`);
+        ctx.message("xit");
+      },
+    }),
+    defineEx({
+      name: "quit",
+      abbrev: "q",
+      bang: true,
+      run: (_ctx, command) => {
+        said.push(`q${command.bang ? "!" : ""}`);
+      },
+    }),
+  ];
+
+  it("ZZ is :x and ZQ is :q!, once with N cursors", () => {
+    said.length = 0;
+    vim("|a\n‖b", { entries }).keys("ZZ").is("|a\n‖b");
+    vim("|a\n‖b", { entries }).keys("ZQ");
+    expect(said).toEqual(["x", "q!"]);
+  });
+});

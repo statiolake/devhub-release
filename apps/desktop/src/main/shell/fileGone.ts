@@ -10,13 +10,8 @@
 import { posix } from "node:path";
 import { canonicalise, type ResolvedPath } from "../cli/canonical.js";
 import type { PathMachine as CanonicalMachine } from "../cli/canonical.js";
-import { NeovimStartFailure } from "../editor/managedNeovim.js";
 import type { FileKind } from "../runtime/runtime.js";
-import {
-	NamedFailure,
-	fileUncheckable,
-	fileUnopened,
-} from "../../model/wire.js";
+import { NamedFailure, fileUncheckable } from "../../model/wire.js";
 
 /** As much of a machine as the answer needs. */
 export interface GoneMachine {
@@ -104,36 +99,5 @@ export async function checkLinkedFile(
 		return await canonicalise(machine, path);
 	} catch (error: unknown) {
 		throw fileUncheckable(path, channel, errorWords(error));
-	}
-}
-
-/**
- * An open in the editor, tried once more when it fails: a connection gone
- * stale is found closed on the second try and the editor reached again
- * (adopted from its socket, or started), as a restart of the terminal side
- * would. A start that failed says itself (its window does); two failures
- * are the editor's, said as such (`fileUnopened`) — the file is there.
- */
-export async function openOnceMore<T>(
-	open: () => Promise<T>,
-	path: string,
-	editor: string,
-	log: (line: string) => void = (line) => {
-		console.warn(line);
-	},
-): Promise<T> {
-	try {
-		return await open();
-	} catch (first: unknown) {
-		if (first instanceof NeovimStartFailure) throw first;
-		log(
-			`[devhub] opening ${path} in ${editor} failed (${errorWords(first)}); trying once more`,
-		);
-		try {
-			return await open();
-		} catch (second: unknown) {
-			if (second instanceof NeovimStartFailure) throw second;
-			throw fileUnopened(path, editor, errorWords(second));
-		}
 	}
 }

@@ -1,0 +1,109 @@
+/**
+ * A read-only buffer (the session's `readOnly`: a file that could not be
+ * read, P2's result list) is not modifiable: every change is refused with
+ * E21, as Vim's 'nomodifiable'; reading it (motions, yanks, search) works.
+ */
+
+import { describe, expect, it } from "vitest";
+import { updateBuffer } from "../session/buffers";
+import { SessionStore } from "../session/host";
+import { emptySession } from "../session/model";
+import { openPath } from "../session/open";
+import { MODIFIABLE_OFF } from "./context";
+import { vim } from "./testing/vim";
+
+/** Buffer 1 as the file `/work/a.txt`, read-only. */
+function readOnly(): SessionStore {
+  let s = openPath(emptySession("/work").session, { path: "a.txt" }).session;
+  s = updateBuffer(s, 1, { readOnly: true });
+  return new SessionStore({ session: s, effects: [] });
+}
+
+const E21 = { text: MODIFIABLE_OFF, error: true };
+
+describe("a read-only buffer", () => {
+  it.each([
+    ["x", "x"],
+    ["dd", "dd"],
+    ["p after yy", "yyp"],
+    ["P after yy", "yyP"],
+    ["i", "i"],
+    ["A", "A"],
+    ["o", "o"],
+    ["cw", "cw"],
+    ["r", "rx"],
+    ["~", "~"],
+    [">>", ">>"],
+    ["J", "J"],
+    [":s", ":s/a/b/<CR>"],
+    [":d", ":d<CR>"],
+    [":normal x", ":normal x<CR>"],
+  ])("refuses %s with E21 at N cursors, nothing changed", (_, keys) => {
+    const v = vim("|ab\n|cd\nef", { session: readOnly() }).keys(keys);
+    expect(v.engine.message).toEqual(E21);
+    expect(v.mode).toBe("normal");
+    v.is("|ab\n|cd\nef");
+  });
+
+  it("refuses a visual operator, and the visual mode ends", () => {
+    const v = vim("|ab\n|cd\nef", { session: readOnly() }).keys("vld");
+    expect(v.engine.message).toEqual(E21);
+    expect(v.mode).toBe("normal");
+    expect(v.buffer.getValue()).toBe("ab\ncd\nef");
+  });
+
+  it("refuses a visual c without entering insert mode", () => {
+    const v = vim("|ab\ncd", { session: readOnly() }).keys("vlc");
+    expect(v.engine.message).toEqual(E21);
+    expect(v.mode).toBe("normal");
+    expect(v.buffer.getValue()).toBe("ab\ncd");
+  });
+
+  it("refuses u and CTRL-R", () => {
+    const v = vim("|ab", { session: readOnly() }).keys("u");
+    expect(v.engine.message).toEqual(E21);
+    v.keys("<C-r>");
+    expect(v.engine.message).toEqual(E21);
+  });
+
+  it("refuses :r", () => {
+    const store = readOnly();
+    const v = vim("|ab", { session: store }).keys(":r other.txt<CR>");
+    expect(v.engine.message).toEqual(E21);
+    expect(store.effects.some((e) => e.type === "readFileInto")).toBe(false);
+  });
+
+  it("a macro stops at the change it refuses", () => {
+    const v = vim("|ab\ncd\nef", { session: readOnly() });
+    v.engine.handleKey("q");
+    v.keys("ajxq");
+    // `qa` then `j` `x` (refused) `q`: what was typed is recorded.
+    v.keys("gg@a");
+    expect(v.engine.message).toEqual(E21);
+    v.is("ab\n|cd\nef");
+  });
+
+  it("motions, yanks and search work", () => {
+    const v = vim("|ab\ncd\nef", { session: readOnly() }).keys("jyy/e<CR>");
+    expect(v.engine.message?.error ?? false).toBe(false);
+    v.is("ab\ncd\n|ef");
+    expect(v.register('"')).toEqual({ type: "line", values: [["cd"]] });
+  });
+
+  it(". of a change made before is refused", () => {
+    const store = readOnly();
+    const v = vim("|ab\ncd", { session: store });
+    store.update((s) => updateBuffer(s, 1, { readOnly: undefined }));
+    v.keys("x");
+    store.update((s) => updateBuffer(s, 1, { readOnly: true }));
+    v.keys("j.");
+    expect(v.engine.message).toEqual(E21);
+    v.is("b\n|cd");
+  });
+
+  it("a buffer that is not read-only changes", () => {
+    const store = readOnly();
+    store.update((s) => updateBuffer(s, 1, { readOnly: undefined }));
+    vim("|ab", { session: store }).keys("x").is("|b");
+  });
+});

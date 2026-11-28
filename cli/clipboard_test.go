@@ -117,7 +117,7 @@ func TestClipboardRefusesWordsItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// The tools' command lines, as Neovim's provider, tmux bindings and scripts
+// The tools' command lines, as an editor's provider, tmux bindings and scripts
 // run them.
 func TestClipboardToolsAsTheyAreRun(t *testing.T) {
 	directory := t.TempDir()

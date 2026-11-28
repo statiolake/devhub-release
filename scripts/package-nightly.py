@@ -34,13 +34,11 @@ about and Node's own resolver finds every dependency in every process.
                                     an optional dependency of the SDK's)
 
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
-`out/native/` (DevHub's helpers), `out/nvim/` (the Neovim DevHub runs),
-`out/nvim-lua/` (DevHub's setup Lua as that Neovim's bytecode,
-`build:nvim-lua`), `out/bash/` (the bash Claude Agents run in), `out/tmux/`
-(the tmux DevHub runs) and `out/host-tools/` (every Linux host's tools, as
-tarballs) travel inside `out/`. `build:binaries`
-(`apps/desktop/scripts/fetch-binaries.mjs`) puts the Neovim, bash, tmux and
-host tools there, from the pinned tools release and upstream releases.
+`out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
+in), `out/tmux/` (the tmux DevHub runs) and `out/host-tools/` (every Linux
+host's tools, as tarballs) travel inside `out/`. `build:binaries`
+(`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, tmux and host
+tools there, from the pinned tools release.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
@@ -121,8 +119,6 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "main" / "main.js",
 		DESKTOP_DIR / "out" / "preload" / "shell.js",
 		DESKTOP_DIR / "out" / "vt" / "ghostty-vt.wasm",
-		DESKTOP_DIR / "out" / "nvim" / "bin" / "nvim",
-		DESKTOP_DIR / "out" / "nvim-lua" / "setup.json",
 		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
 		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
 		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
@@ -422,28 +418,17 @@ def bundle_whisper(app: Path, whisper_dir: Path) -> None:
 	print(f"    {directory_size(target) / 1e6:.0f} MB")
 
 
-def sign_neovim(app: Path) -> None:
-	"""Sign the Neovim in `out/nvim` the way the speech recogniser is signed.
-
-	Its `bin/nvim` and the tree-sitter parsers it loads (`lib/nvim/parser`)
-	are Mach-O under Resources: sealed by the bundle's signature, not signed
-	as code, so each gets its own."""
-	root = app / "Contents" / "Resources" / "app" / "out" / "nvim"
-	programs = [root / "bin" / "nvim", *sorted((root / "lib").rglob("*.so"))]
-	for program in programs:
-		run(["codesign", "--force", "--sign", "-", str(program)])
-	print(f"    {len(programs)} signed, {directory_size(root) / 1e6:.0f} MB")
-
-
 def sign_bash(app: Path) -> None:
-	"""Sign the bash in `out/bash` as the Neovim beside it is signed."""
+	"""Sign the bash in `out/bash` the way the speech recogniser is signed: a
+	Mach-O under Resources, sealed by the bundle's signature and not signed
+	as code, so it gets its own."""
 	program = app / "Contents" / "Resources" / "app" / "out" / "bash" / "bin" / "bash"
 	run(["codesign", "--force", "--sign", "-", str(program)])
 	print(f"    signed, {program.stat().st_size / 1e6:.1f} MB")
 
 
 def sign_tmux(app: Path) -> None:
-	"""Sign the tmux in `out/tmux` the way Neovim is signed: a Mach-O under
+	"""Sign the tmux in `out/tmux` the way bash is signed: a Mach-O under
 	Resources, sealed by the bundle's signature and not signed as code."""
 	program = app / "Contents" / "Resources" / "app" / "out" / "tmux" / "bin" / "tmux"
 	run(["codesign", "--force", "--sign", "-", str(program)])
@@ -552,9 +537,6 @@ def main() -> int:
 		print("    none: --without-whisper (this bundle's composer takes no dictation)")
 	else:
 		bundle_whisper(app, Path(args.whisper_dir).resolve())
-
-	step("Neovim")
-	sign_neovim(app)
 
 	step("bash")
 	sign_bash(app)

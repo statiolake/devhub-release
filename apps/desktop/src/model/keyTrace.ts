@@ -2,8 +2,7 @@
  * The last keys, where each went: a ring of the last few hundred events on a
  * key's path — the page's keydown and composition, the pty host's routing of
  * it (the prefix held, a menu, a prompt or a popup taking it, keys held while
- * a binding is worked out), the tmux command sent and its reply, main's
- * choice between a Neovim overlay and the terminal. One ring per process
+ * a binding is worked out), the tmux command sent and its reply. One ring per process
  * (the page, the pty host, main), dumped together by
  * `devhub --tell debug keys` the moment keys stop working: the person cannot
  * make it happen again on demand, so what happened is kept as it happens.

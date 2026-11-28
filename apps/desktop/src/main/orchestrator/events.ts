@@ -328,7 +328,7 @@ export interface EventEscalation {
  *
  * - `task.needs_handling` (both) — a task with one or more reasons
  *   (`NeedsHandlingReason`): `not_blocked` (the old 放置), `ci_failing`,
- *   `unresolved_comments`, `links_closed`, `gate_overdue`, `blocked_no_gate`;
+ *   `unresolved_comments`, `links_closed`, `pr_under_closed_issue`, `gate_overdue`, `blocked_no_gate`;
  * - `gate.check` — the gates DevHub cannot check (`external:`) whose check
  *   is due, all in one line (one look answers many);
  * - `agent.untasked` — a managed agent bound to no open task.
@@ -355,6 +355,9 @@ export const BOTH_TYPES: readonly StateType[] = ["task.needs_handling"];
  * - `ci_failing` — its own pull request's checks fail on its head;
  * - `unresolved_comments` — its own pull request has unresolved threads;
  * - `links_closed` — every Issue and pull request it links is closed;
+ * - `pr_under_closed_issue` — an open pull request is under a closed Issue
+ *   of its tree (reopen the Issue, or relink the PR to another); while it
+ *   stands an all-closed task is not asked for its completion report;
  * - `gate_overdue` — a mechanical gate before it is past its expected time;
  * - `blocked_no_gate` — its cards are blocked (every one in a blocked lane
  *   or closed) and nothing is recorded as waited on: no open gate before it.
@@ -368,6 +371,7 @@ export const NEEDS_HANDLING_REASONS = [
 	"ci_failing",
 	"unresolved_comments",
 	"links_closed",
+	"pr_under_closed_issue",
 	"gate_overdue",
 	"blocked_no_gate",
 ] as const;

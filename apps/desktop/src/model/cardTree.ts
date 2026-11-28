@@ -34,6 +34,10 @@
  *   is driven toward its completion report); otherwise held (only parked,
  *   not-mine or closed cards, one parked or not mine): waiting, never
  *   nudged.
+ * - **An open pull request under a closed Issue** (`openPrsUnderClosedIssues`)
+ *   is an inconsistency the roots alone do not show: it is said
+ *   (`pr_under_closed_issue`) and, while it stands, an all-closed task is
+ *   not asked for its completion report.
  *
  * Pure.
  */
@@ -231,6 +235,36 @@ export function cardsStateOf(
     classes.includes(one),
   );
   return { kind: "held", why };
+}
+
+/** An open pull request `pr` under the closed Issue `issue`, by key. */
+export interface PrUnderClosedIssue {
+  readonly pr: string;
+  readonly issue: string;
+}
+
+/**
+ * The tree's open pull requests (neither closed nor merged)
+ * under a closed Issue, by each card's state as read (`stateOf`;
+ * undefined: not read, never said).
+ */
+export function openPrsUnderClosedIssues(
+  tree: Pick<CardTree, "issues">,
+  stateOf: (key: string) => CardFacts["state"] | undefined,
+): PrUnderClosedIssue[] {
+  return tree.issues.flatMap((issue) =>
+    stateOf(issue.key) === "open" || stateOf(issue.key) === undefined
+      ? []
+      : issue.prs
+          .filter((pr) => stateOf(pr) === "open")
+          .map((pr) => ({ pr, issue: issue.key })),
+  );
+}
+
+/** `owner/repo#N`: a card key the short way. */
+export function cardRef(key: string): string {
+  const parts = /\/([^/]+)\/([^/]+)\/(?:pull|issues)\/(\d+)$/u.exec(key);
+  return parts === null ? key : `${parts[1]!}/${parts[2]!}#${parts[3]!}`;
 }
 
 /** The words of a held task's reason, as the state says it. */

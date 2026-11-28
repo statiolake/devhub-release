@@ -1,6 +1,6 @@
 /**
  * This page's ring of the last keys (`model/keyTrace.ts`): each keydown a
- * terminal or a Neovim on it took or let go, and the composition and focus
+ * terminal on it took or let go, and the composition and focus
  * events around them. Main reads it (`window.__devhubKeyTrace`) for
  * `devhub --tell debug keys`.
  */

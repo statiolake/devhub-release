@@ -1,0 +1,293 @@
+/**
+ * `:!`, filters, `:r !`, `:w !`, `!` and `%` expansion. The shell is a fake
+ * the test answers by hand. Ported from devhubVim's `expandShellBang` and
+ * `expandShellPercent` cases (`vimText.test.ts`).
+ */
+
+import { describe, expect, it } from "vitest";
+import type { ShellHost, ShellOutcome, ShellRequest } from "../../context";
+import { defineEx } from "../../registry";
+import { vim, type Vim } from "../../testing/vim";
+import {
+  expandShellBang,
+  expandShellPercent,
+  readFromShell,
+  readShellCommand,
+  writeShellCommand,
+  writeToShell,
+} from "./shell";
+
+class FakeShell implements ShellHost {
+  cwd = "/ws";
+  file: string | undefined = "/ws/src/a.ts";
+  started: {
+    requests: readonly ShellRequest[];
+    done: (o: ShellOutcome) => void;
+  }[] = [];
+  cancelled = 0;
+  fileOf(): string | undefined {
+    return this.file;
+  }
+  start(
+    requests: readonly ShellRequest[],
+    done: (outcome: ShellOutcome) => void,
+  ) {
+    this.started.push({ requests, done });
+    return {
+      cancel: () => {
+        this.cancelled++;
+      },
+    };
+  }
+  /** Answer the last start: each request gets the output. */
+  answer(...outputs: (string | { output: string; code: number })[]): void {
+    const job = this.started[this.started.length - 1];
+    job.done({
+      results: outputs.map((o) => {
+        const r = typeof o === "string" ? { output: o, code: 0 } : o;
+        return { output: r.output, code: r.code, signal: null };
+      }),
+    });
+  }
+}
+
+// `:r` and `:w` are E3's: stand-ins that route to this file's helpers.
+const read = defineEx({
+  name: "read",
+  abbrev: "r",
+  range: true,
+  zero: true,
+  bang: true,
+  args: "raw",
+  run(ctx, command) {
+    const cmd = readShellCommand(command);
+    if (cmd === undefined) throw new Error("a file read");
+    readFromShell(ctx, command, cmd);
+  },
+});
+const write = defineEx({
+  name: "write",
+  abbrev: "w",
+  range: true,
+  bang: true,
+  args: "raw",
+  run(ctx, command) {
+    const cmd = writeShellCommand(command);
+    if (cmd === undefined) throw new Error("a file write");
+    writeToShell(ctx, command, cmd);
+  },
+});
+
+function shellVim(notation: string): { v: Vim; sh: FakeShell } {
+  const v = vim(notation, { entries: [read, write] });
+  const sh = new FakeShell();
+  Object.assign(v.services as object, { shell: sh });
+  return { v, sh };
+}
+
+const said = (v: Vim) => v.engine.message?.text;
+
+describe("expansion", () => {
+  it("! is the previous command, \\! and \\% themselves", () => {
+    expect(expandShellBang("make && !", "ls")).toEqual({ cmd: "make && ls" });
+    expect(expandShellBang("echo \\! \\%", undefined)).toEqual({
+      cmd: "echo ! \\%",
+    });
+    expect(expandShellBang("!", undefined)).toEqual({
+      error: "E34: No previous command",
+    });
+  });
+
+  it("% is the file, relative to the folder, with modifiers", () => {
+    const ctx = { cwd: "/ws", current: "/ws/src/a.test.ts" };
+    expect(
+      expandShellPercent("wc -l % %:h %:t %:r %:e %:p %:p:h \\%", ctx),
+    ).toEqual({
+      cmd: "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
+    });
+    expect(
+      expandShellPercent("cat %", { cwd: "/ws", current: "/etc/hosts" }),
+    ).toEqual({ cmd: "cat /etc/hosts" });
+    expect(
+      expandShellPercent("ls %:h", { cwd: "/ws", current: "/ws/a.ts" }),
+    ).toEqual({ cmd: "ls ." });
+    expect("error" in expandShellPercent("cat %", { cwd: "/ws" })).toBe(true);
+  });
+});
+
+describe(":!cmd", () => {
+  it("runs the command and shows its output in the pager", () => {
+    const { v, sh } = shellVim("|a\nb");
+    v.keys(":!echo hi<CR>");
+    expect(sh.started[0].requests).toEqual([{ command: "echo hi" }]);
+    expect(v.engine.waiting).toBe(true);
+    sh.answer("hi\nthere\n");
+    expect(v.engine.waiting).toBe(false);
+    expect(said(v)).toBe(":!echo hi\nhi\nthere");
+    v.is("|a\nb");
+  });
+
+  it("shows the exit code", () => {
+    const { v, sh } = shellVim("|a");
+    v.keys(":!false<CR>");
+    sh.answer({ output: "", code: 1 });
+    expect(said(v)).toBe(":!false\nshell returned 1");
+  });
+
+  it(":!! runs the previous command, % is the file, | is part of it", () => {
+    const { v, sh } = shellVim("|a");
+    v.keys(":!ls %:t | wc<CR>");
+    expect(sh.started[0].requests[0].command).toBe("ls a.ts | wc");
+    sh.answer("");
+    v.keys(":!!<CR>");
+    expect(sh.started[1].requests[0].command).toBe("ls a.ts | wc");
+  });
+
+  it("E34 without a previous command, E471 without one", () => {
+    const { v, sh } = shellVim("|a");
+    v.keys(":!!<CR>");
+    expect(said(v)).toBe("E34: No previous command");
+    v.keys(":!<CR>");
+    expect(said(v)).toBe("E471: Argument required");
+    expect(sh.started).toHaveLength(0);
+  });
+
+  it("drops keys while it runs; CTRL-C cancels and changes nothing", () => {
+    const { v, sh } = shellVim("|a\nb");
+    v.keys(":%!sort<CR>");
+    v.keys("dd");
+    v.keys("<C-c>");
+    expect(sh.cancelled).toBe(1);
+    expect(v.engine.waiting).toBe(false);
+    expect(said(v)).toBe("Interrupted");
+    // the stopped command answers late: ignored
+    sh.answer("b\na\n");
+    v.is("|a\nb");
+  });
+});
+
+describe("filter", () => {
+  it("replaces the lines with the output, one undo step", () => {
+    const { v, sh } = shellVim("|c\nb\na\nz");
+    v.keys(":1,3!sort<CR>");
+    expect(sh.started[0].requests).toEqual([
+      { command: "sort", stdin: "c\nb\na\n" },
+    ]);
+    sh.answer("a\nb\nc\n");
+    v.is("|a\nb\nc\nz");
+    v.keys("u");
+    v.is("|c\nb\na\nz");
+  });
+
+  it("the last lines, the whole buffer, empty output, no extra line", () => {
+    let { v, sh } = shellVim("|a\nb\nc");
+    v.keys(":2,3!cmd<CR>");
+    sh.answer("x\ny\nz\n");
+    v.is("a\n|x\ny\nz");
+    ({ v, sh } = shellVim("|a\nb\nc"));
+    v.keys(":%!cmd<CR>");
+    sh.answer("");
+    expect(v.buffer.getValue()).toBe("");
+    ({ v, sh } = shellVim("|a\nb\nc"));
+    v.keys(":2,3!cmd<CR>");
+    sh.answer("");
+    v.is("|a");
+  });
+
+  it("a failing command changes nothing", () => {
+    const { v, sh } = shellVim("|b\na");
+    v.keys(":%!nope<CR>");
+    sh.answer({ output: "nope: not found\n", code: 127 });
+    v.is("|b\na");
+    expect(said(v)).toBe(":!nope\nnope: not found\nshell returned 127");
+    expect(v.engine.lastFailed).toBe(true);
+  });
+
+  it("the text changing while it runs refuses the answer", () => {
+    const { v, sh } = shellVim("|b\na");
+    v.keys(":%!sort<CR>");
+    v.buffer.pushEditOperations(
+      v.engine.cursors,
+      [
+        {
+          range: {
+            startLineNumber: 1,
+            startColumn: 1,
+            endLineNumber: 1,
+            endColumn: 1,
+          },
+          text: "x",
+        },
+      ],
+      () => v.engine.cursors,
+    );
+    sh.answer("a\nb\n");
+    expect(v.buffer.getValue()).toBe("xb\na");
+  });
+
+  it("N cursors: each cursor's line is filtered by its own process", () => {
+    const { v, sh } = shellVim("|a\nb\n|c");
+    v.keys(":.!tr a-z A-Z<CR>");
+    expect(sh.started[0].requests).toEqual([
+      { command: "tr a-z A-Z", stdin: "a\n" },
+      { command: "tr a-z A-Z", stdin: "c\n" },
+    ]);
+    sh.answer("A\n", "C\n");
+    v.is("|A\nb\n|C");
+  });
+});
+
+describe(":r !cmd", () => {
+  it("puts the output below the line, `:r!cmd` too, `:0r` above all", () => {
+    const { v, sh } = shellVim("|a\nb");
+    v.keys(":r !echo x<CR>");
+    sh.answer("x\ny\n");
+    v.is("a\n|x\ny\nb");
+    v.keys(":r!echo z<CR>");
+    sh.answer("z\n");
+    v.is("a\nx\n|z\ny\nb");
+    v.keys(":0r !echo top<CR>");
+    sh.answer("top\n");
+    v.is("|top\na\nx\nz\ny\nb");
+  });
+
+  it("below the last line", () => {
+    const { v, sh } = shellVim("a\n|b");
+    v.keys(":r !x<CR>");
+    sh.answer("1\n2\n");
+    v.is("a\nb\n|1\n2");
+  });
+
+  it("N cursors: one process, inserted at each", () => {
+    const { v, sh } = shellVim("|a\nb\n|c");
+    v.keys(":r !x<CR>");
+    expect(sh.started[0].requests).toHaveLength(1);
+    sh.answer("1\n");
+    v.is("a\n|1\nb\nc\n|1");
+  });
+});
+
+describe(":w !cmd", () => {
+  it("sends the whole buffer or the range, shows the output", () => {
+    const { v, sh } = shellVim("|a\nb\nc");
+    v.keys(":w !wc<CR>");
+    expect(sh.started[0].requests).toEqual([
+      { command: "wc", stdin: "a\nb\nc\n" },
+    ]);
+    sh.answer("3\n");
+    expect(said(v)).toBe(":!wc\n3");
+    v.keys(":2,3w !wc<CR>");
+    expect(sh.started[1].requests[0].stdin).toBe("b\nc\n");
+    sh.answer("2\n");
+    v.is("|a\nb\nc");
+  });
+
+  it(":w! file is no pipe", () => {
+    expect(writeShellCommand({ bang: true, args: "!x" } as never)).toBe(
+      undefined,
+    );
+    expect(readShellCommand({ bang: false, args: "file" } as never)).toBe(
+      undefined,
+    );
+  });
+});

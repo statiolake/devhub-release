@@ -30,7 +30,7 @@ import {
 	type Runtime,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
-	type NeovimProgram,
+	type ToolProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -86,9 +86,6 @@ class RecordingRuntime implements Runtime {
 	forwardLoopbackPort() {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
 	}
-	forwardUnixSocket(remotePath: string) {
-		return Promise.resolve(remotePath);
-	}
 	resolveProgram(configured: string) {
 		return Promise.resolve({
 			kind: "command_name" as const,
@@ -107,14 +104,7 @@ class RecordingRuntime implements Runtime {
 		return Promise.resolve({});
 	}
 
-	neovimProgram(): Promise<NeovimProgram> {
-		return Promise.resolve({
-			kind: "resolved" as const,
-			path: "/usr/bin/nvim",
-		});
-	}
-
-	devhubProgram(): Promise<NeovimProgram> {
+	devhubProgram(): Promise<ToolProgram> {
 		return Promise.resolve({ kind: "resolved" as const, path: "devhub" });
 	}
 

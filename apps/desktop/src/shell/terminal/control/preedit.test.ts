@@ -17,7 +17,7 @@ import {
   TerminalPreedit,
   type CursorCell,
 } from "./preedit";
-import { cellsOf } from "../../neovim/ime";
+import { cellsOf } from "../../grid/ime";
 
 const CELL = { width: 10, height: 20 };
 const FONT = "13px Mono";

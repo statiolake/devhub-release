@@ -7,12 +7,10 @@
  * - `tools`: DevHub's own tools release (`scripts/build_tools.py`,
  *   `tools-<toolsVersion>`). Each tarball holds tmux and bash, the tools
  *   with no good upstream distribution, as their build scripts wrote them.
- * - `nvim`, `node`, `rg`, `fd`: upstream's own releases. Neovim's, Node's
- *   official LTS, and ripgrep's and fd's static musl builds.
  *
  * What it writes:
  *
- *     out/nvim, out/tmux, out/bash    this machine's, unpacked, where the app
+ *     out/tmux, out/bash              this machine's, unpacked, where the app
  *                                     runs them from
  *     out/host-tools/<os>-<arch>/     each Linux host's tools, as tarballs,
  *                                     sent over SSH as they are
@@ -53,7 +51,6 @@ import {
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { download } from "./download.mjs";
 
 const LABEL = "fetch-binaries";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -63,7 +60,7 @@ const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 /** The Linux machines DevHub reaches over SSH. */
 const HOSTS = ["linux-x64", "linux-arm64"];
 /** The tools a host is given from the bundle, beside the `devhub` command. */
-const HOST_TOOLS = ["tmux", "bash", "nvim", "node", "rg", "fd"];
+const HOST_TOOLS = ["tmux", "bash"];
 /** The tools inside DevHub's own tools release. */
 const RELEASE_TOOLS = ["tmux", "bash"];
 
@@ -88,28 +85,27 @@ function fail(message) {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** The path of one pinned asset, verified, from the cache or downloaded. */
-async function asset(tool, platform) {
-  if (tool === "tools" && localTools !== undefined) return localTool(platform);
-  const url = product[`${tool}DownloadUrls`]?.[platform];
-  const pin = product[`${tool}DownloadSha256`]?.[platform];
-  if (url === undefined) fail(`product.json states no ${tool} for ${platform}`);
+/** The tools release's asset for `platform`, verified, from the cache or downloaded. */
+function toolsAsset(platform) {
+  if (localTools !== undefined) return localTool(platform);
+  const url = product.toolsDownloadUrls?.[platform];
+  const pin = product.toolsDownloadSha256?.[platform];
+  if (url === undefined) fail(`product.json states no tools for ${platform}`);
   if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
     fail(
-      `product.json pins no sha256 for ${tool} ${platform} (${url}). ` +
-        (tool === "tools"
-          ? `Copy toolsDownloadSha256 from the tools-${product.toolsVersion} ` +
-            "release's SHA256SUMS, or build the tools with scripts/build_tools.py " +
-            "and set DEVHUB_TOOLS_DIR to their directory."
-          : "Pin the sha256 the upstream release states."),
+      `product.json pins no sha256 for tools ${platform} (${url}). ` +
+        `Copy toolsDownloadSha256 from the tools-${product.toolsVersion} ` +
+        "release's SHA256SUMS, or build the tools with scripts/build_tools.py " +
+        "and set DEVHUB_TOOLS_DIR to their directory.",
     );
   }
-  const version = product[`${tool}Version`];
-  const path = join(cache, `${tool}-${version}-${platform}-${basename(url)}`);
+  const path = join(
+    cache,
+    `tools-${product.toolsVersion}-${platform}-${basename(url)}`,
+  );
   if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
   console.log(`${LABEL}: ${url}`);
-  const bytes =
-    tool === "tools" ? releaseAsset(url) : await download(LABEL, url);
+  const bytes = releaseAsset(url);
   if (sha256(bytes) !== pin) {
     fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
   }
@@ -212,8 +208,7 @@ function topLevel(archive, binary) {
 }
 
 /** Where the binary is in its tool's directory (`toolBinaryPath`). */
-const binaryPath = (tool) =>
-  tool === "rg" || tool === "fd" ? tool : `bin/${tool}`;
+const binaryPath = (tool) => `bin/${tool}`;
 
 /** Unpacks `archive` into `out/<name>`, unless the stamp says it is there. */
 function unpackInto(name, archive, identity) {
@@ -284,19 +279,9 @@ function openTools(archive, platform) {
 }
 
 /** This platform's tarball of each host tool, and its digest. */
-async function toolArchives(platform, tools) {
+function toolArchives(tools) {
   const archives = {};
-  for (const tool of HOST_TOOLS) {
-    if (RELEASE_TOOLS.includes(tool)) {
-      archives[tool] = tools[tool];
-    } else {
-      const path = await asset(tool, platform);
-      archives[tool] = {
-        path,
-        sha256: product[`${tool}DownloadSha256`][platform],
-      };
-    }
-  }
+  for (const tool of HOST_TOOLS) archives[tool] = tools[tool];
   return archives;
 }
 
@@ -304,12 +289,10 @@ async function toolArchives(platform, tools) {
 
 const release = {};
 for (const platform of new Set([here, ...HOSTS])) {
-  release[platform] = openTools(await asset("tools", platform), platform);
+  release[platform] = openTools(toolsAsset(platform), platform);
 }
 
-const nvim = await asset("nvim", here);
 const unpacked = [
-  unpackInto("nvim", nvim, product.nvimDownloadSha256[here]) && "nvim",
   unpackInto("tmux", release[here].tmux.path, release[here].tmux.sha256) &&
     "tmux",
   unpackInto("bash", release[here].bash.path, release[here].bash.sha256) &&
@@ -337,7 +320,7 @@ for (const tool of HOST_TOOLS) {
 }
 let copied = 0;
 for (const platform of HOSTS) {
-  const archives = await toolArchives(platform, release[platform]);
+  const archives = toolArchives(release[platform]);
   for (const tool of HOST_TOOLS) {
     const { path, sha256: digest } = archives[tool];
     const file = `${platform}/${tool}-${product[`${tool}Version`]}.tar.gz`;
@@ -366,7 +349,7 @@ writeFileSync(
 );
 
 console.log(
-  `${LABEL}: out/nvim, out/tmux, out/bash for ${here}` +
+  `${LABEL}: out/tmux, out/bash for ${here}` +
     (unpacked.length > 0
       ? ` (unpacked ${unpacked.join(", ")})`
       : " (as they were)") +

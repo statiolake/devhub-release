@@ -1,0 +1,62 @@
+/**
+ * Every built-in entry: the files of the registry folders, loaded with
+ * `import.meta.glob` (`docs/editor.md` "The code"), so a new feature is a
+ * new file and no list is edited. Each file must export at least one entry
+ * and nothing else but state (`defineState`) and functions (helpers other
+ * files may import); anything else is a mistake and throws.
+ */
+
+import { isEntry, Registry, type Entry } from "./registry";
+
+const modules: Record<string, Record<string, unknown>> = import.meta.glob(
+  [
+    "./motions/*.ts",
+    "./operators/*.ts",
+    "./textObjects/*.ts",
+    "./actions/*.ts",
+    "./insert/*.ts",
+    "./ex/commands/*.ts",
+    "./options/*.ts",
+    "!./**/*.test.ts",
+  ],
+  { eager: true },
+);
+
+/** The entries of `files` (a glob's modules), checked. */
+export function entriesOf(
+  files: Record<string, Record<string, unknown>>,
+): Entry[] {
+  const out: Entry[] = [];
+  for (const [path, exports] of Object.entries(files).sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    let found = 0;
+    for (const [name, value] of Object.entries(exports)) {
+      if (isEntry(value)) {
+        out.push(value);
+        found++;
+      } else if (
+        typeof value === "function" ||
+        (typeof value === "object" &&
+          value !== null &&
+          (value as { kind?: unknown }).kind === "state")
+      ) {
+        continue;
+      } else {
+        throw new Error(
+          `registry: ${path} exports ${name}, which is no entry (define*), state or function`,
+        );
+      }
+    }
+    if (found === 0) throw new Error(`registry: ${path} exports no entry`);
+  }
+  return out;
+}
+
+let builtin: Registry | undefined;
+
+/** The registry of every built-in entry (made once). */
+export function builtinRegistry(): Registry {
+  builtin ??= new Registry(entriesOf(modules));
+  return builtin;
+}

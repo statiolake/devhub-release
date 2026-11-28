@@ -1,0 +1,249 @@
+/**
+ * Buffers (`:help buffer-list`): `:b :bn :bN :bp :bf :br :bl :ls :files
+ * :buffers :bd :bw`. They are the session's operations
+ * (`editor/session/buffers.ts`), run once however many cursors there are. A
+ * buffer that is not found is Vim's E86 / E93 / E94, none listed E85. A
+ * modified buffer does not stop `:b` (Neovim's 'hidden').
+ *
+ * A number before the name names buffers too: `:3b` is `:b 3`, `:2bd` is
+ * `:bd 2`, `:2,4bd` the buffers 2 to 4 that there are (listed ones for
+ * `:bd`), `:%bd` all of them; none there is E516 (E517 for `:bw`). The
+ * arguments are buffer names (`%`, `#` are the window's buffers:
+ * `findBuffer`), not file names.
+ *
+ * Not here: `:sb` and `:ball`, and `:bunload`.
+ */
+
+import {
+  deleteBuffers,
+  editBuffer,
+  edgeBuffer,
+  findBuffer,
+  formatBufferLine,
+  listBuffers,
+  stepBuffer,
+  type Found,
+} from "../../../session/buffers";
+import { andThen, failed, ok, type Step } from "../../../session/model";
+import type { ExContext } from "../../context";
+import { defineEx } from "../../registry";
+
+/** Edit the buffer `found` names, or fail with its error. */
+function editFound(ctx: ExContext, found: Found): void {
+  const { state } = ctx.session;
+  ctx.session.apply(
+    found.error === undefined
+      ? editBuffer(state, { buffer: found.buffer })
+      : failed(state, found.error),
+  );
+}
+
+export const buffer = defineEx({
+  name: "buffer",
+  abbrev: "b",
+  bang: true,
+  bar: true,
+  args: "raw",
+  complete: "buffer",
+  range: "number",
+  run(ctx, command) {
+    const arg = command.args.trim();
+    const { state } = ctx.session;
+    const n = command.spans?.[0].end;
+    if (n !== undefined) {
+      if (arg !== "") {
+        ctx.error(`E488: Trailing characters: ${arg}`);
+        return;
+      }
+      // `:$b`: the last buffer
+      const last = Math.max(...state.buffers.keys());
+      editFound(ctx, findBuffer(state, String(n === Infinity ? last : n)));
+      return;
+    }
+    // `:b` alone stays on the buffer the window shows
+    if (arg === "") return;
+    editFound(ctx, findBuffer(state, arg));
+  },
+});
+
+/** The count `:bn [N]` takes: absent is 1. */
+function stepCount(ctx: ExContext, arg: string): number | undefined {
+  const a = arg.trim();
+  if (a === "") return 1;
+  if (!/^\d+$/u.test(a)) {
+    ctx.error(`E488: Trailing characters: ${a}`);
+    return undefined;
+  }
+  if (Number(a) === 0) {
+    ctx.error("E939: Positive count required");
+    return undefined;
+  }
+  return Number(a);
+}
+
+function step(ctx: ExContext, sign: 1 | -1, arg: string): void {
+  const count = stepCount(ctx, arg);
+  if (count === undefined) return;
+  editFound(ctx, stepBuffer(ctx.session.state, sign * count));
+}
+
+export const bnext = defineEx({
+  name: "bnext",
+  abbrev: "bn",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx, command) => step(ctx, 1, command.args),
+});
+
+export const bprevious = defineEx({
+  name: "bprevious",
+  abbrev: "bp",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx, command) => step(ctx, -1, command.args),
+});
+
+export const bNext = defineEx({
+  name: "bNext",
+  abbrev: "bN",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx, command) => step(ctx, -1, command.args),
+});
+
+function edge(ctx: ExContext, last: boolean): void {
+  editFound(ctx, edgeBuffer(ctx.session.state, last));
+}
+
+export const bfirst = defineEx({
+  name: "bfirst",
+  abbrev: "bf",
+  bang: true,
+  bar: true,
+  args: "none",
+  run: (ctx) => edge(ctx, false),
+});
+
+export const brewind = defineEx({
+  name: "brewind",
+  abbrev: "br",
+  bang: true,
+  bar: true,
+  args: "none",
+  run: (ctx) => edge(ctx, false),
+});
+
+export const blast = defineEx({
+  name: "blast",
+  abbrev: "bl",
+  bang: true,
+  bar: true,
+  args: "none",
+  run: (ctx) => edge(ctx, true),
+});
+
+/** `:ls[!] [flags]` and its names: the buffer list in the pager (one line: the message row). */
+function list(ctx: ExContext): void {
+  const { state } = ctx.session;
+  const lines = listBuffers(state, {
+    bang: ctx.command.bang,
+    flags: ctx.command.args,
+  }).map((entry) => formatBufferLine(state, entry));
+  if (lines.length > 0) ctx.message(lines.join("\n"));
+}
+
+export const ls = defineEx({
+  name: "ls",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx) => list(ctx),
+});
+
+export const files = defineEx({
+  name: "files",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx) => list(ctx),
+});
+
+export const buffers = defineEx({
+  name: "buffers",
+  bang: true,
+  bar: true,
+  args: "raw",
+  run: (ctx) => list(ctx),
+});
+
+/**
+ * `:bd[!] [N|name …]` (`wipe`: `:bw`), the current buffer without an
+ * argument; one after another, as the session does, so the ones before a
+ * failure stay deleted.
+ */
+function remove(ctx: ExContext, wipe: boolean): void {
+  const { state } = ctx.session;
+  const names = ctx.command.args.trim().split(/\s+/u).filter(Boolean);
+  const span = ctx.command.spans?.[0];
+  if (span !== undefined && names.length > 0) {
+    ctx.error(`E488: Trailing characters: ${names.join(" ")}`);
+    return;
+  }
+  let targets = names.length > 0 ? names : ["%"];
+  if (span !== undefined) {
+    targets = [...state.buffers.values()]
+      .filter(
+        (b) =>
+          b.number >= span.start && b.number <= span.end && (wipe || b.listed),
+      )
+      .sort((a, b) => a.number - b.number)
+      .map((b) => String(b.number));
+    if (targets.length === 0) {
+      ctx.error(
+        wipe
+          ? "E517: No buffers were wiped out"
+          : "E516: No buffers were deleted",
+      );
+      return;
+    }
+  }
+  let result: Step = ok(state);
+  for (const name of targets) {
+    result = andThen(result, (s) => {
+      const found = findBuffer(s, name);
+      return found.error === undefined
+        ? deleteBuffers(s, {
+            buffers: [found.buffer],
+            force: ctx.command.bang,
+            wipe,
+          })
+        : failed(s, found.error);
+    });
+  }
+  ctx.session.apply(result);
+}
+
+export const bdelete = defineEx({
+  name: "bdelete",
+  range: "number",
+  abbrev: "bd",
+  bang: true,
+  bar: true,
+  args: "raw",
+  complete: "buffer",
+  run: (ctx) => remove(ctx, false),
+});
+
+export const bwipeout = defineEx({
+  name: "bwipeout",
+  range: "number",
+  abbrev: "bw",
+  bang: true,
+  bar: true,
+  args: "raw",
+  complete: "buffer",
+  run: (ctx) => remove(ctx, true),
+});

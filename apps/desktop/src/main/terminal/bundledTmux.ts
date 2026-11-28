@@ -8,8 +8,8 @@
  *
  * Every tmux DevHub runs on this machine is this one, never the PATH's: the
  * server and every command it is sent, the control clients, and the `tmux` a
- * DevHub pane, a popup or a binding's `run-shell` runs (the pane shim,
- * `terminalNeovimShim.ts`'s `tmuxShimScript`). One version on every machine,
+ * DevHub pane, a popup or a binding's `run-shell` runs (the pane tools,
+ * `paneTools.ts`'s `paneTmuxScript`). One version on every machine,
  * as on a host (`Runtime.tmuxProgram`, `docs/terminal-mode.md`).
  */
 

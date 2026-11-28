@@ -540,8 +540,7 @@ It does not take the master's keyboard unless you pass \`--focus\`. The answer
 
 \`target\` is the active pane (the one the master sees typed into). It is
 shared: run a long job in a window of your own (\`new-window\`) rather than in
-a pane the master is using, and never type into the editor's \`devhub-nvim\`
-window.
+a pane the master is using.
 
 Drive it with plain tmux, always through the handle's own \`prefix\` (that
 tmux and \`-S\` socket — not your default tmux) and \`-t <target>\`:

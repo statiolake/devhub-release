@@ -5,7 +5,7 @@
  * `settings.toml` is the person's own file: DevHub reads it and never writes
  * it. So the zoom is not a second way to spell that setting. It is a **scale**
  * of everything those pages draw — glyphs, the row and the cell, paddings,
- * borders, Neovim's floats and frames, the cursor and the underlines — kept in
+ * borders, the popups and menus, the cursor and the underlines — kept in
  * DevHub's own state file, as a percentage:
  *
  *     effective = layout at `terminal_font_size` × percent / 100

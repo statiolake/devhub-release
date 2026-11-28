@@ -1,15 +1,13 @@
 /*
- * The completion menu, one look across DevHub (`CompletionMenu.tsx`): the
- * Neovim editor's (`ext_popupmenu`) and the tmux prompt's in a control-mode
- * terminal. A floating surface (`tokens.css`): the floats' corner, 1px
+ * The completion menu (`CompletionMenu.tsx`): the tmux prompt's in a
+ * control-mode terminal. A floating surface (`tokens.css`): the floats' corner, 1px
  * line, shadow and fade, its ground and line the page's `--float-ground`
- * and `--float-line` (the theme's `Pmenu` over them where it says one),
- * its rows the editor's line. The selection is a band inset
+ * and `--float-line`, its rows the terminal's line. The selection is a band inset
  * `--float-band-inset` (2 px) and rounded by the rest of the corner
  * (2 px), so its corners are concentric with the menu's. Side
  * padding makes one cell from the menu's edge to the mark; a cell between
- * the mark and the word. The words are in the terminal's face (Neovim gives
- * its own editor font inline), so a candidate looks as it will once typed.
+ * the mark and the word. The words are in the terminal's face, so a
+ * candidate looks as it will once typed.
  *
  * The caller places it and may colour it: `--completion-cell` and
  * `--completion-row` (a cell's width and a row's height), `--completion-label-size`,

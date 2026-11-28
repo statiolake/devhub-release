@@ -7,8 +7,8 @@ package main
 // `devhub clipboard --as <tool> [--] <args>` is the same, spoken as a
 // clipboard tool speaks: pbcopy, pbpaste, xclip, xsel, wl-copy, wl-paste.
 // DevHub puts a small script of each name in front of a pane's PATH that
-// runs this (`terminalClipboardShims.ts`), so a TUI, a git editor, a script
-// or a Neovim's own provider detection that looks for one of them reaches
+// runs this (`terminal/clipboardShims.ts`), so a TUI, a git editor, a script
+// or an editor's own provider detection that looks for one of them reaches
 // the Mac's clipboard. Only the options those tools are run with for text
 // are understood; a selection or register (`-selection primary`, `-p`,
 // `"*`) is the one clipboard there is.
@@ -27,7 +27,7 @@ import (
 // MaxClipboardBytes is the most the command moves either way: the app's
 // limit too (`MAX_CLIPBOARD_BYTES`), and a pane's paste's. A copy over it is
 // refused before anything is sent, so a stray `cat big.log | pbcopy` does
-// not hold the ssh connection a host's panes and Neovims share.
+// not hold the ssh connection a host's panes share.
 const MaxClipboardBytes = 16 << 20
 
 // clipboardTimeout bounds one request: 16 MiB over a slow link included.

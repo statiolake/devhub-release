@@ -75,17 +75,21 @@ describe("the keys DevHub does not claim", () => {
 		expect(editingCommandFor(WORKBENCH, stroke("z"))).toBeUndefined();
 	});
 
-	it("leaves a Neovim with a terminal page's keys its own, all but paste", () => {
+	it("gives a terminal page DevHub's commands", () => {
 		const PANE = "devhub-app://shell/pane.html#ws%3A1";
+		expect(editingCommandFor(PANE, stroke("c"))?.role).toBe("copy");
+		expect(editingCommandFor(PANE, stroke("v"))?.role).toBe("paste");
+	});
+
+	it("leaves the Editor page its keys, all but paste", () => {
+		const EDITOR = "devhub-app://shell/editor.html#ws-1";
 		for (const key of ["a", "c", "x", "z"]) {
-			expect(editingCommandFor(PANE, stroke(key), true)).toBeUndefined();
+			expect(editingCommandFor(EDITOR, stroke(key))).toBeUndefined();
 		}
 		expect(
-			editingCommandFor(PANE, stroke("z", { shift: true }), true),
+			editingCommandFor(EDITOR, stroke("z", { shift: true })),
 		).toBeUndefined();
-		expect(editingCommandFor(PANE, stroke("v"), true)?.role).toBe("paste");
-		// The terminal's own keys: DevHub's commands.
-		expect(editingCommandFor(PANE, stroke("c"))?.role).toBe("copy");
+		expect(editingCommandFor(EDITOR, stroke("v"))?.role).toBe("paste");
 	});
 
 	it("leaves a surface DevHub did not serve alone", () => {

@@ -1,0 +1,185 @@
+/**
+ * `TextBuffer`: the only way the engine reads or changes text. Frozen by F1.
+ *
+ * It is a slice of Monaco's `ITextModel`, with the same names and the same
+ * semantics (`docs/editor.md` "Text and positions"): there is no text buffer
+ * of DevHub's own. `MonacoBuffer` (F7) passes it through to the model;
+ * `StringBuffer` (`stringBuffer.ts`) is the vitest double. One contract
+ * suite (`bufferContract.suite.ts`) runs against both, and what it checks is
+ * what this interface promises:
+ *
+ * - **Edits.** `pushEditOperations` applies its edits as one batch, every
+ *   range in the coordinates before any of them. Two ranges may touch (two
+ *   inserts at one position land in the order given) but not overlap. An edit
+ *   whose range is not a valid range of the buffer (a line or column out of
+ *   bounds, an end before its start, a column inside a surrogate pair), or
+ *   edits that overlap, throw and change nothing: Monaco would clamp them,
+ *   and a clamped edit is a bug hidden. Inserted line ends become the
+ *   buffer's EOL.
+ * - **Versions.** A batch that changes text raises `getVersionId()` by one
+ *   and sets the alternative version id to it. A batch whose every edit is
+ *   an empty insert changes nothing at all: no version, no event and no undo
+ *   group (`cursorsAfter` is still called, each inverse edit the same empty
+ *   range). Monaco would push an undo element for it, whose cursors an undo
+ *   could not report (no content event carries them), so `MonacoBuffer` does
+ *   not pass such a batch on. Undo and redo raise the version id too,
+ *   but set the alternative version id back to what it was at that point, so
+ *   "equal to the saved one again" means "not modified".
+ * - **Undo groups.** Every batch since the last `pushStackElement` is one
+ *   group, the first batch's `before` its cursors before, the last batch's
+ *   `cursorsAfter` result its cursors after. `undo` closes the open group,
+ *   undoes one group and returns its cursors before; `redo` redoes one and
+ *   returns its cursors after; each returns `undefined` with nothing to undo
+ *   or redo and changes nothing. A batch after an undo drops the redo stack
+ *   and starts a new group.
+ * - **Cursors.** Every `CursorPlaces` given or returned is in normal form
+ *   (`types.ts`); one that is not throws.
+ * - **Events.** One `ContentChange` per batch that changes text, and one per
+ *   undo or redo that does. A batch's is fired after `cursorsAfter` has
+ *   returned (Monaco defers it), so a listener sees the batch whole.
+ * - **Options.** Monaco's: tab size 4, indent size 4, spaces; the indent
+ *   size follows the tab size until it is set itself.
+ */
+
+import type { BufferId, CursorPlaces, Pos, Range, TextEdit } from "./types";
+import { comparePos } from "./types";
+
+/** The model's indent options (`:set ts sw et`). */
+export interface IndentOptions {
+  readonly tabSize: number;
+  readonly indentSize: number;
+  readonly insertSpaces: boolean;
+}
+
+export interface Disposable {
+  dispose(): void;
+}
+
+/** Monaco's `IModelContentChange`: one replaced range, in the coordinates before the batch. */
+export interface ContentRangeChange {
+  readonly range: Range;
+  /** The offset of `range`'s start, counting a line end as its length (1 or 2). */
+  readonly rangeOffset: number;
+  readonly rangeLength: number;
+  readonly text: string;
+}
+
+/**
+ * Monaco's `IModelContentChangedEvent`, the fields an LSP client needs
+ * (`textDocument/didChange`, incremental). The changes are ordered from the
+ * end of the buffer to its start, so applying them one after another to the
+ * text before gives the text after. For a batch they are its edits, as
+ * Monaco orders them (`stringBuffer.ts`); for an undo or a redo only that
+ * application is promised, not how the changes are split.
+ */
+export interface ContentChange {
+  readonly versionId: number;
+  readonly changes: readonly ContentRangeChange[];
+  readonly eol: "\n" | "\r\n";
+  readonly isUndoing: boolean;
+  readonly isRedoing: boolean;
+}
+
+export interface TextBuffer {
+  readonly id: BufferId;
+  getVersionId(): number;
+  /** Equal again after undoing back to a version: not modified since then. */
+  getAlternativeVersionId(): number;
+  getLineCount(): number;
+  getLineContent(lineNumber: number): string;
+  /** The line's length plus one. */
+  getLineMaxColumn(lineNumber: number): number;
+  /** The text of a valid range, line ends as the buffer's EOL. */
+  getValueInRange(range: Range): string;
+  getValue(): string;
+  getEOL(): "\n" | "\r\n";
+  getOptions(): IndentOptions;
+  /** As `ITextModel.updateOptions`; an indent size never set follows the tab size. */
+  updateOptions(options: Partial<IndentOptions>): void;
+  /**
+   * As `ITextModel.pushEditOperations`: `edits` in the coordinates before any
+   * of them, applied as one batch. `cursorsAfter` is given the inverse edits
+   * (each range in the coordinates after the batch, its text the text it
+   * replaced; in the order of `edits` when no two ranges touch, otherwise in
+   * buffer order) and returns the cursors after.
+   */
+  pushEditOperations(
+    before: CursorPlaces,
+    edits: readonly TextEdit[],
+    cursorsAfter: (inverse: readonly TextEdit[]) => CursorPlaces,
+  ): void;
+  /** Close the current undo group. */
+  pushStackElement(): void;
+  /** Undo one group: the cursors it was made from, or `undefined` with nothing to undo. */
+  undo(): CursorPlaces | undefined;
+  /** Redo one group: the cursors after it, or `undefined` with nothing to redo. */
+  redo(): CursorPlaces | undefined;
+  onDidChangeContent(listener: (change: ContentChange) => void): Disposable;
+}
+
+// ---- the checks both buffers make -------------------------------------------
+
+/** What a buffer needs to check positions against. */
+export interface Lines {
+  getLineCount(): number;
+  getLineContent(lineNumber: number): string;
+}
+
+/** Why `p` is not a position of `lines`, or `undefined` when it is one. */
+export function invalidPos(lines: Lines, p: Pos): string | undefined {
+  const { lineNumber, column } = p;
+  if (!Number.isInteger(lineNumber) || !Number.isInteger(column)) {
+    return `${String(lineNumber)}:${String(column)} is not a position`;
+  }
+  if (lineNumber < 1 || lineNumber > lines.getLineCount()) {
+    return `line ${String(lineNumber)} is not in 1..${String(lines.getLineCount())}`;
+  }
+  const text = lines.getLineContent(lineNumber);
+  if (column < 1 || column > text.length + 1) {
+    return `column ${String(column)} is not in 1..${String(text.length + 1)} on line ${String(lineNumber)}`;
+  }
+  const before = text.charCodeAt(column - 2);
+  const after = text.charCodeAt(column - 1);
+  if (
+    before >= 0xd800 &&
+    before <= 0xdbff &&
+    after >= 0xdc00 &&
+    after <= 0xdfff
+  ) {
+    return `${String(lineNumber)}:${String(column)} is inside a surrogate pair`;
+  }
+  return undefined;
+}
+
+export function checkRange(lines: Lines, r: Range): void {
+  const start = { lineNumber: r.startLineNumber, column: r.startColumn };
+  const end = { lineNumber: r.endLineNumber, column: r.endColumn };
+  const why = invalidPos(lines, start) ?? invalidPos(lines, end);
+  if (why !== undefined) throw new Error(`not a range of the buffer: ${why}`);
+  if (comparePos(start, end) > 0) {
+    throw new Error(
+      `not a range of the buffer: it ends (${String(r.endLineNumber)}:${String(r.endColumn)}) before it starts (${String(r.startLineNumber)}:${String(r.startColumn)})`,
+    );
+  }
+}
+
+/** Throws unless `places` is in normal form and every place is a position of `lines`. */
+export function checkPlaces(lines: Lines, places: CursorPlaces): void {
+  const { cursors, primary } = places;
+  if (cursors.length === 0) throw new Error("cursors: there are none");
+  if (!Number.isInteger(primary) || primary < 0 || primary >= cursors.length) {
+    throw new Error(
+      `cursors: the primary ${String(primary)} is not one of ${String(cursors.length)}`,
+    );
+  }
+  cursors.forEach((cursor, i) => {
+    const why =
+      invalidPos(lines, cursor.head) ?? invalidPos(lines, cursor.anchor);
+    if (why !== undefined) throw new Error(`cursor ${String(i)}: ${why}`);
+    if (i > 0 && comparePos(cursors[i - 1].head, cursor.head) >= 0) {
+      throw new Error(
+        `cursors: not in normal form, cursor ${String(i)}'s head is not after cursor ${String(i - 1)}'s`,
+      );
+    }
+  });
+}

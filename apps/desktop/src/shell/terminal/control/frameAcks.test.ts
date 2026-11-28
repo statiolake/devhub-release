@@ -26,7 +26,7 @@ describe("FrameAcks", () => {
   it("acknowledges a new client's frames after an old one's, once reset", () => {
     const acks = new FrameAcks();
     expect(client(acks, () => true, 500).sent).toBe(500);
-    // The session ended (a Neovim's :q) and was made again: a new client,
+    // The session ended (its last window closed) and was made again: a new client,
     // numbering from 1. Without the reset its frames, all below 500, were
     // never acknowledged and it stopped at 4.
     acks.reset();

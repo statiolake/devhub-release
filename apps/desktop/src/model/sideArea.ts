@@ -6,10 +6,11 @@
  * What belongs to whom is the point of the design:
  *
  * - **The terminal is the Workspace's**: its one terminal, the `ws-` tmux
- *   session the editor runs in (`devhub-nvim`), the same page a Workspace's
- *   row shows full. Every Agent of the Workspace shows it beside it, so a
- *   file an Agent opens is beside the Agent, in the editor, and a shell the
- *   person started for one Agent is there when they look at the next.
+ *   session, the same page a Workspace's row shows full. Every Agent of the
+ *   Workspace shows it beside it, so a shell the person started for one
+ *   Agent is there when they look at the next.
+ * - **The Editor is the Workspace's too** (`docs/editor.md`): a file an
+ *   Agent opens is beside the Agent, in its エディタ tab.
  * - **The browser is the Workspace's too** (`main/browser/`): its tabs are
  *   main's, and the model keeps only what the layout is a function of.
  * - **The area is on screen only beside a full Agent.** Not with the
@@ -37,9 +38,14 @@ export const SIDE_MAX_SHARE = 0.85;
 export const SIDE_DEFAULT_SHARE = 0.4;
 
 /** The right area's tabs. */
-export type SideTab = "terminal" | "browser" | "review";
+export type SideTab = "terminal" | "browser" | "review" | "editor";
 
-export const SIDE_TABS: readonly SideTab[] = ["terminal", "browser", "review"];
+export const SIDE_TABS: readonly SideTab[] = [
+  "terminal",
+  "browser",
+  "review",
+  "editor",
+];
 
 export function isSideTab(value: unknown): value is SideTab {
   return SIDE_TABS.includes(value as SideTab);

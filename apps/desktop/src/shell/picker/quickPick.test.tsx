@@ -22,13 +22,13 @@ function sheet() {
   return screen.getByRole("dialog");
 }
 
-describe("vim.ui.select", () => {
+describe("a choice", () => {
   it("is headed by its question, not by who asks, with no button under the list", () => {
     const onDismiss = vi.fn();
     render(
       <QuickPickSheet
         request={{
-          title: "Neovim",
+          title: "Editor",
           question: "ブランチを選ぶ",
           rows: [{ label: "main" }, { label: "release/2.4" }],
         }}
@@ -37,7 +37,7 @@ describe("vim.ui.select", () => {
     );
     expect(sheet()).toHaveAccessibleName("ブランチを選ぶ");
     expect(screen.getByRole("heading")).toHaveTextContent("ブランチを選ぶ");
-    expect(screen.queryByText("Neovim")).toBeNull();
+    expect(screen.queryByText("Editor")).toBeNull();
     expect(document.querySelector(".picker-question")).toBeNull();
     expect(document.querySelector(".picker-footer")).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
@@ -49,21 +49,21 @@ describe("vim.ui.select", () => {
   it("is headed by who asks only when the program asked nothing in words", () => {
     render(
       <QuickPickSheet
-        request={{ title: "Neovim", question: "", rows: [{ label: "a" }] }}
+        request={{ title: "Editor", question: "", rows: [{ label: "a" }] }}
         onDismiss={() => {}}
       />,
     );
-    expect(screen.getByRole("heading")).toHaveTextContent("Neovim");
+    expect(screen.getByRole("heading")).toHaveTextContent("Editor");
   });
 });
 
-describe("vim.ui.input", () => {
+describe("a line to type", () => {
   it("is the field alone, and Return answers with what is in it", () => {
     const onDismiss = vi.fn();
     render(
       <QuickPickSheet
         request={{
-          title: "Neovim",
+          title: "Editor",
           question: "新しい名前",
           rows: [],
           input: { default: "describe" },
@@ -89,7 +89,7 @@ describe("vim.ui.input", () => {
     render(
       <QuickPickSheet
         request={{
-          title: "Neovim",
+          title: "Editor",
           question: "Name",
           rows: [],
           input: { default: "" },

@@ -3,7 +3,7 @@
  * than as a tarball (`toolDelivery.ts`): the `devhub` command (`cli/`,
  * `docs/devhub-cli.md`).
  *
- * The same `ToolDelivery` tmux, bash and nvim are carried by, so a host
+ * The same `ToolDelivery` tmux and bash are carried by, so a host
  * installs it the same way — `~/<serverDataFolderName>/<tool>/<version>/bin/
  * <tool>`, asked before and after — and only where the bytes come from
  * differs. The app build leaves one static binary per platform in

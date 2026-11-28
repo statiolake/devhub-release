@@ -14,8 +14,8 @@
  * It is run as DevHub's own palette command, "DevHub: Install 'devhub'
  * command in PATH" (`install_cli`, `Cmd+Q :`), which `AppController` answers
  * by calling `installLauncher` — DevHub's and not a workbench's, because the
- * launcher belongs to DevHub and a Workspace whose editor is Neovim has no
- * workbench to run a command in.
+ * launcher belongs to DevHub and DevHub has no workbench to run a command
+ * in.
  *
  * Consequence, and it is stated in the script itself: moving or reinstalling
  * DevHub invalidates the launcher, and the command has to be run again.

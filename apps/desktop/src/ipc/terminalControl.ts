@@ -146,26 +146,13 @@ export interface PaneBox {
 	readonly synchronized: boolean;
 }
 
-/**
- * A pane of the session, shown or not: what a Neovim DevHub draws over a
- * pane (`main/editor/terminalNeovims.ts`) is shown and hidden by.
- */
+/** A pane of the session, shown or not. */
 export interface SessionPane {
 	readonly pane: number;
 	readonly window: number;
 	/** In a mode (copy mode, a chooser): tmux shows the mode, not the program. */
 	readonly inMode: boolean;
-	/** `@devhub-nvim`: the socket its `nvim` named, or `""`. */
-	readonly socket: string;
 }
-
-/**
- * What DevHub's `nvim` (`main/editor/terminalNeovimShim.ts`) writes to its
- * pane once it has named its socket: tmux drops an OSC it does not know, and
- * a control client sees the pane's bytes as they are, so the pane is read at
- * once rather than at tmux's next once-a-second subscription check.
- */
-export const NVIM_NAMED_OSC = "\u001b]6973;devhub-nvim\u0007";
 
 /** Cells `x0`…`x1` (inclusive) of row `y` of a pane. */
 export interface CopySpan {

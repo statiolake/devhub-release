@@ -42,10 +42,6 @@ import { claudeShellEnvironment } from "./agentShell.js";
 import { openByteStream } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
 import { launchEnvironment } from "../shell/loginEnvironment.js";
-import {
-	bundledNeovim,
-	bundledNeovimMissing,
-} from "../editor/bundledNeovim.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
 import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
@@ -67,7 +63,7 @@ import {
 	type StreamRequest,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
-	type NeovimProgram,
+	type ToolProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -196,7 +192,7 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/** The `devhub` command the app build left in `out/cli` for this machine. */
-	devhubProgram(): Promise<NeovimProgram> {
+	devhubProgram(): Promise<ToolProgram> {
 		const path = cliBinaryPath(APP_ROOT);
 		return Promise.resolve(
 			existsSync(path)
@@ -205,16 +201,6 @@ export class LocalRuntime implements Runtime {
 						kind: "unavailable",
 						reason: `This build of DevHub has no devhub command (${path} is missing); \`pnpm --filter @devhub/desktop build:devhub-cli\` builds it.`,
 					},
-		);
-	}
-
-	/** The Neovim inside the app (`editor/bundledNeovim.ts`), never the PATH's. */
-	neovimProgram(): Promise<NeovimProgram> {
-		const path = bundledNeovim();
-		return Promise.resolve(
-			path === undefined
-				? { kind: "unavailable", reason: bundledNeovimMissing() }
-				: { kind: "resolved", path },
 		);
 	}
 
@@ -489,11 +475,6 @@ export class LocalRuntime implements Runtime {
 	/** Already here: the port on this Mac is the port. See `Runtime.forwardLoopbackPort`. */
 	forwardLoopbackPort(_port: number): Promise<LoopbackForward> {
 		return Promise.resolve({ to: undefined, close: () => Promise.resolve() });
-	}
-
-	/** Already here: the socket is its own path. See `Runtime.forwardUnixSocket`. */
-	forwardUnixSocket(remotePath: string, _localPath: string): Promise<string> {
-		return Promise.resolve(remotePath);
 	}
 
 	/** Already here. See `Runtime.commandFromHere`. */

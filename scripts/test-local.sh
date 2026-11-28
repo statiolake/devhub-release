@@ -14,8 +14,8 @@
 #   provision   system packages (Linux: Xvfb, Electron's libraries), the
 #               unprivileged test user (under root), `pnpm install`, npm's
 #               Electron (scripts/electron-path.sh) and the desktop build,
-#               which fetches the Neovim and the tmux DevHub bundles into
-#               out/nvim and out/tmux (on a Mac it builds that tmux, once)
+#               which fetches the tmux and bash DevHub bundles into
+#               out/tmux and out/bash (on a Mac it builds that tmux, once)
 #               and needs Go, for the devhub command in cli/.
 #               Idempotent: a second run is seconds. Not the app bundle:
 #               packaging (scripts/build-app.sh) is macOS-only.
@@ -24,22 +24,16 @@
 #   typecheck   pnpm run typecheck (the desktop's main included)   checks
 #   vitest      @devhub/desktop vitest                             test-desktop
 #   pty         @devhub/desktop test:pty (node-pty under Electron) test-desktop
-#               and DevHub's browser under Electron (test/browser).
-#               Both run their real-Neovim and real-tmux tests on the
-#               bundled Neovim and tmux (out/nvim and out/tmux, `build:binaries`),
-#               never the machine's own.
+#               plus DevHub's browser under Electron (test/browser), and the
+#               Editor page under Electron (test/editor).
+#               The first two run their real-tmux tests on the bundled tmux
+#               (out/tmux, `build:binaries`), never the machine's own.
 #   scripts     pnpm run test:scripts                              checks
 #   cli         pnpm run test:cli (gofmt, go vet, go test in cli/) checks
 #   app         the app smoke test (scripts/smoke_packaged_app.py). On macOS
 #               against dist/DevHub.app when one is built; on Linux against
 #               the packaged layout (package-nightly.py --layout-only) under
 #               xvfb-run, which also loads its node-pty and its wasm.  test-app
-#   stability   the visual-stability suite (apps/desktop/test/stability,
-#               docs/visual-stability.md): the app from this checkout under
-#               xvfb-run, each scenario recorded frame by frame at 6x and 1x
-#               CPU throttling and checked for intermediate forms. Fetches
-#               its pinned Neovim plugins on first use. About an hour, so
-#               NOT in a bare run: name it or `pnpm test:stability`. test-stability
 #
 # The test stages run on one worker (vitest's --maxWorkers=1, go's -p 1):
 # other agents run their own suites on the same machine at the same time, so
@@ -61,10 +55,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 OS="$(uname -s)"
-ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app stability)
-# stability takes about an hour, so a bare run leaves it out; name it
-# (`pnpm test:stability`) to run it.
-DEFAULT_STAGES=(provision fmt lint typecheck vitest pty scripts cli app)
+ALL_STAGES=(provision fmt lint typecheck vitest pty scripts cli app)
+DEFAULT_STAGES=("${ALL_STAGES[@]}")
 
 STOP=0
 NO_PROVISION=0
@@ -108,6 +100,7 @@ TEST_WRITABLE=(
 	apps/desktop/node_modules/.vite-temp
 	apps/desktop/out/test-terminal
 	apps/desktop/out/test-browser
+	apps/desktop/out/test-editor
 )
 
 prepare_test_user() {
@@ -327,7 +320,7 @@ stage_vitest() {
 	prepare_test_user || return 1
 	(cd apps/desktop && pnpm run build:devhub-cli && pnpm run build:binaries) || return 1
 	# Two runs side by side, each on one worker: the files that mostly wait on
-	# a real tmux, ssh, git or Neovim (the `waiting` project,
+	# a real tmux, ssh or git (the `waiting` project,
 	# apps/desktop/vite.config.ts) beside everything else, which computes.
 	local vitest=(node_modules/.bin/vitest run --pool=threads --maxWorkers=1 --minWorkers=1 --reporter=default --reporter=json)
 	(cd apps/desktop && as_test_user "${vitest[@]}" --project waiting --outputFile.json="$LOG_DIR/vitest-waiting.json") >"$LOG_DIR/vitest-waiting.log" 2>&1 &
@@ -345,7 +338,8 @@ stage_pty() {
 	prepare_test_user || return 1
 	(cd apps/desktop && pnpm run build:binaries) || return 1
 	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh)
+	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh) || return 1
+	(cd apps/desktop && as_test_user test/editor/run-under-electron.sh)
 }
 
 stage_scripts() {
@@ -381,15 +375,6 @@ stage_app() {
 	fi
 }
 
-# The visual-stability suite: the app from this checkout (built here), as the
-# invoking user like `app` (Electron's sandbox needs a real user or root's
-# --no-sandbox). Its artifacts on a failure: .spike/stability.
-stage_stability() {
-	local build="$LOG_DIR/stability-build.log"
-	pnpm --filter @devhub/desktop build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
-	DEVHUB_STABILITY_ARTIFACTS="$REPO_ROOT/.spike/stability" apps/desktop/test/stability/run.sh
-}
-
 summarize() {
 	local total=$((SECONDS - STARTED_ALL)) line
 	printf '\n\033[1m==> summary\033[0m  (%dm%02ds; logs in %s)\n' $((total / 60)) $((total % 60)) "${LOG_DIR#"$REPO_ROOT"/}"
@@ -409,7 +394,6 @@ for stage in "${STAGES[@]}"; do
 		scripts) run_stage scripts stage_scripts ;;
 		cli) run_stage cli stage_cli ;;
 		app) run_stage app stage_app ;;
-		stability) run_stage stability stage_stability ;;
 	esac
 done
 summarize

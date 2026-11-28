@@ -1,8 +1,8 @@
 /**
  * The shell's palette: the colour theme DevHub wears, expressed as tokens.
  *
- * DevHub's chrome is in the same theme as its terminals and the Neovims it
- * draws: the one `[appearance] theme` selects. Main derives the four material
+ * DevHub's chrome is in the same theme as its terminals and its Editor:
+ * the one `[appearance] theme` selects. Main derives the four material
  * and ink anchors and the accent from that theme's sixteen colours
  * (`model/themes/theme.ts#shellPaletteOfTheme`) — never by reading CSS out of
  * a view.

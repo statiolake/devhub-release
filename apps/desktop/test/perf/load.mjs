@@ -1,5 +1,5 @@
-// Main-process load harness: DevHub from this checkout (as the stability
-// suite starts it, under Xvfb), the orchestrator with TASKS tasks, and
+// Main-process load harness: DevHub from this checkout (as `test/harness`
+// starts it, under Xvfb), the orchestrator with TASKS tasks, and
 // CLAUDE fake Claude Agents plus CODEX fake Codex Agents streaming at the
 // real rate (fake-claude-stream.mjs, fake-codex-stream.mjs). Measures main's
 // thread CPU (/proc) and, with --profile, takes main's CPU profile through
@@ -21,8 +21,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import minimist from "minimist";
-import { startApp } from "../stability/app.mjs";
-import { makeProfile } from "../stability/profile.mjs";
+import { startApp } from "../harness/app.mjs";
+import { makeProfile } from "../harness/profile.mjs";
 
 const argv = minimist(process.argv.slice(2), {
   boolean: ["idle", "profile"],
@@ -30,7 +30,7 @@ const argv = minimist(process.argv.slice(2), {
 });
 const here = new URL(".", import.meta.url).pathname;
 const root = mkdtempSync(join(argv.out, "devhub-load-"));
-const paths = makeProfile(root, {});
+const paths = makeProfile(root);
 appendFileSync(
   paths.settings,
   '\n[[agent_profiles]]\nid = "fakestream"\ndisplay_name = "FakeStream"\nkind = "claude"\n' +
@@ -38,12 +38,11 @@ appendFileSync(
     '\n[[agent_profiles]]\nid = "fakecodex"\ndisplay_name = "FakeCodex"\nkind = "codex"\n' +
     `command = ${JSON.stringify(join(here, "fake-codex-stream.mjs"))}\npresentation = "gui"\n`,
 );
-// The orchestrator, its forks and handlers run `claude`: the stability suite's
-// fake, which answers each message with one streamed paragraph.
+// The orchestrator, its forks and handlers run `claude`: the harness's fake, which answers each message with one streamed paragraph.
 const bin = join(root, "bin");
 mkdirSync(bin, { recursive: true });
 symlinkSync(
-  join(here, "..", "stability", "fixture", "fake-claude.mjs"),
+  join(here, "..", "harness", "fake-claude.mjs"),
   join(bin, "claude"),
 );
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

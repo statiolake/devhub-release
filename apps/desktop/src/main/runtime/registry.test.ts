@@ -43,12 +43,6 @@ const NO_DEVHUB: ToolDelivery = {
 	directory: toolInstallDirectory(".devhub-server", "devhub"),
 };
 
-const NO_NVIM: ToolDelivery = {
-	...NO_TMUX,
-	tool: "nvim",
-	directory: toolInstallDirectory(".devhub-server", "nvim"),
-};
-
 /**
  * A socket directory, because the profile puts control sockets under it.
  * Naming the profile's two directories is the point of the seam — a test gets
@@ -64,7 +58,6 @@ beforeAll(async () => {
 		tmux: NO_TMUX,
 		bash: NO_BASH,
 		devhub: NO_DEVHUB,
-		nvim: NO_NVIM,
 	});
 });
 afterAll(async () => {
@@ -117,7 +110,6 @@ describe("runtimeFor", () => {
 			tmux: NO_TMUX,
 			bash: NO_BASH,
 			devhub: NO_DEVHUB,
-			nvim: NO_NVIM,
 		});
 	});
 
@@ -129,7 +121,6 @@ describe("runtimeFor", () => {
 				tmux: NO_TMUX,
 				bash: NO_BASH,
 				devhub: NO_DEVHUB,
-				nvim: NO_NVIM,
 			}),
 		).toThrow(/already been set/u);
 	});

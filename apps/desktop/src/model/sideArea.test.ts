@@ -170,6 +170,17 @@ describe("across a restart", () => {
     expect(restored.sideTab(WS_A)).toBe("terminal");
   });
 
+  it("keeps a Workspace's エディタ tab", () => {
+    const m = model();
+    m.showSideArea(true, { workspaceId: WS_A, tab: "editor" });
+    const state = stateFromSnapshot(m.snapshot());
+    expect(() => validateState(state)).not.toThrow();
+    expect(
+      state.workspaces.find((one) => one.workspace_id === WS_A)?.side_tab,
+    ).toBe("editor");
+    expect(restore(state).sideTab(WS_A)).toBe("editor");
+  });
+
   it("comes back hidden, at its default width, from a file that never said", () => {
     const state = stateFromSnapshot(model().snapshot());
     expect(state.split.side_shown).toBeUndefined();

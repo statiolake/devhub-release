@@ -26,9 +26,9 @@ Build: DevHub.app test build (macOS) ──> Test: app (macOS) ┘
 | Job | Runner | What it runs |
 | --- | --- | --- |
 | `checks` | ubuntu-latest | `pnpm run fmt`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run test:scripts` |
-| `test-desktop` | macos-15 | `@devhub/desktop` tests: vitest, and node-pty under DevHub's own Electron; the real-Neovim tests run the bundled Neovim (`build:binaries`) |
+| `test-desktop` | macos-15 | `@devhub/desktop` tests: vitest, and node-pty under DevHub's own Electron; the real-tmux tests run the bundled tmux (`build:binaries`) |
 | `build-app` | macos-15 | `scripts/build-app.sh --without-whisper --no-zip`; hands `DevHub.app` on as a tar |
-| `test-app` | macos-15 | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a file in its editor — the Neovim inside the bundle, run by the tmux inside it — runs that Neovim and that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
+| `test-app` | macos-15 | the app-level tests against that bundle: today `scripts/smoke_packaged_app.py`, which makes the app answer on its control socket and open a folder (a Workspace, its terminal's tmux session started by the tmux inside the bundle), runs that tmux, and checks that the app's tmux server is the bundled tmux and that a pane's `tmux` runs it |
 
 Together the jobs run everything `pnpm run check` runs, plus a test build and
 the tests that start it.
@@ -37,8 +37,7 @@ the tests that start it.
 Linux included, stage by stage — `Test: app` as a smoke test of the packaged
 layout (`package-nightly.py --layout-only`) under `xvfb-run`, since the bundle
 is macOS-only — so CI is the final check rather than the place a change is
-iterated on. The script's header lists the stages and the job each stands for;
-its `stability` stage is the nightly's visual-stability job.
+iterated on. The script's header lists the stages and the job each stands for.
 
 - `concurrency` cancels a branch's older run as soon as a newer commit lands.
 - `Test: app` is the home of app-level tests. macOS runners have a GUI
@@ -49,7 +48,6 @@ its `stability` stage is the nightly's visual-stability job.
 
 ```
 Decide ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
-       └─> Test: visual stability (Linux)
 ```
 
 and, on a `tools-<toolsVersion>` tag (`tools.yml`):
@@ -68,26 +66,9 @@ Check the tag ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ──> 
   released, and tests it: today the smoke test.
 - **Publish: nightly release** replaces the rolling `nightly` prerelease, only
   after the tests pass.
-- **Test: visual stability (Linux)** (ubuntu-latest) builds the desktop app
-  and runs the visual-stability suite (`apps/desktop/test/stability`,
-  [`visual-stability.md`](visual-stability.md)) under Xvfb: every scenario
-  recorded frame by frame at 6x and 1x CPU throttling and checked for
-  intermediate forms. What it recorded is uploaded as `visual-stability`.
-  It is nightly rather than per push — about fourteen minutes of recording
-  on top of the build (the scenarios in motion, the pointer and startup
-  timings included; about 860 s on a 4-core Linux machine) — and it does
-  not hold the release back. There is no per-push subset: the cheapest
-  scroll check alone (`--only scroll-burst`, about 90 s) needs the whole
-  app built and Xvfb, so it stays with the rest.
-- **Test: chaos (Linux)** (ubuntu-latest) builds the desktop app and runs
-  the visual-stability suite's chaos layer
-  ([`visual-stability.md`](visual-stability.md), "Chaos"): seeds 1-8 at 1x
-  and 1-4 at 6x (about 45 minutes on a 4-core machine), seeds 1-2 over a
-  slow link to Neovim (150 ms each way), then ten minutes of new seeds
-  (from the run number). A failure names its seed; its
-  plan, frames and logs are uploaded as `chaos`, and
-  `chaos.sh --replay plan.json` runs it again. Nightly, not holding the
-  release back.
+- The visual-stability and chaos jobs that ran here went with the Neovim
+  editor they were mostly about (their suite drove it); the app-level
+  harness they started DevHub with is kept, `apps/desktop/test/harness/`.
 - **Tools** (`.github/workflows/tools.yml`) is a workflow of its own. It runs
   when a tag `tools-<toolsVersion>` is pushed, and builds DevHub's tools
   release (`scripts/build_tools.py`: tmux and bash) on macos-15, ubuntu-latest
@@ -102,14 +83,13 @@ The `devhub` command a host is given is not a release: it is built from
 
 Every binary the app bundles and does not compile itself is fetched by one
 step, `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`): the tools
-release, Neovim, Node, ripgrep and fd, each pinned in `apps/desktop/product.json`
+release, pinned in `apps/desktop/product.json`
 by URL and sha256 (the tools release is downloaded with `gh`, so the
-workflows set `GH_TOKEN`). It unpacks this machine's Neovim, tmux and bash into
-`out/nvim`, `out/tmux` and `out/bash`, and keeps every Linux host's tools,
+workflows set `GH_TOKEN`). It unpacks this machine's tmux and bash into
+`out/tmux` and `out/bash`, and keeps every Linux host's tools,
 compressed, in `out/host-tools`. The downloads are cached in
 `~/.cache/devhub/downloads`, which `setup-node-pnpm` restores (keyed on
-`product.json`). No job installs a tmux, a bash or a Neovim; the tests run the
-bundled ones.
+`product.json`). No job installs a tmux or a bash; the tests run the bundled ones.
 
 ## Shared setup
 

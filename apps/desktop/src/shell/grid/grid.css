@@ -1,0 +1,115 @@
+/*
+ * The cell grids (`painter.ts`): tmux's panes, a popup's, a chooser's
+ * preview. The grids are the programs' colours; everything DevHub draws
+ * around them wears DevHub's own tokens.
+ */
+
+/*
+ * Symbols Nerd Font Mono (Nerd Fonts 3.5.1, MIT and the icon sets' own
+ * licences: distribution/licenses/Nerd-Fonts-Symbols-Only.txt), for the Nerd
+ * Font icons only — the private-use areas and the IEC power symbols — so it
+ * can come first in every stack of the grid (`ICON_FAMILY` in painter.ts)
+ * without touching any other character of the terminal font.
+ */
+@font-face {
+  font-family: "DevHub Nerd Symbols";
+  src: url("./fonts/SymbolsNerdFontMono-Regular.ttf") format("truetype");
+  font-display: block;
+  unicode-range: U+23FB-23FE, U+2B58, U+E000-F8FF, U+F0000-FFFFD;
+}
+
+/* The I-beam over the cells, and only over them: what DevHub draws over the
+   text (popups, menus, the chooser) keeps the page's arrow (`tokens.css`).
+   A border under the pointer (`placeSash`) or a link
+   (`ControlTerminalSurface.tsx`) sets its own through `--grid-pointer`. */
+.grid-canvas {
+  cursor: var(--grid-pointer, text);
+}
+
+.grid-surface {
+  position: absolute;
+  inset: 0;
+  font-variant-ligatures: none;
+}
+
+/* One stacking context per stacking order of the grids (`GridPainter.level`):
+   its parts stack inside it by `PART_Z`, never by their order in the page. */
+.grid-level {
+  position: absolute;
+  inset: 0;
+}
+
+/* A level is the whole surface's size and its own parts are where they are
+   drawn: the level itself lets the pointer through to what is under it,
+   its parts take it. */
+.grid-level {
+  pointer-events: none;
+}
+
+:where(.grid-level) > * {
+  pointer-events: auto;
+}
+
+/* A pane while it moves (`GridPainter.motionGroup`, docs/pane-motion.md):
+   two nested clips the surface's size, each moved by a transform, cut it to
+   the rectangle it has now; the content inside them is its grid's parts,
+   moved by a transform too. Nothing is laid out while it moves, and its
+   text is drawn at its final size: never stretched. */
+.grid-motion,
+.grid-motion-edges {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.grid-motion-edges {
+  pointer-events: none;
+}
+
+.grid-motion-clip,
+.grid-motion-content {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+
+.grid-motion-clip {
+  overflow: hidden;
+}
+
+/* A line on a moving pane's edge: one pixel, stretched by its transform
+   (a plain colour, which scales cleanly). */
+.grid-motion-edge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.grid-canvas {
+  position: absolute;
+  image-rendering: auto;
+}
+
+/* A grid scrolling in pixels (`scrollGlide.ts`): its area, in which its
+   canvas and the ghost of its last view move by transforms only. */
+.grid-scroll-port {
+  position: absolute;
+  overflow: hidden;
+}
+
+.grid-scroll-port > .grid-canvas {
+  will-change: transform;
+}
+
+/* A pane's ground (`placeGrounds`), reaching half into the border beside it. */
+.grid-pane {
+  position: absolute;
+  pointer-events: none;
+}

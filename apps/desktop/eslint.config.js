@@ -46,20 +46,16 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    // The visual-stability suite: a Node driver (test/stability/*.mjs), and
-    // the recorder it injects into the app's pages, which runs in a browser.
-    files: ["test/stability/**/*.mjs", "test/perf/**/*.mjs"],
+    // The app harness (test/harness/*.mjs) and the load harness on it:
+    // Node drivers.
+    files: ["test/harness/**/*.mjs", "test/perf/**/*.mjs"],
     languageOptions: { globals: { ...globals.node } },
   },
   {
     // DevHub's browser under Electron: a Node main process, and the
     // functions it hands Playwright to run in the page.
-    files: ["test/browser/**/*.mjs"],
+    files: ["test/browser/**/*.mjs", "test/editor/**/*.mjs"],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
-  },
-  {
-    files: ["test/stability/recorder.js", "test/stability/motionRecorder.js"],
-    languageOptions: { sourceType: "script", globals: { ...globals.browser } },
   },
   {
     // `.cjs` is CommonJS by extension, so `module` and `require` are globals

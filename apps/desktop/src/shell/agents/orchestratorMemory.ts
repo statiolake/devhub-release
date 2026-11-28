@@ -19,10 +19,10 @@
 import type { OrchestratorViewWire } from "../../ipc/contract";
 import { devhub } from "./client";
 
-/** The plan's diagram, the Terminal. */
-export type BoardTab = "graph" | "terminal";
+/** The plan's diagram, the Terminal, the Editor. */
+export type BoardTab = "graph" | "terminal" | "editor";
 
-const TABS: readonly BoardTab[] = ["graph", "terminal"];
+const TABS: readonly BoardTab[] = ["graph", "terminal", "editor"];
 
 const TAB_KEY = "devhub.orchestrator.tab";
 
@@ -88,7 +88,7 @@ export function rememberTab(tab: BoardTab): void {
  * memory, which every move updates.
  */
 export function orchestratorView(): OrchestratorViewWire {
-  return memory.task === undefined || rememberedTab() === "terminal"
+  return memory.task === undefined || rememberedTab() !== "graph"
     ? { kind: "board" }
     : { kind: "task", id: memory.task.id };
 }

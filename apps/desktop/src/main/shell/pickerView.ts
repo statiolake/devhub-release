@@ -206,7 +206,7 @@ export class PickerView {
 	}
 
 	/**
-	 * Put a program's question up in the quick pick and wait for the answer:
+	 * Put a page's question up in the quick pick and wait for the answer:
 	 * the row's index for a select, the text for an input, -1 when the
 	 * person cancelled (Escape, or the sheet replaced by another).
 	 */

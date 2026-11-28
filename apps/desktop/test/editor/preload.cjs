@@ -1,0 +1,93 @@
+/**
+ * The Editor page's bridge in the test (`EditorBridge`, as
+ * `src/preload/editor.ts` builds it), answered by the test's own main
+ * (`editor-under-electron.mjs`) on the same channels. Sandboxed, so plain
+ * CommonJS with nothing but `electron`.
+ */
+
+// A sandboxed preload is CommonJS: `require` is all it has.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { contextBridge, ipcRenderer } = require("electron");
+
+const channels = ipcRenderer.sendSync("editor-test:channels");
+
+contextBridge.exposeInMainWorld("devhub", {
+  raiseFailure: (error) => {
+    ipcRenderer.send("editor-test:failure", error);
+  },
+  onTheme: () => () => undefined,
+  getEditorStart: () => ipcRenderer.invoke(channels.getEditorStart),
+  saveEditorSession: (session) => {
+    ipcRenderer.send(channels.saveEditorSession, session);
+  },
+  onEditorTheme: (listener) => {
+    const handler = (_event, theme) => listener(theme);
+    ipcRenderer.on(channels.editorThemeChanged, handler);
+    void ipcRenderer.invoke(channels.getEditorTheme).then((theme) => {
+      if (theme !== null) listener(theme);
+    });
+    return () =>
+      ipcRenderer.removeListener(channels.editorThemeChanged, handler);
+  },
+  readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
+  writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
+  readEditorFile: (path) => ipcRenderer.invoke(channels.readEditorFile, path),
+  writeEditorFile: (request) =>
+    ipcRenderer.invoke(channels.writeEditorFile, request),
+  watchEditorFiles: (paths) => {
+    ipcRenderer.send(channels.watchEditorFiles, paths);
+  },
+  onEditorFileChanged: (listener) => {
+    const handler = (_event, change) => listener(change);
+    ipcRenderer.on(channels.editorFileChanged, handler);
+    return () => ipcRenderer.removeListener(channels.editorFileChanged, handler);
+  },
+  tellEditorModified: (names) => {
+    ipcRenderer.send(channels.editorModified, names);
+  },
+  saveEditorHotExit: (buffers) => {
+    ipcRenderer.send(channels.saveEditorHotExit, buffers);
+  },
+  onEditorFlush: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(channels.flushEditor, handler);
+    return () => ipcRenderer.removeListener(channels.flushEditor, handler);
+  },
+  editorFlushed: () => {
+    ipcRenderer.send(channels.editorFlushed);
+  },
+  // Nothing is opened from outside here: no held opens, nothing waited on.
+  onEditorOpen: async () => [],
+  tellEditorClosed: () => undefined,
+  searchEditorFiles: (request) => {
+    ipcRenderer.send(channels.searchEditorFiles, request);
+  },
+  cancelEditorSearch: (id) => {
+    ipcRenderer.send(channels.cancelEditorSearch, id);
+  },
+  onEditorSearch: (listener) => {
+    const handler = (_event, event) => listener(event);
+    ipcRenderer.on(channels.editorSearchEvent, handler);
+    return () => ipcRenderer.removeListener(channels.editorSearchEvent, handler);
+  },
+  listEditorDirectory: (path) =>
+    ipcRenderer.invoke(channels.listEditorDirectory, path),
+  createEditorPath: (path, directory) =>
+    ipcRenderer.invoke(channels.createEditorPath, path, directory),
+  renameEditorPath: (from, to) =>
+    ipcRenderer.invoke(channels.renameEditorPath, from, to),
+  deleteEditorPath: (path) => ipcRenderer.invoke(channels.deleteEditorPath, path),
+  watchEditorDirectories: (paths) => {
+    ipcRenderer.send(channels.watchEditorDirectories, paths);
+  },
+  onEditorDirectoryChanged: (listener) => {
+    const handler = (_event, change) => listener(change);
+    ipcRenderer.on(channels.editorDirectoryChanged, handler);
+    return () =>
+      ipcRenderer.removeListener(channels.editorDirectoryChanged, handler);
+  },
+  askEditor: (request) => ipcRenderer.invoke(channels.askEditor, request),
+  saveEditorTree: (tree) => {
+    ipcRenderer.send(channels.saveEditorTree, tree);
+  },
+});

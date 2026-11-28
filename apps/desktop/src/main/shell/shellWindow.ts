@@ -43,8 +43,6 @@ import type { TitleBarMode } from "../../model/config.js";
 import {
 	CHANNELS,
 	LAYOUT_SETTLE_TIMEOUT_MS,
-	type TerminalNeovimKeyWire,
-	type TerminalNeovimsWire,
 	type SidebarAreaWire,
 	type SidebarPointerWire,
 	type WorkbenchAreaWire,
@@ -58,38 +56,10 @@ import { ToastsView } from "./toastsView.js";
 import { TooltipView } from "./tooltipView.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
 import { scrimColor, type ShellPalette } from "../../ipc/palette.js";
-import {
-	LeftOption,
-	type KeyInput,
-	type TerminalOverlays,
-} from "../editor/terminalNeovims.js";
 import { workspaceTerminalPageId } from "../../ipc/terminal.js";
-
-/**
- * What the window asks of the Neovims drawn over terminal panes
- * (`editor/terminalNeovims.ts`): where the keys go, what a key or a press
- * in a terminal's page means, and what its page draws.
- */
-export interface TerminalNeovimHooks {
-	keyboardOverlay(terminalId: string): string | undefined;
-	overlayKey(key: string, input: KeyInput): "hand" | "pass";
-	terminalKey(terminalId: string, input: KeyInput): "pass" | "redirect";
-	overlayFocused(key: string): void;
-	terminalFocused(terminalId: string): void;
-	neovims(terminalId: string): TerminalOverlays;
-}
 
 /** How long a staged view waits for its page (`LAYOUT_SETTLE_TIMEOUT_MS`). */
 const SETTLE_TIMEOUT_MS = LAYOUT_SETTLE_TIMEOUT_MS;
-
-const NO_TERMINAL_NEOVIMS: TerminalNeovimHooks = {
-	keyboardOverlay: () => undefined,
-	overlayKey: () => "pass",
-	terminalKey: () => "pass",
-	overlayFocused: () => undefined,
-	terminalFocused: () => undefined,
-	neovims: () => ({ overlays: [] }),
-};
 
 /**
  * The one window's construction options.
@@ -284,6 +254,14 @@ export class ShellWindow {
 	 * what the browser says. Made and ended by `syncSideViews`.
 	 */
 	private readonly sideViews = new Map<string, ChromeView>();
+	/**
+	 * One Editor page per Workspace whose エディタ tab has been shown
+	 * (`editor.html#<workspace id>`, `docs/editor.md`). Made and ended by
+	 * `syncEditorViews`; kept, hidden, like a right area's page, so its
+	 * buffers and windows are there when the tab comes back.
+	 */
+	private readonly editorViews = new Map<string, ChromeView>();
+	private readonly editorPreload: string;
 	private browserPages: BrowserPagesPort | undefined;
 	/**
 	 * The Orchestrator's board, not its GUI Agent's conversation beside it,
@@ -293,15 +271,13 @@ export class ShellWindow {
 	 */
 	private onBoard = false;
 	/**
-	 * The Neovim editor's area: one terminal page per Workspace whose editor
-	 * area has been shown, by its editor key — `pane.html#ws:<workspace id>`,
-	 * the Workspace's `ws-` tmux session, with every Neovim in it drawn over
-	 * its pane (`docs/neovim-editor.md`). Made and ended by
+	 * The Workspaces' terminals: one terminal page per Workspace whose
+	 * terminal has been shown, by its editor key — `pane.html#ws:<workspace
+	 * id>`, the Workspace's `ws-` tmux session. Made and ended by
 	 * `syncEditorTerminals`; kept, hidden, while another Workspace is shown,
 	 * so coming back finds it attached, with its scrollback.
 	 */
 	private readonly editorTerminals = new Map<string, ChromeView>();
-	private terminalNeovims: TerminalNeovimHooks = NO_TERMINAL_NEOVIMS;
 	/** Each editor terminal's page id (`ws:<workspace id>`), by the same editor key. */
 	private readonly editorTerminalIds = new Map<string, string>();
 	/** Where the pages are served from, for the terminal panes made later. */
@@ -356,6 +332,7 @@ export class ShellWindow {
 		this.pageBase = pageBase;
 		this.panePreload = preloadFor("pane");
 		this.sidePreload = preloadFor("side");
+		this.editorPreload = preloadFor("editor");
 
 		// DevHub names this window, and only DevHub. Electron hands a page's
 		// `document.title` to its window by default, which would let the
@@ -620,12 +597,8 @@ export class ShellWindow {
 
 	/**
 	 * A terminal page (`pane.html#<id>`): an Agent's terminal, or a
-	 * Workspace's (`ws:<id>`), with every Neovim DevHub draws over one of
-	 * its panes drawn in it. A click into it is `focus` taking the keyboard
-	 * (which of the page's — a Neovim's or the terminal's — the page says,
-	 * `neovimPointer`). Its keys are read here on their way in: a key tmux
-	 * would only hand to a pane a Neovim is drawn over is typed into that
-	 * Neovim, and tmux's prefix typed in a Neovim is tmux's.
+	 * Workspace's (`ws:<id>`). A click into it is `focus` taking the
+	 * keyboard.
 	 */
 	private terminalPage(id: string, focus: ContentFocus): ChromeView {
 		// Which terminal the page shows is its fragment: one page, one
@@ -641,43 +614,6 @@ export class ShellWindow {
 		contents?.on("focus", () => {
 			this.picker.reclaimFrom(contents);
 			this.contentFocused(focus);
-		});
-		const leftOption = new LeftOption();
-		contents?.on("before-input-event", (event, input) => {
-			const leftHeld = leftOption.note(input);
-			const hooks = this.terminalNeovims;
-			const typeInto = (to: string) => {
-				// Its keys first, so the page has them where this one goes.
-				this.sayNeovims(id, contents);
-				const key: TerminalNeovimKeyWire = {
-					to,
-					key: input.key,
-					code: input.code,
-					control: input.control,
-					alt: input.alt,
-					shift: input.shift,
-					meta: input.meta,
-					leftOption: leftHeld,
-				};
-				contents.send(CHANNELS.terminalNeovimKey, key);
-			};
-			const keyed = hooks.keyboardOverlay(id);
-			if (keyed !== undefined) {
-				const answer = hooks.overlayKey(keyed, input);
-				if (answer === "pass") return;
-				// tmux's prefix, typed in the Neovim: tmux's, as in any pane.
-				// The terminal is typed the prefix itself, its control client
-				// keeping its own place in tmux's key tables.
-				event.preventDefault();
-				typeInto("");
-				return;
-			}
-			if (hooks.terminalKey(id, input) !== "redirect") return;
-			// A key tmux would only hand to the pane under a Neovim drawn
-			// over it: that Neovim takes the keys, this one first.
-			event.preventDefault();
-			const target = hooks.keyboardOverlay(id);
-			if (target !== undefined) typeInto(target);
 		});
 		return view;
 	}
@@ -718,6 +654,55 @@ export class ShellWindow {
 		if (changed) this.layout();
 	}
 
+	/**
+	 * Make the Editor page for every Workspace whose エディタ tab has been
+	 * shown, and end the ones whose Workspace has gone.
+	 */
+	syncEditorViews(workspaceIds: readonly string[]): void {
+		if (this.window.isDestroyed()) return;
+		const wanted = new Set(workspaceIds);
+		let changed = false;
+		for (const [id, view] of [...this.editorViews]) {
+			if (wanted.has(id)) continue;
+			this.editorViews.delete(id);
+			view.dispose(this.window);
+			changed = true;
+		}
+		for (const id of workspaceIds) {
+			if (this.editorViews.has(id)) continue;
+			const view = new ChromeView(
+				this.editorPreload,
+				`${this.pageBase}/editor.html#${encodeURIComponent(id)}`,
+			);
+			view.adopt(this.window);
+			const contents = view.contents();
+			supervisePage(contents, `editor:${id}`, isQuitting);
+			contents?.on("focus", () => {
+				this.picker.reclaimFrom(contents);
+				this.contentFocused({ kind: "side", workspaceId: id, part: "page" });
+			});
+			this.editorViews.set(id, view);
+			if (this.pageOpened) view.openPage();
+			changed = true;
+		}
+		if (changed) this.layout();
+	}
+
+	/** Every Editor page, to tell the theme. */
+	editorPageContents(): readonly Electron.WebContents[] {
+		return [...this.editorViews.values()]
+			.map((view) => view.contents())
+			.filter((one): one is Electron.WebContents => one !== undefined);
+	}
+
+	/** Which Workspace's Editor page this is, if it is one. */
+	editorOf(contents: Electron.WebContents): string | undefined {
+		for (const [id, view] of this.editorViews) {
+			if (view.contents() === contents) return id;
+		}
+		return undefined;
+	}
+
 	/** The right-area page of one Workspace, for the audiences that tell it things. */
 	/** The Workspaces whose right area has a page. */
 	sideWorkspaces(): readonly string[] {
@@ -755,9 +740,8 @@ export class ShellWindow {
 	}
 
 	/**
-	 * Make the editor area's terminal page for every Workspace whose editor
-	 * area has been shown with the Neovim editor, and end the ones whose
-	 * Workspace has gone or went back to VS Code.
+	 * Make the terminal page for every Workspace whose terminal has been
+	 * shown, and end the ones whose Workspace has gone.
 	 *
 	 * Kept, like an Agent terminal's view, so that coming back to a Workspace
 	 * finds its terminal attached and where it was rather than reattaching and
@@ -791,84 +775,6 @@ export class ShellWindow {
 			changed = true;
 		}
 		if (changed) this.layout();
-	}
-
-	/** Register what the overlays' keys and focus are told to. */
-	setTerminalNeovimHooks(hooks: TerminalNeovimHooks): void {
-		this.terminalNeovims = hooks;
-	}
-
-	/**
-	 * Tell each terminal's page the Neovims over its panes and which has the
-	 * keys, as they change (`TerminalNeovimsWire`); the page draws them. The
-	 * window's keyboard moves with them.
-	 */
-	syncTerminalNeovims(terminals: ReadonlyMap<string, TerminalOverlays>): void {
-		if (this.window.isDestroyed()) return;
-		for (const terminalId of terminals.keys()) {
-			const contents = this.terminalPageContents(terminalId);
-			if (contents !== undefined) this.sayNeovims(terminalId, contents);
-		}
-		const keys = JSON.stringify([
-			keyboardChild(this.layoutInput()),
-			this.keyboardOverlayNow(),
-		]);
-		if (keys !== this.overlayKeyboardAnswer) {
-			this.overlayKeyboardAnswer = keys;
-			this.focusSurface();
-		}
-	}
-
-	/** A terminal's page told its Neovims, when they changed since it was last. */
-	private sayNeovims(terminalId: string, contents: Electron.WebContents): void {
-		if (contents.isDestroyed()) return;
-		const wire: TerminalNeovimsWire = this.terminalNeovims.neovims(terminalId);
-		const said = JSON.stringify(wire);
-		if (this.neovimsSaid.get(terminalId) === said) return;
-		this.neovimsSaid.set(terminalId, said);
-		contents.send(CHANNELS.terminalNeovims, wire);
-	}
-
-	/** What each terminal's page was last told by `sayNeovims`. */
-	private readonly neovimsSaid = new Map<string, string>();
-
-	/**
-	 * A press in a terminal's page: into one of its Neovims (by key), or
-	 * into the terminal beside it. The keys go where it was.
-	 */
-	neovimPointer(terminalId: string, key: string | null): void {
-		if (key === null) this.terminalNeovims.terminalFocused(terminalId);
-		else this.terminalNeovims.overlayFocused(key);
-	}
-
-	/** A terminal page starting to listen asks for its Neovims as they stand. */
-	neovimsOf(terminalId: string): TerminalNeovimsWire {
-		const wire = this.terminalNeovims.neovims(terminalId);
-		this.neovimsSaid.set(terminalId, JSON.stringify(wire));
-		return wire;
-	}
-
-	private overlayKeyboardAnswer = "";
-
-	/** A Workspace's terminal page (`ws:<id>`). */
-	private terminalPageContents(
-		terminalId: string,
-	): Electron.WebContents | undefined {
-		for (const [key, id] of this.editorTerminalIds) {
-			if (id === terminalId) return this.editorTerminals.get(key)?.contents();
-		}
-		return undefined;
-	}
-
-	private keyboardOverlayNow(): string | undefined {
-		const child = keyboardChild(this.layoutInput());
-		const terminalId =
-			child.kind === "neovim"
-				? this.editorTerminalIds.get(child.editorKey)
-				: undefined;
-		return terminalId === undefined
-			? undefined
-			: this.terminalNeovims.keyboardOverlay(terminalId);
 	}
 
 	/** Every terminal pane's page, for the audiences that tell pages things. */
@@ -1135,7 +1041,7 @@ export class ShellWindow {
 						: this.conversations;
 				return view.contents() ?? this.window.webContents;
 			}
-			case "neovim":
+			case "workspaceTerminal":
 				return (
 					this.editorTerminals.get(identity.editorKey)?.contents() ??
 					this.window.webContents
@@ -1148,6 +1054,12 @@ export class ShellWindow {
 			case "browserPage":
 				return (
 					this.browserPages?.contents(identity.workspaceId) ??
+					this.sideViews.get(identity.workspaceId)?.contents() ??
+					this.window.webContents
+				);
+			case "editor":
+				return (
+					this.editorViews.get(identity.workspaceId)?.contents() ??
 					this.sideViews.get(identity.workspaceId)?.contents() ??
 					this.window.webContents
 				);
@@ -1280,13 +1192,13 @@ export class ShellWindow {
 	 * other request (the only other page that asks).
 	 */
 	contextMenuOrigin(sender: Electron.WebContents): SidebarAreaWire {
-		// The terminal pages too: a Neovim's menu (`gui.menu`, a tree's
-		// right-click, a `gui.document` link's) from the pane it is drawn in.
+		// The terminal pages too: a menu asked from one of them.
 		for (const view of [
 			this.conversations,
 			this.agents,
 			...this.editorTerminals.values(),
 			...this.sideViews.values(),
+			...this.editorViews.values(),
 		]) {
 			const contents = view.contents();
 			if (contents !== undefined && sender === contents) {
@@ -1299,7 +1211,7 @@ export class ShellWindow {
 
 	/**
 	 * The pages the Agent panes' zoom is applied to: every terminal page — an
-	 * Agent's terminal and each Workspace's Neovim editor — and the GUI
+	 * Agent's terminal and each Workspace's terminal — and the GUI
 	 * Agents' conversations. Not the Agents page, the Sidebar or anything
 	 * else in the window: the zoom is the Agent panes' text, not DevHub's.
 	 */
@@ -1376,8 +1288,9 @@ export class ShellWindow {
 			toasts: this.toasts.contentSize(),
 			picker: this.picker.isAsking(),
 			tooltip: this.tooltip.placement(),
-			neovims: [...this.editorTerminals.keys()],
+			workspaceTerminals: [...this.editorTerminals.keys()],
 			sides: [...this.sideViews.keys()],
+			editors: [...this.editorViews.keys()],
 		};
 	}
 
@@ -1388,10 +1301,12 @@ export class ShellWindow {
 				return this.agents;
 			case "conversations":
 				return this.conversations;
-			case "neovim":
+			case "workspaceTerminal":
 				return this.editorTerminals.get(identity.editorKey);
 			case "side":
 				return this.sideViews.get(identity.workspaceId);
+			case "editor":
+				return this.editorViews.get(identity.workspaceId);
 			default:
 				return undefined;
 		}
@@ -1520,7 +1435,7 @@ export class ShellWindow {
 				this.conversations.place(this.window, child.rect, false);
 				continue;
 			}
-			if (child.identity.kind === "neovim" && !child.visible) {
+			if (child.identity.kind === "workspaceTerminal" && !child.visible) {
 				this.editorTerminals
 					.get(child.identity.editorKey)
 					?.place(this.window, child.rect, false);
@@ -1528,6 +1443,12 @@ export class ShellWindow {
 			}
 			if (child.identity.kind === "side" && !child.visible) {
 				this.sideViews
+					.get(child.identity.workspaceId)
+					?.place(this.window, child.rect, false);
+				continue;
+			}
+			if (child.identity.kind === "editor" && !child.visible) {
+				this.editorViews
 					.get(child.identity.workspaceId)
 					?.place(this.window, child.rect, false);
 				continue;
@@ -1562,7 +1483,7 @@ export class ShellWindow {
 				case "conversations":
 					this.conversations.place(this.window, child.rect, child.visible);
 					break;
-				case "neovim":
+				case "workspaceTerminal":
 					if (!child.visible) break;
 					this.editorTerminals
 						.get(child.identity.editorKey)
@@ -1571,6 +1492,12 @@ export class ShellWindow {
 				case "side":
 					if (!child.visible) break;
 					this.sideViews
+						.get(child.identity.workspaceId)
+						?.place(this.window, child.rect, true);
+					break;
+				case "editor":
+					if (!child.visible) break;
+					this.editorViews
 						.get(child.identity.workspaceId)
 						?.place(this.window, child.rect, true);
 					break;

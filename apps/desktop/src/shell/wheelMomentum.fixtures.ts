@@ -1,7 +1,7 @@
 /**
  * Wheel sequences as a Mac's trackpad sends them, for the frame
  * simulations of the surfaces that share `wheelMomentum.ts` (tmux's
- * `neovim/wheelLines.test.ts`, Neovim's `neovim/smoothScroll.test.ts`).
+ * `grid/wheelLines.test.ts`).
  * Each event is `[px, at]` (down positive, ms).
  */
 

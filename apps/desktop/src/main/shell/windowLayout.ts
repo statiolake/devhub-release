@@ -144,8 +144,7 @@ export interface LayoutRect {
  * answer this with one word over IPC (`ContentSurfaceWire`); it is the same
  * question, asked of the model where the answer already lives.
  *
- * The editor area is the Workspace's terminal page, with the Neovims in it
- * drawn over their panes (`docs/neovim-editor.md`).
+ * The editor area is the Workspace's terminal page (`docs/terminal-mode.md`).
  */
 export type SurfaceArrangement =
 	/** One Workspace's editor area, the whole content area. */
@@ -265,6 +264,13 @@ export interface LayoutState {
 	 * board.
 	 */
 	readonly boardTerminal?: string;
+	/**
+	 * The Orchestrator's board is on its Editor tab: this Workspace's Editor
+	 * page (by Workspace id — the Orchestrator row's own) is laid where the
+	 * Terminal tab lays its terminal (`boardTerminalRect`). Only with an
+	 * `agent` surface; absent is not.
+	 */
+	readonly boardEditor?: string;
 }
 
 export interface LayoutInput {
@@ -277,18 +283,23 @@ export interface LayoutInput {
 	/** The tooltip that is up, if one is. See `TooltipPlacement`. */
 	readonly tooltip: TooltipPlacement | undefined;
 	/**
-	 * The Neovim editor: every Workspace's terminal page (its editor area)
-	 * that has a view, by its Workspace's editor key, drawn in the editor's
-	 * rectangle — the whole content area, or a split's left half. See
-	 * `docs/neovim-editor.md`. Optional so that every caller from before it
-	 * still reads; absent is none.
+	 * Every Workspace's terminal page (its editor area) that has a view, by
+	 * its Workspace's editor key, drawn in the editor's rectangle — the
+	 * whole content area, or a split's left half (`docs/terminal-mode.md`).
+	 * Optional so that every caller from before it still reads; absent is
+	 * none.
 	 */
-	readonly neovims?: readonly string[];
+	readonly workspaceTerminals?: readonly string[];
 	/**
 	 * Every Workspace whose right area has views, by Workspace id: its
 	 * chrome page, and its browser's tab in front. Absent is none.
 	 */
 	readonly sides?: readonly string[];
+	/**
+	 * Every Workspace whose Editor page has a view (`editor.html`, the right
+	 * area's エディタ tab, `docs/editor.md`), by Workspace id. Absent is none.
+	 */
+	readonly editors?: readonly string[];
 }
 
 /**
@@ -327,11 +338,8 @@ export type ChildIdentity =
 	/** The GUI Agents' conversations, laid where the Agents view is. */
 	| { readonly kind: "conversations" }
 	/** An Agent's terminal, with its Agent — see `model/agentTerminal.ts`. */
-	/**
-	 * The Neovim editor's area for a Workspace: its terminal page, the
-	 * Neovims over its panes placed with it (`docs/neovim-editor.md`).
-	 */
-	| { readonly kind: "neovim"; readonly editorKey: string }
+	/** A Workspace's editor area: its terminal page (`docs/terminal-mode.md`). */
+	| { readonly kind: "workspaceTerminal"; readonly editorKey: string }
 	/**
 	 * A Workspace's right area's own page (`side.html`): the tab strip, the
 	 * browser's toolbar and what it says, the terminal's empty state.
@@ -339,6 +347,8 @@ export type ChildIdentity =
 	| { readonly kind: "side"; readonly workspaceId: string }
 	/** The tab in front in a Workspace's browser: somebody else's page. */
 	| { readonly kind: "browserPage"; readonly workspaceId: string }
+	/** A Workspace's Editor page (`editor.html`), on the right area's エディタ tab. */
+	| { readonly kind: "editor"; readonly workspaceId: string }
 	| { readonly kind: "toasts" }
 	| { readonly kind: "picker" }
 	| { readonly kind: "tooltip" };
@@ -708,12 +718,22 @@ export function boardTerminalRect(
 	};
 }
 
+/** Whether a Workspace's Editor page is on screen as the Editor tab. */
+function editorOnBoard(input: LayoutInput): string | undefined {
+	const id = input.state.boardEditor;
+	return id !== undefined &&
+		input.state.surface.kind === "agent" &&
+		(input.editors ?? []).includes(id)
+		? id
+		: undefined;
+}
+
 /** Whether a Workspace's terminal page is on screen as the Terminal tab. */
 function onBoard(input: LayoutInput): string | undefined {
 	const key = input.state.boardTerminal;
 	return key !== undefined &&
 		input.state.surface.kind === "agent" &&
-		(input.neovims ?? []).includes(key)
+		(input.workspaceTerminals ?? []).includes(key)
 		? key
 		: undefined;
 }
@@ -898,24 +918,29 @@ export function tooltipRect(
  * Which Workspace's terminal is on screen, if any: in the editor area, or
  * as the Orchestrator's Terminal tab.
  */
-export function onScreenNeovim(input: LayoutInput): string | undefined {
+export function onScreenWorkspaceTerminal(
+	input: LayoutInput,
+): string | undefined {
 	const surface = input.state.surface;
 	if (surface.kind === "agent") return onBoard(input);
 	if (surface.kind !== "editor" && surface.kind !== "split") return undefined;
-	return (input.neovims ?? []).includes(surface.editorKey)
+	return (input.workspaceTerminals ?? []).includes(surface.editorKey)
 		? surface.editorKey
 		: undefined;
 }
 
 /**
  * What is in the editor area as a child the keyboard can go to: the
- * terminal page the Neovim editor's area shows.
+ * Workspace's terminal page it shows.
  */
 function editorChild(input: LayoutInput): ChildIdentity | undefined {
-	const terminalKey = onScreenNeovim(input);
+	const boardEditor = editorOnBoard(input);
+	if (boardEditor !== undefined)
+		return { kind: "editor", workspaceId: boardEditor };
+	const terminalKey = onScreenWorkspaceTerminal(input);
 	return terminalKey === undefined
 		? undefined
-		: { kind: "neovim", editorKey: terminalKey };
+		: { kind: "workspaceTerminal", editorKey: terminalKey };
 }
 
 /**
@@ -946,12 +971,19 @@ export function keyboardChild(input: LayoutInput): ChildIdentity {
 				keyboard.part === "terminal" &&
 				side.tab === "terminal" &&
 				side.terminalKey !== undefined &&
-				(input.neovims ?? []).includes(side.terminalKey)
+				(input.workspaceTerminals ?? []).includes(side.terminalKey)
 			) {
-				return { kind: "neovim", editorKey: side.terminalKey };
+				return { kind: "workspaceTerminal", editorKey: side.terminalKey };
 			}
 			if (keyboard.part === "page" && side.tab === "browser") {
 				return { kind: "browserPage", workspaceId: keyboard.side };
+			}
+			if (
+				keyboard.part === "page" &&
+				side.tab === "editor" &&
+				(input.editors ?? []).includes(keyboard.side)
+			) {
+				return { kind: "editor", workspaceId: keyboard.side };
 			}
 			return { kind: "side", workspaceId: keyboard.side };
 		}
@@ -1095,11 +1127,11 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		// placed with the content instead (below).
 		...(overlay ? [] : [sidebar]),
 	];
-	// The Neovim editor's terminal pages: every one sized whether or not it
+	// The Workspaces' terminal pages: every one sized whether or not it
 	// is drawn, the one on screen last. A view that is shown at the size it
 	// had when it was last hidden lays itself out against that size first,
 	// and reflows visibly when it catches up.
-	const onScreenNeovimKey = onScreenNeovim(input);
+	const onScreenTerminalKey = onScreenWorkspaceTerminal(input);
 	const boardKey = onBoard(input);
 	const placement = terminalPlacement(windowSize, state);
 	const side = state.side;
@@ -1109,22 +1141,22 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 		placement !== undefined &&
 		side?.tab === "terminal" &&
 		side.terminalKey !== undefined &&
-		(input.neovims ?? []).includes(side.terminalKey)
+		(input.workspaceTerminals ?? []).includes(side.terminalKey)
 			? side.terminalKey
 			: undefined;
-	for (const editorKey of input.neovims ?? []) {
-		if (editorKey === onScreenNeovimKey || editorKey === sideTerminalKey) {
+	for (const editorKey of input.workspaceTerminals ?? []) {
+		if (editorKey === onScreenTerminalKey || editorKey === sideTerminalKey) {
 			continue;
 		}
 		children.push({
-			identity: { kind: "neovim", editorKey },
+			identity: { kind: "workspaceTerminal", editorKey },
 			rect: editorRect,
 			visible: false,
 		});
 	}
-	if (onScreenNeovimKey !== undefined && boardKey === undefined) {
+	if (onScreenTerminalKey !== undefined && boardKey === undefined) {
 		children.push({
-			identity: { kind: "neovim", editorKey: onScreenNeovimKey },
+			identity: { kind: "workspaceTerminal", editorKey: onScreenTerminalKey },
 			rect: editorRect,
 			visible: true,
 		});
@@ -1154,7 +1186,7 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	// and so above it (and beside the conversation, which is never over it).
 	if (boardKey !== undefined) {
 		children.push({
-			identity: { kind: "neovim", editorKey: boardKey },
+			identity: { kind: "workspaceTerminal", editorKey: boardKey },
 			rect: boardTerminalRect(windowSize, state),
 			visible: true,
 		});
@@ -1181,7 +1213,7 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	}
 	if (sideTerminalKey !== undefined && placement !== undefined) {
 		children.push({
-			identity: { kind: "neovim", editorKey: sideTerminalKey },
+			identity: { kind: "workspaceTerminal", editorKey: sideTerminalKey },
 			rect: belowChrome(placement.terminal, strip),
 			visible: true,
 		});
@@ -1200,6 +1232,27 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 					)
 				: surfaceRect(windowSize, state),
 			visible: shown,
+		});
+	}
+	// Every Editor page: the one on the エディタ tab on screen under the
+	// strip, or the one on the Orchestrator's Editor tab over the board's
+	// body as the Terminal tab's terminal is; every other hidden at the
+	// content area's size, as the browser's.
+	const boardEditor = editorOnBoard(input);
+	for (const workspaceId of input.editors ?? []) {
+		const shown =
+			placement !== undefined &&
+			side?.workspaceId === workspaceId &&
+			side.tab === "editor";
+		const onTheBoard = boardEditor === workspaceId;
+		children.push({
+			identity: { kind: "editor", workspaceId },
+			rect: onTheBoard
+				? boardTerminalRect(windowSize, state)
+				: shown
+					? belowChrome(placement.terminal, strip)
+					: surfaceRect(windowSize, state),
+			visible: shown || onTheBoard,
 		});
 	}
 	if (overlay) children.push(sidebar);

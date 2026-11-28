@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { EditorOpens } from "./opens.js";
+
+const open = (path: string, wait = false) => ({ path, wait });
+
+describe("EditorOpens", () => {
+	it("holds opens until the page takes them, then sends them at once", () => {
+		const opens = new EditorOpens();
+		expect(opens.open("ws-1", open("/a"), undefined)).toBe(false);
+		expect(opens.open("ws-1", open("/b"), undefined)).toBe(false);
+		expect(opens.take("ws-1")).toEqual({
+			opens: [open("/a"), open("/b")],
+			waited: [],
+		});
+		expect(opens.open("ws-1", open("/c"), undefined)).toBe(true);
+		expect(opens.take("ws-1").opens).toEqual([]);
+	});
+
+	it("keeps each Workspace's opens apart", () => {
+		const opens = new EditorOpens();
+		opens.take("ws-1");
+		expect(opens.open("ws-2", open("/x"), undefined)).toBe(false);
+		expect(opens.take("ws-2").opens).toEqual([open("/x")]);
+	});
+
+	it("answers a waited file's markers when the page says it is closed, once", () => {
+		const opens = new EditorOpens();
+		opens.open("ws-1", open("/m", true), "/tmp/m1");
+		opens.open("ws-1", open("/m", true), "/tmp/m2");
+		expect(opens.take("ws-1").waited).toEqual(["/m"]);
+		expect(opens.closed("ws-1", "/m")).toEqual(["/tmp/m1", "/tmp/m2"]);
+		expect(opens.closed("ws-1", "/m")).toEqual([]);
+	});
+
+	it("ends every wait of a page that goes, and holds its next opens again", () => {
+		const opens = new EditorOpens();
+		opens.take("ws-1");
+		opens.open("ws-1", open("/m", true), "/tmp/m1");
+		expect(opens.pageGone("ws-1")).toEqual(["/tmp/m1"]);
+		expect(opens.open("ws-1", open("/n"), undefined)).toBe(false);
+	});
+});

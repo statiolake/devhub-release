@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   cardClassOf,
+  cardRef,
   cardsStateOf,
   cardTreeOf,
   NO_RELATIONS,
+  openPrsUnderClosedIssues,
   type CardFacts,
 } from "./cardTree.js";
 import { taskStateOf, taskStateWords } from "./taskState.js";
@@ -174,5 +176,25 @@ describe("card classes, and the task's state from them", () => {
     expect(
       taskStateOf({ ...base, atWork: true, cards: { kind: "blocked" } }),
     ).toEqual({ kind: "processing" });
+  });
+});
+
+describe("openPrsUnderClosedIssues", () => {
+  const I = "https://github.com/acme/app/issues/1";
+  const P = "https://github.com/acme/app/pull/2";
+  const Q = "https://github.com/acme/app/pull/3";
+  const tree = { issues: [{ key: I, prs: [P, Q] }] };
+  it("gives the open pull requests under a closed Issue only", () => {
+    const states: Record<string, "open" | "closed" | "merged"> = {
+      [I]: "closed",
+      [P]: "open",
+      [Q]: "merged",
+    };
+    expect(openPrsUnderClosedIssues(tree, (key) => states[key])).toEqual([
+      { pr: P, issue: I },
+    ]);
+    expect(openPrsUnderClosedIssues(tree, () => "open")).toEqual([]);
+    expect(openPrsUnderClosedIssues(tree, () => undefined)).toEqual([]);
+    expect(cardRef(P)).toBe("acme/app#2");
   });
 });

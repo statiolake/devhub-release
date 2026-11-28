@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch DevHub and make it answer on its control socket, then open a file.
+"""Launch DevHub and make it answer on its control socket, then open a folder.
 
 A packaged app can look completely healthy and still be useless: its main
 thread parked inside a synchronous macOS call, Electron no longer pumping libuv
@@ -9,22 +9,21 @@ start the app and ask it something.
 
 That is what this does: it starts DevHub against throwaway state, sends the
 `version` request the `devhub` CLI sends and requires a reply, then opens a
-file the way `devhub <file>` does — which starts Scratch's Neovim and drops
-the file into it — requires that reply too, and requires the app to still be
+folder the way `devhub <folder>` does — a Workspace, its terminal's tmux
+session started — requires that reply too, and requires the app to still be
 running `--settle` seconds later.
 
 It also reads a bundle before starting it, for the faults a reply cannot rule
-out: a dependency, a native helper, the libghostty wasm or the Neovim missing
-from `Resources/app` takes one feature down and leaves the rest of the app
-answering. See `check_app_layout`; `exercise_neovim` runs the bundled Neovim
-and asks it its version and its runtime, and `exercise_tmux` the bundled tmux
-its version. Once the file is open, `check_tmux_server` asks the tmux server
+out: a dependency, a native helper or the libghostty wasm missing from
+`Resources/app` takes one feature down and leaves the rest of the app
+answering. See `check_app_layout`; `exercise_tmux` runs the bundled tmux and
+asks it its version. Once the folder is open, `check_tmux_server` asks the tmux server
 the app started whether it is that tmux — the executable, not one from the
 PATH — and whether its panes find it first on theirs.
 
 It also starts the app with `[appearance] mode = "dark"` and a split
 `light:…,dark:…` theme, and requires the theme it publishes for its terminals
-and Neovims to be the dark half, then the light half once the file says
+to be the dark half, then the light half once the file says
 `mode = "light"` (`check_appearance`). That is main's `nativeTheme` handling,
 which only a real Electron has: once nothing wrote `themeSource`, and a
 DevHub told to be dark wore the OS's light theme everywhere.
@@ -229,11 +228,6 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 			f"the Claude Agent SDK's Claude Code for {platform_name} is missing or not executable: "
 			"no Claude Agent can run on the API key"
 		)
-	nvim = app_dir / "out" / "nvim" / "bin" / "nvim"
-	if not os.access(nvim, os.X_OK):
-		faults.append("out/nvim/bin/nvim is missing or not executable: no editor can start")
-	if not (app_dir / "out" / "nvim" / "share" / "nvim" / "runtime").is_dir():
-		faults.append("out/nvim/share/nvim/runtime is missing: Neovim has no runtime")
 	if not os.access(app_dir / "out" / "bash" / "bin" / "bash", os.X_OK):
 		faults.append("out/bash/bin/bash is missing or not executable: no Claude Agent can start")
 	tmux = bundled_tmux(app_dir)
@@ -279,7 +273,7 @@ def cli_faults(app_dir: Path) -> list[str]:
 # What an SSH host is given from inside the app (`out/host-tools`,
 # `fetch-binaries.mjs`, `runtime/toolDelivery.ts`): nothing is downloaded at
 # runtime, so a tool missing here is a host that cannot have it.
-HOST_TOOLS = ("tmux", "bash", "nvim", "node", "rg", "fd")
+HOST_TOOLS = ("tmux", "bash")
 HOST_PLATFORMS = ("linux-x64", "linux-arm64")
 
 
@@ -345,40 +339,6 @@ const { LibGhosttyVt } = await import(root + "/out/main/ptyHost/vt/libghosttyVt.
 const vt = await LibGhosttyVt.load(readFileSync(root + "/out/vt/ghostty-vt.wasm"));
 console.log("node-pty from " + where.slice(root.length + 1) + " ran a PTY; libghostty-vt " + vt.version + " instantiated");
 """
-
-
-# What the bundled Neovim answers when run as DevHub runs it: no config, no
-# inherited runtime. It must be the pinned release, finding its runtime
-# beside itself, inside the app.
-NEOVIM_QUESTION = "lua local v = vim.version(); io.stdout:write(v.major .. '.' .. v.minor .. '.' .. v.patch .. '\\n' .. vim.env.VIMRUNTIME .. '\\n')"
-
-
-def exercise_neovim(app_dir: Path) -> str | None:
-	"""Run `out/nvim/bin/nvim` headless; None, or what was wrong."""
-	nvim = app_dir / "out" / "nvim" / "bin" / "nvim"
-	pinned = json.loads((app_dir / "product.json").read_text()).get("nvimVersion")
-	environment = {key: value for key, value in os.environ.items() if key not in ("VIMRUNTIME", "VIM")}
-	try:
-		result = subprocess.run(
-			[str(nvim), "--headless", "--clean", "-c", NEOVIM_QUESTION, "-c", "qa!"],
-			env=environment,
-			stdin=subprocess.DEVNULL,
-			capture_output=True,
-			text=True,
-			timeout=30,
-		)
-	except (OSError, subprocess.TimeoutExpired) as error:
-		return f"the bundled Neovim did not run: {error}"
-	lines = result.stdout.split()
-	if result.returncode != 0 or len(lines) != 2:
-		return f"the bundled Neovim did not answer (exit {result.returncode}): {(result.stderr or result.stdout).strip()}"
-	version, runtime = lines
-	if version != pinned:
-		return f"the bundled Neovim is {version}, and product.json pins {pinned}"
-	if not Path(runtime).resolve().is_relative_to((app_dir / "out" / "nvim").resolve()):
-		return f"the bundled Neovim's runtime is {runtime}, outside the app"
-	print(f"    the bundled Neovim {version} ran, its runtime {runtime}")
-	return None
 
 
 def exercise_bash(app_dir: Path) -> str | None:
@@ -617,9 +577,9 @@ def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
 		for fault in faults:
 			print(f"    {fault}", file=sys.stderr)
 		return 1
-	print("    Resources/app has its entry, its dependencies, its helpers, its wasm, its Neovim, its bash and its tmux")
+	print("    Resources/app has its entry, its dependencies, its helpers, its wasm, its bash and its tmux")
 	app_dir = app / "Contents" / "Resources" / "app"
-	problem = exercise_neovim(app_dir) or exercise_bash(app_dir) or exercise_tmux(app_dir)
+	problem = exercise_bash(app_dir) or exercise_tmux(app_dir)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1
@@ -639,8 +599,8 @@ def smoke_layout(repo: Path, app_dir: Path, timeout: float, settle: float, elect
 		for fault in faults:
 			print(f"    {fault}", file=sys.stderr)
 		return 1
-	print("    the layout has its entry, its dependencies, its wasm, its Neovim, its bash and its tmux")
-	problem = exercise_neovim(app_dir) or exercise_bash(app_dir) or exercise_tmux(app_dir)
+	print("    the layout has its entry, its dependencies, its wasm, its bash and its tmux")
+	problem = exercise_bash(app_dir) or exercise_tmux(app_dir)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1
@@ -673,7 +633,7 @@ def run_and_probe(
 	app_dir: Path,
 ) -> int:
 	"""Start the app, require a reply on its control socket, the appearance its
-	settings name, an opened file it outlives and a tmux server that is its
+	settings name, an opened folder it outlives and a tmux server that is its
 	own, and take it and its state down again whatever happened."""
 	schema = config_schema_version(app_dir)
 	write_appearance(settings_path(environment), schema, "dark")
@@ -722,13 +682,14 @@ def run_and_probe(
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
 		print(f"    it wore {SMOKE_THEME_DARK} in dark mode, then {SMOKE_THEME_LIGHT} once the settings said light")
-		(state / "smoke.txt").write_text("DevHub smoke test\n")
-		opened = run_cli(cli, socket_path, ["smoke.txt"], state, max(started + timeout - time.monotonic(), 10.0))
+		(state / "smoke").mkdir()
+		(state / "smoke" / "smoke.txt").write_text("DevHub smoke test\n")
+		opened = run_cli(cli, socket_path, ["smoke"], state, max(started + timeout - time.monotonic(), 10.0))
 		if opened.returncode != 0:
-			print(f"    devhub smoke.txt failed ({opened.returncode}): {opened.stderr.strip()}", file=sys.stderr)
+			print(f"    devhub smoke failed ({opened.returncode}): {opened.stderr.strip()}", file=sys.stderr)
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
-		print(f"    devhub smoke.txt opened it: {opened.stdout.strip()}")
+		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
 		problem = check_tmux_server(tmux, environment)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)

@@ -90,7 +90,7 @@
    * space is in the text, so a copy carries none. Inherited by everything;
    * what is set on a cell grid or must keep its characters where they are
    * opts out with `no-autospace` and `space-all`: every monospace rule
-   * (`--font-mono`, `--nvim-grid-font`), and
+   * (`--font-mono`), and
    * paths and URLs (`autospace.test.ts` holds the list). */
   text-autospace: normal;
   text-spacing-trim: trim-start;
@@ -359,9 +359,8 @@
    *
    * What floats over moving content (levels 2 and 3) is `--material-float`
    * on `--material-blur`: the raised ground, opaque, and no blur. Blur is
-   * kept for the one surface whose letters lie over code that goes on being
-   * read, Neovim's fidget-like notifications (`.nvim-toast-veil`); a panel,
-   * a pill or the find bar is solid, so the words under it never smear into
+   * kept for a surface whose letters lie over code that goes on being
+   * read; a panel, a pill or the find bar is solid, so the words under it never smear into
    * its own. */
   --ink-edge: 12%;
   --edge: color-mix(in srgb, var(--primary) var(--ink-edge), transparent);
@@ -404,16 +403,12 @@
   --radius-card: 12px;
   --radius-pill: 999px;
 
-  /* Floating surfaces over a grid of cells (the person's pick, 「接地」;
-   * docs/neovim-editor.md, "Floating surfaces"): DevHub's own — `gui.popup`,
-   * the completion menu, the command line's box and the messages pager,
-   * and tmux's popup, menu, chooser and prompt completion. One set, so no
-   * two surfaces on one screen disagree. Neovim's floats and clusters take
-   * only the radius and the shadow: their content is drawn as Neovim sends
-   * it, in a frame half a cell from it.
+  /* Floating surfaces over a grid of cells (the person's pick, 「接地」):
+   * tmux's popup, menu, chooser and prompt completion as DevHub draws
+   * them. One set, so no two surfaces on one screen disagree.
    *
    *   radius  4px  a quarter of a row: it ends inside the padding (4px
-   *                block, a cell inline; half a cell round a Neovim float),
+   *                block, a cell inline),
    *                so a corner never reaches text and reads as a part's
    *                corner, not a blob's.
    *   band    2px  a selected row's band is inset 2px and rounded 2px:
@@ -839,7 +834,7 @@ body {
    the text starts and inherited below it, so a link inside the transcript
    keeps the hand, and a control the arrow (below), for what it holds.
    A terminal's cells are canvases, over which `auto` is the arrow: their
-   I-beam is the canvases' own (`neovim.css`), and what is drawn over them
+   I-beam is the canvases' own (`grid.css`), and what is drawn over them
    keeps the arrow. */
 .failure-title,
 .failure-detail,
@@ -995,7 +990,7 @@ a {
 }
 
 /* A strip that scrolls sideways and shows what lies beyond an edge by
-   fading it (the Neovim tab strip) draws no bar at all.
+   fading it draws no bar at all.
 
    Nor does compact mode's rail. It is one 26px entry wide in a 40px pane
    (76px without a title bar, the same entry centred in it), and a kept

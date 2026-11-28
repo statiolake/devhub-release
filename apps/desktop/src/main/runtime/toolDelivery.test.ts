@@ -92,31 +92,28 @@ describe("a tool from the app's out/host-tools", () => {
 
 	it("says so when the bundle has no such tool", async () => {
 		await bundle({ "linux-x64": "x" });
-		const delivery = new BundledArchiveDelivery("node", "d", root);
+		const delivery = new BundledArchiveDelivery("bash", "d", root);
 		await expect(delivery.tarball("linux-x64")).rejects.toThrow(
-			/bundles no node/u,
+			/bundles no bash/u,
 		);
 	});
 });
 
 describe("how a tool is installed and asked", () => {
 	it("keeps each tool under the server folder, by name", () => {
-		expect(toolInstallDirectory(".devhub-server", "node")).toBe(
-			".devhub-server/node",
+		expect(toolInstallDirectory(".devhub-server", "bash")).toBe(
+			".devhub-server/bash",
 		);
 	});
 
-	it("finds rg and fd at the top of their archives, the rest in bin/", () => {
-		expect(toolBinaryPath("rg")).toBe("rg");
-		expect(toolBinaryPath("fd")).toBe("fd");
-		expect(toolBinaryPath("node")).toBe("bin/node");
+	it("finds each binary in bin/", () => {
+		expect(toolBinaryPath("bash")).toBe("bin/bash");
 		expect(toolBinaryPath("tmux")).toBe("bin/tmux");
 	});
 
 	it("asks each binary for its version the way that binary answers", () => {
 		expect(toolVersionArgument("tmux")).toBe("-V");
 		expect(toolVersionArgument("bash")).toBe("--version");
-		expect(toolVersionArgument("nvim")).toBe("--version");
 		expect(toolVersionArgument("devhub")).toBe("--help");
 	});
 });
@@ -135,7 +132,7 @@ describe("this build's out/host-tools", () => {
 			const manifest = JSON.parse(
 				readFileSync(manifestPath, "utf8"),
 			) as HostToolsManifest;
-			const tools: HostTool[] = ["tmux", "bash", "nvim", "node", "rg", "fd"];
+			const tools: HostTool[] = ["tmux", "bash"];
 			expect(Object.keys(manifest.tools).sort()).toEqual([...tools].sort());
 			for (const tool of tools) {
 				const entry = manifest.tools[tool];

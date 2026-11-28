@@ -46,7 +46,11 @@ The Go command does what the client half did, and nothing the app does:
 - `devhub -`: spool stdin to a 0600 file and open that;
 - `--wait`: make the marker before the open, look at it every 250 ms, ping
   DevHub every two seconds and fail if it stops answering (a ping on a host
-  is a round trip; a look is a `stat`), send `wait-ended`, print nothing;
+  is a round trip; a look is a `stat`), send `wait-ended`, print nothing.
+  DevHub removes the marker when the file is closed in the Editor — no
+  window shows it any more, or its buffer was unloaded or wiped (`:wq`,
+  `:q`, `ZZ`, `:bd`) — or when the Editor's page goes (`docs/editor.md`,
+  "Opening a file from outside");
 - start DevHub when nothing answers on this Mac (`DEVHUB_LAUNCH_COMMAND`), or
   say why it cannot be started from a host;
 - print the answer: the sentence, or for `--tell --json`
@@ -122,7 +126,7 @@ old `tell` form is refused as malformed rather than kept. The vitest suite
 and the Go suite read one fixture, `cli/testdata/requests.jsonl`: Go asserts
 it sends exactly those lines, the app asserts it accepts each one.
 
-## Delivery: one mechanism for tmux, bash, nvim and the command
+## Delivery: one mechanism for tmux, bash and the command
 
 `runtime/toolDelivery.ts` carries every tool to hosts. The host receives
 the bytes on a `tar` stdin and installs them under
@@ -130,8 +134,7 @@ the bytes on a `tar` stdin and installs them under
 before and after. That mechanism is the only one, and every tool's bytes
 come from inside the app. Nothing is downloaded at runtime.
 
-- **A bundled tarball** (`BundledArchiveDelivery`): tmux, bash, nvim, node,
-  rg and fd, from `out/host-tools/<os>-<arch>/`, checked against
+- **A bundled tarball** (`BundledArchiveDelivery`): tmux and bash, from `out/host-tools/<os>-<arch>/`, checked against
   `out/host-tools/manifest.json`. The app build fetched them from their
   pinned releases (`docs/bundled-binaries.md`).
 - **The app itself** (`BundledToolDelivery`): the `devhub` command, from
@@ -142,8 +145,8 @@ come from inside the app. Nothing is downloaded at runtime.
   A bare binary rather than a tarball: the install writes it to
   `bin/devhub` through the same staging directory and rename.
 
-`HostTool` is `tmux | bash | nvim | devhub`; `node` and the `nodeVersion`
-pins are deleted. Go builds the command with cgo off, so it runs on glibc and
+`HostTool` is `tmux | bash | devhub`; `node`, `nvim`, `rg` and `fd` and
+their pins are deleted with the Neovim DevHub used to host. Go builds the command with cgo off, so it runs on glibc and
 musl alike and the "musl is refused" rule goes.
 
 Nothing about the command needs a published asset: the app carries it.
@@ -175,17 +178,6 @@ the control socket. It no longer writes the asking program, its launcher
 script or a `package.json`, and installs no Node. Left behind from earlier
 versions and safe to delete by hand: `~/.devhub-server/node/` and
 `~/.devhub/terminal/js/`.
-
-## As a pane's `nvim`
-
-Run under the name `nvim` (`cli/nvim.go`), the binary is DevHub's `nvim`
-instead: DevHub copies it into the directory in front of every pane's PATH
-(`terminalNeovimShim.ts`, `docs/neovim-editor.md` "Neovim in a terminal"),
-with `nvim-shim.json` beside it naming DevHub's Neovim and tmux on that
-machine. It was a POSIX `sh` script; the Go program starts the Neovim DevHub
-attaches to after one `tmux` client instead of a dozen processes, which is
-most of the time between Enter and an editor in a DevHub terminal that a
-plain terminal does not spend.
 
 ## As the clipboard
 

@@ -57,17 +57,13 @@ describe("the Agent panes' zoom keys", () => {
 
 	/**
 	 * A tmux pane and a composer send nothing for a Command chord, so plain
-	 * Cmd+0 takes nothing from them; a Neovim is typed `<D-0>`, which its
-	 * config may map, so over a Neovim it is left to Neovim.
+	 * Cmd+0 takes nothing from them.
 	 */
-	it("forgets the zoom on plain Cmd+0 too, unless a Neovim has the keys", () => {
+	it("forgets the zoom on plain Cmd+0 too", () => {
 		const zero = stroke("Digit0", "0");
 		const pane = `${SHELL_ORIGIN}/pane.html#ws%3A1`;
 		expect(terminalZoomFor(AGENTS, zero)).toBe("reset");
 		expect(terminalZoomFor(pane, zero)).toBe("reset");
-		expect(terminalZoomFor(pane, zero, true)).toBeUndefined();
-		// Cmd+Shift+0 is the reset that works over a Neovim as well.
-		expect(terminalZoomFor(pane, SHIFT_ZERO, true)).toBe("reset");
 	});
 
 	/**

@@ -29,7 +29,7 @@ describe("the published theme", () => {
   it("names the theme and its kind, and every colour as #rrggbb", () => {
     const theme = nord();
     expect(theme).toMatchObject({
-      version: 1,
+      version: 2,
       name: "Nord",
       kind: "dark",
       background: "dark",

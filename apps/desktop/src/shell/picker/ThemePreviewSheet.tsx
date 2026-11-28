@@ -5,8 +5,8 @@
  * The rows arrive from main (`AppController.openThemePreview`), the theme
  * worn now first, so the sheet opens on what is already on screen. Moving
  * through the list tells main which row is under the cursor and main wears
- * that theme at once — the window, the editors, the terminals and the
- * managed Neovims — for the moment only. Return keeps it for the session
+ * that theme at once — the window, the Editor and the terminals — for the
+ * moment only. Return keeps it for the session
  * (never written to `settings.toml`); Escape puts back what was worn before.
  */
 

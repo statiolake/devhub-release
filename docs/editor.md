@@ -1,0 +1,1472 @@
+# The Editor tab: Monaco with DevHub's own Vim
+
+Status: **being built**, in the order of [`editor-tasks.md`](editor-tasks.md).
+Built so far: F0 (Monaco in the build, the page skeleton and its Electron
+test), F1 (the core's types, `TextBuffer`, the string buffer, the text
+helpers, the test notation), F2 (the cursor set), F3 (keys, the parser, the
+mode machine and the engine loop), F4 (the registries, the keymap and the
+contexts), F5 (change transactions, undo, insert sessions, `.`), F6 (the
+registers and the clipboard port), F7 (the Monaco adapter: `MonacoBuffer`,
+`MonacoView`, the key, clipboard, IME and mouse input; the page runs the
+real engine on a constant text until F9), F8 (the session: buffers,
+windows, the layout tree, tab pages, and the session port), F9 (the page
+in DevHub: the エディタ tab, the session rendered and kept per Workspace,
+the theme), F10 (files on the Workspace's machine: read, written at the
+hash they were read at, followed for changes on disk, the external-change
+policy, the close and quit questions about modified buffers).
+
+The Editor is a new page, separate from the terminal. It has a Monaco view
+and a Vim of DevHub's own, a "GUI-era Vim reimplemented". It keeps Vim's
+mental model: an ex command line, numbered buffers that do not depend on
+windows, windows (splits), and tab pages (each its own layout of windows). It
+does not try to cover every Vim feature. Where a modern reading is better,
+it takes that one. The main case is **multiple cursors**, which are part of
+the core from the first commit: every motion, operator and text object
+applies once per cursor, and registers, `.`, undo and counts each have a
+stated rule for N cursors ([Multiple cursors](#multiple-cursors)).
+
+This phase is a plain editor. It has no LSP, no Copilot and no extension
+host, but leaves room for all three ([Later: language servers, extensions,
+Copilot](#later-language-servers-extensions-copilot)). It is DevHub's only
+editor: the Neovim editor that came before it was removed, and `nvim` is an
+ordinary program in a Workspace's terminal. Every file DevHub opens — the
+Review tab's エディタで開く, `devhub <file>`, a conversation's file link, an
+escalation's — opens here ([Opening a file from
+outside](#opening-a-file-from-outside)).
+
+The reference is the VS Code era's DevHub Vim. It was removed in `e9f5c8d6`,
+and its parent still has the whole tree: `git show e9f5c8d6^:docs/vim.md`;
+the engine is in
+`patches/vscode-overlay/src/vs/workbench/contrib/devhubVim/` and its tests in
+`…/devhubVim/test/`. This document refers to it as **devhubVim**. It is
+followed wherever it still applies, and every place that differs because the
+host is Monaco and not VS Code is listed in [What changes against
+devhubVim](#what-changes-against-devhubvim).
+
+## The decisions, in one table
+
+| Question                             | Decision                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where the Vim lives                  | `apps/desktop/src/editor/core/`: pure TypeScript with no DOM, no Monaco and no Electron (checked by a test). It works through two interfaces, `TextBuffer` and `WindowView`, so every feature can be tested in vitest against fakes                                                                                                                               |
+| Whose text buffer                    | **Monaco's `ITextModel`**, with no DevHub copy. The engine's `TextBuffer` is a slice of `ITextModel`: the same names, 1-based line and column, `pushEditOperations` batches and version ids. A string buffer with the same semantics backs vitest, and one contract suite runs against both                                                                       |
+| What Monaco is                       | The view and the text model: one `ITextModel` per buffer and one `IStandaloneCodeEditor` per window. It owns no keys, no command line, no widgets and no menus                                                                                                                                                                                                    |
+| Who receives keys                    | One capture-phase `keydown` listener on the page sees every key before Monaco does. The engine takes every key except an IME composition. An unknown key is swallowed and never reaches Monaco                                                                                                                                                                    |
+| How keys are named                   | By the character they produce (`KeyboardEvent.key`), in Vim notation (`j`, `<C-w>`, `<D-s>`, `<Esc>`). This reverses devhubVim's JIS scan-code keymap and follows `model/chordKeys.ts`: "never the physical key"                                                                                                                                                  |
+| Customising keys                     | Not in this phase. The keymap is DevHub's own table, built from the registries. Monaco's keybinding service is not used                                                                                                                                                                                                                                           |
+| DevHub's chords                      | `Cmd+Q …` and the other keys main answers stay in main's `before-input-event` (`keyboard.ts`). The page never sees them                                                                                                                                                                                                                                           |
+| IME                                  | Monaco is created with `editContext: false` (it uses a textarea). Outside insert and replace mode the textarea is `readOnly` + `domReadOnly`, so the OS gives keys to DevHub and not to the input method. A commit that still arrives outside insert mode is used only as a character argument (`f` `t` `r` `m` `"` `@` `q`) and is otherwise dropped             |
+| Multiple cursors                     | A `CursorSet` (one primary cursor plus others) in the core state. Rules for each command kind are in [Multiple cursors](#multiple-cursors)                                                                                                                                                                                                                        |
+| Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                  |
+| Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                           |
+| Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                  |
+| Command line, messages, status lines | Drawn by DevHub's own components, not Monaco widgets                                                                                                                                                                                                                                                                                                              |
+| Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                       |
+| Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                      |
+| Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` |
+| Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                               |
+| Placement                            | A page of its own, `editor.html#<workspace id>`, shown as the right area's fourth tab, **エディタ**, opened with `Cmd+Q Cmd+E`. This is the long-term placement (decision 1)                                                                                                                                                                                      |
+| LSP, extensions                      | Interfaces reserved: buffer change events in LSP shape, a `LanguageFeatures` registry, a buffer kind for a page. None of them are built                                                                                                                                                                                                                           |
+
+## Where it lives
+
+### The page
+
+The Editor is a page with its own entry. Monaco is about 2.8 MB of script.
+It must not load into `side.html`, which every right area loads, or into any
+other page:
+
+- `apps/desktop/editor.html` → `src/editor/page/main.tsx`. This adds a
+  `vite.config.ts` input, `editor`.
+- `src/preload/editor.ts`, a `build-preloads.mjs` entry, and an `EditorBridge`
+  interface in `ipc/contract.ts`. As on every other page, the preload is
+  what enforces the contract (`docs/window-and-pages.md`, "The pages").
+- One view per Workspace whose Editor has been shown, loaded as
+  `editor.html#<workspace id>` and kept like a terminal page's view.
+
+**The slot: the right area, as a fourth tab** (decision 1). `SideTab` gets
+`"editor"` next to `terminal`, `browser` and `review` (`model/sideArea.ts`).
+The page is laid under the strip, as the terminal page is
+(`LayoutState.side`). `keyboardChild` gives it the keys while it is drawn.
+`Cmd+Q Cmd+E` (`show_editor`, which is free today) goes to the tab from a
+full Agent and back, as `Cmd+Q Cmd+R` does for Review. The Workspace's own
+editor area (its terminal) is not touched. That keeps the change
+additive, and it is where the Editor stays: it does not become the
+Workspace's editor area later.
+
+### Opening a file from outside
+
+Main hands a file to a Workspace's Editor; it never edits the page's
+session. `AppController.showEditorOf` puts the Editor on screen and
+`handToEditor` hands the file over (`main/editorHost/opens.ts`,
+`editor/page/opens.ts`):
+
+- **Where.** The right area's エディタ tab beside an Agent, that Agent full,
+  the keys in the Editor: the Agent whose open it is (a `devhub <file>` from
+  its pane, a link in its conversation), the one beside the Review tab, else
+  the Workspace's paired Agent (`pairedAgentIn`, the one `Cmd+Q Cmd+E`
+  shows it beside). The Editor is only on screen beside an Agent (decision
+  1), so a Workspace with none — Scratch, usually — is refused with a
+  sentence that says so, rather than opened into a page nobody sees. The
+  one Workspace shown elsewhere is the Orchestrator row's: its files open
+  in the board's Editor tab, the same page laid over the board's body
+  (`showOrchestratorEditor`, `docs/orchestrator.md`, "Editor: the
+  orchestrator's files").
+- **The bridge.** `EditorHost.open(workspaceId, EditorOpenWire, marker?)`.
+  An open is held for its Workspace until the page takes it: the first open
+  is what creates the page, before it has a session. The page calls
+  `onEditorOpen` once its controller exists; the preload listens on
+  `editorOpen`, then invokes `takeEditorOpens` for the held ones, and main
+  sends every later open to that page at once.
+- **The open.** `openPath` in the current window, at the 1-based line and
+  column (`Pos`), clamped to the text once it is read; a selection with an
+  end puts the cursor at its start. The page takes the focus.
+- **`devhub --wait`.** The open goes to a tab page of its own (`tab: true`),
+  so `:wq` has a window to close — the Editor's last window never closes
+  (E444). The page follows the file until no window shows its buffer or the
+  buffer is unloaded or wiped (`:q`, `:wq`, `:x`, `ZZ`, `:bd`, `:bw`) and
+  says so once (`tellEditorClosed`); main removes the wait marker on the
+  Workspace's machine, and the waiting `devhub` returns. A page loaded
+  again is told the files still waited on (`EditorOpensWire.waited`). A page
+  that goes — its Workspace closed — ends every wait it held.
+
+### The code
+
+```
+apps/desktop/src/editor/
+  core/            pure: no DOM, no monaco-editor, no electron, no node:*
+    types.ts         Pos, Range, TextEdit, Cursor, CursorSet, Mode, Key, RegisterValue
+    text.ts          graphemes, word classes by script (devhubVim's vimText.ts)
+    buffer.ts        TextBuffer: a slice of ITextModel (the only way to read or change text)
+    stringBuffer.ts  the vitest double, ITextModel semantics over an array of lines
+    view.ts          WindowView (interface) — what the engine asks of a window on screen
+    cursors.ts       normalise / merge / clamp / map through edits
+    keys.ts          Vim key notation: parse, print, compare
+    parser.ts        the pending-key grammar (register, counts, operator, motion, text object, char arg)
+    modes.ts         the mode machine
+    registry.ts      defineMotion / defineOperator / defineTextObject / defineAction /
+                     defineInsertAction / defineEx / defineOption, and the keymap built from them
+    context.ts       CommandContext: everything a feature file may use (frozen)
+    change.ts        one command = one transaction: per-cursor edits, undo group, cursors after
+    registers.ts     the register store
+    repeat.ts        last change, `.`, insert log, macro recording
+    engine.ts        Engine: handleKey / handleCommit / handleViewCursors; wires the above
+    motions/*.ts     one file per motion family, each registering itself
+    operators/*.ts
+    textObjects/*.ts
+    actions/*.ts     normal / visual commands that are not operators (x p J …)
+    insert/*.ts      insert-mode keys
+    ex/parse.ts      ranges, names, abbreviations, `!`, `|`
+    ex/commands/*.ts one file per ex family
+    options/*.ts
+    testing/         StringBuffer, FakeView, the cursor notation, `vim("…").keys("…")`
+  session/         pure: buffers, windows, layout tree, tab pages, `:q` rules
+  monaco/          the adapter: MonacoBuffer, MonacoView, key interception, IME, theme;
+                   load.ts (the one import of monaco-editor), options.ts (creation options)
+  page/            the page: React shell, layout of windows, status lines, command line, messages
+apps/desktop/src/main/editorHost/   main: files, watches, `:!` on the Workspace's machine
+```
+
+`core/` and `session/` import only each other and `src/model/` helpers
+that are pure already. `editor/core/purity.test.ts` reads every import under
+them and fails on `monaco-editor`, `react`, `electron`, `node:`, `document`
+and `window`, as `styles/siblingRules.test.ts` reads stylesheets.
+
+**Registration is a glob, not an index.** `registry.ts` loads its feature
+folders with
+`import.meta.glob("./motions/*.ts", { eager: true })` (and the same for every
+other folder). Vite and vitest both support this. Each feature file calls
+`defineMotion({...})` at module level. A new motion is therefore a new file,
+and no shared list is edited. That is what lets the feature waves run in
+parallel without merge conflicts. The ids are devhubVim's names
+(`wordForward`, `delete`, `paren`, …, `docs/vim.md` "Commands"), so ported
+tests read the same.
+
+## The core model
+
+### Text and positions
+
+**There is no text buffer of DevHub's own.** In the app, each buffer's text
+is Monaco's `ITextModel` (its piece tree), and nothing else holds it.
+`TextBuffer` is therefore a narrow slice of `ITextModel`, with the same
+names, the same 1-based line and column positions (UTF-16 columns), the same
+batched `pushEditOperations`-style edits and the same version ids. The
+adapter `MonacoBuffer` is almost a pass-through. The test double,
+`StringBuffer`, is a plain array of lines that follows `ITextModel`'s
+semantics for exactly this slice. One contract suite runs against both: the
+string buffer in vitest, and the `ITextModel` adapter under Electron. It
+covers edit ordering, cursor computation, version ids and undo/redo
+restoring cursors, so the two always behave the same.
+
+```ts
+/** Monaco's IPosition / IRange: 1-based lineNumber and column (UTF-16), end exclusive. */
+interface Pos {
+  readonly lineNumber: number;
+  readonly column: number;
+}
+interface Range {
+  readonly startLineNumber: number;
+  readonly startColumn: number;
+  readonly endLineNumber: number;
+  readonly endColumn: number;
+}
+/** Monaco's IIdentifiedSingleEditOperation, the fields the engine uses. */
+interface TextEdit {
+  readonly range: Range;
+  readonly text: string;
+}
+
+interface TextBuffer {
+  // a slice of ITextModel, same names
+  readonly id: BufferId;
+  getVersionId(): number;
+  getAlternativeVersionId(): number; // equal again after undo back = not modified
+  getLineCount(): number;
+  getLineContent(lineNumber: number): string;
+  getLineMaxColumn(lineNumber: number): number;
+  getValueInRange(range: Range): string;
+  getValue(): string;
+  getEOL(): "\n" | "\r\n";
+  getOptions(): IndentOptions; // tabSize, indentSize, insertSpaces (:set ts sw et)
+  updateOptions(o: Partial<IndentOptions>): void;
+  /** As ITextModel.pushEditOperations: edits in the coordinates before any of them, applied
+   *  as one batch; the computer is given the inverse edits and returns the cursors after. */
+  pushEditOperations(
+    before: CursorPlaces,
+    edits: readonly TextEdit[],
+    cursorsAfter: (inverse: readonly TextEdit[]) => CursorPlaces,
+  ): void;
+  pushStackElement(): void; // close the current undo group
+  /** The cursors the undone change was made from, or undefined if nothing to undo. */
+  undo(): CursorPlaces | undefined;
+  redo(): CursorPlaces | undefined;
+  /** As onDidChangeContent: versionId and changes in order — LSP's incremental didChange. */
+  onDidChangeContent(listener: (e: ContentChange) => void): Disposable;
+}
+```
+
+A buffer keeps cursors as `CursorPlaces` (head and anchor, in normal form,
+and the primary), not as `CursorSet`: curswant (`wantX`) is the engine's
+alone, so after `u` the engine sets it again from where each cursor lands.
+`core/buffer.ts` states the whole contract (F1); what it pins down beyond
+the names is Monaco's own behaviour, measured against a real `ITextModel`:
+
+- Edits that touch (two inserts at one place land in the order given) are
+  fine; edits that overlap, and ranges that are not valid (Monaco would
+  clamp them), throw and change nothing.
+- The inverse edits are in the order given unless two ranges touch, then in
+  buffer order. A thousand edits or more become one (Monaco's
+  `_reduceOperations`).
+- A batch's content event fires _after_ the cursors-after computer.
+- A batch of empty inserts changes nothing and makes no undo group.
+- The indent size follows the tab size until it is set (Monaco's
+  `indentSize: "tabSize"`, Vim's `sw=0`).
+
+`MonacoBuffer` (F7) passes `pushEditOperations` through, translating
+`CursorPlaces` to `Selection[]` with the primary first, and back sorted by
+head. It passes the whole contract in vitest under jsdom against a real
+model (`monaco/buffer.test.ts`, through `monaco/load.ts`). What it does:
+
+- Check ranges, overlaps and the cursors itself before calling Monaco, which
+  pushes an undo element before it finds an overlap.
+- Catch a throw from the cursors-after computer and rethrow it after the
+  call: Monaco catches it and reports it as an unexpected error.
+- Not pass a batch of empty inserts on (an undo of it could not report its
+  cursors).
+- Read the cursors an `undo`/`redo` restores from the model's internal
+  content event (`model._eventEmitter`, `rawContentChangedEvent.resultingSelection`),
+  inside the synchronous `model.undo()`; the public `onDidChangeContent`
+  does not carry them. Like the view's `coordinatesConverter`, that internal
+  use belongs in one file. An undo whose changes cancel out fires no event,
+  which the adapter must report rather than guess at.
+- Monaco's own typing in insert mode marks auto-indent whitespace, which a
+  later batch may trim (`trimAutoWhitespace`); the contract does not cover
+  edits Monaco makes itself.
+
+Graphemes and
+word classes come from `text.ts` (`Intl.Segmenter`, plus devhubVim's script
+classes: kanji, hiragana, katakana, full-width, CJK punctuation, hangul,
+emoji, blanks, and everything else). This gives `w b e ge iw aw` the
+behaviour of `docs/vim.md` "Words between scripts" without patching Monaco.
+
+**Caret rule** (devhubVim's "The caret"). Every cursor sits on the start of
+a grapheme. In normal mode it is never past a line's last grapheme, except
+on an empty line; in visual mode it may also be on the line end (`v$`, which
+covers the line end); in insert and replace mode it may be anywhere up to
+the line end. Outside visual mode a cursor has no selection (its anchor is
+its head). `cursors.clamp` enforces this after every
+command and after every cursor position the view reports (a click). Monaco is
+never patched for it, because outside insert mode the carets on screen are
+DevHub's ([The view](#the-view-monaco)).
+
+### Cursors
+
+```ts
+interface Cursor {
+  readonly head: Pos; // where the cursor is
+  readonly anchor: Pos; // == head outside visual mode
+  /** curswant as a horizontal visual x in pixels (from View.xOf), or "eol" after `$`. */
+  readonly wantX: number | "eol";
+}
+interface CursorSet {
+  readonly cursors: readonly Cursor[];
+  readonly primary: number;
+}
+```
+
+After every command the set is normalised (`cursors.normalise(set, mode)`):
+sorted by head, and cursors that cover the same text merged. A cursor covers
+its grapheme, a selection every grapheme from one end to the other
+(inclusive), and in `visualLine` mode whole lines, so equal heads merge in
+normal mode, overlapping selections in visual mode and selections on one
+line in visual line mode; selections that only touch stay apart. A merged
+cursor covers what its cursors covered together and takes the primary's
+direction and curswant when the primary is among them (the first's
+otherwise), and the primary is the cursor it was merged into.
+`cursors.mapPos` / `mapThroughEdits` move every cursor, mark and jump
+through a batch of edits: an edit before a position moves it, one after it
+leaves it, a position moves past text inserted exactly at it (`"right"`
+gravity, the default, as Neovim's extmarks) or stays before it (`"left"`), and a position
+inside replaced text goes to the start of the new text and is reported
+`deleted` (so a mark can go with its line). Mapping does not normalise;
+`clamp` after it does. `forEachCursor` and `moveCursors` run a function at
+every cursor: `undefined` is a failure at that cursor, which stays where it
+is, and the result says whether it failed everywhere.
+
+**curswant is a pixel x, not a column.** This is a reinterpretation for
+proportional fonts, which the design assumes. `j` / `k` (and `gj` / `gk`, `H`
+`M` `L`, `CTRL-D` …) keep the cursor at the same visual x (`View.xOf` /
+`View.positionAtX`), so a vertical move does not drift through a line of
+narrow and wide glyphs. A horizontal motion sets `wantX` again from where the
+cursor lands. `$` sets `"eol"`. A curswant that is a screen column rather
+than a place on the line, `{N}|` (Vim keeps N even past the line's end), is
+`(N - 1) * View.cellWidth()`: N cells of the font's half-width character.
+With a monospace font this is Vim's column rule: the fake view measures one
+unit per cell and a tab to 'tabstop'.
+
+### Modes
+
+`normal`, `insert`, `replace`, `visual`, `visualLine`, `visualBlock`.
+Operator-pending is a state of the parser, not a mode. The command line is a
+state of the page. There is **one mode per editor session**: it is the
+current window's. Moving to another window ends visual and insert mode in the
+window you left, as in Vim and as devhubVim ("one mode for every window").
+The mode machine is a pure transition table
+(`modes.ts: transition(mode, event) → mode`). `<Esc>` cancels one thing at a
+time, in this order: a pending command, then the visual mode, then the extra
+cursors. Pressed again it does nothing and does not beep. devhubVim's
+"Esc mashed any number of times is plain normal mode" tests are ported
+unchanged.
+
+### Keys and the pending-key parser
+
+The engine takes `Key` strings in Vim notation. The adapter makes them from a
+`keydown` (`src/editor/monaco/keys.ts`: `<C-…>`, `<M-…>` when `[terminal]
+mac_option_is_meta` says so, `<D-…>` for Cmd, the named keys, `<lt>`). The key
+names live in `src/editor/core/keys.ts` (`KEY_NAMES`, `CHAR_NAMES`). (The
+Neovim page this was first shared with is gone.)
+
+Every `Key` is in one **canonical form** (`keys.ts`; a registry entry with
+another spelling throws): a plain character is itself (`" "`, `<`, `|`, not
+`<Space>`, `<lt>`, `<Bar>`); modifiers come in the order `D-` `C-` `M-` `S-`
+(`<D-S-z>`, `<D-M-Down>`, `<C-S-a>`, `<S-Tab>`); a letter under a modifier
+is lower case with Shift said as `S-`, except that under `C-` alone case
+means nothing, as in Vim (`<C-A>` is `<C-a>`). `<Char>` is a pseudo-key
+that names insert mode's typing entry and is never pressed. `<Commit>` is
+another: the entry bound to it in insert or replace mode runs after an IME
+commit that Monaco has typed before each cursor, with the text as its
+character (replace mode's overwrites what follows; insert mode has none).
+
+The grammar is Vim's:
+
+```
+command   := ["x] [count] ( action | motion | operator [count] ( motion | textobject | operator ) )
+           | ["x] [count] ( operator forced-motion motion )          (dv dV d<C-v>)
+textobject:= ( i | a ) object
+char-arg  := the next key or committed text, for f t F T r m ' ` " @ q and similar
+```
+
+`parser.ts` is a reducer, `(state, key) → { state, run?: Command, error? }`.
+The count and the register may come in either order (`"a3dd`, `3"add`), and
+the two counts multiply (`2d3w`). The parser looks keys up in the keymap
+(below). Because the built-in keymap is prefix-free in every mode, no
+timeout is ever needed (a test checks this, as devhubVim's keymap test
+checked that no two entries for one key held at once). A key that matches
+nothing cancels what is pending, as in Vim.
+
+The parser owns only the grammar's own keys, and no entry may claim them:
+the digits (`0` only inside a count), `"` before a command, and, while an
+operator waits, `v` `V` `<C-v>` (forced motions) and `i` `a` (text objects;
+also in visual mode). `<Esc>`, `<C-[>` and `<C-c>` are the engine's in
+every mode. Besides motions, text objects, operators and actions, a key can
+be bound to an **alias**, keys parsed in its place with the count and
+register kept (`x` is `dl`, `D` is `d$`), and an operator-pending entry can
+continue an operator's keys (`ds`, `ys`, and the doubled `dd` `gUU`). A
+command line (`:`, `/`, `?`, also `d/foo<CR>`) is a pending state too: the
+page types it and hands the line back (`Engine.handleLine`).
+
+**A command that throws** (a bug, or a model that went away) leaves the
+engine in plain normal mode, with nothing pending, no selection and the undo
+group closed; the error is shown as the message and then **rethrown**, so
+the page reports it and a test fails. devhubVim swallowed it into the status
+bar; here an anomaly is never swallowed.
+
+### The registries
+
+Every command kind is a table entry, exported by a feature file
+(`core/registry.ts` has every field, `core/context.ts` every context;
+both are frozen by F4, with F5's and F6's additions):
+
+```ts
+export const wordForward = defineMotion({
+  id: "wordForward", keys: ["w"], type: "exclusive",   // | "inclusive" | "linewise"
+  jump?: boolean,                       // the jump hooks hear it ('' and the jump list)
+  wantX?: "set" | "keep" | "eol",       // curswant after it (j k keep it, $ is eol)
+  absolute?: boolean | (count) => boolean,  // G gg {N}% H: the primary alone, cursors collapse
+  chars?: 1, line?: "/",                // character arguments (or ({ recording, chars }) => n); a command line
+  run(ctx: MotionContext, cursor: Cursor, count: number): Pos | MotionResult | undefined,
+});
+export const paren = defineTextObject({ id: "paren", keys: ["(", ")", "b"],
+  run(ctx, cursor, count, kind: "inner" | "around"): TypedRange | undefined });
+export const del = defineOperator({ id: "delete", keys: ["d"], repeatable?: true,
+  charsAfterTarget?: 1,                 // ys{motion}{char}; a number or ({ recording, chars }) => n
+  run(ctx: ChangeContext, targets: readonly OperatorTarget[]): void });  // one per cursor
+export const put = defineAction({ id: "put", keys: ["p"], modes: ["normal", "visual"],
+  repeatable: true, run(ctx: ChangeContext, count: number) });
+export const x = defineAlias({ id: "deleteChar", keys: ["x"], to: "dl" });
+export const cw = defineInsertAction({ id: "deleteWordBefore", keys: ["<C-w>"], run(ctx: InsertContext) });
+export const s = defineEx({ name: "substitute", abbrev: "s", range: true, bang: false, bar: true,
+  args: "raw", complete?: "file" | "option" | "buffer", run(ctx: ExContext, cmd: ExCommand) });
+export const ic = defineOption<boolean>({ name: "ignorecase", short: "ic", type: "boolean",
+  default: false, scope: "global" });
+export const marks = defineHook({ id: "marks", on: "bufferChange", run(ctx, event) });
+const lastFind = defineState({ id: "find.last", scope: "engine", init: () => undefined });
+```
+
+Any keyed entry can be bound only while a boolean option is on or off
+(`when: { option: tildeop, is: true }`), the one way two entries share a
+key. `builtins.ts` loads the folders with `import.meta.glob`; a loaded file
+must export at least one entry and nothing but entries, state and
+functions. The registry checks its keymap when it is made: canonical keys,
+no key claimed twice in a table, prefix-free tables, none of the grammar's
+keys.
+
+Motions, text objects and operators are separate entries, so `d` composes
+with every motion and text object, whatever its file. That is devhubVim's
+design ("Composition happens in the engine"), but with a table in place of
+VS Code keybindings. A motion sees the operator waiting for it
+(`MotionContext.operator`), which is where Vim's own special cases live
+(`cw` is `ce`, `dw` stops at the end of a line, `dl` may take the last
+character). `ChangeContext` is the only object that can edit. It collects
+edits for each cursor, in the coordinates before the command, and hands
+them to `change.ts`, which applies them in one `pushEditOperations` and one
+undo group; the command places each cursor in the coordinates before (a
+position, or a line and a curswant x, `dd` keeping the column), or from
+the text after (`AfterEdits.rangeOf` an edit: `p`, `J`, `>`). How an
+operator's targets are made from a motion (`:help exclusive-linewise`, the
+forced motions) is `targets.ts`.
+
+**Character arguments of variable length** (SU1). `chars` (and an
+operator's `charsAfterTarget`) may be a function of the characters typed so
+far (`{ recording, chars }`): the parser asks it again after each one and
+waits while fewer were typed (`parser.ts` `CharsNeeded`). vim-surround's
+`ds2(` and `ds (` take one more after the count or the blank, and its tag
+(`ysiwtdiv>`, `cs"tem<CR>`, `csttdiv class="x"<CR>`) is character
+arguments up to `>` or `<CR>`, not a command line: what `.` and a macro
+repeat holds the tag, so they never ask again, and no line reader (the page,
+the harness, `feedKeys`) has to know that `>` ends it. What that gives up
+against vim-surround's `input("<")`: no prompt is drawn (the keys show in
+the pending keys), `<BS>` in the tag cancels the command, and `T` takes
+the tag `ds` / `cs` removed last with what is typed after it appended (as
+`input()` with a default, but not editable). An operator's own context
+has its own characters (`ysf,)` gives `ys` `)`, its motion `,`). The
+doubled operator's target says so (`OperatorTarget.doubled`), apart from a
+linewise motion's or text object's of the same shape (`yss` is
+characterwise from `^` to `g_`, `ysip` linewise).
+
+## Multiple cursors
+
+Multiple cursors are part of the state, not a mode, and every command runs
+over the whole `CursorSet`. With one cursor, every rule below is exactly
+Vim's.
+
+| What                                 | Rule with N cursors                                                                                                                                                                                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Motion                               | Runs at each cursor. If it fails at one cursor (`fx` with no `x` on that line), that cursor stays where it is. The command fails (aborts a macro, no `.` record) only if it fails at **every** cursor                                                                            |
+| Count                                | Applies to each cursor (`3w` moves every cursor three words). `2d3w` multiplies per cursor                                                                                                                                                                                       |
+| Operator                             | Runs once, with one target per cursor (the range the motion or text object gave at that cursor). Overlapping targets are merged first. All edits go in one `pushEditOperations`                                                                                                  |
+| Text object                          | At each cursor. A cursor where the object fails gets no target                                                                                                                                                                                                                   |
+| Undo                                 | A command is **one undo step** across all its cursors. `u` puts back the cursor set the change started from (all N), in normal mode. `CTRL-R` puts back the cursors the change left (Monaco's undo stack keeps both; Vim puts them at the change's start)                        |
+| Insert                               | Insert mode with N cursors types at every cursor. Monaco's own multi-cursor typing does this (`type` and IME commits apply at every selection)                                                                                                                                   |
+| `.`                                  | Repeats the last change at **every current cursor**: a change made with one cursor and repeated with three applies three times. A count before `.` replaces the original count at each cursor                                                                                    |
+| Registers                            | A yank or delete stores **one value per cursor**, in cursor order, with the type (`char` / `line` / `block`)                                                                                                                                                                     |
+| Put                                  | When the register has as many values as there are cursors, each cursor gets its own value. Otherwise every cursor gets the whole register (all values joined as lines). This is VS Code's `multiCursorPaste: spread`                                                             |
+| System clipboard                     | `"+y` with N cursors writes the values joined with `\n`. DevHub remembers the split for the text it wrote, so `"+p` (or Cmd+V) of that same text spreads again. Text from another app is one value; it is linewise if it ends in a line end (Vim's rule for a foreign clipboard) |
+| Search `n` `N` `/…<CR>`              | Each cursor goes to its own next match                                                                                                                                                                                                                                           |
+| `*` `#`                              | The pattern is the word under the **primary** cursor. Then each cursor goes to its next match                                                                                                                                                                                    |
+| Marks                                | `m{a-z}` stores the primary. `` `a `` / `'a` go there with one cursor, as every jump does                                                                                                                                                                                        |
+| Absolute jumps                       | Motions that are positions in the file (`G`, `gg`, `{N}%`, marks, `H M L`) collapse to one cursor, because they would merge anyway. Relative motions (`%`, `(`, `{`, `]]`) run per cursor                                                                                        |
+| Jump list, change list               | Record the primary                                                                                                                                                                                                                                                               |
+| Ex range                             | An implicit `.` range is **per cursor**: `:s/a/b/` with three cursors substitutes on each cursor's line, each line once. `'<,'>` from visual mode with N selections is the lines of each selection, as separate spans. An explicit range (`:%`, `:3,7`) is one span              |
+| Macro                                | `@q` runs once with all cursors. It is not replayed once per cursor, since each command in it already acts on all of them                                                                                                                                                        |
+| Scrolling, messages, the status line | Follow the primary                                                                                                                                                                                                                                                               |
+| Visual mode                          | Each cursor has its own anchor, so there are N selections. `o` swaps the ends of each one                                                                                                                                                                                        |
+| Visual-block mode                    | One rectangle per cursor (usually one). An operator on a block has one target per line of the rectangle. `I` / `A` / `c` on a block start insert mode with **one cursor per line**: in this design, block insert is simply multi-cursor insert                                   |
+| After a block insert                 | `<Esc>` returns to normal mode **with the N cursors kept**, unlike Vim, which keeps one. A second `<Esc>` collapses them, as `<Esc>`'s order says (pending, then visual, then extra cursors; decision 3)                                                                         |
+
+**Making cursors** (new keys; Vim has none of these):
+
+| Keys                      | Does                                                                                                                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gb`                      | Add a cursor at the next match of the word under the primary (in visual mode: of the selected text, as typed), as whole word. Repeat it to add more. vim-visual-multi's `<C-n>` and VS Code's Cmd+D |
+| `gB`                      | Cursors at every match (VS Code's Cmd+Shift+L)                                                                                                                                            |
+| `<D-d>` / `<D-S-l>`       | The same as `gb` / `gB`, for VS Code habits                                                                                                                                               |
+| `<D-M-Down>` / `<D-M-Up>` | Add a cursor on the line below / above, at the same `wantX`                                                                                                                               |
+| Alt+click                 | Add a cursor at the click (Monaco's `multiCursorModifier: "alt"`, reported to the engine)                                                                                                 |
+| `<C-v>` … `I` `A` `c`     | Block to cursors (above)                                                                                                                                                                  |
+| `<Esc>` in normal mode    | Back to the primary alone                                                                                                                                                                 |
+
+## Undo, change grouping and `.`
+
+- **Steps** (devhubVim's "Undo", unchanged). A normal-mode command is one
+  step. An ex line, including all of `:g` and `:normal`, is one step. An
+  insert is closed at its start and at its end, and inside it the undo stops
+  are Monaco's typing stops (about a word or a line), as devhubVim chose in
+  `45d30421`. `i_CTRL-W` and `i_CTRL-U` break the insert first (Neovim).
+- `u` / `CTRL-R` / `:undo` / `:redo` take a count. `Cmd+Z` / `Shift+Cmd+Z`
+  are `u` / `CTRL-R` outside insert mode, and Monaco's undo inside it.
+- **How it is built** (`change.ts`, `execute.ts`). Every command's edits are
+  one batch, with an undo stop before it and after it; a command that
+  starts insert mode leaves the step open, and `<Esc>` closes it, so `cw`
+  and what is typed are one step.
+  `ChangeContext.feedKeys(keys, { oneUndoStep })` keeps every change of the
+  keys one step (`:normal`).
+  `FakeView`'s typing makes no stops of its own, so in vitest an insert is
+  one step; tests must not count on the typing stops either way.
+- **`.`**. `repeat.ts` keeps the last repeatable `Command`, which is the
+  resolved operator, motion or text object, count, register and char
+  argument, plus the **insert log** if the command entered insert mode. The
+  insert log is the keys typed in the insert, plus each IME commit as text.
+  `.` runs the command again at every current cursor and replays the log
+  through the same insert primitives. After a visual operator, `.` acts on
+  the same amount of text, measured from the cursor (Vim's rule, kept by
+  devhubVim; recorded as the `amount` target: the lines, and the
+  graphemes, end column or block width in cells of the primary
+  selection, and whether a block went to the line ends, `$`). A visual
+  change that `.` repeats is therefore an operator bound in visual mode
+  (block `I` `A` and visual `r` are, as Vim's OP_INSERT, OP_APPEND,
+  OP_REPLACE); an action repeatable in visual mode is refused. The
+  operator sees it as it saw the selection, a `visual` target (`d`'s
+  linewise rule skips both, as Vim's).
+  `"1p...` steps through the numbered registers.
+- **Count on an insert** (`3ix<Esc>`, `3o…`): the log is replayed count−1
+  times when the insert ends, in the same undo step as the typing.
+
+## Registers
+
+```ts
+interface RegisterValue {
+  readonly type: "char" | "line" | "block";
+  /** One entry per cursor that produced it; each a list of lines (Vim's internal form). */
+  readonly values: readonly (readonly string[])[];
+}
+```
+
+The set is Vim's, as devhubVim had it: `"a`–`"z` and `"A`–`"Z` (append; a
+linewise value starts on a new line), `"0` (last yank), `"1`–`"9` (deletes of
+a line or more, and the `% ( ) \` / ? n N { }` motions, shifting), `"-`
+(small deletes), `""`, `"_`, `"+` / `"*` (the system clipboard), and the
+read-only `".` `":` `"/` `"%`. There is no `unnamedplus` by default (Neovim's
+default). The clipboard goes through a `ClipboardPort` given to the engine;
+the page implements it with the bridge's `writeClipboard` / `readClipboard`
+(main already holds the clipboard, `docs/clipboard.md`). The engine reads
+it while it handles a key, so the port's `read` is synchronous: the page
+keeps a copy, read when the page gets the focus and after every write.
+`core/registers.ts` is the store; a feature reaches it as
+`ctx.registers` (`yank`, `delete` with `"1`'s motion rule as `numbered`:
+the motion's own flag, `defineMotion({ numbered: true })`, on its target,
+`get`, `forPut` for the spread, `setReadOnly` for `":` and `"/`,
+`toClipboard` for a write of the system clipboard alone), and
+`targets.ts`' `targetText` gives a target's lines as a value keeps them. A
+command with a register that is none (`"$`) fails, as Vim beeps.
+
+**GUI clipboard keys** (devhubVim's table): `Cmd+C` copies the selection in
+visual mode and stays in visual mode; in normal mode it copies the line.
+`Cmd+X` cuts (copies, then deletes into `"_`). `Cmd+V` pastes as one undo
+step in every mode. These are GUI operations next to Vim's registers, and
+they do not change `""`: the copy writes the clipboard alone
+(`Registers.toClipboard`), one value per cursor, which `Cmd+V` spreads
+again. In insert mode `Cmd+S`, `Cmd+F`, `Cmd+A`, `Cmd+C` and `Cmd+X` are
+`CTRL-O` and the key (`InsertContext.oneNormalCommand(then)`): one
+normal-mode command, then back to the insert.
+
+## Search
+
+These carry over from devhubVim's "Search", including its table of Vim
+patterns and their JavaScript equivalents:
+
+- Patterns are **JavaScript regular expressions**. `\n` matches across lines.
+- 'ignorecase' / 'smartcase' work. The letters inside an escape such as
+  `\W` do not count as uppercase. 'smartcase' is not used for `*` `#` `gd`
+  `gD` (and visual `*` `#`), nor for `n` `N` after them until the next `/`
+  (`LastSearch.noSmartcase`, `searchMatchCase`), as Vim.
+- The read-only `"/` is the last search's pattern (the register store reads
+  `lastSearch`). `n` and `N` after `:noh` or `CTRL-L` draw 'hlsearch' again.
+- 'wrapscan', 'hlsearch', 'incsearch'. Offsets work (`/foo/e+1`).
+- `E383` for an invalid pattern.
+
+What differs from devhubVim is the host. The search is the engine's own
+(`core/search.ts`, run over the `TextBuffer`), because there is no find
+widget to agree with. Monaco only draws: 'hlsearch' and 'incsearch' are
+decorations from `WindowView.setHighlights`. 'hlsearch' is drawn by a hook
+on `inputDone` (after every key, commit, command line or click the engine
+handled), when the buffer's version, the pattern, its case or the switch
+changed. Monaco's find widget is never
+created ([Keys](#keys-what-reaches-monaco)).
+
+## Marks, jumps, macros
+
+- **Marks**: `m{a-zA-Z}`, `` ` `` and `'`, and the special marks
+  `` ` ' [ ] < > . ^ ``. A yank sets `[` `]` too (`setChangeMarks`, which
+  an operator that changes nothing calls). Marks follow edits (`mapThroughEdits`). A deleted line takes its
+  marks with it. Uppercase marks are file marks across buffers, as in Vim.
+  devhubVim kept them per editor; that limitation goes away here: a motion
+  may answer a position in another buffer (`MotionResult.buffer`), and the
+  executor records the jump and has the window show that buffer through the
+  session (`jumpToBuffer`), only for a plain jump (after an operator or in
+  visual mode `` `A `` is E20, as Vim's `getmark(changefile)`). `'A` into
+  another buffer lands on column 1 of the mark's line (its text is not the
+  engine's). `CTRL-O` / `CTRL-I` stay actions: Vim's are "not a motion
+  command" (`d<C-o>`, `v<C-o>` do nothing there).
+- **Jump list and change list are Vim's own.** This is a reversal: in
+  devhubVim they were VS Code's history. Each window has a jump list
+  (`CTRL-O` / `CTRL-I` / `<Tab>`, `:jumps`), and each buffer has a change list
+  (`g;` / `g,`, `:changes`). DevHub's `Cmd+Q H` / `L` (Back / Forward across
+  DevHub) stay main's and do not touch either list.
+- **Macros record keys, not commands.** This is a reversal too: devhubVim
+  recorded `devhubVim.*` commands, because its keys were VS Code
+  keybindings. Here the keymap is DevHub's, so a key is the true unit.
+  `q{reg}` stores the keys typed (each IME commit is stored as its text) in
+  the register as charwise text in Vim notation. So `"ap` pastes a macro,
+  editing it and `"ay` back works, and `@a` of yanked text runs it, all as in
+  Vim. `@{reg}`, `@@`, `@:`, `Q` (Neovim: the last recorded register),
+  counts, and visual `@{reg}` (runs once on each line) all work. A macro
+  stops at the first command that fails at every cursor.
+
+## Buffers, windows, tab pages
+
+`editor/session/` is a pure model of the whole editor of one Workspace
+(F8; `model.ts` holds the shapes):
+
+```ts
+interface Session {
+  readonly root: string; // the Workspace's folder (`:ls` names)
+  readonly buffers: ReadonlyMap<BufferNumber, BufferEntry>; // numbered from 1, never reused
+  readonly windows: ReadonlyMap<WindowId, Win>; // each in exactly one tab page's layout
+  readonly tabPages: readonly TabPage[];
+  readonly currentTab: number;
+  readonly next: { buffer; window; tab }; // never lowered, not even by `:qa`
+}
+interface BufferEntry {
+  number;
+  kind: "file" | "untitled" | "page" | "list";
+  path?: string;
+  listed: boolean;
+  loaded: boolean;
+  modified: boolean;
+  readOnly?: boolean;
+  conflict?: Conflict;
+  lastCursor?: Pos;
+  list?: { title; text; from?: WindowId }; // kind "list" alone
+}
+interface TabPage {
+  id;
+  layout: LayoutNode;
+  current: WindowId;
+  previous?: WindowId;
+}
+type LayoutNode =
+  | { kind: "window"; window: WindowId }
+  | {
+      kind: "row" | "column";
+      children: readonly { node: LayoutNode; size: number }[];
+    };
+interface Win {
+  id;
+  buffer: BufferNumber;
+  alternate?: BufferNumber;
+  cursorsByBuffer: ReadonlyMap<BufferNumber, CursorPlaces>;
+}
+```
+
+A `list` buffer (P2's result list, `addList`) is a buffer of no file whose
+text is made with it: it is named by its `title` (`Grep: foo`, not `[No
+Name]`), always `readOnly`, never modified, and remembers the window it was
+sent from (`<CR>` on a line opens there). Its title, text and window are in
+the session, so `:restart` and a hot exit give it back as it was made; the
+page makes its model with that text at `loadBuffer`. `openPath` never reuses
+it (only an empty untitled buffer).
+
+A buffer with `readOnly` (a file that could not be read, P2's result list)
+is not modifiable, as Vim's 'nomodifiable': every edit of a command, insert
+mode, `u`, `CTRL-R` and `:r` are refused with `E21: Cannot make changes,
+'modifiable' is off` (`ChangeContext.modifiable`; `execute.ts` drops the
+command's edits before they are applied), while motions, yanks and search
+work; `:w` of it is `E45` without `!`.
+
+Each operation is a function `(session, args) → Step`, and
+`Step = { session, effects, error?, beep?, message? }`: an error fails the
+command with its message (the session may still change: `:qa` stopped by a
+modified buffer makes it current), a beep fails it without one.
+Effects are what the page carries out and cannot see by comparing two
+sessions: `loadBuffer` (make the text model), `unloadBuffer` (with
+`discard` when changes are dropped), `wipeBuffer`, `openWindow` (with the
+window it was split from, whose view state the new editor copies) and
+`closeWindow`. The current tab page and window, the layouts and the
+buffer each window shows the page reads from the session itself; going to
+another tab page has no effect of its own. An engine is bound to one
+`TextBuffer`, so a window whose buffer changed gets a new engine, and so do
+the windows of a buffer that is unloaded and loaded again in one step
+(the `[No Name]` reuse below: a new text model under the same number). `layoutRects(layout, area)` gives every window's rectangle in
+`area` (whole units, sharing it exactly), and the page lays editors out
+from it. This is DevHub's one-layout-owner rule applied inside the page
+(`docs/window-and-pages.md`). `area` leaves room for Wave P's file tree, and
+`neighbour` (`CTRL-W h j k l`) answers nothing at the layout's edge, where
+the page can give the focus to the tree. A layout child's `size` is a
+weight; 'equalalways' is on, so every split and close makes the windows
+equal again, and only the resize keys give one a size of its own.
+
+The page notes each window's cursors (`noteCursors`) after each command;
+they are where the window comes back to in a buffer (`cursorsFor`) and the
+`line N` of `:ls`. A window's jump list is K2's (`core/jumps.ts`), kept by
+window id, not a field of `Win`.
+
+**The session port.** A command reaches the session through
+`ChangeContext.session` (`SessionPort`: `state`, `window`, the session's
+current one, and `apply(step)`). The page gives each engine a
+`SessionHost` (`createEngine({ session })`; `session/host.ts`, whose
+`SessionStore` keeps the state and hands the effects on), and `apply`
+fails the command on a step's error or beep. So `CTRL-W`, `gt`, `CTRL-^`,
+`:sp`, `:b` and the pickers are ordinary registry entries. The port also
+gives `geometry()`: the windows' area (`pageFrames`' `windowArea`), a text
+line's height, a cell's width and a window's frame (its status line and
+separator), read when asked, for `CTRL-W h j k l`, the resize keys and
+`:{N}sp`; and `pastEdge(direction)`: `CTRL-W h j k l` found no window that
+way, and the page says whether something past the edge takes the focus
+once the command is done (FT1's file tree at the left edge; the hook is
+`EditorController.pastEdge`), else it is a beep. Each buffer's `modified`
+in `state` is its model's now, not the last command's: the page's
+`SessionStore` brings it up to date whenever the state is read, so `:s/a/b/
+| x` writes and `… | qa` stops. Without a
+session, reaching it throws (a bug, as `"+` without a clipboard is). The
+test harness takes one too (`vim(…, { session })`). Keys fed after a step
+that changes the current window (a macro's `<C-w>j` then `dd`, `:normal`)
+and the rest of an ex line after one (`:sp | s/a/b/`, `:b 2 | %s/x/y/`) go
+on in the new current window's engine (`createEngine({ elsewhere })`,
+asked between whole commands), fed there as they were where they started
+(`continueFrom`: a macro's `:s///c` cannot ask there either). The page
+then carries out the session at once, mid-command, so a split's window has
+its engine; the editors and models it leaves are disposed only once the
+outermost command is done. A window whose file is still being read takes
+none of them: the rest fails, with a message, rather than run on a text
+the read is about to replace. The page otherwise carries out a step's
+effects once the engine call that applied it returns (`page/controller.ts`).
+Writes are such effects, and they land later (main answers), so a quit
+after a write in the same line (`:wq`, `:x`, `ZZ`, `:wqa`, `:xa`, `:w | q`,
+`:w | qa`) cannot read the buffer as saved. The rule: a buffer with a write
+queued or in flight has `writing` set in the live session; `closeWindow`
+(`:q`, of a window showing it) and `quitAll` then do not run but return
+the effect `quitAfterWrites`, sequenced after the writes. The page waits for
+every write in flight, and only if all of them landed does it run the
+quit on the session as it is then (`:qa` may still stop on another
+modified buffer, E37 / E162). A write that fails (E949, E212, E13) has said so, and the
+quit does not happen: nothing closes, no change is dropped. `:q` of the
+last window is E444 at once. A write typed earlier that is still in
+flight makes a later `:qa` wait the same way. All
+the engines of one page share one register, option and state store
+(`createEngine({ shared })`): engine-scope state (file marks, the last
+search, the registers) is the editor's, buffer-scope state is per buffer.
+An engine lives while its window's Monaco editor does (the current tab
+page's windows). The engines also share an `EditorHub` (`execute.ts`):
+`.`'s last change, what the last insert typed (`".`) and the macro being
+recorded are the editor's (`EngineShared`), as Vim has one of each, so `.`
+in one window repeats a change made in another and a recording goes on
+across a window change. A buffer change is heard by the `bufferChange`
+hooks once, however many windows show the buffer (every `MonacoBuffer`
+over one model hands its listeners the same `ContentChange`), in the
+engine whose command made it; one no command made (an IME commit Monaco
+typed, a reload) goes to the current window's engine when it shows the
+buffer, else to the first engine told. So marks, the jump list and the
+change list follow an edit once.
+
+**What carries over from devhubVim** (`docs/vim.md` "Windows", "Closing a
+window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
+`52e5608f`, `efe1067d`, `6dca3630`):
+
+- **`:q` closes the window, not the buffer.** The buffer becomes hidden:
+  Neovim's default 'hidden' applies, so nothing asks and nothing is lost.
+  Closing the last window of a tab page closes the tab page. In the last
+  window of the last tab page, `:q` says
+  `E444: Cannot close last window` and closes nothing. `:q!` unloads the
+  buffer and drops its changes only if no other window of any tab page
+  shows it. The focus goes to the previous window (`CTRL-W p`'s), else to
+  the window that gets the space. `:wq` `:x` `ZZ` `ZQ`
+  `:clo` `CTRL-W q c` work as devhubVim's table says.
+- **`:qa` stops on a modified buffer, in Neovim's order.** The order is: the
+  current buffer, then those shown in the tab page's other windows, then
+  in other tab pages' windows, then hidden ones by number. The message is `E37` / `E162`, and the modified buffer is made
+  current. `:qa!` drops everything. Once nothing stops it, `:qa` closes the
+  Editor's session and returns to an **empty editor**: every buffer, window
+  and tab page is dropped and one window shows an empty untitled buffer. It
+  never closes the Workspace, which still has its terminal and Agents
+  (decision 2). Restarting the Editor itself (the page, and later its
+  language servers) is `:restart`, which keeps the session and its unsaved
+  buffers ([Hot exit](#hot-exit)).
+- **Buffer numbers** are given when a buffer is first seen and are never
+  reused. Opening the same path again gives the same buffer. The first
+  file opened in a window on an empty, unmodified `[No Name]` buffer that
+  no other window shows takes that buffer and its number, as Vim's
+  buflist_new does, so no `[No Name]` is left behind.
+- **`:bd`** closes the other windows that show the buffer, in every tab
+  page; the current window (and the session's last one) shows its
+  alternate buffer if it is listed, else the next listed one, else the one
+  before, else a new empty buffer. `:bd` unlists and unloads and keeps the
+  number and last cursor; `:bw` forgets the buffer.
+- `:ls[!] [flags]` uses the flags `u % # a h - +`, the same flags devhubVim
+  had. `:b {N|name}` matches names Vim's way (`E93` / `E94`). `:bn` `:bp`
+  `:bf` `:bl` `]b` `[b` `]B` `[B` `CTRL-^` `:bd[!]` `:bw[!]` all work
+  (`E89`). Each window has its own alternate buffer, and a split starts with
+  the alternate of the window it was split from. `:ls` prints in the message
+  pager instead of a quick pick.
+- **CTRL-W** keys work between this page's windows: `h j k l` (by the
+  geometry of `layoutRects`), `w W p t b`, `s v n`, `c q o`, `= _ | + - < >`,
+  `H J K L`, `T`, and `x r`. `x` and `r` were gaps in devhubVim. In insert
+  mode `CTRL-W` deletes a word.
+- **Tab pages** support `:tabnew [file]`, `:tabe`, `gt` / `{N}gt` / `gT`,
+  `:tabn` / `:tabp`, `:tabfir` / `:tabl`, `:tabc[!] [N]`, `:tabo`, `:tabm`
+  and `:tabs`. With two or more tab pages a tab line is drawn
+  ('showtabline' 1). `:tabnew` opens an empty untitled buffer.
+
+**What Monaco changes here.** devhubVim's tab pages were VS Code editor
+working sets. Switching pages closed and reopened editors, and some editors
+could not be held. Here a tab page is just a layout in the model. Every
+buffer keeps its `ITextModel` while it is loaded, whichever page it is on. A
+window's Monaco editor exists while its tab page is current. Leaving the page
+saves each editor's `ICodeEditorViewState` and disposes the editor; coming
+back creates the editors again and restores their view state. Nothing is
+lost, and nothing "follows you" into another page. The comment widgets,
+webview normal mode and empty-editor-group rules of devhubVim have no
+counterpart here.
+
+**Persistence.** The session (tab pages, layouts, the buffer list with paths,
+numbers and last cursors) is kept per Workspace by main (`editorHost`, in
+`<userData>/editor-sessions.json`). It is saved, debounced, when it changes
+and restored when the page loads. Registers, histories and uppercase marks
+are kept once for all Workspaces (`editor-shada.json`, Neovim's ShaDa). The
+editing state itself lives in the renderer, so no keystroke waits for a round
+trip. CONTRIBUTING's "frontend code consumes immutable snapshots" has a
+stated exception here: main owns files, persistence and the external-change
+policy's inputs, and the page owns the editing state.
+
+## The command line, messages and status lines
+
+DevHub draws all of these. None is a Monaco widget.
+
+- **Status line** per window, under it. It shows the buffer name, `[+]`,
+  `[RO]`, the conflict flag, the mode, the number of cursors when there is
+  more than one, and line:col. It is a component in the page, styled from
+  tokens.
+- **The command line** is one row at the bottom of the Editor page. It is
+  there only while `:` / `/` / `?` is being typed, and messages show in the
+  same row otherwise. As in devhubVim, the line is a real one-line `<input>`
+  that is always in insert mode, so the caret, selection, IME and paste work
+  as in any input. Its special keys go through a pure `cmdline.ts` reducer:
+  `<CR>`, `<Esc>`, `<BS>` on an empty line, `<Up>`/`<Down>` history by
+  prefix, `CTRL-P`/`CTRL-N`, `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `<Tab>`
+  completion, `CTRL-B`/`CTRL-E`. `:` in visual mode starts with `'<,'>`.
+  `{count}:` starts with `.,.+{count-1}`. `d/foo<CR>` keeps the operator.
+  'incsearch' and 'inccommand' previews are view decorations.
+- **A question** (`:s///c`, `ChangeContext.ask`): a command asks for one
+  key, and the message row shows what it asks (UI font, the quoted
+  replacement monospace) with each answer as a keybinding label and what it
+  does, as VS Code shows one (`page/Question.tsx`); the match is
+  highlighted. Every key goes to the asking engine until one of the answers
+  is typed (others are dropped), and no other window takes the focus. The
+  command and all its answers are one undo step. A command that asks ends
+  its line: more commands after it on the line, or a command running it
+  (`:g`, `:normal`, fed keys, `.`), is an error and nothing is asked.
+- **Messages**: one line, with `E…` errors in the error token's colour.
+  Output longer than one line (`:ls`, `:reg`, `:marks`, `:!cmd`, `:jumps`)
+  opens the **pager** over the bottom of the page, which is Vim's hit-enter
+  prompt: `<CR>` / `<Esc>` / `q` close it, and `j k <Space> b G g` move in
+  it. Everything is reachable from the keyboard.
+
+## Keys: what reaches Monaco
+
+Keys reach the editor in two layers.
+
+**Main, first** (`main/shell/keyboard.ts`, `before-input-event`). Main
+answers `Cmd+Q` chords and the zoom keys (`docs/window-and-pages.md`,
+"Chords are answered in main"). It `preventDefault`s them, so the page never
+sees them. On DevHub's own pages main also turns `Cmd+Z/X/C/V/A` into
+`webContents` editing commands (`editingCommands.ts`). The Editor page is
+exempt from that (`main/shell/editingCommands.ts`): `Cmd+Z`,
+`Cmd+Shift+Z`, `Cmd+C`, `Cmd+X` and `Cmd+A` reach the page as keydowns.
+Paste stays a command, and arrives as a DOM `paste` event, which the page
+takes ([below](#paste-and-the-mouse)). This exemption is one task in the
+foundation.
+
+**The page, next.** One `keydown` listener, on `window`, in the capture
+phase, sees every key before Monaco's own listeners. It works like this:
+
+1. If `event.isComposing`, `key === "Process"`, `key === "Dead"` or
+   `keyCode === 229`, the key belongs to an IME composition. It is passed
+   through, and only in insert or replace mode is the textarea writable for
+   it.
+2. Otherwise the key is turned into Vim notation and given to the engine. The
+   listener calls `preventDefault()` + `stopPropagation()` on **every** key,
+   whether the engine used it or not. Unknown keys are swallowed and never
+   leak to Monaco's keybinding service. In insert mode a printable key is
+   typed by the engine through the view's insert primitive `type(text)`,
+   which runs Monaco's own `type` command. That keeps auto-indent and
+   multi-cursor typing as they are, and every typed character still passes
+   through the engine for `.`, macros and `".`.
+
+**The command line is the one exception to step 2.** While the command
+line's `<input>` or the pager has the focus, the listener gives only its
+special keys (`editor.md` "The command line") to the `cmdline.ts` reducer,
+and lets plain text and compositions through to the input.
+
+So the only input Monaco ever handles by itself is an IME composition in
+insert or replace mode, plus the mouse. Its features that would bring their
+own keys, widgets or menus are **not loaded at all**: in 0.58,
+`editor/editor.api.js` is the core editor alone, and each feature (find, the
+command palette, suggest, hover, the context menu, multi-cursor's
+keybindings, the read-only message, folding, …) is a module of its own,
+`monaco-editor/features/<name>/register.js`, loaded only by importing it.
+The page imports a feature only when a task needs one, and only in
+`src/editor/monaco/load.ts`, which is therefore the whole list (F1d adds
+`features/folding/register.js` there). The core's own keybindings (select
+all, undo, cursor moves) are still in the core, which is why the capture
+listener has to take every key. The options a feature would read are set
+off as well, so importing one later brings none of its keys or widgets
+back (`monaco/options.ts`):
+`contextmenu: false`, `quickSuggestions: false`,
+`suggestOnTriggerCharacters: false`, `wordBasedSuggestions: "off"`,
+`parameterHints: { enabled: false }`, `hover: { enabled: false }`,
+`links: false`, `codeLens: false`, `lightbulb` off, `dragAndDrop: false`,
+`tabFocusMode: false`, `find: { seedSearchStringFromSelection: "never" }`.
+The find widget, F1's command palette and Cmd+D are not bundled, and no key
+gets to Monaco anyway: F0's Electron test (`test/editor/`) counts zero events
+at Monaco's textarea for every normal-mode key, and shows that with the
+listener removed the same key (`Ctrl/Cmd+A`) does reach Monaco's core.
+
+**Cmd keys the editor owns** (all modes unless noted): `<D-s>` (`:w`),
+`<D-z>` / `<D-S-z>` (undo / redo), `<D-c>` `<D-x>` `<D-v>` (the GUI
+clipboard, [Registers](#registers)), `<D-a>` (the whole buffer in visual line
+mode), `<D-f>` (`/`), `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>` (cursors). Any
+other Cmd key is swallowed by the editor, so later commands of main's can
+take it without colliding with anything.
+
+**CTRL keys are Vim's**: `CTRL-W` windows, `CTRL-R` redo, `CTRL-O` jumps,
+`CTRL-V` block and so on. A Mac's Cmd and Ctrl are separate keys, so there is
+no conflict. (On Linux, the development machine, `Ctrl+C`/`V` outside insert
+mode are Vim's, as in devhubVim's note; the GUI clipboard there is
+`Shift+Insert`.)
+
+### Paste and the mouse
+
+- `paste`, `copy` and `cut` DOM events are taken in the capture phase on
+  `window`, `preventDefault`ed, and given to the engine as the GUI paste,
+  copy or cut for the current mode: the keys `<D-v>`, `<D-c>` and `<D-x>`
+  (G1 binds them; `monaco/input.ts`). A paste's text goes to the page's
+  clipboard copy first. A cancelled copy or cut writes its event's data to
+  the system clipboard, so the event is given the page's copy after the
+  engine has run, rather than nothing. Monaco never sees them. A drop is
+  refused outside insert mode (devhubVim); in insert mode its text is typed
+  through `type` and given to the engine as a commit.
+- The mouse is Monaco's. A click, a drag or an Alt+click changes Monaco's
+  selections. The adapter reports them (`onDidChangeCursorSelection`, source
+  `mouse`). The engine clamps them by the caret rule, and a non-empty drag
+  enters visual mode. Monaco's selection ends are exclusive, so the end a
+  drag reaches is moved back one grapheme (`monaco/mouse.ts`), and shown
+  forward again: a drag over a single grapheme is still a caret, and enters
+  visual mode once it covers two. A click puts Monaco's caret on the nearest
+  boundary, so a click on the right half of a character lands on the next
+  one. Alt+click keeps Monaco's primary where it was. Keyboard-only use is the primary path, and nothing
+  needs the pointer.
+
+## IME and Japanese input
+
+Composition must work in insert mode, and an IME must never take over
+normal mode.
+
+**Primary: an input that cannot be edited outside insert mode.** Monaco is
+created with `editContext: false`, so it takes input through its textarea.
+In Monaco 0.58 the native EditContext is the default, and its `domReadOnly`
+is not applied to the EditContext, which the spike confirmed. Outside insert
+and replace mode the adapter sets `readOnly: true, domReadOnly: true`. The
+textarea then really is `readonly`, which the spike also confirmed. On macOS
+the system then has no text input client to give keys to, so a Japanese
+input source sends `j`, `d`, `:` as ordinary keydowns with their characters,
+as it does on any page without a focused text field. Entering insert mode
+makes the textarea writable again, and the input source the person had is
+active at once. DevHub never switches input sources for this.
+
+**Fallback.** If a composition commit does arrive outside insert mode (a
+platform that ignores `readonly`, or a key in the gap while the mode
+changes), the engine uses it only as a character argument: `f` `t` `F` `T`
+`r` `m` `'` `` ` `` `"` `@` `q`. So `f` followed by `あ` finds `あ`, as in
+devhubVim's "Keyboard layouts". Otherwise the commit is dropped, and the
+model is never changed. The adapter keeps the lesson the terminal's
+IME learnt first (`shell/grid/ime.ts`): Chromium sends an `input` _and_ a `compositionend`
+for one commit, and only the second is acted on. There is a test for no
+double input.
+
+**Alternative if the primary fails on a Mac.** In non-insert modes, move the
+keyboard focus to a non-editable focus sink in the window (a `tabindex=-1`
+element), and give it back to the textarea on entering insert mode. Carets
+outside insert mode are DevHub's decorations already, so they do not depend
+on where Monaco's focus is.
+
+**To verify on a Mac** (this cannot be checked on Linux): Kotoeri and Google
+Japanese Input in romaji mode; normal mode `jjj dd :w` with the input source
+on 日本語; `i` then 日本語 converted and committed; `<Esc>` with a
+composition in progress (it should end the composition first, then leave
+insert mode); `f` + `あ`; the candidate window placed at the caret; `R`
+replace mode with IME; three cursors with IME (Monaco types the commit at
+each one); kana input (keys arrive as kana in normal mode: the engine maps
+none of them, so they cancel what is pending); the first key of a
+composition arriving as `Process` / `keyCode 229` in insert mode and never
+being `preventDefault`ed, so the IME still starts; dead keys in insert mode
+(Option+e then e gives é).
+
+## The view: Monaco
+
+**The engine works on model (logical) positions only.** Wrapping, folding
+and layout belong to the view. Anything that depends on the display goes
+through the engine-side `View` interface, which the Monaco adapter
+implements:
+
+- `gj` / `gk`, `g0` / `g$` / `gm` / `g^`, `H` / `M` / `L`
+- `CTRL-D` / `CTRL-U` / `CTRL-F` / `CTRL-B` / `CTRL-E` / `CTRL-Y`
+- `zt` / `zz` / `zb`
+- `j` / `k` with curswant
+
+```ts
+/** Display geometry of one window. Lines here are VIEW lines (after wrapping and folding). */
+interface View {
+  modelToView(p: Pos): ViewPos; // { viewLine, column } in view coordinates
+  viewToModel(p: ViewPos): Pos;
+  viewLineCount(): number;
+  /** The model range a view line shows (one screen row of a wrapped line). */
+  viewLineRange(viewLine: number): Range;
+  visibleViewLines(): { first: number; last: number }; // fully visible rows
+  /** Horizontal visual x (px from the text's left edge) of a position. */
+  xOf(p: Pos): number;
+  /** The position on a view line nearest to a visual x: curswant, g0/g$/gm. */
+  positionAtX(viewLine: number, x: number): Pos;
+  windowRows(): number;    // the window's height in rows, not fewer near EOF (CTRL-D/U)
+  textAreaWidth(): number; // in xOf's units (gm: half a screen)
+  cellWidth(): number;     // one cell (a space) in xOf's units ({N}|'s curswant)
+}
+```
+
+In `MonacoView` the conversions are Monaco's ViewModel
+`coordinatesConverter`, which is internal API (`editor._getViewModel()`).
+Every use of it is confined to **one file**, `monaco/viewGeometry.ts`, so a
+Monaco upgrade breaks one place, and the Electron tests catch it. The x
+measurements come from `editor.getOffsetForColumn` (DOM-measured, as
+drawn), from the left edge of the row's text; `positionAtX` measures the
+row's grapheme starts with the same call, so it inverts `xOf` exactly.
+Monaco measures only rendered rows, and the engine asks about rows off the
+screen as a matter of course (`j` on the last visible row, the cursors an
+undo restores), so for such a row the adapter scrolls the editor to it,
+measures and scrolls back, synchronously (no frame is drawn in between;
+only scroll listeners see it). A row it still cannot measure throws. Monaco runs with
+`wrappingStrategy: "advanced"`, which measures wrap points in the DOM, so a
+proportional font wraps where it is drawn, with `wordWrap: "on"` (Vim's
+'wrap') and `wrappingIndent: "none"` (Vim's 'nobreakindent': a wrapped row
+starts at the left edge).
+
+**Tests.** vitest uses `FakeView`: monospace, a fixed wrap width, one x unit
+per cell, tab to 'tabstop', wide CJK two cells. Real wrapping and pixel
+behaviour (proportional fonts, `advanced` wrapping, mixed-width lines, folded
+regions) are covered by Electron integration tests on `MonacoView`.
+
+`WindowView` extends `View` with what the engine asks a window to do.
+`MonacoView` implements it, and `FakeView` implements it for tests:
+
+```ts
+interface WindowView extends View {
+  /** Draw these cursors (outside insert mode: DevHub's block carets; visual: selections too). */
+  showCursors(set: CursorSet, mode: Mode): void;
+  setHighlights(
+    kind: "search" | "incsearch" | "substitute" | "yank",
+    ranges: readonly Range[],
+  ): void;
+  scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void;
+  scrollByViewLines(n: number): void; // CTRL-E CTRL-Y; CTRL-D/F move by visibleViewLines
+  reveal(pos: Pos, how: "minimal" | "centerIfOutside"): void;
+  /** Insert-mode primitives: Monaco's own commands at every Monaco selection. */
+  insert: {
+    type(text: string): void;
+    newline(): void;
+    deleteLeft(): void;
+    deleteRight(): void;
+    tab(): void;
+    outdent(): void;
+    cursors(): CursorSet;
+  };
+  setInputEditable(editable: boolean): void; // the IME switch
+}
+```
+
+**Folding.** The folds are Monaco's indentation folding (`foldingStrategy:
+"indentation"`, `features/folding/register.js` loaded in `monaco/load.ts`,
+no gutter controls: Vim's `foldcolumn=0`). `View` has one addition for it,
+`WindowView.folding` (`Folding`): `regions()` (every fold as `startLine`,
+`endLine`, `collapsed`, by start line) and `setCollapsed(startLines,
+collapsed)`. Which fold "is under the cursor" and what `zo zc za zR zM zj zk
+[z ]z` do with the list are the core's (`actions/fold.ts`); the keys act per
+cursor and fail with E490 only where no cursor is in a fold. A cursor on a line
+a closed fold hides moves to the fold's first line, because the engine owns the
+cursors and Monaco would otherwise open the fold under it. `monaco/viewFolding.ts`
+brings Monaco's `FoldingModel` up to date synchronously on every call (Monaco's
+own recomputation is debounced 200 ms, too late for `ddzc` in a macro). `FakeView`
+implements the same indentation rule and hides collapsed lines from its geometry.
+`j` / `k` (and `+ - _`, which step as they do) take a closed fold as one
+line, as Vim's `cursor_down`: the cursor stops on its first line and the next
+step leaves it; after an operator `j` takes all its lines (`dj` from above a
+fold deletes it whole). No `zf` / `zd` / manual folds.
+
+**Who owns the cursors depends on the mode.** In insert and replace mode
+Monaco's cursor controller is the authority: Monaco moves the cursors as text
+is typed, and the adapter reads them back after each primitive. In every
+other mode the engine is the authority and pushes its `CursorSet` to Monaco.
+
+**Carets are DevHub's outside insert mode.** Monaco's own caret is hidden,
+and every cursor is drawn as a block decoration on its grapheme. Visual
+selections are Monaco selections with the engine's exact (inclusive) ends.
+devhubVim needed patches to VS Code's core for this (`modalCursor.ts`, the
+visual block caret). Here it is decoration and CSS only, so Monaco is never
+patched.
+
+**Bundling**: `monaco-editor/editor/editor.api.js` (in 0.58 the
+package's `exports` maps `./*` to `esm/vs/*`), plus the Monarch grammars that
+are wanted (`monaco-editor/languages/definitions/<id>/register.js`; at first
+ts, js, md, css, html, py, go, rust, sh, yaml). 0.58 has no Monarch grammar
+for json (only the language service in `monaco-editor/language/json`, which
+brings a worker of its own) and none for toml, so those are plain text until
+a grammar or a language server is added. It also needs
+`editor.worker.js?worker` and
+`self.MonacoEnvironment = { getWorker: () => new EditorWorker() }`. No
+language service workers (ts, json, css, html) are loaded, since language
+features come later through LSP. The page's CSP is
+`default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'`.
+Monaco injects style elements, hence `'unsafe-inline'` for styles only. The
+CSP goes on `editor.html` as a meta tag, which `served()` already preserves.
+There is no CDN, AMD loader or `@monaco-editor/loader`.
+
+**Theme.** `model/themes/monacoTheme.ts` builds `IStandaloneThemeData` from
+DevHub's theme through `editorRoles()` (`docs/themes.md`, "The Editor's
+colours"): VS Code's workbench colours by their ids and token colours by
+TextMate scopes. The Monarch token names map onto those scopes
+(`MONARCH_SCOPES`). The page defines the theme from
+the first theme it is told about, **before** it creates an editor, so no
+frame is ever drawn in Monaco's default theme (a visual-stability scenario
+checks this). It is redefined on `onTheme`. The font is DevHub's monospace
+family (`model/fontFamily.ts`).
+
+**DevHub's UI rules** hold for this page as for every other:
+
+- The pointer rule is written once in `shell/styles/tokens.css` and
+  checked by `styles/cursor.test.ts`: the arrow over controls, never
+  `cursor: pointer`. Monaco's stylesheet brings 23 `cursor:pointer` rules
+  (scrollbar arrows, hover links, select boxes). `editor/page/editor.css`
+  resets them, and the cursor test is extended to cover this page.
+- No coloured bars at the side: the glyph margin, the overview ruler, the
+  minimap and `renderLineHighlight: "gutter"` are all off.
+- Focus is shown by `--focus-edge` (tokens.css), not a ring with a gap.
+  Monaco's focus outline is removed. The current window is shown by its
+  status line.
+- Keyboard first: every action has a key, and nothing needs the pointer.
+
+## Files on the Workspace's machine
+
+`main/editorHost/` holds one `EditorFiles` per Workspace. It works on the
+Workspace's `Runtime` (`runtimeById`), the same way the Review tab uses its
+git (`main/review/reviewHost.ts`), so an SSH Workspace edits the files on its
+host:
+
+- **Read**: `runtime.stat` + `readTextFile(path, MAX)` (16 MiB). A file with
+  a NUL byte, or one that is not valid UTF-8, is refused with a message
+  (`E…: binary or not UTF-8, not opened`). Other encodings come later
+  (decision 5: UTF-8 only in phase 1). A UTF-8 BOM and CRLF line ends are kept as the file had
+  them (`:set ff` / `:set bomb`). The read returns the text and a `sha256`
+  of the bytes.
+- **Write**: `:w` sends the text and the hash the buffer was read at. Main
+  reads the file again, and if its hash is different, refuses with
+  `E949: File changed while writing` (Vim's
+  "WARNING: The file has been changed since reading it!!!"), and `:w!`
+  overwrites. Otherwise main writes, keeping the file's mode (the text as
+  stdin to `sh -c 'cat > "$1"'` through `runtime.exec`: the remote
+  `writeTextFile` sets the mode it is given), and returns the new hash. Between the check and the write there is a
+  small window on SSH; that is accepted and written down, as this does not
+  try to be a lock. `:w {file}`, `:w >>`, `:[range]w`, `:sav` and `:r` keep
+  devhubVim's semantics ("Writing and reading files", `E13`, `E140`,
+  `E484`), and so does the message `"name" [New] 3L, 42B written`.
+  `readTextFile` decodes as UTF-8 with U+FFFD for what is not, so a file
+  holding a U+FFFD is refused as not UTF-8 (rare; refusing is the safe
+  side), and the hash is of the text as UTF-8, which is the file's bytes
+  for every file that opens. A file buffer's text arrives after its model
+  is made: keys typed while it is read wait for it.
+- **Watching**: locally, `fs.watch` on the directory of each loaded buffer.
+  On SSH, a poll of `stat` and hash at the host's cadence (`RuntimeCadence`),
+  as Review does, since `Runtime` gives no remote watch. Only loaded buffers
+  are watched or polled.
+- **External change** (an Agent edited an open file):
+
+| Buffer     | Disk changed | What happens                                                                                                                                                                                                                                                                                                 |
+| ---------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Unmodified | Changed      | **Reloaded at once**, as Vim with 'autoread'. The new text is applied as a minimal line diff, so cursors, marks and folds outside the changed lines stay where they are. It is one undo step, so `u` shows what the Agent changed. The message is `"name" reloaded`                                          |
+| Modified   | Changed      | **Conflict**, without merging. The buffer is flagged (`[conflict]` in the status line and `:ls`), and the message is `W12: Warning: File "name" has changed and the buffer was changed in DevHub as well`. `:e!` takes the disk version (your changes stay one `u` away). `:w!` overwrites. `:w` says `E949` |
+| Either     | Deleted      | `E211: File "name" no longer available`. The buffer is kept and marked modified. `:w` writes it back                                                                                                                                                                                                         |
+| Untitled   | —            | Not watched                                                                                                                                                                                                                                                                                                  |
+
+- **Shell commands** (devhubVim's "Shell commands", on the same machine). The
+  command runs as `runtime.exec({ argv: [$SHELL, "-c", cmd], cwd: root,
+stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
+  - `:{range}!cmd` filters the lines.
+  - `:r !cmd` reads the command's output.
+  - `:[range]w !cmd` gives lines to the command as input.
+  - `:!cmd` runs without a terminal and shows its output in the pager, which
+    is what Neovim's GUIs do. Interactive programs belong in the terminal.
+  - `%` / `%:p` / `%:h` / `%:t` / `%:r` / `%:e`, `!` (the previous
+    command) and `\%` `\!` work as devhubVim had them.
+  - `CTRL-C` cancels a running command, and a filter that is cancelled
+    changes nothing.
+- **File names**: relative to the Workspace's folder (Vim's cwd). `/…` is
+  absolute on the Workspace's machine, `~` is that machine's home
+  (`runtime.home()`), and `%` takes modifiers. `:e` of a path that does not
+  exist opens a new buffer for that path. Tab completion lists the typed
+  directory (`runtime.readdir`), as devhubVim's did.
+- **Closing with unsaved buffers.** When a Workspace closes, main asks its
+  Editor page whether it has modified buffers, and lists them in the close's
+  one question (`docs/window-and-pages.md`, "A close asks once, then acts").
+  They are never dropped without a question. Quitting DevHub asks nothing
+  about them, since they survive the restart ([Hot exit](#hot-exit)).
+
+### Hot exit
+
+Unsaved buffers survive a restart of DevHub, and `:restart` (decision 8, as
+VS Code's hot exit). Main keeps, per Workspace, each modified buffer's
+text, which buffer it is (its number, and its path or that it is
+untitled), the hash of the disk version it was read at, its BOM and its
+primary cursor, beside the session (`editor-sessions.json`): one file per
+Workspace in `<userData>/editor-hot-exit/`, named by a hash of the
+Workspace's folder and machine, written atomically with mode 0600
+(`main/editorHost/hotExit.ts`). The page sends the list whenever a modified
+buffer changes, debounced with the session (and at once on `pagehide`, and
+when main asks before a quit); main keeps the newest in memory, writes it
+debounced, and removes the file once the list is empty: a buffer written,
+or its changes undone or dropped, leaves nothing behind. Closing the
+Workspace (whose question names the buffers) drops its file; a quit asks
+nothing. The texts are never logged, and cross IPC only in that list and in
+`EditorStartWire.hotExit`.
+
+On load (`page/hotExit.ts`) each kept buffer goes back into the session:
+the buffer of its number when it is the same buffer, else the buffer of its
+path, else a new one, and it is loaded whether a window shows it or not.
+Nothing kept is dropped there; a kept buffer whose file is still being read
+is sent on as it was kept, so a second restart meanwhile loses nothing. A
+file buffer is restored when its file is read, through the external-change
+policy with its kept hash as its base:
+
+- **The disk still at that hash**: the disk's text is the buffer's saved
+  text, and the kept text is one undo step on it (`core/reload.ts`), so `u`
+  gives the disk version back, unmodified. This is the undo history kept:
+  Monaco's undo stack is internal and is not carried across a restart, so
+  the steps before the restart are not there.
+- **Changed meanwhile**: the kept text, flagged as W12's conflict (`:w`
+  says E949, `:w!` overwrites, `:e!` takes the disk's).
+- **Deleted meanwhile**: the kept text, E211; `:w` writes it back.
+
+An untitled buffer is its empty text with the kept text one undo step on.
+Windows start at the session's cursors; a kept buffer the session does not
+have starts at its kept cursor.
+
+`:restart` (E4) is a reload of the page: its step's `restartEditor`
+effect, which the controller carries out last (`location.reload()`); the page
+sends what it has not sent on `pagehide`, and main gives the reloaded page
+the session and the kept buffers from memory, so nothing more is needed.
+
+## Options
+
+`:set` covers the options devhubVim's "Options" table lists, with Neovim's
+defaults. It also has `ts sw et` (buffer: the model's indent options), `ff`
+and `bomb`, and the window options `wrap`, `number`, `relativenumber`,
+`list`, `cursorline` and `scrolloff`, which map to Monaco options of that
+window's editor. Startup values come from DevHub's config, as an
+`[editor.options]` table (`model/config.ts`). `[editor] autopairs` (Monaco's
+autoclosing brackets) is off by default, to match Vim (decision 4).
+
+`:set` (`ex/commands/set.ts`) works over every option the registry defines,
+by name or short name, through `ctx.options` (`OptionsPort`): `name`,
+`noname`, `invname`, `name!`, `name?`, `name&`, `name=v`, `name:v`,
+`name+=v`, `name-=v`, `name^=v`, several to a line, `:set` (what is not
+default), `:set all`, `:set all&`. An option's `validate` that refuses gives
+E474 (or its own E487); an unknown name is E518, a non-number E521. The
+arguments before a failing one stay applied.
+
+`[editor.options]` is a table of `name = value` (a boolean, an integer or a
+string, by name or short name: `ts = 2`, `ignorecase = true`). Main puts it
+on `EditorStartWire.options`; the page applies it in `OptionStore.startup`
+before the first window: global options are set, buffer options become what
+every buffer starts with (`ts` `sw` `et` are written to each model as it is
+created, `applyStartup`). Names the Editor does not know and values an
+option refuses are each said (`E518`, `E474`, ...) in the message row, or
+the pager when there are several; the rest apply. The settings window keeps
+the table as the file has it. Changing it takes a new Editor page.
+
+## Later: language servers, extensions, Copilot
+
+Nothing here is built in this phase. It is written down so that the core
+does not rule any of it out:
+
+- **Document sync.** `TextBuffer.onDidChangeContent` gives `{ versionId, changes }` (it is `ITextModel`'s own event)
+  in edit order, which is LSP's incremental `didChange`. Buffers have a
+  language id (from the file's extension, Monaco's language registry). An LSP
+  client needs no other hook into the core.
+- **`LanguageFeatures`** (`core/languageFeatures.ts`): a registry by
+  language id of providers for definition, references, hover, completion,
+  signature help, rename, code actions, formatting, diagnostics and inline
+  completion. It is empty now. Neovim's LSP defaults are registered as keys
+  today, and each says `E: no language server for <lang>` until a provider
+  exists: `K`, `grn`, `gra`, `grr`, `gri`, `grt`, `gO`, `CTRL-]`, `CTRL-W ]`,
+  `[d`, `]d`, `CTRL-W d`, and insert-mode `CTRL-S`, `CTRL-X CTRL-O`. So the
+  keymap does not change when servers arrive. `gq` uses the range formatter
+  when there is one (devhubVim's rule) and Vim's own formatting at
+  'textwidth' until then.
+- **Where servers run**: on the Workspace's machine, beside the files, as a
+  `runtime.spawnStream` (stdio JSON-RPC). Locally they run in a utility
+  process. The page talks to them only through main.
+- **Drawing**: diagnostics become Monaco model markers, hover and signature
+  help become DevHub-drawn floats, and inline completion becomes a Monaco
+  inline completions provider. The completion menu is decided then
+  (decision 6): Monaco's suggest widget, driven by commands, is fine if it
+  causes no trouble; otherwise DevHub's own. The keys
+  are reserved: insert `<C-n>` `<C-p>` `<C-y>` `<C-e>`, `<Tab>` (accept an
+  inline suggestion) and `<C-]>` (dismiss), as copilot.vim has them.
+- **Extension host**: a Node process, local or on the Workspace's machine,
+  started by main. It speaks a DevHub API, not VS Code's. Extensions add
+  language support (an LSP server, a Monarch grammar, a language
+  configuration) and **pages**. A page is a buffer of kind `"page"` that a
+  window can show, or a right-area tab. `BufferEntry.kind` already reserves
+  `"page"`. **Copilot** is one such extension, which runs
+  `copilot-language-server` and feeds `LanguageFeatures.inlineCompletion`.
+  `:js` (devhubVim's, which ran in VS Code's extension host) waits for this
+  host.
+
+## What changes against devhubVim
+
+| devhubVim (VS Code)                                                                                                       | Editor (Monaco)                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Every key a VS Code keybinding with `when` clauses and context keys; `keybindings.json` customisation                     | DevHub's own keymap built from the registries. There are no context keys and no user keymap in this phase                        |
+| Keys bound by JIS scan code (`[BracketRight]`)                                                                            | Keys by character (`KeyboardEvent.key`), as `chordKeys.ts` decided                                                               |
+| A single 6,849-line `VimEngine` class over `IVimHost`, **primary cursor only** ("the other cursors are left as they are") | Registries of small files over `TextBuffer` / `WindowView`, multi-cursor everywhere                                              |
+| Patches to VS Code's core: modal text input, caret rule, visual caret, typing gated per mode, word boundaries by script   | No patch to Monaco: keys captured in front of it, carets drawn as decorations, readonly input for IME, words in `text.ts`        |
+| Search shared with VS Code's find widget, both ways                                                                       | The engine's own search; no find widget                                                                                          |
+| Jump list and change list were VS Code's navigation history                                                               | Vim's own                                                                                                                        |
+| Macros recorded commands                                                                                                  | Macros record keys (Vim's model; `"ap` works)                                                                                    |
+| Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                         |
+| Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor page; across DevHub it is `Cmd+Q`                                               |
+| `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (E444 on the last). `:qa` returns to an empty editor; `:restart` restarts the Editor                        |
+| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the pager; filters as before, through `Runtime.exec`                                                           |
+| `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                            |
+| Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                         |
+| Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own |
+| Undo was VS Code's, in Vim's steps                                                                                        | Undo is the Monaco model's, in Vim's steps, unchanged                                                                            |
+| vim-surround built in                                                                                                     | Kept as a feature task (`ds cs cS ys yS yss S gS`), now multi-cursor                                                             |
+
+## Spike: what was measured
+
+The spike ran in the scratchpad and is not committed. It used Vite 7.1.3,
+`monaco-editor@0.58.0` and Electron 43.7.7 under `xvfb-run`. Pages were
+served from a privileged `devhub-app:` scheme (the same privileges as
+`main.ts`), with the CSP above. Keys were sent with
+`webContents.sendInputEvent`.
+
+- The build produces `editor.worker-*.js` (314 kB), a main chunk of 2.8 MB
+  (733 kB gzip) and 101 kB of CSS. The worker starts under
+  `worker-src 'self'` (a diff editor computed its diff in it), with no CSP
+  violation and no console error.
+- Monaco 0.58 uses the native **EditContext** by default
+  (`div.native-edit-context`). With `editContext: false` it uses
+  `textarea.inputarea`, and `readOnly + domReadOnly` makes that textarea
+  `readonly` (`true` in normal mode, `false` in insert mode).
+- With a capture-phase `keydown` listener that `preventDefault`s and
+  `stopPropagation`s in normal mode, the model did not change for
+  `x d d j <BS> <CR> <Tab> <Del> Cmd+F F1 Cmd+A Cmd+Z Cmd+D`. No find widget
+  and no command palette opened.
+- `i` then `Q W` then `<Esc>` typed `QW` through Monaco. After `<Esc>`, `x`
+  changed nothing. In insert mode the spike let printable keys through to
+  Monaco's own textarea input. The design's path, a `preventDefault`ed
+  keydown followed by `trigger("keyboard", "type")`, was **not** measured.
+  That is F0's test.
+- That spike loaded `editor.api.js` only, so the find widget and the command
+  palette were not in its bundle: "no find widget opened" says nothing about
+  the listener. A plain editor with no feature loaded starts no worker by
+  itself; the spike's worker check was the diff editor's.
+
+F0 (`test/editor/run-under-electron.sh`, in `test:pty`) measures the page as
+built from `editor.html` and served by main's `shellPageProtocol.ts`:
+
+- No CSP violation and no console warning or error; the worker answers a
+  diff (0 workers before it, 1 after).
+- Normal mode, `x d d j <BS> <CR> <Tab> <Del> F1 F3`, and `f a z d h` with
+  both Cmd and Ctrl: zero `keydown`, `keypress`, `beforeinput` and `input`
+  events at Monaco's textarea, and the text, selections and version id are
+  unchanged. The control: with the listener removed, `Ctrl/Cmd+A` selects
+  all.
+- `trigger("keyboard", "type")` while the input is readonly changes nothing,
+  so the readonly switch is what holds the text, not only the listener.
+- **The design's insert path works.** With three cursors, `i Q W <CR> x`,
+  each keydown `preventDefault`ed and typed by `trigger("keyboard", "type",
+{ text })` (`"\n"` for `<CR>`): `QW` once at each cursor, a new line with
+  the previous line's indent, `x` on it, the three cursors where Monaco's
+  multi-cursor typing leaves them, and no `beforeinput` or `input` at the
+  textarea. `<CR>` after `{` indents by the TypeScript language
+  configuration (once it has loaded, lazily).
+
+## The master's decisions
+
+The design's open questions, as the master answered them:
+
+1. **Placement**: the right area's エディタ tab (`Cmd+Q Cmd+E`), and that
+   stays the placement for good.
+2. **`:qa`** returns to an empty editor and never closes the Workspace.
+   Restarting the Editor (and later its language servers) is `:restart`.
+3. **After a block insert** the N cursors stay after `<Esc>`; a further
+   `<Esc>` collapses them to one, as `<Esc>`'s order says.
+4. **Auto-pairs** are off by default.
+5. **Encodings**: UTF-8 only in phase 1.
+6. **The LSP completion menu** is decided later; Monaco's suggest widget is
+   fine if it causes no trouble.
+7. **Multi-cursor keys**: `gb` / `gB`, `Cmd+D`, `Cmd+Shift+L`,
+   `Cmd+Option+Up/Down` and `Option+click`, as proposed.
+8. **Hot exit**: unsaved buffers survive a restart, with their cursors, and
+   their undo history as far as it can be kept ([Hot exit](#hot-exit)).
+9. **A modern editor, not a terminal one.** The Editor is a modern GUI
+   editor that keeps Vim's keys and mental model (modes, ex commands,
+   buffers, windows, tab pages); it does not reproduce Neovim or a
+   terminal. Nothing outside the text is drawn on a character grid: the
+   tab line, status lines, command line, messages and pager use DevHub's UI
+   font and are laid out as UI (a listing such as `:ls` or `:reg` is a
+   table, not space-aligned text). Monospace is only for the buffer text,
+   quoted buffer text (a register's contents) and terminal output (`:!`).
+   The core (keys, modes, commands, semantics) may follow Vim and Neovim;
+   the look must never: no Vim/Neovim-style status line, tab line,
+   messages, colours or highlight-group thinking. The look is in the line
+   of VS Code and Atom, and VS Code is the reference for every piece of
+   chrome (tabs, status bar, command input, notifications, panels, theme
+   colours).

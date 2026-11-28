@@ -53,14 +53,17 @@ orchestrator's folder.
   and the one at the old root is an ordinary row again. An orchestrator
   started with a `--root` other than the setting is the same: its folder is
   the row's while it runs.
-- **Its editor** (the root's terminal, and the Neovim in its `devhub-nvim`
-  window, for skills and `decisions.md`) is the board's **ターミナル** tab
-  (below, "ターミナル: the orchestrator's terminal"): `devhub <file>` inside
-  the root, a `devhub:file` link to a file there, and a path in a task that
-  no open Workspace holds all open there, and `Cmd+Q E` and the row's
+- **Its terminal** (the root's) is the board's **ターミナル** tab (below,
+  "ターミナル: the orchestrator's terminal"); `Cmd+Q E` and the row's
   right-click **Show Editor** show it. Neither selects the Workspace on its
   own: the person stays on the Orchestrator screen, and a click on the row
-  goes back to the board.
+  goes back to the board. **Its files** (skills, `decisions.md`):
+  `devhub <file>` inside the root, a `devhub:file` link to a file there, and
+  a path in a task that no open Workspace holds open in the board's
+  **Editor** tab (below, "Editor: the orchestrator's files"), the row's
+  Workspace's Editor (`docs/editor.md`). The orchestrator's own pane has no
+  right area to show an エディタ tab in, so the board has one. Before, these
+  opened in a Neovim DevHub drew in the root's terminal, which is gone.
 - **Restarting it**: the row's right-click, while an orchestrator runs, has
   **オーケストレーターを再起動** and **オーケストレーターをクリーン再起動…**,
   and the palette has both (`orchestrator_restart`,
@@ -1586,9 +1589,9 @@ looked through in order: each bound agent's own folder (its worktree, when it
 is on this Mac) and its Workspace's, the latest agent first, then the
 orchestrator's folder (`taskPlaces`). A click opens it in the editor of the
 open Workspace that holds it, as a `devhub:file` link does (the
-orchestrator's own folder in the Terminal tab); one in no open Workspace
-opens in the Orchestrator's own Neovim — the `devhub-nvim` window of the
-Orchestrator row's Workspace — in the Terminal tab (`openOrchestratorFile`). Its right-click menu, and
+orchestrator's own folder in the Editor tab); one in no open Workspace
+opens in the board's Editor tab, the Orchestrator row's Workspace's Editor
+(`openOrchestratorFile`). Its right-click menu, and
 every other link's, is the conversation's (`docs/agent-gui.md`, "A link's
 right-click menu"), the task's and question's URL chips included.
 
@@ -2130,36 +2133,29 @@ open is a place in Back and Forward of its own (`{ kind: "task", id }`,
 diagram as it was left — its scroll and popover included — and its ‹ is "up
 to the diagram", which is Back when it was opened from the diagram
 (`docs/window-and-pages.md`, Back and Forward). Each tab is a place too
-(`graph`, its popover `{ kind: "graph", popover }`, and `terminal`). This
+(`graph`, its popover `{ kind: "graph", popover }`, `terminal` and
+`editor`). This
 is kept for the session only; a restart starts on グラフ.
 
 ### ターミナル: the orchestrator's terminal
 
-The left pane's second tab, グラフ | ターミナル (グラフ is the default; the
-choice is kept for the session), is the terminal of the Orchestrator row's
+The left pane's second tab, Graph | Terminal | Editor (Graph is the default;
+the choice is kept for the session), is the terminal of the Orchestrator row's
 Workspace — its `ws-` tmux session, the very terminal page
 (`pane.html#ws:<id>`) that is the Workspace's editor area — laid by main over
 the board's body, under the tabs, left of the orchestrator agent's pane
 (`LayoutState.boardTerminal`, `boardTerminalRect` in
 `main/shell/windowLayout.ts`; the header is 38px in both). So everything a
-Workspace's terminal does it does here: tmux control mode, the Neovim GUI
-drawn over its panes, `devhub <file>`, copy, links.
+Workspace's terminal does it does here: tmux control mode, `devhub <file>`,
+copy, links.
 
-- **Which session.** The Workspace's, not one of its own: that session's
-  `devhub-nvim` window is where `devhub <file>` opens a file in the
-  orchestrator's folder, so a file sent to the tab is in the tab. While no
+- **Which session.** The Workspace's, not one of its own. While no
   Workspace is the row's yet (no orchestrator has run, the folder was never
   opened), choosing the tab opens `[orchestrator] root` unselected — made if
   it is missing, as Start makes it — which is the Workspace the row is anyway;
   the tab says it is opening the folder until it is there.
-- **What lands there.** `devhub <file>` inside the root (from the tab's own
-  shell, the orchestrator agent, anything), a `devhub:file` link to a file
-  there, a path in a task or escalation found in the orchestrator's folder,
-  and a path in one that no open Workspace holds (the Orchestrator's own
-  Neovim opens it by its absolute path). Each selects the row on this tab as
-  a deliberate move — a place in Back and Forward at once — and puts the keys
-  in the Neovim. A helper agent's `devhub <file>` still opens beside that
-  agent, in the right area, as any Agent's does.
+- **What lands there.** Nothing is sent to the tab any more: a file in the
+  orchestrator's folder opens in the Editor tab (below).
 - **Keys.** Choosing the tab puts the keys in the terminal — every time it
   is chosen, the tab already shown clicked again included; a click into the
   board's header or the orchestrator's pane takes them back out, and a click
@@ -2176,11 +2172,39 @@ drawn over its panes, `devhub <file>`, copy, links.
 - **Lifetime.** The page is made the first time the tab (or the Workspace's
   editor) is shown and kept, attached, while DevHub runs; the tmux session
   outlives DevHub, so after a restart the tab attaches to the same session
-  with its windows, scrollback and `devhub-nvim` Neovim where they were.
+  with its windows and scrollback where they were.
+
+### Editor: the orchestrator's files
+
+The third tab is the Orchestrator row's Workspace's Editor
+(`docs/editor.md`): the same page (`editor.html#<id>`) that is that
+Workspace's エディタ tab beside an Agent, so its buffers, windows and hot
+exit are one, laid by main where the Terminal tab lays its terminal
+(`LayoutState.boardEditor`, `boardTerminalRect`).
+
+- **What lands there.** `devhub <file>` inside the root (from the Terminal
+  tab's shell, the orchestrator agent, anything but a helper agent's pane),
+  a `devhub:file` link to a file there, a path in a task or escalation found
+  in the orchestrator's folder, and a path in one that no open Workspace
+  holds (`openOrchestratorFile`, by its absolute path). Each selects the row
+  on this tab as a deliberate move — a place in Back and Forward at once —
+  and puts the keys in the Editor, at the line (`AppController.
+  showOrchestratorEditor`). `devhub --wait` works here as anywhere
+  (`docs/editor.md`, "Opening a file from outside"). A helper agent's
+  `devhub <file>` still opens beside that agent, in the right area, as any
+  Agent's does.
+- **Keys, history, the folder.** As the Terminal tab's: choosing the tab
+  puts the keys in the Editor (`BoardTerminalKeys`, which keeps where the
+  keys are for whichever of the two tabs is shown; a click into the Editor
+  page counts as into the tab), the tab is a place of the pane's history
+  (`{ kind: "editor" }`), and with no Workspace the row's yet the folder is
+  opened for it.
+- **Lifetime.** The page is made the first time the tab (or the
+  Workspace's エディタ tab) is shown and kept while DevHub runs.
 
 The Files tab that used to be here (a read-only tree of the folder, with a
-file pushed over it and エディタで開く) is gone: the folder is a terminal
-away, and its files open in the one Neovim there is.
+file pushed over it and エディタで開く) is gone: the Editor has its own
+file tree.
 
 ### 待機: waiting in the plan
 
@@ -2465,13 +2489,20 @@ the top. A task may have several Issues.
   - **closed**: every card closed — not a hold: runnable work toward Done,
     so 放置 and `not_blocked` as any task, whose line says to have the
     member (or one the leader picks) raise the completion report
-    (`cards_closed`); no gate may be added;
+    (`cards_closed`); no gate may be added. Not while a pull request is
+    open under a closed Issue: then `pr_under_closed_issue` stands instead
+    of `not_blocked`, and no completion report is asked;
   - **otherwise** (only parked / not mine, closed ones aside): 待機, shown
     with the reason (「寝かせ中」「担当が他の人」).
   Behind its cards, as behind a gate or a predecessor, **only `not_blocked`
   is silenced**: `ci_failing`, `unresolved_comments`, `links_closed`,
   `gate_overdue`, `blocked_no_gate`, `gate.check` and their ladder still
   come.
+- **An open pull request under a closed Issue** (`openPrsUnderClosedIssues`)
+  is `pr_under_closed_issue`, whatever the task's state: fix it promptly —
+  reopen the Issue if the work goes on, or open or pick another Issue and
+  relink the pull request (`task link T <pr> --under <issue>`). The Issue
+  stays a closed card for every other rule (gates included).
 - **On the board** the task's details show the tree: Issue rows with their
   pull requests nested, then the top-level pull requests; `task link` and
   `task unlink` print it (`cards:`).

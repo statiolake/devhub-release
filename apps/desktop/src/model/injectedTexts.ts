@@ -143,6 +143,12 @@ export const INJECTED_TEXTS = {
     placeholders: ["ID", "WHO"],
     text: "not_blocked: カードがすべて閉じたが未完了。{WHO}完了報告 (escalation new --review) を上げさせる (担当がいなければ選んで付ける: agent resume %{ID} / agent new --task {ID})。解決: 承認された完了報告で task done {ID}",
   },
+  pr_under_closed_issue: {
+    about:
+      "to the leader: an open pull request is under a closed Issue of a task ({ID}: the task; {PAIRS}: `PR #N (Issue #M)`, joined)",
+    placeholders: ["ID", "PAIRS"],
+    text: "pr_under_closed_issue: 閉じた Issue の下に開いた PR がある ({PAIRS})。担当に (いなければ付けて: agent resume %{ID} / agent new --task {ID}) すぐ直させる: Issue の状態を見直す (続くなら reopen) か、別の Issue を立てるか選んで PR を付け替える (task link {ID} <pr> --under <issue>)。この間は完了報告を求めない。解決: PR が閉じるか、開いた Issue の下に移る",
+  },
   background_wait: {
     about:
       "to a leader session found waiting on its background work ({SECONDS}: how long)",

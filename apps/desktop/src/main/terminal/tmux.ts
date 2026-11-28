@@ -94,27 +94,13 @@ import { requiredTerminalSet, workspaceTarget } from "./ports.js";
 import type { PaneSample } from "./paneActivity.js";
 import { failureText } from "../../model/wire.js";
 import {
-	NVIM_OVERLAY_OPTION,
-	NVIM_SOCKET_OPTION,
-	NVIM_SHIM_FACTS_FILE,
-	NVIM_SHIM_KEYS_FILE,
-	NVIM_SHIM_VARIABLE,
-	NVIM_SHIM_ZSH_DIRECTORY,
-	INSTALL_NEOVIM_SHIM_SH,
+	PANE_TOOLS_VARIABLE,
+	PANE_TOOLS_ZSH_DIRECTORY,
 	paneTmuxScript,
+	paneToolsZshenv,
 	USER_ZDOTDIR_VARIABLE,
-	neovimShimFacts,
-	neovimShimKeys,
-	neovimShimZshenv,
-} from "../editor/terminalNeovimShim.js";
-import {
-	CLIPBOARD_TOOLS,
-	clipboardShimScript,
-} from "../editor/terminalClipboardShims.js";
-import {
-	isClientKeyName,
-	SOCKET_FORMAT as NEOVIM_SOCKET_FORMAT,
-} from "../editor/terminalNeovims.js";
+} from "./paneTools.js";
+import { CLIPBOARD_TOOLS, clipboardShimScript } from "./clipboardShims.js";
 
 const PROTOCOL_OPTION = "@devhub-protocol";
 const PROTOCOL_VALUE = "1";
@@ -605,14 +591,8 @@ export function agentSessionName(agentId: string): string {
 export const terminalSessionName = (terminalId: string): string =>
 	`tm-${terminalId}`;
 
-/**
- * A pane's foreground command, as DevHub reads it: `nvim` while DevHub's
- * `nvim` runs there (`@devhub-nvim`, `editor/terminalNeovimShim.ts`). That
- * script is a `sh` waiting on Neovim, and `sh` would read as an idle shell —
- * to the Sidebar's activity, and to a close that asks before it kills a pane
- * with work in it.
- */
-const PANE_COMMAND = `#{?${NVIM_SOCKET_OPTION},nvim,#{pane_current_command}}`;
+/** A pane's foreground command, as DevHub reads it. */
+const PANE_COMMAND = "#{pane_current_command}";
 
 export function workspaceDigest(root: string): string {
 	return createHash("sha256").update(root, "utf8").digest("hex");
@@ -1474,18 +1454,15 @@ export interface TmuxTerminalRuntimeOptions {
 	 */
 	readonly paneBinDirectory?: string;
 	/**
-	 * Where DevHub's `nvim` goes on this machine (`terminalNeovimShim.ts`),
-	 * and whether it is wanted now (`[general] neovim_terminal_overlay`).
-	 * While it is, and once it has been written, its directory goes in front
-	 * of every pane's PATH, before `paneBinDirectory`.
+	 * Where the pane tools go on this machine (`paneTools.ts`): DevHub's
+	 * `tmux` and the clipboard tools. Once they have been written, the
+	 * directory goes in front of every pane's PATH, before
+	 * `paneBinDirectory`.
 	 */
-	readonly neovimShim?: {
-		readonly directory: string;
-		readonly wanted: () => boolean;
-	};
+	readonly paneTools?: { readonly directory: string };
 	/**
 	 * The control socket DevHub answers on here, for the clipboard tools
-	 * beside the `nvim` on this Mac (`terminalClipboardShims.ts`). On a host
+	 * among the pane tools on this Mac (`clipboardShims.ts`). On a host
 	 * they run the `devhub` in `paneBinDirectory`, which names its own.
 	 */
 	readonly controlSocketPath?: string;
@@ -1655,118 +1632,6 @@ export interface TmuxOutput extends CommandOutput {
 }
 
 /**
- * A tmux client's name as `#{client_name}` gives it: a control client's
- * `client-<pid>`, or a tty's path.
- */
-const CLIENT_NAME = /^[A-Za-z0-9_./-]{1,128}$/u;
-
-/** A tmux pane id, which is the only target DevHub addresses a pane by. */
-const PANE_ID = /^%[0-9]+$/u;
-
-/**
- * `new-window` in a session, at its next free index, in `root`, running
- * `argv` directly (several arguments are exec'd, not handed to a shell), and
- * printing the new pane's id. `--` ends tmux's own options, so a program
- * whose path starts with `-` is still the program.
- */
-export function editorWindowArgs(
-	session: string,
-	root: string,
-	argv: readonly string[],
-): readonly string[] {
-	return [
-		"new-window",
-		// Not selected here: a file's open selects it once the file is in it
-		// (`showEditorPane`), so a failed start leaves the person where they were.
-		"-d",
-		// The session's first window, always (`editorWindowHooksArgs` keeps
-		// it there): its index, and prefix+number, never change.
-		"-b",
-		"-n",
-		"devhub-nvim",
-		"-P",
-		"-F",
-		"#{pane_id}",
-		"-t",
-		`${session}:^`,
-		"-c",
-		root,
-		"--",
-		...argv,
-	];
-}
-
-/** The slot of the `window-linked` hook DevHub keeps in a Workspace's session. */
-export const EDITOR_FIRST_HOOK = "window-linked[97]";
-
-/**
- * The `devhub-nvim` window kept to its one pane and its first place, by
- * hooks scoped to it and to its Workspace's own (`ws-`) session — never the
- * server's globals, so the person's tmux config is not touched:
- *
- * - a window hook, `window-layout-changed` (it fires for a split, a
- *   `join-pane` or `move-pane` into it, by key or by command): every pane
- *   but the editor's is broken out into a window of its own at once — the
- *   one the person made active (their split) is selected there, others go
- *   unselected — so the split still happens, only not in the editor's
- *   window, and the window is never left with panes once Neovim exits;
- * - a session hook, `window-linked` in its own slot (`EDITOR_FIRST_HOOK`,
- *   so starting a new Neovim replaces it rather than adding one): a window
- *   linked in before it (`new-window -b`, `move-window`, `link-window`)
- *   moves the editor's back to the front. A new window otherwise takes the
- *   next free index after it; the person's `base-index` and
- *   `renumber-windows` work as ever.
- */
-export function editorWindowHooksArgs(
-	session: string,
-	paneId: string,
-): readonly string[] {
-	const breakOut = `#{P:#{?#{!=:#{pane_id},${paneId}},break-pane #{?pane_active,,-d }-s #{pane_id} ; ,}}`;
-	return [
-		"set-hook",
-		"-w",
-		"-t",
-		paneId,
-		"window-layout-changed",
-		`if -F '#{!=:#{window_panes},1}' "run -C -t ${paneId} '${breakOut}'"`,
-		";",
-		"set-hook",
-		"-t",
-		`${session}:`,
-		EDITOR_FIRST_HOOK,
-		`if -F -t ${paneId} '#{?window_start_flag,0,1}' 'move-window -b -s ${paneId} -t ${session}:^'`,
-	];
-}
-
-/**
- * The `devhub-nvim` window made the one its session shows, with its pane
- * active, and its pane naming its Neovim's socket (`@devhub-nvim`), so the
- * terminal draws DevHub's GUI over it (`editor/terminalNeovims.ts`) exactly
- * as it does over a pane's `nvim`.
- */
-export function showEditorPaneArgs(
-	paneId: string,
-	socketPath: string,
-): readonly string[] {
-	return [
-		"set-option",
-		"-p",
-		"-t",
-		paneId,
-		NVIM_SOCKET_OPTION,
-		socketPath,
-		";",
-		"select-window",
-		"-t",
-		paneId,
-		";",
-		"select-pane",
-		"-t",
-		paneId,
-	];
-}
-
-/**
  * One client queue that states each variable in the server's global
  * environment. Values travel as argv, never through a config file, so nothing
  * in them is parsed by tmux — except a trailing `;`, which tmux reads as the
@@ -1798,10 +1663,10 @@ export class TmuxTerminalRuntime {
 	private readonly userTmuxConfigSource: string;
 	private readonly host: Runtime;
 	private readonly paneBinDirectory: string | undefined;
-	private readonly neovimShim: TmuxTerminalRuntimeOptions["neovimShim"];
-	/** DevHub's `nvim` written on this machine, once (`ensureNeovimShim`). */
-	private neovimShimWritten: Promise<boolean> | undefined;
-	private neovimShimReady = false;
+	private readonly paneTools: TmuxTerminalRuntimeOptions["paneTools"];
+	/** The pane tools written on this machine, once (`ensurePaneTools`). */
+	private paneToolsWritten: Promise<boolean> | undefined;
+	private paneToolsReady = false;
 	private readonly controlSocketPath: string | undefined;
 	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<SocketName, Promise<Inventory>>();
@@ -1851,7 +1716,7 @@ export class TmuxTerminalRuntime {
 		this.userTmuxConfigSource = options.userTmuxConfigSource ?? "/dev/null";
 		this.host = options.host ?? localRuntime();
 		this.paneBinDirectory = options.paneBinDirectory;
-		this.neovimShim = options.neovimShim;
+		this.paneTools = options.paneTools;
 		this.controlSocketPath = options.controlSocketPath;
 		this.themeEnvironment = options.themeEnvironment ?? (() => ({}));
 	}
@@ -2129,7 +1994,7 @@ export class TmuxTerminalRuntime {
 	 * Say the colour theme again to a server that is running, after it
 	 * changed: `set-environment -g`, so every pane made from now on — in any
 	 * session — inherits it. Programs already running keep the environment
-	 * they started with; the theme file and the managed Neovim's event are
+	 * they started with; the theme file is
 	 * how those learn (`docs/window-and-pages.md`, Terminal programs).
 	 *
 	 * No server is started for this, and one that is not DevHub's is left
@@ -2219,7 +2084,7 @@ export class TmuxTerminalRuntime {
 		cancel: CancellationToken,
 	): Promise<readonly SessionInfo[]> {
 		// Before any session is made: its panes' PATH is stated as it is.
-		await this.ensureNeovimShim();
+		await this.ensurePaneTools();
 		const deadline = OperationDeadline.in(this.timeoutMs);
 		await this.ensureVersion(socket, cancel, deadline);
 		// The bring-up's own read of the server is the listing this goes on:
@@ -2355,7 +2220,7 @@ export class TmuxTerminalRuntime {
 		cancel = new CancellationToken(),
 	): Promise<PaneTerminalPane> {
 		// Before the session: its PATH is stated as it is created.
-		await this.ensureNeovimShim();
+		await this.ensurePaneTools();
 		const release = await this.gate.acquireOperation(cancel);
 		try {
 			const socket = this.socket();
@@ -2550,168 +2415,6 @@ export class TmuxTerminalRuntime {
 		} finally {
 			release();
 		}
-	}
-
-	/**
-	 * Start `argv` in a new window of a Workspace's own (`ws-`) session, made
-	 * first when it is not there: its `devhub-nvim` window, the managed
-	 * Neovim files DevHub opens go to (`editor/managedNeovim.ts`). A window
-	 * and not a split, so the editor has the whole terminal and the person's
-	 * layout is left alone. Answers the new pane's id (`%12`).
-	 */
-	async openEditorWindow(
-		target: WorkspaceTerminalTarget,
-		argv: readonly string[],
-		cancel = new CancellationToken(),
-	): Promise<string> {
-		if (argv.length === 0 || argv.some((part) => part.includes("\0"))) {
-			throw portFailure("failed");
-		}
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const socket = this.socket();
-			const workspace = workspaceTarget(
-				target.machine,
-				target.workspaceId,
-				target.root,
-			);
-			await this.ensureSyncOnSocket(socket, workspace, cancel);
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			const sessions = await this.listSessions(socket, cancel, deadline);
-			const session = this.targetIdentity(workspace, sessions).sessionName;
-			const output = await this.runTmux(
-				socket,
-				editorWindowArgs(session, target.root, argv),
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!output.success) throw output.refusal();
-			const paneId = output.stdout.toString("utf8").trim();
-			if (!PANE_ID.test(paneId)) {
-				throw shapeFailure("new-window answered with no pane id");
-			}
-			// One pane, the first place: kept so by hooks of its own.
-			const hooks = await this.runTmux(
-				socket,
-				editorWindowHooksArgs(session, paneId),
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!hooks.success) throw hooks.refusal();
-			return paneId;
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * Whether `paneId` is one of a Workspace's own panes, and running: `gone`
-	 * when it is not a pane of that Workspace's marked session at all (closed,
-	 * or never its), `dead` when it is but its program exited and
-	 * `remain-on-exit` kept it.
-	 */
-	async editorPaneState(
-		target: WorkspaceTerminalTarget,
-		paneId: string,
-		cancel = new CancellationToken(),
-	): Promise<"alive" | "dead" | "gone"> {
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const pane = await this.workspacePaneUnlocked(target, paneId, cancel);
-			if (pane === undefined) return "gone";
-			return pane.dead ? "dead" : "alive";
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * Show a Workspace's `devhub-nvim` pane: its window selected, the pane
-	 * active, its Neovim's socket named for the overlay (`showEditorPaneArgs`).
-	 * Answers the pane's state as the lookup before it read it
-	 * (`editorPaneState`): a pane that is not running is not shown, and
-	 * whoever asked learns it without asking again.
-	 */
-	async showEditorPane(
-		target: WorkspaceTerminalTarget,
-		paneId: string,
-		socketPath: string,
-		cancel = new CancellationToken(),
-	): Promise<"alive" | "dead" | "gone"> {
-		return this.onWorkspacePane(
-			target,
-			paneId,
-			showEditorPaneArgs(paneId, socketPath),
-			cancel,
-			{ running: true },
-		);
-	}
-
-	/** Kill one of a Workspace's panes. One already gone is not a failure. */
-	async killEditorPane(
-		target: WorkspaceTerminalTarget,
-		paneId: string,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		await this.onWorkspacePane(
-			target,
-			paneId,
-			["kill-pane", "-t", paneId],
-			cancel,
-		);
-	}
-
-	/**
-	 * Run a command on a pane once it is read back, in the same held permit,
-	 * as one of this Workspace's: a pane id is only unique on its server, and
-	 * acting on another session's pane cannot be taken back.
-	 */
-	private async onWorkspacePane(
-		target: WorkspaceTerminalTarget,
-		paneId: string,
-		args: readonly string[],
-		cancel: CancellationToken,
-		// Only on a pane whose program is running, not one `remain-on-exit` kept.
-		only: { readonly running: boolean } = { running: false },
-	): Promise<"alive" | "dead" | "gone"> {
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const pane = await this.workspacePaneUnlocked(target, paneId, cancel);
-			if (pane === undefined) return "gone";
-			const state = pane.dead ? "dead" : "alive";
-			if (only.running && state === "dead") return state;
-			const output = await this.runTmux(
-				this.socket(),
-				args,
-				this.contextHome,
-				cancel,
-				OperationDeadline.in(this.timeoutMs),
-			);
-			if (!output.success) throw output.refusal();
-			return state;
-		} finally {
-			release();
-		}
-	}
-
-	private async workspacePaneUnlocked(
-		target: WorkspaceTerminalTarget,
-		paneId: string,
-		cancel: CancellationToken,
-	): Promise<MarkedPane | undefined> {
-		if (!PANE_ID.test(paneId)) return undefined;
-		const panes = await this.markedPanesOn(
-			this.socket(),
-			cancel,
-			OperationDeadline.in(this.timeoutMs),
-			parseWorkspacePanes,
-		);
-		return panes.find(
-			(pane) =>
-				pane.paneId === paneId && pane.workspaceId === target.workspaceId,
-		);
 	}
 
 	/**
@@ -4045,17 +3748,17 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * What a session made before DevHub's `nvim` was wanted — by an older
+	 * What a session made before the pane tools were written — by an older
 	 * build, or a server that outlived DevHub — is given now, so a pane made
 	 * in it from here on (a window or split from tmux's own keys among them)
-	 * has DevHub's `nvim` as a pane DevHub makes would: the shim's variables
-	 * and zsh's `ZDOTDIR`, and the PATH with its directory in front. tmux
+	 * has them as a pane DevHub makes would: their variable and zsh's
+	 * `ZDOTDIR`, and the PATH with their directory in front. tmux
 	 * gives a pane made by an attached client the session's PATH (the
 	 * client's only for a session it is creating), so the session states it.
 	 * A shell already running in such a pane keeps what it started with.
 	 */
 	private paneEnvironmentForExistingSession(): Record<string, string> {
-		const shim = this.neovimShimEnvironment();
+		const shim = this.paneToolsEnvironment();
 		if (Object.keys(shim).length === 0) return {};
 		const path = this.tmuxEnvironment()["PATH"];
 		return {
@@ -4079,22 +3782,22 @@ export class TmuxTerminalRuntime {
 				spec.workspaceId,
 				spec.agentId,
 			),
-			...this.neovimShimEnvironment(),
+			...this.paneToolsEnvironment(),
 		};
 	}
 
 	/**
-	 * While DevHub's `nvim` is wanted and written: where it is, and zsh
-	 * pointed at the file that keeps it first on the PATH
-	 * (`neovimShimZshenv`), with the `ZDOTDIR` it is to give back.
+	 * Once the pane tools are written: where they are, and zsh pointed at
+	 * the file that keeps them first on the PATH (`paneToolsZshenv`), with
+	 * the `ZDOTDIR` it is to give back.
 	 */
-	private neovimShimEnvironment(): Record<string, string> {
-		const shim = this.neovimShim;
-		if (!this.neovimShimReady || shim?.wanted() !== true) return {};
+	private paneToolsEnvironment(): Record<string, string> {
+		const shim = this.paneTools;
+		if (!this.paneToolsReady || shim === undefined) return {};
 		const userZdotdir = this.context.environment["ZDOTDIR"];
 		return {
-			[NVIM_SHIM_VARIABLE]: shim.directory,
-			ZDOTDIR: join(shim.directory, NVIM_SHIM_ZSH_DIRECTORY),
+			[PANE_TOOLS_VARIABLE]: shim.directory,
+			ZDOTDIR: join(shim.directory, PANE_TOOLS_ZSH_DIRECTORY),
 			...(userZdotdir === undefined
 				? {}
 				: { [USER_ZDOTDIR_VARIABLE]: userZdotdir }),
@@ -4102,15 +3805,16 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * The PATH a pane DevHub creates gets: DevHub's `nvim` and `tmux` in front
-	 * on every machine (`ensureNeovimShim`), and on a host DevHub's own
+	 * The PATH a pane DevHub creates gets: the pane tools (DevHub's `tmux`,
+	 * the clipboard tools) in front on every machine (`ensurePaneTools`), and
+	 * on a host DevHub's own
 	 * `devhub` after them.
 	 *
 	 * The `tmux` is not a preference. The pane is in DevHub's server, and a
 	 * `tmux` found further down the PATH — a host's own, Ubuntu's 3.4 — is a
 	 * client of another version talking to it. The binary's own directory
 	 * would not stay first through a person's startup files; the shim's is
-	 * kept first by zsh's hook (`neovimShimZshenv`), so it is there.
+	 * kept first by zsh's hook (`paneToolsZshenv`), so it is there.
 	 *
 	 * No `devhub` on the machine DevHub runs on: here `devhub` is whatever the
 	 * person installed on their own PATH, and putting a second one ahead of it
@@ -4143,9 +3847,7 @@ export class TmuxTerminalRuntime {
 	 */
 	private panePath(base: string | undefined): string | undefined {
 		const directories = [
-			this.neovimShimReady && this.neovimShim?.wanted() === true
-				? this.neovimShim.directory
-				: undefined,
+			this.paneToolsReady ? this.paneTools?.directory : undefined,
 			this.paneBinDirectory,
 		].filter((directory) => directory !== undefined);
 		if (directories.length === 0) return undefined;
@@ -4154,115 +3856,56 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
-	 * Write DevHub's `nvim` and `tmux` on this machine, if they are wanted and
-	 * not written yet; whether DevHub's `nvim` is there.
-	 *
-	 * The `tmux` (`paneTmuxScript`) goes first, whatever becomes of the
-	 * `nvim`: it is what makes a pane's `tmux` — and a binding's, a popup's —
-	 * DevHub's own rather than the PATH's, and from then on the directory is
-	 * in front of every pane's PATH (`panePath`). The `nvim` runs DevHub's
-	 * Neovim, so that is asked for first (on a host, delivered then). A
-	 * machine that has none is logged, any `nvim` an earlier start left there
-	 * is removed, and its panes run whatever `nvim` the person has; it is
-	 * tried again for the next session. A directory DevHub cannot write is
-	 * logged and tried again too.
+	 * Write the pane tools on this machine, if they are not written yet:
+	 * DevHub's `tmux` (`paneTmuxScript`) — what makes a pane's `tmux`, and a
+	 * binding's, a popup's, DevHub's own rather than the PATH's — the
+	 * clipboard tools, and zsh's `.zshenv`; whether they are there. From then
+	 * on the directory is in front of every pane's PATH (`panePath`). The
+	 * `nvim` an older DevHub put in this directory, with its two files, is
+	 * removed: a shell started before still has the directory on its PATH,
+	 * and `nvim` there is to be the person's own. A directory DevHub cannot
+	 * write is logged and tried again for the next session.
 	 */
-	async ensureNeovimShim(): Promise<boolean> {
-		const shim = this.neovimShim;
-		if (shim === undefined || !shim.wanted()) return false;
+	async ensurePaneTools(): Promise<boolean> {
+		const shim = this.paneTools;
+		if (shim === undefined) return false;
 		if (this.tmux.kind === "unavailable") return false;
-		this.neovimShimWritten ??= (async () => {
+		this.paneToolsWritten ??= (async () => {
 			try {
-				if (!this.neovimShimReady) {
-					await this.host.makeDirectory(
-						join(shim.directory, NVIM_SHIM_ZSH_DIRECTORY),
-					);
-					await this.host.writeTextFile(
-						join(shim.directory, NVIM_SHIM_ZSH_DIRECTORY, ".zshenv"),
-						neovimShimZshenv(),
-						0o644,
-					);
-					const clipboard = await this.writeClipboardShims(shim.directory);
-					await this.host.writeTextFile(
-						join(shim.directory, "tmux"),
-						paneTmuxScript(
-							this.tmuxPath(),
-							clipboard ? join(shim.directory, "pbpaste") : undefined,
-						),
-						0o755,
-					);
-					this.neovimShimReady = true;
-				}
-				const nvim = await this.host.neovimProgram();
-				if (nvim.kind === "unavailable") {
-					console.error(
-						`[devhub] DevHub's nvim is not on panes${this.where}: ${nvim.reason}`,
-					);
-					await this.host.removeTree(join(shim.directory, "nvim"));
-					this.neovimShimWritten = undefined;
-					return false;
-				}
-				// The `nvim` is the `devhub` command, copied (`cli/nvim.go`); its
-				// facts and its tty reader beside it, written first, so a copy is
-				// never there without them.
-				const devhub = await this.host.devhubProgram();
-				if (devhub.kind === "unavailable") {
-					console.error(
-						`[devhub] DevHub's nvim is not on panes${this.where}: ${devhub.reason}`,
-					);
-					await this.host.removeTree(join(shim.directory, "nvim"));
-					this.neovimShimWritten = undefined;
-					return false;
-				}
-				await this.host.writeTextFile(
-					join(shim.directory, NVIM_SHIM_KEYS_FILE),
-					neovimShimKeys(),
-					0o644,
+				await this.host.makeDirectory(
+					join(shim.directory, PANE_TOOLS_ZSH_DIRECTORY),
 				);
 				await this.host.writeTextFile(
-					join(shim.directory, NVIM_SHIM_FACTS_FILE),
-					neovimShimFacts(
-						{
-							nvim: nvim.path,
-							tmux: this.tmuxPath(),
-							sessionPrefixes: [terminalSessionName(""), "ws-"],
-						},
-						shim.directory,
+					join(shim.directory, PANE_TOOLS_ZSH_DIRECTORY, ".zshenv"),
+					paneToolsZshenv(),
+					0o644,
+				);
+				const clipboard = await this.writeClipboardShims(shim.directory);
+				await this.host.writeTextFile(
+					join(shim.directory, "tmux"),
+					paneTmuxScript(
+						this.tmuxPath(),
+						clipboard ? join(shim.directory, "pbpaste") : undefined,
 					),
-					0o644,
+					0o755,
 				);
-				const copied = await this.host.exec({
-					argv: [
-						"/bin/sh",
-						"-c",
-						INSTALL_NEOVIM_SHIM_SH,
-						"sh",
-						devhub.path,
-						shim.directory,
-					],
-					deadline: OperationDeadline.in(this.timeoutMs),
-					cancel: new CancellationToken(),
-					limits: TMUX_LIMITS,
-				});
-				if (copied.code !== 0) {
-					throw new Error(
-						`${devhub.path} could not be copied to ${join(shim.directory, "nvim")}: ${copied.stderr.toString("utf8").trim()}`,
-					);
-				}
+				for (const stale of ["nvim", "nvim-shim.json", "nvim-keys.lua"])
+					await this.host.removeTree(join(shim.directory, stale));
+				this.paneToolsReady = true;
 				return true;
 			} catch (failure: unknown) {
 				console.error(
-					`[devhub] DevHub's nvim and tmux could not be written${this.where}: ${failureText(failure)}`,
+					`[devhub] DevHub's pane tools could not be written${this.where}: ${failureText(failure)}`,
 				);
-				this.neovimShimWritten = undefined;
+				this.paneToolsWritten = undefined;
 				return false;
 			}
 		})();
-		return this.neovimShimWritten;
+		return this.paneToolsWritten;
 	}
 
 	/**
-	 * The clipboard tools beside DevHub's `nvim` (`terminalClipboardShims.ts`):
+	 * The clipboard tools among the pane tools (`clipboardShims.ts`):
 	 * on a host, its `devhub` (`paneBinDirectory`); here, this Mac's `devhub`
 	 * binary on the app's control socket. Whether they were written: a
 	 * machine without the `devhub` command has none, and its panes keep
@@ -4303,169 +3946,6 @@ export class TmuxTerminalRuntime {
 			);
 		}
 		return true;
-	}
-
-	/**
-	 * One reading of a terminal's session for the Neovims drawn over its
-	 * panes (`editor/terminalNeovims.ts`): an Agent terminal's `tm-`
-	 * session, by its id, or a Workspace's `ws-` one. Every pane's id and
-	 * `@devhub-nvim`. The overlay's server option is stated in the same
-	 * queue, so a server started since is told too. `undefined`: no such
-	 * session (yet, or any more).
-	 */
-	async terminalNeovimReading(
-		terminal:
-			| { readonly terminalId: string }
-			| { readonly workspace: WorkspaceTerminalTarget },
-		announce: boolean,
-		cancel = new CancellationToken(),
-	): Promise<string | undefined> {
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const socket = this.socket();
-			const deadline = OperationDeadline.in(this.timeoutMs);
-			const name =
-				"workspace" in terminal
-					? await this.workspaceSessionOf(terminal.workspace, cancel, deadline)
-					: terminalSessionName(terminal.terminalId);
-			if (name === undefined) return undefined;
-			const session = `=${name}`;
-			const output = await this.runTmux(
-				socket,
-				[
-					...(announce
-						? ["set-option", "-g", NVIM_OVERLAY_OPTION, "1", ";"]
-						: []),
-					"list-panes",
-					"-s",
-					"-t",
-					session,
-					"-F",
-					NEOVIM_SOCKET_FORMAT,
-				],
-				this.contextHome,
-				cancel,
-				deadline,
-			);
-			if (!output.success) {
-				if ("workspace" in terminal) {
-					this.workspaceSessions.delete(terminal.workspace.workspaceId);
-				}
-				return undefined;
-			}
-			return output.stdout.toString("utf8");
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * Which session is a Workspace's (`ws-`, by its root's digest), found
-	 * once and kept until a reading of it fails; `undefined` while it has
-	 * none. Read several times a second while it is on screen, so the list
-	 * of sessions is not.
-	 */
-	private readonly workspaceSessions = new Map<string, string>();
-
-	private async workspaceSessionOf(
-		target: WorkspaceTerminalTarget,
-		cancel: CancellationToken,
-		deadline: OperationDeadline,
-	): Promise<string | undefined> {
-		const known = this.workspaceSessions.get(target.workspaceId);
-		if (known !== undefined) return known;
-		const sessions = await this.listSessions(this.socket(), cancel, deadline);
-		const identity = this.targetIdentity(
-			workspaceTarget(target.machine, target.workspaceId, target.root),
-			sessions,
-		);
-		if (!sessions.some((session) => session.name === identity.sessionName)) {
-			return undefined;
-		}
-		this.workspaceSessions.set(target.workspaceId, identity.sessionName);
-		return identity.sessionName;
-	}
-
-	/** The overlay is off: a `nvim` started from now on is the person's TUI. */
-	async clearNeovimOverlay(cancel = new CancellationToken()): Promise<void> {
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			await this.runTmux(
-				this.socket(),
-				["set-option", "-gu", NVIM_OVERLAY_OPTION],
-				this.contextHome,
-				cancel,
-				OperationDeadline.in(this.timeoutMs),
-			);
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * What an overlay asks of tmux: make its pane the active one (a click
-	 * into a Neovim on another pane). The target is a pane id a reading gave.
-	 */
-	async selectNeovimPane(
-		paneId: string,
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		if (!PANE_ID.test(paneId)) throw portFailure("failed");
-		const args = ["select-pane", "-t", paneId];
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const output = await this.runTmux(
-				this.socket(),
-				args,
-				this.contextHome,
-				cancel,
-				OperationDeadline.in(this.timeoutMs),
-			);
-			if (!output.success) throw output.refusal();
-		} finally {
-			release();
-		}
-	}
-
-	/**
-	 * Keys through a client's key tables, as that client would send them
-	 * (`send-keys -K -c`): tmux's prefix typed in a Neovim drawn over a pane,
-	 * which its terminal's page could not type itself
-	 * (`TerminalNeovims.untyped`). The client is DevHub's control client on
-	 * the session, as its page names it; the keys are tmux key names.
-	 */
-	async typeClientKeys(
-		client: string,
-		keys: readonly string[],
-		cancel = new CancellationToken(),
-	): Promise<void> {
-		if (!CLIENT_NAME.test(client) || !keys.every(isClientKeyName)) {
-			throw portFailure("failed");
-		}
-		// A lone `;` ends a tmux command: escaped, it is the key.
-		const args = [
-			"send-keys",
-			"-K",
-			"-c",
-			client,
-			"--",
-			...keys.map((key) =>
-				key.endsWith(";") ? `${key.slice(0, -1)}\\;` : key,
-			),
-		];
-		const release = await this.gate.acquireOperation(cancel);
-		try {
-			const output = await this.runTmux(
-				this.socket(),
-				args,
-				this.contextHome,
-				cancel,
-				OperationDeadline.in(this.timeoutMs),
-			);
-			if (!output.success) throw output.refusal();
-		} finally {
-			release();
-		}
 	}
 
 	/** Answers the session list, read back in the same client as the create. */

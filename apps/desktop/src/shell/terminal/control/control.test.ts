@@ -13,7 +13,7 @@ import {
   plainBorders,
   popupGround,
 } from "./paneGrids";
-import { resolveColors } from "../../neovim/painter";
+import { resolveColors } from "../../grid/painter";
 
 const key = (k: string, code = "", mods: Partial<KeyLike> = {}): KeyLike => ({
   key: k,
@@ -303,8 +303,6 @@ describe("a popup's ground", () => {
       0x0000ff,
       ground,
     ]);
-    // Its page frames it: no panel of the painter's round it.
-    expect(paneBoxes(view).find((b) => b.grid === 1)?.bare).toBe(true);
   });
 });
 

@@ -24,6 +24,7 @@
   },
   "include": [
     "src/shell",
+    "src/editor",
     "src/settings",
     "src/taskManager",
     "src/tokenManager",

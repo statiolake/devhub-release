@@ -49,6 +49,7 @@ const TABS = [
   { tab: "terminal", label: "Terminal" },
   { tab: "browser", label: "Browser" },
   { tab: "review", label: "Review" },
+  { tab: "editor", label: "Editor" },
 ] as const;
 
 export function SideApp() {

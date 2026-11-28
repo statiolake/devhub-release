@@ -300,8 +300,6 @@ export interface AppAppearanceWire {
 	readonly terminalFontThicken: boolean;
 	/** A multiplier on wheel and trackpad scrolling. See `AppearanceConfig`. */
 	readonly terminalScrollSensitivity: number;
-	/** `[appearance] editor_fast_scroll_speed` (lines/s). See `AppearanceConfig`. */
-	readonly editorFastScrollSpeed: number;
 	readonly terminalMargin: number;
 	readonly terminalTheme: TerminalThemeWire;
 	/**
@@ -501,14 +499,6 @@ export type AppErrorCodeWire =
 	 */
 	| "usage_unreadable"
 	/**
-	 * Your Neovim setup could not be brought to an SSH host in full
-	 * (`main/runtime/carryHost.ts`): the sync failed, or it worked and the
-	 * host lacks something — a language server, a tool, a plugin's own build
-	 * step that failed there. Its own code because the editor still runs
-	 * there; what is said is what is missing. Said once per sync.
-	 */
-	| "neovim_config_incomplete"
-	/**
 	 * `Cmd+Q V` on a Workspace with no Agent: a terminal is an Agent's own
 	 * (`model/agentTerminal.ts`), so there is none to show. Said, so the chord
 	 * is not a key that silently did nothing.
@@ -600,8 +590,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	state_migrated: "DevHub updated its saved Workspaces for this version.",
 	input_source_unavailable:
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
-	neovim_config_incomplete:
-		"Your Neovim config is on the host, but something is missing there.",
 	usage_unreadable:
 		"DevHub could not read a CLI's usage limits. It tries again at the next reading.",
 	terminal_needs_agent:
@@ -711,7 +699,12 @@ export type OrchestratorPlaceWire =
 	/** A task's full page, over the diagram (開く, a `devhub:` link). */
 	| { readonly kind: "task"; readonly id: number }
 	/** The Terminal tab: the Orchestrator row's Workspace's terminal. */
-	| { readonly kind: "terminal" };
+	| { readonly kind: "terminal" }
+	/**
+	 * The Editor tab: the Orchestrator row's Workspace's Editor
+	 * (`docs/editor.md`), where its files open.
+	 */
+	| { readonly kind: "editor" };
 
 /**
  * The model's word on the Orchestrator pane, in the snapshot.
@@ -991,7 +984,7 @@ export interface AppSnapshotWire {
 	 */
 	readonly visibleSide?: {
 		readonly workspaceId: string;
-		readonly tab: "terminal" | "browser" | "review";
+		readonly tab: "terminal" | "browser" | "review" | "editor";
 	};
 	/** The keyboard is in that right area. */
 	readonly sideFocus?: true;
@@ -1352,7 +1345,7 @@ export interface WorkspaceWire {
 	 */
 	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
-	readonly sideTab?: "browser" | "review";
+	readonly sideTab?: "browser" | "review" | "editor";
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`

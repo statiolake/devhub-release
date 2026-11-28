@@ -1,0 +1,398 @@
+/**
+ * What the Electron test (`test/editor/editor-under-electron.mjs`) reads
+ * and drives: `window.devhubEditorProbe`. It reaches the current window's
+ * editor and engine through the controller, and changes the session only
+ * by its steps, as a command would.
+ */
+
+import { positionAtWantX } from "../core/change";
+import type { CursorPlaces, Pos } from "../core/types";
+import { comparePos } from "../core/types";
+import { selectionsToPlaces } from "../monaco/buffer";
+import { editorWorkersStarted, monaco } from "../monaco/load";
+import { OWN_CARETS } from "../monaco/view";
+import { bufferName, currentWindowId, ok } from "../session/model";
+import { openPath } from "../session/open";
+import { nextTab, tabNew } from "../session/tabs";
+import { closeWindow, splitWindow, type Side } from "../session/windows";
+import type { EditorController } from "./controller";
+import type { FileTree } from "./fileTree/tree";
+import { itemKey } from "./picker/model";
+import type { Pickers } from "./picker/pickers";
+
+export interface ProbeOptions {
+  readonly controller: EditorController;
+  readonly tree: FileTree;
+  readonly pickers: Pickers;
+  readonly page: HTMLElement;
+  readonly errors: readonly string[];
+  readonly cspViolations: readonly string[];
+  readonly firstBackground: () => string | undefined;
+  readonly background: () => string | undefined;
+  /** The control for the no-leak test: Monaco with no listener in front. */
+  readonly listen: (on: boolean) => void;
+}
+
+function sortedPlaces(
+  positions: readonly (readonly [number, number])[],
+): CursorPlaces {
+  const cursors = positions.map(([lineNumber, column]) => {
+    const p = { lineNumber, column };
+    return { head: p, anchor: p };
+  });
+  const primary = cursors[0];
+  const sorted = [...cursors].sort((a, b) => comparePos(a.head, b.head));
+  return { cursors: sorted, primary: sorted.indexOf(primary) };
+}
+
+const plain = (p: Pos) => [p.lineNumber, p.column];
+
+export function installProbe(options: ProbeOptions): void {
+  const { controller: c, page } = options;
+  const m = () => c.current();
+  const probe = {
+    value: () => m().model.getValue(),
+    versionId: () => m().model.getVersionId(),
+    mode: () => m().engine.mode,
+    message: () => m().engine.message?.text,
+    errors: () => [...options.errors],
+    outsideChanges: () => c.outsideChanges,
+    commits: () => c.commits,
+    clipboard: () => c.clipboard(),
+    /** Monaco's selections: [anchor line, anchor column, head line, head column], primary first. */
+    selections: () =>
+      (m().editor.getSelections() ?? []).map((s) => [
+        s.selectionStartLineNumber,
+        s.selectionStartColumn,
+        s.positionLineNumber,
+        s.positionColumn,
+      ]),
+    /** The engine's cursors: [head line, head column, anchor line, anchor column], and the primary. */
+    cursors: () => ({
+      cursors: m().engine.cursors.cursors.map((cur) => [
+        ...plain(cur.head),
+        ...plain(cur.anchor),
+      ]),
+      primary: m().engine.cursors.primary,
+    }),
+    /** Whether Monaco's selections are the engine's carets (normal mode). */
+    monacoHasEngineCarets: () => {
+      const shown = selectionsToPlaces(m().editor.getSelections() ?? []);
+      const set = m().engine.cursors;
+      return (
+        shown.primary === set.primary &&
+        shown.cursors.length === set.cursors.length &&
+        shown.cursors.every(
+          (cur, i) =>
+            comparePos(cur.head, set.cursors[i].head) === 0 &&
+            comparePos(cur.anchor, cur.head) === 0,
+        )
+      );
+    },
+    carets: () => m().host.querySelectorAll(".devhub-caret").length,
+    ownCarets: () =>
+      m().editor.getDomNode()?.classList.contains(OWN_CARETS) ?? false,
+    monacoCursorShown: () => {
+      const layer = m().host.querySelector(".cursors-layer");
+      return layer !== null && getComputedStyle(layer).display !== "none";
+    },
+    /** Cursors at these 1-based positions, the first primary, as a click would put them. */
+    setCursors: (positions: readonly (readonly [number, number])[]) => {
+      const now = m();
+      c.run(now, () => {
+        now.engine.handleViewCursors(sortedPlaces(positions));
+      });
+    },
+    /** Replace the current buffer's text (outside the engine: not counted as a leak). */
+    setValue: (text: string) => {
+      const now = m();
+      c.outside(() => {
+        now.model.setValue(text);
+        now.model.detectIndentation(true, 4);
+      });
+      c.run(now, () => {
+        now.engine.handleViewCursors(sortedPlaces([[1, 1]]));
+      });
+    },
+    /** One insert primitive, straight to the view, whatever the mode. */
+    primitive: (
+      name:
+        | "type"
+        | "newline"
+        | "deleteLeft"
+        | "deleteRight"
+        | "tab"
+        | "outdent",
+      text?: string,
+    ) => {
+      const now = m();
+      c.run(now, () => {
+        if (name === "type") now.view.insert.type(text ?? "");
+        else now.view.insert[name]();
+      });
+    },
+    listen: options.listen,
+    /** Show the engine's cursors again (after the control let Monaco move them). */
+    show: () => {
+      m().view.showCursors(m().engine.cursors, m().engine.mode);
+    },
+    setLanguage: (id: string) => {
+      monaco.editor.setModelLanguage(m().model, id);
+    },
+    modelOptions: (o: monaco.editor.ITextModelUpdateOptions) => {
+      m().model.updateOptions(o);
+    },
+    updateOptions: (o: monaco.editor.IEditorOptions) => {
+      m().editor.updateOptions(o);
+    },
+    /** The page at this size: the windows laid out in it as the page lays them. */
+    layout: (width: number, height: number) => {
+      page.style.right = "auto";
+      page.style.bottom = "auto";
+      page.style.width = `${String(width)}px`;
+      page.style.height = `${String(height)}px`;
+      c.resize({ x: 0, y: 0, width, height });
+    },
+    scrollTop: () => m().editor.getScrollTop(),
+    setScrollTop: (top: number) => {
+      m().editor.setScrollTop(top, monaco.editor.ScrollType.Immediate);
+    },
+    /** Client coordinates of a model position's left edge, mid-row. */
+    clientPoint: (lineNumber: number, column: number) => {
+      const editor = m().editor;
+      const at = editor.getScrolledVisiblePosition({ lineNumber, column });
+      const rect = editor.getDomNode()?.getBoundingClientRect();
+      if (!at || !rect) return undefined;
+      return { x: rect.left + at.left, y: rect.top + at.top + at.height / 2 };
+    },
+    // The View, as the engine sees it.
+    viewLineCount: () => m().view.viewLineCount(),
+    viewLineRange: (v: number) => m().view.viewLineRange(v),
+    modelToView: (l: number, col: number) =>
+      m().view.modelToView({ lineNumber: l, column: col }),
+    viewToModel: (v: number, col: number) =>
+      m().view.viewToModel({ viewLine: v, column: col }),
+    visibleViewLines: () => m().view.visibleViewLines(),
+    /** The folds, as the engine sees them. */
+    folds: () => m().view.folding.regions(),
+    xOf: (l: number, col: number) =>
+      m().view.xOf({ lineNumber: l, column: col }),
+    positionAtX: (v: number, x: number) => m().view.positionAtX(v, x),
+    /** Where `j` lands from a curswant x (`change.ts`' own helper). */
+    positionAtWantX: (l: number, x: number) => positionAtWantX(m().view, l, x),
+    scrollToViewLine: (v: number, at: "top" | "center" | "bottom") => {
+      m().view.scrollToViewLine(v, at);
+    },
+    languageLoaded: () =>
+      monaco.editor
+        .tokenize("const", "typescript")[0]
+        ?.some((token) => token.type.startsWith("keyword")) ?? false,
+    theme: () => ({
+      first: options.firstBackground(),
+      background: options.background(),
+    }),
+    cspViolations: () => [...options.cspViolations],
+    workersStarted: editorWorkersStarted,
+    /** A diff computed in the editor worker: the worker answers under the CSP. */
+    diffInWorker: () =>
+      new Promise<number>((resolve, reject) => {
+        const host = document.createElement("div");
+        host.style.cssText = "position:absolute;width:200px;height:100px;top:0";
+        document.body.append(host);
+        const diff = monaco.editor.createDiffEditor(host, {});
+        const original = monaco.editor.createModel("a\nb\n");
+        const modified = monaco.editor.createModel("a\nc\n");
+        diff.setModel({ original, modified });
+        const done = (n: number | undefined) => {
+          diff.dispose();
+          original.dispose();
+          modified.dispose();
+          host.remove();
+          if (n === undefined)
+            reject(new Error("the diff has no line changes"));
+          else resolve(n);
+        };
+        diff.onDidUpdateDiff(() => {
+          done(diff.getLineChanges()?.length);
+        });
+      }),
+
+    // ---- the session: what W1's and E4's keys will do, as steps ----------------
+    /** One key, by the page's own input path (the current window's engine). */
+    key: (k: string) => {
+      c.target.handleKey(k);
+    },
+    /** Whether the current window's editor has the keys. */
+    currentFocused: () => m().editor.hasTextFocus(),
+    /** `:sp` (`above`) / `:vs` (`left`) of the current window. */
+    split: (side: Side) => {
+      c.apply(splitWindow(c.session, { side }));
+    },
+    /** `:q` of the current window. */
+    close: () => {
+      c.apply(closeWindow(c.session, {}));
+    },
+    tabNew: () => {
+      c.apply(tabNew(c.session));
+    },
+    /** Open a file in the current window, as `:e` (E3) and the pickers will. */
+    open: (path: string) => {
+      c.apply(openPath(c.session, { path }));
+    },
+    /** E3's `:e!`, as its step: the current buffer's file read again. */
+    reloadFromDisk: () => {
+      const win = c.session.windows.get(m().window);
+      if (win)
+        c.apply(ok(c.session, [{ type: "reloadBuffer", buffer: win.buffer }]));
+    },
+    /** The open picker (P1): its source, query, rows (item keys, in order), selection and status. */
+    picker: () => {
+      const state = options.pickers.state;
+      if (!state) return undefined;
+      return {
+        source: state.source,
+        query: state.query,
+        rows: state.ranked.slice(0, 50).map((r) => itemKey(r.item)),
+        count: state.ranked.length,
+        selected: state.selected,
+        status: state.status,
+        focused:
+          document.activeElement?.classList.contains("devhub-picker-input") ??
+          false,
+      };
+    },
+    /** The file the current window shows (its absolute path), and the primary cursor. */
+    where: () => {
+      const s = c.session;
+      const win = s.windows.get(m().window);
+      const entry = win && s.buffers.get(win.buffer);
+      return {
+        path: entry?.path,
+        number: entry?.number,
+        name: entry && bufferName(s, entry),
+        kind: entry?.kind,
+        readOnly: entry?.readOnly === true,
+        windows: [...c.mountedWindows().keys()].length,
+        cursor: plain(
+          m().engine.cursors.cursors[m().engine.cursors.primary].head,
+        ),
+      };
+    },
+    /** An ex command line, typed after `:`. */
+    ex: (line: string) => {
+      c.target.handleKey(":");
+      c.handleLine(line);
+    },
+    /** The current buffer as the session has it: modified, the conflict flag. */
+    buffer: () => {
+      const win = c.session.windows.get(m().window);
+      const entry = win && c.session.buffers.get(win.buffer);
+      return {
+        path: entry?.path,
+        modified: entry?.modified,
+        conflict: entry?.conflict !== undefined,
+      };
+    },
+    nextTab: () => {
+      c.apply(nextTab(c.session, undefined));
+    },
+    /** The windows on screen: id, editor rectangle, status text, current. */
+    windows: () =>
+      c.chrome().frames.windows.map((frame) => ({
+        window: frame.window,
+        editor: frame.editor,
+        current: frame.current,
+        status: c.chrome().status.get(frame.window),
+        value: c.mountedWindows().get(frame.window)?.model.getValue(),
+      })),
+    tabs: () => c.chrome().tabs,
+    /** The command line row: the line being typed (with its caret and focus), or the message shown. */
+    cmdline: () => {
+      const input = page.querySelector<HTMLInputElement>(
+        "input.devhub-editor-cmdline-input",
+      );
+      const row = page.querySelector<HTMLElement>(".devhub-editor-cmdline");
+      return {
+        awaited: c.chrome().awaited ?? null,
+        value: input?.value ?? null,
+        caret: input?.selectionStart ?? null,
+        focused: input !== null && document.activeElement === input,
+        row: row?.textContent ?? null,
+        error: row?.hasAttribute("data-error") ?? false,
+      };
+    },
+    /** The pager: its lines on screen, its prompt, and whether it has the keys. */
+    pager: () => {
+      const el = page.querySelector<HTMLElement>(".devhub-editor-pager");
+      if (!el) return null;
+      return {
+        lines: [...el.querySelectorAll(".devhub-editor-pager-line")].map(
+          (line) => line.textContent,
+        ),
+        prompt: el.querySelector(".devhub-editor-pager-prompt")?.textContent,
+        focused: document.activeElement === el,
+      };
+    },
+    /** Each window's frames against what Monaco and the DOM drew. */
+    geometry: () =>
+      c.chrome().frames.windows.map((frame) => {
+        const mounted = c.mountedWindows().get(frame.window);
+        const rect = (el: Element | null | undefined) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const p = page.getBoundingClientRect();
+          return {
+            x: r.left - p.left,
+            y: r.top - p.top,
+            width: r.width,
+            height: r.height,
+          };
+        };
+        const info = mounted?.editor.getLayoutInfo();
+        return {
+          frame: frame.editor,
+          status: frame.status,
+          host: rect(mounted?.host),
+          monaco: rect(mounted?.host.querySelector(".monaco-editor")),
+          layout: info ? { width: info.width, height: info.height } : null,
+        };
+      }),
+    session: () => ({
+      windows: c.session.windows.size,
+      tabs: c.session.tabPages.length,
+      currentTab: c.session.currentTab,
+    }),
+    /** The file tree: open, whether it has the keys (the DOM's focus), its rows as drawn, the cursor's. */
+    tree: () => {
+      const pane = page.querySelector<HTMLElement>(".devhub-editor-tree");
+      const view = options.tree.view();
+      return {
+        open: options.tree.open,
+        focused:
+          pane !== null &&
+          pane.contains(document.activeElement) &&
+          options.tree.focused,
+        root: view.root,
+        rows: [
+          ...(pane?.querySelectorAll(".devhub-editor-tree-row") ?? []),
+        ].map(
+          (row) =>
+            `${"  ".repeat(Number(row.getAttribute("aria-level") ?? 1) - 1)}${row.textContent ?? ""}`,
+        ),
+        cursor: view.rows[view.cursor]?.path,
+        width: pane?.getBoundingClientRect().width ?? 0,
+        windowsLeft: c.chrome().frames.windowArea.x,
+      };
+    },
+    treeRoot: (path: string) => {
+      options.tree.changeRoot(path);
+    },
+    /** The current buffer's path, if it is a file's. */
+    bufferPath: () => {
+      const s = c.session;
+      return s.buffers.get(s.windows.get(currentWindowId(s))?.buffer ?? 0)
+        ?.path;
+    },
+  };
+  Object.assign(window, { devhubEditorProbe: probe });
+}

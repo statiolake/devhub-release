@@ -1,8 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
-  copyFileSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   writeFileSync,
@@ -20,16 +18,8 @@ import {
   type ControlProcess,
   type ControlToPage,
 } from "../../src/main/ptyHost/control/controlClient";
-import { TEST_NVIM } from "../../src/main/editor/testNeovim";
 import { TEST_BASH } from "../../src/main/runtime/testBash";
-import { TEST_DEVHUB } from "../../src/main/cli/testDevhub";
-import {
-  NVIM_SHIM_FACTS_FILE,
-  NVIM_SHIM_KEYS_FILE,
-  neovimShimFacts,
-  neovimShimKeys,
-  paneTmuxScript,
-} from "../../src/main/editor/terminalNeovimShim";
+import { paneTmuxScript } from "../../src/main/terminal/paneTools";
 import type { PopupPty } from "../../src/main/ptyHost/control/popup";
 import { printfEscaped } from "../../src/main/ptyHost/control/tmuxCommand";
 import {
@@ -769,28 +759,13 @@ describe.skipIf(TMUX === undefined)(
       await until("printf's copy", () =>
         view.clipboard.includes("from printf") ? true : undefined,
       );
-      if (TEST_NVIM !== undefined) {
-        tmux(
-          socket,
-          "send-keys",
-          "-t",
-          "o",
-          `${TEST_NVIM} --clean -c "lua vim.g.clipboard = 'osc52'" -c "call setline(1, 'from nvim')" -c 'normal! "+yy' -c 'qa!'`,
-          "Enter",
-        );
-        await until("Neovim's copy", () =>
-          view.clipboard.some((text) => text.trim() === "from nvim")
-            ? true
-            : undefined,
-        );
-      }
       client.stop();
       await until("the end", () => view.ended);
     });
 
     /**
-     * Neovim's tmux provider pastes with `tmux refresh-client -l && tmux
-     * save-buffer -`: the pane's tmux answers the first with the Mac's
+     * An editor's tmux clipboard provider (Vim's, Neovim's) pastes with
+     * `tmux refresh-client -l && tmux save-buffer -`: the pane's tmux answers the first with the Mac's
      * clipboard (its `pbpaste`), as a terminal would.
      */
     it("answers a pane's refresh-client -l with the Mac's clipboard", async () => {
@@ -1346,237 +1321,66 @@ describe.skipIf(TMUX === undefined)(
       await until("the end", () => view.ended);
     });
 
-    // Neovim's TUI asks for modifyOtherKeys (`CSI > 4 ; 2 m`), and tmux drops an
-    // unmodified key it gets with `send-keys -K` while that is on and
-    // `extended-keys` is (the person's tmux.conf): only C-c and the like got
-    // through, so a Neovim in a pane took no keys (`KeyRoute.pane`).
-    it.skipIf(TEST_NVIM === undefined)(
-      "gives a Neovim TUI its keys with extended-keys on",
-      async () => {
-        const socket = `devhub-tui-${String(process.pid)}`;
-        sockets.push(socket);
-        tmux(
-          socket,
-          "new-session",
-          "-d",
-          "-s",
-          "t",
-          "-x",
-          "80",
-          "-y",
-          "24",
-          "sh",
-        );
-        tmux(socket, "set-option", "-s", "extended-keys", "on");
-        tmux(socket, "set-option", "-s", "extended-keys-format", "csi-u");
-        tmux(socket, "send-keys", "-t", "t", "PS1='$ '; clear", "Enter");
-        const view = page();
-        const client = new ControlClient({
-          process: controlProcess(socket, "t"),
-          vt: lib,
-          cols: 80,
-          rows: 24,
-          post: view.post,
-          ended: () => undefined,
-        });
-        view.paints(client);
-        await until("the pane", () => view.layout?.panes[0]?.pane);
-        tmux(
-          socket,
-          "send-keys",
-          "-t",
-          "t",
-          `${TEST_NVIM ?? ""} --clean -n -i NONE`,
-          "Enter",
-        );
-        await until(
-          "the TUI",
-          () =>
-            tmux(
-              socket,
-              "display-message",
-              "-p",
-              "-t",
-              "t",
-              "#{alternate_on}",
-            ) === "1\n",
-        );
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        client.receive({ kind: "keys", keys: ["i", "h", "i", "Escape", "A"] });
-        client.receive({ kind: "keys", keys: ["!", "Escape"] });
-        await until(
-          "the keys typed",
-          () =>
-            tmux(socket, "capture-pane", "-p", "-t", "t").split("\n")[0] ===
-            "hi!",
-        );
-        client.receive({ kind: "keys", keys: [":", "q", "!", "Enter"] });
-        await until(
-          "the shell again",
-          () =>
-            tmux(
-              socket,
-              "display-message",
-              "-p",
-              "-t",
-              "t",
-              "#{alternate_on}",
-            ) === "0\n",
-        );
-        client.stop();
-        await until("the end", () => view.ended);
-      },
-      20000,
-    );
-
-    // DevHub's `nvim` (`terminalNeovimShim.ts`, `cli/nvim.go`) in a DevHub
-    // pane with no DevHub to draw its Neovim: after the wait it says so and
-    // runs the TUI, which takes the keys typed in the terminal and ends with
-    // the editor's status.
-    it.skipIf(TEST_NVIM === undefined || TEST_DEVHUB === undefined)(
-      "falls back to a Neovim TUI that takes the keys when no UI attaches",
-      async () => {
-        const socket = `devhub-shim-${String(process.pid)}`;
-        sockets.push(socket);
-        const directory = mkdtempSync(join(tmpdir(), "devhub-shim-"));
-        const bin = join(directory, "bin");
-        mkdirSync(bin);
-        copyFileSync(TEST_DEVHUB ?? "", join(bin, "nvim"));
-        chmodSync(join(bin, "nvim"), 0o755);
-        writeFileSync(join(bin, NVIM_SHIM_KEYS_FILE), neovimShimKeys());
-        writeFileSync(
-          join(bin, NVIM_SHIM_FACTS_FILE),
-          neovimShimFacts(
-            {
-              nvim: TEST_NVIM ?? "",
-              tmux: TMUX ?? "tmux",
-              sessionPrefixes: ["ws-"],
-              uiWaitTenths: 5,
-            },
-            bin,
-          ),
-        );
-        const file = join(directory, "note.txt");
-        tmux(
-          socket,
-          "new-session",
-          "-d",
-          "-s",
-          "ws-fallback",
-          "-x",
-          "100",
-          "-y",
-          "24",
-          `env PATH=${bin}:/usr/bin:/bin sh`,
-        );
-        tmux(socket, "set-option", "-g", "@devhub-nvim-overlay", "1");
-        tmux(socket, "set-option", "-s", "extended-keys", "on");
-        tmux(
-          socket,
-          "send-keys",
-          "-t",
-          "ws-fallback",
-          "PS1='$ '; clear",
-          "Enter",
-        );
-        const view = page();
-        const named: string[] = [];
-        const client = new ControlClient({
-          process: controlProcess(socket, "ws-fallback"),
-          vt: lib,
-          cols: 100,
-          rows: 24,
-          post: view.post,
-          // What it read of the pane's socket, as the pty host tells main.
-          socket: (_pane, said) => {
-            if (said !== "") named.push(said);
-          },
-          ended: () => undefined,
-        });
-        view.paints(client);
-        const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
-        await until("the prompt", () =>
-          view.screens.get(pane)?.some((row) => row === "$"),
-        );
-        const type = (text: string) =>
-          client.receive({
-            kind: "bytes",
-            bytes: new TextEncoder().encode(text),
-          });
-        // What tmux has in the pane (the page's view is the client's).
-        const screen = () =>
-          tmux(socket, "capture-pane", "-p", "-S", "-100", "-t", "ws-fallback");
-        for (const [keys, status] of [
-          [[":", "w", "q", "Enter"], "0"],
-          [[":", "c", "q", "Enter"], "1"],
-        ] as const) {
-          // The scrollback is emptied too (`\e[3J`), so what is counted below
-          // is this round's: Linux's `clear` sends it, macOS's does not.
-          type(
-            `clear; printf '\\033[3J'; nvim --clean -n -i NONE ${file}; echo "status=$?"\r`,
-          );
-          // While it waits for DevHub's UI the pane's program is `nvim`: the
-          // window is named after it.
-          await until(
-            "the socket named",
-            () =>
-              tmux(socket, "show-options", "-p", "-t", "ws-fallback").includes(
-                "@devhub-nvim ",
-              ),
-            4000,
-          );
-          expect(
-            tmux(
-              socket,
-              "display-message",
-              "-p",
-              "-t",
-              "ws-fallback",
-              "#{pane_current_command}",
-            ),
-          ).toBe("nvim\n");
-          // The control client read it from tmux, on the OSC the `nvim` wrote.
-          await until("the socket told", () => named.length > 0, 4000);
-          named.length = 0;
-          await until(
-            "the TUI",
-            () =>
-              tmux(
-                socket,
-                "display-message",
-                "-p",
-                "-t",
-                "ws-fallback",
-                "#{alternate_on}",
-              ) === "1\n",
-            8000,
-          );
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          client.receive({
-            kind: "keys",
-            keys: ["G", "o", ...status.split(""), "Escape", ...keys],
-          });
-          await until(
-            "the status",
-            () => screen().split("\n").includes(`status=${status}`),
-            8000,
-          );
-          // Said once, above the TUI, and left in the scrollback.
-          const said = screen().split("DevHub did not draw it within 0.5 s");
-          expect(said).toHaveLength(2);
-          // No option is left naming a socket.
-          expect(
-            tmux(socket, "show-options", "-p", "-t", "ws-fallback"),
-          ).not.toContain("@devhub-nvim");
-          type("clear\r");
-        }
-        // :wq wrote the line; :cq did not.
-        expect(readFileSync(file, "utf8")).toBe("\n0\n");
-        client.stop();
-        await until("the end", () => view.ended);
-      },
-      30000,
-    );
+    // A TUI (Vim's, Neovim's) asks for modifyOtherKeys (`CSI > 4 ; 2 m`),
+    // and tmux drops an unmodified key it gets with `send-keys -K` while
+    // that is on and `extended-keys` is (the person's tmux.conf): only C-c
+    // and the like got through, so a TUI in a pane took no keys
+    // (`KeyRoute.pane`).
+    it("gives a TUI that asks for modifyOtherKeys its keys with extended-keys on", async () => {
+      const socket = `devhub-tui-${String(process.pid)}`;
+      sockets.push(socket);
+      const dir = mkdtempSync(join(tmpdir(), "devhub-tui-"));
+      const file = join(dir, "got");
+      writeFileSync(file, "");
+      // A TUI's start: the alternate screen and modifyOtherKeys, raw input.
+      // It stays after its three keys: a pane that ended would take the
+      // session and the server with it, and the client's detach would
+      // write to a pipe nobody reads.
+      const program = `printf '\\033[?1049h\\033[>4;2m'; stty raw -echo; dd bs=1 count=3 of='${file}' 2>/dev/null; exec sleep 60`;
+      tmux(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        "t",
+        "-x",
+        "80",
+        "-y",
+        "24",
+        program,
+      );
+      tmux(socket, "set-option", "-s", "extended-keys", "on");
+      tmux(socket, "set-option", "-s", "extended-keys-format", "csi-u");
+      const view = page();
+      const client = new ControlClient({
+        process: controlProcess(socket, "t"),
+        vt: lib,
+        cols: 80,
+        rows: 24,
+        post: view.post,
+        ended: () => undefined,
+      });
+      view.paints(client);
+      await until("the pane", () => view.layout?.panes[0]?.pane);
+      await until(
+        "the TUI",
+        () =>
+          tmux(
+            socket,
+            "display-message",
+            "-p",
+            "-t",
+            "t",
+            "#{alternate_on}",
+          ) === "1\n",
+      );
+      client.receive({ kind: "keys", keys: ["h", "i", "!"] });
+      await until("the keys typed", () =>
+        readFileSync(file, "utf8") === "hi!" ? true : undefined,
+      );
+      client.stop();
+      await until("the end", () => view.ended);
+    }, 20000);
 
     describe("a paste, as a terminal pastes (paste-buffer -p -d)", () => {
       /** A pane whose program writes what it reads to a file; `bracketed` asks for 2004. */

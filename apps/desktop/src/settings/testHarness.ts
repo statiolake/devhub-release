@@ -62,6 +62,7 @@ export function testConfig(
       timers: [],
     },
     terminal: { macOptionIsMeta: false, remoteClipboardRead: true },
+    editor: { options: {} },
     voice: { enabled: false, model: "small" },
     claude: {
       api_switch: false,
@@ -100,7 +101,6 @@ export function testConfig(
       terminalLineHeight: 1.2,
       terminalFontThicken: false,
       terminalScrollSensitivity: 3,
-      editorFastScrollSpeed: 60,
       terminalMargin: 4,
     },
     themes: [],

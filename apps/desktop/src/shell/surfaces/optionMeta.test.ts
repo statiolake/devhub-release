@@ -1,7 +1,7 @@
 /**
  * Option as Meta on a Mac, end to end through the pure parts the control-mode
- * terminal (`terminal/control/controlKeys.ts`) and the Neovim editor
- * (`neovim/keys.ts`) are made of, with the KeyboardEvent shapes Chromium
+ * terminal (`terminal/control/controlKeys.ts`) is made of, with the
+ * KeyboardEvent shapes Chromium
  * reports on macOS.
  *
  * Under Xvfb there is no Option key, so the shapes are written out. They
@@ -22,7 +22,6 @@ import {
   tmuxKey,
   type KeyLike,
 } from "../terminal/control/controlKeys";
-import { keyToNeovim } from "../neovim/keys";
 
 type Shape = KeyLike & { readonly type: string };
 
@@ -230,32 +229,6 @@ describe("the left Option as Meta on a JIS keyboard", () => {
     const t = terminal("left");
     t.keys.layout.adopt(JIS.layout);
     expect(t.press(US.leftOptionDown, JIS.optShift2)).toEqual(["M-S-2"]);
-  });
-});
-
-describe("the Neovim editor's keys", () => {
-  const jis = new BaseKeys();
-  jis.adopt(JIS.layout);
-  it("are <M-…> of the base key for a Meta Option", () => {
-    expect(keyToNeovim(US.optX, true)).toBe("<M-x>");
-    expect(keyToNeovim(US.optB, true)).toBe("<M-b>");
-    expect(keyToNeovim(US.optShiftX, true)).toBe("<M-X>");
-    expect(keyToNeovim(US.optE, true)).toBe("<M-e>");
-    expect(keyToNeovim(US.optP, true)).toBe("<M-p>");
-    expect(keyToNeovim(US.optSpace, true)).toBe("<M-Space>");
-    expect(keyToNeovim(US.optUp, true)).toBe("<M-Up>");
-    expect(keyToNeovim(US.optEnter, true)).toBe("<M-CR>");
-    expect(keyToNeovim(US.ctrlOptX, true)).toBe("<C-M-x>");
-    expect(keyToNeovim(JIS.optYen, true, jis)).toBe("<M-Bslash>");
-    expect(keyToNeovim(JIS.optShiftYen, true, jis)).toBe("<M-Bar>");
-    expect(keyToNeovim(JIS.optAt, true, jis)).toBe("<M-@>");
-    expect(keyToNeovim(JIS.optShift2, true, jis)).toBe("<S-M-2>");
-  });
-
-  it("leave a non-Meta Option to the text it types", () => {
-    expect(keyToNeovim(US.optX, false)).toBeUndefined();
-    expect(keyToNeovim(US.optE, false)).toBeUndefined();
-    expect(keyToNeovim(JIS.optYen, false, jis)).toBeUndefined();
   });
 });
 

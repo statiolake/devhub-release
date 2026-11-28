@@ -564,8 +564,8 @@ export interface WorkspaceStateRecord {
   pinned?: boolean;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
-  /** Its right area is on ブラウザ or レビュー (`model/sideArea.ts`); absent: ターミナル. */
-  side_tab?: "browser" | "review";
+  /** Its right area is on ブラウザ, レビュー or エディタ (`model/sideArea.ts`); absent: ターミナル. */
+  side_tab?: "browser" | "review" | "editor";
 }
 
 export interface NavigationState {
@@ -2134,7 +2134,9 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    ...(object["side_tab"] === "browser" || object["side_tab"] === "review"
+    ...(object["side_tab"] === "browser" ||
+    object["side_tab"] === "review" ||
+    object["side_tab"] === "editor"
       ? { side_tab: object["side_tab"] }
       : {}),
   };

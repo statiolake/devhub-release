@@ -278,8 +278,6 @@ export type Gesture = keyof typeof MOUSE_KEYS;
 
 /** What `routeMouse` decides by. */
 export interface MouseFacts {
-  /** Over a Neovim DevHub draws in the pane: its own mouse. */
-  readonly neovim: boolean;
   /** Shift or Option held: DevHub's selection whatever else would take it. */
   readonly forced: boolean;
   /** The pane's program asked for the mouse (SGR reports). */
@@ -298,11 +296,10 @@ export interface MouseFacts {
     | undefined;
 }
 
-export type MouseRoute = "neovim" | "program" | "tmux" | "devhub";
+export type MouseRoute = "program" | "tmux" | "devhub";
 
 /**
- * Who takes a left-button gesture over a pane, in order: a Neovim drawn
- * there takes its own; Shift or Option forces DevHub's selection (as in
+ * Who takes a left-button gesture over a pane, in order: Shift or Option forces DevHub's selection (as in
  * iTerm and Ghostty); a program that asked for the mouse (vim, `less
  * --mouse`, htop) gets it; with tmux's `mouse` on, a gesture tmux binds
  * in the table it would look in (copy mode's while the pane is in it) is
@@ -310,7 +307,6 @@ export type MouseRoute = "neovim" | "program" | "tmux" | "devhub";
  * selection.
  */
 export function routeMouse(gesture: Gesture, facts: MouseFacts): MouseRoute {
-  if (facts.neovim) return "neovim";
   if (facts.forced) return "devhub";
   if (facts.reports) return "program";
   const tmux = facts.tmux;

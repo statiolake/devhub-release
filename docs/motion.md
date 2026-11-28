@@ -2,7 +2,7 @@
 
 How anything in DevHub may move on screen, and what must hold still. Every
 page follows it: the conversation, the Sidebar, the Orchestrator, the
-pickers, the notices, Settings — and the terminal and Neovim surfaces, whose
+pickers, the notices, Settings — and the terminal surface, whose
 own design (`docs/pane-motion.md`) is these rules applied to panes.
 
 What the person asked for:
@@ -61,8 +61,8 @@ durations and curves:
 | a change of place (FLIP glide)                                           | 240 ms (`GLIDE_MS`)                                                                        | `--ease-standard`                                             | `translate()` only                                                    |
 | a transcript following an entry that arrived (`followGlide.ts`)          | 167 ms (`FOLLOW_GLIDE_MS`)                                                                 | WinUI's point to point `(0.55, 0.55, 0, 1)`                   | the transcript's `translateY()` only                                  |
 | a disclosure opening or closing                                          | `--motion-slow`                                                                            | `--ease-standard`                                             | its own block size                                                    |
-| a scroll by the wheel in a terminal or Neovim ("Scrolling")              | 120 ms (`GLIDE_MS`), a key's scroll in Neovim too                                          | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
-| panes and Neovim windows as their layout changes (`docs/pane-motion.md`) | 167 ms (zoom 250, a key's step 83, a drag 0; a window or tab switch WinUI's slide, 300 ms) | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
+| a scroll by the wheel in a terminal ("Scrolling")                        | 120 ms (`GLIDE_MS`)                                                                        | ease-out cubic `1 - (1 - t)³` (`glideOn`), taken on at speed  | the content's `translateY()` only                                     |
+| panes as their layout changes (`docs/pane-motion.md`)                    | 167 ms (zoom 250, a key's step 83, a drag 0; a window switch WinUI's slide, 300 ms)        | WinUI's point to point `(0.55, 0.55, 0, 1)` (`paneMotion.ts`) | `translate()` of nested clips and content, `opacity`                  |
 
 Repeating motion (the activity dots, a spinner, the ripple of a グラフ node
 awaiting the person's answer) is what something is doing now; it is the
@@ -77,11 +77,10 @@ A theme change is not a motion: the new colours land in one frame
 ## Scrolling
 
 What the person said: scrolling with the wheel caught, and looked as if
-the content were being rewritten. Two rules, on the terminal's panes and
-Neovim's windows alike:
+the content were being rewritten. Two rules, on the terminal's panes:
 
 1. **Every wheel tick scrolls at least one line, and no pixel is lost**
-   (`shell/neovim/wheelLines.ts`). A mouse notch is a few pixels on a Mac
+   (`shell/grid/wheelLines.ts`). A mouse notch is a few pixels on a Mac
    (4 for a slow turn), 120 on Linux, and a trackpad's first event of a
    swipe one or two: an event that starts a movement — the first after a
    pause of 50 ms (`TICK_GAP_MS`), or the first the other way — is a tick,
@@ -93,14 +92,13 @@ Neovim's windows alike:
    every frame, 8–17 ms; a slowly turned wheel sends its notches 60 ms and
    more apart.
 2. **What moves glides, and only by a transform, ending on the program's
-   own picture.** The program (tmux, Neovim) scrolls by whole lines in its
+   own picture.** The program (tmux) scrolls by whole lines in its
    own grid; DevHub draws the new grid moved back by the rows it scrolled,
    with a snapshot of what was on screen (the "ghost") beside it, and lets
-   it go to rest (`smoothScroll.ts`, `GridPainter`). Only what the program
+   it go to rest (`grid/scrollGlide.ts`, `GridPainter`). Only what the program
    drew is ever shown; its last frame is the grid as the program drew it.
 
-**Timings.** Every scroll of a Neovim window and of a tmux pane's copy
-mode glides in **120 ms on an ease-out cubic** (`GLIDE_MS`): VS Code's
+**Timings.** Every scroll of a tmux pane's copy mode glides in **120 ms on an ease-out cubic** (`GLIDE_MS`): VS Code's
 smooth wheel scroll (125 ms), on the curve a scroll decelerates by. It
 leaves at three times its mean speed, so its first 16 ms frame covers 36%
 of the way, half in 25 ms and 90% in 65 ms; a glide from rest sets off as
@@ -108,91 +106,22 @@ of the frame before, so the frame a scroll lands in already moves.
 
 **Fastest first, and taken on at speed.** The person: 「最初よりも中間のほう
 が移動量が多くて、典型的な詰まった感じがする」. One curve does all of it
-(`shell/landing.ts`'s `glideOn`): whenever a glide's end changes — the next
-scroll Neovim draws, a key mid-glide, the next tmux scroll — it is taken on
+(`shell/landing.ts`'s `glideOn`): whenever a glide's end changes — a key
+mid-glide, the next tmux scroll — it is taken on
 from where the content is, at the speed it has or faster. Velocity never
 drops at a retarget.
 
-**Neovim's windows: only what Neovim drew** (Neovide's way). The person:
-the earlier design, which fetched rows past the view with their
-highlights in Lua (a "page": treesitter captures, extmarks, a `synID` per
-cell for legacy syntax), froze the Mac — worst in Python files with
-legacy syntax — lagged `<C-d>` behind its fetches and showed ghost rows.
-It is gone: nothing is asked of Neovim but the scroll itself, and nothing
-per frame.
-
-- _Every scroll animates from the grid's own scroll._ `win_viewport`'s
-  `scroll_delta` is what Neovim scrolled; the painter snapshots the
-  display before taking the new rows and measures it from the new
-  `topline` (`shifted`): the display stands, then glides to 0. The wheel,
-  `<C-d>`/`<C-u>`, `gg`/`G`, a search, `zz` alike; a key while one glides
-  is sent at once and retargets it. The snapshot is of the window's own
-  buffer at its own size only: a resize drops it, and so does a buffer
-  switch (`devhub_win_buffer`, said from `BufWinEnter` ahead of its
-  redraw; Neovim reports the switch as a scroll). Rows the grid and the
-  snapshot do not cover are the window's background — never anything
-  else.
-- _A big jump slides one window._ A jump further than the window is tall
-  has nothing between the old view and the new; sliding through it would
-  show rows never drawn. Its distance is capped to the snapshot's extent:
-  the snapshot is put right beside the new grid and both slide one
-  window's height, old out, new in, one motion.
-- _The wheel, slow or fast by its speed._ At every event its speed over
-  the last 64 ms is read against `[appearance] editor_fast_scroll_speed`
-  (60 lines a second; fast is left under 60% of it, `SLOW_RATIO`). Slow
-  (precise): the display follows the wheel pixel for pixel, and each line
-  the wheel goes into is sent to Neovim at once, one request out at a
-  time, so the row coming in at the edge is Neovim's within the round trip
-  (background until then; going back, the snapshot's). Fast: the lines
-  are sent at once, coalesced while a request is out, and the display
-  glides on what Neovim drew (at most two rows past it, `LEAD_ROWS`, so it
-  never stands at the edge for the round trip). Within one drag or
-  momentum it flips either way as often as the speed does: from fast to
-  slow the display catches up with the wheel exponentially (`CATCH_MS`),
-  from slow to fast the glide leaves at the display's own speed, so no
-  frame jumps or stands (`smoothScroll.test.ts` checks it frame by
-  frame).
-- _A momentum lands on its line._ A trackpad's momentum (after a lift,
-  or dying away) is modelled once for every surface that scrolls by
-  lines (`shell/wheelMomentum.ts`, `WheelMomentum`): its speed, its decay
-  fitted as a Mac's (exponential, τ ≈ 220 ms, to the speed where its
-  events stop), and so where it will stop. Each momentum event's pixels
-  are scaled (`tailBias`, ×0.6–×1.6, exactly onto the line by the event
-  that reaches it, nothing once on it) so that the predicted stop is a
-  line boundary, retaken at every event as the fit improves. In a Neovim
-  window the display follows those pixels on a critically damped spring
-  (`FOLLOW_MS`), continuous in velocity and never past its target, and
-  the momentum's lines are asked of Neovim up to the predicted landing
-  (at most `LEAD_ROWS` past the wheel), so Neovim is on the line before
-  the display arrives: when the momentum ends the display is on it, with
-  no settle of its own.
-- _The end without momentum._ 50 ms without an event (`END_MS`) the
-  gesture settles on the next whole line the way it went — where Neovim
-  already is — on the same spring, from the speed the display had (no
-  fresh ease), so a tick of a few pixels is a whole line, and at rest the
-  display is Neovim's grid, exactly. A momentum predicted past where it
-  stopped puts Neovim back on the display's line, unseen. At the buffer's
-  end Neovim says it could not go and the wheel goes no further.
-
-**A momentum's tail in tmux.** The same model (`WheelMomentum`), in whole
-lines: a line is given a glide ahead of the momentum (and once all but
+**A momentum's tail in tmux.** A trackpad's momentum (after a lift, or
+dying away) is modelled once (`shell/wheelMomentum.ts`, `WheelMomentum`):
+its speed, its decay fitted as a Mac's (exponential, τ ≈ 220 ms, to the
+speed where its events stop), and so where it will stop. In whole lines: a line is given a glide ahead of the momentum (and once all but
 reached), a stop nearer the line already shown moves nothing more, and a
 momentum's line glides as long as the momentum takes to its next line or
 its stop (`WheelLines.glideMs`), so the pane slows continuously onto its
 last line as the momentum ends.
 
-To see what a Mac sends: in DevHub's Developer Tools console,
-`localStorage.setItem("devhub.wheelLog", "1")`, scroll, then
-`copy(JSON.stringify(__devhubWheelLog))` (`shell/neovim/wheelLog.ts`:
-each event's time, deltas and deltaMode, and what the display made of
-it).
-
 **Per surface.**
 
-- **Neovim's windows** (the GUI, and a Neovim in a tmux pane): as above.
-  Outside Normal mode, or with a mapped wheel, the wheel is Neovim's own
-  `<ScrollWheelUp/Down>` per line of pixels, its scrolls gliding as a
-  key's do.
 - **tmux, a shell's history (copy mode):** one WheelUpPane/WheelDownPane
   binding turn per line, the person's own binding (`-N 1` is a line). The
   tick that puts the pane into copy mode scrolls it too (tmux's
@@ -203,8 +132,8 @@ it).
   state (`history - scroll`, `copyScrolled`) and slides the next picture in
   from there (`copyShift`); leaving copy mode by scrolling to the end
   slides down to the live screen.
-- **tmux, a program that takes the mouse** (less `--mouse`, htop, a Neovim
-  TUI): a wheel report per line, by the same rule, so a tick is at least
+- **tmux, a program that takes the mouse** (less `--mouse`, htop, vim or
+  Neovim): a wheel report per line, by the same rule, so a tick is at least
   one. It is not smooth, and cannot be: DevHub only forwards the wheel;
   the program decides how far to scroll and redraws its screen as text,
   and nothing says by how many rows it moved (guessing it from the rows
@@ -216,11 +145,10 @@ scroll is drawn at once; a trackpad is still followed, which is the
 person's own hand, not an animation.
 
 Measured on Xvfb at deviceScaleFactor 2, 60 fps screen captures, the
-content's offset frame by frame: a 4 px tick in Neovim moved 4 px and
-went back to where it was (no line) before, and over a shell's history
-nothing moved at all (the wheel's binding never reached the pane: its
+content's offset frame by frame: over a shell's history nothing moved at
+all before (the wheel's binding never reached the pane: its
 `if-shell` arm aimed at `=` was run outside a mouse event); after, a 4 px
-tick is one line in both, gliding 8, 27, 30, 32, 33 px (dpr 2) and
+tick is one line, gliding 8, 27, 30, 32, 33 px (dpr 2) and
 resting; a 120 px notch is 7 lines in one glide, never back.
 
 ## Start and end equal the layout
@@ -420,19 +348,17 @@ because a followed transcript moves by every pixel of it.
 
 - `apps/desktop/src/shell/styles/motionRules.test.ts`: no `@keyframes`
   and no `transition` in a DevHub stylesheet moves a layout property,
-  outside the three written exceptions. The terminal, Neovim and
-  completion stylesheets are held to it too: the Neovim cursor glides by a
-  `translate` from where it was seen to its cell (`glideCursor`), never
-  across a scroll, and its ink (the text under it in its colours,
-  `cursorInk.ts`) by the opposite `translate` on the same clock, so the
-  shape moves over still text; a notification line rises and fades in at its full
-  height and fades out in place. The same test holds the gutter rule's
+  outside the three written exceptions. The terminal and
+  completion stylesheets are held to it too: the terminal's cursor glides
+  by a `translate` from where it was seen to its cell, and its ink (the
+  text under it in its colours, `grid/cursorInk.ts`) by the opposite
+  `translate` on the same clock, so the shape moves over still text. The same test holds the gutter rule's
   completion-menu exception to its place: `scrollbar-gutter: auto`, the
   declaration that gives the gutter up on purpose, is written in
   `completionMenu.css` and nowhere else, and `scrollbars.test.ts` lists
   the menu as the one growing list that gives its gutter up. Panes moving as a layout changes are
   `docs/pane-motion.md`'s, held by `paneMotion.test.ts`,
-  `controlMotion.test.ts` and `windowMotion.test.ts`: every transition
+  and `controlMotion.test.ts`: every transition
   ends on the resting placement exactly.
 - `apps/desktop/src/shell/glide.test.tsx`: a glide starts where the
   element was and ends on its place; what is new rises; Reduce Motion moves

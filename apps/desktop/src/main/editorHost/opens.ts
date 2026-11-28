@@ -1,0 +1,83 @@
+/**
+ * Files main opens in a Workspace's Editor (`docs/editor.md` "Opening a file
+ * from outside"): `devhub <file>`, the Review tab's エディタで開く, a
+ * conversation's file link, the Orchestrator's escalations. Main never edits
+ * the page's session; it hands the page an open and the page carries it out
+ * with F8's `openPath`.
+ *
+ * - **Held until the page listens.** The open that shows a Workspace's
+ *   エディタ tab for the first time is what creates its page, so it arrives
+ *   before the page has a session. Each open is kept for its Workspace until
+ *   the page takes them (`take`, once it has its controller); from then on
+ *   an open is sent to it at once.
+ * - **`--wait`.** An open with a wait marker is followed until the page says
+ *   its file is closed — no window shows its buffer any more, or the buffer
+ *   was unloaded or wiped (`:q`, `:wq`, `:x`, `ZZ`, `:bd`). Then the marker
+ *   is removed on the Workspace's machine and the waiting `devhub` returns.
+ *   A page that goes (its Workspace closed, its view ended) ends every wait
+ *   it held: nothing waits on an editor that is not there.
+ */
+
+import type { EditorOpenWire, EditorOpensWire } from "../../ipc/contract.js";
+
+export class EditorOpens {
+	/** Opens not taken yet, by Workspace. */
+	private readonly pending = new Map<string, EditorOpenWire[]>();
+	/** The Workspaces whose page has taken its opens and hears new ones. */
+	private readonly listening = new Set<string>();
+	/** Each Workspace's waited files: path → the markers waiting on it. */
+	private readonly waits = new Map<string, Map<string, string[]>>();
+
+	/**
+	 * An open for `workspaceId`'s page. Answers whether it is to be sent now
+	 * (the page listens); otherwise it is held for `take`.
+	 */
+	open(
+		workspaceId: string,
+		open: EditorOpenWire,
+		waitMarkerPath: string | undefined,
+	): boolean {
+		if (waitMarkerPath !== undefined) {
+			const byPath = this.waits.get(workspaceId) ?? new Map();
+			byPath.set(open.path, [...(byPath.get(open.path) ?? []), waitMarkerPath]);
+			this.waits.set(workspaceId, byPath);
+		}
+		if (this.listening.has(workspaceId)) return true;
+		this.pending.set(workspaceId, [
+			...(this.pending.get(workspaceId) ?? []),
+			open,
+		]);
+		return false;
+	}
+
+	/**
+	 * The page is ready: every held open, and every file still waited on
+	 * (a page loaded again follows them anew). From now on it listens.
+	 */
+	take(workspaceId: string): EditorOpensWire {
+		const opens = this.pending.get(workspaceId) ?? [];
+		this.pending.delete(workspaceId);
+		this.listening.add(workspaceId);
+		return {
+			opens,
+			waited: [...(this.waits.get(workspaceId)?.keys() ?? [])],
+		};
+	}
+
+	/** The page says a waited file is closed: the markers to remove. */
+	closed(workspaceId: string, path: string): readonly string[] {
+		const byPath = this.waits.get(workspaceId);
+		const markers = byPath?.get(path) ?? [];
+		byPath?.delete(path);
+		if (byPath?.size === 0) this.waits.delete(workspaceId);
+		return markers;
+	}
+
+	/** The page went: it hears nothing more, and every marker it held is to be removed. */
+	pageGone(workspaceId: string): readonly string[] {
+		this.listening.delete(workspaceId);
+		const markers = [...(this.waits.get(workspaceId)?.values() ?? [])].flat();
+		this.waits.delete(workspaceId);
+		return markers;
+	}
+}

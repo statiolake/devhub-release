@@ -28,6 +28,7 @@ const PAGES = [
   "settings",
   "taskManager",
   "tokenManager",
+  "editor",
 ];
 const root = fileURLToPath(new URL("..", import.meta.url));
 

@@ -39,8 +39,7 @@ const BUNDLED_TMUX = fileURLToPath(
 /**
  * The bundled tmux, or nothing in a checkout that has not built it, where the
  * tests that need one skip. Except on CI (`CI` set, as `scripts/test-local.sh`
- * sets it too), where that fails, as a missing bundled Neovim does
- * (`src/main/editor/testNeovim.ts`): a runner without it skipped every
+ * sets it too), where that fails: a runner without it skipped every
  * real-tmux test and was green.
  */
 export const TMUX = existsSync(BUNDLED_TMUX) ? BUNDLED_TMUX : undefined;

@@ -152,7 +152,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: 'string: "<name>" or "light:<name>,dark:<name>"',
         default: '"light:DevHub Light,dark:DevHub Dark"',
         means:
-          "The colour theme of the window, terminals and Neovims: a built-in theme or a [themes.<name>] table.",
+          "The colour theme of the window, terminals and the Editor: a built-in theme or a [themes.<name>] table.",
         example: '"light:Catppuccin Latte,dark:Catppuccin Mocha"',
       },
       {
@@ -197,14 +197,6 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         default: "3",
         means: "How far one wheel step scrolls a terminal.",
         example: "1.5",
-      },
-      {
-        key: "appearance.editor_fast_scroll_speed",
-        type: "number 1-2000 (lines/s)",
-        default: "60",
-        means:
-          "An editor wheel faster than this sends Neovim its lines at once and glides on Neovim's own scrolls; slower, the editor follows the wheel pixel for pixel, a line at a time.",
-        example: "100",
       },
       {
         key: "appearance.sidebar_density",
@@ -269,18 +261,6 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means: "Selected text colour; unset: unchanged.",
         example: '"#cdd6f4"',
       },
-      {
-        key: "themes.*.neovim_colorscheme",
-        type: "string: a :colorscheme name",
-        means: "The colorscheme DevHub's Neovims use with this theme.",
-        example: '"catppuccin-mocha"',
-      },
-      {
-        key: "themes.*.neovim_plugin",
-        type: 'string "owner/repo"',
-        means: "The plugin that provides that colorscheme.",
-        example: '"catppuccin/nvim"',
-      },
     ],
   },
   {
@@ -302,6 +282,20 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         means:
           "Programs on SSH hosts may read this Mac's clipboard (docs/clipboard.md).",
         example: "false",
+      },
+    ],
+  },
+  {
+    header: "[editor]",
+    docs: "docs/editor.md",
+    keys: [
+      {
+        key: "editor.options",
+        type: "table of name = bool | int | string",
+        default: "{}",
+        means:
+          "The Editor's options at startup, by name or short name (`:set` in the Editor): ts = 2, ignorecase = true. One the Editor does not know, or refuses, is said in its message row.",
+        example: "{ ts = 2, ignorecase = true }",
       },
     ],
   },

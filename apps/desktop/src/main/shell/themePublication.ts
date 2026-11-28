@@ -7,12 +7,12 @@
  * - **the environment**: `environmentFor(machine)` is what every DevHub tmux
  *   server is started with and states with `set-environment -g`
  *   (`TmuxTerminalRuntime.publishThemeEnvironment`), so a new pane — a
- *   Workspace's `ws-` session, an Agent's, the managed Neovim's window —
+ *   Workspace's `ws-` session, an Agent's —
  *   starts with `DEVHUB_THEME` and the rest;
  * - **the file**: `theme.json` at `themeFilePath`, written whole and renamed
  *   into place, so a watcher never reads half of one;
  * - **the sinks**: whatever else is told — the live tmux servers and the
- *   managed Neovims — registered by the controller once it has them.
+ *   Editor pages — registered by the controller once it has them.
  *
  * A change is delivered a moment after it happens (`debounceMs`), so moving
  * through the theme picker's preview is one write per pause rather than one
@@ -115,7 +115,7 @@ export class ThemePublication {
 		if (this.#writtenText === undefined) {
 			// The first value is on disk before this returns, so the file is
 			// there by the time the first shell starts and reads
-			// `$DEVHUB_THEME_FILE` — a Neovim colouring its first frame from it
+			// `$DEVHUB_THEME_FILE` — a program colouring its first frame from it
 			// must never find it missing.
 			try {
 				(this.#options.writeFileSync ?? writeAtomicallySync)(

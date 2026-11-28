@@ -198,6 +198,48 @@ describe("a task whose cards are all closed", () => {
 	});
 });
 
+describe("an open pull request under a closed Issue", () => {
+	const line = (state: { kind: "closed" } | { kind: "workable" }) => {
+		const reading = readInvariant({
+			items: [issue()],
+			agents: [agent({ status: "idle" })],
+			tasks: [
+				task({
+					cards: {
+						laneSet: [URL],
+						classes: new Map([[URL, "closed" as const]]),
+						state,
+						orphans: [{ pr: "acme/app#5", issue: "acme/app#123" }],
+					},
+				}),
+			],
+		});
+		const watch = new InvariantWatch({
+			dispatch: () => undefined,
+			now: () => 0,
+		});
+		watch.observe(reading);
+		return watch.due().map((event) => eventLine(event, 0))[0]!;
+	};
+
+	it("is said instead of the completion report when every root is closed", () => {
+		const said = line({ kind: "closed" });
+		expect(said).toMatch(
+			/^\[task\.needs_handling\[pr_under_closed_issue\]\] %7/u,
+		);
+		expect(said).toContain(
+			"pr_under_closed_issue: 閉じた Issue の下に開いた PR がある (PR acme/app#5 (Issue acme/app#123))",
+		);
+		expect(said).not.toContain("完了報告 (escalation new --review)");
+	});
+
+	it("is said beside not_blocked otherwise", () => {
+		expect(line({ kind: "workable" })).toMatch(
+			/^\[task\.needs_handling\[not_blocked,pr_under_closed_issue\]\]/u,
+		);
+	});
+});
+
 describe("a 待機 task: waiting in the plan", () => {
 	it("is settled: it is never the subject nudged, whatever its links do", () => {
 		const waiting = task({ status: "waiting", links: [PR] });

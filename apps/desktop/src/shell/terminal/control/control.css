@@ -1,5 +1,5 @@
 /* The control-mode terminal (`ControlTerminalSurface.tsx`). The panes are
-   the Neovim painter's canvases (`.nvim-grids`); what is drawn here is only
+   the grid painter's canvases (`.grid-surface`); what is drawn here is only
    what sits between and over them. */
 
 .control-terminal {
@@ -172,7 +172,7 @@
 /* The keys' and the IME's textarea: at the cursor, so a composition's
    candidates open there, and invisible. */
 /* The IME's textarea: the preedit's twin, on its cells, so the candidates
-   open at the clause drawn (`neovim/imeTextarea.ts` sets its place, font
+   open at the clause drawn (`grid/imeTextarea.ts` sets its place, font
    and spacing). On one line, never wrapped or scrolled. */
 .control-input {
   position: absolute;
@@ -191,7 +191,7 @@
 }
 
 /* What DevHub did not do, said quietly (`keyGuard.ts`), as DevHub's other
-   notices are said (the Neovim toasts, fidget's): a line of text at the
+   notices are said: a line of text at the
    bottom right, no card and no edge, in the terminal's own ink a step down.
    A halo of the terminal's ground keeps it legible over the text it lies
    on without a box. It rises in and fades out in place (docs/motion.md). */
@@ -225,21 +225,6 @@
     opacity: 0;
     transform: translateY(var(--motion-rise));
   }
-}
-
-/* A Neovim drawn in a pane (`placeNeovims`, `PaneNeovims`): a group the
-   shape of a pane's motion group, whose clips cut its pane's ground. Only
-   the Neovim itself takes the pointer; the group's box (the whole
-   terminal) and the clips' boxes are past it: over another pane the
-   pointer is that pane's cells' (their I-beam, a link's hand). */
-.control-neovim,
-.control-neovim .nvim-motion-clip,
-.control-neovim .nvim-motion-content {
-  pointer-events: none;
-}
-
-.control-neovim .pane-neovim {
-  pointer-events: auto;
 }
 
 /* The prompt's completion menu (`completionMenu.css`), over the prompt. */

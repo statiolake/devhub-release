@@ -4,8 +4,7 @@
  * conversation's Markdown (and so the Orchestrator's threads, the document
  * pane and the editor's markdown, `remarkUrls.ts`), the terminal's links
  * (`terminal/control/links.ts`), the MCP sign-in's output — so a URL ends in
- * the same place wherever it is drawn. The document pane's Neovim side walks
- * its links with a Lua port of it (`main/editor/neovimDocument.ts`).
+ * the same place wherever it is drawn.
  *
  * GitHub's extended autolinks, made to read Japanese prose:
  *

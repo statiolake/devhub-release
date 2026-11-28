@@ -111,6 +111,8 @@ export interface ChordHost {
 	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
 	switchSideTab(agentId: string): void;
 	toggleSideReview(agentId: string): void;
+	/** `Cmd+Q Cmd+E`: the right area's エディタ tab and back. */
+	toggleSideEditor(agentId: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
 	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
@@ -163,12 +165,6 @@ export interface ChordHost {
 	 * exactly as an unbound key does.
 	 */
 	terminalZoom(direction: TerminalZoomDirection): boolean;
-	/**
-	 * Whether the keys typed on this page are a Neovim's: a terminal page
-	 * whose Neovim drawn over the active pane has them
-	 * (`editor/terminalNeovims.ts`). Its editing keys are Neovim's own.
-	 */
-	neovimHasKeys?(surfaceUrl: string): boolean;
 	/**
 	 * Back or Forward through the places the window has shown — `Cmd+[` and
 	 * `Cmd+]` on DevHub's own pages (`historyKeys.ts`).
@@ -311,6 +307,9 @@ function perform(
 			return;
 		case "side-review":
 			host.toggleSideReview(effect.agentId);
+			return;
+		case "side-editor":
+			host.toggleSideEditor(effect.agentId);
 			return;
 		case "side-terminal":
 			host.toggleSideTerminal(effect.agentId);
@@ -520,20 +519,12 @@ export function handleInput(
 			(process.platform === "darwin" || altArrowDirection(stroke) === undefined)
 		)
 			host.interacted(url);
-		const zoom = terminalZoomFor(
-			url,
-			stroke,
-			host.neovimHasKeys?.(url) ?? false,
-		);
+		const zoom = terminalZoomFor(url, stroke);
 		if (zoom !== undefined && host.terminalZoom(zoom)) {
 			take();
 			return;
 		}
-		const command = editingCommandFor(
-			url,
-			stroke,
-			host.neovimHasKeys?.(url) ?? false,
-		);
+		const command = editingCommandFor(url, stroke);
 		if (!command) return;
 		take();
 		editing(command.role);

@@ -10,10 +10,6 @@
  * - **bash**, the shell every Claude Agent on the host runs in
  *   (`CLAUDE_CODE_SHELL`), whatever bash or zsh the host has of its own
  *   (`scripts/build_bash.py`, `agentShell.ts`).
- * - **nvim**, the Neovim DevHub draws (`docs/neovim-editor.md`, "Which
- *   Neovim"): Neovim's own release archive, the same version this Mac runs.
- * - **node, rg, fd**, beside the carried Neovim: Node's official LTS archive
- *   (language servers run on it), and ripgrep's and fd's static musl builds.
  * - **devhub**, the `devhub` command (`cli/`, Go, `docs/devhub-cli.md`),
  *   built with the app (`bundledTool.ts`).
  *
@@ -22,8 +18,7 @@
  * architecture, checks its sha256 against `product.json`, and leaves each
  * tool's tarball, still compressed, in `out/host-tools/<os>-<arch>/`, with
  * `out/host-tools/manifest.json` naming them. tmux and bash come from
- * DevHub's own tools release (`scripts/build_tools.py`), and the rest from
- * upstream. On a host, the tarball is sent as bytes over the connection that
+ * DevHub's own tools release (`scripts/build_tools.py`). On a host, the tarball is sent as bytes over the connection that
  * is already open, to the stdin of a `tar`. Neither this Mac nor the host
  * reaches the internet for it. A NAS behind a firewall has no route to
  * github.com, and DevHub on a laptop with no network still connects to the
@@ -36,20 +31,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** What DevHub delivers. The name is the binary's. */
-export type HostTool =
-	| "tmux"
-	| "bash"
-	| "nvim"
-	| "devhub"
-	| "node"
-	| "rg"
-	| "fd";
-
-/**
- * The tools DevHub delivers beside the carried Neovim and appends to its
- * `PATH` (`docs/remote-neovim-config.md`): a host's own one comes first.
- */
-export const CARRIED_NEOVIM_TOOLS = ["rg", "fd", "node"] as const;
+export type HostTool = "tmux" | "bash" | "devhub";
 
 /** Where one tool comes from, as far as a `Runtime` is concerned. */
 export interface ToolDelivery {
@@ -96,14 +78,9 @@ export function toolInstallDirectory(
 	return `${serverDataFolderName}/${tool}`;
 }
 
-/**
- * Where the binary is inside its version directory: `bin/<tool>`, except
- * ripgrep's and fd's archives, which put it at the top. The app build
- * checks every bundled tarball has it there (`fetch-binaries.mjs`, the
- * manifest's `binary`).
- */
+/** Where a tool's binary is in its unpacked archive: `bin/<tool>`. */
 export function toolBinaryPath(tool: HostTool): string {
-	return tool === "rg" || tool === "fd" ? tool : `bin/${tool}`;
+	return `bin/${tool}`;
 }
 
 /**

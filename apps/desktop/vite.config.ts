@@ -17,14 +17,13 @@ const DESKTOP = fileURLToPath(new URL(".", import.meta.url));
  * The files that wait more than they compute: measured alone, each spends
  * well under half its time on the CPU (ssh 15 s for about 8 s of CPU,
  * controlClient 14 s for 2 s, tmux 11 s for 6 s, headWatcher 9 s for 1 s,
- * Neovim 8 s for 2 s, hostLink 7 s for 3 s).
+ * hostLink 7 s for 3 s).
  */
 const WAITING = [
   "src/main/runtime/ssh.test.ts",
   "test/terminal/controlClient.real.test.ts",
   "test/terminal/tmux.real.test.ts",
   "src/main/shell/headWatcher.test.ts",
-  "src/main/editor/neovimUi.real.test.ts",
   "src/main/agent/conversation/hostLink.test.ts",
 ];
 
@@ -46,7 +45,7 @@ const WAITING = [
  *   modules before each file, and `test/sharedPage.ts` puts the page back
  *   after it.
  * - `waiting`: the Node files that spend their time waiting on a real tmux,
- *   ssh, git or Neovim rather than computing (`WAITING`). The same as `node`,
+ *   ssh or git rather than computing (`WAITING`). The same as `node`,
  *   as a project of its own so `scripts/test-local.sh` can run it beside the
  *   rest: a second worker that mostly sleeps.
  */
@@ -150,6 +149,7 @@ export default defineConfig({
         "token-manager": fileURLToPath(
           new URL("./token-manager.html", import.meta.url),
         ),
+        editor: fileURLToPath(new URL("./editor.html", import.meta.url)),
       },
     },
   },

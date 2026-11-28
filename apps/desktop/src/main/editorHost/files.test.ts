@@ -1,0 +1,395 @@
+/**
+ * The Editor's files (`files.ts`) on this machine's runtime and on the
+ * runtime contract's fake ssh (`runtime/ssh.test.ts`: an `ssh` that runs the
+ * remote command here), so the remote path (the poll, the writes through a
+ * shell) is the one under test.
+ */
+
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	stat,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { makeSocketDir } from "../../model/testScratch.js";
+import { LocalRuntime } from "../runtime/local.js";
+import type { Runtime } from "../runtime/runtime.js";
+import { SshRuntime } from "../runtime/ssh.js";
+import type { ToolDelivery } from "../runtime/toolDelivery.js";
+import type { EditorDirectoryChangeWire } from "../../ipc/contract.js";
+import { EditorFiles, hashText, type FileChange } from "./files.js";
+
+/** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
+const FAKE_SSH = `#!/bin/sh
+control=''
+operation=''
+host=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
+    -O) operation="$2"; shift 2;;
+    -tt|-T|-q) shift;;
+    --) shift; break;;
+    *) host="$1"; shift;;
+  esac
+done
+marker="\${control%/*}/fake-master"
+case "$operation" in
+  check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
+         echo "Master running (pid=4242)"; exit 0;;
+  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
+esac
+[ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
+mkdir -p "\${control%/*}" && : > "$marker"
+exec /bin/sh -c "$1"
+`;
+
+const FAKE_TMUX: ToolDelivery = {
+	tool: "tmux",
+	version: "3.7c",
+	directory: ".devhub-server/tmux",
+	tarball: () => Promise.reject(new Error("no tmux is installed in this test")),
+};
+
+let bin: string;
+let sockets: string;
+
+beforeAll(async () => {
+	bin = await mkdtemp(join(tmpdir(), "devhub-editor-fake-ssh-"));
+	sockets = makeSocketDir("edssh");
+	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
+	await chmod(join(bin, "ssh"), 0o700);
+});
+afterAll(async () => {
+	await rm(bin, { recursive: true, force: true });
+	await rm(sockets, { recursive: true, force: true });
+});
+
+const runtimes: [string, boolean, () => Runtime][] = [
+	["local", true, () => new LocalRuntime()],
+	[
+		"ssh",
+		false,
+		() =>
+			new SshRuntime({
+				host: "build-box.example.com",
+				controlDirectory: join(sockets, "c"),
+				sshPath: join(bin, "ssh"),
+				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
+				tmux: FAKE_TMUX,
+			}),
+	],
+];
+
+async function until(
+	what: string,
+	check: () => boolean,
+	ms = 10_000,
+): Promise<void> {
+	const deadline = Date.now() + ms;
+	while (!check()) {
+		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+for (const [name, local, make] of runtimes) {
+	describe(`the Editor's files on the ${name} runtime`, () => {
+		let dir: string;
+		let files: EditorFiles;
+		const changes: FileChange[] = [];
+		const listings: EditorDirectoryChangeWire[] = [];
+
+		const open = async () => {
+			dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+			changes.length = 0;
+			listings.length = 0;
+			files = new EditorFiles(make(), {
+				local,
+				pollMs: 50,
+				onChange: (change) => changes.push(change),
+				onListing: (change) => listings.push(change),
+			});
+		};
+		afterEach(async () => {
+			files.close();
+			await rm(dir, { recursive: true, force: true });
+		});
+
+		it("reads a file with its hash, a BOM taken off and CRLF kept", async () => {
+			await open();
+			const path = join(dir, "a.txt");
+			await writeFile(path, "﻿one\r\ntwo\r\n");
+			const read = await files.read(path);
+			expect(read).toEqual({
+				kind: "text",
+				text: "one\r\ntwo\r\n",
+				bom: true,
+				hash: hashText("﻿one\r\ntwo\r\n"),
+			});
+		});
+
+		it("says a file that is not there is new, and refuses binary, non-UTF-8 and directories", async () => {
+			await open();
+			expect(await files.read(join(dir, "none.txt"))).toEqual({
+				kind: "absent",
+			});
+			await writeFile(join(dir, "nul.bin"), Buffer.from([0x61, 0x00, 0x62]));
+			await writeFile(
+				join(dir, "latin1.txt"),
+				Buffer.from([0x63, 0x61, 0x66, 0xe9]),
+			);
+			for (const file of ["nul.bin", "latin1.txt"]) {
+				expect(await files.read(join(dir, file))).toEqual({
+					kind: "refused",
+					reason: "binary or not UTF-8, not opened",
+				});
+			}
+			expect(await files.read(dir)).toEqual({
+				kind: "refused",
+				reason: "is a directory",
+			});
+		});
+
+		it("writes at the hash it read, keeping the BOM and the file's mode", async () => {
+			await open();
+			const path = join(dir, "run.sh");
+			await writeFile(path, "﻿echo one\n");
+			await chmod(path, 0o755);
+			const read = await files.read(path);
+			if (read.kind !== "text") throw new Error("not read");
+			const written = await files.write({
+				path,
+				text: "echo two\n",
+				bom: read.bom,
+				hash: read.hash,
+				force: false,
+			});
+			expect(written).toEqual({
+				kind: "written",
+				hash: hashText("﻿echo two\n"),
+				bytes: 12,
+				created: false,
+			});
+			expect(await readFile(path, "utf8")).toBe("﻿echo two\n");
+			expect((await stat(path)).mode & 0o777).toBe(0o755);
+		});
+
+		it("refuses a write after a change on disk (E949), and :w! overwrites", async () => {
+			await open();
+			const path = join(dir, "a.txt");
+			await writeFile(path, "one\n");
+			const read = await files.read(path);
+			if (read.kind !== "text") throw new Error("not read");
+			await writeFile(path, "changed by an Agent\n");
+			const request = {
+				path,
+				text: "mine\n",
+				bom: false,
+				hash: read.hash,
+				force: false,
+			};
+			expect(await files.write(request)).toEqual({ kind: "changed" });
+			expect(await readFile(path, "utf8")).toBe("changed by an Agent\n");
+			expect((await files.write({ ...request, force: true })).kind).toBe(
+				"written",
+			);
+			expect(await readFile(path, "utf8")).toBe("mine\n");
+		});
+
+		it("writes a new file, and refuses when one appeared meanwhile", async () => {
+			await open();
+			const path = join(dir, "new.txt");
+			expect(
+				await files.write({
+					path,
+					text: "x\n",
+					bom: false,
+					hash: null,
+					force: false,
+				}),
+			).toEqual({
+				kind: "written",
+				hash: hashText("x\n"),
+				bytes: 2,
+				created: true,
+			});
+			const other = join(dir, "other.txt");
+			await writeFile(other, "someone's\n");
+			expect(
+				await files.write({
+					path: other,
+					text: "x\n",
+					bom: false,
+					hash: null,
+					force: false,
+				}),
+			).toEqual({
+				kind: "changed",
+			});
+		});
+
+		it("says why a write failed", async () => {
+			await open();
+			const written = await files.write({
+				path: join(dir, "no-such-dir", "a.txt"),
+				text: "x",
+				bom: false,
+				hash: null,
+				force: false,
+			});
+			expect(written.kind).toBe("failed");
+		});
+
+		it("tells a watched file's change and its deletion, and not its own write", async () => {
+			await open();
+			const path = join(dir, "a.txt");
+			await writeFile(path, "one\n");
+			const read = await files.read(path);
+			if (read.kind !== "text") throw new Error("not read");
+			files.watch([path]);
+			const written = await files.write({
+				path,
+				text: "two\n",
+				bom: false,
+				hash: read.hash,
+				force: false,
+			});
+			expect(written.kind).toBe("written");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(changes).toEqual([]);
+			await writeFile(path, "three\n");
+			await until("the change", () => changes.length > 0);
+			expect(changes[0]).toEqual({
+				path,
+				read: {
+					kind: "text",
+					text: "three\n",
+					bom: false,
+					hash: hashText("three\n"),
+				},
+			});
+			await unlink(path);
+			await until("the deletion", () => changes.length > 1);
+			expect(changes[1]).toEqual({ path, read: { kind: "absent" } });
+		});
+
+		it("stops telling a path it no longer watches", async () => {
+			await open();
+			const path = join(dir, "a.txt");
+			await writeFile(path, "one\n");
+			await files.read(path);
+			files.watch([path]);
+			files.watch([]);
+			await writeFile(path, "two\n");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(changes).toEqual([]);
+		});
+
+		// ---- the file tree (FT1) ----------------------------------------------
+
+		const names = (listing: Awaited<ReturnType<EditorFiles["list"]>>) =>
+			listing.kind === "entries"
+				? listing.entries
+						.map((e) => `${e.name}${e.directory ? "/" : ""}`)
+						.sort()
+				: listing;
+
+		it("lists a directory, dot files and directories included, and says why not", async () => {
+			await open();
+			await writeFile(join(dir, ".env"), "");
+			await writeFile(join(dir, "a.txt"), "");
+			await mkdir(join(dir, "src"));
+			expect(names(await files.list(dir))).toEqual([".env", "a.txt", "src/"]);
+			expect((await files.list(join(dir, "nothing"))).kind).toBe("failed");
+		});
+
+		it("creates a file or a directory with the directories on the way, never over one", async () => {
+			await open();
+			expect(await files.create(join(dir, "a/b/c.txt"), false)).toEqual({
+				kind: "done",
+			});
+			expect(await readFile(join(dir, "a/b/c.txt"), "utf8")).toBe("");
+			expect(await files.create(join(dir, "d/e"), true)).toEqual({
+				kind: "done",
+			});
+			expect((await stat(join(dir, "d/e"))).isDirectory()).toBe(true);
+			await writeFile(join(dir, "kept.txt"), "mine\n");
+			expect(await files.create(join(dir, "kept.txt"), false)).toEqual({
+				kind: "failed",
+				reason: "kept.txt already exists",
+			});
+			expect(await files.create(join(dir, "d"), true)).toEqual({
+				kind: "failed",
+				reason: "d already exists",
+			});
+			expect(await readFile(join(dir, "kept.txt"), "utf8")).toBe("mine\n");
+		});
+
+		it("renames a file and a directory, never over one, and does not tell the old path as deleted", async () => {
+			await open();
+			const path = join(dir, "a.txt");
+			await writeFile(path, "one\n");
+			await files.read(path);
+			files.watch([path]);
+			expect(await files.rename(path, join(dir, "sub/b.txt"))).toEqual({
+				kind: "done",
+			});
+			expect(await readFile(join(dir, "sub/b.txt"), "utf8")).toBe("one\n");
+			await writeFile(join(dir, "c.txt"), "");
+			expect(
+				await files.rename(join(dir, "c.txt"), join(dir, "sub/b.txt")),
+			).toEqual({
+				kind: "failed",
+				reason: "b.txt already exists",
+			});
+			expect(await files.rename(join(dir, "sub"), join(dir, "lib"))).toEqual({
+				kind: "done",
+			});
+			expect(names(await files.list(dir))).toEqual(["c.txt", "lib/"]);
+			expect((await files.rename(join(dir, "gone"), join(dir, "x"))).kind).toBe(
+				"failed",
+			);
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(changes).toEqual([]);
+		});
+
+		it("deletes a file, and a directory with everything in it", async () => {
+			await open();
+			await writeFile(join(dir, "a.txt"), "");
+			await mkdir(join(dir, "src/deep"), { recursive: true });
+			await writeFile(join(dir, "src/deep/x.ts"), "");
+			expect(await files.remove(join(dir, "a.txt"))).toEqual({ kind: "done" });
+			expect(await files.remove(join(dir, "src"))).toEqual({ kind: "done" });
+			expect(names(await files.list(dir))).toEqual([]);
+		});
+
+		it("tells a followed directory's new entries, once, and not after it is let go", async () => {
+			await open();
+			await writeFile(join(dir, "a.txt"), "");
+			await files.list(dir);
+			files.watchDirectories([dir]);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(listings).toEqual([]);
+			await writeFile(join(dir, "b.txt"), "");
+			await until("the listing", () => listings.length > 0);
+			expect(listings[0]?.directory).toBe(dir);
+			expect(
+				names(listings[0]?.listing ?? { kind: "failed", reason: "" }),
+			).toEqual(["a.txt", "b.txt"]);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(listings).toHaveLength(1);
+			files.watchDirectories([]);
+			await writeFile(join(dir, "c.txt"), "");
+			await new Promise((resolve) => setTimeout(resolve, 400));
+			expect(listings).toHaveLength(1);
+		});
+	});
+}

@@ -52,8 +52,8 @@ export interface SettingsAgentProfileWire {
  * `theme` is `[appearance] theme` as written — one name, or
  * `light:<name>,dark:<name>` — naming a built-in theme or one of the file's
  * `[themes.<name>]` (`SettingsCustomThemeWire`, carried whole so a save keeps
- * them). DevHub's window, its terminals and the Neovims it draws are all
- * derived from it.
+ * them). DevHub's window, its terminals and its Editor are all derived
+ * from it.
  *
  * `mode` decides which half applies — *which appearance is this process in*,
  * which is the OS's question (see `main/shell/appearanceMode.ts`).
@@ -71,7 +71,6 @@ export interface SettingsAppearanceWire {
 	readonly terminalLineHeight: number;
 	readonly terminalFontThicken: boolean;
 	readonly terminalScrollSensitivity: number;
-	readonly editorFastScrollSpeed: number;
 	/**
 	 * Carried verbatim rather than edited everywhere: a save rebuilds the whole
 	 * appearance table, so a field the page does not round-trip is a field every
@@ -187,6 +186,10 @@ export interface SettingsConfigWire {
 		readonly macOptionIsMeta: boolean | "left";
 		/** `[terminal] remote_clipboard_read`. */
 		readonly remoteClipboardRead: boolean;
+	};
+	/** `[editor.options]`, carried as it is (the page has no control for it). */
+	readonly editor: {
+		readonly options: Readonly<Record<string, boolean | number | string>>;
 	};
 	/**
 	 * `[voice]`: whether voice input is on, and which model it reads. The

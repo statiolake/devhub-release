@@ -4,7 +4,7 @@
  * (`docs/bundled-binaries.md`).
  *
  * A bundled or delivered program is always named by a path DevHub computed
- * (`bundledBash()`, `bundledNeovim()`, `Runtime.tmuxProgram()`, an installed
+ * (`bundledBash()`, `Runtime.tmuxProgram()`, an installed
  * tool's `program`, `process.execPath`), never by a literal. So every literal
  * program name in a runtime spawn — an `argv`, a `file`, a `spawn`/`execFile`
  * call, an array that starts a `-c`, a script's `#!` — is something of the
@@ -58,7 +58,6 @@ const DEVHUB_CARRIES = [
 	"node",
 	"nodejs",
 	"tmux",
-	"nvim",
 	"env",
 	"python",
 	"python3",
@@ -148,7 +147,7 @@ describe("the programs DevHub runs", () => {
 
 	// `env -0` prints the login environment and runs nothing, so `env` alone
 	// is not caught here; `/usr/bin/env` is, above.
-	it("starts no bash, node, tmux or nvim by name from a script", () => {
+	it("starts no bash, node or tmux by name from a script", () => {
 		const carried = DEVHUB_CARRIES.filter((name) => name !== "env").join("|");
 		const started = new RegExp(
 			`(?:^|[\\s;|&({\`'"])(?:exec\\s+|command\\s+)?(?:${carried})\\s+-[A-Za-z0-9]`,
@@ -193,7 +192,7 @@ describe("the programs DevHub runs", () => {
 					'spawn("node", [])',
 					'{ file: "tmux", args }',
 					'return ["sh", "-c", SCRIPT]',
-					'run(runtime, ["nvim", "--version"])',
+					'run(runtime, ["git", "--version"])',
 					'output("python3", [])',
 					'outputOf(seen)("perl", ["-e"])',
 					'["/usr/local/bin/zsh", "-l"]',
@@ -206,7 +205,7 @@ describe("the programs DevHub runs", () => {
 				"node",
 				"tmux",
 				"sh",
-				"nvim",
+				"git",
 				"python3",
 				"perl",
 				"/usr/local/bin/zsh",

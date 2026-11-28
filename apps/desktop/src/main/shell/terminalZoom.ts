@@ -39,18 +39,11 @@
  * | `Cmd+Shift+-` | one step larger |
  * | `Cmd+-` | one step smaller |
  * | `Cmd+Shift+0` | forget the zoom |
- * | `Cmd+0` | forget the zoom, unless a Neovim has the keys |
+ * | `Cmd+0` | forget the zoom |
  *
- * Plain `Cmd+0` is the conventional spelling of a reset, and it was left
- * unbound because an unbound key over a terminal is a key the terminal gets.
- * Looked at key by key, the terminal never gets it: a tmux pane sends nothing
- * for a chord with Command in it (`controlKeys.ts`, `tmuxKey`), and neither
- * does a conversation's composer. The one surface that does is a Neovim drawn
- * over a pane, which is typed `<D-0>` — a key a Neovim config may map. So
- * `Cmd+0` is a reset everywhere these keys mean anything **except** while a
- * Neovim has the keyboard, where it is left to Neovim; `Cmd+Shift+0` is the
- * reset that works over a Neovim too. (`Cmd+-` and `Cmd+Shift+-` are taken
- * over a Neovim as they always were: they are the zoom's own keys.)
+ * Plain `Cmd+0` is the conventional spelling of a reset. It costs the
+ * terminal nothing: a tmux pane sends nothing for a chord with Command in it
+ * (`controlKeys.ts`, `tmuxKey`), and neither does a conversation's composer.
  */
 
 import type { KeyStroke } from "./chords.js";
@@ -80,15 +73,12 @@ const TERMINAL_PAGES = [
 export function terminalZoomFor(
 	surfaceUrl: string,
 	stroke: KeyStroke,
-	neovimHasKeys = false,
 ): TerminalZoomDirection | undefined {
 	if (!TERMINAL_PAGES.some((page) => surfaceUrl.startsWith(page))) {
 		return undefined;
 	}
 	if (!stroke.command || stroke.option || stroke.control) return undefined;
 	if (stroke.code === "Minus") return stroke.shift ? "in" : "out";
-	if (stroke.code === "Digit0" && (stroke.shift || !neovimHasKeys)) {
-		return "reset";
-	}
+	if (stroke.code === "Digit0") return "reset";
 	return undefined;
 }

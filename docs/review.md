@@ -3,8 +3,8 @@
 The right area beside a full Agent (`model/sideArea.ts`) has a third tab,
 Review, next to Terminal and Browser (statiolake/project-items#90). It shows
 the Workspace's changes as a diff, takes the person's comments on them, and
-sends them to the Agent beside it as the master's words. No Neovim, no
-review-relay server: the Agent is told, it does not have to look.
+sends them to the Agent beside it as the master's words. No editor plugin,
+no review-relay server: the Agent is told, it does not have to look.
 
 ## What it shows
 
@@ -70,10 +70,11 @@ The diff is read again whenever the tab is shown, as the files change
 
 A file link in an Agent's conversation, and a `devhub:file` link followed
 beside one of the Workspace's Agents, open in this tab at that line, not
-in the editor. **エディタで開く** (`e`) takes the line on to the Workspace's
-editor (the Terminal tab's Neovim). A link to a file outside the Agent's
-Workspace, and `devhub <file>` from a terminal, open in the editor as
-before (`docs/neovim-editor.md`, Integrations).
+in the Editor. **エディタで開く** (`e`) takes the line on to the
+Workspace's Editor: the エディタ tab beside the same Agent, at that line
+(`docs/editor.md`, "Opening a file from outside"). A link to a file outside
+the Agent's Workspace, and `devhub <file>` from a terminal, open in the
+Editor too.
 
 ## Sending
 
@@ -121,8 +122,8 @@ Tab walks the toolbar.
 ## Relation to review-relay and incremental-diff
 
 The Neovim plugins (vscode-review-relay, vscode-incremental-diff,
-review-relay-ui.devhub) are untouched and keep working in the editor. This
-tab shares neither their storage nor their servers: its comments are sent
+review-relay-ui.devhub) are the master's, run in a Neovim he starts in a
+terminal; DevHub no longer hosts one (`docs/editor.md`). This tab shares neither their storage nor their servers: its comments are sent
 to the Agent rather than kept for it to poll, and its diff is read with
 git directly. The viewed marks are this tab's own too (`review.json`, the
 snapshots under `refs/devhub-review/`), not incremental-diff's

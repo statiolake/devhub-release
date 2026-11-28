@@ -89,7 +89,7 @@ MICROPHONE_USAGE = (
 
 # The file types DevHub offers to open from Finder (`shell/openFromFinder.ts`,
 # which opens them as `devhub <path>` does: in the Workspace that contains
-# them, in its Neovim). Text and source formats, by extension. `Alternate`:
+# them, in its Editor). Text and source formats, by extension. `Alternate`:
 # DevHub appears in "Open With" and never becomes the default by being
 # installed. Every type wears DevHub's icon.
 DOCUMENT_EXTENSIONS: dict[str, tuple[str, ...]] = {

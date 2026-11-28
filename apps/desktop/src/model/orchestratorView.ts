@@ -24,6 +24,8 @@ export type OrchestratorView = OrchestratorPlaceWire;
 
 export const TERMINAL_VIEW: OrchestratorView = { kind: "terminal" };
 
+export const EDITOR_VIEW: OrchestratorView = { kind: "editor" };
+
 export const GRAPH_VIEW: OrchestratorView = { kind: "graph" };
 
 export function sameOrchestratorView(
@@ -32,6 +34,7 @@ export function sameOrchestratorView(
 ): boolean {
   switch (left.kind) {
     case "terminal":
+    case "editor":
       return right.kind === left.kind;
     case "graph":
       return right.kind === "graph" && right.popover === left.popover;
@@ -42,8 +45,8 @@ export function sameOrchestratorView(
 
 /**
  * The page under a view pushed over one: the diagram under a task's page
- * and under a popover. A page under (the diagram, the Terminal tab) is its
- * own parent.
+ * and under a popover. A page under (the diagram, the Terminal and Editor
+ * tabs) is its own parent.
  */
 export function parentView(view: OrchestratorView): OrchestratorView {
   if (view.kind === "graph")
@@ -79,6 +82,8 @@ export function orchestratorPlace(
   switch (view["kind"]) {
     case "terminal":
       return TERMINAL_VIEW;
+    case "editor":
+      return EDITOR_VIEW;
     case "graph":
       return typeof view["popover"] === "string" &&
         /^[tg][1-9]\d{0,8}$/u.test(view["popover"])

@@ -1350,6 +1350,7 @@ describe("the Terminal tab", () => {
     expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
       "Graph",
       "Terminal",
+      "Editor",
     ]);
     expect(screen.queryByRole("tab", { name: /ファイル|質問/u })).toBeNull();
     expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
@@ -1381,6 +1382,21 @@ describe("the Terminal tab", () => {
       view: { kind: "graph" },
       drawn: true,
     });
+  });
+
+  it("has an Editor tab beside it: the hole main lays the row's Workspace's Editor page into, chosen again when clicked while shown", () => {
+    motion(true);
+    const model = mountWithModel(BOARD, ORCH_WS);
+    fireEvent.click(tab("Editor"));
+    fireEvent.click(tab("Editor"));
+    expect(tab("Editor")).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("tabpanel");
+    expect(panel).toHaveAttribute("id", "orchestrator-panel-editor");
+    expect(panel).toHaveAttribute("data-workspace-id", "w-orch");
+    expect(model.said()).toEqual([
+      { type: "show_orchestrator_view", view: { kind: "editor" }, drawn: true },
+      { type: "show_orchestrator_view", view: { kind: "editor" }, drawn: true },
+    ]);
   });
 
   // The press on the tab is in the board's header, which takes the keys out
@@ -1418,12 +1434,13 @@ describe("the Terminal tab", () => {
     );
   });
 
-  it("is one tab stop, グラフ ターミナル in that order, the arrows, Home and End moving the choice and the focus", () => {
+  it("is one tab stop, Graph Terminal Editor in that order, the arrows, Home and End moving the choice and the focus", () => {
     motion(true);
     const model = mountWithModel(BOARD, ORCH_WS);
     expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
       "Graph",
       "Terminal",
+      "Editor",
     ]);
     // The diagram opens by default.
     expect(tab("Graph")).toHaveAttribute("tabindex", "0");
@@ -1434,20 +1451,23 @@ describe("the Terminal tab", () => {
     expect(tab("Terminal")).toHaveFocus();
     expect(tab("Terminal")).toHaveAttribute("tabindex", "0");
     fireEvent.keyDown(tab("Terminal"), { key: "ArrowRight" });
+    expect(tab("Editor")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("Editor"), { key: "ArrowRight" });
     expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(tab("Graph"), { key: "End" });
-    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(tab("Terminal"), { key: "Home" });
+    expect(tab("Editor")).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab("Editor"), { key: "Home" });
     expect(tab("Graph")).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(tab("Graph"), { key: "ArrowLeft" });
-    expect(tab("Terminal")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Editor")).toHaveAttribute("aria-selected", "true");
     expect(model.said().map((one) => (one as { view?: unknown }).view)).toEqual(
       [
         { kind: "terminal" },
+        { kind: "editor" },
         { kind: "graph" },
-        { kind: "terminal" },
+        { kind: "editor" },
         { kind: "graph" },
-        { kind: "terminal" },
+        { kind: "editor" },
       ],
     );
   });

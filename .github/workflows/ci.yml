@@ -71,10 +71,9 @@ jobs:
       - name: devhub command (gofmt, go vet, go test in cli/)
         run: pnpm run test:cli
 
-  # Every Linux binary DevHub sends to SSH hosts (tmux, bash, Neovim, Node,
-  # ripgrep, fd) starts on the oldest CPU of its architecture: x86-64 without
-  # AVX, ARMv8.0 without LSE (issue #52). On a native runner for each, so the
-  # glibc-linked ones (Neovim, Node) run with a real loader under qemu.
+  # Every Linux binary DevHub sends to SSH hosts (tmux, bash) starts on the
+  # oldest CPU of its architecture: x86-64 without AVX, ARMv8.0 without LSE
+  # (issue #52). On a native runner for each.
   baseline-cpu:
     name: "Test: host tools run on a baseline CPU (${{ matrix.target }})"
     runs-on: ${{ matrix.runner }}
@@ -126,8 +125,7 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
 
       # `test` fetches the binaries DevHub bundles (build:binaries) first: the
-      # tests that need a real Neovim, tmux or bash run those, never the
-      # runner's own.
+      # tests that need a real tmux or bash run those, never the runner's own.
       - name: Desktop unit tests (vitest, node-pty under Electron)
         run: pnpm --filter @devhub/desktop test
 
@@ -189,8 +187,8 @@ jobs:
       - name: Unpack the bundle
         run: tar -xf dist/DevHub.app.tar -C dist
 
-      # Nothing to install: the editor the smoke test opens a file in is the
-      # Neovim inside the bundle (out/nvim), run by the tmux inside it
-      # (out/tmux), and the test checks that the server is that tmux.
+      # Nothing to install: the terminal of the folder the smoke test opens
+      # runs the tmux inside the bundle (out/tmux), and the test checks that
+      # the server is that tmux.
       - name: Smoke-test the app
         run: scripts/smoke_packaged_app.py dist/DevHub.app

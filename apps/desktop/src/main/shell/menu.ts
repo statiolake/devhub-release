@@ -12,7 +12,7 @@
  *
  * **Nothing here has an accelerator, deliberately.** A menu accelerator is a
  * key taken away from whatever is focused, and DevHub's surfaces are whole
- * applications with their own: Neovim's and the terminal's keys belong to
+ * applications with their own: the Editor's and the terminal's keys belong to
  * them. A menu that claimed those would break every one of them to save a
  * click. The keys stay with the surfaces; the menu stays the place commands
  * can be found and clicked. Quitting is the Quit item, or the Command-Q chord

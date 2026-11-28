@@ -128,7 +128,6 @@ describe("routeMouse", () => {
     ],
   };
   const facts = (over: Partial<MouseFacts>): MouseFacts => ({
-    neovim: false,
     forced: false,
     reports: false,
     copyMode: false,
@@ -165,12 +164,6 @@ describe("routeMouse", () => {
       "devhub",
     );
     expect(routeMouse("double", facts({ tmux: undefined }))).toBe("devhub");
-  });
-
-  it("a Neovim in the pane takes its own mouse, modifiers or not", () => {
-    expect(routeMouse("drag", facts({ neovim: true, forced: true }))).toBe(
-      "neovim",
-    );
   });
 });
 

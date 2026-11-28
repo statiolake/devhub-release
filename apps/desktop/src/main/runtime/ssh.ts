@@ -30,7 +30,7 @@
 
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
@@ -87,7 +87,6 @@ import type {
 	RuntimeReading,
 } from "./runtime.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
-import type { NeovimConfigSource } from "./carryHost.js";
 
 export {
 	errnoFromMessage,
@@ -333,14 +332,6 @@ export interface SshRuntimeOptions {
 	readonly bash?: ToolDelivery;
 	/** Where the `devhub` command DevHub installs on this host comes from. */
 	readonly devhub?: ToolDelivery;
-	/** Where the Neovim DevHub installs on this host comes from. */
-	readonly nvim?: ToolDelivery;
-	/** The tools appended to the carried Neovim's `PATH` (`carryHost.ts`). */
-	readonly rg?: ToolDelivery;
-	readonly fd?: ToolDelivery;
-	readonly node?: ToolDelivery;
-	/** This Mac's Neovim setup, carried to this host (`carryHost.ts`). */
-	readonly neovimConfig?: NeovimConfigSource;
 }
 
 /**
@@ -539,20 +530,6 @@ interface HeldForward {
 	readonly remotePath: string;
 }
 
-/**
- * The `-L` spec that forwards a unix socket on the host to one here. Both
- * ends are paths, so no port is chosen and nothing listens on TCP.
- */
-export function unixSocketForwardSpec(
-	localPath: string,
-	remotePath: string,
-): string {
-	if (localPath.includes(":") || remotePath.includes(":")) {
-		throw new Error("a forwarded socket path cannot contain ':'");
-	}
-	return `${localPath}:${remotePath}`;
-}
-
 export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly id: RuntimeId;
 	readonly where: string;
@@ -563,7 +540,6 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly #ptyFactory: PtyFactory;
 	readonly #localEnvironment: Readonly<Record<string, string | undefined>>;
 	readonly #deliveries: Partial<Record<HostTool, ToolDelivery>>;
-	readonly #neovimConfig: NeovimConfigSource | undefined;
 
 	readonly #latencies: number[] = [];
 	/**
@@ -615,12 +591,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			tmux: options.tmux,
 			bash: options.bash,
 			devhub: options.devhub,
-			nvim: options.nvim,
-			rg: options.rg,
-			fd: options.fd,
-			node: options.node,
 		};
-		this.#neovimConfig = options.neovimConfig;
 		this.#hub = options.hub === true ? { kind: "idle" } : { kind: "disabled" };
 		if (!fitsControlPath(this.#controlDirectory)) {
 			throw new Error(
@@ -660,16 +631,6 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * product fact, and the failure it produces would arrive as "that host has
 	 * no tmux" — a sentence about the wrong machine entirely.
 	 */
-	protected override neovimConfigSource(): NeovimConfigSource | undefined {
-		return this.#neovimConfig;
-	}
-
-	protected override optionalDelivery(
-		tool: HostTool,
-	): ToolDelivery | undefined {
-		return this.#deliveries[tool];
-	}
-
 	protected override delivery(tool: HostTool): ToolDelivery {
 		const delivery = this.#deliveries[tool];
 		if (delivery === undefined) {
@@ -943,31 +904,6 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				}
 			},
 		};
-	}
-
-	/**
-	 * A unix socket on this host, as a unix socket here: `ssh -O forward -L
-	 * <local>:<remote>` on the master that is already up. Cancel-first, as
-	 * `#forward` is, and the local file removed first: ssh will not bind over
-	 * a socket file a previous forward left. See `Runtime.forwardUnixSocket`.
-	 */
-	async forwardUnixSocket(
-		remotePath: string,
-		localPath: string,
-	): Promise<string> {
-		await this.#ensureControlDirectory();
-		const spec = unixSocketForwardSpec(localPath, remotePath);
-		await this.#mux("cancel", "-L", spec);
-		await rm(localPath, { force: true });
-		const forwarded = await this.#mux("forward", "-L", spec);
-		if (forwarded.code !== 0) {
-			const said = lastLine(forwarded.stderr.toString("utf8"));
-			this.lastFailure = said;
-			throw new Error(
-				`DevHub could not forward ${remotePath} on ${this.#host} to this Mac: ${said}`,
-			);
-		}
-		return localPath;
 	}
 
 	/**

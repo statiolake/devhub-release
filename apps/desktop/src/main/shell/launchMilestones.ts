@@ -1,7 +1,6 @@
 /**
- * The moment at launch the first terminal is drawn — its page has said what
- * its panes are (`TerminalNeovims.controlPanes`), which it does once it has
- * the layout tmux sent its new client: what the person waits for after the
+ * The moment at launch the first terminal is drawn — once its page has the
+ * layout tmux sent its new client: what the person waits for after the
  * window. Work that is on nobody's way but would compete
  * with it — the pages nothing on screen needs yet (`ShellWindow.openPage`),
  * the startup sweep (`AppController.startRuntimes`) — waits for it, or for

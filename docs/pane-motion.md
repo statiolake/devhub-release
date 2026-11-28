@@ -1,13 +1,13 @@
 # Pane motion
 
 How DevHub's panes move when their layout changes: tmux's panes on the
-control surface (`shell/terminal/control/`) and Neovim's windows in the
-editor (`shell/neovim/`). It is built: variant A, with the person's
+control surface (`shell/terminal/control/`, painted by `shell/grid/`).
+It is built: variant A, with the person's
 changes (below, "As built"). Read it with `docs/motion.md` (the rules for
 the whole app, of which this is the panes' part),
 `docs/rendering-layers.md` ("Panes and boundaries"),
-`docs/terminal-mode.md` ("The surface") and `docs/neovim-editor.md`
-("The page").
+and `docs/terminal-mode.md` ("The surface"). (It was first built for the
+Neovim editor's windows too; that editor is gone, `docs/editor.md`.)
 
 What the person asked for:
 
@@ -33,20 +33,19 @@ The person chose variant A (below) and changed four things:
 
 What each change does now:
 
-| Change | tmux (control surface) | Neovim editor | Time, curve |
-| --- | --- | --- | --- |
-| Split right / below (the new pane after) | The split pane's far edge travels to the new boundary, the new pane is uncovered in place. Its content follows its anchor: a shell kept at the foot of a shorter pane (tmux keeps the cursor line) rises with the edge, and the rows that leave the grid scroll out under it | The same; a window that scrolled to keep its cursor line in view moves its lines by the rows its `topline` moved | 167 ms, point to point |
-| Split left / above (the new pane before) | The kept pane's near edge travels away and its text travels with it: to the right after a split to the left. Split above: a shell kept at the foot stays put while the top edge comes down over its first rows | The same | 167 ms |
-| Close | The neighbours grow over the gone pane's last picture; one whose left or top edge moves carries its text; one that gains rows at the top (tmux brings history back) moves its text down with the edge | The same, the gone window's status line with it | 167 ms |
-| Equalize, swap, move, maximize | Every edge that moved, one clock | The same (`<C-w>=`, `<C-w>\|`, `<C-w>_`) | 167 ms |
-| Resize by key, one step (up to 5 cells) | The edges that moved | The same | 83 ms |
-| Resize steps less than 250 ms apart (a held key) | At once | At once | 0 |
-| Resize drag | At once, each committed cell under the pointer (a boundary can be dragged now: `resize-pane` per cell; the commit does not wait for the pictures) | At once (the sash drag) | 0 |
-| Zoom | The zoomed pane grows over the others from its own rectangle (its final grid, clipped); the others slide away from it, 30% of its edge's travel, and fade out under it | (no zoom in Neovim) | 250 ms, point to point |
-| Unzoom | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it | | 250 ms |
-| Window switch / tab switch | A window after the last one in the tab bar's order slides in from the right over it, which slides 150 px on and fades; one before it from the left. A window just opened comes from the side it was put on (`new-window`, `-a`, `-b`, an index, a split or break to a window), and the window that takes a closed one's place from its side of the closed one (`switchesForward`) | The same for a tab (`gt`, `gT`, `:tabnext`, `:tabnew`, `:0tabnew`, `:tabclose`), by the tabs' order | in 300 ms on (0.1, 0.9, 0.2, 1); out 150 ms on (0.7, 0, 1, 0.5) |
-| First attach, surface resize, Reduce Motion | At once | At once | 0 |
-| A pane with a Neovim drawn in it | As any pane: the Neovim, its floats, cursor, command line and notifications move with the pane (below) | (its own windows move, inside it) | as the change |
+| Change | tmux (control surface) | Time, curve |
+| --- | --- | --- |
+| Split right / below (the new pane after) | The split pane's far edge travels to the new boundary, the new pane is uncovered in place. Its content follows its anchor: a shell kept at the foot of a shorter pane (tmux keeps the cursor line) rises with the edge, and the rows that leave the grid scroll out under it | 167 ms, point to point |
+| Split left / above (the new pane before) | The kept pane's near edge travels away and its text travels with it: to the right after a split to the left. Split above: a shell kept at the foot stays put while the top edge comes down over its first rows | 167 ms |
+| Close | The neighbours grow over the gone pane's last picture; one whose left or top edge moves carries its text; one that gains rows at the top (tmux brings history back) moves its text down with the edge | 167 ms |
+| Equalize, swap, move, maximize | Every edge that moved, one clock | 167 ms |
+| Resize by key, one step (up to 5 cells) | The edges that moved | 83 ms |
+| Resize steps less than 250 ms apart (a held key) | At once | 0 |
+| Resize drag | At once, each committed cell under the pointer (a boundary can be dragged now: `resize-pane` per cell; the commit does not wait for the pictures) | 0 |
+| Zoom | The zoomed pane grows over the others from its own rectangle (its final grid, clipped); the others slide away from it, 30% of its edge's travel, and fade out under it | 250 ms, point to point |
+| Unzoom | The zoomed pane shrinks to its rectangle; the others come back from 30% away, fading in, under it | 250 ms |
+| Window switch | A window after the last one in the tab bar's order slides in from the right over it, which slides 150 px on and fades; one before it from the left. A window just opened comes from the side it was put on (`new-window`, `-a`, `-b`, an index, a split or break to a window), and the window that takes a closed one's place from its side of the closed one (`switchesForward`) | in 300 ms on (0.1, 0.9, 0.2, 1); out 150 ms on (0.7, 0, 1, 0.5) |
+| First attach, surface resize, Reduce Motion | At once | 0 |
 
 ### How the anchors are found
 
@@ -67,14 +66,8 @@ What each change does now:
   pane's content (`leaving`): they leave under the moving edge rather
   than vanish at the first frame. tmux's scroll position and history
   size are not needed: what is on the two screens says it.
-- **Neovim.** One flush is one commit (`win_pos`, the grids' new sizes
-  and rows together). A window in both layouts moves its content by the
-  rows its `topline` moved between the two `win_viewport`s
-  (`viewportShift`): Neovim scrolled it to keep the cursor line in view,
-  so the cursor line stays where it was on screen and goes with the
-  edge. Its leaving rows are its old picture's, as on tmux.
-- Horizontally, content is glued to its pane's left edge: neither tmux
-  nor Neovim shifts a row sideways when a pane is resized.
+- Horizontally, content is glued to its pane's left edge: tmux does not
+  shift a row sideways when a pane is resized.
 
 The end is exact: a track whose time is up answers its resting place
 itself, and the resting path draws the frame after the last.
@@ -85,40 +78,16 @@ itself, and the resting path draws the frame after the last.
   transition's start, let go at its end): two nested clips the surface's
   size, each moved by a transform, cut the pane's rectangle; the inner
   clip's box is the pane's ground; the content inside holds the grid's
-  parts (ground, canvas or scroll port, riders, cursor, covers, slides)
-  in the surface's pixels, moved by a transform. At rest the parts are in
+  parts (ground, canvas or scroll port, cursor) in the surface's pixels, moved by a transform. At rest the parts are in
   their level, as before. Per frame only `transform` and `opacity` are
   written.
 - **Boundaries** are hidden at the start; each moving pane draws lines on
   its own edges (a 1 px element stretched by `scale`): the hairline, and
-  on tmux the active pane's 2 px outline. The shared boundaries are
+  the active pane's 2 px outline. The shared boundaries are
   placed again by the resting path.
-- **Footers** (Neovim, `laststatus` 1 or 2): each window's footer — the
-  element DevHub draws in its status line row, a tree or Neovim's cells
-  of that row (`docs/neovim-editor.md`, "Status lines") — is a part of
-  its window's group, at the inner clip's foot and as wide as the clip,
-  so it follows the bottom edge and the width as the window grows or
-  shrinks (`placeFooter`). A gone window keeps a copy of its last one.
-- **What the page draws over a window** (a `gui.view` such as nvim-tree's,
-  a framed view's chrome, a `gui.document`: its `over` clips) is a part
-  of its window's group, so a new window comes with its view from the
-  first frame. A gone window keeps a copy of it over its last picture
-  (`GridPainter.overPictures`, `domPicture.ts`: the elements cloned, a
-  canvas's pixels and the scroll offsets copied), taken before the flush
-  that closes it is drawn: React lets go of the view as the window closes,
-  and the copy is nobody's. The view itself stays on its window until that
-  flush: Lua takes it off as the window closes (`view_clear`,
-  `document_clear`, a placement without it), before Neovim flushes the
-  close, and the page holds that event to Neovim's next flush
-  (`NeovimApp`'s placements; a window that stays shows its new buffer in
-  it). So a window leaves as it was on screen, never as the buffer's
-  cells under its view.
-  Grid 1 is not drawn: what is under the groups is the editor's ground.
-  (Before, the row of grid 1 under each window was copied into a strip.)
-- **The cursor** is in its pane's content: on tmux it is moved into the
-  active pane's group while panes move; on Neovim it is already in its
-  grid's clip.
-- **Clicks hit what is drawn**: on tmux a press is mapped through the
+- **The cursor** is in its pane's content: it is moved into the active
+  pane's group while panes move.
+- **Clicks hit what is drawn**: a press is mapped through the
   visual rectangles of the panes in the committed layout, topmost first,
   to the cell of its grid drawn under the pointer (`paneUnder`).
 - **A layout that moves nothing** (tmux's notice of the active pane, a
@@ -144,74 +113,14 @@ itself, and the resting path draws the frame after the last.
   is drawn twice. The curves, offsets and durations are WinUI's. The
   entrance curve is front-loaded (90% in about 70 ms) and creeps for
   its last few pixels; that is Windows' own feel for pages.
-- **Neovim tabs slide too.** A tab is the same thing as a tmux window: an
-  ordered sibling page. A tab switch is one flush like any layout change,
-  so the gone windows' pictures and status lines leave and the new tab's
-  windows arrive, by the tabs' order. Grid 1 (the tab's background, the
-  command line) does not move; DevHub's tab strip changes at once.
 - **Key resizes: 83 ms for a single step, at once when they repeat.** A
   single step is 90% done in about 40 ms and the key is never held, so it
   costs no responsiveness; steps less than 250 ms apart (a held key, a
   repeat binding) are placed at once, so a stream of them never trails.
-- **A Neovim in a tmux pane is that pane's content.** The terminal's
-  page draws it (`shell/pane/PaneNeovims.tsx`), in an element of its
-  own inside a group the shape of a pane's motion group
-  (`placeNeovims` in `ControlTerminalSurface.tsx`). That group is in the
-  panes' level and is moved by the same `placeGroup` and edges, from the
-  same track, as the pane's own group would be (`applyMotion`'s `own`).
-  Its clips cut the pane's rectangle, and its ground, the clip's
-  background, is Neovim's own colour, out to the boundary. Everything the
-  Neovim draws is inside it and moves with it: its windows, floats,
-  cursor, command line, menus, popups, framed views and notifications.
-  Its content is glued to the pane's first cell. A held layout asks the
-  Neovim for its new grid at once (`NeovimHandle.resizeFor`) and waits
-  for the flush at that size as it waits for a tty's new picture, within
-  the same 100 ms. So the Neovim moves at its final size, clipped, like a
-  tty pane. That flush is taken in but not drawn (`PaintHold`) until its
-  pane has moved: the motion's first frame draws every pane at its old
-  place, so the Neovim keeps its old picture, at its old size, through
-  it, and is given its new size and draws its new picture in the first
-  frame that has moved (`UnpaintedNeovims`; with no motion, in the frame
-  that places the layout). Drawn as it came, the new picture showed for
-  a frame at the old place, in the old layout, before anything moved. A
-  flush later than the 100 ms is drawn when it comes, in the motion. The
-  element is never moved to another parent while it moves,
-  since an iframe in it (a GUI window) would load again. Typing during
-  the motion goes to the Neovim as usual and shows where it stays.
-- **A closing pane's Neovim leaves as its last picture.** Main says a
-  Neovim is gone once its pane has gone or its UI ended, which is often
-  while that pane's close is moving, and with `exec nvim` and `:q` some
-  20 ms before tmux's word of the close. The page keeps it
-  (`PaneNeovims.keepGone`, `keepsGone` in `ControlTerminalSurface.tsx`):
-  mounted and drawn, taking no keys, while its pane is gone in the running
-  transition, a close tmux said is held for its commit, or, on a pane tmux
-  still shows, for 150 ms (`GONE_WAIT_MS`). So the gone pane is the
-  Neovim's last picture, as a gone tty pane is its own, and the
-  neighbours grow over it; its tty's grid is not drawn. It is let go
-  when the transition ends. A pane that stays (`:q` back to its shell)
-  shows its tty those 150 ms later.
-- **Floats travel with their window.** A float anchored to a window
-  (`relative='win'`, or to a float that is) is put by Neovim at its final
-  place in the flush that moves the window (`<C-w>v`, a close, `<C-w>=`
-  and the rest). In the transition it is carried by its window's track:
-  its parts (canvas, panel, frame, title and footer, what the page lays
-  over it) go in a group of their own in their own level
-  (`GridPainter.carryFloats`, one per window and level), whose clips are
-  the surface's, so the window's clip does not cut it and it stacks as at
-  rest. Each frame its content is moved by the window content's own offset
-  from its laid-out place, so it starts where it was and ends where it
-  rests, on the same clock and curve. One at a buffer position (`bufpos`)
-  follows the window's text; any other the window's corner, without the
-  rows its text moved (`topline`). Floats relative to the editor do not
-  move. When tmux moves the pane, they move with it, as the rest of the
-  Neovim does: Neovim's grid is resized then, and its own windows are
-  placed at once (`WindowMotion` does not move them when grid 1 changes
-  size).
-
 ### Reflow, not animated
 
-Asked as a stretch: when a width change rewraps text (Neovim with
-`wrap`, a shell's output tmux rewraps), move each logical line's block
+Asked as a stretch: when a width change rewraps text (a shell's output
+tmux rewraps), move each logical line's block
 from its old rows to its new ones. Not shipped, because it cannot be done
 within the rules:
 - The moving blocks would be pieces of the final grid in separate
@@ -223,9 +132,7 @@ within the rules:
   repaint per frame, not transform and opacity.
 - Neither side says where a logical line's rows are cheaply: tmux's
   line-joining is not in the frames the page gets (`VtFrame` rows carry no
-  wrap flag; it would be a protocol change), and `win_viewport` gives
-  `topline`/`botline`, not the wrapped rows of each line in between;
-  asking Neovim would delay the first frame by a round trip.
+  wrap flag; it would be a protocol change).
 - What is done instead: the shift most rows agree on (`rowShift`) moves
   the content as a whole, so unwrapped lines follow and a rewrapped
   block lands in its final wrap with the rest.
@@ -243,66 +150,27 @@ within the rules:
   pixel, with no content offset left; only transforms are written; a
   click maps to the cell drawn; a shell's anchor and its leaving rows;
   what a commit waits for; what a change is.
-- `controlMotion.test.ts` again: a Neovim's own group (`applyMotion`'s
-  `own`) is drawn, mid-way and in the last frame, at the same rectangle
-  and origin as the pane's own group would be, on Neovim's ground.
-- A Neovim in a tmux pane, in the app (Xvfb, 2×, the person's settings,
-  tmux.conf and Neovim config), recorded with the terminal page's clock
-  slowed to 0.03× (`requestAnimationFrame` and `performance.now` scaled),
-  and in real time at 60 fps against the build before. Split right from a
-  Neovim pane, close of a neighbour with a snacks picker open in the
-  Neovim that grows, zoom and unzoom from the Neovim (`C-q z`), and a
-  window switch both ways with two Neovims in the window: the Neovim's
-  text, floats, status line and its pane's edge and outline move in the
-  same frames, from the first to the last. Before, the Neovim view jumped
-  to the new rectangle while the panes beside it were placed at once.
-  Text typed during the motion into the picker landed in it. A GUI
-  window's iframe did not load again through a split, a close, a zoom and
-  an unzoom. The window resized at once, with Neovim's grid fitted.
-- `windowMotion.test.ts`: a window's rest is its pane's (`placePanes`)
-  with its status line; a split ends on its rests; `topline` moves the
-  text.
-- `windowMotionFloats.test.ts` (jsdom): floats anchored to a window that
-  closes beside them are carried in their own group in their level, frame
-  by frame at the window content's offset, from where they were to rest,
-  not cut by the window's clip; a float on a float rides the same window;
-  one at the window's corner does not take the rows its text moved, one
-  at its text does; an editor float is not carried.
-- `PaneNeovims.test.ts`: a gone Neovim is kept, drawn and no pane's, while
-  its surface keeps it, and let go of after; with no surface keeping it,
-  it goes at once.
-- In the app (Xvfb, 2×, the person's settings, tmux.conf and Neovim
-  config), at 0.03×: `kill-pane` of a Neovim pane beside another, and
-  `exec nvim` then `:qa!`: the neighbour grows over the Neovim's last
-  picture (before: over its tty's, or its bare ground); floats `relative='win'`
-  (with a border and a title, and at `bufpos`) in the right
-  window while the left one closes and while `:leftabove vsplit` pushes
-  it right: they travel with it (before: at their final place from the
-  first frame); a tmux split to the left of the Neovim pane: they move
-  with the pane.
-- In the app (Xvfb, 2×, the person's settings, tmux.conf and Neovim
-  config): each change run with motion and again with Reduce Motion
+- In the app (Xvfb, 2×, the person's settings and tmux.conf): each change run with motion and again with Reduce Motion
   emulated; the resting DOM after the motion (every pane's ground,
   canvas and boundary, as rectangles) equals the one placed at once, for
-  split right, left, below and above, zoom, unzoom and close on tmux, and
-  vsplit, split, close, `<C-w>=` and a tab switch in Neovim; every frame
+  split right, left, below and above, zoom, unzoom and close; every frame
   after the last moving one is that resting frame. Recordings at real and
   quarter speed: splits in four directions, close, zoom, unzoom, window
-  switch both ways, a boundary drag (tmux and Neovim), typing during a
+  switch both ways, a boundary drag, typing during a
   split, a split undone 60 ms in.
 
 ## The rules
 
-1. **tmux and Neovim own the layout.** The layout at rest is exactly the
-   rectangles they reported. Motion only fills the time between the
-   rectangles on screen and the rectangles they just committed. It never
-   predicts a layout and never shows one they did not report.
+1. **tmux owns the layout.** The layout at rest is exactly the
+   rectangles it reported. Motion only fills the time between the
+   rectangles on screen and the rectangles it just committed. It never
+   predicts a layout and never shows one it did not report.
 2. **Endpoints are exact.** A transition starts from what is on screen
    and ends on the committed rectangles to the device pixel. Its last
    frame is drawn by the same code that places panes at rest, not from a
    curve value.
 3. **Input is never held.** A key typed during a transition goes to tmux
-   or Neovim at once. Both already have the new layout, and the panes on
+   at once. It already has the new layout, and the panes on
    screen draw their content at its final size, so the key shows up where
    it will stay.
 4. **Content never stretches or reflows mid-motion.** Each pane's grid is
@@ -367,9 +235,9 @@ width.
 ## The model
 
 A **transition** is one clock (`t0`, from the first frame drawn after
-the commit) and one curve shared by every pane in the window or tab.
+the commit) and one curve shared by every pane in the window.
 Each pane has one of three roles, matched by identity (tmux pane id
-`%N`, Neovim window handle):
+`%N`):
 
 - **keep**: in both layouts. Its rectangle and its content origin
   interpolate from where they are on screen to the committed values.
@@ -408,17 +276,16 @@ drag.
 
 | Change | Event | What moves | Duration |
 | --- | --- | --- | --- |
-| Split side by side (`:vsplit`, `split-window -h`) | Neovim: `win_pos` + `grid_resize` in one flush. tmux: `%layout-change` | The split pane's far edge travels to the new boundary; the new pane is uncovered in place | 167 ms |
-| Split stacked (`:split`, `split-window -v`) | same | as above, down instead of across; panes whose rectangle is unchanged do not move at all | 167 ms |
-| Close (`:close`, `:q`, `kill-pane`, exit) | Neovim: `win_close` / `grid_destroy`. tmux: `%layout-change` | Neighbours that take the space grow over the gone pane's last picture; a neighbour whose left/top edge moves carries its text | 167 ms |
-| Resize by key (`<C-w>< > + -`, `resize-pane`) | same as split | The edges that moved, by a cell or a few | 83 ms |
-| Resize drag (a boundary) | each committed step | The boundary goes to tmux's or Neovim's committed cell boundary, never to the pointer. Each step retargets from the current visual position | 83 ms per step |
-| Equalize (`<C-w>=`, `select-layout`) | same | Every edge that moved, on one clock | 167 ms |
+| Split side by side (`split-window -h`) | `%layout-change` | The split pane's far edge travels to the new boundary; the new pane is uncovered in place | 167 ms |
+| Split stacked (`split-window -v`) | same | as above, down instead of across; panes whose rectangle is unchanged do not move at all | 167 ms |
+| Close (`kill-pane`, exit) | `%layout-change` | Neighbours that take the space grow over the gone pane's last picture; a neighbour whose left/top edge moves carries its text | 167 ms |
+| Resize by key (`resize-pane`) | same as split | The edges that moved, by a cell or a few | 83 ms |
+| Resize drag (a boundary) | each committed step | The boundary goes to tmux's committed cell boundary, never to the pointer. Each step retargets from the current visual position | 83 ms per step |
+| Equalize (`select-layout`) | same | Every edge that moved, on one clock | 167 ms |
 | Zoom (`resize-pane -Z`) | `%layout-change` with the zoomed flag | The zoomed pane grows to the window over the others, which stay in place under it and are dropped at the end | 250 ms |
 | Unzoom | same | The other panes are back in place under the zoomed pane, which shrinks to its rectangle and uncovers them | 250 ms |
-| Neovim maximize (`<C-w>\|`, `<C-w>_`) | resize | As a resize: every edge that moved | 167 ms |
-| Swap, move, rotate (`bind m` = `move-pane`/`swap-pane`, `<C-w>x`, `<C-w>r`, `<C-w>HJKL`) | layout | The panes travel to each other's places, the active one on top; where they part, the surface's ground shows for the moment | 167 ms |
-| Window switch (tmux) / tab switch (Neovim) | `%session-window-changed`; `tabline_update` and a new set of windows | Nothing moves. The new window is drawn at its final layout over the old one and fades in (opacity only). The window strip's pill or the tab strip's current tab moves on the same clock | 83 ms, linear |
+| Swap, move, rotate (`bind m` = `move-pane`/`swap-pane`, `rotate-window`) | layout | The panes travel to each other's places, the active one on top; where they part, the surface's ground shows for the moment | 167 ms |
+| Window switch | `%session-window-changed` | Nothing moves. The new window is drawn at its final layout over the old one and fades in (opacity only). The window strip's pill moves on the same clock | 83 ms, linear |
 | First attach, surface resize, reduced motion | | Nothing: the layout is placed at once | 0 |
 
 Why each value:
@@ -447,7 +314,6 @@ Why each value:
 
 Each pane's canvas is resized and drawn at its final grid size once, when
 the layout commits. That is exactly what happens today without motion.
-- Neovim sends the new `grid_resize` and rows in the same flush.
 - On tmux, the engine resizes at `%layout-change` and the program's own
   redraw follows after SIGWINCH.
 
@@ -470,7 +336,7 @@ This was chosen over the other two treatments, as seen in the mocks:
   resting frame with no swap.
 
 The only content change is at the first frame: the grid has its new
-size. That is tmux's or Neovim's change, not the motion's, and it happens
+size. That is tmux's change, not the motion's, and it happens
 just the same with motion off. A tmux program that has not redrawn yet
 shows the engine's reflow of its old screen until it does, as today.
 
@@ -507,16 +373,11 @@ over: the point-to-point curve starts at moderate speed, so a reversal
 reads as a turn, not a jolt. This is what makes the resize drag smooth:
 each committed step retargets from wherever the boundary is.
 
-Neovim can send one command's layout over several flushes, for example
-a split whose autocommand opens another window. Each flush retargets.
-There is no waiting to see whether more is coming, because that would
-delay the first frame.
-
 ## Input during a transition
 
-- **Keys** go out at once: the keyboard path is untouched. Neovim's or
-  tmux's answer paints into the final-size canvas, which is on screen.
-- **The cursor** is in its grid's clip (`GridPainter.over`), so it moves
+- **Keys** go out at once: the keyboard path is untouched. tmux's
+  answer paints into the final-size canvas, which is on screen.
+- **The cursor** is in its pane's group while panes move, so it moves
   with its pane's content. It does not glide across a layout change: the
   active pane changes at the commit, as the cursor's row already does
   for a scroll.
@@ -529,7 +390,7 @@ delay the first frame.
   A gone pane's picture takes no clicks. A boundary drag that starts
   mid-transition starts from the boundary as drawn. Because the content
   is glued and the final grid is what is drawn, the cell under the
-  pointer is the cell tmux or Neovim will act on.
+  pointer is the cell tmux will act on.
 
 ## Reduced motion
 
@@ -567,7 +428,7 @@ pane motion group                   one per window or pane, in its level
     ├ ground                        the pane's ground (placeGrounds / placePanes)
     ├ edge lines                    the pane's boundaries, while in motion
     └ content  translate(origin − clip)   the grid level parts: canvas or scroll port,
-                                    riders, cursor and covers clips (GridPainter.over)
+                                    and the cursor
 ```
 
 Every translate is linear in `p`, so all of them follow the same curve.
@@ -581,13 +442,12 @@ parts, so the resting DOM is what it is today. Rejected alternatives:
 What this asks of the layer model, which follows from
 `docs/rendering-layers.md`'s rule:
 
-- **One group per window or pane.** Today a window's parts (`PART_Z.pane`
-  ground, grid, riders, cursor, covers, `boundary`) are siblings in its
-  level. Motion needs them under one element that can be transformed,
-  with `PART_Z` keeping their order inside it. The tmux surface's panes
-  need the same group around their ground, grid and outline.
+- **One group per pane.** At rest a pane's parts (`PART_Z.pane` ground,
+  grid) are siblings in its level. Motion needs them under one element
+  that can be transformed, with `PART_Z` keeping their order inside it,
+  and the outline with them.
 - **Boundaries ride their panes while in motion.** At rest a boundary
-  is one hairline on the shared edge (`boundariesOf`). In motion the
+  is one hairline on the shared edge (`borders`). In motion the
   shared edge may not exist, as when a split's new boundary travels with
   the pane's edge. So during a transition, each pane draws the boundary
   segments it touches as lines centred on its own edges, in its group.
@@ -596,26 +456,6 @@ What this asks of the layer model, which follows from
   panes until uncovered. At the end the shared boundaries are placed
   again, pixel for pixel the same. The active pane's outline (2 px,
   centred) is drawn by the active pane, over the others.
-- **The status line moves with its window.** Neovim's multigrid draws
-  every window's status line on grid 1, which does not move. In motion,
-  a window's status line row must be part of that window's group.
-  Built: the footer DevHub draws in that row is a part of the group (As
-  built, "What moves together"). With `laststatus=3` there is one
-  footer, which stays where it is.
-  The winbar is in the window's grid already.
-- **Floats** anchored to a window (`relative='win'`, `bufpos`) are placed
-  from that window's visual origin during a transition, as riders are
-  placed from its scroll (built: As built, "Floats travel with their
-  window"). Editor-relative floats (`relative='editor'`,
-  the command line, popups) stay where Neovim puts them.
-- **Neovim drawn in a tmux pane** was at first a separate
-  `WebContentsView`, placed by main with `setBounds`, which the page's
-  compositor could not move. A tmux layout change in a window with such a
-  pane was placed at once. It is now drawn in the terminal's page, as that
-  pane's content, and moves with it (As built, "A Neovim in a tmux pane").
-- **Bands are untouched.** The command line, popup, menu and preedit
-  bands are over the editor band and do not move with panes.
-
 ## Mocks
 
 Made for this design, with Japanese notes. One page runs three variants
@@ -656,9 +496,9 @@ Variant A.
 
 Before it is built:
 1. A group per window or pane.
-2. Boundaries and status lines that ride their window in motion.
+2. Boundaries that ride their pane in motion.
 3. The endpoint test above.
 
 Then to be checked on the person's Mac at 2× and 120 Hz, against
-`:vsplit`, `<C-w>=` with four windows, `resize-pane -Z` with a busy
+`split-window -h`, `select-layout even-horizontal` with four panes, `resize-pane -Z` with a busy
 pane, and a boundary drag.

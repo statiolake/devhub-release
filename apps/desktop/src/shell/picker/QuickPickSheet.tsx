@@ -1,6 +1,7 @@
 /**
- * A program's question in DevHub's quick pick: Neovim's `vim.ui.select` and
- * `vim.ui.input` (`docs/native-picker.md`, "Quick pick").
+ * A page's question in DevHub's quick pick — rows to choose from, or a
+ * line to type — such as the Editor's file tree asks (`docs/native-picker.md`,
+ * "Quick pick").
  *
  * The program says what is asked and what the answers are; this is the
  * ordinary picker, so typing filters with the shared scorer, the arrows and
@@ -9,7 +10,7 @@
  * (the row's index, or the text typed), which goes on from its callback.
  *
  * The heading band is the question: the program's prompt is what the sheet
- * has to say first, so it is the title, and who is asking ("Neovim") is not
+ * has to say first, so it is the title, and who is asking ("Editor") is not
  * drawn — the person just asked it, in the editor in front of them. An input
  * is the field alone, and Return answers with what is in it: no list, and no
  * row that means "what was typed".

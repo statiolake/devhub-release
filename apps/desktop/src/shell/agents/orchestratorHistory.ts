@@ -57,7 +57,9 @@ export function modelView(
 
 /** The tab a view is on: a task's page and a popover are the diagram's. */
 export function tabOfView(view: OrchestratorPlaceWire): BoardTab {
-  return view.kind === "terminal" ? "terminal" : "graph";
+  return view.kind === "terminal" || view.kind === "editor"
+    ? view.kind
+    : "graph";
 }
 
 /** The tab the screen opens on: the model's view's, else the one remembered. */
@@ -68,7 +70,7 @@ export function initialTab(snapshot: AppSnapshot | undefined): BoardTab {
 
 /** What the pane shows on `tab`, read off its memory. */
 export function paneViewOn(tab: BoardTab): OrchestratorPlaceWire {
-  if (tab === "terminal") return { kind: "terminal" };
+  if (tab === "terminal" || tab === "editor") return { kind: tab };
   return memory.task === undefined
     ? { kind: "graph" }
     : taskView(memory.task.id);

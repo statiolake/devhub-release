@@ -1,0 +1,335 @@
+/**
+ * The Editor page's entry point (`editor.html#<workspace id>`,
+ * `docs/editor.md` "The page"): one per Workspace whose エディタ tab has been
+ * shown, laid by main under the right area's strip.
+ *
+ * It asks main where it starts (the Workspace's folder and its kept
+ * session) and waits for the theme, which it defines before any editor
+ * exists, so no frame is drawn in Monaco's default theme. Then the
+ * controller (`controller.ts`) makes the windows, the page's listeners
+ * (`monaco/input.ts`) give every key to the current window's engine, and
+ * React draws the chrome (`Chrome.tsx`).
+ *
+ * A failure that began here (an engine command that threw, which the
+ * keydown listener lets go on up as a window error) goes to main like every
+ * page's (`raiseFailure`), and is kept for the Electron test's probe.
+ */
+
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import type { EditorThemeWire } from "../../ipc/contract";
+import {
+  installRootFailureHandler,
+  subscribeToUnhandled,
+} from "../../shell/failure";
+import type { InsertPrimitives } from "../core/view";
+import { listenInput, type InputTarget } from "../monaco/input";
+import { monaco } from "../monaco/load";
+import { Chrome, COMMAND_LINE_INPUT } from "./Chrome";
+import { devhub } from "./client";
+import { EditorController, THEME_NAME } from "./controller";
+import { followOpens } from "./opens";
+import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
+import { FileTree } from "./fileTree/tree";
+import { PickerLayer } from "./picker/Picker";
+import { Pickers, type PickerPorts } from "./picker/pickers";
+import { installProbe } from "./probe";
+import "../../shell/styles/tokens.css";
+import "./editor.css";
+
+/** What the page's CSP refused, as it was refused. */
+const cspViolations: string[] = [];
+document.addEventListener("securitypolicyviolation", (event) => {
+  cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`);
+});
+
+/** Every error that reached the page (an engine command that threw, rethrown). */
+const errors: string[] = [];
+window.addEventListener("error", (event) => {
+  errors.push(String(event.error?.stack ?? event.message));
+});
+
+installRootFailureHandler();
+const bridge = devhub();
+subscribeToUnhandled((error) => {
+  if (error.reported !== true) bridge.raiseFailure(error);
+});
+
+const container = document.getElementById("root");
+if (!container) throw new Error("the editor page has no #root element");
+const page = document.createElement("div");
+page.className = "devhub-editor-page";
+const windowsLayer = document.createElement("div");
+const chromeLayer = document.createElement("div");
+page.append(windowsLayer, chromeLayer);
+container.append(page);
+
+/** The editor's background when its node first appeared, before any frame. */
+let firstBackground: string | undefined;
+const watchFirst = new MutationObserver(() => {
+  const node = page.querySelector(".monaco-editor");
+  if (!node || firstBackground !== undefined) return;
+  firstBackground = getComputedStyle(node).backgroundColor;
+  watchFirst.disconnect();
+});
+watchFirst.observe(page, { childList: true, subtree: true });
+
+let theme: EditorThemeWire | undefined;
+let started: EditorController | undefined;
+function wear(next: EditorThemeWire): void {
+  theme = next;
+  monaco.editor.defineTheme(
+    THEME_NAME,
+    next.theme.monaco as monaco.editor.IStandaloneThemeData,
+  );
+  monaco.editor.setTheme(THEME_NAME);
+  const root = document.documentElement;
+  for (const [name, value] of Object.entries(next.theme.properties)) {
+    root.style.setProperty(name, value);
+  }
+  root.style.setProperty("--devhub-editor-font", next.fontFamily);
+}
+
+const firstTheme = new Promise<EditorThemeWire>((resolve) => {
+  let first = true;
+  bridge.onEditorTheme((next) => {
+    wear(next);
+    if (first) {
+      first = false;
+      resolve(next);
+    } else {
+      started?.setTheme(next);
+    }
+  });
+});
+
+async function start(): Promise<void> {
+  const [where, worn] = await Promise.all([
+    bridge.getEditorStart(),
+    firstTheme,
+  ]);
+  const controller = new EditorController(windowsLayer, where, worn, {
+    saveSession: (session) => {
+      bridge.saveEditorSession(session);
+    },
+    readClipboard: () => bridge.readClipboard(),
+    writeClipboard: (text) => bridge.writeClipboard(text),
+    runShell: (id, requests) => bridge.runShell(id, requests),
+    cancelShell: (id) => {
+      bridge.cancelShell(id);
+    },
+    listDirectory: (path) => bridge.listEditorDirectory(path),
+    readFile: (path) => bridge.readEditorFile(path),
+    writeFile: (request) => bridge.writeEditorFile(request),
+    watchFiles: (paths) => {
+      bridge.watchEditorFiles(paths);
+    },
+    tellModified: (names) => {
+      bridge.tellEditorModified(names);
+    },
+    saveHotExit: (buffers) => {
+      bridge.saveEditorHotExit(buffers);
+    },
+  });
+  started = controller;
+  // The file tree (FT1): a left pane; the windows are laid right of it.
+  const tree = new FileTree(
+    where.root,
+    where.tree,
+    {
+      list: (path) => bridge.listEditorDirectory(path),
+      create: (path, directory) => bridge.createEditorPath(path, directory),
+      rename: (from, to) => bridge.renameEditorPath(from, to),
+      remove: (path) => bridge.deleteEditorPath(path),
+      watch: (paths) => {
+        bridge.watchEditorDirectories(paths);
+      },
+      ask: (request) => bridge.askEditor(request),
+      save: (place) => {
+        bridge.saveEditorTree(place);
+      },
+    },
+    controller,
+  );
+  controller.leftOfWindows = tree;
+  bridge.onEditorDirectoryChanged((change) => {
+    tree.listingChanged(change);
+  });
+  // The pickers (P1): their keys are taken before the engine's.
+  const pickerPorts: PickerPorts = {
+    search: (request) => {
+      bridge.searchEditorFiles(request);
+    },
+    cancelSearch: (id) => {
+      bridge.cancelEditorSearch(id);
+    },
+    readFile: (path) => bridge.readEditorFile(path),
+  };
+  const pickers = new Pickers(controller, pickerPorts);
+  bridge.onEditorSearch((event) => {
+    pickers.searchEvent(event);
+  });
+  controller.keysElsewhere = () => tree.focused || pickers.open;
+  bridge.onEditorFileChanged((change) => {
+    controller.fileChanged(change);
+  });
+  // The files main opens here, held until now (`opens.ts`).
+  void followOpens(controller, {
+    onOpen: (listener) => bridge.onEditorOpen(listener),
+    closed: (path) => {
+      bridge.tellEditorClosed(path);
+    },
+  });
+  // Quitting: what is not sent yet goes now (the page gets no pagehide).
+  bridge.onEditorFlush(() => {
+    controller.flushSave();
+    bridge.editorFlushed();
+  });
+  let laid = "";
+  const measure = () => {
+    const width = page.clientWidth;
+    const height = page.clientHeight;
+    const left = tree.paneWidth(width);
+    const key = `${String(width)}x${String(height)}+${String(left)}`;
+    if (key === laid) return;
+    laid = key;
+    tree.setPageWidth(width);
+    controller.resize({ x: left, y: 0, width: width - left, height });
+  };
+  new ResizeObserver(measure).observe(page);
+  tree.subscribe(measure);
+  measure();
+
+  // A drop types through the current window's view, as an IME commit does.
+  const insert: InsertPrimitives = {
+    type: (text) => {
+      controller.outside(() => {
+        controller.current().view.insert.type(text);
+      });
+    },
+    newline: () => {
+      controller.current().view.insert.newline();
+    },
+    deleteLeft: () => {
+      controller.current().view.insert.deleteLeft();
+    },
+    deleteRight: () => {
+      controller.current().view.insert.deleteRight();
+    },
+    tab: () => {
+      controller.current().view.insert.tab();
+    },
+    outdent: () => {
+      controller.current().view.insert.outdent();
+    },
+    cursors: () => controller.current().view.insert.cursors(),
+  };
+  // The keys: the tree's while it has the focus. From the editor, `<C-b>`
+  // in normal mode (nothing pending, no command line or pager) gives them
+  // to the tree; `CTRL-W h` at the windows' left edge does through the
+  // controller (`leftOfWindows`).
+  const editorIdle = () => {
+    const engine = controller.current().engine;
+    return (
+      engine.mode === "normal" &&
+      !engine.pending &&
+      engine.awaitedLine === undefined &&
+      controller.chrome().pager === undefined
+    );
+  };
+  const target: InputTarget = {
+    get mode() {
+      return tree.focused ? "normal" : controller.target.mode;
+    },
+    get awaitsChar() {
+      return tree.focused || pickers.open
+        ? false
+        : controller.target.awaitsChar;
+    },
+    handleKey: (key) => {
+      // A picker's query has the keys; one that strays here goes back to it.
+      if (pickers.open) {
+        pickers.strayKey(key);
+        return;
+      }
+      if (tree.focused) {
+        tree.handleKey(key);
+        return;
+      }
+      if (key === "<C-b>" && editorIdle()) {
+        tree.fromEditor();
+        return;
+      }
+      if (pickers.fromEditor(key) || pickers.resultKey(key)) return;
+      controller.target.handleKey(key);
+    },
+    handleCommit: (text) => {
+      if (!tree.focused && !pickers.open) controller.target.handleCommit(text);
+    },
+  };
+  const listen = () =>
+    listenInput({
+      window,
+      target,
+      insert,
+      // `[terminal] mac_option_is_meta` is the terminal's; the Editor's
+      // Option types its character (an option of its own is later's).
+      optionIsMeta: () => false,
+      // The command line's input takes its own keys, pastes and drops.
+      passThrough: (event) =>
+        event.target instanceof HTMLElement &&
+        (event.target.classList.contains(COMMAND_LINE_INPUT) ||
+          event.target.classList.contains(TREE_FILTER_INPUT)),
+      onPasteText: (text) => {
+        controller.pasted(text);
+      },
+      clipboardText: () => controller.clipboard(),
+    });
+  let input = listen();
+  window.addEventListener("compositionstart", () => {
+    controller.composing = true;
+  });
+  // After the input's own listener: the commit is heard first.
+  window.addEventListener("compositionend", () => {
+    controller.composing = false;
+  });
+  // The clipboard copy the engine reads synchronously is read again
+  // whenever the page gets the focus: another app may have copied.
+  window.addEventListener("focus", () => {
+    controller.refreshClipboard();
+  });
+  // A change made just before the page goes is kept all the same.
+  window.addEventListener("pagehide", () => {
+    controller.flushSave();
+  });
+
+  createRoot(chromeLayer).render(
+    <StrictMode>
+      <FileTreePane tree={tree} />
+      <Chrome controller={controller} />
+      <PickerLayer
+        pickers={pickers}
+        controller={controller}
+        ports={pickerPorts}
+      />
+    </StrictMode>,
+  );
+  controller.focus();
+
+  installProbe({
+    controller,
+    tree,
+    pickers,
+    page,
+    errors,
+    cspViolations,
+    firstBackground: () => firstBackground,
+    background: () => theme?.theme.monaco.colors["editor.background"],
+    listen: (on) => {
+      input.dispose();
+      input = on ? listen() : { dispose: () => undefined };
+    },
+  });
+}
+
+void start();

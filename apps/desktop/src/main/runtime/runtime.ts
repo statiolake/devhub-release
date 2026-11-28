@@ -344,17 +344,10 @@ export type TmuxProgram =
 	| { readonly kind: "unavailable"; readonly reason: string };
 
 /**
- * The Neovim DevHub runs on one machine — the managed `devhub-nvim` window's,
- * a pane's `nvim` (the shim's) — as an absolute path there.
- *
- * Always DevHub's own, never one found on the PATH: on this Mac the one inside
- * the app (`out/nvim`, `editor/bundledNeovim.ts`), on a host the same release
- * delivered like tmux (`~/.devhub-server/nvim/<version>`). DevHub is written
- * against one Neovim, 0.12, and a person's own `nvim` is whatever version
- * their package manager had. `unavailable` carries the sentence to show: a
- * build without one, a musl host, a glibc older than the release needs.
+ * One of DevHub's own programs on a machine (the `devhub` command), as an
+ * absolute path there; `unavailable` carries the sentence to show.
  */
-export type NeovimProgram =
+export type ToolProgram =
 	| { readonly kind: "resolved"; readonly path: string }
 	| { readonly kind: "unavailable"; readonly reason: string };
 
@@ -528,18 +521,11 @@ export interface Runtime {
 	tmuxProgram(): Promise<TmuxProgram>;
 
 	/**
-	 * DevHub's Neovim on this machine, installed on it if that is what this
-	 * machine needs (`NeovimProgram`). Idempotent like `tmuxProgram`; an
-	 * unavailable answer is asked again next time.
-	 */
-	neovimProgram(): Promise<NeovimProgram>;
-
-	/**
 	 * DevHub's own `devhub` command on this machine (`docs/devhub-cli.md`):
-	 * the app's here, the delivered one on a host. A pane's `nvim` is a copy
-	 * of it (`terminalNeovimShim.ts`). Idempotent like `neovimProgram`.
+	 * the app's here, the delivered one on a host. Idempotent like
+	 * `tmuxProgram`; an unavailable answer is asked again next time.
 	 */
-	devhubProgram(): Promise<NeovimProgram>;
+	devhubProgram(): Promise<ToolProgram>;
 
 	/**
 	 * What a Claude Agent started on this machine adds to its environment for
@@ -660,16 +646,6 @@ export interface Runtime {
 	 * cannot be bound here.
 	 */
 	forwardLoopbackPort(port: number): Promise<LoopbackForward>;
-
-	/**
-	 * A unix socket on this machine, reachable from this Mac: the path to
-	 * connect to here. On this Mac it is the same path; on a host it is
-	 * `ssh -O forward -L <here>:<there>` on the host's master, `here` being
-	 * `localPath` (its stale file removed first). Held until the master goes;
-	 * asked again after a reconnect. The Neovim editor's socket is the one
-	 * caller (`editor/neovimMachines.ts`).
-	 */
-	forwardUnixSocket(remotePath: string, localPath: string): Promise<string>;
 
 	readonly cadence: RuntimeCadence;
 	/**

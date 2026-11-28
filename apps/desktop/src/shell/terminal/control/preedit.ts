@@ -2,8 +2,8 @@
  * A terminal pane's IME: where its preedit is drawn and where the hidden
  * textarea — whose caret the IME opens its candidates at — is put.
  *
- * The rule of what is shown and what is sent is the Neovim editor's
- * (`neovim/ime.ts`); what is the terminal's own is the anchor. The cursor
+ * The rule of what is shown and what is sent is `grid/ime.ts`'s; what is
+ * the terminal's own is the anchor. The cursor
  * the page knows is the one the program last drew, and a commit moves it
  * only once the program has echoed the text back through tmux and the
  * frame reached the page. A Japanese IME commits by itself: with a
@@ -31,8 +31,8 @@ import {
   preeditLayout,
   type ImeEvent,
   type ImeState,
-} from "../../neovim/ime";
-import { placeImeTextarea, PREDICTION_TTL_MS } from "../../neovim/imeTextarea";
+} from "../../grid/ime";
+import { placeImeTextarea, PREDICTION_TTL_MS } from "../../grid/imeTextarea";
 
 /** A cursor in a pane: its cell, the pane's place and size, in cells. */
 export interface CursorCell {
@@ -248,7 +248,7 @@ export class TerminalPreedit {
 
   /**
    * The preedit at the anchor, and the textarea on it as its twin, so the
-   * IME's candidates open at the clause drawn (`neovim/imeTextarea.ts`).
+   * IME's candidates open at the clause drawn (`grid/imeTextarea.ts`).
    * Called synchronously from every composition event: on an auto-commit
    * the next composition starts in the same task, and Chromium reports the
    * textarea's bounds after the event.

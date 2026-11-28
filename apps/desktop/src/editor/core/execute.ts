@@ -1,0 +1,1320 @@
+/**
+ * The registries' executor: a resolved `Command` run through its entry with
+ * the contexts of `context.ts`, and `createEngine`, which wires an `Engine`
+ * to a `Registry` (`docs/editor.md` "The registries", "Multiple cursors").
+ *
+ * - A motion runs at every cursor (at the primary alone, and the cursors
+ *   collapse to it, when it is `absolute`); a cursor where it fails stays,
+ *   one where it stopped short (`partial`) moves, and the command fails
+ *   only if it failed or stopped short at every cursor. In visual mode it
+ *   moves the heads.
+ * - An operator gets one target per cursor (`targets.ts`), overlapping
+ *   ones merged, and runs once. In visual mode the targets are the
+ *   selections, and the command ends visual mode (unless it starts insert
+ *   mode).
+ * - A text object in visual mode sets each selection to the text it gives
+ *   (a linewise one makes the mode linewise, a charwise one in linewise
+ *   visual mode charwise); after an operator it is the target.
+ * - An action runs once with the count; an insert-mode entry once.
+ *
+ * Every edit of a command goes into one `Change` (`change.ts`): one batch,
+ * one undo step, the cursors after.
+ */
+
+import { Change, positionAtWantX, UNRESOLVED } from "./change";
+import {
+  MODIFIABLE_OFF,
+  type ChangeContext,
+  type EditRef,
+  type ExCommand,
+  type ExContext,
+  type ExShell,
+  type ShellHost,
+  type SessionPort,
+  type HookContext,
+  type HookEvent,
+  type InsertContext,
+  type InsertOptions,
+  type MotionResult,
+  type OperatorTarget,
+  type OptionRef,
+  type OptionsPort,
+  type OptionValue,
+  type Placement,
+  type Question,
+  type StateRef,
+  type TextLines,
+  type TextObjectContext,
+  type TypedRange,
+} from "./context";
+import type { ContentChange, TextBuffer } from "./buffer";
+import { clampPos, isVisual } from "./cursors";
+import { Engine, EngineShared, type EngineCore, type Outcome } from "./engine";
+import { parseExLine, resolveCommand } from "./ex/dispatch";
+import { lastSearch, searchHistory } from "./search";
+import { exHistory, type CmdlineEnv } from "./cmdline";
+import { OptionStore } from "./optionStore";
+import { RegisterStore, type ClipboardPort } from "./registers";
+import type { Command, Forced, ObjectKind, Target } from "./parser";
+import type { MotionEntry, Registry } from "./registry";
+import {
+  afterGrapheme,
+  blockBetween,
+  blockOfCells,
+  cellSpan,
+  mergeTargets,
+  motionTarget,
+  selectionTarget,
+} from "./targets";
+import { graphemes, previousGrapheme, vcolOf } from "./text";
+import type {
+  BufferId,
+  Cursor,
+  CursorPlaces,
+  CursorSet,
+  Key,
+  Mode,
+  Pos,
+  Range,
+} from "./types";
+import { comparePos, posEquals } from "./types";
+import type { WindowView } from "./view";
+import { jumpToBuffer } from "../session/buffers";
+import type { SessionHost } from "../session/host";
+
+/** The state features keep (`defineState`): per engine, and per buffer. */
+export class StateStore {
+  private readonly engine = new Map<StateRef<unknown>, unknown>();
+  private readonly buffers = new Map<
+    BufferId,
+    Map<StateRef<unknown>, unknown>
+  >();
+
+  get<T>(ref: StateRef<T>, buffer: BufferId): T {
+    const map = this.mapFor(ref as StateRef<unknown>, buffer);
+    if (!map.has(ref as StateRef<unknown>))
+      map.set(ref as StateRef<unknown>, ref.init());
+    return map.get(ref as StateRef<unknown>) as T;
+  }
+
+  set<T>(ref: StateRef<T>, buffer: BufferId, value: T): void {
+    this.mapFor(ref as StateRef<unknown>, buffer).set(
+      ref as StateRef<unknown>,
+      value,
+    );
+  }
+
+  private mapFor(
+    ref: StateRef<unknown>,
+    buffer: BufferId,
+  ): Map<StateRef<unknown>, unknown> {
+    if (ref.scope === "engine") return this.engine;
+    const map =
+      this.buffers.get(buffer) ?? new Map<StateRef<unknown>, unknown>();
+    this.buffers.set(buffer, map);
+    return map;
+  }
+}
+
+/**
+ * What the engines of one editor share besides the stores: the engine state
+ * Vim has once (`EngineShared`: `.`, `".`, the macro being recorded) and the
+ * buffer changes, which the hooks hear once per buffer (`bufferChange`),
+ * however many windows show it: in the engine whose command made the
+ * change, or, for a change no command made (an IME commit Monaco typed, a
+ * reload), in the engine `fallback` names, else the first one told.
+ */
+export class EditorHub {
+  readonly engines = new EngineShared();
+  /** The engine a change no command made goes to (the page: the current window's, if it shows the buffer). */
+  fallback: (buffer: BufferId) => EngineCore | undefined = () => undefined;
+  private readonly heard = new WeakSet<ContentChange>();
+  private readonly running: EngineCore[] = [];
+  private readonly hearers = new WeakMap<EngineCore, (e: HookEvent) => void>();
+
+  /** `core`'s hooks hear what is dispatched to it. */
+  attach(core: EngineCore, hear: (event: HookEvent) => void): void {
+    this.hearers.set(core, hear);
+  }
+
+  /** Run `f` as a command of `core`'s: the changes it makes are its. */
+  during<T>(core: EngineCore, f: () => T): T {
+    this.running.push(core);
+    try {
+      return f();
+    } finally {
+      this.running.pop();
+    }
+  }
+
+  /**
+   * A change `told` heard on its buffer: dispatched once (every engine on the
+   * buffer is told the same `ContentChange`).
+   */
+  changed(told: EngineCore, change: ContentChange): void {
+    if (this.heard.has(change)) return;
+    this.heard.add(change);
+    const id = told.buffer.id;
+    let core: EngineCore | undefined;
+    for (let i = this.running.length - 1; i >= 0 && !core; i--) {
+      if (this.running[i].buffer.id === id) core = this.running[i];
+    }
+    core ??= this.fallback(id) ?? told;
+    (this.hearers.get(core) ?? this.hearers.get(told))?.({
+      type: "bufferChange",
+      changes: change.changes.map((c) => ({ range: c.range, text: c.text })),
+    });
+  }
+}
+
+/** What the executor works with besides the engine's state. */
+export interface Services {
+  readonly registry: Registry;
+  readonly registers: RegisterStore;
+  readonly options: OptionStore;
+  readonly state: StateStore;
+  readonly hub: EditorHub;
+  /** The editor's session (`ChangeContext.session`), when the engine has one. */
+  readonly session?: SessionHost;
+  /** The shell (`ExContext.shell`), when the engine has one. */
+  readonly shell?: ShellHost;
+  /** Where the rest of an ex line goes after a window change (`CreateEngine.elsewhere`). */
+  readonly elsewhere?: () => ServicesHandoff;
+}
+
+/** The new current window's engine and services, or why the rest cannot run (`Handoff`). */
+export type ServicesHandoff =
+  | { readonly core: EngineCore; readonly services: Services }
+  | { readonly error: string }
+  | undefined;
+
+interface RunInit {
+  readonly command: Command;
+  readonly operator?: string;
+  readonly forced?: Forced;
+  readonly objectKind?: ObjectKind;
+  readonly exCommand?: ExCommand;
+}
+
+/** How deep `runEx` is, per engine: a command that asks runs only from a typed line's own (1). */
+const exDepth = new WeakMap<EngineCore, number>();
+
+/** One command's context: every context of `context.ts` at once. */
+class Run
+  implements ChangeContext, InsertContext, ExContext, TextObjectContext
+{
+  readonly buffer: TextLines;
+  readonly view: WindowView;
+  readonly mode: Mode;
+  readonly cursors: CursorSet;
+  readonly count: number | undefined;
+  readonly register: string | undefined;
+  readonly chars: readonly string[];
+  readonly line: string | undefined;
+  readonly operator: string | undefined;
+  readonly forced: Forced | undefined;
+  readonly objectKind: ObjectKind;
+  private readonly exCommand: ExCommand | undefined;
+  change: Change;
+  failed = false;
+  jumped = false;
+  modeAfter: "normal" | "visual" | "visualLine" | "visualBlock" | undefined;
+  /** The operator this command runs, which the mode hook hears it changed the mode. */
+  modeBy: string | undefined;
+  insertAfter: InsertOptions | undefined;
+
+  constructor(
+    readonly core: EngineCore,
+    readonly services: Services,
+    init: RunInit,
+  ) {
+    const command = init.command;
+    this.buffer = core.buffer;
+    this.view = core.view;
+    this.mode = core.mode;
+    this.cursors = core.cursors;
+    this.count = command.count;
+    this.register = command.register;
+    // The motion of an operator's target (its run has `operator`) gets the
+    // target's characters and line (`df,`, `d/x<CR>`); the operator gets
+    // its own (`ysw)`, `ysf,)`).
+    const ofTarget =
+      init.operator !== undefined &&
+      command.kind === "operator" &&
+      command.target.kind === "motion";
+    this.chars =
+      command.kind === "textObject"
+        ? []
+        : ofTarget && command.target.kind === "motion"
+          ? command.target.chars
+          : command.chars;
+    this.line =
+      ofTarget &&
+      command.kind === "operator" &&
+      command.target.kind === "motion"
+        ? command.target.line
+        : command.kind === "motion" || command.kind === "action"
+          ? command.line
+          : undefined;
+    this.operator = init.operator;
+    this.forced = init.forced;
+    this.objectKind = init.objectKind ?? "inner";
+    this.exCommand = init.exCommand;
+    this.change = new Change(core.buffer, core.cursors);
+    this.commandOf = command;
+  }
+
+  /** The command this context runs for. */
+  readonly commandOf: Command;
+
+  get command(): ExCommand {
+    if (!this.exCommand)
+      throw new Error("context: command is an ex command's alone");
+    return this.exCommand;
+  }
+
+  get insert() {
+    return this.core.view.insert;
+  }
+
+  option<T extends OptionValue>(ref: OptionRef<T>): T {
+    return this.services.options.get(ref.name, this.core.buffer) as T;
+  }
+  get options(): OptionsPort {
+    const { registry, options } = this.services;
+    const buffer = this.core.buffer;
+    const known = (name: string) => {
+      const entry = registry.option(name);
+      if (!entry) throw new Error(`options: no option ${JSON.stringify(name)}`);
+      return entry;
+    };
+    return {
+      find: (name) => registry.option(name),
+      list: () => registry.options(),
+      get: (name) => options.get(known(name).name, buffer),
+      isDefault: (name) => {
+        const entry = known(name);
+        return options.get(entry.name, buffer) === entry.default;
+      },
+      set: (name, value) => options.set(known(name).name, value, buffer),
+    };
+  }
+  get<T>(ref: StateRef<T>): T {
+    return this.services.state.get(ref, this.core.buffer.id);
+  }
+  set<T>(ref: StateRef<T>, value: T): void {
+    this.services.state.set(ref, this.core.buffer.id, value);
+  }
+  message(text: string): void {
+    this.core.setMessage({ text, error: false });
+  }
+  error(text: string): void {
+    this.core.setMessage({ text, error: true });
+    this.failed = true;
+  }
+  fail(): void {
+    this.failed = true;
+  }
+  get shell(): ExShell {
+    const host = this.services.shell;
+    if (!host)
+      throw new Error("context: no shell was given (createEngine's shell)");
+    const buffer = this.core.buffer.id;
+    return {
+      cwd: host.cwd,
+      file: host.fileOf(buffer),
+      run: (requests, then) => {
+        // Not `this`: the answer comes as a command of its own, on the text as it is then.
+        const init: RunInit = {
+          command: this.commandOf,
+          exCommand: this.exCommand,
+        };
+        const waits = this.core.suspendForShell(
+          (done) => host.start(requests, done),
+          (outcome) => {
+            const run = new Run(this.core, this.services, init);
+            if ("error" in outcome) run.error(outcome.error);
+            else then(run, outcome.results);
+            finish(run, this.core);
+            return !run.failed;
+          },
+        );
+        if (!waits) {
+          this.error("E: a shell command cannot run from fed keys or `.`");
+        }
+      },
+    };
+  }
+  get session(): SessionPort {
+    const host = this.services.session;
+    if (!host)
+      throw new Error("context: no session was given (createEngine's session)");
+    return {
+      get state() {
+        return host.state;
+      },
+      get window() {
+        return host.state.tabPages[host.state.currentTab].current;
+      },
+      apply: (step) => {
+        host.apply(step);
+        if (step.error !== undefined) this.error(step.error);
+        else if (step.beep === true) this.fail();
+        else if (step.message !== undefined) this.message(step.message);
+        return step.error === undefined && step.beep !== true;
+      },
+      geometry: () => host.geometry(),
+      pastEdge: (direction) => host.pastEdge(direction),
+    };
+  }
+  get modifiable(): boolean {
+    return modifiable(this.core, this.services);
+  }
+  get cursorsNow(): CursorSet {
+    return this.core.cursors;
+  }
+  edit(range: Range, text: string): EditRef {
+    return this.change.edit(range, text);
+  }
+  placeCursor(index: number, at: Placement): void {
+    this.change.placeCursor(index, at);
+  }
+  placeCursors(places: readonly Placement[], primary: number): void {
+    this.change.placeCursors(places, primary);
+  }
+  markJump(): void {
+    this.jumped = true;
+  }
+  runEx(line: string): boolean {
+    // What this command did so far goes first, so the ex command sees it.
+    finish(this, this.core);
+    const depth = (exDepth.get(this.core) ?? 0) + 1;
+    exDepth.set(this.core, depth);
+    let ok: boolean;
+    try {
+      ok = this.runLine(line, depth);
+    } finally {
+      exDepth.set(this.core, depth - 1);
+    }
+    if (!ok) this.failed = true;
+    return ok;
+  }
+  private runLine(line: string, depth: number): boolean {
+    const commands = parseExLine(line, this.services.registry);
+    return this.runCommands(this.core, this.services, commands, 0, depth);
+  }
+  /**
+   * The commands of a line from `from` on, in `core` (one undo step there).
+   * After one that changed the current window (`:sp | s/a/b/`, `:e other |
+   * normal dd`) the rest runs in the new window's engine (`elsewhere`).
+   */
+  private runCommands(
+    core: EngineCore,
+    services: Services,
+    commands: ReturnType<typeof parseExLine>,
+    from: number,
+    depth: number,
+  ): boolean {
+    return core.oneUndoStep(() => {
+      for (let index = from; index < commands.length; index++) {
+        const parsed = commands[index];
+        if (index > from) {
+          const there = services.elsewhere?.();
+          if (there !== undefined && "error" in there) {
+            this.error(there.error);
+            return false;
+          }
+          if (there !== undefined && there.core !== core) {
+            const next = there;
+            return next.core.continueFrom(core, () => {
+              const outer = exDepth.get(next.core);
+              exDepth.set(next.core, depth);
+              try {
+                return this.runCommands(
+                  next.core,
+                  next.services,
+                  commands,
+                  index,
+                  depth,
+                );
+              } finally {
+                if (outer === undefined) exDepth.delete(next.core);
+                else exDepth.set(next.core, outer);
+              }
+            });
+          }
+        }
+        if (parsed.error !== undefined) {
+          this.error(parsed.error);
+          return false;
+        }
+        // An empty line, or nothing between two `|`.
+        const entry = parsed.entry;
+        if (!entry) continue;
+        // An ex command's count and register are only what follows its name.
+        const command = {
+          kind: "action" as const,
+          id: `:${entry.name}`,
+          chars: [],
+          keys: [],
+          count: undefined,
+          register: undefined,
+        };
+        const resolved = resolveCommand(
+          new Run(core, services, { command }),
+          parsed,
+        );
+        if ("error" in resolved) {
+          this.error(resolved.error);
+          return false;
+        }
+        const run = new Run(core, services, {
+          command,
+          exCommand: resolved,
+        });
+        entry.run(run, resolved);
+        finish(run, core);
+        if (run.failed) return false;
+        // A command that asks (`ask`) ends its line: what follows would run
+        // before the answers.
+        const more = commands
+          .slice(index + 1)
+          .some((c) => c.entry !== undefined || c.error !== undefined);
+        if (core.question !== undefined && (more || depth > 1)) {
+          core.withdrawQuestion();
+          this.error(
+            "E: a command that asks (:s///c) must end its command line, run by none",
+          );
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+  ask(question: Question, answer: (ctx: ExContext, key: Key) => void): boolean {
+    if (this.core.question !== undefined) return false;
+    // Not `this`: each answer is a command of its own, on the text as it is then.
+    const init: RunInit = {
+      command: this.commandOf,
+      exCommand: this.exCommand,
+    };
+    return this.core.suspendForKey(question, (key) => {
+      const run = new Run(this.core, this.services, init);
+      answer(run, key);
+      finish(run, this.core);
+      return !run.failed;
+    });
+  }
+  enterMode(mode: "normal" | "visual" | "visualLine" | "visualBlock"): void {
+    this.modeAfter = mode;
+  }
+  startInsert(options: InsertOptions = {}): void {
+    this.insertAfter = options;
+  }
+  breakUndo(): void {
+    this.core.buffer.pushStackElement();
+  }
+  oneNormalCommand(then?: readonly Key[]): void {
+    this.core.oneNormalCommand(then);
+  }
+  private settled(what: string): void {
+    if (this.change.touched) {
+      throw new Error(
+        `context: ${what} after edits or placements of the command's own`,
+      );
+    }
+  }
+  undo(count: number): number {
+    this.settled("undo");
+    return this.core.undo(count);
+  }
+  redo(count: number): number {
+    this.settled("redo");
+    return this.core.redo(count);
+  }
+  repeatLast(count: number | undefined): boolean {
+    this.settled("repeatLast");
+    return !this.core.repeatLast(count).failed;
+  }
+  feedKeys(
+    keys: readonly Key[],
+    options?: { readonly oneUndoStep?: boolean },
+  ): boolean {
+    finish(this, this.core);
+    return !this.core.feedKeys(keys, options).failed;
+  }
+  get recording(): string | undefined {
+    return this.core.recording;
+  }
+  startRecording(register: string): void {
+    this.core.startRecording(register);
+  }
+  stopRecording(): readonly Key[] {
+    return this.core.stopRecording();
+  }
+  get lastInserted(): string | undefined {
+    return this.core.lastInserted;
+  }
+  get registers(): RegisterStore {
+    return this.services.registers;
+  }
+}
+
+/** Whether `core`'s buffer may be changed: not when the session has it read-only. */
+function modifiable(core: EngineCore, services: Services): boolean {
+  const entry = services.session?.state.buffers.get(core.buffer.id);
+  return entry?.readOnly !== true && entry?.kind !== "list";
+}
+
+/**
+ * A read-only buffer (`ChangeContext.modifiable`): the run's edits and the
+ * insert mode it starts are dropped, with E21; its other placements go with
+ * them (they are of the text after the edits). A visual mode it was in ends.
+ */
+function refuseChanges(run: Run, core: EngineCore): void {
+  const inInsert = core.mode === "insert" || core.mode === "replace";
+  const starts = run.insertAfter !== undefined && !inInsert;
+  if (run.change.edits.length === 0 && !starts) return;
+  if (modifiable(core, run.services)) return;
+  run.error(MODIFIABLE_OFF);
+  run.change = new Change(core.buffer, core.cursors);
+  if (starts) {
+    run.insertAfter = undefined;
+    if (isVisual(core.mode)) run.modeAfter ??= "normal";
+  }
+}
+
+/** Apply what a run collected: the edits, the cursors, the mode; then the jump. */
+function finish(run: Run, core: EngineCore): void {
+  refuseChanges(run, core);
+  const target: Mode = run.insertAfter
+    ? run.insertAfter.replace
+      ? "replace"
+      : "insert"
+    : (run.modeAfter ?? core.mode);
+  if (run.jumped) emitJump(core, run.cursors);
+  const inInsert = (m: Mode) => m === "insert" || m === "replace";
+  const startsInsert = run.insertAfter !== undefined && !inInsert(core.mode);
+  if (run.change.touched) {
+    const edits = run.change.edits.length > 0;
+    // One command, one undo step: closed before it, and after it unless an
+    // insert goes on with it (the insert's <Esc> closes it).
+    if (edits && !inInsert(core.mode)) core.undoStop();
+    const applied = run.change.apply(target);
+    if (edits && !inInsert(target)) core.undoStop();
+    switchMode(core, target, run.modeBy);
+    let set = applied.set;
+    if (applied.atX.length > 0) {
+      const cursors = [...set.cursors];
+      for (const { index, x } of applied.atX) {
+        const c = cursors[index];
+        const head = clampPos(
+          core.buffer,
+          positionAtWantX(core.view, c.head.lineNumber, x),
+          target,
+        );
+        cursors[index] = { head, anchor: head, wantX: x };
+      }
+      set = { ...set, cursors };
+    }
+    core.setCursors(resolveWantX(core, set));
+  } else {
+    switchMode(core, target, run.modeBy);
+  }
+  if (startsInsert && run.insertAfter) {
+    const options = run.insertAfter;
+    const before = options.beforeEach;
+    core.beginInsert(
+      options,
+      before &&
+        ((repetition) => {
+          const again = new Run(core, run.services, {
+            command: run.commandOf,
+          });
+          before(again, repetition);
+          if (!again.change.touched) {
+            core.setCursors(core.placesToSet(core.view.insert.cursors()));
+          }
+          finish(again, core);
+        }),
+    );
+  }
+  run.insertAfter = undefined;
+  // A second finish (after runEx) has nothing left to do.
+  run.change = new Change(core.buffer, core.cursors);
+  run.jumped = false;
+}
+
+function switchMode(
+  core: EngineCore,
+  target: Mode,
+  operator: string | undefined,
+): void {
+  if (core.mode === target) return;
+  if (target === "normal") core.setMode("done", operator);
+  else core.setMode(target, operator);
+}
+
+function emitJump(core: EngineCore, before: CursorSet): void {
+  core.emit({ type: "jump", from: before.cursors[before.primary].head });
+}
+
+/** Curswant measured where it was left to be. */
+function resolveWantX(core: EngineCore, set: CursorSet): CursorSet {
+  return {
+    ...set,
+    cursors: set.cursors.map((c) =>
+      typeof c.wantX === "number" && Number.isNaN(c.wantX)
+        ? { ...c, wantX: core.view.xOf(c.head) }
+        : c,
+    ),
+  };
+}
+
+function normaliseResult(result: Pos | MotionResult): MotionResult {
+  return "pos" in result ? result : { pos: result };
+}
+
+function isAbsolute(entry: MotionEntry, count: number | undefined): boolean {
+  return typeof entry.absolute === "function"
+    ? entry.absolute(count)
+    : (entry.absolute ?? false);
+}
+
+// ---- the command kinds -------------------------------------------------------
+
+function runMotion(
+  command: Extract<Command, { kind: "motion" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const entry = services.registry.motion(command.id);
+  const run = new Run(core, services, { command });
+  const count = command.count ?? 1;
+  const visual = isVisual(core.mode);
+  const set = core.cursors;
+  const absolute = isAbsolute(entry, command.count);
+  const indices = absolute ? [set.primary] : set.cursors.map((_, i) => i);
+  const moved: (Cursor | undefined)[] = set.cursors.map(() => undefined);
+  let succeeded = false;
+  for (const i of indices) {
+    const cursor = set.cursors[i];
+    const raw = entry.run(run, cursor, count);
+    if (raw === undefined) continue;
+    const result = normaliseResult(raw);
+    if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
+      return jumpToOtherBuffer(entry, result, run, core);
+    }
+    if (result.partial !== true) succeeded = true;
+    const head = clampPos(core.buffer, result.pos, core.mode);
+    const wantX =
+      result.wantX ??
+      (entry.wantX === "keep"
+        ? cursor.wantX
+        : entry.wantX === "eol"
+          ? "eol"
+          : core.view.xOf(head));
+    moved[i] = { head, anchor: visual ? cursor.anchor : head, wantX };
+  }
+  if (run.failed || moved.every((m) => m === undefined))
+    return { failed: true };
+  const primary = set.cursors[set.primary];
+  const newPrimary = moved[set.primary];
+  if (
+    (entry.jump || run.jumped) &&
+    newPrimary &&
+    !posEquals(newPrimary.head, primary.head)
+  ) {
+    emitJump(core, set);
+  }
+  if (absolute) {
+    core.setCursors({ cursors: [moved[set.primary] as Cursor], primary: 0 });
+  } else {
+    core.setCursors({
+      cursors: set.cursors.map((c, i) => moved[i] ?? c),
+      primary: set.primary,
+    });
+  }
+  return { failed: !succeeded };
+}
+
+/** A motion's result in another buffer (`MotionResult.buffer`): the jump, then the window shows it. */
+function jumpToOtherBuffer(
+  entry: MotionEntry,
+  result: MotionResult,
+  run: Run,
+  core: EngineCore,
+): Outcome {
+  const buffer = result.buffer as BufferId;
+  if (!isAbsolute(entry, run.count) || isVisual(core.mode)) {
+    throw new Error(
+      `execute: motion ${entry.id} went to another buffer, but it is not absolute or this is visual mode`,
+    );
+  }
+  if (run.failed) return { failed: true };
+  if (entry.jump || run.jumped) emitJump(core, core.cursors);
+  const port = run.session;
+  port.apply(
+    jumpToBuffer(port.state, {
+      window: port.window,
+      cursors: core.cursors,
+      buffer,
+      pos: result.pos,
+    }),
+  );
+  return { failed: run.failed };
+}
+
+/** The last position a visual selection covers when it ends just before `end`. */
+function lastCovered(core: EngineCore, start: Pos, end: Pos): Pos {
+  if (comparePos(end, start) <= 0) return start;
+  if (end.column === 1) {
+    const line = end.lineNumber - 1;
+    return { lineNumber: line, column: core.buffer.getLineMaxColumn(line) };
+  }
+  const text = core.buffer.getLineContent(end.lineNumber);
+  return {
+    lineNumber: end.lineNumber,
+    column: previousGrapheme(text, end.column - 1) + 1,
+  };
+}
+
+function runVisualTextObject(
+  command: Extract<Command, { kind: "textObject" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const entry = services.registry.textObject(command.id);
+  const run = new Run(core, services, {
+    command,
+    objectKind: command.objectKind,
+  });
+  const count = command.count ?? 1;
+  const set = core.cursors;
+  let linewise = false;
+  const cursors = set.cursors.map((cursor) => {
+    const range = entry.run(run, cursor, count, command.objectKind);
+    if (!range) return undefined;
+    if (range.type === "block")
+      throw new Error(`text object ${entry.id} gave a block`);
+    // A selection whose head is before its anchor, extended backward by an
+    // object that keeps the direction: its head stays at the start.
+    const backward =
+      entry.keepsDirection === true &&
+      comparePos(cursor.head, cursor.anchor) < 0;
+    let first: Pos;
+    let last: Pos;
+    if (range.type === "line") {
+      linewise = true;
+      first = { lineNumber: range.startLine, column: 1 };
+      last = {
+        lineNumber: range.endLine,
+        column: core.buffer.getLineMaxColumn(range.endLine),
+      };
+    } else {
+      first = {
+        lineNumber: range.range.startLineNumber,
+        column: range.range.startColumn,
+      };
+      last = lastCovered(core, first, {
+        lineNumber: range.range.endLineNumber,
+        column: range.range.endColumn,
+      });
+    }
+    return {
+      anchor: backward ? last : first,
+      head: backward ? first : last,
+      wantX: UNRESOLVED as number | "eol",
+    };
+  });
+  if (run.failed || cursors.every((c) => c === undefined))
+    return { failed: true };
+  // A linewise object makes the mode linewise, a charwise one charwise
+  // (`Viw`, as Vim's current_word and current_block set 'v').
+  if (linewise && core.mode === "visual") core.setMode("visualLine");
+  else if (!linewise && core.mode === "visualLine") core.setMode("visual");
+  core.setCursors(
+    resolveWantX(core, {
+      cursors: set.cursors.map((c, i) => cursors[i] ?? c),
+      primary: set.primary,
+    }),
+  );
+  return { failed: false };
+}
+
+/** One target at each cursor, by the target kind. */
+function targetsOf(
+  command: Extract<Command, { kind: "operator" }>,
+  run: Run,
+  core: EngineCore,
+  services: Services,
+): OperatorTarget[] {
+  const target: Target = command.target;
+  const set = core.cursors;
+  const count = command.count ?? 1;
+  const tabSize = core.buffer.getOptions().tabSize;
+  const out: OperatorTarget[] = [];
+  const push = (
+    range: TypedRange | undefined,
+    cursor: number,
+    extra: Partial<OperatorTarget> = {},
+  ) => {
+    if (range) out.push({ ...range, cursor, ...extra } as OperatorTarget);
+  };
+  switch (target.kind) {
+    case "selection": {
+      const mode = core.mode;
+      if (!isVisual(mode))
+        throw new Error("execute: a selection target outside visual mode");
+      set.cursors.forEach((c, i) =>
+        push(
+          selectionTarget(
+            core.buffer,
+            c.anchor,
+            c.head,
+            mode as "visual" | "visualLine" | "visualBlock",
+            tabSize,
+            c.wantX === "eol",
+          ),
+          i,
+          { visual: true },
+        ),
+      );
+      break;
+    }
+    case "amount":
+      set.cursors.forEach((c, i) =>
+        push(amountTarget(core, c.head, target, tabSize), i, { visual: true }),
+      );
+      break;
+    case "line":
+      set.cursors.forEach((c, i) => {
+        const last = Math.min(
+          c.head.lineNumber + count - 1,
+          core.buffer.getLineCount(),
+        );
+        push({ type: "line", startLine: c.head.lineNumber, endLine: last }, i, {
+          doubled: true,
+        });
+      });
+      break;
+    case "motion": {
+      const entry = services.registry.motion(target.id);
+      const motionRun = new Run(core, services, {
+        command,
+        operator: command.id,
+        forced: target.forced,
+      });
+      const indices = isAbsolute(entry, command.count)
+        ? [set.primary]
+        : set.cursors.map((_, i) => i);
+      for (const i of indices) {
+        const cursor = set.cursors[i];
+        const raw = entry.run(motionRun, cursor, count);
+        if (raw === undefined) continue;
+        const result = normaliseResult(raw);
+        if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
+          throw new Error(
+            `execute: motion ${entry.id} went to another buffer after the operator ${command.id}`,
+          );
+        }
+        // Stopped short: Vim's beep cancels the operator at this cursor.
+        if (result.partial === true) continue;
+        push(
+          motionTarget(
+            core.buffer,
+            cursor.head,
+            result.pos,
+            result.type ?? entry.type,
+            target.forced,
+            tabSize,
+            result.noExclusiveAdjust === true,
+          ),
+          i,
+          {
+            motion: entry.id,
+            ...(entry.numbered ? { numbered: true } : {}),
+            ...(target.forced ? { forced: target.forced } : {}),
+          },
+        );
+      }
+      if (motionRun.failed) run.failed = true;
+      if (motionRun.jumped || entry.jump) run.markJump();
+      break;
+    }
+    case "textObject": {
+      const entry = services.registry.textObject(target.id);
+      const objectRun = new Run(core, services, {
+        command,
+        operator: command.id,
+        forced: target.forced,
+        objectKind: target.objectKind,
+      });
+      set.cursors.forEach((cursor, i) => {
+        const range = entry.run(objectRun, cursor, count, target.objectKind);
+        if (!range) return;
+        push(
+          forceObject(core, range, target.forced, tabSize),
+          i,
+          target.forced ? { forced: target.forced } : {},
+        );
+      });
+      if (objectRun.failed) run.failed = true;
+      break;
+    }
+  }
+  return out;
+}
+
+/** A visual operator's command as `.` repeats it: the amount the primary selection covered. */
+function amountOf(
+  core: EngineCore,
+  command: Extract<Command, { kind: "operator" }>,
+): Command {
+  const mode = core.mode as "visual" | "visualLine" | "visualBlock";
+  const c = core.cursors.cursors[core.cursors.primary];
+  const [start, end] =
+    comparePos(c.anchor, c.head) <= 0 ? [c.anchor, c.head] : [c.head, c.anchor];
+  const lines = end.lineNumber - start.lineNumber;
+  let columns: number;
+  if (mode === "visualBlock") {
+    // The block's width in cells, from its corners (a short line between
+    // them does not narrow it).
+    const tabSize = core.buffer.getOptions().tabSize;
+    const a = cellSpan(core.buffer, c.anchor, tabSize);
+    const b = cellSpan(core.buffer, c.head, tabSize);
+    columns = Math.max(a.end, b.end) - Math.min(a.start, b.start);
+    if (c.wantX === "eol") {
+      return {
+        ...command,
+        target: { kind: "amount", mode, lines, columns, toEol: true },
+      };
+    }
+  } else if (lines === 0) {
+    const text = core.buffer.getLineContent(start.lineNumber);
+    columns =
+      graphemes(text.slice(start.column - 1, end.column - 1)).length + 1;
+  } else {
+    columns = end.column;
+  }
+  return { ...command, target: { kind: "amount", mode, lines, columns } };
+}
+
+/** The same amount of text from `head`, for `.` after a visual operator. */
+function amountTarget(
+  core: EngineCore,
+  head: Pos,
+  amount: Extract<Target, { kind: "amount" }>,
+  tabSize: number,
+): TypedRange {
+  const last = Math.min(
+    head.lineNumber + amount.lines,
+    core.buffer.getLineCount(),
+  );
+  if (amount.mode === "visualLine") {
+    return { type: "line", startLine: head.lineNumber, endLine: last };
+  }
+  if (amount.mode === "visualBlock") {
+    const left = vcolOf(
+      core.buffer.getLineContent(head.lineNumber),
+      head.column - 1,
+      tabSize,
+    );
+    return blockOfCells(
+      core.buffer,
+      head.lineNumber,
+      last,
+      left,
+      left + amount.columns,
+      tabSize,
+      amount.toEol === true,
+    );
+  }
+  let end: Pos;
+  if (amount.lines === 0) {
+    const text = core.buffer.getLineContent(head.lineNumber);
+    const starts = graphemes(text.slice(head.column - 1));
+    const n = Math.min(amount.columns, starts.length);
+    end = {
+      lineNumber: head.lineNumber,
+      column: head.column + (starts[n - 1]?.index ?? 0),
+    };
+  } else {
+    const max = core.buffer.getLineMaxColumn(last);
+    end = {
+      lineNumber: last,
+      column: Math.min(amount.columns, Math.max(1, max - 1)),
+    };
+  }
+  return selectionTarget(core.buffer, head, end, "visual", tabSize, false);
+}
+
+/** A text object's range under a forced motion (`dVip` is as `dip`; `dvj`-like forcing of objects). */
+function forceObject(
+  core: EngineCore,
+  range: TypedRange,
+  forced: Forced | undefined,
+  tabSize: number,
+): TypedRange {
+  if (forced === undefined || range.type === "block") return range;
+  if (forced === "V") {
+    return range.type === "line"
+      ? range
+      : {
+          type: "line",
+          startLine: range.range.startLineNumber,
+          endLine: range.range.endLineNumber,
+        };
+  }
+  const start: Pos =
+    range.type === "line"
+      ? { lineNumber: range.startLine, column: 1 }
+      : {
+          lineNumber: range.range.startLineNumber,
+          column: range.range.startColumn,
+        };
+  const end: Pos =
+    range.type === "line"
+      ? afterGrapheme(core.buffer, {
+          lineNumber: range.endLine,
+          column: core.buffer.getLineMaxColumn(range.endLine),
+        })
+      : {
+          lineNumber: range.range.endLineNumber,
+          column: range.range.endColumn,
+        };
+  if (forced === "<C-v>")
+    return blockBetween(
+      core.buffer,
+      start,
+      lastCovered(core, start, end),
+      tabSize,
+    );
+  return range.type === "line"
+    ? {
+        type: "char",
+        range: {
+          startLineNumber: start.lineNumber,
+          startColumn: start.column,
+          endLineNumber: end.lineNumber,
+          endColumn: end.column,
+        },
+      }
+    : range;
+}
+
+function runOperator(
+  command: Extract<Command, { kind: "operator" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const entry = services.registry.operator(command.id);
+  const run = new Run(core, services, { command });
+  run.modeBy = command.id;
+  const targets = mergeTargets(targetsOf(command, run, core, services));
+  if (targets.length === 0 || run.failed) {
+    if (isVisual(core.mode)) core.setMode("done", command.id);
+    return { failed: true };
+  }
+  entry.run(run, targets);
+  if (
+    isVisual(core.mode) &&
+    run.modeAfter === undefined &&
+    run.insertAfter === undefined
+  ) {
+    run.enterMode("normal");
+  }
+  const record =
+    command.target.kind === "selection" ? amountOf(core, command) : undefined;
+  finish(run, core);
+  return {
+    failed: run.failed,
+    repeatable: entry.repeatable ?? true,
+    record,
+  };
+}
+
+function runAction(
+  command: Extract<Command, { kind: "action" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const entry = services.registry.action(command.id);
+  const run = new Run(core, services, { command });
+  entry.run(run, command.count ?? 1);
+  finish(run, core);
+  return { failed: run.failed, repeatable: entry.repeatable ?? false };
+}
+
+function runInsert(
+  command: Extract<Command, { kind: "insert" }>,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  const entry = services.registry.insertAction(command.id);
+  const run = new Run(core, services, { command });
+  entry.run(run);
+  // In insert mode Monaco's cursors are the authority: take where its
+  // primitives left them, unless the entry placed them itself.
+  if (
+    !run.change.touched &&
+    (core.mode === "insert" || core.mode === "replace")
+  ) {
+    core.setCursors(core.placesToSet(core.view.insert.cursors()));
+  }
+  finish(run, core);
+  return { failed: run.failed };
+}
+
+/** Run a resolved command through its entry. */
+export function execute(
+  command: Command,
+  core: EngineCore,
+  services: Services,
+): Outcome {
+  // `"$` names no register: the command fails, as Vim beeps.
+  if (
+    command.register !== undefined &&
+    !services.registers.isValid(command.register)
+  ) {
+    return { failed: true };
+  }
+  switch (command.kind) {
+    case "motion":
+      return runMotion(command, core, services);
+    case "textObject":
+      return runVisualTextObject(command, core, services);
+    case "operator":
+      return runOperator(command, core, services);
+    case "action":
+      return runAction(command, core, services);
+    case "insert":
+      return runInsert(command, core, services);
+  }
+}
+
+/** The contexts of a hook: reading, options and state. */
+function hookContext(core: EngineCore, services: Services): HookContext {
+  return {
+    buffer: core.buffer,
+    view: core.view,
+    mode: core.mode,
+    cursors: core.cursors,
+    option: <T extends OptionValue>(ref: OptionRef<T>) =>
+      services.options.get(ref.name, core.buffer) as T,
+    get: <T>(ref: StateRef<T>) => services.state.get(ref, core.buffer.id),
+    set: <T>(ref: StateRef<T>, value: T) =>
+      services.state.set(ref, core.buffer.id, value),
+  };
+}
+
+export interface CreateEngine {
+  readonly buffer: TextBuffer;
+  readonly view: WindowView;
+  readonly registry: Registry;
+  readonly cursors?: CursorPlaces;
+  readonly mode?: Mode;
+  /** The system clipboard (`"+`, `"*`); without one those registers throw. */
+  readonly clipboard?: ClipboardPort;
+  /** The buffer's file name (`"%`). */
+  readonly fileName?: () => string | undefined;
+  /** The editor's session (`ChangeContext.session`); without one, reading it throws. */
+  readonly session?: SessionHost;
+  /** The shell (`ExContext.shell`); without one, reading it throws. */
+  readonly shell?: ShellHost;
+  /**
+   * After a command changed the current window, where the rest of fed keys
+   * and of an ex line go (the page: the new current window's engine,
+   * mounted for it); without it they stay in this engine.
+   */
+  readonly elsewhere?: () => ServicesHandoff;
+  /**
+   * The stores the engines of one editor share (the page's windows: a yank
+   * in one is put in another, an option set in one holds in all). Without
+   * them, `clipboard` and `fileName` make this engine's own.
+   */
+  readonly shared?: SharedServices;
+}
+
+/** What a command line reads: the histories and the registers of `services` (`cmdline.ts`). */
+export function cmdlineEnv(
+  services: Pick<Services, "registers" | "state">,
+  buffer: TextLines,
+): CmdlineEnv {
+  return {
+    history: (kind) =>
+      services.state.get(kind === ":" ? exHistory : searchHistory, buffer.id),
+    register: (name) => {
+      if (!services.registers.isValid(name)) return undefined;
+      const value = services.registers.get(name);
+      if (!value) return undefined;
+      const text = value.values.map((v) => v.join("\n")).join("\n");
+      return value.type === "line" ? `${text}\n` : text;
+    },
+  };
+}
+
+/** What the engines of one editor share (`CreateEngine.shared`). */
+export type SharedServices = Pick<
+  Services,
+  "registers" | "options" | "state" | "hub"
+>;
+
+/** An engine over `buffer` and `view` that runs `registry`'s entries. */
+export function createEngine(init: CreateEngine): {
+  engine: Engine;
+  services: Services;
+} {
+  const wired: { core?: EngineCore } = {};
+  const services: Services = {
+    registry: init.registry,
+    ...(init.shared ?? {
+      hub: new EditorHub(),
+      registers: new RegisterStore(init.clipboard, {
+        lastInserted: () => wired.core?.lastInserted,
+        fileName: () => init.fileName?.(),
+        lastSearch: () =>
+          wired.core &&
+          services.state.get(lastSearch, wired.core.buffer.id)?.pattern,
+      }),
+      options: new OptionStore(init.registry),
+      state: new StateStore(),
+    }),
+    session: init.session,
+    shell: init.shell,
+    elsewhere: init.elsewhere,
+  };
+  const hear = (event: HookEvent) => {
+    const core = wired.core;
+    if (!core) return;
+    for (const hook of services.registry.hooks(event.type)) {
+      hook.run(hookContext(core, services), event as never);
+    }
+  };
+  const engine = new Engine({
+    buffer: init.buffer,
+    view: init.view,
+    keymap: init.registry.keymap,
+    execute: (command, c) =>
+      services.hub.during(c, () => execute(command, c, services)),
+    option: (name) =>
+      services.options.has(name)
+        ? services.options.get(name, init.buffer)
+        : undefined,
+    cursors: init.cursors,
+    mode: init.mode,
+    listener: hear,
+    cmdlineEnv: cmdlineEnv(services, init.buffer),
+    shared: services.hub.engines,
+    elsewhere: () => {
+      const there = init.elsewhere?.();
+      return there === undefined || "error" in there ? there : there.core;
+    },
+  });
+  wired.core = engine;
+  services.hub.attach(engine, hear);
+  init.buffer.onDidChangeContent((change) => {
+    services.hub.changed(engine, change);
+  });
+  return { engine, services };
+}

@@ -1,7 +1,7 @@
 /**
  * How a key is written on screen, in one notation everywhere: a Mac's.
  *
- * DevHub shows keys from many sources — a Neovim plugin's hint row
+ * DevHub shows keys from many sources — a program's hint row
  * (`<C-v>`, `<CR>`), tmux's tables (`C-q`, `M-x`), DevHub's own hints
  * (`Ctrl-X`, `Return`, `Esc`) — and each wrote them its own way: `^v`
  * beside `⌥v` beside `Return` beside an `Enter` keycap. One person reads all

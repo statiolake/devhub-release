@@ -224,9 +224,11 @@ export class TerminalRuntimes {
 							this.#options.controlSocketPath,
 						),
 					}),
-			// DevHub's `nvim` (`editor/terminalNeovimShim.ts`): beside the
-			// control socket here, beside the `devhub` command on a host.
-			neovimShim: {
+			// The pane tools (`terminal/paneTools.ts`): beside the control
+			// socket here, beside the `devhub` command on a host. The
+			// directory's name is the one it has always had, so a shell
+			// started before this build keeps the same tools on its PATH.
+			paneTools: {
 				directory:
 					host.id === "local"
 						? join(dirname(this.#options.controlSocketPath), "nvim-bin")
@@ -235,7 +237,6 @@ export class TerminalRuntimes {
 								REMOTE_DEVHUB_DIRECTORY,
 								`nvim-${remoteProfileTag(this.#options.controlSocketPath)}`,
 							),
-				wanted: () => true,
 			},
 			host,
 			// Asked each time it is stated, so a server started after a theme

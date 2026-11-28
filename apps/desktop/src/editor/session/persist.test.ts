@@ -1,0 +1,167 @@
+/** The session as `editor-sessions.json` keeps it (devhubVim's "the stored list" ported). */
+
+import { describe, expect, it } from "vitest";
+import { addList, deleteBuffers, noteCursors, setModified } from "./buffers";
+import {
+  bufferName,
+  bufferOf,
+  emptySession,
+  type Session,
+  type Step,
+} from "./model";
+import { openPath } from "./open";
+import { parseSession, serializeSession } from "./persist";
+import { splitWindow } from "./windows";
+
+function must(step: Step): Session {
+  expect(step.error).toBeUndefined();
+  return step.session;
+}
+
+function sample(): Session {
+  let s = emptySession("/work").session;
+  s = must(openPath(s, { path: "a" }));
+  s = must(openPath(s, { path: "b", split: "right" }));
+  const at = { lineNumber: 7, column: 2 };
+  s = noteCursors(s, 2, { cursors: [{ head: at, anchor: at }], primary: 0 });
+  s = must(openPath(s, { path: "c", tab: true }));
+  s = must(openPath(s, { path: "d" }));
+  s = must(deleteBuffers(s, { buffers: [4] })); // unlisted, kept; window 3 back on c
+  s = setModified(s, 3, true);
+  return s;
+}
+
+describe("session persistence", () => {
+  it("round trip: numbers, the next ones, layouts, alternates and cursors survive; every buffer comes back unmodified, the shown ones loaded", () => {
+    const s = sample();
+    const step = parseSession(serializeSession(s), "/work");
+    const r = step.session;
+    expect(r.next).toEqual(s.next);
+    expect(r.tabPages).toEqual(s.tabPages);
+    expect(r.currentTab).toBe(1);
+    expect(r.windows).toEqual(s.windows);
+    expect(
+      [...r.buffers.values()].map((b) => [
+        b.number,
+        b.path,
+        b.listed,
+        b.loaded,
+        b.modified,
+      ]),
+    ).toEqual([
+      [1, "/work/a", true, true, false],
+      [2, "/work/b", true, true, false],
+      [3, "/work/c", true, true, false],
+      [4, "/work/d", false, false, false],
+    ]);
+    expect(r.buffers.get(2)?.lastCursor).toEqual({ lineNumber: 7, column: 2 });
+    expect(step.effects).toEqual([
+      { type: "loadBuffer", buffer: 1 },
+      { type: "openWindow", window: 1 },
+      { type: "loadBuffer", buffer: 2 },
+      { type: "openWindow", window: 2 },
+      { type: "loadBuffer", buffer: 3 },
+      { type: "openWindow", window: 3 },
+    ]);
+  });
+
+  it("junk is dropped: no file, nonsense, a bad version give the empty editor", () => {
+    for (const raw of [undefined, "nonsense", "[]", '{"version": 2}']) {
+      const step = parseSession(raw, "/work");
+      expect(step.session.tabPages).toHaveLength(1);
+      expect(step.session.next).toEqual({ buffer: 2, window: 2, tab: 2 });
+      expect(step.effects).toEqual([
+        { type: "loadBuffer", buffer: 1 },
+        { type: "openWindow", window: 1 },
+      ]);
+    }
+  });
+
+  it("what is unsound goes and the rest stays; numbers never go back", () => {
+    const stored = JSON.parse(serializeSession(sample())) as {
+      next: { buffer: number };
+      buffers: unknown[];
+      windows: { id: number; buffer: number }[];
+      tabs: { layout: unknown }[];
+    };
+    stored.next.buffer = 2; // lower than a number in the list
+    stored.buffers.push({ number: "x" }, { number: 9, kind: "file" }); // no path
+    stored.windows[2].buffer = 99; // window 3 shows a buffer that is not there
+    const r = parseSession(JSON.stringify(stored), "/work").session;
+    expect(r.next.buffer).toBe(5);
+    expect(r.buffers.has(9)).toBe(false);
+    // the second tab page lost its window, so it goes; the first is left
+    expect(r.tabPages).toHaveLength(1);
+    expect(r.currentTab).toBe(0);
+    expect(r.windows.has(3)).toBe(false);
+    // a layout naming one window twice goes too: then nothing is left
+    stored.tabs[0].layout = {
+      kind: "row",
+      children: [
+        { node: { kind: "window", window: 1 }, size: 1 },
+        { node: { kind: "window", window: 1 }, size: 1 },
+      ],
+    };
+    const empty = parseSession(JSON.stringify(stored), "/work").session;
+    expect(empty.tabPages).toHaveLength(1);
+    expect([...empty.buffers.values()].map((b) => b.kind)).toEqual([
+      "untitled",
+    ]);
+    expect(empty.buffers.has(5)).toBe(true); // the next number, not 1 again
+  });
+});
+
+describe("a list buffer (P2's result list)", () => {
+  function withList(): { s: Session; buffer: number } {
+    const s = emptySession("/work").session;
+    const added = addList(must(openPath(s, { path: "a" })), {
+      title: "Grep: foo",
+      text: "a.ts:1:2: foo\nb.ts:3:1: foo",
+      from: 1,
+    });
+    return {
+      s: must(
+        splitWindow(added.session, { side: "below", buffer: added.buffer }),
+      ),
+      buffer: added.buffer,
+    };
+  }
+
+  it("is named by its title, read-only, and loaded in its window", () => {
+    const { s, buffer } = withList();
+    const entry = bufferOf(s, buffer);
+    expect(entry.kind).toBe("list");
+    expect(entry.readOnly).toBe(true);
+    expect(entry.loaded).toBe(true);
+    expect(bufferName(s, entry)).toBe("Grep: foo");
+  });
+
+  it("survives a round trip: its kind, title, text, window and read-only", () => {
+    const { s, buffer } = withList();
+    const r = parseSession(serializeSession(s), "/work").session;
+    const entry = bufferOf(r, buffer);
+    expect(entry).toMatchObject({
+      kind: "list",
+      readOnly: true,
+      loaded: true,
+      modified: false,
+      list: {
+        title: "Grep: foo",
+        text: "a.ts:1:2: foo\nb.ts:3:1: foo",
+        from: 1,
+      },
+    });
+    expect(bufferName(r, entry)).toBe("Grep: foo");
+  });
+
+  it("a stored list without its title or text is dropped, and no window shows it", () => {
+    const { s, buffer } = withList();
+    const raw = JSON.parse(serializeSession(s)) as {
+      buffers: { number: number; list?: unknown }[];
+    };
+    for (const b of raw.buffers) if (b.number === buffer) b.list = { title: 3 };
+    const r = parseSession(JSON.stringify(raw), "/work").session;
+    expect(r.buffers.has(buffer)).toBe(false);
+    expect([...r.windows.values()].map((w) => w.buffer)).not.toContain(buffer);
+  });
+});

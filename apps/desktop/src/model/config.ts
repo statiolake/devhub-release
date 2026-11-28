@@ -494,9 +494,6 @@ export type TitleBarMode = "shown" | "hidden";
 
 const DEFAULT_TITLE_BAR: TitleBarMode = "shown";
 
-/** `[appearance] editor_fast_scroll_speed`'s default (lines/s). */
-export const DEFAULT_EDITOR_FAST_SCROLL_SPEED = 60;
-
 /** `appearance.title_bar`, as the one window option it is. */
 export function titleBarModeOf(config: Config): TitleBarMode {
   return config.appearance.titleBar === "hidden" ? "hidden" : "shown";
@@ -525,7 +522,7 @@ export interface AppearanceConfig {
    * `[appearance] theme`: the colour theme DevHub wears — one name, or
    * `light:<name>,dark:<name>` as Ghostty spells it. A built-in theme or a
    * `[themes.<name>]` of the file's own (`model/themes/theme.ts`). DevHub's
-   * window, its terminals and the Neovims it draws are all derived from it.
+   * window, its terminals and the Editor are all derived from it.
    * Kept as written; `themeSelectionOf` reads it.
    */
   readonly theme: string;
@@ -553,10 +550,9 @@ export interface AppearanceConfig {
    * ours to misplace. Raising it is still a viewer's choice; it just is not a
    * choice DevHub makes for them.
    *
-   * That is xterm.js, which DevHub's terminal used to be. The panes and
-   * every Neovim DevHub draws take the same row (`shell/neovim/cellFont.ts`,
-   * `cellMetrics`) but set the text on the font's own baseline, centred in
-   * it.
+   * That is xterm.js, which DevHub's terminal used to be. The panes take
+   * the same row (`shell/grid/cellFont.ts`, `cellMetrics`) but set the text
+   * on the font's own baseline, centred in it.
    */
   readonly terminalLineHeight: number;
   /**
@@ -584,12 +580,6 @@ export interface AppearanceConfig {
    * answer for.
    */
   readonly terminalScrollSensitivity: number;
-  /**
-   * The editor's wheel (`shell/neovim/smoothScroll.ts`): faster than this
-   * many lines a second it sends Neovim its lines at once and glides on
-   * Neovim's scrolls; slower it follows the wheel pixel for pixel. 1–2000.
-   */
-  readonly editorFastScrollSpeed: number;
   readonly sidebarDensity: string;
   readonly terminalMargin: number;
 }
@@ -608,10 +598,6 @@ export interface CustomThemeConfig {
   readonly selectionBackground?: string;
   readonly selectionForeground?: string;
   readonly palette: readonly string[];
-  /** `neovim_colorscheme`: what `:colorscheme` takes, e.g. `min-dark`. */
-  readonly neovimColorscheme?: string;
-  /** `neovim_plugin`: the plugin providing it, `owner/repo`. */
-  readonly neovimPlugin?: string;
 }
 
 export interface ScratchConfig {
@@ -624,9 +610,9 @@ export interface TerminalConfig {
   readonly macOptionIsMeta: MacOptionIsMeta;
   /**
    * `[terminal] remote_clipboard_read`: whether a program on an SSH host may
-   * read this Mac's clipboard — a `"+p` in a host's Neovim, `devhub
-   * clipboard paste` and the `pbpaste`/`xclip -o` DevHub puts on a host's
-   * panes. On by default, as DevHub's Neovim provider always was; off, every
+   * read this Mac's clipboard — `devhub clipboard paste` and the
+   * `pbpaste`/`xclip -o` DevHub puts on a host's panes (and so an editor's
+   * paste there). On by default; off, every
    * read from a host is refused and copies still go to the Mac
    * (`docs/clipboard.md`, "Security").
    */
@@ -749,6 +735,17 @@ export interface ProjectsConfig {
   readonly directory: string | undefined;
 }
 
+/**
+ * `[editor]`: the Editor's own settings (`docs/editor.md` "Options").
+ * `options` is `[editor.options]`: values of the Editor's options by name
+ * or short name (`ts = 2`, `ignorecase = true`), applied at startup. Which
+ * names exist is the Editor's (`editor/core/options/`), so the page checks
+ * them, and says what it refuses.
+ */
+export interface EditorConfig {
+  readonly options: Readonly<Record<string, boolean | number | string>>;
+}
+
 export interface Config {
   readonly version: number;
   readonly general: GeneralConfig;
@@ -758,6 +755,8 @@ export interface Config {
   readonly themes: readonly CustomThemeConfig[];
   /** `[terminal]`: how DevHub's own terminals read the keyboard. */
   readonly terminal: TerminalConfig;
+  /** `[editor]`: the Editor's startup options. */
+  readonly editor: EditorConfig;
   /** `[voice]`: whether voice input is on, and with which model. */
   readonly voice: VoiceConfig;
   /**
@@ -848,7 +847,6 @@ export function defaultAppearance(): AppearanceConfig {
     terminalLineHeight: 1,
     terminalFontThicken: false,
     terminalScrollSensitivity: 3,
-    editorFastScrollSpeed: DEFAULT_EDITOR_FAST_SCROLL_SPEED,
     sidebarDensity: "compact",
     terminalMargin: 4,
   };
@@ -1000,6 +998,7 @@ export function defaultConfig(): Config {
       macOptionIsMeta: DEFAULT_MAC_OPTION_IS_META,
       remoteClipboardRead: true,
     },
+    editor: { options: {} },
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
     keybindings: defaultKeybindings(),
     workspaceSources: defaultWorkspaceSources(),
@@ -1168,6 +1167,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * A `*` segment stands for any one key: an action's own id, for instance.
  */
 export const RETIRED_KEYS: Readonly<Record<string, string>> = {
+  "appearance.editor_fast_scroll_speed":
+    "it paced the Neovim editor's wheel, and DevHub has no Neovim editor any more: files open in the Editor tab (docs/editor.md)",
+  "themes.*.neovim_colorscheme":
+    "DevHub draws no Neovim any more, so there is no colorscheme to wear with the theme; a Neovim you run in a terminal reads its own",
+  "themes.*.neovim_plugin":
+    "DevHub draws no Neovim any more, so there is no colorscheme plugin to name with the theme",
   "orchestrator.delivery_interval":
     "saving no longer coalesces deliveries: it delivers as full does, each event at once to a handler of its own, and saves by running fewer handlers and fewer tasks at once and by nagging less",
   "orchestrator.state_resend":
@@ -1193,9 +1198,9 @@ export const RETIRED_KEYS: Readonly<Record<string, string>> = {
   "orchestrator.review_interval":
     "there is no review listing what stands any more: a state is said once, on its onset, and the plan review (`timer.review_plan`) goes every 30 minutes",
   "general.workbench":
-    "DevHub has no VS Code any more: every Workspace's editor is its Neovim, drawn over its terminal",
+    "DevHub has no VS Code any more: every Workspace's editor area is its terminal, and files open in the Editor tab (docs/editor.md)",
   "general.editor":
-    "DevHub has no VS Code any more, so there is no editor to choose: every Workspace's editor is its Neovim, drawn over its terminal (docs/without-vscode.md)",
+    "DevHub has no VS Code any more, and no editor to choose: files open in DevHub's Editor tab (docs/editor.md), and `nvim` is an ordinary program in a terminal",
   "general.workbench_freeze":
     "it froze VS Code workbenches, and DevHub has no VS Code any more",
   "general.workbench_discard_minutes":
@@ -1471,19 +1476,6 @@ function customThemeFromTable(value: unknown, name: string): CustomThemeConfig {
     const found = color(key, false);
     return found === undefined ? {} : { [field]: found };
   };
-  // A name `:colorscheme` can take (no spaces: it would split the command),
-  // and a plugin as `owner/repo`, the way lazy.nvim and vim.pack spell one.
-  const word = (
-    key: string,
-    field: keyof CustomThemeConfig,
-    pattern: RegExp,
-  ) => {
-    const found = table[key];
-    if (found === undefined) return {};
-    if (typeof found !== "string") fail("invalid_type", `${path}.${key}`);
-    if (!pattern.test(found.trim())) fail("invalid_theme", `${path}.${key}`);
-    return { [field]: found.trim() };
-  };
   return {
     name,
     background: color("background", true) as string,
@@ -1493,8 +1485,6 @@ function customThemeFromTable(value: unknown, name: string): CustomThemeConfig {
     ...optional("selection_background", "selectionBackground"),
     ...optional("selection_foreground", "selectionForeground"),
     palette: (palette as string[]).map((entry) => entry.trim()),
-    ...word("neovim_colorscheme", "neovimColorscheme", /^[\w.+-]+$/u),
-    ...word("neovim_plugin", "neovimPlugin", /^[\w.-]+\/[\w.-]+$/u),
   };
 }
 
@@ -1523,12 +1513,6 @@ function customThemeToTable(
       ? {}
       : { selection_foreground: theme.selectionForeground }),
     palette: [...theme.palette],
-    ...(theme.neovimColorscheme === undefined
-      ? {}
-      : { neovim_colorscheme: theme.neovimColorscheme }),
-    ...(theme.neovimPlugin === undefined
-      ? {}
-      : { neovim_plugin: theme.neovimPlugin }),
   };
 }
 
@@ -1613,9 +1597,6 @@ function validateAppearance(appearance: AppearanceConfig): void {
     !Number.isFinite(appearance.terminalScrollSensitivity) ||
     appearance.terminalScrollSensitivity < 0.1 ||
     appearance.terminalScrollSensitivity > 20 ||
-    !Number.isFinite(appearance.editorFastScrollSpeed) ||
-    appearance.editorFastScrollSpeed < 1 ||
-    appearance.editorFastScrollSpeed > 2000 ||
     !APPEARANCE_MODES.includes(appearance.mode) ||
     !TITLE_BAR_MODES.includes(appearance.titleBar) ||
     (appearance.sidebarDensity !== "compact" &&
@@ -1909,6 +1890,7 @@ const TOP_LEVEL_KEYS = [
   "appearance",
   "themes",
   "terminal",
+  "editor",
   "voice",
   "keybindings",
   "workspace_sources",
@@ -2653,7 +2635,6 @@ export function interpretConfig(document: unknown): Config {
       "terminal_line_height",
       "terminal_font_thicken",
       "terminal_scroll_sensitivity",
-      "editor_fast_scroll_speed",
       "sidebar_density",
       "terminal_margin",
     ],
@@ -2678,6 +2659,21 @@ export function interpretConfig(document: unknown): Config {
         : "invalid_type",
       "terminal.mac_option_is_meta",
     );
+  }
+
+  const editorTable = requireTable(table["editor"] ?? {}, "editor");
+  checkKeys(editorTable, ["options"], "editor");
+  const editorOptions: Record<string, boolean | number | string> = {};
+  for (const [name, value] of Object.entries(
+    requireTable(editorTable["options"] ?? {}, "editor.options"),
+  )) {
+    if (
+      typeof value !== "boolean" &&
+      typeof value !== "string" &&
+      !(typeof value === "number" && Number.isInteger(value))
+    )
+      fail("invalid_type", `editor.options.${name}`);
+    editorOptions[name] = value;
   }
 
   const claudeTable = requireTable(table["claude"] ?? {}, "claude");
@@ -2844,12 +2840,6 @@ export function interpretConfig(document: unknown): Config {
         "appearance",
         3,
       ),
-      editorFastScrollSpeed: optionalNumber(
-        appearanceTable,
-        "editor_fast_scroll_speed",
-        "appearance",
-        DEFAULT_EDITOR_FAST_SCROLL_SPEED,
-      ),
       mode: optionalString(appearanceTable, "mode", "appearance", "auto"),
       theme: optionalString(
         appearanceTable,
@@ -2886,6 +2876,7 @@ export function interpretConfig(document: unknown): Config {
         true,
       ),
     },
+    editor: { options: editorOptions },
     voice: {
       enabled: optionalBoolean(voiceTable, "enabled", "voice", false),
       model: voiceModel as VoiceModelId,
@@ -3154,7 +3145,6 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       terminal_line_height: config.appearance.terminalLineHeight,
       terminal_font_thicken: config.appearance.terminalFontThicken,
       terminal_scroll_sensitivity: config.appearance.terminalScrollSensitivity,
-      editor_fast_scroll_speed: config.appearance.editorFastScrollSpeed,
       sidebar_density: config.appearance.sidebarDensity,
       terminal_margin: config.appearance.terminalMargin,
     },
@@ -3173,6 +3163,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       mac_option_is_meta: config.terminal.macOptionIsMeta,
       remote_clipboard_read: config.terminal.remoteClipboardRead,
     },
+    editor: { options: { ...config.editor.options } },
     voice: {
       enabled: config.voice.enabled,
       model: config.voice.model,

@@ -15,7 +15,6 @@
  * to tell which of the two had gone stale.
  */
 
-import type { NeovimConfigSource } from "./carryHost.js";
 import {
 	sshHost,
 	workspaceRoot,
@@ -89,22 +88,6 @@ export interface RuntimeProfile {
 	 * for the same reasons.
 	 */
 	readonly devhub: ToolDelivery;
-	/**
-	 * Where the Neovim DevHub installs on a host comes from: the one it draws
-	 * there (`RemoteShellRuntime.neovimProgram`). Beside `tmux` and for the
-	 * same reasons.
-	 */
-	readonly nvim: ToolDelivery;
-	/**
-	 * The tools appended to the carried Neovim's `PATH` on a host, and this
-	 * Mac's Neovim setup itself (`carryHost.ts`,
-	 * `docs/remote-neovim-config.md`). Absent: a host's Neovim reads the
-	 * host's own config, as before.
-	 */
-	readonly rg?: ToolDelivery;
-	readonly fd?: ToolDelivery;
-	readonly node?: ToolDelivery;
-	readonly neovimConfig?: NeovimConfigSource;
 }
 
 let profile: RuntimeProfile | undefined;
@@ -168,11 +151,6 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 				tmux: profile.tmux,
 				bash: profile.bash,
 				devhub: profile.devhub,
-				nvim: profile.nvim,
-				rg: profile.rg,
-				fd: profile.fd,
-				node: profile.node,
-				neovimConfig: profile.neovimConfig,
 				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});

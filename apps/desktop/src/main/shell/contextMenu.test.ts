@@ -76,7 +76,7 @@ describe("a separator", () => {
 	});
 });
 
-describe("a Neovim menu's items", () => {
+describe("a page menu's items", () => {
 	it("are greyed, show their key and hold a submenu whose items answer", () => {
 		const chosen: string[] = [];
 		const template = contextMenuTemplate(

@@ -141,11 +141,8 @@ class AppLayout(unittest.TestCase):
 			"out/vt/ghostty-vt.wasm",
 			"dist/shell/index.html",
 			"node_modules/node-pty/prebuilds/linux-x64/pty.node",
-			"out/nvim/share/nvim/runtime/filetype.lua",
 		):
 			self.write(relative)
-		self.write("out/nvim/bin/nvim", "#!/bin/sh\n")
-		(self.app / "out/nvim/bin/nvim").chmod(0o755)
 		self.write("out/bash/bin/bash", "#!/bin/sh\n")
 		(self.app / "out/bash/bin/bash").chmod(0o755)
 		self.write("node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs")
@@ -163,7 +160,7 @@ class AppLayout(unittest.TestCase):
 			sums.append(f"{hashlib.sha256(binary.read_bytes()).hexdigest()}  {name}/devhub")
 		self.write("out/cli/SHA256SUMS", "\n".join(sums) + "\n")
 		tools = {}
-		for tool in ("tmux", "bash", "nvim", "node", "rg", "fd"):
+		for tool in ("tmux", "bash"):
 			platforms = {}
 			for name in ("linux-x64", "linux-arm64"):
 				file = f"{name}/{tool}.tar.gz"
@@ -175,11 +172,11 @@ class AppLayout(unittest.TestCase):
 
 	def test_names_a_host_tool_that_is_missing_or_damaged(self) -> None:
 		self.lay_out()
-		self.write("out/host-tools/linux-arm64/node.tar.gz", "damaged")
-		(self.app / "out/host-tools/linux-x64/rg.tar.gz").unlink()
+		self.write("out/host-tools/linux-arm64/bash.tar.gz", "damaged")
+		(self.app / "out/host-tools/linux-x64/tmux.tar.gz").unlink()
 		faults = check_app_layout(self.app, "linux-x64")
-		self.assertIn("out/host-tools/linux-arm64/node.tar.gz does not match its manifest", faults)
-		self.assertIn("out/host-tools/linux-x64/rg.tar.gz is missing", faults)
+		self.assertIn("out/host-tools/linux-arm64/bash.tar.gz does not match its manifest", faults)
+		self.assertIn("out/host-tools/linux-x64/tmux.tar.gz is missing", faults)
 
 	def test_a_whole_layout_passes(self) -> None:
 		self.lay_out()
@@ -199,12 +196,6 @@ class AppLayout(unittest.TestCase):
 		faults = check_app_layout(self.app, "darwin-arm64")
 		self.assertTrue(any("ghostty-vt.wasm" in fault for fault in faults))
 		self.assertTrue(any("darwin-arm64" in fault for fault in faults))
-
-	def test_names_a_missing_neovim(self) -> None:
-		self.lay_out()
-		(self.app / "out/nvim/bin/nvim").unlink()
-		faults = check_app_layout(self.app, "linux-x64")
-		self.assertTrue(any("out/nvim/bin/nvim" in fault for fault in faults))
 
 	def test_names_a_missing_bash(self) -> None:
 		self.lay_out()

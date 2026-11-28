@@ -1,5 +1,3 @@
-import type { TerminalPanesWire } from "../../ipc/contract";
-import type { PaneNeovims } from "../pane/PaneNeovims";
 import type { TerminalAppearance } from "./theme";
 import type { TerminalClient } from "./client";
 
@@ -28,17 +26,6 @@ export interface TerminalSurfaceProps {
    * control client, which stops sending rows until it is shown.
    */
   readonly hidden?: boolean;
-  /**
-   * What each pane is, as it changes; `null` when
-   * this surface goes (`PaneBridge.reportTerminalPanes`): which panes have
-   * a Neovim DevHub draws, and where the keys go.
-   */
-  readonly onControlPanes?: (panes: TerminalPanesWire | null) => void;
-  /**
-   * The Neovims DevHub draws over this terminal's panes: the surface puts
-   * each in its pane (`shell/pane/PaneNeovims.tsx`).
-   */
-  readonly neovims?: PaneNeovims;
   /**
    * A session that ended (its last window closed, a detach) is attached
    * again at once — made again — instead of the pane saying it

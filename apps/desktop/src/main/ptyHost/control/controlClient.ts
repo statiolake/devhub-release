@@ -35,7 +35,6 @@ import { traceKeyName } from "../../../model/keyTrace.js";
 import { hostKeyTrace, traceWords } from "../keyTrace.js";
 import {
 	CHOOSER_HEAD_ROWS,
-	NVIM_NAMED_OSC,
 	type ControlToPage,
 	type MouseBindings,
 	type PageToControl,
@@ -50,14 +49,14 @@ import type { LibGhosttyVt, VtPane } from "../vt/libghosttyVt.js";
 import { KeyRouter, parseBindings, waitingCommand } from "./keyGuard.js";
 import { PopupJob, popupInput, type PopupPty } from "./popup.js";
 import {
-	NVIM_SHIM_VARIABLE,
+	PANE_TOOLS_VARIABLE,
 	SHELL_ROUTED_COMMANDS,
 	TMUX_RUN_MARK,
 	USER_ZDOTDIR_VARIABLE,
-} from "../../editor/terminalNeovimShim.js";
+} from "../../terminal/paneTools.js";
 
 /** Beyond the PATH, what a popup's job takes from tmux's environment. */
-const POPUP_INHERITED = [NVIM_SHIM_VARIABLE, "ZDOTDIR", USER_ZDOTDIR_VARIABLE];
+const POPUP_INHERITED = [PANE_TOOLS_VARIABLE, "ZDOTDIR", USER_ZDOTDIR_VARIABLE];
 import {
 	STATUS_FORMAT,
 	STATUS_SUBSCRIPTION,
@@ -159,18 +158,6 @@ export interface ControlClientOptions {
 	};
 	/** A pty for a popup's command (`popup.ts`); none: popups are refused. */
 	readonly popup?: (cols: number, rows: number) => PopupPty;
-	/**
-	 * A pane's `@devhub-nvim` changed, as this client read it from tmux
-	 * (`""`: none), with the pane's size: told to main, which attaches to a
-	 * pane's Neovim from this without the page or a reading of its own
-	 * (`TerminalNeovims.paneSocket`).
-	 */
-	readonly socket?: (
-		pane: number,
-		socket: string,
-		cols: number,
-		rows: number,
-	) => void;
 }
 
 const MAX_UNACKED = 4;
@@ -208,9 +195,9 @@ const NODE_TIMERS = {
 	clear: (handle: unknown) => clearTimeout(handle as NodeJS.Timeout),
 };
 const FIELD = "\u001f";
-/** The subscription that says a pane's mode or `@devhub-nvim` changed. */
+/** The subscription that says a pane's mode changed. */
 const PANE_FACTS = "devhub-pane";
-const PANE_FACTS_FORMAT = `#{pane_in_mode}${FIELD}#{pane_mode}${FIELD}#{pane_synchronized}${FIELD}#{@devhub-nvim}`;
+const PANE_FACTS_FORMAT = `#{pane_in_mode}${FIELD}#{pane_mode}${FIELD}#{pane_synchronized}`;
 /** The modes DevHub draws on the pane (`copyMode.ts`): window-copy's two. */
 const COPY_MODES = new Set(["copy-mode", "view-mode"]);
 
@@ -221,7 +208,6 @@ const COPY_MODES = new Set(["copy-mode", "view-mode"]);
 export const PASTE_BUFFER_PREFIX = "devhub-paste-";
 /** A paste's text is loaded into its buffer this many characters at a time. */
 export const PASTE_CHUNK = 64 * 1024;
-const NAMED = new TextEncoder().encode(NVIM_NAMED_OSC);
 
 /** A rectangle in cells of the window. */
 interface Box {
@@ -309,8 +295,6 @@ interface Pane {
 				idle?: Promise<void>;
 		  }
 		| undefined;
-	/** `@devhub-nvim`: the socket a DevHub `nvim` in it named. */
-	socket: string;
 }
 
 interface Window {
@@ -604,9 +588,8 @@ export class ControlClient {
 			"-f",
 			`pause-after=${String(this.#o.pauseAfter ?? 2)}`,
 		]);
-		// Where a Neovim DevHub draws over a pane is shown: tmux says a mode
-		// change at once, and checks a subscription once a second; DevHub's
-		// `nvim` also says it named its socket in the pane's output.
+		// A pane's mode and `synchronize-panes`: tmux says a mode change at
+		// once, and checks a subscription once a second.
 		await this.#command([
 			"refresh-client",
 			"-B",
@@ -669,7 +652,6 @@ export class ControlClient {
 			case "output": {
 				const pane = this.#panes.get(event.pane);
 				if (pane === undefined) return;
-				if (includes(event.data, NAMED)) void this.#readFacts(pane.id);
 				if (pane.syncing) {
 					pane.afterCapture?.push(event.data);
 					return;
@@ -1052,9 +1034,9 @@ export class ControlClient {
 			].join(FIELD),
 		]);
 		// What tmux gives a popup's job of its environment and DevHub's panes
-		// depend on: the PATH, with DevHub's `nvim` and `tmux` in front, and
-		// what keeps them there through the person's `.zshenv`
-		// (`neovimShimZshenv`) — each its session's, else the server's.
+		// depend on: the PATH, with the pane tools (DevHub's `tmux`) in front,
+		// and what keeps them there through the person's `.zshenv`
+		// (`paneToolsZshenv`) — each its session's, else the server's.
 		const scopes = await Promise.all(
 			[[...(target === undefined ? [] : ["-t", target])], ["-g"]].map((scope) =>
 				this.#command(["show-environment", ...scope]),
@@ -2546,7 +2528,7 @@ export class ControlClient {
 		const seenPanes = new Set<TmuxId>();
 		const fresh: Pane[] = [];
 		for (const line of panes.lines) {
-			const [paneText, windowText, active, inMode, mode, sync, ...socket] =
+			const [paneText, windowText, active, inMode, mode, sync] =
 				line.split(FIELD);
 			const id = parseId(paneText);
 			const windowId = parseId(windowText);
@@ -2559,7 +2541,6 @@ export class ControlClient {
 				known.window = windowId;
 				known.inMode = inMode === "1";
 				known.synchronized = sync === "1";
-				known.socket = socket.join(FIELD);
 				this.#modeOf(known, mode ?? "");
 				continue;
 			}
@@ -2587,7 +2568,6 @@ export class ControlClient {
 				mode: "",
 				synchronized: sync === "1",
 				copy: undefined,
-				socket: socket.join(FIELD),
 			};
 			this.#panes.set(id, pane);
 			this.#modeOf(pane, mode ?? "");
@@ -2761,51 +2741,21 @@ export class ControlClient {
 		}
 	}
 
-	/** A pane's mode and socket, as `PANE_FACTS_FORMAT` gives them. */
+	/** A pane's mode, as `PANE_FACTS_FORMAT` gives it. */
 	#facts(paneId: TmuxId, value: string): void {
 		const pane = this.#panes.get(paneId);
 		if (pane === undefined) return;
-		const [inMode, mode, sync, ...socket] = value.split(FIELD);
+		const [inMode, mode, sync] = value.split(FIELD);
 		this.#modeOf(pane, mode ?? "");
 		const next = {
 			inMode: inMode === "1",
 			synchronized: sync === "1",
-			socket: socket.join(FIELD),
 		};
-		if (
-			next.inMode === pane.inMode &&
-			next.synchronized === pane.synchronized &&
-			next.socket === pane.socket
-		)
+		if (next.inMode === pane.inMode && next.synchronized === pane.synchronized)
 			return;
 		pane.inMode = next.inMode;
 		pane.synchronized = next.synchronized;
-		pane.socket = next.socket;
 		this.#postLayout();
-	}
-
-	/** Each pane's socket as last told to `socket`. */
-	readonly #toldSockets = new Map<TmuxId, string>();
-
-	/** The panes whose socket changed since last told, told. */
-	#tellSockets(): void {
-		const tell = this.#o.socket;
-		if (tell === undefined) return;
-		for (const [id, pane] of this.#panes) {
-			if ((this.#toldSockets.get(id) ?? "") === pane.socket) continue;
-			this.#toldSockets.set(id, pane.socket);
-			const window = this.#windows.get(pane.window);
-			const box =
-				window?.layout === undefined
-					? undefined
-					: layoutPanes(window.layout).find((p) => p.pane === id);
-			tell(id, pane.socket, box?.width ?? 0, box?.height ?? 0);
-		}
-		for (const id of [...this.#toldSockets.keys()]) {
-			if (this.#panes.has(id)) continue;
-			this.#toldSockets.delete(id);
-			tell(id, "", 0, 0);
-		}
 	}
 
 	async #readFacts(paneId: TmuxId): Promise<void> {
@@ -3020,7 +2970,6 @@ export class ControlClient {
 
 	#postLayout(): void {
 		if (this.#ended) return;
-		this.#tellSockets();
 		// Nothing to say until the windows are read: a notice that comes
 		// first (a rename, the status line's subscription) would post a
 		// layout whose current window is none of its windows.
@@ -3052,7 +3001,6 @@ export class ControlClient {
 					pane: pane.id,
 					window: pane.window,
 					inMode: pane.inMode,
-					socket: pane.socket,
 				}),
 			),
 			client: this.#clientName,
@@ -3264,18 +3212,6 @@ export function restoreSequence(
 	if (cursorFlag === "0") out += "\x1b[?25l";
 	out += `\x1b[${String(Number(cursorY) + 1)};${String(Number(cursorX) + 1)}H`;
 	return out;
-}
-
-/** Whether `needle` is somewhere in `bytes`. */
-function includes(bytes: Uint8Array, needle: Uint8Array): boolean {
-	const first = needle[0];
-	for (let i = bytes.indexOf(first); i >= 0; i = bytes.indexOf(first, i + 1)) {
-		if (i + needle.length > bytes.length) return false;
-		let j = 1;
-		while (j < needle.length && bytes[i + j] === needle[j]) j++;
-		if (j === needle.length) return true;
-	}
-	return false;
 }
 
 /** `list-windows -a`'s lines, as the prompt's sessions and their windows. */

@@ -2,8 +2,7 @@
  * Whether this key event's Option is Meta, by `[terminal] mac_option_is_meta`.
  *
  * The decision is made here, per event, for DevHub's terminals
- * (`terminal/control/controlKeys.ts`) and the Neovim editor
- * (`neovim/keys.ts`): Option as Meta is the key as tmux or Neovim names it
+ * (`terminal/control/controlKeys.ts`): Option as Meta is the key as tmux names it
  * with `M-` — `M-x` for Option+X, `M-X` with Shift, Option+E as `M-e` rather
  * than a dead key — and what is decided here is *which* Option presses that
  * applies to.

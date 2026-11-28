@@ -53,29 +53,10 @@ class Pins(unittest.TestCase):
 			with self.subTest(target=target):
 				self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
-	def test_the_upstream_tools_are_pinned_alike(self) -> None:
-		# What a host needs on every Linux, and Neovim on this Mac too.
-		expected = {
-			"nvim": set(TARGETS),
-			"node": {"linux-x64", "linux-arm64"},
-			"rg": {"linux-x64", "linux-arm64"},
-			"fd": {"linux-x64", "linux-arm64"},
-		}
-		for tool, targets in expected.items():
-			with self.subTest(tool=tool):
-				self.assertTrue(PRODUCT[f"{tool}Version"])
-				self.assertEqual(set(PRODUCT[f"{tool}DownloadUrls"]), targets)
-				self.assertEqual(set(PRODUCT[f"{tool}DownloadSha256"]), targets)
-				for url in PRODUCT[f"{tool}DownloadUrls"].values():
-					self.assertTrue(url.startswith("https://"), url)
-					self.assertIn(PRODUCT[f"{tool}Version"], url)
-					self.assertTrue(url.endswith(".tar.gz"), url)
-
-	def test_rg_and_fd_are_the_static_musl_builds(self) -> None:
-		for tool in ("rg", "fd"):
-			for url in PRODUCT[f"{tool}DownloadUrls"].values():
-				with self.subTest(url=url):
-					self.assertIn("-unknown-linux-musl.tar.gz", url)
+	def test_no_upstream_binary_is_pinned(self) -> None:
+		# Every binary DevHub carries is its own tools release's.
+		for key in PRODUCT:
+			self.assertFalse(key.endswith("DownloadUrls") and key != "toolsDownloadUrls", key)
 
 	def test_nothing_is_a_template(self) -> None:
 		# The app build reads one URL per platform; a `${...}` left in one would

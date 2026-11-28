@@ -1,7 +1,6 @@
 /* A `display-popup` DevHub runs (`ptyHost/control/popup.ts`): the frame
    under its grid, which the painter draws at z 50 over the panes. A
-   floating surface (`tokens.css`, docs/neovim-editor.md "Floating
-   surfaces"), as the menu, the chooser and the prompt's completion are. */
+   floating surface (`tokens.css`, "Floating surfaces"), as the menu, the chooser and the prompt's completion are. */
 
 /* On the shell: the prompt's completion menu is beside the terminal, not
    in it. */
@@ -63,8 +62,7 @@
 }
 
 /* Its title: a band one row tall — tmux's top border row, which it is —
-   in the band's ground with the 1px line under it, as a Neovim float's
-   title row is. */
+   in the band's ground with the 1px line under it. */
 .control-popup-title {
   position: absolute;
   top: 0;

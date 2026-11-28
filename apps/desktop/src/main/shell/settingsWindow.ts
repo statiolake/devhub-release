@@ -243,7 +243,6 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			terminalLineHeight: config.appearance.terminalLineHeight,
 			terminalFontThicken: config.appearance.terminalFontThicken,
 			terminalScrollSensitivity: config.appearance.terminalScrollSensitivity,
-			editorFastScrollSpeed: config.appearance.editorFastScrollSpeed,
 			terminalMargin: config.appearance.terminalMargin,
 		},
 		themes: config.themes.map((theme) => ({
@@ -254,6 +253,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			macOptionIsMeta: config.terminal.macOptionIsMeta,
 			remoteClipboardRead: config.terminal.remoteClipboardRead,
 		},
+		editor: { options: { ...config.editor.options } },
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
 		claude: { ...config.claude },
 		keybindings: {
@@ -421,7 +421,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			terminalLineHeight: wire.appearance.terminalLineHeight,
 			terminalFontThicken: wire.appearance.terminalFontThicken,
 			terminalScrollSensitivity: wire.appearance.terminalScrollSensitivity,
-			editorFastScrollSpeed: wire.appearance.editorFastScrollSpeed,
 			terminalMargin: wire.appearance.terminalMargin,
 		},
 		themes: wire.themes.map((theme) => ({
@@ -432,6 +431,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			macOptionIsMeta: wire.terminal.macOptionIsMeta,
 			remoteClipboardRead: wire.terminal.remoteClipboardRead,
 		},
+		editor: { options: { ...wire.editor.options } },
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
 		claude: { ...wire.claude },
 		keybindings: {

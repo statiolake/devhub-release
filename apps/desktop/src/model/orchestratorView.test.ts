@@ -41,4 +41,18 @@ describe("the Orchestrator pane's places", () => {
     });
     expect(orchestratorPlace({ kind: "board" })).toBeUndefined();
   });
+
+  it("has the Terminal and Editor tabs as places of their own, each its own parent", () => {
+    expect(orchestratorPlace({ kind: "editor" })).toEqual({ kind: "editor" });
+    expect(orchestratorPlace({ kind: "terminal" })).toEqual({
+      kind: "terminal",
+    });
+    expect(parentView({ kind: "editor" })).toEqual({ kind: "editor" });
+    expect(sameOrchestratorView({ kind: "editor" }, { kind: "terminal" })).toBe(
+      false,
+    );
+    expect(sameOrchestratorView({ kind: "editor" }, { kind: "editor" })).toBe(
+      true,
+    );
+  });
 });

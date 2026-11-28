@@ -12,10 +12,10 @@
  * Agent says it is doing — or its name, if somebody gave it one. `shellWindowTitle` in `ipc/windowTitles.ts` is that
  * rule; this file is where the facts it needs are collected.
  *
- * **The Editor's part comes from the Neovim on screen.** It is the name of
- * the buffer the Workspace's shown Neovim has in front
- * (`NeovimEditors.bufferName`), so the editor reports the element and DevHub
- * says the rest.
+ * **The Editor's part comes from the editor.** It is the name of the file
+ * the editor has in front, so the editor reports the element and DevHub says
+ * the rest. Nothing reports one today: the Workspace's editor area is its
+ * terminal, and the Editor tab (`docs/editor.md`) does not say its file yet.
  *
  * **The Agent's part comes from the reconciler.** It is the same word the
  * sidebar row shows, read once in `main/agent/activity.ts` and read from the
@@ -71,7 +71,7 @@ import type {
 export interface ShellTitleFacts {
 	readonly selection: NavigationSelection;
 	readonly workspaces: readonly WorkspaceSnapshot[];
-	/** The buffer the Neovim on screen has in front, if there is one. */
+	/** The file the editor on screen has in front, if it says one. */
 	readonly editorElement: string | undefined;
 	/** The Orchestrator row's Workspace (`AppSnapshot.orchestratorWorkspaceId`). */
 	readonly orchestratorWorkspaceId?: string | undefined;

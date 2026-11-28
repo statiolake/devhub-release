@@ -1,0 +1,314 @@
+/**
+ * `MonacoBuffer`: the engine's `TextBuffer` (`core/buffer.ts`) over Monaco's
+ * own `ITextModel` (`docs/editor.md` "Text and positions"). There is no text
+ * of DevHub's own: this passes every call through, and does only what the
+ * contract asks beyond Monaco's behaviour, as `core/bufferContract.suite.ts`
+ * checks against a real model (`buffer.test.ts`):
+ *
+ * - Ranges, overlaps and cursors are checked before Monaco is called: Monaco
+ *   clamps a bad range, and pushes an undo element before it finds an overlap.
+ * - A throw from the cursors-after computer is caught and rethrown after the
+ *   call (Monaco would catch it and report it as an unexpected error).
+ * - A batch of empty inserts is not passed on: Monaco would push an undo
+ *   element for it whose cursors an undo could not report.
+ * - The cursors an undo or redo restores are read from the model's internal
+ *   content event, inside the synchronous `model.undo()`; the public
+ *   `onDidChangeContent` does not carry them. That internal use is here and
+ *   nowhere else (`ModelInternals`). An undo whose changes cancel out fires
+ *   no event, so it has no cursors to report: that throws rather than guess.
+ *
+ * `CursorPlaces` become Monaco `Selection`s with the primary first, and come
+ * back sorted by head with the primary's index.
+ */
+
+import type {
+  ContentChange,
+  Disposable,
+  IndentOptions,
+  TextBuffer,
+} from "../core/buffer";
+import { checkPlaces, checkRange } from "../core/buffer";
+import type {
+  BufferId,
+  CursorPlace,
+  CursorPlaces,
+  Range,
+  TextEdit,
+} from "../core/types";
+import { comparePos, isEmptyRange, rangeEnd, rangeStart } from "../core/types";
+import { monaco } from "./load";
+
+/** The one internal of `ITextModel` the buffer reads: the raw content event. */
+interface ModelInternals {
+  readonly _eventEmitter: {
+    event(
+      listener: (e: {
+        readonly rawContentChangedEvent: {
+          readonly resultingSelection: readonly monaco.Selection[] | null;
+        };
+      }) => void,
+    ): monaco.IDisposable;
+  };
+}
+
+/** Engine places as Monaco selections: the primary first. */
+export function placesToSelections(places: CursorPlaces): monaco.Selection[] {
+  const primary = places.cursors[places.primary];
+  return [
+    primary,
+    ...places.cursors.filter((_, i) => i !== places.primary),
+  ].map(
+    (c) =>
+      new monaco.Selection(
+        c.anchor.lineNumber,
+        c.anchor.column,
+        c.head.lineNumber,
+        c.head.column,
+      ),
+  );
+}
+
+/** Monaco selections (the primary first) as places: sorted by head, equal heads merged. */
+export function selectionsToPlaces(
+  selections: readonly monaco.ISelection[],
+): CursorPlaces {
+  if (selections.length === 0) {
+    throw new Error("MonacoBuffer: Monaco gave no selections");
+  }
+  const all: CursorPlace[] = selections.map((s) => ({
+    head: { lineNumber: s.positionLineNumber, column: s.positionColumn },
+    anchor: {
+      lineNumber: s.selectionStartLineNumber,
+      column: s.selectionStartColumn,
+    },
+  }));
+  const primary = all[0];
+  const sorted = [...all].sort((a, b) => comparePos(a.head, b.head));
+  const cursors: CursorPlace[] = [];
+  let primaryIndex = 0;
+  for (const c of sorted) {
+    const last = cursors.at(-1);
+    if (last && comparePos(last.head, c.head) === 0) {
+      if (c === primary) {
+        cursors[cursors.length - 1] = c;
+        primaryIndex = cursors.length - 1;
+      }
+      continue;
+    }
+    cursors.push(c);
+    if (c === primary) primaryIndex = cursors.length - 1;
+  }
+  return { cursors, primary: primaryIndex };
+}
+
+function plainRange(r: monaco.IRange): Range {
+  return {
+    startLineNumber: r.startLineNumber,
+    startColumn: r.startColumn,
+    endLineNumber: r.endLineNumber,
+    endColumn: r.endColumn,
+  };
+}
+
+/** A model's change as `ContentChange`, once per change (`onDidChangeContent`). */
+const told = new WeakMap<object, ContentChange>();
+
+export class MonacoBuffer implements TextBuffer {
+  constructor(
+    readonly id: BufferId,
+    readonly model: monaco.editor.ITextModel,
+  ) {}
+
+  getVersionId(): number {
+    return this.model.getVersionId();
+  }
+
+  getAlternativeVersionId(): number {
+    return this.model.getAlternativeVersionId();
+  }
+
+  getLineCount(): number {
+    return this.model.getLineCount();
+  }
+
+  private checkLine(lineNumber: number): void {
+    if (
+      !Number.isInteger(lineNumber) ||
+      lineNumber < 1 ||
+      lineNumber > this.model.getLineCount()
+    ) {
+      throw new Error(
+        `MonacoBuffer: line ${String(lineNumber)} is not in 1..${String(this.model.getLineCount())}`,
+      );
+    }
+  }
+
+  getLineContent(lineNumber: number): string {
+    this.checkLine(lineNumber);
+    return this.model.getLineContent(lineNumber);
+  }
+
+  getLineMaxColumn(lineNumber: number): number {
+    this.checkLine(lineNumber);
+    return this.model.getLineMaxColumn(lineNumber);
+  }
+
+  getValueInRange(range: Range): string {
+    checkRange(this, range);
+    return this.model.getValueInRange(range);
+  }
+
+  getValue(): string {
+    return this.model.getValue();
+  }
+
+  getEOL(): "\n" | "\r\n" {
+    const eol = this.model.getEOL();
+    if (eol !== "\n" && eol !== "\r\n") {
+      throw new Error(`MonacoBuffer: a line end ${JSON.stringify(eol)}`);
+    }
+    return eol;
+  }
+
+  getOptions(): IndentOptions {
+    const o = this.model.getOptions();
+    return {
+      tabSize: o.tabSize,
+      indentSize: o.indentSize,
+      insertSpaces: o.insertSpaces,
+    };
+  }
+
+  updateOptions(options: Partial<IndentOptions>): void {
+    this.model.updateOptions(options);
+  }
+
+  pushEditOperations(
+    before: CursorPlaces,
+    edits: readonly TextEdit[],
+    cursorsAfter: (inverse: readonly TextEdit[]) => CursorPlaces,
+  ): void {
+    checkPlaces(this, before);
+    for (const e of edits) checkRange(this, e.range);
+    const sorted = [...edits].sort(
+      (a, b) =>
+        comparePos(rangeEnd(a.range), rangeEnd(b.range)) ||
+        comparePos(rangeStart(a.range), rangeStart(b.range)),
+    );
+    for (let i = 0; i + 1 < sorted.length; i++) {
+      if (
+        comparePos(rangeStart(sorted[i + 1].range), rangeEnd(sorted[i].range)) <
+        0
+      ) {
+        throw new Error("MonacoBuffer: edits overlap");
+      }
+    }
+    if (edits.every((e) => e.text === "" && isEmptyRange(e.range))) {
+      // Nothing changes: no version, no event, no undo group.
+      checkPlaces(
+        this,
+        cursorsAfter(edits.map((e) => ({ range: e.range, text: "" }))),
+      );
+      return;
+    }
+    let failure: { error: unknown } | undefined;
+    this.model.pushEditOperations(
+      placesToSelections(before),
+      edits.map((e) => ({ range: monaco.Range.lift(e.range), text: e.text })),
+      (inverse) => {
+        try {
+          const after = cursorsAfter(
+            inverse.map((x) => ({ range: plainRange(x.range), text: x.text })),
+          );
+          checkPlaces(this, after);
+          return placesToSelections(after);
+        } catch (error) {
+          failure = { error };
+          return null;
+        }
+      },
+    );
+    if (failure) throw failure.error;
+  }
+
+  pushStackElement(): void {
+    this.model.pushStackElement();
+  }
+
+  undo(): CursorPlaces | undefined {
+    if (!this.model.canUndo()) return undefined;
+    return this.restoring("undo", () => this.model.undo());
+  }
+
+  redo(): CursorPlaces | undefined {
+    if (!this.model.canRedo()) return undefined;
+    return this.restoring("redo", () => this.model.redo());
+  }
+
+  /** Run an undo or a redo, and read the cursors it restores from the raw event. */
+  private restoring(
+    what: string,
+    run: () => void | Promise<void>,
+  ): CursorPlaces {
+    let restored: readonly monaco.Selection[] | null = null;
+    const internals = this.model as unknown as ModelInternals;
+    const listening = internals._eventEmitter.event((e) => {
+      restored = e.rawContentChangedEvent.resultingSelection;
+    });
+    try {
+      if (run() !== undefined) {
+        throw new Error(`MonacoBuffer: the ${what} did not run synchronously`);
+      }
+    } finally {
+      listening.dispose();
+    }
+    if (restored === null) {
+      throw new Error(
+        `MonacoBuffer: the ${what} changed nothing Monaco reports, so it has no cursors to give`,
+      );
+    }
+    return selectionsToPlaces(restored);
+  }
+
+  /**
+   * Every `MonacoBuffer` over one model (a window each) hands its listeners
+   * the same `ContentChange` for one change of the model: the engines hear
+   * it once per buffer (`EditorHub.changed`).
+   */
+  onDidChangeContent(listener: (change: ContentChange) => void): Disposable {
+    return this.model.onDidChangeContent((e) => {
+      let change = told.get(e);
+      if (!change) {
+        change = {
+          versionId: e.versionId,
+          eol: e.eol === "\r\n" ? "\r\n" : "\n",
+          isUndoing: e.isUndoing,
+          isRedoing: e.isRedoing,
+          changes: e.changes.map((c) => ({
+            range: plainRange(c.range),
+            rangeOffset: c.rangeOffset,
+            rangeLength: c.rangeLength,
+            text: c.text,
+          })),
+        };
+        told.set(e, change);
+      }
+      listener(change);
+    });
+  }
+}
+
+/** A model for `text`, as the contract's maker builds buffers: Monaco's EOL rule, a default. */
+export function createModel(
+  text: string,
+  init: {
+    readonly defaultEOL?: "\n" | "\r\n";
+    readonly language?: string;
+  } = {},
+): monaco.editor.ITextModel {
+  const model = monaco.editor.createModel(text, init.language);
+  if (init.defaultEOL === "\r\n" && !/[\r\n]/u.test(text)) {
+    model.setEOL(monaco.editor.EndOfLineSequence.CRLF);
+  }
+  return model;
+}

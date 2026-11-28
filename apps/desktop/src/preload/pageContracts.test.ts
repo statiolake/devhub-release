@@ -34,6 +34,7 @@ const PAGES = [
 	"settings",
 	"taskManager",
 	"tokenManager",
+	"editor",
 ] as const;
 
 /** Which HTML entry each page is served from, where it is not its own name. */

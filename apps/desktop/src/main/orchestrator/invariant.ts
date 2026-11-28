@@ -225,6 +225,11 @@ export interface InvariantTask {
 		readonly laneSet: readonly string[];
 		readonly classes: ReadonlyMap<string, CardClass | undefined>;
 		readonly state: CardsState;
+		/** Its open pull requests under a closed Issue (`owner/repo#N`): `pr_under_closed_issue`. */
+		readonly orphans?: readonly {
+			readonly pr: string;
+			readonly issue: string;
+		}[];
 	};
 	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`blocked_no_gate`). */
 	readonly blockedNoGate?: true;
@@ -456,7 +461,13 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		const resolve: string[] = [];
 		const marks: Record<string, number> = {};
 		let inFlight: string | undefined;
-		if (isUnconfirmed(state)) {
+		const orphans = task.cards?.orphans ?? [];
+		// All closed but a PR still open under a closed Issue: not done, and
+		// no completion report is asked — `pr_under_closed_issue` says it.
+		if (
+			isUnconfirmed(state) &&
+			!(task.cards?.state.kind === "closed" && orphans.length > 0)
+		) {
 			reasons.push("not_blocked");
 			marks["not_blocked"] = 1;
 			// Past the free slots it is said too: nobody moves a task by its
@@ -562,6 +573,16 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			resolve.push(
 				"unresolved_comments: 担当エージェントにスレッドを読ませ、直すか返信して解決させる。マスターの判断が要るものだけエスカレーション。解決: 未解決のスレッドが 0 になる",
 			);
+		}
+		if (orphans.length > 0) {
+			reasons.push("pr_under_closed_issue");
+			for (const one of orphans)
+				marks[`pr_under_closed_issue ${one.pr} ${one.issue}`] = 1;
+			const pairs = orphans
+				.map((one) => `PR ${one.pr} (Issue ${one.issue})`)
+				.join("、");
+			onset.push(`閉じた Issue の下に開いた PR がある (${pairs})`);
+			resolve.push(injected("pr_under_closed_issue", { ID: id, PAIRS: pairs }));
 		}
 		if (task.linksClosed !== undefined) {
 			reasons.push("links_closed");

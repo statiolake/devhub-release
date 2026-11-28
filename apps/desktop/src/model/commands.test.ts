@@ -135,6 +135,10 @@ describe("the registry itself", () => {
     expect(commandFor(bindings, "v")).toBe("toggle_side_area");
     expect(commandFor(bindings, "Cmd+v")).toBe("switch_side_tab");
     expect(commandFor(bindings, "Cmd+t")).toBe("browser_take_over");
+    // Its tabs by Command and their letter: レビュー and エディタ.
+    expect(commandFor(bindings, "Cmd+r")).toBe("show_review");
+    expect(commandFor(bindings, "Cmd+e")).toBe("show_editor");
+    expect(commandFor(bindings, "e")).toBe("focus_editor");
     // `S` is unbound: the terminal split below went with the pane tree, and
     // `focus_sidebar` stays palette only.
     expect(commandFor(bindings, "s")).toBeUndefined();

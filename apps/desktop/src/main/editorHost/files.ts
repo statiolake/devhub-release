@@ -1,0 +1,507 @@
+/**
+ * The Editor's files, on the Workspace's machine (`docs/editor.md` "Files
+ * on the Workspace's machine"): one `EditorFiles` per Editor page, working
+ * on the Workspace's `Runtime`, so an SSH Workspace edits the files on its
+ * host.
+ *
+ * - **Read**: `stat`, then `readTextFile` of at most `MAX_FILE_BYTES` (one
+ *   byte more is read to tell a file that is larger). A file with a NUL, or
+ *   one that is not UTF-8, is refused: `readTextFile` decodes as UTF-8 with
+ *   U+FFFD for what is not, so a U+FFFD in the text refuses it too (a
+ *   valid file holding that character is refused with it; it is rare, and
+ *   refusing is the safe side). A UTF-8 BOM is taken off the text and said
+ *   (`bom`), to be put back on a write; line ends stay as the file has them
+ *   (Monaco keeps a file's CRLF). The hash is the sha256 of the text as
+ *   UTF-8, BOM included: the file's bytes, for every file that is read.
+ * - **Write**: the file is read again first, and when its hash is not the
+ *   one the buffer was read at (or the file is there when the buffer was
+ *   new) the write is refused as changed (`E949`), unless `force` (`:w!`).
+ *   The text goes as stdin to `sh -c 'cat > "$1"'` through `Runtime.exec`
+ *   rather than `writeTextFile`: a redirection truncates the file and keeps
+ *   its mode on both machines, where the remote `writeTextFile` sets the
+ *   mode it is given (an executable script would lose its `x`). A new file
+ *   gets the machine's umask. Between the check and the write there is a
+ *   small window, on SSH most: this is a check, not a lock.
+ * - **Watching** the paths the page has loaded (`watch`): locally an
+ *   `fs.watch` of each one's directory; on another machine, which has no
+ *   watch to offer, a poll at its cadence (`RuntimeCadence`), as Review does.
+ *   A path whose hash is not the one last read or written is read again and
+ *   said (`onChange`): its text, or that it is gone. A path being written is
+ *   not looked at until the write is done.
+ *
+ * The file tree (Wave P, FT1) works here too:
+ *
+ * - **Listing** a directory (`list`): `runtime.readdir`, every entry, dot
+ *   files included; the page sorts them.
+ * - **Create** (`create`): refused when something is at the path; the
+ *   directories on the way are made (`a/b/c.txt` in one go, as nvim-tree
+ *   does), then the directory, or an empty file through
+ *   `sh -c 'set -C; : > "$1"'` (no clobber, the machine's umask).
+ * - **Rename** (`rename`): refused when the new path is taken; `mv` on the
+ *   machine. The old path, and every path under a renamed directory, is no
+ *   longer followed from here on, so its going is not said as a deletion:
+ *   the page points the buffers at the new path.
+ * - **Delete** (`remove`): `removeTree`. A loaded buffer of it hears of it
+ *   as of any deletion (E211).
+ * - **Following listings** (`watchDirectories`): the tree's open
+ *   directories, as files are followed: an `fs.watch` of each locally, a
+ *   poll at the cadence elsewhere. A directory whose names (or kinds)
+ *   differ from what the page last got is listed again and said
+ *   (`onListing`).
+ */
+
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { watch as watchDirectory, type FSWatcher } from "node:fs";
+import { posix } from "node:path";
+import type {
+	EditorDirectoryChangeWire,
+	EditorListingWire,
+	EditorPathDoneWire,
+	EditorFileChangeWire,
+	EditorFileReadWire,
+	EditorFileWriteWire,
+	EditorFileWrittenWire,
+} from "../../ipc/contract.js";
+import { failureText } from "../../model/wire.js";
+import { PROBE_LIMITS } from "../runtime/remoteShellRuntime.js";
+import type { Runtime } from "../runtime/runtime.js";
+import { OperationDeadline } from "../terminal/command.js";
+import { CancellationToken } from "../terminal/ports.js";
+
+/** The largest file the Editor opens (16 MiB). */
+export const MAX_FILE_BYTES = 16 * 1024 * 1024;
+/** How long after a directory's event its files are read again. */
+const SETTLE_MS = 100;
+/** How long a write may go without an answer (16 MiB over a slow link). */
+const WRITE_DEADLINE_MS = 120_000;
+
+const BOM = "﻿";
+
+export type FileRead = EditorFileReadWire;
+export type FileWriteRequest = EditorFileWriteWire;
+export type FileWritten = EditorFileWrittenWire;
+export type FileChange = EditorFileChangeWire;
+
+export interface EditorFilesOptions {
+	/** `fs.watch` here (the Workspace is on this machine); otherwise a poll. */
+	readonly local: boolean;
+	/** The poll's interval; the machine's cadence by default. */
+	readonly pollMs?: number;
+	onChange(change: FileChange): void;
+	/** A followed directory's entries changed (`watchDirectories`). */
+	onListing?(change: EditorDirectoryChangeWire): void;
+}
+
+/** How long a create, rename or delete may take. */
+const PATH_DEADLINE_MS = 30_000;
+
+/** The hash a file's text has (its bytes, for a UTF-8 file). */
+export function hashText(text: string): string {
+	return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+export class EditorFiles {
+	/** The hash each watched path was last read or written at; `null`: not there. */
+	private readonly known = new Map<string, string | null>();
+	private watched = new Set<string>();
+	private readonly writing = new Set<string>();
+	private readonly directories = new Map<string, FSWatcher>();
+	private readonly due = new Map<string, ReturnType<typeof setTimeout>>();
+	private poll: ReturnType<typeof setInterval> | undefined;
+	private polling = false;
+	private closed = false;
+	/** Each followed directory's entries as the page last got them (`listingKey`). */
+	private readonly listed = new Map<string, string>();
+	private followedDirectories = new Set<string>();
+	private readonly directoryWatchers = new Map<string, FSWatcher>();
+	private readonly listingDue = new Map<
+		string,
+		ReturnType<typeof setTimeout>
+	>();
+
+	constructor(
+		private readonly runtime: Runtime,
+		private readonly options: EditorFilesOptions,
+	) {}
+
+	async read(path: string): Promise<FileRead> {
+		const read = await this.look(path);
+		this.know(path, read);
+		return read;
+	}
+
+	async write(request: FileWriteRequest): Promise<FileWritten> {
+		const { path } = request;
+		this.writing.add(path);
+		try {
+			const kind = await this.runtime.stat(path);
+			if (kind === "directory")
+				return { kind: "failed", reason: "is a directory" };
+			const now =
+				kind === "absent"
+					? null
+					: hashText(await this.runtime.readTextFile(path, MAX_FILE_BYTES + 1));
+			if (!request.force && now !== request.hash) return { kind: "changed" };
+			const full = (request.bom ? BOM : "") + request.text;
+			const bytes = Buffer.from(full, "utf8");
+			const result = await this.runtime.exec({
+				argv: ["/bin/sh", "-c", 'cat > "$1"', "sh", path],
+				stdin: bytes,
+				deadline: OperationDeadline.in(WRITE_DEADLINE_MS),
+				cancel: new CancellationToken(),
+				limits: PROBE_LIMITS,
+			});
+			if (result.code !== 0) {
+				const said = result.stderr.toString("utf8").trim();
+				return {
+					kind: "failed",
+					reason:
+						said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "") ||
+						"could not be written",
+				};
+			}
+			const hash = hashText(full);
+			this.known.set(path, hash);
+			return {
+				kind: "written",
+				hash,
+				bytes: bytes.length,
+				created: now === null,
+			};
+		} catch (error: unknown) {
+			return { kind: "failed", reason: failureText(error) };
+		} finally {
+			this.writing.delete(path);
+		}
+	}
+
+	/** Follow exactly these paths (the page's loaded file buffers). */
+	watch(paths: readonly string[]): void {
+		if (this.closed) return;
+		this.watched = new Set(paths);
+		for (const path of [...this.known.keys()])
+			if (!this.watched.has(path)) this.known.delete(path);
+		if (this.options.local) {
+			const wanted = new Set(paths.map((path) => posix.dirname(path)));
+			for (const [directory, watcher] of this.directories)
+				if (!wanted.has(directory)) {
+					watcher.close();
+					this.directories.delete(directory);
+				}
+			for (const directory of wanted) this.watchDirectory(directory);
+		} else this.updatePoll();
+	}
+
+	/** Poll (another machine) while anything is followed. */
+	private updatePoll(): void {
+		if (this.options.local || this.closed) return;
+		if (this.watched.size === 0 && this.followedDirectories.size === 0) {
+			if (this.poll !== undefined) clearInterval(this.poll);
+			this.poll = undefined;
+		} else if (this.poll === undefined) {
+			this.poll = setInterval(() => {
+				void this.pollRound();
+			}, this.options.pollMs ?? this.runtime.cadence.repositoryPollMs);
+		}
+	}
+
+	/** A directory's entries (the file tree's lazy listing). */
+	async list(directory: string): Promise<EditorListingWire> {
+		const listing = await this.listNow(directory);
+		this.listed.set(directory, listingKey(listing));
+		return listing;
+	}
+
+	/** Make `path`, a directory or an empty file, and the directories on the way. */
+	async create(path: string, directory: boolean): Promise<EditorPathDoneWire> {
+		try {
+			if ((await this.runtime.stat(path)) !== "absent")
+				return {
+					kind: "failed",
+					reason: `${posix.basename(path)} already exists`,
+				};
+			await this.runtime.makeDirectory(directory ? path : posix.dirname(path));
+			if (directory) return { kind: "done" };
+			return await this.shell(['set -C; : > "$1"', path]);
+		} catch (error: unknown) {
+			return { kind: "failed", reason: failureText(error) };
+		}
+	}
+
+	/** Move `from` to `to` (the directories on the way made); refused when `to` is taken. */
+	async rename(from: string, to: string): Promise<EditorPathDoneWire> {
+		try {
+			if ((await this.runtime.stat(from)) === "absent")
+				return { kind: "failed", reason: `${posix.basename(from)} is gone` };
+			if ((await this.runtime.stat(to)) !== "absent")
+				return {
+					kind: "failed",
+					reason: `${posix.basename(to)} already exists`,
+				};
+			await this.runtime.makeDirectory(posix.dirname(to));
+			const done = await this.shell(['mv -- "$1" "$2"', from, to]);
+			if (done.kind === "done") this.forget(from);
+			return done;
+		} catch (error: unknown) {
+			return { kind: "failed", reason: failureText(error) };
+		}
+	}
+
+	/** Delete `path`, and everything in it. */
+	async remove(path: string): Promise<EditorPathDoneWire> {
+		try {
+			await this.runtime.removeTree(path);
+			return { kind: "done" };
+		} catch (error: unknown) {
+			return { kind: "failed", reason: failureText(error) };
+		}
+	}
+
+	/** Follow exactly these directories' entries (the tree's open ones). */
+	watchDirectories(directories: readonly string[]): void {
+		if (this.closed) return;
+		this.followedDirectories = new Set(directories);
+		for (const directory of [...this.listed.keys()])
+			if (!this.followedDirectories.has(directory))
+				this.listed.delete(directory);
+		if (this.options.local) {
+			for (const [directory, watcher] of this.directoryWatchers)
+				if (!this.followedDirectories.has(directory)) {
+					watcher.close();
+					this.directoryWatchers.delete(directory);
+				}
+			for (const directory of directories) this.watchListing(directory);
+		} else this.updatePoll();
+	}
+
+	/** Look at a followed directory now, and say it if its entries are not what the page got. */
+	async checkListing(directory: string): Promise<void> {
+		if (this.closed || !this.followedDirectories.has(directory)) return;
+		const listing = await this.listNow(directory);
+		if (this.closed || !this.followedDirectories.has(directory)) return;
+		const key = listingKey(listing);
+		if (this.listed.get(directory) === key) return;
+		this.listed.set(directory, key);
+		this.options.onListing?.({ directory, listing });
+	}
+
+	private async listNow(directory: string): Promise<EditorListingWire> {
+		try {
+			const entries = await this.runtime.readdir(directory);
+			return {
+				kind: "entries",
+				entries: entries.map((entry) => ({
+					name: entry.name,
+					directory: entry.directory,
+				})),
+			};
+		} catch (error: unknown) {
+			return { kind: "failed", reason: failureText(error) };
+		}
+	}
+
+	/** `sh -c script sh args…` on the machine: done, or what it said. */
+	private async shell([
+		script,
+		...args
+	]: readonly string[]): Promise<EditorPathDoneWire> {
+		const result = await this.runtime.exec({
+			argv: ["/bin/sh", "-c", script, "sh", ...args],
+			deadline: OperationDeadline.in(PATH_DEADLINE_MS),
+			cancel: new CancellationToken(),
+			limits: PROBE_LIMITS,
+		});
+		if (result.code === 0) return { kind: "done" };
+		const said = result.stderr.toString("utf8").trim();
+		return {
+			kind: "failed",
+			reason:
+				said.replace(/^(?:\/bin\/)?(?:sh|mv): (?:\d+: )?/u, "") || "failed",
+		};
+	}
+
+	/** `path` and everything under it are no longer followed (renamed away). */
+	private forget(path: string): void {
+		const under = (one: string) => one === path || one.startsWith(`${path}/`);
+		for (const one of [...this.watched])
+			if (under(one)) this.watched.delete(one);
+		for (const one of [...this.known.keys()])
+			if (under(one)) this.known.delete(one);
+		for (const [one, timer] of this.due)
+			if (under(one)) {
+				clearTimeout(timer);
+				this.due.delete(one);
+			}
+	}
+
+	private watchListing(directory: string): void {
+		if (this.directoryWatchers.has(directory)) return;
+		let watcher: FSWatcher;
+		try {
+			watcher = watchDirectory(directory, () => {
+				this.listingSoon(directory);
+			});
+		} catch (error: unknown) {
+			console.error(
+				`[devhub] the file tree does not follow ${directory}`,
+				error,
+			);
+			return;
+		}
+		watcher.on("error", () => {
+			watcher.close();
+			this.directoryWatchers.delete(directory);
+			this.listingSoon(directory);
+		});
+		this.directoryWatchers.set(directory, watcher);
+	}
+
+	private listingSoon(directory: string): void {
+		const was = this.listingDue.get(directory);
+		if (was !== undefined) clearTimeout(was);
+		this.listingDue.set(
+			directory,
+			setTimeout(() => {
+				this.listingDue.delete(directory);
+				void this.checkListing(directory);
+			}, SETTLE_MS),
+		);
+	}
+
+	close(): void {
+		this.closed = true;
+		for (const watcher of this.directories.values()) watcher.close();
+		this.directories.clear();
+		for (const timer of this.due.values()) clearTimeout(timer);
+		this.due.clear();
+		for (const watcher of this.directoryWatchers.values()) watcher.close();
+		this.directoryWatchers.clear();
+		for (const timer of this.listingDue.values()) clearTimeout(timer);
+		this.listingDue.clear();
+		if (this.poll !== undefined) clearInterval(this.poll);
+		this.poll = undefined;
+	}
+
+	/** Look at `path` now, and say it if it is not what was known. */
+	async check(path: string): Promise<void> {
+		if (this.closed || !this.watched.has(path) || this.writing.has(path))
+			return;
+		const read = await this.look(path);
+		if (this.closed || !this.watched.has(path) || this.writing.has(path))
+			return;
+		const was = this.known.get(path);
+		const now = hashOf(read);
+		if (was === undefined) {
+			this.known.set(path, now);
+			return;
+		}
+		if (was === now) return;
+		this.known.set(path, now);
+		this.options.onChange({ path, read });
+	}
+
+	private async look(path: string): Promise<FileRead> {
+		try {
+			const kind = await this.runtime.stat(path);
+			if (kind === "absent") return { kind: "absent" };
+			if (kind === "directory")
+				return { kind: "refused", reason: "is a directory" };
+			const raw = await this.runtime.readTextFile(path, MAX_FILE_BYTES + 1);
+			if (Buffer.byteLength(raw, "utf8") > MAX_FILE_BYTES)
+				return { kind: "refused", reason: "larger than 16 MiB, not opened" };
+			if (raw.includes("\0") || raw.includes("�"))
+				return { kind: "refused", reason: "binary or not UTF-8, not opened" };
+			const bom = raw.startsWith(BOM);
+			return {
+				kind: "text",
+				text: bom ? raw.slice(BOM.length) : raw,
+				bom,
+				hash: hashText(raw),
+			};
+		} catch (error: unknown) {
+			return { kind: "refused", reason: failureText(error) };
+		}
+	}
+
+	private know(path: string, read: FileRead): void {
+		this.known.set(path, hashOf(read));
+	}
+
+	private watchDirectory(directory: string): void {
+		if (this.directories.has(directory)) return;
+		let watcher: FSWatcher;
+		try {
+			watcher = watchDirectory(directory, (_event, name) => {
+				const which =
+					name === null
+						? [...this.watched].filter(
+								(path) => posix.dirname(path) === directory,
+							)
+						: [posix.join(directory, String(name))];
+				for (const path of which) if (this.watched.has(path)) this.soon(path);
+			});
+		} catch (error: unknown) {
+			// A directory that is gone has nothing to follow; its files read
+			// as deleted on the next look.
+			console.error(`[devhub] the Editor does not follow ${directory}`, error);
+			return;
+		}
+		watcher.on("error", (error) => {
+			console.error(
+				`[devhub] the Editor no longer follows ${directory}`,
+				error,
+			);
+			watcher.close();
+			this.directories.delete(directory);
+			for (const path of this.watched)
+				if (posix.dirname(path) === directory) this.soon(path);
+		});
+		this.directories.set(directory, watcher);
+	}
+
+	private soon(path: string): void {
+		const was = this.due.get(path);
+		if (was !== undefined) clearTimeout(was);
+		this.due.set(
+			path,
+			setTimeout(() => {
+				this.due.delete(path);
+				void this.check(path);
+			}, SETTLE_MS),
+		);
+	}
+
+	private async pollRound(): Promise<void> {
+		if (this.polling) return;
+		this.polling = true;
+		try {
+			for (const path of [...this.watched]) await this.check(path);
+			for (const directory of [...this.followedDirectories])
+				await this.checkListing(directory);
+		} finally {
+			this.polling = false;
+		}
+	}
+}
+
+function hashOf(read: FileRead): string | null {
+	switch (read.kind) {
+		case "text":
+			return hashText((read.bom ? BOM : "") + read.text);
+		case "absent":
+			return null;
+		case "refused":
+			return `refused:${read.reason}`;
+	}
+}
+
+/** What a listing is, to tell a change: its names and kinds, in order. */
+function listingKey(listing: EditorListingWire): string {
+	if (listing.kind === "failed") return `failed:${listing.reason}`;
+	return JSON.stringify(
+		listing.entries
+			.map((entry) => `${entry.directory ? "d" : "f"}${entry.name}`)
+			.sort(),
+	);
+}

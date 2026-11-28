@@ -4,8 +4,8 @@
  * Opens a list of every theme DevHub can wear (`ShellTheme.available`), the
  * one worn now first. While it stands, the row under the cursor is worn at
  * once (`ShellTheme.wearTemporarily(…, "preview")`): the window and its pages,
- * DevHub's terminals, and through the theme publication the programs in them
- * and the Neovims DevHub draws. Choosing a row keeps it for the
+ * DevHub's terminals and its Editor, and through the theme publication the
+ * programs in the terminals. Choosing a row keeps it for the
  * session; Escape puts back exactly what was worn before the list opened,
  * temporary or not.
  *
