@@ -451,7 +451,7 @@ escalation titled 「DevHub への要望: …」 (\`escalation new --task T --ti
 export function memberSkillText(cli: string): string {
 	return `---
 name: devhub-member
-description: For a DevHub member (メンバー, a worker the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (an irreversible decision, the completion report), linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or reporting completion.
+description: For a DevHub member (メンバー, a worker the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (an irreversible decision, the completion report, a credential only the master has), linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or reporting completion.
 ---
 
 # /devhub-member - a member's work in DevHub
@@ -469,7 +469,13 @@ delivers starts with who speaks (\`マスターより: \`, \`リーダーより:
   or release others get, a message sent out, money): \`--irreversible\`;
 - the completion report when your deliverable is ready: \`--review\`
   (「この成果物で完了としてよいか」). The task closes only on the master's 完了;
-  then merge, and say so.
+  then merge, and say so;
+- a credential or secret only the master has (a CLI login, an API key or
+  token, an OAuth approval), neither a test one nor one they allowed you
+  to handle beforehand: \`--secret\`. Say what is needed, where (which
+  machine, which command) they do what, and what goes on once done. Never
+  ask them to write the secret in the answer. Once done, check that it
+  works, then go on. Never wait for them with a gate.
 ${NUMBER_NOTATION}
 
 Decide what can be undone yourself. The leader reads each one first: it
@@ -487,6 +493,7 @@ breaks these.
 
     devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT] [--attach FILE=CAPTION]
     devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report
+    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --reversible --secret   # a login / key only the master has
     devhub --tell task link 12 URL=LABEL       # link your PR / Issue to your task (12: your task)
     devhub --tell task show 12                 # your task, read-only
 

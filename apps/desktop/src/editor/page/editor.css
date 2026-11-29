@@ -56,38 +56,20 @@
   background: var(--devhub-editor-yank);
 }
 
-/* ---- the status lines, the separators, the tab line ----------------------- */
+/* ---- the chrome: VS Code's look, DevHub's UI font (decision 9) ------------ */
 
-.devhub-editor-status {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  overflow: hidden;
-  font-family: var(--devhub-editor-font);
-  font-size: 12px;
-  white-space: nowrap;
-  background: var(--devhub-editor-status-inactive);
-  color: var(--devhub-editor-status-ink-inactive);
-}
-
-.devhub-editor-status[data-current] {
-  background: var(--devhub-editor-status);
-  color: var(--devhub-editor-status-ink);
-}
-
-.devhub-editor-status-mode {
-  font-weight: 600;
-}
-
-.devhub-editor-status-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.devhub-editor-status-fill {
-  flex: 1;
+/* Only the buffer text, quoted buffer text and terminal output are
+   monospace (`--devhub-editor-font`); everything here is the UI's type
+   (tokens.css). The surfaces are the editor's ground mixed toward its ink,
+   as the file tree's and the picker's are. No ring outside anything, no
+   coloured side bar. */
+.devhub-editor-page {
+  --devhub-editor-widget: color-mix(
+    in srgb,
+    var(--devhub-editor-background) 94%,
+    var(--devhub-editor-foreground)
+  );
+  --devhub-editor-dim: var(--devhub-editor-status-ink-inactive);
 }
 
 .devhub-editor-separator {
@@ -95,47 +77,276 @@
   background: var(--devhub-editor-border);
 }
 
-.devhub-editor-tabline {
+/* The tab strip: one tab per tab page. The current tab is the editor's
+   ground and opens into it; the others are the theme's inactive tab
+   (VS Code's `tab.inactiveBackground` / `tab.inactiveForeground`).
+   A modified tab shows a dot where its close button is, the button on
+   hover and on the current tab. */
+.devhub-editor-tabs {
   position: absolute;
   display: flex;
   align-items: stretch;
   overflow: hidden;
-  font-family: var(--devhub-editor-font);
-  font-size: 12px;
+  box-sizing: border-box;
+  font-size: 13px;
   background: var(--devhub-editor-status-inactive);
-  border-bottom: 1px solid var(--devhub-editor-border);
+  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
+  user-select: none;
 }
 
 .devhub-editor-tab {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 12px;
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 4px 0 10px;
   white-space: nowrap;
-  color: var(--devhub-editor-status-ink-inactive);
+  color: var(--devhub-editor-dim);
   border-right: 1px solid var(--devhub-editor-border);
+  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
+}
+
+.devhub-editor-tab:hover {
+  background: color-mix(
+    in srgb,
+    var(--devhub-editor-foreground) 4%,
+    var(--devhub-editor-status-inactive)
+  );
 }
 
 .devhub-editor-tab[aria-selected="true"] {
+  color: var(--devhub-editor-foreground);
   background: var(--devhub-editor-background);
-  color: var(--devhub-editor-status-ink);
+  box-shadow: none;
 }
 
-/* ---- the command line row, the messages, the pager ------------------------ */
+.devhub-editor-tab-icon {
+  flex: none;
+  display: flex;
+  color: color-mix(in srgb, currentColor 80%, transparent);
+}
+
+.devhub-editor-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-autospace: no-autospace;
+}
+
+.devhub-editor-tab-detail {
+  flex: none;
+  font-size: 12px;
+  color: var(--devhub-editor-dim);
+  opacity: 0.85;
+}
+
+.devhub-editor-tab-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  visibility: hidden;
+}
+
+.devhub-editor-tab[aria-selected="true"] .devhub-editor-tab-close,
+.devhub-editor-tab:hover .devhub-editor-tab-close,
+.devhub-editor-tab[data-modified] .devhub-editor-tab-close {
+  visibility: visible;
+}
+
+.devhub-editor-tab-close:hover {
+  background: color-mix(
+    in srgb,
+    var(--devhub-editor-foreground) 12%,
+    transparent
+  );
+}
+
+.devhub-editor-tab-dot {
+  display: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.devhub-editor-tab[data-modified] .devhub-editor-tab-close:not(:hover) svg {
+  display: none;
+}
+
+.devhub-editor-tab[data-modified]
+  .devhub-editor-tab-close:not(:hover)
+  .devhub-editor-tab-dot {
+  display: block;
+}
+
+/* A window's title, with splits: its file as VS Code's breadcrumbs. The
+   current window's in the text's ink, the others' dimmed. */
+.devhub-editor-title {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--devhub-editor-dim);
+  background: var(--devhub-editor-background);
+  box-shadow: inset 0 -1px 0
+    color-mix(in srgb, var(--devhub-editor-border) 60%, transparent);
+  user-select: none;
+}
+
+.devhub-editor-title-icon {
+  flex: none;
+  display: flex;
+  margin-right: 2px;
+}
+
+.devhub-editor-title-folder::after {
+  content: "›";
+  margin-left: 4px;
+  opacity: 0.8;
+}
+
+.devhub-editor-title-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-autospace: no-autospace;
+}
+
+.devhub-editor-title[data-current] .devhub-editor-title-name {
+  color: var(--devhub-editor-foreground);
+}
+
+.devhub-editor-title:not([data-current]) {
+  opacity: 0.75;
+}
+
+.devhub-editor-title-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.devhub-editor-title-flag {
+  margin-left: 6px;
+}
+
+/* The status bar: VS Code's (`statusBar.background` / `.foreground`), along
+   the page's bottom. */
+.devhub-editor-statusbar {
+  position: absolute;
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  padding: 0 6px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--devhub-editor-status-ink);
+  background: var(--devhub-editor-status);
+  box-shadow: inset 0 1px 0 var(--devhub-editor-border);
+  user-select: none;
+}
+
+.devhub-editor-statusbar-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.devhub-editor-statusbar-mode {
+  margin: 3px 4px 3px 0;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.devhub-editor-statusbar-recording {
+  color: var(--devhub-editor-warn);
+}
+
+.devhub-editor-statusbar-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-autospace: no-autospace;
+}
+
+.devhub-editor-statusbar-flag {
+  opacity: 0.75;
+}
+
+.devhub-editor-statusbar-flag[data-warn] {
+  color: var(--devhub-editor-warn);
+}
+
+.devhub-editor-statusbar-message {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- the command input: VS Code's Quick Input (`:`), its find widget (`/` `?`) */
 
 .devhub-editor-cmdline {
   position: absolute;
   display: flex;
   align-items: center;
-  padding: 0 8px;
-  font-family: var(--devhub-editor-font);
+  box-sizing: border-box;
+  padding: 3px;
   font-size: 13px;
-  white-space: pre;
-  overflow: hidden;
+  color: var(--devhub-editor-foreground);
+  background: var(--devhub-editor-widget);
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-dialog);
+  z-index: 5;
 }
 
-.devhub-editor-cmdline[data-error] {
-  color: var(--devhub-editor-error);
+.devhub-editor-cmdline-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 8px;
+  background: var(--devhub-editor-background);
+  border: 1px solid var(--devhub-editor-accent);
+  border-radius: 3px;
+}
+
+.devhub-editor-cmdline-kind {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  color: var(--devhub-editor-dim);
 }
 
 .devhub-editor-cmdline input {
@@ -151,28 +362,52 @@
 
 /* `CTRL-R` waits for a register name. */
 .devhub-editor-cmdline-register {
+  font-family: var(--devhub-editor-font);
   color: var(--devhub-editor-accent);
 }
 
-/* A command's question (`:s///c`): VS Code's look, the UI font, each answer
-   a keybinding label and what it does. Only the quoted text is monospace. */
-.devhub-editor-question {
+/* ---- notifications: an error, a command's question ------------------------ */
+
+.devhub-editor-notification {
   position: absolute;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  overflow: hidden;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  font-size: 12px;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  transform: translateY(-100%);
+  font-size: 13px;
+  line-height: 18px;
   color: var(--devhub-editor-foreground);
-  background: var(--devhub-editor-status-inactive);
-  border-top: 1px solid var(--devhub-editor-accent);
+  background: var(--devhub-editor-widget);
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 6px;
+  box-shadow: var(--shadow-dialog);
+  z-index: 4;
 }
 
+.devhub-editor-notification-icon {
+  flex: none;
+  display: flex;
+  padding-top: 1px;
+  color: var(--devhub-editor-accent);
+}
+
+.devhub-editor-notification[data-error] .devhub-editor-notification-icon,
+.devhub-editor-notification[data-error] .devhub-editor-notification-text {
+  color: var(--devhub-editor-error);
+}
+
+.devhub-editor-notification-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A command's question (`:s///c`): the quoted text is buffer text. */
 .devhub-editor-question-quoted {
+  margin-left: 6px;
   padding: 0 4px;
   font-family: var(--devhub-editor-font);
   white-space: pre;
@@ -181,19 +416,22 @@
 }
 
 .devhub-editor-question-answers {
+  flex: 1 0 100%;
   display: flex;
-  gap: 12px;
-  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-left: 24px;
+  font-size: 12px;
 }
 
 .devhub-editor-question-answer {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: var(--devhub-editor-status-ink-inactive);
+  color: var(--devhub-editor-dim);
 }
 
-.devhub-editor-question-answer kbd {
+.devhub-editor-page kbd {
   padding: 0 4px;
   font-family: inherit;
   font-size: 11px;
@@ -205,29 +443,143 @@
   background: var(--devhub-editor-background);
 }
 
-.devhub-editor-pager {
+/* ---- the panel: a listing as a table, an output monospace ------------------ */
+
+.devhub-editor-panel {
   position: absolute;
   display: flex;
   flex-direction: column;
-  padding: 0 8px;
+  box-sizing: border-box;
   overflow: hidden;
-  font-family: var(--devhub-editor-font);
   font-size: 13px;
-  line-height: 18px;
-  white-space: pre;
   outline: none;
+  color: var(--devhub-editor-foreground);
   background: var(--devhub-editor-background);
-  border-top: 1px solid var(--devhub-editor-border);
+  box-shadow:
+    inset 0 1px 0 var(--devhub-editor-border),
+    0 -4px 12px color-mix(in srgb, #000 12%, transparent);
+  z-index: 3;
 }
 
-.devhub-editor-pager-line {
-  height: 18px;
+.devhub-editor-panel-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 35px;
+  padding: 0 12px 0 20px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.devhub-editor-panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.devhub-editor-panel-where {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--devhub-editor-dim);
+}
+
+.devhub-editor-panel-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--devhub-editor-dim);
+}
+
+.devhub-editor-panel-keys kbd:nth-of-type(3) {
+  margin-left: 8px;
+}
+
+.devhub-editor-panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 6px 20px;
   overflow: hidden;
 }
 
-.devhub-editor-pager-prompt {
-  height: 18px;
-  color: var(--devhub-editor-accent);
+.devhub-editor-panel-body > .devhub-editor-pager-line {
+  height: 22px;
+  line-height: 22px;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.devhub-editor-panel-body[data-error] > .devhub-editor-pager-line {
+  color: var(--devhub-editor-error);
+}
+
+/* `:!`: terminal output, in the editor's font. */
+.devhub-editor-panel-body[data-output] > .devhub-editor-pager-line {
+  font-family: var(--devhub-editor-font);
+  font-size: 12px;
+  text-autospace: no-autospace;
+}
+
+.devhub-editor-panel-empty {
+  padding: 2px 0;
+  color: var(--devhub-editor-dim);
+}
+
+.devhub-editor-panel-table {
+  border-collapse: collapse;
+  min-width: 50%;
+  max-width: 100%;
+  table-layout: auto;
+}
+
+.devhub-editor-panel-table th,
+.devhub-editor-panel-table td {
+  height: 22px;
+  max-width: 60ch;
+  padding: 0 16px 0 8px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.devhub-editor-panel-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--devhub-editor-dim);
+  box-shadow: inset 0 -1px 0 var(--devhub-editor-border);
+}
+
+.devhub-editor-panel-table [data-align="end"] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.devhub-editor-panel-table tbody tr:nth-child(even) {
+  background: color-mix(
+    in srgb,
+    var(--devhub-editor-foreground) 3%,
+    transparent
+  );
+}
+
+.devhub-editor-panel-table tr[aria-current="true"] {
+  background: color-mix(in srgb, var(--devhub-editor-accent) 18%, transparent);
+}
+
+.devhub-editor-panel-table td[data-mono] {
+  font-family: var(--devhub-editor-font);
+  font-size: 12px;
+  white-space: pre;
+  text-autospace: no-autospace;
+}
+
+.devhub-editor-panel-table td[data-dim] {
+  color: var(--devhub-editor-dim);
 }
 
 /* ---- the pointer ----------------------------------------------------------- */
@@ -745,7 +1097,6 @@
 
 .devhub-editor-suggest {
   position: absolute;
-  transform: translateY(-100%);
   width: 360px;
   max-width: 100%;
   max-height: 264px;

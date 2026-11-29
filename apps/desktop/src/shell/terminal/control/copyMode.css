@@ -29,7 +29,8 @@
   border-radius: 3px;
   background: var(--copy-badge-ground);
   color: var(--copy-badge-ink);
-  font: 11px/18px var(--font-mono);
+  font: 11px/18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   pointer-events: none;

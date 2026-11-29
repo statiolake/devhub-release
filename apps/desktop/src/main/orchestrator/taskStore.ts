@@ -93,6 +93,7 @@ import {
 	type Satisfier,
 } from "../../model/gateConditions.js";
 import {
+	CardStateRefusal,
 	PlanError,
 	gateRef,
 	isTaskRef,
@@ -223,7 +224,8 @@ function refuseSelfHeld(
 /**
  * The gate rule (`Plan.gateRefusal`), for gates in `ids` being added or
  * put before more work: each task a gate holds is blocked by its cards, or
- * has none; `changed:` only outside its own cards.
+ * has none; `changed:` only outside its own cards. Gates already there are
+ * held to it too (`OrchestratorService.#keepGatesConsistent`).
  */
 export function refuseGates(
 	file: TasksFile,
@@ -233,13 +235,13 @@ export function refuseGates(
 	const plan = planOf(file, ownership);
 	for (const id of ids) {
 		const why = plan.gateRefusal(id);
-		if (why !== undefined) throw new PlanError(gateRuleWords(id, why));
+		if (why !== undefined) throw new CardStateRefusal(gateRuleWords(id, why));
 	}
 }
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 export function gateRuleWords(id: number, why: string): string {
-	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (every card of its lane set — its Issues and pull requests, and what they reach — in a blocked lane ([orchestrator.github] blocked_lanes) or closed, at least one blocked) or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible. Nothing was changed.`;
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (every card of its lane set — its Issues and pull requests, and what they reach — in a blocked lane ([orchestrator.github] blocked_lanes) or closed, at least one blocked) or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible or needs a credential or secret only the person has (--secret). Nothing was changed.`;
 }
 
 /** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
@@ -247,27 +249,35 @@ export class DryRunPassed extends Error {
 	override readonly name = "DryRunPassed";
 }
 
-/** The ids of the stored gates with a `lane-left:` condition (gone: deleted on load). */
-function laneGateIds(parsed: unknown): number[] {
-	const gates =
+/** The stored gates with a `lane-left:` condition (gone: deleted on load). */
+function laneGates(
+	parsed: unknown,
+): { readonly id: number; readonly tasks: readonly number[] }[] {
+	const file =
 		typeof parsed === "object" && parsed !== null
-			? (parsed as Record<string, unknown>)["gates"]
-			: undefined;
-	if (!Array.isArray(gates)) return [];
-	return gates.flatMap((one: unknown) => {
-		if (typeof one !== "object" || one === null) return [];
-		const record = one as Record<string, unknown>;
-		const conditions = record["conditions"];
-		return Array.isArray(conditions) &&
-			conditions.some(
-				(each: unknown) =>
-					typeof each === "object" &&
-					each !== null &&
-					(each as Record<string, unknown>)["kind"] === "lane-left",
-			) &&
-			typeof record["id"] === "number"
-			? [record["id"]]
+			? (parsed as Record<string, unknown>)
+			: {};
+	const list = (value: unknown): Record<string, unknown>[] =>
+		Array.isArray(value)
+			? value.filter(
+					(one): one is Record<string, unknown> =>
+						typeof one === "object" && one !== null,
+				)
 			: [];
+	return list(file["gates"]).flatMap((gate) => {
+		const id = gate["id"];
+		if (
+			typeof id !== "number" ||
+			!list(gate["conditions"]).some((one) => one["kind"] === "lane-left")
+		)
+			return [];
+		const tasks = list(file["edges"]).flatMap((edge) => {
+			const to = /^t(\d+)$/u.exec(String(edge["to"]));
+			return edge["from"] === `g${String(id)}` && to !== null
+				? [Number(to[1])]
+				: [];
+		});
+		return [{ id, tasks }];
 	});
 }
 
@@ -432,15 +442,25 @@ export class TaskStore {
 			}
 			const file = tasksFromJson(parsed);
 			// Lane gates (`lane-left:`) are gone: a stored one is deleted.
-			const laneGates = laneGateIds(parsed);
-			if (laneGates.length > 0) {
-				const store = new TaskStore(path, io, file);
-				store.#commit(file);
+			const removed = laneGates(parsed);
+			if (removed.length > 0) {
+				const noticed: TasksFile = {
+					...file,
+					gateNotices: [
+						...(file.gateNotices ?? []),
+						...removed.map(
+							(one) =>
+								`gate=${String(one.id)} を ${one.tasks.map((task) => `%${String(task)}`).join(", ") || "計画"} から外した: lane-left: は廃止された種類のゲート`,
+						),
+					],
+				};
+				const store = new TaskStore(path, io, noticed);
+				store.#commit(noticed);
 				store.flush();
 				return {
 					store,
 					refused: undefined,
-					migrated: `lane gates are gone: ${laneGates.map((id) => `gate=${String(id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
+					migrated: `lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
 				};
 			}
 			const store = new TaskStore(path, io, file);
@@ -1068,6 +1088,22 @@ export class TaskStore {
 	}
 
 	/** A gate taken out of the plan, with its edges. */
+	/** Keep `words` until the orchestrator is told (`takeGateNotices`). */
+	addGateNotice(words: string): void {
+		this.#commit({
+			...this.#file,
+			gateNotices: [...(this.#file.gateNotices ?? []), words],
+		});
+	}
+
+	/** The removed-gate notices not yet told, which are then forgotten. */
+	takeGateNotices(): readonly string[] {
+		const { gateNotices, ...rest } = this.#file;
+		if (gateNotices === undefined || gateNotices.length === 0) return [];
+		this.#commit(rest);
+		return gateNotices;
+	}
+
 	removeGate(id: number, now: number): void {
 		this.requireGate(id);
 		const ref = gateRef(id);

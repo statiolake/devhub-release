@@ -8,6 +8,7 @@
 import { fileMarks, isFileMark, marks } from "../../actions/marks";
 import { lastExecuted } from "../../actions/macro";
 import type { ExCommand, ExContext, RegisterValue } from "../../context";
+import type { TableRow } from "../../table";
 import { defineEx } from "../../registry";
 import { bufferName, bufferOf } from "../../../session/model";
 
@@ -41,6 +42,12 @@ function shown(value: RegisterValue): string {
     .join("");
 }
 
+const REGISTER_TYPES: Readonly<Record<RegisterValue["type"], string>> = {
+  char: "characters",
+  line: "lines",
+  block: "block",
+};
+
 function listRegisters(ctx: ExContext, command: ExCommand): void {
   const wanted = [...command.args.replaceAll(/\s+/gu, "")];
   const names =
@@ -48,14 +55,29 @@ function listRegisters(ctx: ExContext, command: ExCommand): void {
       ? REGISTER_ORDER.filter((n) => wanted.includes(n))
       : REGISTER_ORDER;
   const rows: string[] = [];
+  const table: TableRow[] = [];
   for (const name of names) {
     const value = ctx.registers.get(name);
     if (!value) continue;
     const type =
       value.type === "line" ? "l" : value.type === "block" ? "b" : "c";
     rows.push(`  ${type}  "${name}   ${shown(value)}`);
+    table.push({
+      cells: [
+        { text: `"${name}`, mono: true },
+        { text: REGISTER_TYPES[value.type], dim: true },
+        { text: shown(value), mono: true },
+      ],
+    });
   }
-  ctx.message(["Type Name Content", ...rows].join("\n"));
+  ctx.table(
+    {
+      title: "Registers",
+      columns: [{ label: "Name" }, { label: "Type" }, { label: "Content" }],
+      rows: table,
+    },
+    ["Type Name Content", ...rows].join("\n"),
+  );
 }
 
 export const registers = defineEx({
@@ -99,11 +121,14 @@ export const marksList = defineEx({
         ? MARK_ORDER.filter((n) => wanted.includes(n === "'" ? "'" : n))
         : MARK_ORDER;
     const rows: string[] = [];
+    const table: TableRow[] = [];
     const local = ctx.get(marks);
     const files = ctx.get(fileMarks);
     for (const name of names) {
       let text: string;
       let pos;
+      // the line's text (buffer text), or another buffer's name
+      let here = true;
       if (isFileMark(name)) {
         const mark = files.get(name);
         if (!mark) continue;
@@ -115,6 +140,7 @@ export const marksList = defineEx({
         } else {
           const { state } = ctx.session;
           text = bufferName(state, bufferOf(state, mark.buffer));
+          here = false;
         }
       } else {
         pos = local.get(name);
@@ -126,12 +152,32 @@ export const marksList = defineEx({
       rows.push(
         ` ${name} ${String(pos.lineNumber).padStart(6)} ${String(pos.column - 1).padStart(4)} ${text}`,
       );
+      table.push({
+        cells: [
+          { text: name, mono: true },
+          String(pos.lineNumber),
+          String(pos.column - 1),
+          here ? { text, mono: true } : { text, dim: true },
+        ],
+      });
     }
     if (wanted.length > 0 && rows.length === 0) {
       ctx.error(`E283: No marks matching "${command.args.trim()}"`);
       return;
     }
-    ctx.message(["mark line  col file/text", ...rows].join("\n"));
+    ctx.table(
+      {
+        title: "Marks",
+        columns: [
+          { label: "Mark" },
+          { label: "Line", align: "end" },
+          { label: "Col", align: "end" },
+          { label: "File / Text" },
+        ],
+        rows: table,
+      },
+      ["mark line  col file/text", ...rows].join("\n"),
+    );
   },
 });
 

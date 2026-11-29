@@ -1,6 +1,8 @@
 /**
- * The command line row while `:`, `/` or `?` is typed (`docs/editor.md`
- * "The command line"): a real one-line `<input>`, always inserting, so the
+ * The command input while `:`, `/` or `?` is typed (`docs/editor.md` "The
+ * chrome", decision 9): drawn as VS Code's Quick Input for `:` and as its
+ * find widget for `/` `?` (`Chrome.tsx` places it), and the Vim command
+ * line underneath: a real one-line `<input>`, always inserting, so the
  * caret, the selection, IME and paste work as in any input. The page's
  * capture listener lets every event at it through (`COMMAND_LINE_INPUT`);
  * here each keydown is read as a Vim key and routed by `cmdlineKeyRoute`:
@@ -218,43 +220,64 @@ export function CommandLine({
   const left = menu
     ? Math.max(rect.x, Math.min(wordAt(), rect.x + rect.width - 360))
     : 0;
+  // (the menu opens below the input, as VS Code's suggest widget does)
 
   return (
     <>
-      <div className="devhub-editor-cmdline" style={box(rect)}>
-        <span>{kind}</span>
-        <input
-          ref={input}
-          className={COMMAND_LINE_INPUT}
-          defaultValue={start}
-          spellCheck={false}
-          autoComplete="off"
-          onKeyDown={onKeyDown}
-          onChange={onChange}
-          onPaste={onPaste}
-          onInput={stop}
-          onCompositionStart={stop}
-          onCompositionEnd={stop}
-          onBlur={stop}
-          role="combobox"
-          aria-expanded={menu !== undefined}
-          aria-controls={menu ? COMPLETION_LIST_ID : undefined}
-          aria-autocomplete="list"
-          aria-activedescendant={
-            menu && menu.selected >= 0
-              ? completionRowId(menu.selected)
-              : undefined
-          }
-        />
-        {state.current.awaitingRegister ? (
-          <span className="devhub-editor-cmdline-register">&quot;</span>
-        ) : null}
+      <div
+        className="devhub-editor-cmdline"
+        data-kind={kind === ":" ? "command" : "search"}
+        style={box(rect)}
+      >
+        <div className="devhub-editor-cmdline-field">
+          <span className="devhub-editor-cmdline-kind" aria-hidden="true">
+            {kind === ":" ? ":" : <SearchGlyph backward={kind === "?"} />}
+          </span>
+          <input
+            ref={input}
+            className={COMMAND_LINE_INPUT}
+            defaultValue={start}
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={
+              kind === ":"
+                ? "Command"
+                : kind === "/"
+                  ? "Search forward"
+                  : "Search backward"
+            }
+            onKeyDown={onKeyDown}
+            onChange={onChange}
+            onPaste={onPaste}
+            onInput={stop}
+            onCompositionStart={stop}
+            onCompositionEnd={stop}
+            onBlur={stop}
+            role="combobox"
+            aria-expanded={menu !== undefined}
+            aria-controls={menu ? COMPLETION_LIST_ID : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              menu && menu.selected >= 0
+                ? completionRowId(menu.selected)
+                : undefined
+            }
+          />
+          {state.current.awaitingRegister ? (
+            <span
+              className="devhub-editor-cmdline-register"
+              title="CTRL-R: a register's name"
+            >
+              &quot;
+            </span>
+          ) : null}
+        </div>
       </div>
       {menu ? (
         <CompletionMenu
           menu={menu}
           left={left}
-          top={rect.y}
+          top={rect.y + rect.height + 2}
           onPick={(index) => {
             const picked = pick({ ...menu, selected: index }, synced());
             holder.current.session = picked.session;
@@ -264,5 +287,24 @@ export function CommandLine({
         />
       ) : null}
     </>
+  );
+}
+
+/** A magnifier, with an arrow up for `?` (searching backward). */
+function SearchGlyph({ backward }: { readonly backward: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" />
+      <path d="m10 10 3.5 3.5" stroke="currentColor" strokeLinecap="round" />
+      {backward ? (
+        <path
+          d="M7 9V5m-1.5 1.5L7 5l1.5 1.5"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : null}
+    </svg>
   );
 }

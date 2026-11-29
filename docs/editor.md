@@ -59,7 +59,7 @@ devhubVim](#what-changes-against-devhubvim).
 | Undo                                 | The model's undo stack. Each command is one undo step across all its cursors. Undo puts back the cursors the change started from                                                                                                                                                                                                                                  |
 | Registers                            | Each register holds one value per cursor and a type. `"+`/`"*` are the system clipboard                                                                                                                                                                                                                                                                           |
 | Search                               | The engine searches with JavaScript regular expressions (devhubVim's table of Vim-to-JS patterns carries over). Monaco only draws the highlights                                                                                                                                                                                                                  |
-| Command line, messages, status lines | Drawn by DevHub's own components, not Monaco widgets                                                                                                                                                                                                                                                                                                              |
+| Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                              |
 | Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                       |
 | Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                      |
 | Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` |
@@ -162,7 +162,7 @@ apps/desktop/src/editor/
   session/         pure: buffers, windows, layout tree, tab pages, `:q` rules
   monaco/          the adapter: MonacoBuffer, MonacoView, key interception, IME, theme;
                    load.ts (the one import of monaco-editor), options.ts (creation options)
-  page/            the page: React shell, layout of windows, status lines, command line, messages
+  page/            the page: React chrome, layout of windows, tab strip, status bar, command input, messages, panel
 apps/desktop/src/main/editorHost/   main: files, watches, `:!` on the Workspace's machine
 ```
 
@@ -642,6 +642,13 @@ created ([Keys](#keys-what-reaches-monaco)).
   (`CTRL-O` / `CTRL-I` / `<Tab>`, `:jumps`), and each buffer has a change list
   (`g;` / `g,`, `:changes`). DevHub's `Cmd+Q H` / `L` (Back / Forward across
   DevHub) stay main's and do not touch either list.
+  `:e {file}` and `:b N` of another buffer are jumps, and so is every open
+  from outside a command (a picker's, the file tree's, the result list's
+  `<CR>`): the controller's `markJump` records it in the window the file
+  opens in, at that window's cursor, so `CTRL-O` there comes back.
+  `openPath`'s `at` in a window that already shows the file is the
+  `placeCursor` effect, which the page applies to the engine that goes on
+  (it reads `cursorsByBuffer` only when it is made).
 - **Macros record keys, not commands.** This is a reversal too: devhubVim
   recorded `devhubVim.*` commands, because its keys were VS Code
   keybindings. Here the keymap is DevHub's, so a key is the true unit.
@@ -748,8 +755,8 @@ current one, and `apply(step)`). The page gives each engine a
 fails the command on a step's error or beep. So `CTRL-W`, `gt`, `CTRL-^`,
 `:sp`, `:b` and the pickers are ordinary registry entries. The port also
 gives `geometry()`: the windows' area (`pageFrames`' `windowArea`), a text
-line's height, a cell's width and a window's frame (its status line and
-separator), read when asked, for `CTRL-W h j k l`, the resize keys and
+line's height, a cell's width and a window's frame (its title, with
+splits, and separator), read when asked, for `CTRL-W h j k l`, the resize keys and
 `:{N}sp`; and `pastEdge(direction)`: `CTRL-W h j k l` found no window that
 way, and the page says whether something past the edge takes the focus
 once the command is done (FT1's file tree at the left edge; the hook is
@@ -835,16 +842,16 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
   had. `:b {N|name}` matches names Vim's way (`E93` / `E94`). `:bn` `:bp`
   `:bf` `:bl` `]b` `[b` `]B` `[B` `CTRL-^` `:bd[!]` `:bw[!]` all work
   (`E89`). Each window has its own alternate buffer, and a split starts with
-  the alternate of the window it was split from. `:ls` prints in the message
-  pager instead of a quick pick.
+  the alternate of the window it was split from. `:ls` is a table in the
+  panel instead of a quick pick.
 - **CTRL-W** keys work between this page's windows: `h j k l` (by the
   geometry of `layoutRects`), `w W p t b`, `s v n`, `c q o`, `= _ | + - < >`,
   `H J K L`, `T`, and `x r`. `x` and `r` were gaps in devhubVim. In insert
   mode `CTRL-W` deletes a word.
 - **Tab pages** support `:tabnew [file]`, `:tabe`, `gt` / `{N}gt` / `gT`,
   `:tabn` / `:tabp`, `:tabfir` / `:tabl`, `:tabc[!] [N]`, `:tabo`, `:tabm`
-  and `:tabs`. With two or more tab pages a tab line is drawn
-  ('showtabline' 1). `:tabnew` opens an empty untitled buffer.
+  and `:tabs`. The tab strip is always drawn, one tab per tab page, as VS
+  Code draws its tabs. `:tabnew` opens an empty untitled buffer.
 
 **What Monaco changes here.** devhubVim's tab pages were VS Code editor
 working sets. Switching pages closed and reopened editors, and some editors
@@ -867,38 +874,77 @@ trip. CONTRIBUTING's "frontend code consumes immutable snapshots" has a
 stated exception here: main owns files, persistence and the external-change
 policy's inputs, and the page owns the editing state.
 
-## The command line, messages and status lines
+## The chrome: tab strip, status bar, command input, messages, panel
 
-DevHub draws all of these. None is a Monaco widget.
+DevHub draws all of these, none of them a Monaco widget, and draws them as
+VS Code draws its chrome (decision 9): DevHub's UI font, laid out as UI.
+Monospace is only for buffer text, quoted buffer text (a register's
+contents, a line in `:marks`) and terminal output (`:!`). The layout is
+`page/frames.ts`; the components are `page/Chrome.tsx` and its neighbours.
 
-- **Status line** per window, under it. It shows the buffer name, `[+]`,
-  `[RO]`, the conflict flag, the mode, the number of cursors when there is
-  more than one, and line:col. It is a component in the page, styled from
-  tokens.
-- **The command line** is one row at the bottom of the Editor page. It is
-  there only while `:` / `/` / `?` is being typed, and messages show in the
-  same row otherwise. As in devhubVim, the line is a real one-line `<input>`
-  that is always in insert mode, so the caret, selection, IME and paste work
-  as in any input. Its special keys go through a pure `cmdline.ts` reducer:
-  `<CR>`, `<Esc>`, `<BS>` on an empty line, `<Up>`/`<Down>` history by
-  prefix, `CTRL-P`/`CTRL-N`, `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `<Tab>`
-  completion, `CTRL-B`/`CTRL-E`. `:` in visual mode starts with `'<,'>`.
-  `{count}:` starts with `.,.+{count-1}`. `d/foo<CR>` keeps the operator.
-  'incsearch' and 'inccommand' previews are view decorations.
+- **The tab strip** (`Chrome.tsx` `TabStrip`): always drawn along the top,
+  one tab per tab page (Vim's model), labelled by the base name of its
+  current window's buffer (its folder too when two tabs share a base
+  name, and the number of windows when it is split). A modified tab page
+  shows a dot where its close button is. A press on a tab goes to that tab
+  page, a press on the close button is `:tabclose {N}`; neither takes the
+  focus from the editor. From the keyboard they are `{N}gt`, `gt` / `gT`
+  and `:tabclose {N}` (the button's label says so).
+- **The status bar** (`StatusBar`): one for the page, along the bottom,
+  about the current window, in the theme's `statusBar.*` colours. On the
+  left the mode (`Normal`, `Insert`, `Visual Line` …), `Recording @q`
+  while a macro is recorded, the buffer name with `Modified`,
+  `Read-only` and `Conflict`, and the last one-line message; on the right
+  the number of cursors when there is more than one, `Ln 4, Col 2`, the
+  indent (`Spaces: 2` / `Tab Size: 4`), `UTF-8` (decision 5), `LF` /
+  `CRLF` and the language.
+- **A window's title**: only when the tab page has two or more windows,
+  a slim row above each window with its file as a breadcrumb and a dot when
+  modified. The current window's is in the text's ink, the others' dimmed;
+  a press on it makes that window current.
+- **The command input** (`CommandLine.tsx`): there only while `:` / `/` /
+  `?` is being typed. `:` floats as VS Code's Quick Input, centred at the
+  top of the windows; `/` and `?` as its find widget, at the top right of
+  the current window. Underneath it is the Vim command line: as in
+  devhubVim, a real one-line `<input>` that is always in insert mode, so
+  the caret, selection, IME and paste work as in any input. Its special
+  keys go through a pure `cmdline.ts` reducer: `<CR>`, `<Esc>`, `<BS>` on
+  an empty line, `<Up>`/`<Down>` history by prefix, `CTRL-P`/`CTRL-N`,
+  `CTRL-R {reg}`, `CTRL-W`, `CTRL-U`, `<Tab>` completion (its menu opens
+  below the input, VS Code's suggest widget), `CTRL-B`/`CTRL-E`. `:` in
+  visual mode starts with `'<,'>`. `{count}:` starts with `.,.+{count-1}`.
+  `d/foo<CR>` keeps the operator. 'incsearch' and 'inccommand' previews are
+  view decorations.
 - **A question** (`:s///c`, `ChangeContext.ask`): a command asks for one
-  key, and the message row shows what it asks (UI font, the quoted
-  replacement monospace) with each answer as a keybinding label and what it
-  does, as VS Code shows one (`page/Question.tsx`); the match is
-  highlighted. Every key goes to the asking engine until one of the answers
-  is typed (others are dropped), and no other window takes the focus. The
-  command and all its answers are one undo step. A command that asks ends
-  its line: more commands after it on the line, or a command running it
-  (`:g`, `:normal`, fed keys, `.`), is an error and nothing is asked.
-- **Messages**: one line, with `E…` errors in the error token's colour.
-  Output longer than one line (`:ls`, `:reg`, `:marks`, `:!cmd`, `:jumps`)
-  opens the **pager** over the bottom of the page, which is Vim's hit-enter
-  prompt: `<CR>` / `<Esc>` / `q` close it, and `j k <Space> b G g` move in
-  it. Everything is reachable from the keyboard.
+  key, and a notification at the bottom right of the windows shows what it
+  asks (UI font, the quoted replacement monospace) with each answer as a
+  keybinding label and what it does, as VS Code shows one
+  (`page/Question.tsx`); the match is highlighted. Every key goes to the
+  asking engine until one of the answers is typed (others are dropped), and
+  no other window takes the focus: nor does the file tree (`<C-b>` and a
+  click into it give it nothing while a question or a shell command waits,
+  `EditorController.waitsForKey`), and a picker does not open. The command and all its answers are one
+  undo step. A command that asks ends its line: more commands after it on
+  the line, or a command running it (`:g`, `:normal`, fed keys, `.`), is an
+  error and nothing is asked.
+- **Messages** (`messages.ts`): a one-line message shows in the status
+  bar; an `E…` error is a notification at the bottom right of the windows
+  (`Messages.tsx`), its glyph and text in the error token's colour, until
+  the next message.
+- **The panel** (`Panel.tsx`): what a command says in more than one line
+  docks over the bottom of the windows, as VS Code's panel. A command gives
+  it structure (`core/table.ts`): a listing is `ctx.table({ title,
+  columns, rows }, text)` and is drawn as a real table — `:ls` / `:files`
+  / `:buffers`, `:tabs`, `:reg` / `:di`, `:marks`, `:jumps`, `:changes` and
+  a `:set` listing — with buffer text in its cells monospace and the
+  current entry (Vim's `>` / `%`) marked; a shell command's output is
+  `ctx.output(text)` (`:!`, `:w !`, a failed filter) and is drawn
+  monospace; other text is lines in the UI font. The `Message` keeps the
+  plain text Vim prints (`text`), which the tests read. The panel is Vim's
+  hit-enter prompt underneath: `<CR>` / `<Esc>` / `q` close it, `j k
+  <Space> b d u G g` move in it, `:` closes it and starts a command line,
+  and its header says where in it the view is. Everything is reachable
+  from the keyboard.
 
 ## Keys: what reaches Monaco
 
@@ -1187,8 +1233,8 @@ family (`model/fontFamily.ts`).
 - No coloured bars at the side: the glyph margin, the overview ruler, the
   minimap and `renderLineHighlight: "gutter"` are all off.
 - Focus is shown by `--focus-edge` (tokens.css), not a ring with a gap.
-  Monaco's focus outline is removed. The current window is shown by its
-  status line.
+  Monaco's focus outline is removed. With splits, the current window is
+  shown by its title (the text's ink; the others' dimmed).
 - Keyboard first: every action has a key, and nothing needs the pointer.
 
 ## Files on the Workspace's machine
@@ -1239,8 +1285,8 @@ stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
   - `:{range}!cmd` filters the lines.
   - `:r !cmd` reads the command's output.
   - `:[range]w !cmd` gives lines to the command as input.
-  - `:!cmd` runs without a terminal and shows its output in the pager, which
-    is what Neovim's GUIs do. Interactive programs belong in the terminal.
+  - `:!cmd` runs without a terminal and shows its output, monospace, in the
+    panel, which is what Neovim's GUIs do. Interactive programs belong in the terminal.
   - `%` / `%:p` / `%:h` / `%:t` / `%:r` / `%:e`, `!` (the previous
     command) and `\%` `\!` work as devhubVim had them.
   - `CTRL-C` cancels a running command, and a filter that is cancelled
@@ -1310,6 +1356,24 @@ window's editor. Startup values come from DevHub's config, as an
 `[editor.options]` table (`model/config.ts`). `[editor] autopairs` (Monaco's
 autoclosing brackets) is off by default, to match Vim (decision 4).
 
+The window options (`core/options/window.ts`) have a value per window,
+by the session's window id (`createEngine({ window })`), copied to a split
+(`OptionStore.copyWindow` at `openWindow { from }`); `[editor.options]` is
+what every window starts with. The page gives each window's Monaco editor
+its values after every command (`monaco/options.ts` `windowOptions`):
+`wrap` is `wordWrap`, `number` / `relativenumber` are `lineNumbers` (`on`,
+`relative`: Monaco's relative mode shows the cursor line's own number, as
+Vim's `nu rnu` does; with `rnu` alone Vim shows 0 there), `list` is
+`renderWhitespace: all` (without it VS Code's `selection`), `cursorline`
+is `renderLineHighlight: line`, and `scrolloff` is `cursorSurroundingLines`
+(style `all`, so every reveal of the cursor keeps it). `number` is on by
+default, as in VS Code (decision 9); the rest keep Neovim's defaults.
+There is no `signcolumn`. `fileformat` (`ff`: `unix` / `dos`, the buffer's
+line ends) and `bomb` (the file's BOM as it was read, which the page
+provides) are information options (`info`): `:set ff?` shows them, and
+setting them, by `:set` or `[editor.options]`, is refused: the file is
+written back with the line ends and BOM it was read with.
+
 `:set` (`ex/commands/set.ts`) works over every option the registry defines,
 by name or short name, through `ctx.options` (`OptionsPort`): `name`,
 `noname`, `invname`, `name!`, `name?`, `name&`, `name=v`, `name:v`,
@@ -1324,8 +1388,8 @@ on `EditorStartWire.options`; the page applies it in `OptionStore.startup`
 before the first window: global options are set, buffer options become what
 every buffer starts with (`ts` `sw` `et` are written to each model as it is
 created, `applyStartup`). Names the Editor does not know and values an
-option refuses are each said (`E518`, `E474`, ...) in the message row, or
-the pager when there are several; the rest apply. The settings window keeps
+option refuses are each said (`E518`, `E474`, ...) as an error
+notification, or in the panel when there are several; the rest apply. The settings window keeps
 the table as the file has it. Changing it takes a new Editor page.
 
 ## Later: language servers, extensions, Copilot
@@ -1381,7 +1445,7 @@ does not rule any of it out:
 | Tab pages were editor working sets; some editors could not be kept                                                        | A tab page is a layout in the model; models are kept, editors made again                                                         |
 | Comment widgets, webview normal mode, empty editor groups, nav mode across the workbench                                  | Not applicable. `CTRL-W` works within the Editor page; across DevHub it is `Cmd+Q`                                               |
 | `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (E444 on the last). `:qa` returns to an empty editor; `:restart` restarts the Editor                        |
-| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the pager; filters as before, through `Runtime.exec`                                                           |
+| `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in the panel; filters as before, through `Runtime.exec`                                                            |
 | `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                            |
 | Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                         |
 | Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own |

@@ -144,6 +144,16 @@ export type Effect =
       readonly buffer: BufferNumber;
       readonly force: boolean;
     }
+  /**
+   * Put the window's cursor at `at` in the buffer it shows (`openPath`'s
+   * `at`): a window whose engine goes on (it showed the buffer already)
+   * does not read `cursorsByBuffer` again, so the page places it.
+   */
+  | {
+      readonly type: "placeCursor";
+      readonly window: WindowId;
+      readonly at: Pos;
+    }
   /** Take the file's text from disk again (F10, E3's `:e!`): one undo step, the changes one `u` away. */
   | { readonly type: "reloadBuffer"; readonly buffer: BufferNumber }
   /**

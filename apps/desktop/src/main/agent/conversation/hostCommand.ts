@@ -146,7 +146,7 @@ export function hostSessionCommand(
  * on the one a rewind or a `/resume` picks in its place (`withSession`), which
  * is the whole argv the host starts it again with.
  *
- * Only Claude, Codex and OpenCode can be GUI Agents — the domain refuses any other kind
+ * Only Claude, Codex, OpenCode and Cursor can be GUI Agents — the domain refuses any other kind
  * a GUI presentation — so reaching another kind here is that rule broken.
  */
 export function guiAgentCli(
@@ -156,7 +156,7 @@ export function guiAgentCli(
 	const cli: AgentSessionCommand = {
 		file: profile.command,
 		args:
-			session === undefined
+			session === undefined || profile.kind === "cursor"
 				? [...profile.args]
 				: withSession(profile.kind, profile.args, session),
 		env: Object.fromEntries(profile.env),
@@ -168,6 +168,11 @@ export function guiAgentCli(
 			return { ...cli, args: codexStructuredArgs(cli.args).args };
 		case "opencode":
 			return opencodeAcpCommand(cli);
+		case "cursor":
+			// `cursor-agent [root options] acp`: the profile's arguments are
+			// the root command's (`--api-key`, `-e`), so they come before `acp`.
+			// A restart starts a new session: DevHub resumes none of Cursor's.
+			return { ...cli, args: [...cli.args, "acp"] };
 		default:
 			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 	}

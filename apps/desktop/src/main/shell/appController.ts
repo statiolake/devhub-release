@@ -1311,7 +1311,6 @@ export class AppController {
 				};
 			},
 			readClipboard: () => electron.clipboard.readText(),
-			searchPath: () => this.launchEnvironment["PATH"] ?? "",
 			options: () => this.config.editor.options,
 			ask: (request) =>
 				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
@@ -7640,7 +7639,7 @@ export class AppController {
 	 * `terminalLauncherFor` record every outcome in one place.
 	 */
 	private async installTerminalLauncher(
-		runtime: Pick<Runtime, "terminalLauncher">,
+		runtime: Pick<Runtime, "id" | "terminalLauncher">,
 	): Promise<TerminalLauncher> {
 		const userDataPath = this.userDataPath;
 		if (userDataPath === undefined) {
@@ -7650,6 +7649,14 @@ export class AppController {
 		}
 		return runtime.terminalLauncher({
 			controlSocketPath: controlSocketPath(userDataPath),
+			onStatusChange: (reason) => {
+				if (!this.launchers.has(runtime.id)) return;
+				this.launcherStatus.set(runtime.id, {
+					machine: runtime.id,
+					installed: true,
+					reason,
+				});
+			},
 			skillTexts: (cli) =>
 				Object.fromEntries(
 					Object.entries(DEVHUB_SKILLS).map(([name, one]) => [
@@ -10703,6 +10710,7 @@ export class AppController {
 								? {}
 								: { raisedBy: request.raisedBy }),
 							...(request.review === true ? { review: true as const } : {}),
+							...(request.secret === true ? { secret: true as const } : {}),
 							...(request.screeningBy === undefined
 								? {}
 								: { screeningBy: request.screeningBy }),
@@ -13285,6 +13293,8 @@ export async function createAppController(
 		tmux: hostToolDelivery("tmux"),
 		// The bash Claude Code runs in there.
 		bash: hostToolDelivery("bash"),
+		// The ripgrep the Editor's search runs there.
+		rg: hostToolDelivery("rg"),
 		// The `devhub` command, from this app's own build of it.
 		devhub: bundledToolDelivery(
 			"devhub",

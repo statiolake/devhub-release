@@ -297,7 +297,7 @@ function filter(ctx: ExContext, spans: readonly Span[], cmd: string): void {
     (c, results) => {
       const failed = results.find((r) => r.code !== 0);
       if (failed) {
-        c.message(report(cmd, failed));
+        c.output(report(cmd, failed));
         c.fail();
         return;
       }
@@ -341,7 +341,7 @@ export const shell = defineEx({
       return;
     }
     ctx.shell.run([{ command: cmd }], (c, [result]) => {
-      c.message(report(cmd, result));
+      c.output(report(cmd, result));
     });
   },
 });
@@ -416,7 +416,7 @@ export function readFromShell(
         primarySpan(c, spans),
       );
     }
-    if (result.code !== 0) c.message(report(cmd, result));
+    if (result.code !== 0) c.output(report(cmd, result));
   });
 }
 
@@ -432,6 +432,6 @@ export function writeToShell(
     .map((span) => textOf(ctx, span))
     .join("");
   ctx.shell.run([{ command: cmd, stdin: input }], (c, [result]) => {
-    c.message(report(cmd, result));
+    c.output(report(cmd, result));
   });
 }

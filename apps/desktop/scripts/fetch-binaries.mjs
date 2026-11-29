@@ -7,10 +7,13 @@
  * - `tools`: DevHub's own tools release (`scripts/build_tools.py`,
  *   `tools-<toolsVersion>`). Each tarball holds tmux and bash, the tools
  *   with no good upstream distribution, as their build scripts wrote them.
+ * - `rg`: ripgrep's own release (the static musl builds for the Linux
+ *   hosts, the Apple Silicon build for this Mac), which the Editor's search
+ *   runs (`src/main/editorHost/search.ts`).
  *
  * What it writes:
  *
- *     out/tmux, out/bash              this machine's, unpacked, where the app
+ *     out/tmux, out/bash, out/rg      this machine's, unpacked, where the app
  *                                     runs them from
  *     out/host-tools/<os>-<arch>/     each Linux host's tools, as tarballs,
  *                                     sent over SSH as they are
@@ -51,6 +54,7 @@ import {
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { download } from "./download.mjs";
 
 const LABEL = "fetch-binaries";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -60,7 +64,7 @@ const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 /** The Linux machines DevHub reaches over SSH. */
 const HOSTS = ["linux-x64", "linux-arm64"];
 /** The tools a host is given from the bundle, beside the `devhub` command. */
-const HOST_TOOLS = ["tmux", "bash"];
+const HOST_TOOLS = ["tmux", "bash", "rg"];
 /** The tools inside DevHub's own tools release. */
 const RELEASE_TOOLS = ["tmux", "bash"];
 
@@ -85,6 +89,9 @@ function fail(message) {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+/** The tools upstream releases, which are not DevHub's own. */
+const UPSTREAM_TOOLS = ["rg"];
+
 /** The tools release's asset for `platform`, verified, from the cache or downloaded. */
 function toolsAsset(platform) {
   if (localTools !== undefined) return localTool(platform);
@@ -106,6 +113,33 @@ function toolsAsset(platform) {
   if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
   console.log(`${LABEL}: ${url}`);
   const bytes = releaseAsset(url);
+  if (sha256(bytes) !== pin) {
+    fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
+  }
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(`${path}.part`, bytes);
+  renameSync(`${path}.part`, path);
+  return path;
+}
+
+/** One upstream asset (`rg`) for `platform`, verified, from the cache or downloaded. */
+async function upstreamAsset(tool, platform) {
+  const url = product[`${tool}DownloadUrls`]?.[platform];
+  const pin = product[`${tool}DownloadSha256`]?.[platform];
+  if (url === undefined) fail(`product.json states no ${tool} for ${platform}`);
+  if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
+    fail(
+      `product.json pins no sha256 for ${tool} ${platform} (${url}). ` +
+        "Pin the sha256 the upstream release states.",
+    );
+  }
+  const path = join(
+    cache,
+    `${tool}-${product[`${tool}Version`]}-${platform}-${basename(url)}`,
+  );
+  if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
+  console.log(`${LABEL}: ${url}`);
+  const bytes = await download(LABEL, url);
   if (sha256(bytes) !== pin) {
     fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
   }
@@ -208,7 +242,7 @@ function topLevel(archive, binary) {
 }
 
 /** Where the binary is in its tool's directory (`toolBinaryPath`). */
-const binaryPath = (tool) => `bin/${tool}`;
+const binaryPath = (tool) => (tool === "rg" ? tool : `bin/${tool}`);
 
 /** Unpacks `archive` into `out/<name>`, unless the stamp says it is there. */
 function unpackInto(name, archive, identity) {
@@ -217,11 +251,11 @@ function unpackInto(name, archive, identity) {
   if (
     existsSync(stamp) &&
     readFileSync(stamp, "utf8").trim() === identity &&
-    existsSync(join(target, "bin", name))
+    existsSync(join(target, binaryPath(name)))
   ) {
     return false;
   }
-  const top = topLevel(archive, `bin/${name}`);
+  const top = topLevel(archive, binaryPath(name));
   // Beside the target and renamed into place, so an interrupted build
   // leaves no half a tool behind the name.
   const staging = `${target}.unpacking`;
@@ -279,9 +313,18 @@ function openTools(archive, platform) {
 }
 
 /** This platform's tarball of each host tool, and its digest. */
-function toolArchives(tools) {
+async function toolArchives(platform, tools) {
   const archives = {};
-  for (const tool of HOST_TOOLS) archives[tool] = tools[tool];
+  for (const tool of HOST_TOOLS) {
+    if (UPSTREAM_TOOLS.includes(tool)) {
+      archives[tool] = {
+        path: await upstreamAsset(tool, platform),
+        sha256: product[`${tool}DownloadSha256`][platform],
+      };
+    } else {
+      archives[tool] = tools[tool];
+    }
+  }
   return archives;
 }
 
@@ -292,7 +335,9 @@ for (const platform of new Set([here, ...HOSTS])) {
   release[platform] = openTools(toolsAsset(platform), platform);
 }
 
+const rg = await upstreamAsset("rg", here);
 const unpacked = [
+  unpackInto("rg", rg, product.rgDownloadSha256[here]) && "rg",
   unpackInto("tmux", release[here].tmux.path, release[here].tmux.sha256) &&
     "tmux",
   unpackInto("bash", release[here].bash.path, release[here].bash.sha256) &&
@@ -320,7 +365,7 @@ for (const tool of HOST_TOOLS) {
 }
 let copied = 0;
 for (const platform of HOSTS) {
-  const archives = toolArchives(release[platform]);
+  const archives = await toolArchives(platform, release[platform]);
   for (const tool of HOST_TOOLS) {
     const { path, sha256: digest } = archives[tool];
     const file = `${platform}/${tool}-${product[`${tool}Version`]}.tar.gz`;
@@ -349,7 +394,7 @@ writeFileSync(
 );
 
 console.log(
-  `${LABEL}: out/tmux, out/bash for ${here}` +
+  `${LABEL}: out/tmux, out/bash, out/rg for ${here}` +
     (unpacked.length > 0
       ? ` (unpacked ${unpacked.join(", ")})`
       : " (as they were)") +

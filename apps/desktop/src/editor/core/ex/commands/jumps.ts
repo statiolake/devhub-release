@@ -5,8 +5,13 @@
  */
 
 import { bufferName, bufferOf } from "../../../session/model";
+import type { TableCell } from "../../table";
+import type { Pos } from "../../types";
 import {
   changeList,
+  changesTable,
+  jumpsTable,
+  type JumpEntry,
   emptyJumps,
   cleanJumps,
   formatChanges,
@@ -27,17 +32,25 @@ export const jumps = defineEx({
   run(ctx) {
     const list = cleanJumps(ctx.get(jumpList));
     ctx.set(jumpList, list);
-    ctx.message(
-      formatJumps(list, (entry) => {
-        if (entry.buffer === ctx.buffer.id) {
-          const last = ctx.buffer.getLineCount();
-          return text(
+    const describe = (entry: JumpEntry): TableCell => {
+      if (entry.buffer === ctx.buffer.id) {
+        const last = ctx.buffer.getLineCount();
+        return {
+          text: text(
             ctx.buffer.getLineContent(Math.min(entry.pos.lineNumber, last)),
-          );
-        }
-        const { state } = ctx.session;
-        return bufferName(state, bufferOf(state, entry.buffer));
-      }),
+          ),
+          mono: true,
+        };
+      }
+      const { state } = ctx.session;
+      return {
+        text: bufferName(state, bufferOf(state, entry.buffer)),
+        dim: true,
+      };
+    };
+    ctx.table(
+      jumpsTable(list, describe),
+      formatJumps(list, (entry) => describe(entry).text),
     );
   },
 });
@@ -55,14 +68,13 @@ export const changes = defineEx({
   name: "changes",
   args: "none",
   run(ctx) {
-    ctx.message(
-      formatChanges(ctx.get(changeList), (pos) =>
-        text(
-          ctx.buffer.getLineContent(
-            Math.min(pos.lineNumber, ctx.buffer.getLineCount()),
-          ),
+    const describe = (pos: Pos) =>
+      text(
+        ctx.buffer.getLineContent(
+          Math.min(pos.lineNumber, ctx.buffer.getLineCount()),
         ),
-      ),
-    );
+      );
+    const list = ctx.get(changeList);
+    ctx.table(changesTable(list, describe), formatChanges(list, describe));
   },
 });

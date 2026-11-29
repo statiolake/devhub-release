@@ -466,6 +466,11 @@ export type TellCommand =
 			 * and given its default options here; not stored).
 			 */
 			readonly review?: true;
+			/**
+			 * `--secret`: asks the person for a credential or secret only they
+			 * have (a login, an API key, an OAuth approval).
+			 */
+			readonly secret?: true;
 			/** `--recommend`: what "yes" does. */
 			readonly recommend?: string;
 			/** `--recommend-option`: the option "yes" is. */
@@ -1253,7 +1258,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    ([orchestrator.github] blocked_lanes)
                                    or closed, one blocked — or that has no
                                    card at all. A gate on a task no longer
-                                   blocked is removed by DevHub; a task
+                                   blocked is removed by DevHub, and so is
+                                   one with checks-*:/lane-left:, a changed:
+                                   on what became the task's own card, or a
+                                   --by loop (logged and notified); a task
                                    blocked with no gate is said
                                    (blocked_no_gate).
                                    --by is required (a time alone is the
@@ -1320,7 +1328,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                  [--about <t>]... [--scope <path>]... [--branch NAME@SHA]... [--after <esc>]
                  [--replaces <esc>]
                  [--link <url>[=<label>]]... [--attach <file>[=<caption>]]...
-                 [--option <text>]... [--review]
+                 [--option <text>]... [--review | --secret]
                                    ask the person one question about a
                                    task (a member's: the leader's is
                                    refused, and a member's goes to the
@@ -1342,6 +1350,17 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    are 完了 / 直してほしい unless given, and
                                    it warns when there is no evidence (no
                                    --attach, no code block, no '## 実行結果').
+                                   --secret: you need a credential or secret
+                                   only the person has (a CLI login, an API
+                                   key or token, an OAuth approval) - not a
+                                   test one, nor one they allowed you to
+                                   handle beforehand. Say what is needed,
+                                   where (which machine, which command) they
+                                   do what, and what goes on once done; never
+                                   ask for the secret itself in the answer.
+                                   Options are 済ませた / できない unless
+                                   given; on 済ませた, check it works, then go
+                                   on. Only the person answers it.
                                    A --link is an
                                    http(s) URL or a devhub: link ('link'
                                    makes one), with what it is after '='
@@ -1416,7 +1435,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    by DevHub, with the reason and the undo;
                                    the contact agent is told. Refused for
                                    an --irreversible one, accepting a
-                                   review as 完了, a 「DevHub の不具合:」 and a
+                                   review as 完了, a request for a secret
+                                   (--secret), a 「DevHub の不具合:」 and a
                                    「DevHub への要望:」: those stay with the
                                    person. DevHub's rule-based ones are
                                    yours: --option リトライ has DevHub run
@@ -1428,8 +1448,9 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   escalation release <id> --reason "<why>"
                                    the leader passes a member's question to
                                    the person: only an irreversible
-                                   decision or a completion to accept, once
-                                   it stands alone and shows its evidence
+                                   decision, a completion to accept or a
+                                   request for a secret, once it stands
+                                   alone and shows its evidence
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back
@@ -2528,7 +2549,7 @@ function parseEscalation(
 					"--action",
 					"--agent",
 				],
-				switches: ["--review", "--reversible", "--irreversible"],
+				switches: ["--review", "--secret", "--reversible", "--irreversible"],
 			});
 			positionals(flags, []);
 			const task = taskFlag(flags);
@@ -2550,6 +2571,7 @@ function parseEscalation(
 				options: flags.values.get("--option") ?? [],
 				...attachFlags(flags),
 				...(flags.switches.has("--review") ? { review: true as const } : {}),
+				...(flags.switches.has("--secret") ? { secret: true as const } : {}),
 				...escalationRuleFlags(flags),
 				...defined({ agent: one(flags, "--agent") }),
 			};

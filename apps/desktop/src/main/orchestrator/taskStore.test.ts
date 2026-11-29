@@ -47,6 +47,9 @@ describe("the task store on disk", () => {
 		expect(loaded.migrated).toMatch(/gate=1 \(lane-left:\) deleted on load/u);
 		expect(loaded.store.gates()).toEqual([]);
 		expect(loaded.store.file.edges).toEqual([]);
+		expect(loaded.store.file.gateNotices).toEqual([
+			expect.stringMatching(/gate=1 を %1 から外した: lane-left:/u),
+		]);
 		expect(TaskStore.load(dir).migrated).toBeUndefined();
 	});
 

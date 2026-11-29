@@ -53,10 +53,29 @@ class Pins(unittest.TestCase):
 			with self.subTest(target=target):
 				self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
-	def test_no_upstream_binary_is_pinned(self) -> None:
-		# Every binary DevHub carries is its own tools release's.
-		for key in PRODUCT:
-			self.assertFalse(key.endswith("DownloadUrls") and key != "toolsDownloadUrls", key)
+	def test_the_only_upstream_binary_pinned_is_rg(self) -> None:
+		# Every binary DevHub carries is its own tools release's, but ripgrep,
+		# which upstream publishes as exactly what DevHub needs: a static musl
+		# build per Linux host, and this Mac's own.
+		pinned = {key[: -len("DownloadUrls")] for key in PRODUCT if key.endswith("DownloadUrls")}
+		self.assertEqual(pinned, {"tools", "rg"})
+
+	def test_rg_is_pinned_for_every_target_by_url_and_sha256(self) -> None:
+		self.assertTrue(PRODUCT["rgVersion"])
+		self.assertEqual(set(PRODUCT["rgDownloadUrls"]), set(TARGETS))
+		self.assertEqual(set(PRODUCT["rgDownloadSha256"]), set(TARGETS))
+		for target, url in PRODUCT["rgDownloadUrls"].items():
+			with self.subTest(target=target):
+				self.assertTrue(url.startswith("https://"), url)
+				self.assertIn(PRODUCT["rgVersion"], url)
+				self.assertTrue(url.endswith(".tar.gz"), url)
+				self.assertRegex(PRODUCT["rgDownloadSha256"][target], r"^[0-9a-f]{64}$")
+
+	def test_the_hosts_rg_is_the_static_musl_build(self) -> None:
+		for target, url in PRODUCT["rgDownloadUrls"].items():
+			if target.startswith("linux-"):
+				with self.subTest(url=url):
+					self.assertIn("-unknown-linux-musl.tar.gz", url)
 
 	def test_nothing_is_a_template(self) -> None:
 		# The app build reads one URL per platform; a `${...}` left in one would

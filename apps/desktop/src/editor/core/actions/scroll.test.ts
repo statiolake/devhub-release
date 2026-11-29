@@ -186,6 +186,21 @@ describe("<PageDown> <PageUp>", () => {
     expect(where(v)).toEqual({ line: 10, top: 1 });
   });
 
+  it("scroll a whole window's page with the end of the file on screen, the primary alone moving", () => {
+    const v = harness(
+      Array.from({ length: 40 }, (_, i) =>
+        i === 36 ? "‖x" : i === 38 ? "|y" : String(i + 1),
+      ).join("\n"),
+      { view: { height: 10 } },
+    );
+    v.view.top = 35;
+    // rows 35..40 on screen, but the window is ten rows: a page is eight
+    v.keys("<PageUp>");
+    expect(v.view.top).toBe(27);
+    expect(v.cursors.cursors.map((c) => c.head.lineNumber)).toEqual([36, 39]);
+    expect(v.cursors.primary).toBe(0);
+  });
+
   it("take a count of pages", () => {
     const v = numbered(60, 1);
     v.keys("2<PageDown>");
@@ -196,8 +211,7 @@ describe("<PageDown> <PageUp>", () => {
     const v = numbered(5, 1);
     v.keys("<PageUp>");
     expect(v.engine.lastFailed).toBe(true);
-    v.keys("<PageDown>");
-    expect(where(v)).toEqual({ line: 4, top: 4 });
+    // the whole file on screen: a page down puts its last line at the top
     v.keys("<PageDown>");
     expect(where(v)).toEqual({ line: 5, top: 5 });
     v.keys("<PageDown>");

@@ -122,9 +122,9 @@ describe("text spacing", () => {
         expect(rule.body, `${path}: ${rule.selector}`).toMatch(OFF);
       }
     }
-    expect(
-      ruleFor(read("shell/styles/tokens.css"), "code, kbd, pre, samp"),
-    ).toMatch(OFF);
+    expect(ruleFor(read("shell/styles/tokens.css"), "code, pre, samp")).toMatch(
+      OFF,
+    );
     expect(monospaced).toBeGreaterThan(10);
   });
 

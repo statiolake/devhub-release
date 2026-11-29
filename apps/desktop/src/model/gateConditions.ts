@@ -15,8 +15,9 @@
  *   requested). What changed is said when it is met, and the orchestrator
  *   decides whether to wait again. Read off the GitHub poll, which reads
  *   the item by URL as it reads a task's links (`taskItemLinks`).
- * - **A pull request's checks**: `checks-passed:` / `checks-failed:` (its
- *   head checks settled one way): CI, not the item's conversation.
+ * - **A pull request's checks** (`checks-passed:` / `checks-failed:`):
+ *   gone. Refused at `--until`; a stored gate with one is removed
+ *   (`OrchestratorService.#keepGatesConsistent`).
  * - **A command**: `cmd:<shell> [every=10m]`, run on the machine of the
  *   gate's satisfier (or this one) every `every` (at least
  *   `CMD_MIN_EVERY_MS`), met when it exits 0.
@@ -43,7 +44,7 @@
 
 import { findUrls } from "./urlText.js";
 
-/** A pull request's checks, settled one way. */
+/** A pull request's checks, settled one way: gone, still read to be removed. */
 export const GATE_ITEM_KINDS = ["checks-passed", "checks-failed"] as const;
 
 export type GateItemKind = (typeof GATE_ITEM_KINDS)[number];
@@ -293,10 +294,10 @@ export function parseSatisfier(text: string): Satisfier {
  * judges as they would, and nobody waits on their own work. A gate is not on
  * the person's board, so it would wait on them without their knowing
  * (project-items#49). Work only the person can do is asked for with an
- * escalation (project-items#48).
+ * escalation (`--secret` for a credential, project-items#48).
  */
 export const PERSON_GATE_REFUSAL =
-  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — raise an escalation, which is on their board.";
+  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — raise an escalation (a login, an API key or any secret only they have: escalation new --secret), which is on their board.";
 
 /** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {
@@ -312,10 +313,13 @@ export function satisfierWords(by: Satisfier): string {
   }
 }
 
-/** Whether a party is the person (`human`, `human: review`, `人`). */
+/** Whether a party is the person (`human`, `human: review`, `人`, `マスター`). */
 export function isPerson(by: Satisfier): boolean {
   return (
-    by.kind === "party" && /^(?:human|person|人)(?![a-z0-9_])/iu.test(by.name)
+    by.kind === "party" &&
+    /^(?:(?:human|person|人)(?![a-z0-9_])|(?:master$|マスター(?!ブランチ)))/iu.test(
+      by.name,
+    )
   );
 }
 

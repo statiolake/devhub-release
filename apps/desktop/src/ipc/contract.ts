@@ -737,6 +737,8 @@ export interface EscalationWire {
 	readonly byDevhub?: true;
 	/** `--review`: a review of a deliverable (the person's call alone). */
 	readonly review?: true;
+	/** `--secret`: a request for a credential or secret only the person has. */
+	readonly secret?: true;
 	/** The DevHub rule that raised it (`direct agent=…`, `ladder %7 …`). */
 	readonly rule?: string;
 	readonly createdAt: number;

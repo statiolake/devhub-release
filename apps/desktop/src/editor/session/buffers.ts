@@ -5,6 +5,7 @@
  * Vim computes them.
  */
 
+import type { Table, TableRow } from "../core/table";
 import type { CursorPlaces, Pos } from "../core/types";
 import {
   addEntry,
@@ -217,6 +218,59 @@ export function formatBufferLine(session: Session, entry: BufferEntry): string {
   const line = entry.lastCursor?.lineNumber ?? 0;
   const current = entry.number === currentWindow(session).buffer;
   return `${head}${" ".repeat(pad)}line ${String(current || entry.loaded ? Math.max(line, 1) : line)}`;
+}
+
+/** What a buffer's flags say, in words (`:ls`'s table, decision 9). */
+function bufferState(session: Session, entry: BufferEntry): string {
+  const win = currentWindow(session);
+  return [
+    entry.number === win.buffer
+      ? "current"
+      : entry.number === win.alternate
+        ? "alternate"
+        : undefined,
+    isShown(session, entry.number)
+      ? "shown"
+      : entry.loaded
+        ? "hidden"
+        : undefined,
+    entry.modified ? "modified" : undefined,
+    entry.readOnly === true ? "read-only" : undefined,
+    entry.listed ? undefined : "unlisted",
+  ]
+    .filter((word) => word !== undefined)
+    .join(", ");
+}
+
+/** `:ls` as a table: number, name, state, line; the current buffer marked. */
+export function bufferTable(
+  session: Session,
+  entries: readonly BufferEntry[],
+): Table {
+  const win = currentWindow(session);
+  const rows = entries.map((entry): TableRow => {
+    const line = entry.lastCursor?.lineNumber ?? 0;
+    const current = entry.number === win.buffer;
+    return {
+      cells: [
+        String(entry.number),
+        bufferName(session, entry),
+        { text: bufferState(session, entry), dim: true },
+        String(current || entry.loaded ? Math.max(line, 1) : line),
+      ],
+      ...(current ? { current } : {}),
+    };
+  });
+  return {
+    title: "Buffers",
+    columns: [
+      { label: "No.", align: "end" },
+      { label: "Name" },
+      { label: "State" },
+      { label: "Line", align: "end" },
+    ],
+    rows,
+  };
 }
 
 /**

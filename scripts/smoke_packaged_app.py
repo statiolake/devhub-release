@@ -230,6 +230,8 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		)
 	if not os.access(app_dir / "out" / "bash" / "bin" / "bash", os.X_OK):
 		faults.append("out/bash/bin/bash is missing or not executable: no Claude Agent can start")
+	if not os.access(app_dir / "out" / "rg" / "rg", os.X_OK):
+		faults.append("out/rg/rg is missing or not executable: the Editor's search cannot run")
 	tmux = bundled_tmux(app_dir)
 	if not os.access(tmux, os.X_OK):
 		faults.append("out/tmux/bin/tmux is missing or not executable: no terminal can start")
@@ -273,7 +275,7 @@ def cli_faults(app_dir: Path) -> list[str]:
 # What an SSH host is given from inside the app (`out/host-tools`,
 # `fetch-binaries.mjs`, `runtime/toolDelivery.ts`): nothing is downloaded at
 # runtime, so a tool missing here is a host that cannot have it.
-HOST_TOOLS = ("tmux", "bash")
+HOST_TOOLS = ("tmux", "bash", "rg")
 HOST_PLATFORMS = ("linux-x64", "linux-arm64")
 
 
@@ -362,6 +364,29 @@ def exercise_bash(app_dir: Path) -> str | None:
 	if result.returncode != 0 or not result.stdout.startswith(f"{pinned}("):
 		return f"the bundled bash answered {result.stdout!r} (exit {result.returncode}); product.json pins {pinned}"
 	print(f"    the bundled bash {result.stdout} ran")
+	return None
+
+
+def exercise_rg(app_dir: Path) -> str | None:
+	"""Run `out/rg/rg --version`; None, or what was wrong.
+
+	The ripgrep the Editor's search runs (`main/runtime/bundledRg.ts`): the
+	pinned release, running from inside the app."""
+	pinned = json.loads((app_dir / "product.json").read_text()).get("rgVersion")
+	try:
+		result = subprocess.run(
+			[str(app_dir / "out" / "rg" / "rg"), "--version"],
+			env={},
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			timeout=30,
+		)
+	except (OSError, subprocess.TimeoutExpired) as error:
+		return f"the bundled rg did not run: {error}"
+	if result.returncode != 0 or not result.stdout.startswith(f"ripgrep {pinned}"):
+		return f"the bundled rg answered {result.stdout.strip() or result.stderr.strip()!r}, and product.json pins ripgrep {pinned}"
+	print(f"    the bundled {result.stdout.splitlines()[0]} ran")
 	return None
 
 
@@ -579,7 +604,7 @@ def smoke(app: Path, timeout: float, settle: float = 5.0) -> int:
 		return 1
 	print("    Resources/app has its entry, its dependencies, its helpers, its wasm, its bash and its tmux")
 	app_dir = app / "Contents" / "Resources" / "app"
-	problem = exercise_bash(app_dir) or exercise_tmux(app_dir)
+	problem = exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1
@@ -600,7 +625,7 @@ def smoke_layout(repo: Path, app_dir: Path, timeout: float, settle: float, elect
 			print(f"    {fault}", file=sys.stderr)
 		return 1
 	print("    the layout has its entry, its dependencies, its wasm, its bash and its tmux")
-	problem = exercise_bash(app_dir) or exercise_tmux(app_dir)
+	problem = exercise_bash(app_dir) or exercise_rg(app_dir) or exercise_tmux(app_dir)
 	if problem is not None:
 		print(f"    {problem}", file=sys.stderr)
 		return 1

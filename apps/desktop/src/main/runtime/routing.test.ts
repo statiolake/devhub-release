@@ -108,6 +108,10 @@ class RecordingRuntime implements Runtime {
 		return Promise.resolve({ kind: "resolved" as const, path: "devhub" });
 	}
 
+	rgProgram(): Promise<ToolProgram> {
+		return Promise.resolve({ kind: "resolved" as const, path: "rg" });
+	}
+
 	tmuxProgram(): Promise<TmuxProgram> {
 		return Promise.resolve({
 			kind: "resolved" as const,

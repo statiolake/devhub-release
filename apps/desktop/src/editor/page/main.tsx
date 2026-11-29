@@ -233,6 +233,7 @@ async function start(): Promise<void> {
     return (
       engine.mode === "normal" &&
       !engine.pending &&
+      engine.question === undefined &&
       engine.awaitedLine === undefined &&
       controller.chrome().pager === undefined
     );
@@ -247,6 +248,12 @@ async function start(): Promise<void> {
         : controller.target.awaitsChar;
     },
     handleKey: (key) => {
+      // A question (`:s///c`) or a shell command waits: the key is its,
+      // wherever the focus is (the tree's, `<C-b>`).
+      if (controller.waitsForKey()) {
+        controller.target.handleKey(key);
+        return;
+      }
       // A picker's query has the keys; one that strays here goes back to it.
       if (pickers.open) {
         pickers.strayKey(key);

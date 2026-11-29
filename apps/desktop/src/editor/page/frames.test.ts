@@ -5,51 +5,65 @@ import { tabNew } from "../session/tabs";
 import { setModified } from "../session/buffers";
 import { openPath } from "../session/open";
 import {
-  COMMAND_LINE_HEIGHT,
   pageFrames,
+  STATUS_BAR_HEIGHT,
   statusLine,
-  STATUS_LINE_HEIGHT,
-  TAB_LINE_HEIGHT,
+  TAB_STRIP_HEIGHT,
   tabLineItems,
+  WINDOW_TITLE_HEIGHT,
 } from "./frames";
 
 const PAGE = { x: 0, y: 0, width: 800, height: 600 };
 const start = (): Session => emptySession("/work").session;
+/** The windows' area: under the tab strip, over the status bar. */
+const TOP = TAB_STRIP_HEIGHT;
+const BOTTOM = 600 - STATUS_BAR_HEIGHT;
 
 describe("the page's frames", () => {
-  it("lays one window over the page, its status line under it, the command line at the bottom", () => {
+  it("lays the tab strip on top, one window under it with no title, the status bar at the bottom", () => {
     const frames = pageFrames(start(), PAGE);
-    expect(frames.tabLine).toBeUndefined();
+    expect(frames.tabStrip).toEqual({
+      x: 0,
+      y: 0,
+      width: 800,
+      height: TAB_STRIP_HEIGHT,
+    });
     expect(frames.windows).toHaveLength(1);
     const [only] = frames.windows;
-    const statusTop = 600 - COMMAND_LINE_HEIGHT - STATUS_LINE_HEIGHT;
-    expect(only.editor).toEqual({ x: 0, y: 0, width: 800, height: statusTop });
-    expect(only.status).toEqual({
+    expect(only.editor).toEqual({
       x: 0,
-      y: statusTop,
+      y: TOP,
       width: 800,
-      height: STATUS_LINE_HEIGHT,
+      height: BOTTOM - TOP,
     });
+    expect(only.title).toBeUndefined();
     expect(only.separator).toBeUndefined();
     expect(only.current).toBe(true);
-    expect(frames.commandLine).toEqual({
+    expect(frames.statusBar).toEqual({
       x: 0,
-      y: 600 - COMMAND_LINE_HEIGHT,
+      y: BOTTOM,
       width: 800,
-      height: COMMAND_LINE_HEIGHT,
+      height: STATUS_BAR_HEIGHT,
     });
   });
 
-  it("lays two windows of a :vs side by side, a separator between them", () => {
+  it("lays two windows of a :vs side by side, each titled, a separator between them", () => {
     const s = splitWindow(start(), { side: "left" }).session;
     const frames = pageFrames(s, PAGE);
     const [left, right] = frames.windows;
     expect(left.editor.x).toBe(0);
+    expect(left.title).toEqual({
+      x: 0,
+      y: TOP,
+      width: left.editor.width,
+      height: WINDOW_TITLE_HEIGHT,
+    });
+    expect(left.editor.y).toBe(TOP + WINDOW_TITLE_HEIGHT);
     expect(left.separator).toEqual({
       x: left.editor.width,
-      y: 0,
+      y: TOP,
       width: 1,
-      height: 600 - COMMAND_LINE_HEIGHT,
+      height: BOTTOM - TOP,
     });
     expect(right.editor.x).toBe(left.editor.width + 1);
     expect(right.editor.x + right.editor.width).toBe(800);
@@ -59,41 +73,43 @@ describe("the page's frames", () => {
     expect(right.current).toBe(false);
   });
 
-  it("stacks three windows of :sp, each with its own status line, sharing the height exactly", () => {
+  it("stacks three windows of :sp, each with its own title above it, sharing the height exactly", () => {
     let s = splitWindow(start(), { side: "above" }).session;
     s = splitWindow(s, { side: "above" }).session;
     const frames = pageFrames(s, PAGE);
     expect(frames.windows).toHaveLength(3);
-    let y = 0;
+    let y = TOP;
     for (const w of frames.windows) {
-      expect(w.editor.y).toBe(y);
-      expect(w.status.y).toBe(w.editor.y + w.editor.height);
+      expect(w.title?.y).toBe(y);
+      expect(w.editor.y).toBe(y + WINDOW_TITLE_HEIGHT);
       expect(w.editor.width).toBe(800);
-      y = w.status.y + w.status.height;
+      y = w.editor.y + w.editor.height;
     }
-    expect(y).toBe(600 - COMMAND_LINE_HEIGHT);
+    expect(y).toBe(BOTTOM);
     const heights = frames.windows.map((w) => w.editor.height);
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
   });
 
-  it("draws a tab line with two tab pages, and lays the current page's windows under it", () => {
+  it("lays the current tab page's windows under the tab strip", () => {
     let s = splitWindow(start(), { side: "left" }).session;
     s = tabNew(s).session;
     const frames = pageFrames(s, PAGE);
-    expect(frames.tabLine).toEqual({
-      x: 0,
-      y: 0,
-      width: 800,
-      height: TAB_LINE_HEIGHT,
-    });
     expect(frames.windows).toHaveLength(1);
-    expect(frames.windows[0].editor.y).toBe(TAB_LINE_HEIGHT);
+    expect(frames.windows[0].editor.y).toBe(TAB_STRIP_HEIGHT);
   });
 });
 
-describe("the tab line", () => {
-  it("is not drawn with one tab page", () => {
-    expect(tabLineItems(start())).toBeUndefined();
+describe("the tab strip", () => {
+  it("has a tab with one tab page too", () => {
+    expect(tabLineItems(start())).toEqual([
+      {
+        index: 0,
+        label: "[No Name]",
+        windows: 1,
+        modified: false,
+        current: true,
+      },
+    ]);
   });
 
   it("names each page by its current window's buffer, counts its windows and marks the modified", () => {
@@ -120,25 +136,32 @@ describe("the tab line", () => {
   });
 });
 
-describe("a status line", () => {
-  it("says the name, the flags, the mode, the cursors and line:col", () => {
+describe("a window's status", () => {
+  it("says the name, modified, the flags in words, the mode, the cursors and the position", () => {
     const s = setModified(start(), 1, true);
     expect(
       statusLine(s, 1, { mode: "insert", cursors: 3, line: 4, column: 2 }),
     ).toEqual({
       name: "[No Name]",
-      flags: ["[+]"],
-      mode: "INSERT",
+      modified: true,
+      flags: [],
+      mode: "Insert",
       cursors: "3 cursors",
-      position: "4:2",
+      position: "Ln 4, Col 2",
     });
     expect(
       statusLine(start(), 1, {
-        mode: "normal",
+        mode: "visualLine",
         cursors: 1,
         line: 1,
         column: 1,
       }),
-    ).toEqual({ name: "[No Name]", flags: [], mode: "", position: "1:1" });
+    ).toEqual({
+      name: "[No Name]",
+      modified: false,
+      flags: [],
+      mode: "Visual Line",
+      position: "Ln 1, Col 1",
+    });
   });
 });

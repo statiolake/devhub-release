@@ -29,7 +29,8 @@ import { splitWindow, type Side } from "./windows";
  * Open the file `path` (Wave P's pickers, `:e`, `:sp {file}`, `:tabe
  * {file}`): in `window` (default: the current one), or in a new split on
  * `split` of it, or in a new tab page after the current one (`tab`). `at`
- * puts the cursor there. A window on an empty untitled buffer that no
+ * puts the cursor there (the `placeCursor` effect too, for a window that
+ * showed the buffer already and keeps its engine). A window on an empty untitled buffer that no
  * other window shows takes the file in that buffer, as Vim's buflist_new
  * reuses it: the number stays, and no `[No Name]` is left behind.
  */
@@ -100,6 +101,7 @@ export function openPath(
         ...bufferOf(s, win.buffer),
         lastCursor: at,
       }),
+      [{ type: "placeCursor", window: win.id, at }],
     );
   });
 }

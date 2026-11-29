@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DirEntry, FileKind, Runtime } from "../../runtime/runtime.js";
-import { agentHostFiles, agentStateDirectory } from "./hostCommand.js";
+import {
+	agentHostFiles,
+	agentStateDirectory,
+	guiAgentCli,
+} from "./hostCommand.js";
 
 const TAG = "0123456789ab";
 const AGENT = "550e8400-e29b-41d4-a716-4466554400d0";
@@ -61,5 +65,18 @@ describe("the host directories on a machine", () => {
 		const { runtime, removed } = machine([]);
 		await (await agentHostFiles(runtime, TAG)).remove(AGENT);
 		expect(removed).toEqual([`/home/testuser/.devhub/agents-${TAG}/${AGENT}`]);
+	});
+});
+
+describe("Cursor's GUI command", () => {
+	it("puts the profile's arguments, `--force` among them, before `acp`", () => {
+		const profile = {
+			kind: "cursor" as const,
+			command: "cursor-agent",
+			args: ["--force"],
+			env: new Map<string, string>(),
+		};
+		expect(guiAgentCli(profile).args).toEqual(["--force", "acp"]);
+		expect(guiAgentCli(profile, []).args).toEqual(["--force", "acp"]);
 	});
 });

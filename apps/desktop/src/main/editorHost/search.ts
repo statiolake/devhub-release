@@ -3,11 +3,13 @@
  * Editor's file list and grep, one `EditorSearch` per Editor page.
  *
  * Each search is `rg` through `Runtime.spawnStream`, run in the Workspace's
- * folder, found with `Runtime.resolveProgram("rg")` (so an SSH Workspace
- * searches its own host with its own `rg`). The argv is built here, word by
- * word, and never joined into a shell string; the user's pattern and glob are
- * one word each. No `rg` is an `error` event with the sentence DevHub says
- * everywhere for a missing program.
+ * folder, with the `rg` DevHub carries — `Runtime.rgProgram()`: the one
+ * inside the app for a local Workspace, the one delivered to the host
+ * (`~/.devhub-server/rg/<version>`) for an SSH Workspace. Never the PATH's or
+ * the host's own, as for tmux and bash (`docs/bundled-binaries.md`). The argv
+ * is built here, word by word, and never joined into a shell string; the
+ * user's pattern and glob are one word each. No `rg` (a build without one, a
+ * host it cannot be installed on) is an `error` event with the reason.
  *
  * - **Files**: `rg --files --hidden --no-ignore-vcs -g '!{.git,...}'`.
  * - **Grep**: `rg --vimgrep --sort=path --smart-case` with the same filters,
@@ -31,7 +33,6 @@ import type {
 	EditorSearchRequestWire,
 } from "../../ipc/contract.js";
 import { failureText } from "../../model/wire.js";
-import { runtimeUnavailableMessage } from "../../ipc/settings.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 
@@ -85,8 +86,6 @@ export class EditorSearch {
 		private readonly runtime: Runtime,
 		/** The Workspace's folder on the machine. */
 		private readonly root: string,
-		/** This Mac's launch PATH, for `resolveProgram` (a host uses its own). */
-		private readonly searchPath: string,
 		private readonly send: (event: EditorSearchEventWire) => void,
 	) {}
 
@@ -128,20 +127,16 @@ export class EditorSearch {
 			this.say(job, { id, kind: "error", message: "the pattern is empty" });
 			return;
 		}
-		const rg = await this.runtime.resolveProgram("rg", this.searchPath);
+		const rg = await this.runtime.rgProgram();
 		if (job.cancel.isCancelled) return;
 		if (rg.kind === "unavailable") {
-			this.say(job, {
-				id,
-				kind: "error",
-				message: runtimeUnavailableMessage(rg),
-			});
+			this.say(job, { id, kind: "error", message: rg.reason });
 			return;
 		}
 		const grep = request.kind === "grep";
 		const cap = grep ? MAX_MATCHES : MAX_FILES;
 		const stream = this.runtime.spawnStream({
-			argv: searchArgv(rg.value, request),
+			argv: searchArgv(rg.path, request),
 			cwd: this.root,
 			cancel: job.cancel,
 		});

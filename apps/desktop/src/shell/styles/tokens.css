@@ -285,6 +285,12 @@
      CJK and Latin, the trimmed full-width punctuation — `conversation.css`)
      never shifts a column of code, a diff, or command output. */
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  /* The UI's own face (the root's), for chrome drawn inside a monospace
+     surface (a terminal's menu, its badges): labels and keybindings are
+     never monospace, as VS Code draws them. */
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    sans-serif;
 
   /* Native chrome geometry. */
   /*
@@ -878,12 +884,17 @@ select {
    face, and a `<code>` inside a styled `<pre>` would take that rather than
    inherit the `<pre>`'s. */
 code,
-kbd,
 pre,
 samp {
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
+}
+
+/* A keybinding is a label, in the UI's face as VS Code draws one (`⌘Q ⌘T`,
+   `Space`), not the browser's monospace. */
+kbd {
+  font-family: var(--font-ui);
 }
 
 button {

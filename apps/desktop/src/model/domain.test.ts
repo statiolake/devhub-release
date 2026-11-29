@@ -259,7 +259,7 @@ describe("how an Agent is shown", () => {
   it("has a GUI only for the kinds with a structured protocol", () => {
     expect(presentationsFor("claude")).toEqual(["tui", "gui"]);
     expect(presentationsFor("codex")).toEqual(["tui", "gui"]);
-    expect(presentationsFor("cursor")).toEqual(["tui"]);
+    expect(presentationsFor("cursor")).toEqual(["tui", "gui"]);
     expect(presentationsFor("custom")).toEqual(["tui"]);
   });
 
@@ -267,7 +267,7 @@ describe("how an Agent is shown", () => {
     expect(profile("claude").presentation).toBe("tui");
   });
 
-  it.each(["cursor", "custom"] as const)(
+  it.each(["custom"] as const)(
     "refuses a %s profile that defaults to GUI",
     (kind) => {
       expect(codeOf(() => profile(kind, "gui"))).toBe(
@@ -282,7 +282,7 @@ describe("how an Agent is shown", () => {
         Agent.create(
           agentId(UUID_A),
           workspaceId(UUID_B),
-          profile("cursor"),
+          profile("custom"),
           1,
           "gui",
         ),

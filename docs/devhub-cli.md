@@ -145,8 +145,9 @@ come from inside the app. Nothing is downloaded at runtime.
   A bare binary rather than a tarball: the install writes it to
   `bin/devhub` through the same staging directory and rename.
 
-`HostTool` is `tmux | bash | devhub`; `node`, `nvim`, `rg` and `fd` and
-their pins are deleted with the Neovim DevHub used to host. Go builds the command with cgo off, so it runs on glibc and
+`HostTool` is `tmux | bash | devhub | rg`; `node`, `nvim` and `fd` and
+their pins are deleted with the Neovim DevHub used to host (`rg` came back
+for the Editor's search, `docs/bundled-binaries.md`). Go builds the command with cgo off, so it runs on glibc and
 musl alike and the "musl is refused" rule goes.
 
 Nothing about the command needs a published asset: the app carries it.

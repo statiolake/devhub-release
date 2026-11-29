@@ -816,6 +816,8 @@ export interface TasksFile {
   readonly edges: readonly PlanEdge[];
   /** The gates deleted as empty, newest last (`withoutEmptyGates`). */
   readonly emptiedGates?: readonly EmptiedGate[];
+  /** Gates DevHub removed that the orchestrator has not been told of yet. */
+  readonly gateNotices?: readonly string[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -1069,6 +1071,13 @@ export function tasksFromJson(value: unknown): TasksFile {
     ...(() => {
       const emptied = emptiedFrom(value["emptiedGates"]);
       return emptied.length === 0 ? {} : { emptiedGates: emptied };
+    })(),
+    ...(() => {
+      const raw = value["gateNotices"];
+      const notices = Array.isArray(raw)
+        ? raw.filter((one): one is string => typeof one === "string")
+        : [];
+      return notices.length === 0 ? {} : { gateNotices: notices };
     })(),
   };
   // Kept from when a met gate stayed in the plan: deleted now, its record

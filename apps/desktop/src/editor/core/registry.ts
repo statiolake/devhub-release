@@ -66,6 +66,7 @@ import type {
 } from "./parser";
 import { RESERVED } from "./parser";
 import type { Cursor, Key, Pos } from "./types";
+import type { TextBuffer } from "./buffer";
 
 // ---- entries -------------------------------------------------------------------
 
@@ -249,8 +250,14 @@ export interface OptionSpec<T extends OptionValue> {
       ? "number"
       : "string";
   readonly default: T;
-  /** `"buffer"` options have a value per buffer; `"window"` ones per window (one for now). */
+  /** `"buffer"` options have a value per buffer; `"window"` ones per window (copied to a split). */
   readonly scope: "global" | "buffer" | "window";
+  /**
+   * Information, not a setting (`ff`, `bomb`): the value is read from the
+   * buffer (or what the page provides, `OptionStore.provide`), and `:set`
+   * refuses to change it.
+   */
+  readonly info?: (buffer: TextBuffer) => T;
   /** The value is the buffer's own indent option (`:set ts sw et`), not a stored one. */
   readonly backing?: "tabSize" | "indentSize" | "insertSpaces";
   /** Why a value is refused (`:set` says it as E474 / E521), or `undefined`. */

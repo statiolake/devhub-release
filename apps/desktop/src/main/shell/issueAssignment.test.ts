@@ -70,7 +70,8 @@ describe("GUI or terminal, in the window", () => {
 			toDomainProfile(configured, agents("gui")).presentation;
 		expect(mode(profile("claude"))).toBe("gui");
 		expect(mode(profile("codex"))).toBe("gui");
-		expect(mode(profile("cursor"))).toBe("tui");
+		expect(mode(profile("cursor"))).toBe("gui");
+		expect(mode(profile("custom"))).toBe("tui");
 		expect(mode(profile("claude", "tui"))).toBe("tui");
 	});
 });

@@ -42,6 +42,7 @@ import { claudeShellEnvironment } from "./agentShell.js";
 import { openByteStream } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
 import { launchEnvironment } from "../shell/loginEnvironment.js";
+import { bundledRg, bundledRgMissing } from "./bundledRg.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
 import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import {
@@ -201,6 +202,16 @@ export class LocalRuntime implements Runtime {
 						kind: "unavailable",
 						reason: `This build of DevHub has no devhub command (${path} is missing); \`pnpm --filter @devhub/desktop build:devhub-cli\` builds it.`,
 					},
+		);
+	}
+
+	/** The ripgrep inside the app (`bundledRg.ts`), never the PATH's. */
+	rgProgram(): Promise<ToolProgram> {
+		const path = bundledRg();
+		return Promise.resolve(
+			path === undefined
+				? { kind: "unavailable", reason: bundledRgMissing() }
+				: { kind: "resolved", path },
 		);
 	}
 

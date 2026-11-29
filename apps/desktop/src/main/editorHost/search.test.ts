@@ -1,12 +1,24 @@
 /**
  * The Editor's search (`search.ts`) on this machine's runtime and on the
- * runtime contract's fake ssh, with the real `rg` (those cases are skipped
- * where there is none), and on a scripted `rg` for the streaming, the cap,
- * the cancelling and the exits.
+ * runtime contract's fake ssh, with the real `rg` DevHub carries (the one in
+ * `out/rg`, delivered to the fake host from it; those cases are skipped in a
+ * checkout that has not fetched it), and on a scripted `rg` for the
+ * streaming, the cap, the cancelling and the exits.
+ *
+ * The search runs `Runtime.rgProgram()`'s `rg` and no other: a PATH with an
+ * `rg` on it makes no difference (the last cases).
  */
 
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,8 +27,9 @@ import type {
 	EditorSearchRequestWire,
 } from "../../ipc/contract.js";
 import { makeSocketDir } from "../../model/testScratch.js";
+import { bundledRg } from "../runtime/bundledRg.js";
 import { LocalRuntime } from "../runtime/local.js";
-import type { Runtime } from "../runtime/runtime.js";
+import type { Runtime, ToolProgram } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import { EditorSearch, searchArgv } from "./search.js";
@@ -55,49 +68,86 @@ const FAKE_TMUX: ToolDelivery = {
 
 let bin: string;
 let sockets: string;
+let remoteHome: string;
+let workshop: string;
 
 beforeAll(async () => {
 	bin = await mkdtemp(join(tmpdir(), "devhub-editor-fake-ssh-"));
 	sockets = makeSocketDir("edssh");
+	remoteHome = await mkdtemp(join(tmpdir(), "devhub-editor-home-"));
+	workshop = await mkdtemp(join(tmpdir(), "devhub-editor-rgbuild-"));
 	await writeFile(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
 	await chmod(join(bin, "ssh"), 0o700);
 });
 afterAll(async () => {
 	await rm(bin, { recursive: true, force: true });
 	await rm(sockets, { recursive: true, force: true });
+	await rm(remoteHome, { recursive: true, force: true });
+	await rm(workshop, { recursive: true, force: true });
 });
 
-const runtimes: [string, boolean, () => Runtime][] = [
-	["local", true, () => new LocalRuntime()],
+const REAL_RG = bundledRg();
+
+/** The bundled `rg` as a host delivery: a tarball with `rg` at its top, as ripgrep's. */
+function rgDelivery(workshop: string): ToolDelivery {
+	return {
+		tool: "rg",
+		version: "test",
+		directory: ".devhub-server/rg",
+		tarball: async () => {
+			const top = join(workshop, "ripgrep-test");
+			await mkdir(top, { recursive: true });
+			await copyFile(REAL_RG as string, join(top, "rg"));
+			await chmod(join(top, "rg"), 0o755);
+			const archive = join(workshop, "ripgrep-test.tar.gz");
+			execFileSync("tar", ["czf", archive, "-C", workshop, "ripgrep-test"]);
+			return {
+				bytes: new Uint8Array(await readFile(archive)),
+				topLevelDirectory: "ripgrep-test",
+				verifiedSha256: "0".repeat(64),
+			};
+		},
+	};
+}
+
+const runtimes: [string, () => Runtime][] = [
+	["local", () => new LocalRuntime()],
 	[
 		"ssh",
-		false,
 		() =>
 			new SshRuntime({
 				host: "build-box.example.com",
 				controlDirectory: join(sockets, "c"),
 				sshPath: join(bin, "ssh"),
-				localEnvironment: { ...process.env, SHELL: "/bin/sh" },
+				localEnvironment: {
+					...process.env,
+					SHELL: "/bin/sh",
+					HOME: remoteHome,
+				},
 				tmux: FAKE_TMUX,
+				rg: rgDelivery(workshop),
 			}),
 	],
 ];
 
-function hasRg(): boolean {
-	try {
-		execFileSync("rg", ["--version"], { stdio: "ignore" });
-		return true;
-	} catch {
-		return false;
-	}
+/** `runtime`, but its `rgProgram` is `program`: the search's `rg`, scripted. */
+function withRg(runtime: Runtime, program: ToolProgram): Runtime {
+	return new Proxy(runtime, {
+		get(target, key) {
+			if (key === "rgProgram") return () => Promise.resolve(program);
+			const value: unknown = Reflect.get(target, key, target);
+			return typeof value === "function"
+				? (value as (...a: unknown[]) => unknown).bind(target)
+				: value;
+		},
+	});
 }
-const REAL_RG = hasRg();
 
 /** A search whose events are collected; `finished` resolves at its `done` or `error`. */
-function searching(runtime: Runtime, root: string, searchPath: string) {
+function searching(runtime: Runtime, root: string) {
 	const events: EditorSearchEventWire[] = [];
 	const waiting = new Map<number, (event: EditorSearchEventWire) => void>();
-	const search = new EditorSearch(runtime, root, searchPath, (event) => {
+	const search = new EditorSearch(runtime, root, (event) => {
 		events.push(event);
 		if (event.kind === "done" || event.kind === "error")
 			waiting.get(event.id)?.(event);
@@ -137,12 +187,11 @@ describe("the search's argv", () => {
 	});
 });
 
-for (const [name, , make] of runtimes) {
-	describe.skipIf(!REAL_RG)(
+for (const [name, make] of runtimes) {
+	describe.skipIf(REAL_RG === undefined)(
 		`the Editor's search on the ${name} runtime`,
 		() => {
 			let dir: string;
-			const path = process.env["PATH"] ?? "";
 			const start = async () => {
 				dir = await mkdtemp(join(tmpdir(), "devhub-editor-search-"));
 				await mkdir(join(dir, "src"));
@@ -162,7 +211,7 @@ for (const [name, , make] of runtimes) {
 			it("lists the files: hidden and git-ignored ones in, the skipped folders out", async () => {
 				await start();
 				try {
-					const s = searching(make(), dir, path);
+					const s = searching(make(), dir);
 					const end = await s.run({ id: 1, kind: "files" });
 					expect(s.paths(1).sort()).toEqual(
 						[
@@ -183,7 +232,7 @@ for (const [name, , make] of runtimes) {
 			it("greps with line and column, sorted by path, smart case, with a glob", async () => {
 				await start();
 				try {
-					const s = searching(make(), dir, path);
+					const s = searching(make(), dir);
 					await s.run({ id: 1, kind: "grep", pattern: "needle" });
 					expect(s.matches(1)).toEqual([
 						{ path: ".hidden", line: 1, column: 1, text: "needle" },
@@ -204,7 +253,7 @@ for (const [name, , make] of runtimes) {
 			it("says nothing found as done, and a bad pattern as an error", async () => {
 				await start();
 				try {
-					const s = searching(make(), dir, path);
+					const s = searching(make(), dir);
 					expect(
 						await s.run({ id: 1, kind: "grep", pattern: "zzzzqq" }),
 					).toEqual({ id: 1, kind: "done", count: 0, capped: false });
@@ -225,7 +274,7 @@ for (const [name, , make] of runtimes) {
 				await start();
 				try {
 					await writeFile(join(dir, "odd.txt"), "x -n $(touch pwned) y\n");
-					const s = searching(make(), dir, path);
+					const s = searching(make(), dir);
 					await s.run({ id: 1, kind: "grep", pattern: "-n \\$\\(touch" });
 					expect(s.matches(1).map((m) => m.path)).toEqual(["odd.txt"]);
 				} finally {
@@ -236,7 +285,7 @@ for (const [name, , make] of runtimes) {
 			it("a newer request cancels the older, which says nothing more", async () => {
 				await start();
 				try {
-					const s = searching(make(), dir, path);
+					const s = searching(make(), dir);
 					s.search.start({ id: 1, kind: "files" });
 					const end = await s.run({ id: 2, kind: "grep", pattern: "needle" });
 					expect(end.kind).toBe("done");
@@ -252,21 +301,63 @@ for (const [name, , make] of runtimes) {
 	);
 }
 
-describe("the search without rg", () => {
-	it("is an error the page can show", async () => {
-		const empty = await mkdtemp(join(tmpdir(), "devhub-editor-norg-"));
+describe("the search without a delivered rg", () => {
+	it("is an error the page can show, with the reason the runtime gave", async () => {
+		const runtime = withRg(new LocalRuntime(), {
+			kind: "unavailable",
+			reason: "This build of DevHub has no rg",
+		});
+		const s = searching(runtime, tmpdir());
+		const end = await s.run({ id: 1, kind: "files" });
+		expect(end).toEqual({
+			id: 1,
+			kind: "error",
+			message: "This build of DevHub has no rg",
+		});
+	});
+
+	// Bundled tools are never the PATH's (`docs/bundled-binaries.md`): a
+	// working `rg` first on the PATH is not a way around a build without one.
+	it("does not fall back to an rg on the PATH", async () => {
+		const empty = await mkdtemp(join(tmpdir(), "devhub-editor-pathrg-"));
 		try {
-			const s = searching(new LocalRuntime(), empty, empty);
-			const end = await s.run({ id: 1, kind: "files" });
-			expect(end.kind).toBe("error");
-			expect(end).toMatchObject({
-				message: expect.stringContaining("'rg'"),
+			await writeFile(join(empty, "rg"), "#!/bin/sh\necho from/the/path\n", {
+				mode: 0o755,
 			});
+			const saved = process.env["PATH"];
+			process.env["PATH"] = `${empty}:${saved ?? ""}`;
+			try {
+				const runtime = withRg(new LocalRuntime(), {
+					kind: "unavailable",
+					reason: "no delivered rg",
+				});
+				const s = searching(runtime, empty);
+				const end = await s.run({ id: 1, kind: "files" });
+				expect(end.kind).toBe("error");
+				expect(s.paths(1)).toEqual([]);
+			} finally {
+				process.env["PATH"] = saved;
+			}
 		} finally {
 			await rm(empty, { recursive: true, force: true });
 		}
 	});
 });
+
+describe.skipIf(REAL_RG === undefined)(
+	"the search's rg is the delivered one",
+	() => {
+		it("runs the bundled rg locally and the installed one on a host, whatever the PATH has", async () => {
+			const local = await new LocalRuntime().rgProgram();
+			expect(local).toEqual({ kind: "resolved", path: REAL_RG });
+			const host = await runtimes[1]![1]().rgProgram();
+			expect(host).toEqual({
+				kind: "resolved",
+				path: `${remoteHome}/.devhub-server/rg/test/rg`,
+			});
+		});
+	},
+);
 
 describe("the search with a scripted rg", () => {
 	let dir: string;
@@ -278,19 +369,23 @@ describe("the search with a scripted rg", () => {
 	});
 	afterAll(() => rm(dir, { recursive: true, force: true }));
 
+	/** A script that is the `rg` the runtime delivers: its path. */
 	async function rg(script: string): Promise<string> {
 		const folder = await mkdtemp(join(tools, "t-"));
 		await writeFile(join(folder, "rg"), `#!/bin/sh\n${script}\n`, {
 			mode: 0o755,
 		});
-		return folder;
+		return join(folder, "rg");
 	}
+
+	const scripted = (path: string): Runtime =>
+		withRg(new LocalRuntime(), { kind: "resolved", path });
 
 	it("streams in batches, whole lines across chunks, and sends the rest at the end", async () => {
 		const path = await rg(
 			`printf 'a/one\\na/tw'; sleep 0.2; printf 'o\\n'; seq 1 2500 | sed 's/^/n/'; printf 'last'`,
 		);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		const end = await s.run({ id: 1, kind: "files" });
 		const all = s.paths(1);
 		expect(all.slice(0, 2)).toEqual(["a/one", "a/two"]);
@@ -304,7 +399,7 @@ describe("the search with a scripted rg", () => {
 
 	it("stops rg at the cap and says it was capped", async () => {
 		const path = await rg(`yes x/y | head -n 100000000`);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		const end = await s.run({ id: 1, kind: "files" });
 		expect(end).toEqual({ id: 1, kind: "done", count: 100_000, capped: true });
 		expect(s.paths(1)).toHaveLength(100_000);
@@ -312,7 +407,7 @@ describe("the search with a scripted rg", () => {
 
 	it("caps a grep's matches", async () => {
 		const path = await rg(`yes 'f.ts:3:4:text' | head -n 100000000`);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		const end = await s.run({ id: 1, kind: "grep", pattern: "x" });
 		expect(end).toEqual({ id: 1, kind: "done", count: 5_000, capped: true });
 		expect(s.matches(1)[0]).toEqual({
@@ -328,7 +423,7 @@ describe("the search with a scripted rg", () => {
 		const path = await rg(
 			`if [ "$1" = --files ]; then echo first; sleep 30; touch ${marker}; else echo second:1:1:t; fi`,
 		);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		s.search.start({ id: 1, kind: "files" });
 		await new Promise((r) => setTimeout(r, 300));
 		const end = await s
@@ -340,7 +435,7 @@ describe("the search with a scripted rg", () => {
 
 	it("cancels by id and says nothing for it", async () => {
 		const path = await rg(`echo first; sleep 30`);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		s.search.start({ id: 1, kind: "files" });
 		await new Promise((r) => setTimeout(r, 300));
 		s.search.cancel(1);
@@ -354,7 +449,7 @@ describe("the search with a scripted rg", () => {
 		const warned = await rg(
 			`echo ok/file; echo 'rg: denied: Permission denied' >&2; exit 2`,
 		);
-		const s = searching(new LocalRuntime(), dir, warned);
+		const s = searching(scripted(warned), dir);
 		expect(await s.run({ id: 1, kind: "files" })).toEqual({
 			id: 1,
 			kind: "done",
@@ -363,7 +458,7 @@ describe("the search with a scripted rg", () => {
 			warning: "rg: denied: Permission denied",
 		});
 		const failed = await rg(`echo 'regex parse error' >&2; exit 2`);
-		const t = searching(new LocalRuntime(), dir, failed);
+		const t = searching(scripted(failed), dir);
 		expect(await t.run({ id: 1, kind: "grep", pattern: "(" })).toEqual({
 			id: 1,
 			kind: "error",
@@ -373,7 +468,7 @@ describe("the search with a scripted rg", () => {
 
 	it("does not take a line that is not a match for one", async () => {
 		const path = await rg(`echo 'not a vimgrep line'`);
-		const s = searching(new LocalRuntime(), dir, path);
+		const s = searching(scripted(path), dir);
 		const end = await s.run({ id: 1, kind: "grep", pattern: "x" });
 		expect(end).toMatchObject({ kind: "error" });
 	});

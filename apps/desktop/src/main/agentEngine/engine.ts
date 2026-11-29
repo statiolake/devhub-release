@@ -249,11 +249,13 @@ export class ConversationEngine {
 		const adapter: ProtocolAdapter =
 			spec.kind === "claude"
 				? new ClaudeAdapter(spec.bootId, spec.started)
-				: spec.kind === "opencode"
+				: spec.kind === "opencode" || spec.kind === "cursor"
 					? new OpenCodeAdapter({
 							clientVersion: spec.clientVersion,
 							cwd: spec.cwd,
-							resumeSessionId: spec.resumeThreadId,
+							resumeSessionId:
+								spec.kind === "cursor" ? undefined : spec.resumeThreadId,
+							flavor: spec.kind,
 						})
 					: new CodexAdapter({
 							clientVersion: spec.clientVersion,

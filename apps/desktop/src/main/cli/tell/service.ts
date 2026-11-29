@@ -44,7 +44,7 @@ import {
 	type GateCondition,
 	type Satisfier,
 } from "../../../model/gateConditions.js";
-import type { NodeRef } from "../../../model/plan.js";
+import { CardStateRefusal, type NodeRef } from "../../../model/plan.js";
 import { priorityWords, type PriorityPlace } from "../../../model/priority.js";
 import { taskStateWords } from "../../../model/taskState.js";
 import {
@@ -101,6 +101,7 @@ import {
 	briefProblems,
 	briefWarnings,
 	REVIEW_OPTIONS,
+	SECRET_OPTIONS,
 } from "../../../model/escalationBrief.js";
 import {
 	AttachmentError,
@@ -779,6 +780,8 @@ export interface TellNewEscalation {
 	readonly agentId?: string;
 	/** `--review`: a review of a deliverable, kept on it (the person's call). */
 	readonly review?: true;
+	/** `--secret`: a request for a credential or secret, kept on it. */
+	readonly secret?: true;
 }
 
 /** A new task, as `task new` (or `issue assign`) asks for one. */
@@ -812,8 +815,8 @@ export interface TellNewGate {
  * The person answers an escalation in DevHub's window
  * (`OrchestratorActionsBridge.answerEscalation`). A command answers one only
  * for the person, as DevHub's handler or router (`answerFor`): refused by
- * rule for what stays with the person — irreversible, a review, DevHub's
- * own question (`handlerAnswerRefusal`).
+ * rule for what stays with the person — irreversible, a review, a request
+ * for a secret, DevHub's own question (`handlerAnswerRefusal`).
  */
 export interface TellOrchestratorPorts {
 	/** The board, as the Orchestrator screen draws it. */
@@ -860,14 +863,16 @@ export interface TellOrchestratorPorts {
 	 */
 	dryRun?(fn: () => void): boolean;
 	/**
-	 * The cards an operation needs, read from GitHub first when unread
-	 * (`OrchestratorService.readCards`); throws the reason when one cannot
-	 * be read (raised as a DevHub problem). Absent: nothing read.
+	 * The cards an operation needs, read from GitHub first when unread, or
+	 * all of them when `fresh` (`OrchestratorService.readCards`); throws the
+	 * reason when one cannot be read (raised as a DevHub problem). Absent:
+	 * nothing read.
 	 */
 	readCards?(request: {
 		readonly operation: string;
 		readonly tasks?: readonly number[];
 		readonly links?: readonly string[];
+		readonly fresh?: true;
 	}): Promise<void>;
 	passGate(id: number, note: string | undefined): GateWire;
 	editGate(
@@ -1681,9 +1686,16 @@ export class TellService {
 				? caller.agentId
 				: undefined;
 		const needs = cardNeeds(command);
-		if (needs !== undefined && this.ports.orchestrator.readCards !== undefined)
-			await this.ports.orchestrator.readCards(needs);
-		const answer = await this.execute(command, caller);
+		const readCards = this.ports.orchestrator.readCards?.bind(
+			this.ports.orchestrator,
+		);
+		if (needs !== undefined && readCards !== undefined)
+			await readCards({
+				operation: needs.operation,
+				...(needs.tasks === undefined ? {} : { tasks: needs.tasks }),
+				...(needs.links === undefined ? {} : { links: needs.links }),
+			});
+		const answer = await this.executeJudged(command, caller, needs, readCards);
 		if (
 			(handler !== undefined || context?.role === "handler") &&
 			!isReadOnly(command)
@@ -1716,6 +1728,35 @@ export class TellService {
 				readonly tasks: readonly number[];
 		  }
 		| undefined;
+
+	/**
+	 * `execute`, with the one rule for refusals that rest on a card's cached
+	 * state (`CardStateRefusal`): refused on what DevHub last read, the
+	 * cards of the tasks the command names are read again from GitHub
+	 * (`fresh`) and the command is judged again, once; that second word
+	 * stands. A refusal of anything else is final at once. Nothing is read
+	 * for a command that is not refused; a card that cannot be read fails
+	 * the command with GitHub's reason (`readCards`).
+	 */
+	private async executeJudged(
+		command: TellCommand,
+		caller: TellCaller | undefined,
+		needs: ReturnType<typeof cardNeeds>,
+		readCards: ((request: CardsRequest) => Promise<void>) | undefined,
+	): Promise<TellAnswer> {
+		try {
+			return await this.execute(command, caller);
+		} catch (error: unknown) {
+			if (
+				!(error instanceof CardStateRefusal) ||
+				needs?.fresh !== true ||
+				readCards === undefined
+			)
+				throw error;
+			await readCards(needs);
+			return await this.execute(command, caller);
+		}
+	}
 
 	private async execute(
 		command: TellCommand,
@@ -1901,9 +1942,9 @@ export class TellService {
 				if (verdict === "release") {
 					const one = this.escalation(command.id);
 					const reversible = one.recommendation?.reversible === true;
-					if (reversible && one.review !== true)
+					if (reversible && one.review !== true && one.secret !== true)
 						throw new Error(
-							`!${String(one.id)} can be undone and is not a completion review: answer it for the person (escalation answer, citing decisions search), or return it. Only an irreversible decision or a completion to accept goes to the person.`,
+							`!${String(one.id)} can be undone and is neither a completion review nor a request for a secret: answer it for the person (escalation answer, citing decisions search), or return it. Only an irreversible decision, a completion to accept or a credential or secret only they have goes to the person.`,
 						);
 					const problems = briefProblems({
 						title: one.title,
@@ -2776,6 +2817,10 @@ export class TellService {
 			options: command.options,
 		};
 		refuseBrief(brief);
+		if (command.review === true && command.secret === true)
+			throw new Error(
+				"--review or --secret: one, not both. A completion report and a request for a credential are separate questions.",
+			);
 		// Escalations are the members': a leader (the router, its forks, the
 		// gate checker) has one raised by the task's member instead.
 		const context = this.sessionContext();
@@ -2808,16 +2853,18 @@ export class TellService {
 			throw new Error(
 				'--reversible (with --undo <how>) or --irreversible is required: whether what "yes" does can be undone. An irreversible one (force-push, delete, publish) is shown prominently and may not overlap any other open question.',
 			);
-		// Only what the person must own: an irreversible act, or whether a
-		// deliverable is done. Anything else is decided, not asked.
+		// Only what the person must own or alone can do: an irreversible act,
+		// whether a deliverable is done, or a credential or secret only they
+		// have. Anything else is decided, not asked.
 		if (
 			workerId === undefined &&
 			command.reversible &&
 			command.review !== true &&
+			command.secret !== true &&
 			!command.title.startsWith(REQUEST_PREFIX)
 		)
 			throw new Error(
-				"only an --irreversible question or a completion --review is escalated to the person. Anything that can be undone is yours: decide it as the person would (decisions search for their decisions first) and act; the person corrects it if it was wrong.",
+				"only an --irreversible question, a completion --review or a request for a credential or secret only the person has (--secret) is escalated to the person. Anything that can be undone is yours: decide it as the person would (decisions search for their decisions first) and act; the person corrects it if it was wrong.",
 			);
 		const links = await this.checkedLinks(command.links, command.body);
 		const attachments = this.attachedFiles(command.attachments);
@@ -2829,7 +2876,9 @@ export class TellService {
 			options:
 				command.review === true && command.options.length === 0
 					? REVIEW_OPTIONS
-					: command.options,
+					: command.secret === true && command.options.length === 0
+						? SECRET_OPTIONS
+						: command.options,
 			links,
 			...labelsFor(command.links, links, command.linkLabels),
 			...(attachments.length === 0 ? {} : { attachments }),
@@ -2854,6 +2903,7 @@ export class TellService {
 				? {}
 				: { raisedBy: this.caller.agentId }),
 			...(command.review === true ? { review: true as const } : {}),
+			...(command.secret === true ? { secret: true as const } : {}),
 			...(workerId === undefined ? {} : { screeningBy: workerId }),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
@@ -2876,6 +2926,9 @@ export class TellService {
 				`Asked !${String(made.id)} 「${made.title}」 on %${String(task.id)}:${merged} the task is 回答待ち until the person answers. Wait for the answer; never go ahead on this decision without it. A follow-up question is a new escalation.` +
 				(command.review === true
 					? " A review: on 完了, task done; on 直してほしい, have it fixed and raise a new review (--review) of the result."
+					: "") +
+				(command.secret === true
+					? " A request for a secret: once they say it is done, check yourself that it works (without printing the secret), then go on."
 					: "") +
 				releasedGateWords(made) +
 				attachedWords(attachments) +
@@ -7616,11 +7669,19 @@ export function cardTreeWords(task: TaskWire): string {
 	return `\n${lines.join("\n")}${task.cardsHold === undefined ? "" : `\n待機: ${task.cardsHold}`}`;
 }
 
+/** What `cardNeeds` asks `readCards` for. */
+type CardsRequest = NonNullable<ReturnType<typeof cardNeeds>>;
+
 /**
  * The cards `command` needs the facts of (`readCards`): the gate rule's
  * tasks (a gate made, or put before work; `sure` runs it again), the tasks
  * a link, unlink or relation changes the tree and lane set of, with the
  * links about to be linked, and `task show`'s card tree. Undefined: none.
+ * `fresh`: the commands that may refuse by a card's state or lane (`task
+ * done`, `task drop`, the gate rule): when one is refused (`CardStateRefusal`)
+ * the cards of the tasks it names are read again from GitHub and it is
+ * judged once more (`executeJudged`), so the cache lagging behind GitHub
+ * never refuses what GitHub allows.
  * `task plan` is not here: it would read every unread card of every task
  * (it shows 「カード未読」 instead).
  */
@@ -7629,6 +7690,7 @@ export function cardNeeds(command: TellCommand):
 			readonly operation: string;
 			readonly tasks?: readonly number[];
 			readonly links?: readonly string[];
+			readonly fresh?: true;
 	  }
 	| undefined {
 	const tasksOf = (refs: readonly NodeRef[] | undefined) =>
@@ -7637,7 +7699,11 @@ export function cardNeeds(command: TellCommand):
 			.map((ref) => Number(ref.slice(1)));
 	switch (command.verb) {
 		case "task-gate-new":
-			return { operation: "task gate new", tasks: tasksOf(command.before) };
+			return {
+				operation: "task gate new",
+				tasks: tasksOf(command.before),
+				fresh: true,
+			};
 		case "task-after":
 		case "task-before":
 			return command.remove === true
@@ -7645,6 +7711,7 @@ export function cardNeeds(command: TellCommand):
 				: {
 						operation: command.verb.replace("-", " "),
 						tasks: [command.id, ...tasksOf(command.refs)],
+						fresh: true,
 					};
 		case "task-new":
 			return command.links.length === 0
@@ -7662,6 +7729,13 @@ export function cardNeeds(command: TellCommand):
 			};
 		case "task-unlink":
 			return { operation: "task unlink", tasks: [command.id] };
+		case "task-done":
+		case "task-drop":
+			return {
+				operation: command.verb.replace("-", " "),
+				tasks: [command.id],
+				fresh: true,
+			};
 		case "task-show":
 			return { operation: "task show", tasks: [command.id] };
 		default:

@@ -1,14 +1,16 @@
 /**
  * Where everything on the Editor page goes (`docs/editor.md` "Buffers,
- * windows, tab pages", "The command line, messages and status lines"):
- * pure, from the session and the page's size, so the one layout owner
- * inside the page is this function and `layoutRects`.
+ * windows, tab pages", "The chrome";
+ * decision 9): pure, from the session and the page's size, so the one
+ * layout owner inside the page is this function and `layoutRects`.
  *
- * Top to bottom: the tab line (only with two or more tab pages, Vim's
- * 'showtabline' 1), the current tab page's windows as `layoutRects` lays
- * them, each with its status line under it and a one-pixel separator on its
- * right unless it is at the area's right edge, and the command line row at
- * the bottom (messages show there too).
+ * Laid as VS Code lays its editor area: the tab strip on top (always, one
+ * tab per tab page), the current tab page's windows as `layoutRects` lays
+ * them, and the status bar along the bottom. With two or more windows in
+ * the tab page each has a slim title above it (its file, as a breadcrumb)
+ * and a one-pixel separator on its right unless it is at the area's right
+ * edge; a lone window has neither. The command input, the notifications
+ * and the panel float over the windows (`Chrome.tsx`).
  */
 
 import type { Mode } from "../core/types";
@@ -25,36 +27,37 @@ import {
 import { tabLabel } from "../session/tabs";
 import { windowsOf } from "../session/layout";
 
-export const TAB_LINE_HEIGHT = 26;
-export const STATUS_LINE_HEIGHT = 22;
-export const COMMAND_LINE_HEIGHT = 22;
+export const TAB_STRIP_HEIGHT = 35;
+export const WINDOW_TITLE_HEIGHT = 22;
+export const STATUS_BAR_HEIGHT = 22;
 export const SEPARATOR_WIDTH = 1;
 
 export interface WindowFrame {
   readonly window: WindowId;
   /** The Monaco editor. */
   readonly editor: Rect;
-  readonly status: Rect;
+  /** Its title above it, when the tab page has more than one window. */
+  readonly title?: Rect;
   /** The vertical separator right of it, when a window is there. */
   readonly separator?: Rect;
   readonly current: boolean;
 }
 
 export interface PageFrames {
-  /** The whole page (the pager lies over its bottom). */
+  /** The whole page. */
   readonly page: Rect;
-  readonly tabLine?: Rect;
+  readonly tabStrip: Rect;
   /** Where the windows are laid (Wave P's file tree takes from the page's left). */
   readonly windowArea: Rect;
   readonly windows: readonly WindowFrame[];
-  readonly commandLine: Rect;
+  readonly statusBar: Rect;
 }
 
 /** The page's frames in `page` (its own box, or less of it). */
 export function pageFrames(session: Session, page: Rect): PageFrames {
-  const tabs = session.tabPages.length > 1;
-  const top = page.y + (tabs ? TAB_LINE_HEIGHT : 0);
-  const bottom = Math.max(top, page.y + page.height - COMMAND_LINE_HEIGHT);
+  const stripHeight = Math.min(TAB_STRIP_HEIGHT, page.height);
+  const top = page.y + stripHeight;
+  const bottom = Math.max(top, page.y + page.height - STATUS_BAR_HEIGHT);
   const windowArea: Rect = {
     x: page.x,
     y: top,
@@ -65,20 +68,24 @@ export function pageFrames(session: Session, page: Rect): PageFrames {
   const current = currentWindowId(session);
   const rects = layoutRects(tab.layout, windowArea);
   const right = windowArea.x + windowArea.width;
-  const windows = windowsOf(tab.layout).map((window): WindowFrame => {
+  const ids = windowsOf(tab.layout);
+  const titled = ids.length > 1;
+  const windows = ids.map((window): WindowFrame => {
     const r = rects.get(window) as Rect;
     const edge = r.x + r.width >= right;
     const width = Math.max(0, r.width - (edge ? 0 : SEPARATOR_WIDTH));
-    const statusHeight = Math.min(STATUS_LINE_HEIGHT, r.height);
+    const titleHeight = titled ? Math.min(WINDOW_TITLE_HEIGHT, r.height) : 0;
     return {
       window,
-      editor: { x: r.x, y: r.y, width, height: r.height - statusHeight },
-      status: {
+      editor: {
         x: r.x,
-        y: r.y + r.height - statusHeight,
+        y: r.y + titleHeight,
         width,
-        height: statusHeight,
+        height: r.height - titleHeight,
       },
+      ...(titled
+        ? { title: { x: r.x, y: r.y, width, height: titleHeight } }
+        : {}),
       ...(edge
         ? {}
         : {
@@ -94,19 +101,10 @@ export function pageFrames(session: Session, page: Rect): PageFrames {
   });
   return {
     page,
-    ...(tabs
-      ? {
-          tabLine: {
-            x: page.x,
-            y: page.y,
-            width: page.width,
-            height: TAB_LINE_HEIGHT,
-          },
-        }
-      : {}),
+    tabStrip: { x: page.x, y: page.y, width: page.width, height: stripHeight },
     windowArea,
     windows,
-    commandLine: {
+    statusBar: {
       x: page.x,
       y: bottom,
       width: page.width,
@@ -115,22 +113,20 @@ export function pageFrames(session: Session, page: Rect): PageFrames {
   };
 }
 
-/** One label of the tab line. */
+/** One tab of the tab strip: a tab page. */
 export interface TabLineItem {
   readonly index: number;
+  /** Its current window's buffer, as the session names it (`src/a.ts`). */
   readonly label: string;
-  /** Windows in the tab page, shown when more than one (Vim's tab label). */
+  /** Windows in the tab page. */
   readonly windows: number;
   /** Some window of the tab page shows a modified buffer. */
   readonly modified: boolean;
   readonly current: boolean;
 }
 
-/** The tab line, or `undefined` with one tab page ('showtabline' 1). */
-export function tabLineItems(
-  session: Session,
-): readonly TabLineItem[] | undefined {
-  if (session.tabPages.length < 2) return undefined;
+/** The tab strip's tabs, one per tab page (drawn with one tab page too, as VS Code's). */
+export function tabLineItems(session: Session): readonly TabLineItem[] {
   return session.tabPages.map((tab, index) => {
     const windows = windowsOf(tab.layout);
     return {
@@ -155,24 +151,29 @@ export interface WindowState {
 }
 
 export interface StatusLine {
+  /** The buffer's name (`src/a.ts`, `[No Name]`). */
   readonly name: string;
+  readonly modified: boolean;
+  /** What else is true of it, in words: `Read-only`, `Conflict`. */
   readonly flags: readonly string[];
-  /** Empty in normal mode. */
+  /** The mode's name (`Normal`, `Insert`, `Visual Line`). */
   readonly mode: string;
+  /** `3 cursors`, with more than one. */
   readonly cursors?: string;
+  /** `Ln 4, Col 2`. */
   readonly position: string;
 }
 
 const MODE_NAMES: Readonly<Record<Mode, string>> = {
-  normal: "",
-  insert: "INSERT",
-  replace: "REPLACE",
-  visual: "VISUAL",
-  visualLine: "VISUAL LINE",
-  visualBlock: "VISUAL BLOCK",
+  normal: "Normal",
+  insert: "Insert",
+  replace: "Replace",
+  visual: "Visual",
+  visualLine: "Visual Line",
+  visualBlock: "Visual Block",
 };
 
-/** A window's status line: the buffer name, `[+]` `[RO]` `[conflict]`, the mode, the cursors, line:col. */
+/** What the status bar and a window's title say of a window: its buffer, its mode, its cursors. */
 export function statusLine(
   session: Session,
   window: WindowId,
@@ -180,17 +181,31 @@ export function statusLine(
 ): StatusLine {
   const entry = bufferOf(session, windowOf(session, window).buffer);
   const flags = [
-    ...(entry.modified ? ["[+]"] : []),
-    ...(entry.readOnly === true ? ["[RO]"] : []),
-    ...(entry.conflict ? ["[conflict]"] : []),
+    ...(entry.readOnly === true ? ["Read-only"] : []),
+    ...(entry.conflict ? ["Conflict"] : []),
   ];
   return {
     name: bufferName(session, entry),
+    modified: entry.modified,
     flags,
     mode: MODE_NAMES[state.mode],
     ...(state.cursors > 1
       ? { cursors: `${String(state.cursors)} cursors` }
       : {}),
-    position: `${String(state.line)}:${String(state.column)}`,
+    position: `Ln ${String(state.line)}, Col ${String(state.column)}`,
   };
+}
+
+/** What the status bar says besides the current window's `StatusLine` (VS Code's right-hand items). */
+export interface StatusBar extends StatusLine {
+  /** The language's name (`TypeScript`, `Plain Text`). */
+  readonly language: string;
+  /** `Spaces: 2` or `Tab Size: 4`. */
+  readonly indent: string;
+  /** `UTF-8` (decision 5). */
+  readonly encoding: string;
+  /** `LF` or `CRLF`. */
+  readonly eol: string;
+  /** `Recording @q` while a macro is recorded. */
+  readonly recording?: string;
 }

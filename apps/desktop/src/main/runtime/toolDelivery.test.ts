@@ -104,9 +104,13 @@ describe("how a tool is installed and asked", () => {
 		expect(toolInstallDirectory(".devhub-server", "bash")).toBe(
 			".devhub-server/bash",
 		);
+		expect(toolInstallDirectory(".devhub-server", "rg")).toBe(
+			".devhub-server/rg",
+		);
 	});
 
-	it("finds each binary in bin/", () => {
+	it("finds rg at the top of its archive, the rest in bin/", () => {
+		expect(toolBinaryPath("rg")).toBe("rg");
 		expect(toolBinaryPath("bash")).toBe("bin/bash");
 		expect(toolBinaryPath("tmux")).toBe("bin/tmux");
 	});
@@ -114,6 +118,7 @@ describe("how a tool is installed and asked", () => {
 	it("asks each binary for its version the way that binary answers", () => {
 		expect(toolVersionArgument("tmux")).toBe("-V");
 		expect(toolVersionArgument("bash")).toBe("--version");
+		expect(toolVersionArgument("rg")).toBe("--version");
 		expect(toolVersionArgument("devhub")).toBe("--help");
 	});
 });
@@ -132,7 +137,7 @@ describe("this build's out/host-tools", () => {
 			const manifest = JSON.parse(
 				readFileSync(manifestPath, "utf8"),
 			) as HostToolsManifest;
-			const tools: HostTool[] = ["tmux", "bash"];
+			const tools: HostTool[] = ["tmux", "bash", "rg"];
 			expect(Object.keys(manifest.tools).sort()).toEqual([...tools].sort());
 			for (const tool of tools) {
 				const entry = manifest.tools[tool];

@@ -215,8 +215,16 @@ describe(". with N cursors", () => {
   });
 });
 
-describe(". cases that wait on a fix elsewhere", () => {
-  it.todo(
-    "A<C-w>X<Esc>j. on 'foo bar' / 'baz qux' (wants 'foo X' / 'baz X'): replaying <C-w> throws 'cursor 0: column 8 is not in 1..5' (A6's insert CTRL-W under replay)",
-  );
+describe(". of an insert that deleted with CTRL-W", () => {
+  it("A<C-w>X<Esc>j. deletes the word before the line's end there too", () => {
+    vim("|foo bar\nbaz qux").keys("A<C-w>X<Esc>j.").is("foo X\nbaz |X");
+  });
+
+  it("N cursors", () => {
+    vim("|foo bar\n|baz qux\nab cd\nef gh")
+      .keys("A<C-w>X<Esc>")
+      .is("foo |X\nbaz |X\nab cd\nef gh")
+      .keys("jj.")
+      .is("foo X\nbaz X\nab |X\nef |X");
+  });
 });

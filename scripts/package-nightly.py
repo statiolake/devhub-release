@@ -35,10 +35,11 @@ about and Node's own resolver finds every dependency in every process.
 
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
 `out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
-in), `out/tmux/` (the tmux DevHub runs) and `out/host-tools/` (every Linux
-host's tools, as tarballs) travel inside `out/`. `build:binaries`
-(`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, tmux and host
-tools there, from the pinned tools release.
+in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
+DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs)
+travel inside `out/`. `build:binaries`
+(`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, ripgrep, tmux and
+host tools there, from the pinned tools release and ripgrep's own.
 
 Usage:
     scripts/package-nightly.py [--out-dir DIR] [--zip] [--zip-name NAME]
@@ -120,6 +121,7 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "preload" / "shell.js",
 		DESKTOP_DIR / "out" / "vt" / "ghostty-vt.wasm",
 		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
+		DESKTOP_DIR / "out" / "rg" / "rg",
 		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
 		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
 		DESKTOP_DIR / "out" / "host-tools" / "manifest.json",
@@ -427,6 +429,13 @@ def sign_bash(app: Path) -> None:
 	print(f"    signed, {program.stat().st_size / 1e6:.1f} MB")
 
 
+def sign_rg(app: Path) -> None:
+	"""Sign the ripgrep in `out/rg` as bash is signed."""
+	program = app / "Contents" / "Resources" / "app" / "out" / "rg" / "rg"
+	run(["codesign", "--force", "--sign", "-", str(program)])
+	print(f"    signed, {program.stat().st_size / 1e6:.1f} MB")
+
+
 def sign_tmux(app: Path) -> None:
 	"""Sign the tmux in `out/tmux` the way bash is signed: a Mach-O under
 	Resources, sealed by the bundle's signature and not signed as code."""
@@ -540,6 +549,8 @@ def main() -> int:
 
 	step("bash")
 	sign_bash(app)
+	step("ripgrep")
+	sign_rg(app)
 	step("tmux")
 	sign_tmux(app)
 

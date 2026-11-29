@@ -10,6 +10,8 @@
  * - **bash**, the shell every Claude Agent on the host runs in
  *   (`CLAUDE_CODE_SHELL`), whatever bash or zsh the host has of its own
  *   (`scripts/build_bash.py`, `agentShell.ts`).
+ * - **rg**, ripgrep, which the Editor's search runs on the Workspace's
+ *   machine (`editorHost/search.ts`): ripgrep's own static musl release.
  * - **devhub**, the `devhub` command (`cli/`, Go, `docs/devhub-cli.md`),
  *   built with the app (`bundledTool.ts`).
  *
@@ -18,8 +20,9 @@
  * architecture, checks its sha256 against `product.json`, and leaves each
  * tool's tarball, still compressed, in `out/host-tools/<os>-<arch>/`, with
  * `out/host-tools/manifest.json` naming them. tmux and bash come from
- * DevHub's own tools release (`scripts/build_tools.py`). On a host, the tarball is sent as bytes over the connection that
- * is already open, to the stdin of a `tar`. Neither this Mac nor the host
+ * DevHub's own tools release (`scripts/build_tools.py`) and rg from
+ * ripgrep's. On a host, the tarball is sent as bytes over the connection
+ * that is already open, to the stdin of a `tar`. Neither this Mac nor the host
  * reaches the internet for it. A NAS behind a firewall has no route to
  * github.com, and DevHub on a laptop with no network still connects to the
  * host on the next desk.
@@ -31,7 +34,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** What DevHub delivers. The name is the binary's. */
-export type HostTool = "tmux" | "bash" | "devhub";
+export type HostTool = "tmux" | "bash" | "devhub" | "rg";
 
 /** Where one tool comes from, as far as a `Runtime` is concerned. */
 export interface ToolDelivery {
@@ -78,9 +81,14 @@ export function toolInstallDirectory(
 	return `${serverDataFolderName}/${tool}`;
 }
 
-/** Where a tool's binary is in its unpacked archive: `bin/<tool>`. */
+/**
+ * Where a tool's binary is in its unpacked archive: `bin/<tool>`, except
+ * ripgrep's archive, which puts it at the top. The app build checks every
+ * bundled tarball has it there (`fetch-binaries.mjs`, the manifest's
+ * `binary`).
+ */
 export function toolBinaryPath(tool: HostTool): string {
-	return `bin/${tool}`;
+	return tool === "rg" ? tool : `bin/${tool}`;
 }
 
 /**

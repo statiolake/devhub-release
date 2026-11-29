@@ -325,6 +325,8 @@ export const edit = defineEx({
       reedit(ctx, command, state);
       return;
     }
+    // A jump (Vim's setpcmark): `CTRL-O` comes back.
+    ctx.markJump();
     ctx.session.apply(openPath(state, { path }));
   },
 });

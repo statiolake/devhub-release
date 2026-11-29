@@ -87,7 +87,7 @@ export const INJECTED_TEXTS = {
     about:
       "to the member that last worked on a task that stands still with no escalation",
     placeholders: ["TASK", "TITLE"],
-    text: "%{TASK}「{TITLE}」が止まったままで、エスカレーションが出ていません。成果物ができていれば完了報告 (escalation new --review)、取り返しのつかない判断が要るならそのエスカレーションを上げてください。続きがあれば続けてください。",
+    text: "%{TASK}「{TITLE}」が止まったままで、エスカレーションが出ていません。成果物ができていれば完了報告 (escalation new --review)、取り返しのつかない判断が要るならそのエスカレーションを、マスターしか持っていない認証情報・機密情報が要るなら依頼 (escalation new --secret) を上げてください。続きがあれば続けてください。",
   },
   screening: {
     about: "to the leader: a member raised an escalation",

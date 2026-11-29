@@ -991,7 +991,7 @@
 }
 
 .chord-help-keys kbd {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
   font-size: 11px;

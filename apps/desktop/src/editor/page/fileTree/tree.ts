@@ -34,11 +34,13 @@ import type {
 } from "../../../ipc/contract";
 import type { Key } from "../../core/types";
 import {
+  currentWindowId,
   normalisePath,
   withBuffer,
   ok,
   type Session,
   type Step,
+  type WindowId,
 } from "../../session/model";
 import { openPath } from "../../session/open";
 import {
@@ -78,6 +80,10 @@ export interface TreeEditor {
   focus(): void;
   /** A message in the message row. */
   say(text: string, error: boolean): void;
+  /** An open is a jump of `window`'s (`CTRL-O` comes back). */
+  markJump(window: WindowId): void;
+  /** A question (`:s///c`) or a shell command waits for the editor's key: the tree takes none. */
+  waitsForKey(): boolean;
 }
 
 export const DEFAULT_WIDTH = 240;
@@ -211,6 +217,12 @@ export class FileTree {
 
   /** The pane or its field took or lost the focus (`FileTree.tsx`). */
   setFocused(focused: boolean): void {
+    // A click into the pane while the editor waits for its key: the
+    // focus goes back, the key is still the editor's.
+    if (focused && this.editor.waitsForKey()) {
+      this.editor.focus();
+      return;
+    }
     if (this.focusedNow === focused) return;
     this.focusedNow = focused;
     this.changed();
@@ -257,6 +269,7 @@ export class FileTree {
    * directory opens or closes, a file opens and the tree keeps the keys.
    */
   clickRow(path: string): void {
+    if (this.editor.waitsForKey()) return;
     this.state = { ...this.state, cursor: path };
     const row = treeRows(this.state).find((one) => one.path === path);
     this.changed();
@@ -268,6 +281,7 @@ export class FileTree {
 
   /** A row was double-clicked: a file opens and its window has the keys. */
   openRow(path: string): void {
+    if (this.editor.waitsForKey()) return;
     const row = treeRows(this.state).find((one) => one.path === path);
     if (row !== undefined && !row.directory) this.editor.focus();
   }
@@ -360,6 +374,7 @@ export class FileTree {
       this.editor.say(step.error, true);
       return;
     }
+    this.editor.markJump(currentWindowId(this.editor.session));
     this.editor.apply(step);
     if (focus) this.editor.focus();
   }

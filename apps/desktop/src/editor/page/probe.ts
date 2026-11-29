@@ -142,6 +142,13 @@ export function installProbe(options: ProbeOptions): void {
     modelOptions: (o: monaco.editor.ITextModelUpdateOptions) => {
       m().model.updateOptions(o);
     },
+    /** One of the current editor's options, by its `EditorOption` name (`lineNumbers`, `wordWrap`). */
+    editorOption: (name: keyof typeof monaco.editor.EditorOption) =>
+      JSON.parse(
+        JSON.stringify(
+          m().editor.getOption(monaco.editor.EditorOption[name]) ?? null,
+        ),
+      ) as unknown,
     updateOptions: (o: monaco.editor.IEditorOptions) => {
       m().editor.updateOptions(o);
     },
@@ -306,12 +313,16 @@ export function installProbe(options: ProbeOptions): void {
         value: c.mountedWindows().get(frame.window)?.model.getValue(),
       })),
     tabs: () => c.chrome().tabs,
-    /** The command line row: the line being typed (with its caret and focus), or the message shown. */
+    /** The command input: the line being typed (with its caret and focus), and the message shown. */
     cmdline: () => {
       const input = page.querySelector<HTMLInputElement>(
         "input.devhub-editor-cmdline-input",
       );
-      const row = page.querySelector<HTMLElement>(".devhub-editor-cmdline");
+      // the message shown: an error's notification, else the status bar's
+      const row =
+        page.querySelector<HTMLElement>(
+          ".devhub-editor-notification.devhub-editor-message",
+        ) ?? page.querySelector<HTMLElement>(".devhub-editor-message");
       return {
         awaited: c.chrome().awaited ?? null,
         value: input?.value ?? null,
@@ -321,13 +332,18 @@ export function installProbe(options: ProbeOptions): void {
         error: row?.hasAttribute("data-error") ?? false,
       };
     },
-    /** The pager: its lines on screen, its prompt, and whether it has the keys. */
+    /** The panel: its title, a table's columns, its lines (a row's cells joined by tabs) on screen, where it is, and whether it has the keys. */
     pager: () => {
       const el = page.querySelector<HTMLElement>(".devhub-editor-pager");
       if (!el) return null;
       return {
+        title: el.querySelector(".devhub-editor-panel-title")?.textContent,
+        columns: [...el.querySelectorAll("th")].map((th) => th.textContent),
         lines: [...el.querySelectorAll(".devhub-editor-pager-line")].map(
-          (line) => line.textContent,
+          (line) =>
+            line instanceof HTMLTableRowElement
+              ? [...line.cells].map((cell) => cell.textContent).join("\t")
+              : line.textContent,
         ),
         prompt: el.querySelector(".devhub-editor-pager-prompt")?.textContent,
         focused: document.activeElement === el,
@@ -351,7 +367,7 @@ export function installProbe(options: ProbeOptions): void {
         const info = mounted?.editor.getLayoutInfo();
         return {
           frame: frame.editor,
-          status: frame.status,
+          title: frame.title ?? null,
           host: rect(mounted?.host),
           monaco: rect(mounted?.host.querySelector(".monaco-editor")),
           layout: info ? { width: info.width, height: info.height } : null,

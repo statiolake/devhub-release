@@ -88,6 +88,8 @@ export interface RuntimeProfile {
 	 * for the same reasons.
 	 */
 	readonly devhub: ToolDelivery;
+	/** The ripgrep the Editor's search runs on a host, beside `tmux`. */
+	readonly rg: ToolDelivery;
 }
 
 let profile: RuntimeProfile | undefined;
@@ -151,6 +153,7 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 				tmux: profile.tmux,
 				bash: profile.bash,
 				devhub: profile.devhub,
+				rg: profile.rg,
 				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});

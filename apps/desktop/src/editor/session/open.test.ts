@@ -77,3 +77,13 @@ describe("session openPath", () => {
     expect(currentWindow(s).id).toBe(2);
   });
 });
+
+describe("openPath's at", () => {
+  it("is a placeCursor effect too, for the window that already shows the file", () => {
+    let s = emptySession("/work").session;
+    s = openPath(s, { path: "a" }).session;
+    const at = { lineNumber: 4, column: 2 };
+    const step = openPath(s, { path: "a", at });
+    expect(step.effects).toEqual([{ type: "placeCursor", window: 1, at }]);
+  });
+});

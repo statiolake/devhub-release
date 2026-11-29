@@ -56,7 +56,7 @@ export interface EngineSettings {
 
 /** What a conversation is made of, as main knows it when it opens one. */
 export interface OpenSpec {
-	readonly kind: "claude" | "codex" | "opencode";
+	readonly kind: "claude" | "codex" | "opencode" | "cursor";
 	/** Names this boot of DevHub in the adapters' control requests. */
 	readonly bootId: string;
 	readonly cwd: string;
@@ -83,7 +83,7 @@ export interface OpenSpec {
 
 /** The profile a host's CLI is composed from (`guiAgentCli`), as data. */
 export interface CliProfile {
-	readonly kind: "claude" | "codex" | "opencode";
+	readonly kind: "claude" | "codex" | "opencode" | "cursor";
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly env: readonly (readonly [string, string])[];

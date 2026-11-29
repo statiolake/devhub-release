@@ -20,6 +20,23 @@ describe(":reg and :di", () => {
     );
   });
 
+  it("is a table: the name and the contents monospace, the type in words", () => {
+    const v = vim("|a b\nc").keys('"ayw:reg a<CR>');
+    expect(v.engine.message?.table).toEqual({
+      title: "Registers",
+      columns: [{ label: "Name" }, { label: "Type" }, { label: "Content" }],
+      rows: [
+        {
+          cells: [
+            { text: '"a', mono: true },
+            { text: "characters", dim: true },
+            { text: "a ", mono: true },
+          ],
+        },
+      ],
+    });
+  });
+
   it("only the names given", () => {
     const v = vim("|a\tb").keys('"ayy:di a<CR>');
     expect(text(v)).toBe('Type Name Content\n  l  "a   a^Ib^J');
@@ -31,6 +48,20 @@ describe(":marks", () => {
     const v = vim("a\n  |bc").keys("lma:marks<CR>");
     expect(text(v)).toContain("mark line  col file/text");
     expect(text(v)).toContain(" a      2    3 bc");
+  });
+
+  it("is a table, the line's text monospace", () => {
+    const v = vim("a\n  |bc").keys("lma:marks a<CR>");
+    expect(v.engine.message?.table?.rows).toEqual([
+      {
+        cells: [
+          { text: "a", mono: true },
+          "2",
+          "3",
+          { text: "bc", mono: true },
+        ],
+      },
+    ]);
   });
 
   it("filters, and says when none match", () => {

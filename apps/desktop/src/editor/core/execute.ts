@@ -55,6 +55,7 @@ import { lastSearch, searchHistory } from "./search";
 import { exHistory, type CmdlineEnv } from "./cmdline";
 import { OptionStore } from "./optionStore";
 import { RegisterStore, type ClipboardPort } from "./registers";
+import type { Table } from "./table";
 import type { Command, Forced, ObjectKind, Target } from "./parser";
 import type { MotionEntry, Registry } from "./registry";
 import {
@@ -174,6 +175,8 @@ export interface Services {
   readonly options: OptionStore;
   readonly state: StateStore;
   readonly hub: EditorHub;
+  /** The session's window this engine is (its window options); 0 without one. */
+  readonly window: number;
   /** The editor's session (`ChangeContext.session`), when the engine has one. */
   readonly session?: SessionHost;
   /** The shell (`ExContext.shell`), when the engine has one. */
@@ -278,10 +281,14 @@ class Run
   }
 
   option<T extends OptionValue>(ref: OptionRef<T>): T {
-    return this.services.options.get(ref.name, this.core.buffer) as T;
+    return this.services.options.get(
+      ref.name,
+      this.core.buffer,
+      this.services.window,
+    ) as T;
   }
   get options(): OptionsPort {
-    const { registry, options } = this.services;
+    const { registry, options, window } = this.services;
     const buffer = this.core.buffer;
     const known = (name: string) => {
       const entry = registry.option(name);
@@ -291,12 +298,13 @@ class Run
     return {
       find: (name) => registry.option(name),
       list: () => registry.options(),
-      get: (name) => options.get(known(name).name, buffer),
+      get: (name) => options.get(known(name).name, buffer, window),
       isDefault: (name) => {
         const entry = known(name);
-        return options.get(entry.name, buffer) === entry.default;
+        return options.get(entry.name, buffer, window) === entry.default;
       },
-      set: (name, value) => options.set(known(name).name, value, buffer),
+      set: (name, value) =>
+        options.set(known(name).name, value, buffer, window),
     };
   }
   get<T>(ref: StateRef<T>): T {
@@ -307,6 +315,12 @@ class Run
   }
   message(text: string): void {
     this.core.setMessage({ text, error: false });
+  }
+  table(table: Table, text: string): void {
+    this.core.setMessage({ text, error: false, table });
+  }
+  output(text: string): void {
+    this.core.setMessage({ text, error: false, output: true });
   }
   error(text: string): void {
     this.core.setMessage({ text, error: true });
@@ -1201,7 +1215,7 @@ function hookContext(core: EngineCore, services: Services): HookContext {
     mode: core.mode,
     cursors: core.cursors,
     option: <T extends OptionValue>(ref: OptionRef<T>) =>
-      services.options.get(ref.name, core.buffer) as T,
+      services.options.get(ref.name, core.buffer, services.window) as T,
     get: <T>(ref: StateRef<T>) => services.state.get(ref, core.buffer.id),
     set: <T>(ref: StateRef<T>, value: T) =>
       services.state.set(ref, core.buffer.id, value),
@@ -1228,6 +1242,8 @@ export interface CreateEngine {
    * mounted for it); without it they stay in this engine.
    */
   readonly elsewhere?: () => ServicesHandoff;
+  /** The session's window this engine is: its window options (default 0). */
+  readonly window?: number;
   /**
    * The stores the engines of one editor share (the page's windows: a yank
    * in one is put in another, an option set in one holds in all). Without
@@ -1283,6 +1299,7 @@ export function createEngine(init: CreateEngine): {
     session: init.session,
     shell: init.shell,
     elsewhere: init.elsewhere,
+    window: init.window ?? 0,
   };
   const hear = (event: HookEvent) => {
     const core = wired.core;
@@ -1299,7 +1316,7 @@ export function createEngine(init: CreateEngine): {
       services.hub.during(c, () => execute(command, c, services)),
     option: (name) =>
       services.options.has(name)
-        ? services.options.get(name, init.buffer)
+        ? services.options.get(name, init.buffer, services.window)
         : undefined,
     cursors: init.cursors,
     mode: init.mode,

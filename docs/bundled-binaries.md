@@ -5,7 +5,7 @@ whatever happens to be installed on this Mac or on a host. Not node, not bash,
 not tmux.** (「すべて同梱のバイナリを優先。個別のインストールされた環境依存のものをつかわないでね、nodeやbashすらも」)
 
 A program DevHub carries is always named by a path DevHub computed —
-`bundledBash()`, `Runtime.tmuxProgram()`, an installed
+`bundledBash()`, `Runtime.tmuxProgram()`, `Runtime.rgProgram()`, an installed
 tool's `program`, `process.execPath` — never by a bare name looked up on a
 PATH. What is left is named by a literal, and every such literal is either the
 operating system's (the POSIX bootstrap and base utilities, macOS's own tools)
@@ -15,7 +15,7 @@ scans the runtime sources for every literal program in an `argv`, a `file`, a
 `spawn`/`execFile`, an array that starts a `-c`, and a script's `#!`, and fails
 on one that is not on its list with a reason; it also fails on any
 `/usr/bin/env` lookup and on a script that starts `sh`, `bash`, `node`, `tmux`,
-`nvim`, `python`, `perl` or `ruby` by name.
+`rg`, `python`, `perl` or `ruby` by name.
 
 ## What DevHub carries
 
@@ -24,6 +24,7 @@ on one that is not on its list with a reason; it also fails on any
 | Electron 43.7.7 (its Node runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer as `ELECTRON_RUN_AS_NODE=1`) | the app | — |
 | bash 5.3.20 | `out/bash`: DevHub's tools release (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl) |
 | tmux 3.7c | `out/tmux`: DevHub's tools release (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl) |
+| ripgrep 15.2.0 (the Editor's search, `main/editorHost/search.ts`) | `out/rg/rg`: ripgrep's own release (Apple Silicon build), signed by packaging; `Runtime.rgProgram()`, `runtime/bundledRg.ts` | delivered from `out/host-tools`, `~/.devhub-server/rg/<v>/rg` (ripgrep's static musl build) |
 | the `devhub` command (Go) | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher | delivered, `~/.devhub-server/devhub/<digest>` |
 | libghostty-vt | `out/vt/ghostty-vt.wasm` | — |
 | node-pty | its N-API prebuild in `node_modules` | — |
@@ -50,6 +51,15 @@ the speech model, below.
   not from the URL: it needs the `gh` CLI, logged in (`gh auth login`) or
   with `GH_TOKEN` set, and ends with the reason when it is not. It never
   falls back to an anonymous download.
+- **ripgrep, from upstream.** ripgrep publishes exactly what DevHub needs
+  (a static musl build for each Linux architecture and one for Apple
+  Silicon, with checksums), so it is pinned from its own release
+  (`rgVersion`, `rgDownloadUrls`, `rgDownloadSha256` in `product.json`) and
+  downloaded by `build:binaries` like the tools release, with retries
+  (`scripts/download.mjs`). Its archive puts the binary at the top
+  (`toolBinaryPath("rg")` is `rg`, not `bin/rg`). The Editor's search runs
+  this one and nothing on the PATH: if a build has none, the search says so
+  (`bundledRgMissing`) instead of looking further.
 - **For the oldest CPU of each architecture.** A Linux binary goes to
   whatever host the person has, an old NAS included, so tmux and bash are
   compiled for baseline x86-64 (`-march=x86-64 -mtune=generic`: SSE2, no
@@ -62,9 +72,10 @@ the speech model, below.
   under `qemu-x86_64 -cpu qemu64` / `qemu-aarch64 -cpu cortex-a53` or that
   holds any AVX/BMI or LSE instruction (`check_baseline_cpu.py --disasm`).
   CI starts every upstream host tool the same way on each architecture's
-  own runner (`ci.yml`, `baseline-cpu`). (Neovim, Node, ripgrep and fd were
-  carried from upstream's releases for the Neovim DevHub used to host; they
-  went with it.)
+  own runner (`ci.yml`, `baseline-cpu`), ripgrep's static builds included.
+  (Neovim, Node and fd were carried from upstream's releases for the Neovim
+  DevHub used to host; they went with it. ripgrep stayed, for the Editor's
+  search.)
 - **The Agent SDK's Claude Code.** The Claude Agent SDK ships the Claude
   Code it drives as an optional dependency per platform
   (`@anthropic-ai/claude-agent-sdk-darwin-arm64`, `-darwin-x64`,
@@ -128,15 +139,15 @@ instead, and nothing is downloaded; packaging never bundles one.
 
 `product.json` pins every downloaded asset: `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
-(`<tool>DownloadSha256`) for `tools`, plus the
+(`<tool>DownloadSha256`) for `tools` and `rg`, plus the
 `tmuxVersion` and `bashVersion` the tools release must hold. One step,
 `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), downloads all
 of them into `~/.cache/devhub/downloads`, checks each against its pin, and
 lays out:
 
 ```
-out/tmux, out/bash               this machine's, unpacked (darwin-arm64 in the app)
-out/host-tools/linux-x64/         tmux, bash: one .tar.gz each, as published
+out/tmux, out/bash, out/rg       this machine's, unpacked (darwin-arm64 in the app)
+out/host-tools/linux-x64/         tmux, bash, rg: one .tar.gz each, as published
 out/host-tools/linux-arm64/       the same
 out/host-tools/manifest.json      per tool: version, binary path; per platform: file, sha256, directory
 ```
@@ -172,6 +183,7 @@ Every place DevHub starts a program at runtime, with its category:
 | tmux, the server and every client (node-pty, `tmux -C`, bounded commands) | `terminal/tmux.ts`, `ptyHost/`, `surfaces.ts` | bundled (`terminal/bundledTmux.ts`) / delivered, by absolute path |
 | a pane's `tmux` (typed, a binding's `run-shell`, `copy-pipe`, a popup's) | `paneTmuxScript` (`main/terminal/paneTools.ts`), first on every pane's PATH | bundled/delivered, by absolute path (`docs/terminal-mode.md`, "DevHub's tmux") |
 | a pane's `pbcopy`, `pbpaste`, `xclip`, `xsel`, `wl-copy`, `wl-paste` | `clipboardShimScript`, beside the pane's `tmux` | the `devhub` command by path (`devhub clipboard --as`); on this Mac a real tool further down the PATH (macOS's `pbcopy`) is run instead (`docs/clipboard.md`) |
+| `rg`, the Editor's file list and grep | `editorHost/search.ts` through `Runtime.rgProgram()` | bundled (`runtime/bundledRg.ts`) / delivered, by absolute path; never the PATH's |
 | the `devhub` command | the launcher (`cli/install.ts`), a host's shim (`terminal/launcher.ts`) | bundled/delivered |
 | `devhub-exec-clean`, `devhub-footprint`, `devhub-input-source`, `devhub-whisper{,-server}` | `cleanSpawn.ts`, `taskManagerReading.ts`, `inputSourceHelper.ts`, `voice/` | bundled |
 
@@ -219,9 +231,12 @@ source that names a download URL), `runtime/toolDelivery.test.ts` (the
 bundle a host is given, and this build's `out/host-tools` against
 `product.json`), `runtime/bundledBash.test.ts`
 (the bundled bash is the pinned version and is what a local Claude Agent
-gets), `runtime/agentShell.test.ts` and the host install in `ssh.test.ts`; the
+gets), `runtime/bundledRg.test.ts` (the same for ripgrep and the Editor's
+search; `editorHost/search.test.ts` runs the delivered one on the local runtime
+and a fake host, and fails over to nothing on the PATH), `runtime/agentShell.test.ts` and the host install in `ssh.test.ts`; the
 smoke test (`scripts/smoke_packaged_app.py`) requires `out/bash/bin/bash` in
-the packaged layout and runs it with an empty environment, requires every
+the packaged layout and runs it with an empty environment, and so for
+`out/rg/rg`, requires every
 host tool for both Linux architectures in `out/host-tools` and matching its
 manifest, and requires
 `out/tmux/bin/tmux`, runs it, and checks that the app's tmux server is that

@@ -105,6 +105,7 @@ import { admitOf, queueBookOf, type QueueBook } from "../../model/queueBook.js";
 import { cardsHold, cardsHoldWords } from "../../model/taskState.js";
 import type { LinkedBacklog } from "./githubItems.js";
 import {
+	itemKey,
 	Plan,
 	normalizeScope,
 	type PlanTask,
@@ -117,6 +118,7 @@ import {
 	type NodeRef,
 	type PlanEdge,
 	type Ownership,
+	CardStateRefusal,
 	PlanError,
 } from "../../model/plan.js";
 import {
@@ -621,6 +623,7 @@ export function escalationWire(one: Escalation): EscalationWire {
 		...(one.cause === undefined ? {} : { cause: one.cause }),
 		...(one.byDevhub === true ? { byDevhub: true as const } : {}),
 		...(one.review === true ? { review: true as const } : {}),
+		...(one.secret === true ? { secret: true as const } : {}),
 		...(one.screened === undefined
 			? {}
 			: { screened: { by: one.screened.by, reason: one.screened.reason } }),
@@ -2225,21 +2228,35 @@ export class OrchestratorService {
 	 * DevHub raises 「DevHub の不具合:」 for it on every open task linking it
 	 * (or `tasks`), superseding what is pending there (`#cardReadFailed`),
 	 * and this throws the reason. The observe loop never calls this.
+	 *
+	 * `fresh`, for an operation that refuses by a card's state or lane (`task
+	 * done`, `task drop`, the gate rule): the first round reads every card of
+	 * the tasks' lane sets again, read or not, so a reading that lags behind
+	 * GitHub never refuses what GitHub allows. The one path of every such
+	 * refusal; a card that cannot be read fails as above, never refused on
+	 * the old reading.
 	 */
 	async readCards(request: {
 		readonly operation: string;
 		readonly tasks?: readonly number[];
 		readonly links?: readonly string[];
+		readonly fresh?: true;
 	}): Promise<void> {
 		const read = this.ports.readCard;
-		if (read === undefined || this.ports.gateRule?.() === false) return;
+		if (
+			read === undefined ||
+			(request.fresh !== true && this.ports.gateRule?.() === false)
+		)
+			return;
 		const tried = new Set<string>();
 		// A card read may bring relations, hence new roots: a second round.
 		for (let round = 0; round < 3; round += 1) {
 			this.#takeCards();
-			const wanted = this.#unreadCards(request).filter(
-				([key]) => !tried.has(key),
-			);
+			const wanted = (
+				round === 0 && request.fresh === true
+					? this.#freshCards(request)
+					: this.#unreadCards(request)
+			).filter(([key]) => !tried.has(key));
 			if (wanted.length === 0) return;
 			for (const [key] of wanted) tried.add(key);
 			const failures: { url: string; key: string; error: unknown }[] = [];
@@ -2269,6 +2286,35 @@ export class OrchestratorService {
 		if (source === undefined) return;
 		this.#items = source.items ?? this.#items;
 		this.#onDemandFacts = source.cards ?? this.#onDemandFacts;
+	}
+
+	/** Every card of the lane sets of `request`'s open tasks, and its links: key → URL. */
+	#freshCards(request: {
+		readonly tasks?: readonly number[];
+		readonly links?: readonly string[];
+	}): [string, string][] {
+		const out = new Map<string, string>();
+		const consider = (key: string, links: readonly string[]) => {
+			if (out.has(key)) return;
+			const url =
+				links
+					.find((one) => cardKeyOf(one) === key)
+					?.trim()
+					.replace(/[#?].*$/u, "") ??
+				(/^https?:\/\//u.test(key) ? key : undefined);
+			if (url !== undefined) out.set(key, url);
+		};
+		for (const id of request.tasks ?? []) {
+			const task = this.#store().task(id);
+			if (task === undefined || task.done !== undefined) continue;
+			for (const key of this.#cardsOf(task).tree.laneSet)
+				consider(key, task.links);
+		}
+		for (const link of request.links ?? []) {
+			const key = cardKeyOf(link);
+			if (key !== undefined) consider(key, request.links ?? []);
+		}
+		return [...out];
 	}
 
 	/** The cards `request` needs that GitHub has not been read for: key → URL. */
@@ -2488,7 +2534,7 @@ export class OrchestratorService {
 		if (task.done === undefined) {
 			const open = openLinks(task.links, (key) => this.#linkItems().get(key));
 			if (open.length > 0)
-				throw new PlanError(
+				throw new CardStateRefusal(
 					`%${String(id)} は完了にできない: リンクに開いた Issue / PR がある (${open.map(openLinkWords).join("、")})。マージ / クローズを待つか、やめるならリンクを外す (task unlink ${String(id)} <URL>) か Issue を閉じてから task done`,
 				);
 		}
@@ -2852,6 +2898,7 @@ export class OrchestratorService {
 				type: "devhub.init",
 				...(upgraded === undefined ? {} : { upgraded }),
 			});
+		this.#sendGateNotices();
 		// Requests sent while none ran: after init, each as the person's words.
 		this.#releaseRequests();
 	}
@@ -3499,8 +3546,8 @@ export class OrchestratorService {
 	/**
 	 * DevHub's handler or router answers an open question for the person
 	 * (`escalation answer`): only where `handlerAnswerRefusal` allows —
-	 * not irreversible, not a review accepted as complete, not a DevHub bug
-	 * report — enforced here, not only in the charter. A review sent back
+	 * not irreversible, not a review accepted as complete, not a request for
+	 * a secret, not a DevHub bug report — enforced here, not only in the charter. A review sent back
 	 * (直してほしい) and DevHub's rule-based questions are the handler's. "Yes" (`markdown` the recommendation's option
 	 * or `はい`) is checked against its premise and its action carried out
 	 * as the person's would be; recorded on the answer (`answer.by`), and told to
@@ -4377,11 +4424,12 @@ export class OrchestratorService {
 		// gates are still watched (time, commands), links_closed is not.
 		if (!this.#ready()) {
 			this.#stale = new Map();
+			this.#keepGatesConsistent(false);
 			this.#watchGates(this.#waitFacts(), this.#now());
 			return;
 		}
 		this.#adoptItems(source.items);
-		this.#keepGatesConsistent();
+		this.#keepGatesConsistent(true);
 		this.#autoLinkPulls(source);
 		this.#observeStale();
 		this.#observeUnread(source.unread);
@@ -4949,7 +4997,7 @@ export class OrchestratorService {
 			);
 		const kept = classes.filter(([, one]) => one !== "not_mine");
 		if (kept.length > 0)
-			throw new PlanError(
+			throw new CardStateRefusal(
 				`${name} は外せない: マスターに割り当てられていないと言えないカードがある (${kept.map(([key, one]) => `${key}: ${one ?? "未読"}`).join("、")})。task drop はすべてのルートカードが他の人の担当 (not_mine) のときだけ`,
 			);
 		const live = new Set(this.ports.agents().map((one) => one.id));
@@ -4975,45 +5023,114 @@ export class OrchestratorService {
 	}
 
 	/**
-	 * The gates kept consistent with the cards, on every reading: a task
-	 * whose cards are read and no longer blocked (one left the blocked lane,
-	 * or became workable) has the gates before it taken off — they waited on
-	 * what is no longer so — each logged. A task with
-	 * no card keeps its gates (they are allowed there). DevHub never moves a
-	 * lane: a task blocked with every gate met is `blocked_no_gate`.
+	 * No gate stands that the gate rule would not let stand (on startup, on
+	 * every plan change and every reading). Removed, each with its reason:
+	 * a gate with a kind that is gone (`checks-*:`) or a `--by` that waits on
+	 * itself; before one task, a `changed:` on that task's own card, and any
+	 * gate once its cards are read and no longer blocked. A task with no card
+	 * keeps its gates (they are allowed there), and a card not read yet says
+	 * nothing. `cards` is false before GitHub's first complete pass, when only
+	 * what needs no card is judged. DevHub never moves a lane: a task blocked
+	 * with every gate met is `blocked_no_gate`.
 	 */
-	#keepGatesConsistent(): void {
-		const plan = this.plan();
-		const detected = this.#detected();
-		const now = this.#now();
-		for (const task of this.#store().tasks()) {
-			if (task.done !== undefined) continue;
-			const cards = this.#cardsOf(task, detected);
-			if (cards.tree.laneSet.length === 0) continue;
-			if ([...cards.classes.values()].some((one) => one === undefined))
-				continue;
-			if (cards.state.kind === "blocked") continue;
-			const gates = plan
-				.preds(taskRef(task.id))
-				.filter((ref) => !isTaskRef(ref));
-			if (gates.length === 0) continue;
-			const why =
-				cards.state.kind === "workable"
-					? "作業できるカードがある"
-					: cards.state.kind === "held"
-						? heldWords(cards.state.why)
-						: cards.state.kind === "closed"
-							? "カードがすべて閉じた"
-							: "カードがない";
-			for (const ref of gates) {
-				const gate = this.#store().gate(refId(ref));
-				this.#store().removeEdges([{ from: ref, to: taskRef(task.id) }], now);
-				if (this.#store().gate(refId(ref)) === undefined)
-					this.#stopCommands(refId(ref));
-				const words = `gate=${String(refId(ref))}${gate === undefined ? "" : ` (${gate.conditions.map(conditionWords).join("; ")})`} を %${String(task.id)} から外した: カードがもうブロックされていない (${why})`;
-				this.ports.log?.(`[devhub] orchestrator: ${words}`);
+	#keepGatesConsistent(cards: boolean): void {
+		// A removal is a plan change, which reads again: one pass at a time.
+		if (this.#removingGates || this.ports.gateRule?.() === false) return;
+		this.#removingGates = true;
+		try {
+			const detected = this.#detected();
+			for (const { id } of this.#store().gates()) {
+				const gate = this.#store().gate(id);
+				if (gate === undefined || gate.satisfied !== undefined) continue;
+				const plan = this.plan();
+				const held = plan.succs(gateRef(id)).filter(isTaskRef).map(refId);
+				const gone = gate.conditions.find((one) =>
+					one.kind.startsWith("checks"),
+				);
+				const whole =
+					gone === undefined
+						? plan.satisfierLoop(id)
+						: `${gone.kind}: は廃止された種類のゲート`;
+				if (whole !== undefined) {
+					this.#takeGateOff(gate, held, whole, true);
+					continue;
+				}
+				for (const taskId of held) {
+					const task = this.#store().task(taskId);
+					if (task === undefined || task.done !== undefined) continue;
+					if (this.#store().gate(id) === undefined) break;
+					const why = this.#gateViolation(gate, task, detected, cards);
+					if (why !== undefined) this.#takeGateOff(gate, [taskId], why, false);
+				}
 			}
+		} finally {
+			this.#removingGates = false;
 		}
+		this.#sendGateNotices();
+	}
+
+	#removingGates = false;
+
+	/** Why `gate` may not stand before `task`, as far as its cards tell. */
+	#gateViolation(
+		gate: Gate,
+		task: Task,
+		detected: ReadonlyMap<string, readonly string[]>,
+		read: boolean,
+	): string | undefined {
+		const cards = this.#cardsOf(task, detected);
+		if (cards.tree.laneSet.length === 0) return undefined;
+		const own = gate.conditions.find((one) => {
+			if (one.kind !== "changed") return false;
+			const key = itemKey(one.item);
+			return key !== undefined && cards.tree.laneSet.includes(key);
+		});
+		if (own !== undefined)
+			return `${conditionWords(own)} はタスク自身のカード (自分の変化を待つのは待ちではない)`;
+		if (!read) return undefined;
+		if ([...cards.classes.values()].some((one) => one === undefined))
+			return undefined;
+		if (cards.state.kind === "blocked") return undefined;
+		return `カードがもうブロックされていない (${
+			cards.state.kind === "workable"
+				? "作業できるカードがある"
+				: cards.state.kind === "held"
+					? heldWords(cards.state.why)
+					: cards.state.kind === "closed"
+						? "カードがすべて閉じた"
+						: "カードがない"
+		})`;
+	}
+
+	/** Take `gate` off `tasks` (or out of the plan, `whole`), and say so. */
+	#takeGateOff(
+		gate: Gate,
+		tasks: readonly number[],
+		why: string,
+		whole: boolean,
+	): void {
+		const id = String(gate.id);
+		const words = `gate=${id} (${gate.conditions.map(conditionWords).join("; ")}) を ${tasks.map((one) => `%${String(one)}`).join(", ") || "計画"} から外した: ${why}`;
+		this.ports.log?.(`[devhub] orchestrator: ${words}`);
+		// The notice is kept before the gate goes: a crash cannot lose it.
+		this.#store().addGateNotice(words);
+		if (whole) this.#store().removeGate(gate.id, this.#now());
+		else
+			this.#store().removeEdges(
+				tasks.map((one) => ({ from: gateRef(gate.id), to: taskRef(one) })),
+				this.#now(),
+			);
+		if (this.#store().gate(gate.id) === undefined) this.#stopCommands(gate.id);
+	}
+
+	/** Hand the orchestrator the removed gates' notices the store keeps. */
+	#sendGateNotices(): void {
+		if (this.orchestratorAgentId === undefined) return;
+		for (const words of this.#store().takeGateNotices())
+			this.events.dispatch({
+				type: "custom.gate_removed",
+				text: `${words}。まだ待つ理由があるか確かめ、なければ後ろのタスクを進める`,
+			});
 	}
 
 	#autoLinkPulls(source: {
@@ -6505,7 +6622,7 @@ function satisfierNudge(by: Satisfier, gate: number, checked: boolean): string {
 			return "時刻のゲート: 時計が止まっていないか確かめる";
 		case "party":
 			return isPerson(by)
-				? `満たすのはマスター (${by.name}): 「はい」で答えられる推奨付きの escalation で聞く。${pass}`
+				? `満たすのはマスター (${by.name}): ゲートはマスターのボードに出ないので、待っていることが伝わらない。task gate remove ${String(gate)} で外し、担当のメンバーにエスカレーションで頼ませる (認証情報・機密情報なら --secret)`
 				: `満たすのは外のマスター (${by.name}): 催促するか、計画を変える (別の道を task after で)。${pass}`;
 	}
 }

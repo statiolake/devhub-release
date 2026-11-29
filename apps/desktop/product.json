@@ -16,6 +16,17 @@
 	},
 	"tmuxVersion": "3.7c",
 	"bashVersion": "5.3.20",
+	"rgVersion": "15.2.0",
+	"rgDownloadUrls": {
+		"darwin-arm64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
+		"linux-arm64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-unknown-linux-musl.tar.gz",
+		"linux-x64": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz"
+	},
+	"rgDownloadSha256": {
+		"darwin-arm64": "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
+		"linux-arm64": "800b1e7206afe799dfb5a6901f23147cfaabe0e52210538100f61e86e1740915",
+		"linux-x64": "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c"
+	},
 	"whisperModels": {
 		"small": {
 			"label": "Whisper small",

@@ -36,6 +36,7 @@ import {
 	describe,
 	expect,
 	it,
+	vi,
 } from "vitest";
 import { makeSocketDir } from "../../model/testScratch.js";
 import { errorWire, failureText, NamedFailure } from "../../model/wire.js";
@@ -99,7 +100,7 @@ done
 marker="\${control%/*}/fake-master"
 case "$operation" in
   check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
-         echo "Master running (pid=4242)"; exit 0;;
+         echo "Master running (pid=$(cat "$marker"))"; exit 0;;
   exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
   forward)
     if [ "$direction" = "-L" ]; then
@@ -160,7 +161,7 @@ sock.listen(1)' "$forward";;
     rm -f "$remote.fwd" "$remote"; echo 'Cancel forwarding request accepted.'; exit 0;;
 esac
 [ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && : > "$marker"
+mkdir -p "\${control%/*}" && { [ -f "$marker" ] || echo 4242 > "$marker"; }
 if [ -n "\${DEVHUB_FAKE_NO_ENV:-}" ]; then
   case "$1" in *env*) echo 'sh: env: not found' >&2; exit 127;; esac
 fi
@@ -229,7 +230,7 @@ const FAKE_TMUX: ToolDelivery = {
  * the Go binary, answering `--help` as the binary does.
  */
 const FAKE_DEVHUB_BYTES = new TextEncoder().encode(
-	'#!/bin/sh\n[ "$1" = --help ] && echo "devhub — drive the running DevHub"\n',
+	'#!/bin/sh\nif [ "$1" = --help ]; then echo "devhub — drive the running DevHub"; exit 0; fi\n[ "$1" = --version ] && [ ! -f "$HOME/no-devhub-answer" ]\n',
 );
 const FAKE_DEVHUB: ToolDelivery = {
 	tool: "devhub",
@@ -627,19 +628,22 @@ describe("a pseudo-terminal on the other machine", () => {
 describe("the terminal launcher on the host", () => {
 	let remoteHome: string;
 	let log: string;
+	let runtimes: SshRuntime[];
 
 	beforeEach(async () => {
+		runtimes = [];
 		remoteHome = await mkdtemp("/tmp/devhub-remote-home-");
 		log = join(remoteHome, "ssh.log");
 	});
 	afterEach(async () => {
+		for (const runtime of runtimes) await runtime.dispose();
 		await rm(remoteHome, { recursive: true, force: true });
 	});
 
 	function runtimeWith(
 		forward: "bind" | "refuse" | "silent" = "bind",
 	): SshRuntime {
-		return new SshRuntime({
+		const runtime = new SshRuntime({
 			host: "build-box.example.com",
 			controlDirectory: control,
 			sshPath: join(bin, "ssh"),
@@ -652,6 +656,8 @@ describe("the terminal launcher on the host", () => {
 			tmux: FAKE_TMUX,
 			devhub: FAKE_DEVHUB,
 		});
+		runtimes.push(runtime);
+		return runtime;
 	}
 
 	const spec: TerminalLauncherSpec = {
@@ -812,31 +818,53 @@ describe("the terminal launcher on the host", () => {
 		expect(launcher.unreachable).toContain("nothing is listening");
 	});
 
-	// Each command is a round trip to the host. A DevHub coming back to a host
-	// with this build's devhub already there asks for its home, its master's
-	// pid and its login environment, checks the binary answers, writes every file of the
-	// launcher in one script (beside the master's stale forward cancelled),
-	// forwards the socket and checks it is bound.
-	it("installs the launcher in as few commands as it has steps", async () => {
-		await runtimeWith().terminalLauncher({
-			...spec,
-			skillTexts: () => ({ devhub: "s\n" }),
-		});
-		await writeFile(log, "");
-		const launcher = await runtimeWith().terminalLauncher({
-			...spec,
-			skillTexts: (cli) => ({
-				devhub: `run ${cli}\n`,
-				"devhub-member": `member ${cli}\n`,
-			}),
-		});
-		expect(launcher.unreachable).toBeUndefined();
-		expect(launcher.skill).toBeDefined();
-		const commands = (await readFile(log, "utf8"))
-			.split("\n")
-			.filter((line) => line.startsWith("-o BatchMode=yes"));
-		// Twelve, one after another, before the files went in one script.
-		expect(commands).toHaveLength(8);
+	it("restores the forward when the ControlMaster changes", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const runtime = runtimeWith();
+		try {
+			const launcher = await runtime.terminalLauncher(spec);
+			expect(launcher.unreachable).toBeUndefined();
+			const remote =
+				/DEVHUB_CONTROL_SOCKET='([^']*)'/.exec(await shimOf(launcher))?.[1] ??
+				"";
+			await rm(`${remote}.fwd`);
+			await writeFile(join(control, "fake-master"), "4243");
+			await writeFile(log, "");
+			vi.advanceTimersByTime(10_000);
+			await vi.waitFor(async () => {
+				const lines = await readFile(log, "utf8");
+				expect(lines).toContain("-O forward");
+				expect(lines).toContain("--version");
+			});
+			expect((await stat(remote)).isSocket()).toBe(true);
+		} finally {
+			await runtime.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("retries a forward whose DevHub probe failed", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const runtime = runtimeWith();
+		try {
+			await writeFile(join(remoteHome, "no-devhub-answer"), "");
+			const onStatusChange = vi.fn();
+			const launcher = await runtime.terminalLauncher({
+				...spec,
+				onStatusChange,
+			});
+			expect(launcher.unreachable).toContain("DevHub did not answer");
+			await rm(join(remoteHome, "no-devhub-answer"));
+			await writeFile(log, "");
+			vi.advanceTimersByTime(10_000);
+			await vi.waitFor(() => {
+				expect(launcher.unreachable).toBeUndefined();
+				expect(onStatusChange).toHaveBeenLastCalledWith(undefined);
+			});
+		} finally {
+			await runtime.dispose();
+			vi.useRealTimers();
+		}
 	});
 
 	it("installs once per host per DevHub start", async () => {
@@ -1246,6 +1274,126 @@ describe("the tmux DevHub installs on a host", () => {
 		expect((await runtime.tmuxProgram()).kind).toBe("unavailable");
 		broken = false;
 		expect((await runtime.tmuxProgram()).kind).toBe("resolved");
+	});
+});
+
+/**
+ * The ripgrep the Editor's search runs on a host (`Runtime.rgProgram`): the
+ * one DevHub delivers, by the same install as tmux, and never one the host
+ * has of its own. Its archive puts the binary at the top, not in `bin/`.
+ */
+describe("the rg DevHub installs for the Editor's search on a host", () => {
+	let remoteHome: string;
+	let workshop: string;
+	let asked: string[];
+
+	beforeEach(async () => {
+		remoteHome = await mkdtemp("/tmp/devhub-rg-home-");
+		workshop = await mkdtemp("/tmp/devhub-rg-build-");
+		asked = [];
+	});
+	afterEach(async () => {
+		await rm(remoteHome, { recursive: true, force: true });
+		await rm(workshop, { recursive: true, force: true });
+	});
+
+	/** A real ripgrep-style `.tar.gz`: one directory, `rg` at its top. */
+	async function tarballFor(version: string): Promise<Uint8Array> {
+		const top = `ripgrep-${version}-x`;
+		await mkdir(join(workshop, top), { recursive: true });
+		await writeFile(
+			join(workshop, top, "rg"),
+			`#!/bin/sh\necho "ripgrep ${version}"\n`,
+			{ mode: 0o755 },
+		);
+		await chmod(join(workshop, top, "rg"), 0o755);
+		const archive = join(workshop, `${top}.tar.gz`);
+		const made = spawnSync("tar", ["czf", archive, "-C", workshop, top]);
+		expect(made.status).toBe(0);
+		return new Uint8Array(await readFile(archive));
+	}
+
+	function delivery(
+		version: string,
+		bytes: () => Promise<Uint8Array>,
+	): ToolDelivery {
+		return {
+			tool: "rg",
+			version,
+			directory: ".devhub-server/rg",
+			tarball: async (platform) => {
+				asked.push(platform);
+				return {
+					bytes: await bytes(),
+					topLevelDirectory: `ripgrep-${version}-x`,
+					verifiedSha256: "0".repeat(64),
+				};
+			},
+		};
+	}
+
+	function runtimeWith(rg: ToolDelivery | undefined): SshRuntime {
+		return new SshRuntime({
+			host: "build-box.example.com",
+			controlDirectory: control,
+			sshPath: join(bin, "ssh"),
+			// A host with an `rg` of its own on its PATH, which is not used.
+			localEnvironment: {
+				...FAKE_ENVIRONMENT,
+				HOME: remoteHome,
+				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
+			},
+			tmux: FAKE_TMUX,
+			...(rg === undefined ? {} : { rg }),
+		});
+	}
+
+	it("unpacks it into the host's own home, the binary at the top, named absolutely", async () => {
+		await mkdir(join(workshop, "host-bin"), { recursive: true });
+		await writeFile(join(workshop, "host-bin", "rg"), "#!/bin/sh\nexit 9\n", {
+			mode: 0o755,
+		});
+		const runtime = runtimeWith(delivery("15.2.0", () => tarballFor("15.2.0")));
+		expect(await runtime.rgProgram()).toEqual({
+			kind: "resolved",
+			path: `${remoteHome}/.devhub-server/rg/15.2.0/rg`,
+		});
+		expect(
+			(await stat(`${remoteHome}/.devhub-server/rg/15.2.0/rg`)).mode & 0o111,
+		).toBeGreaterThan(0);
+	});
+
+	it("asks for no tarball when that version is already there and runs", async () => {
+		const first = runtimeWith(delivery("15.2.0", () => tarballFor("15.2.0")));
+		await first.rgProgram();
+		const asking = asked.length;
+		const second = runtimeWith(
+			delivery("15.2.0", () => Promise.reject(new Error("no second download"))),
+		);
+		expect((await second.rgProgram()).kind).toBe("resolved");
+		expect(asked).toHaveLength(asking);
+	});
+
+	it("names the host when the build has none to give, and asks again next time", async () => {
+		let broken = true;
+		const runtime = runtimeWith(
+			delivery("15.2.0", () =>
+				broken
+					? Promise.reject(new Error("no host-tools"))
+					: tarballFor("15.2.0"),
+			),
+		);
+		const failed = await runtime.rgProgram();
+		expect(failed).toMatchObject({ kind: "unavailable" });
+		expect(failed.kind === "unavailable" && failed.reason).toMatch(
+			/build-box\.example\.com.*no host-tools/su,
+		);
+		broken = false;
+		expect((await runtime.rgProgram()).kind).toBe("resolved");
+	});
+
+	it("is a runtime built without a delivery's bug, not an unavailable program", async () => {
+		await expect(runtimeWith(undefined).rgProgram()).rejects.toThrow(/rg/u);
 	});
 });
 

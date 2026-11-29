@@ -32,6 +32,8 @@ export interface DevhubProduct {
 	readonly tmuxVersion?: string;
 	/** The bash Claude Code runs in: delivered to hosts, and in the app here (`out/bash`). */
 	readonly bashVersion?: string;
+	/** The ripgrep the Editor's search runs: in the app here (`out/rg`), delivered to hosts. */
+	readonly rgVersion?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
 	readonly dockerPath?: string;
 	readonly devcontainerPath?: string;

@@ -429,19 +429,9 @@ export abstract class RemoteShellRuntime {
 	protected abstract publishControlSocket(
 		remoteSocketPath: string,
 		localSocketPath: string,
-	): Promise<string | undefined>;
-
-	/**
-	 * Whatever the mechanism must undo before the socket file at
-	 * `remoteSocketPath` is removed and published again; run beside that
-	 * removal. Nothing, unless the mechanism keeps a registration of its own.
-	 */
-	protected prepareControlSocket(
-		_remoteSocketPath: string,
-		_localSocketPath: string,
-	): Promise<void> {
-		return Promise.resolve();
-	}
+		cli: string,
+		onStatusChange?: (unreachable: string | undefined) => void,
+	): Promise<{ readonly unreachable: string | undefined }>;
 
 	/**
 	 * The login environment, once it has been read.
@@ -463,6 +453,7 @@ export abstract class RemoteShellRuntime {
 	#tmux: Promise<TmuxProgram> | undefined;
 	#bash: Promise<string> | undefined;
 	#devhub: Promise<string> | undefined;
+	#rg: Promise<string> | undefined;
 
 	/**
 	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
@@ -768,6 +759,18 @@ export abstract class RemoteShellRuntime {
 			return { kind: "resolved", path: await this.#devhub };
 		} catch (failure: unknown) {
 			this.#devhub = undefined;
+			return { kind: "unavailable", reason: describeFailure(failure) };
+		}
+	}
+
+	/** ripgrep, installed as `devhubProgram` installs the command. */
+	async rgProgram(): Promise<ToolProgram> {
+		const delivery = this.delivery("rg");
+		this.#rg ??= this.#installTool(delivery).then(({ program }) => program);
+		try {
+			return { kind: "resolved", path: await this.#rg };
+		} catch (failure: unknown) {
+			this.#rg = undefined;
 			return { kind: "unavailable", reason: describeFailure(failure) };
 		}
 	}
@@ -1241,53 +1244,29 @@ export abstract class RemoteShellRuntime {
 			home: await this.home(),
 			controlSocketPath: spec.controlSocketPath,
 		});
-		// One script for every file of the install, and the stale socket
-		// cleared, beside the master forgetting the forward of it the last
-		// DevHub left (`prepareControlSocket`): what were six commands one
-		// after another — each a round trip to the host — is one, at the same
-		// time as the other.
-		const [written] = await Promise.all([
-			this.#writeLauncherFiles(paths, spec, program),
-			this.prepareControlSocket(paths.socket, spec.controlSocketPath),
-		]);
+		const written = await this.#writeLauncherFiles(paths, spec, program);
+		const socket = await this.publishControlSocket(
+			paths.socket,
+			spec.controlSocketPath,
+			paths.cli,
+			spec.onStatusChange,
+		);
 		return {
-			unreachable:
-				written.unremovable ??
-				(await this.publishControlSocket(paths.socket, spec.controlSocketPath)),
+			get unreachable() {
+				return socket.unreachable;
+			},
 			binDirectory: paths.cliBinDirectory,
 			...(written.skill === undefined ? {} : { skill: written.skill }),
 		};
 	}
 
-	/**
-	 * The launcher's files on the host, in one script: its directory (0700,
-	 * like the control directory on this Mac and for the same reason: what is
-	 * under it is a path to a socket that runs commands as this user), the
-	 * `devhub` shim, the stale control socket removed, and the `/devhub` skill
-	 * for Agents on this machine, naming that shim by its full path — so an
-	 * Agent on a host drives DevHub through the same forwarded socket a pane's
-	 * `devhub` does.
-	 *
-	 * The directory or the shim not written is a throw. A skill that cannot be
-	 * written is said and skipped, never a reason to refuse the terminals:
-	 * Agents here then start without it, as before. A socket that could not be
-	 * removed is the sentence `unreachable` says, and nothing is forwarded.
-	 *
-	 * The removal is not tidying. A unix socket left behind by a previous
-	 * DevHub is a *file*, and sshd will not bind over one unless the host's
-	 * sshd was configured with `StreamLocalBindUnlink yes` — which is the
-	 * host's business and not something DevHub may assume or set. Removing it
-	 * from this side needs neither, and it is safe for exactly the reason the
-	 * name was chosen: the name is a digest of this DevHub's own socket path,
-	 * so the file being removed is this DevHub's and nobody else's.
-	 */
+	/** Write the shim and skills on the host. */
 	async #writeLauncherFiles(
 		paths: RemoteTerminalPaths,
 		spec: TerminalLauncherSpec,
 		program: string,
 	): Promise<{
 		readonly skill?: TerminalLauncher["skill"];
-		readonly unremovable?: string;
 	}> {
 		const shim = remoteCliScript({
 			execPath: program,
@@ -1312,7 +1291,6 @@ export abstract class RemoteShellRuntime {
 				`mkdir -p -- ${q(paths.cliBinDirectory)} && chmod 700 ${q(paths.directory)} ${q(paths.cliBinDirectory)} || fail 11`,
 				// Subshells: a redirection `:` cannot make ends the shell itself.
 				`( : > ${q(paths.cli)} && chmod 0755 ${q(paths.cli)} && printf '%s' ${q(shim)} > ${q(paths.cli)} ) || fail 12`,
-				`why=$(rm -f -- ${q(paths.socket)} 2>&1) || { printf '%s\\n' "$why" >&2; fail 15; }`,
 				...(skillText === undefined
 					? []
 					: [
@@ -1340,10 +1318,6 @@ export abstract class RemoteShellRuntime {
 				throw this.fileError(paths.directory, result);
 			case 12:
 				throw this.fileError(paths.cli, result);
-			case 15:
-				return {
-					unremovable: `${paths.socket} could not be removed on ${this.machineName}, so DevHub's control socket could not be forwarded there: ${said}`,
-				};
 			case 13:
 				console.error(
 					`[devhub] ${this.id}: could not make the /devhub skill directory: ${said}`,

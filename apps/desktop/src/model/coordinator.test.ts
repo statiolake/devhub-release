@@ -1752,7 +1752,7 @@ describe("how a launched agent is shown", () => {
   const cursor = AgentProfile.create(
     agentProfileId("cursor"),
     "Cursor",
-    "cursor",
+    "custom",
     "cursor-agent",
   );
 

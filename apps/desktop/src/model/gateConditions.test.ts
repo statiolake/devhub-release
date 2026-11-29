@@ -230,7 +230,14 @@ describe("a gate's conditions (task gate new --until)", () => {
     expect(isPerson({ kind: "party", name: "human: review" })).toBe(true);
     // Nobody waits on their own work, and a gate is not on the person's
     // board: work only they can do is an escalation (project-items#49).
-    for (const person of ["human", "human: cursor-agent login", "人", "person"])
+    for (const person of [
+      "human",
+      "human: cursor-agent login",
+      "人",
+      "person",
+      "マスター",
+      "master",
+    ])
       expect(() => parseSatisfier(person)).toThrow(
         /does not wait on the person/u,
       );

@@ -59,6 +59,7 @@ import {
   type ChangeRecord,
   type InsertLogItem,
 } from "./repeat";
+import type { Table } from "./table";
 import type { CursorPlaces, CursorSet, Key, Mode } from "./types";
 import type { WindowView } from "./view";
 
@@ -69,9 +70,14 @@ const MAX_FEED_DEPTH = 1000;
 export const ESCAPE_KEYS: readonly Key[] = ["<Esc>", "<C-[>", "<C-c>"];
 
 export interface Message {
+  /** The plain text, as Vim prints it (a listing's or an output's too). */
   readonly text: string;
   /** An error (`E…`), drawn in the error colour. */
   readonly error: boolean;
+  /** A listing (`:ls`, `:reg`), drawn as a table in the panel. */
+  readonly table?: Table;
+  /** A shell command's output (`:!`), drawn monospace in the panel. */
+  readonly output?: boolean;
 }
 
 /** How a command went: `failed` is Vim's beep (a macro stops, no `.` record). */

@@ -50,7 +50,7 @@ turns it off.
 
 ## Everything a host is given comes from inside the app
 
-tmux and bash reach a host the same way. The app
+tmux, bash and ripgrep reach a host the same way. The app
 build (`apps/desktop/scripts/fetch-binaries.mjs`, `build:binaries`) downloads
 every pinned asset for both Linux architectures, checks it against the sha256
 `apps/desktop/product.json` pins, and keeps it compressed in the app:
@@ -59,6 +59,7 @@ every pinned asset for both Linux architectures, checks it against the sha256
 out/host-tools/manifest.json                 per tool: version, binary path; per platform: file, sha256, directory
 out/host-tools/linux-x64/tmux-3.7c.tar.gz    DevHub's tools release (tools-<toolsVersion>)
 out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's tools release
+out/host-tools/linux-x64/rg-15.2.0.tar.gz    ripgrep's own static musl release
 out/host-tools/linux-arm64/…                 the same for arm64
 ```
 
@@ -270,12 +271,27 @@ patch` on Ubuntu): `scripts/build_bash.py linux-x64`. To install one by hand, as
 for tmux: unpack `devhub-bash-<platform>-<version>.tar.gz` and move its one
 directory to `~/.devhub-server/bash/<version>`.
 
+## ripgrep on a host
+
+The Editor's search (`docs/editor-tasks.md`, P0) runs ripgrep on the
+Workspace's machine, and the ripgrep it runs on a host is DevHub's, delivered
+like tmux: ripgrep's own static musl release for the host's architecture,
+sent from the app's `out/host-tools` and unpacked to
+`~/.devhub-server/rg/<version>/rg` (the binary at the top of the archive),
+checked by running `rg --version` before and after. The host's own `rg`, if it
+has one, is never used. A host that cannot be given it (an architecture the
+app carries none for, a build without `out/host-tools`) makes the search
+answer with the reason, naming the host. By hand: unpack
+`ripgrep-<version>-<arch>-unknown-linux-musl.tar.gz` and move its one directory
+to `~/.devhub-server/rg/<version>`.
+
 ## Neovim on a host
 
 DevHub no longer carries a Neovim to a host. `nvim` typed in a host's pane is
 the host's own, run as any program is. What an earlier DevHub installed is
-safe to delete by hand: `~/.devhub-server/{nvim,node,rg,fd}/` and
-`~/.devhub-server/nvim-config/`.
+safe to delete by hand: `~/.devhub-server/{nvim,node,fd}/` and
+`~/.devhub-server/nvim-config/`. (`~/.devhub-server/rg/` is DevHub's again,
+above.)
 
 ## Pointing one host somewhere else
 

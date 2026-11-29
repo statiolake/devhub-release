@@ -10,6 +10,7 @@
 
 import { defineState } from "./registry";
 import type { BufferId, Pos } from "./types";
+import type { Table, TableCell } from "./table";
 
 /** Vim's `JUMPLISTSIZE` and the change list's size. */
 export const MAX_JUMPS = 100;
@@ -197,4 +198,54 @@ export function formatChanges(
   });
   if (list.idx === list.entries.length) lines.push(">");
   return lines.join("\n");
+}
+
+/** `:jumps` as a table (decision 9): `describe` gives the line's text or another buffer's name. */
+export function jumpsTable(
+  list: JumpList,
+  describe: (entry: JumpEntry) => TableCell,
+): Table {
+  return {
+    title: "Jumps",
+    columns: [
+      { label: "Jump", align: "end" },
+      { label: "Line", align: "end" },
+      { label: "Col", align: "end" },
+      { label: "File / Text" },
+    ],
+    rows: list.entries.map((entry, i) => ({
+      cells: [
+        String(Math.abs(i - list.idx)),
+        String(entry.pos.lineNumber),
+        String(entry.pos.column - 1),
+        describe(entry),
+      ],
+      ...(i === list.idx ? { current: true } : {}),
+    })),
+  };
+}
+
+/** `:changes` as a table: `describe` is the line's text. */
+export function changesTable(
+  list: ChangeList,
+  describe: (pos: Pos) => string,
+): Table {
+  return {
+    title: "Changes",
+    columns: [
+      { label: "Change", align: "end" },
+      { label: "Line", align: "end" },
+      { label: "Col", align: "end" },
+      { label: "Text" },
+    ],
+    rows: list.entries.map((pos, i) => ({
+      cells: [
+        String(Math.abs(i - list.idx)),
+        String(pos.lineNumber),
+        String(pos.column - 1),
+        { text: describe(pos), mono: true },
+      ],
+      ...(i === list.idx ? { current: true } : {}),
+    })),
+  };
 }

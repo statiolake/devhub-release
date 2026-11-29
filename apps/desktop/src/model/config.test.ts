@@ -1239,6 +1239,7 @@ describe("round trip", () => {
         'id = "agent"',
         'display_name = "Agent"',
         `kind = "${kind}"`,
+        ...(kind === "custom" ? ['command = "my-agent"'] : []),
         ...(presentation === undefined
           ? []
           : [`presentation = "${presentation}"`]),
@@ -1267,7 +1268,7 @@ describe("round trip", () => {
     });
 
     it("is a terminal for a kind without a GUI even when the default is GUI", () => {
-      const source = current(profile("cursor")).replace(
+      const source = current(profile("custom")).replace(
         "version = 3",
         'version = 3\n[agents]\ndefault_presentation = "gui"',
       );
@@ -1331,16 +1332,10 @@ describe("round trip", () => {
       ).toBe("gui");
     });
 
-    it.each(["cursor", "custom"])(
+    it.each(["custom"])(
       "refuses GUI on a %s profile, naming the key",
       (kind) => {
-        const source =
-          kind === "custom"
-            ? profile(kind, "gui").replace(
-                'presentation = "gui"',
-                'command = "my-agent"\npresentation = "gui"',
-              )
-            : profile(kind, "gui");
+        const source = profile(kind, "gui");
         expect(codeOf(() => parseConfig(source))).toBe("invalid_profile");
         expect(pathOf(() => parseConfig(source))).toBe(
           "agent_profiles[0].presentation",
@@ -1382,7 +1377,7 @@ describe("round trip", () => {
     });
 
     it("is not written as GUI for a kind that has none", () => {
-      const source = profile("cursor");
+      const source = profile("custom");
       const config = parseConfig(source);
       expect(
         codeOf(() =>

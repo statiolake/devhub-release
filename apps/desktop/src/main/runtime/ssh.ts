@@ -332,6 +332,8 @@ export interface SshRuntimeOptions {
 	readonly bash?: ToolDelivery;
 	/** Where the `devhub` command DevHub installs on this host comes from. */
 	readonly devhub?: ToolDelivery;
+	/** Where the ripgrep the Editor's search runs on this host comes from. */
+	readonly rg?: ToolDelivery;
 }
 
 /**
@@ -530,6 +532,15 @@ interface HeldForward {
 	readonly remotePath: string;
 }
 
+interface ControlForward {
+	readonly remote: string;
+	readonly local: string;
+	readonly cli: string;
+	readonly onStatusChange?: (unreachable: string | undefined) => void;
+	pid: number | undefined;
+	unreachable: string | undefined;
+}
+
 export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly id: RuntimeId;
 	readonly where: string;
@@ -551,6 +562,9 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	#connected = false;
 	#masterPid: number | undefined;
 	#askedForMasterPid = false;
+	#controlForward: ControlForward | undefined;
+	#controlForwardTimer: ReturnType<typeof setInterval> | undefined;
+	#checkingControlForward: Promise<void> | undefined;
 	/** Sessions in flight through this host's ControlMaster. */
 	readonly #sessions = new MuxSessions();
 	/** How many commands the master refused and a one-off connection ran. */
@@ -591,6 +605,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			tmux: options.tmux,
 			bash: options.bash,
 			devhub: options.devhub,
+			rg: options.rg,
 		};
 		this.#hub = options.hub === true ? { kind: "idle" } : { kind: "disabled" };
 		if (!fitsControlPath(this.#controlDirectory)) {
@@ -1023,64 +1038,126 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		}
 	}
 
-	/**
-	 * DevHub's control socket, made answerable on the host.
-	 *
-	 * `ssh -O forward -R <remote>:<local>` adds the forward to the master that
-	 * is already up, so no second connection and no reconnect: the socket
-	 * appears on the host and every connection to it comes back down this one.
-	 * The stale socket file was removed by the launcher's install
-	 * (`#writeLauncherFiles`), and the master's stale forward cancelled
-	 * (`prepareControlSocket`), before this is asked.
-	 *
-	 * The `test -S` afterwards is the point of the whole function. `-O forward`
-	 * can report success and leave nothing bound, and a launcher pointed at a
-	 * socket that is not there is precisely the silent failure this file exists
-	 * to prevent. So the forward is *checked*, and a check that fails is a
-	 * sentence — recorded here, so `devhub --metrics` says it, and returned, so
-	 * whoever asked for the launcher can say it too. The launcher is still
-	 * written: run from the host it says "DevHub is not listening on <socket>",
-	 * which is the same fact in the place a person is actually looking.
-	 */
 	protected override async publishControlSocket(
-		remoteSocketPath: string,
-		localSocketPath: string,
-	): Promise<string | undefined> {
-		const spec = `${remoteSocketPath}:${localSocketPath}`;
-		const forwarded = await this.#mux("forward", "-R", spec);
-		if (forwarded.code !== 0) {
-			const said = lastLine(forwarded.stderr.toString("utf8"));
-			this.lastFailure = said;
-			return `DevHub's control socket could not be forwarded to ${remoteSocketPath} on ${this.#host}: ${said}`;
-		}
-		const bound = await this.sh(`test -S ${shellQuote(remoteSocketPath)}`);
-		if (bound.code !== 0) {
-			const said = `ssh reported the forward of ${remoteSocketPath} on ${this.#host} succeeded, but nothing is listening there`;
-			this.lastFailure = said;
-			return said;
-		}
-		return undefined;
+		remote: string,
+		local: string,
+		cli: string,
+		onStatusChange?: (unreachable: string | undefined) => void,
+	): Promise<ControlForward> {
+		const forward: ControlForward = {
+			remote,
+			local,
+			cli,
+			onStatusChange,
+			pid: undefined,
+			unreachable: undefined,
+		};
+		this.#controlForward = forward;
+		const initial = this.#restoreControlForward(forward);
+		this.#checkingControlForward = initial;
+		await initial;
+		this.#checkingControlForward = undefined;
+		if (this.#controlForward !== forward) return forward;
+		// An existing pane can call the shim without causing any new runtime
+		// commands, so reconnection must be detected independently of execs.
+		this.#controlForwardTimer = setInterval(() => {
+			if (this.#checkingControlForward !== undefined) return;
+			const checking = this.#checkControlForward(forward).finally(() => {
+				this.#checkingControlForward = undefined;
+			});
+			this.#checkingControlForward = checking;
+		}, 10_000);
+		this.#controlForwardTimer.unref();
+		return forward;
 	}
 
-	/**
-	 * The `-O cancel` first is what makes a restart work. A ControlMaster
-	 * outlives the DevHub that started it — that is what a master is for — so a
-	 * DevHub that comes back to a live one finds the *previous* DevHub's
-	 * forward of this same remote path still registered on it, pointing at a
-	 * local socket nothing is behind any more. OpenSSH answers a second
-	 * `-O forward` for a path it already forwards with success and binds
-	 * nothing, so the `test -S` failed, the window came up with no launcher,
-	 * and the only way back was to kill the master by hand.
-	 *
-	 * Beside the removal of the socket file rather than before it: either
-	 * order leaves no file and no registration, which is what the forward
-	 * needs.
-	 */
-	protected override async prepareControlSocket(
-		remoteSocketPath: string,
-		localSocketPath: string,
-	): Promise<void> {
-		await this.#mux("cancel", "-R", `${remoteSocketPath}:${localSocketPath}`);
+	async #checkControlForward(forward: ControlForward): Promise<void> {
+		try {
+			const pid = await this.#readMasterPid();
+			if (pid === undefined) {
+				forward.pid = undefined;
+				this.#setControlForwardStatus(
+					forward,
+					`SSH ControlMaster is not running on ${this.#host}`,
+				);
+				return;
+			}
+			if (pid !== forward.pid && this.#controlForward === forward) {
+				await this.#restoreControlForward(forward);
+			}
+		} catch (failure: unknown) {
+			forward.pid = undefined;
+			this.lastFailure = describeFailure(failure);
+			this.#setControlForwardStatus(forward, this.lastFailure);
+		}
+	}
+
+	async #restoreControlForward(forward: ControlForward): Promise<void> {
+		forward.pid = undefined;
+		try {
+			const before = await this.#readMasterPid();
+			if (before === undefined)
+				throw new Error("SSH ControlMaster is not running");
+			const spec = `${forward.remote}:${forward.local}`;
+			// A master can outlive DevHub, and sshd need not unlink stale
+			// socket files. Clear both registrations before rebinding.
+			await this.#mux("cancel", "-R", spec);
+			const removed = await this.sh(`rm -f -- ${shellQuote(forward.remote)}`);
+			if (removed.code !== 0)
+				throw new Error(lastLine(removed.stderr.toString("utf8")));
+			const result = await this.#mux("forward", "-R", spec);
+			if (result.code !== 0)
+				throw new Error(lastLine(result.stderr.toString("utf8")));
+			const bound = await this.sh(`test -S ${shellQuote(forward.remote)}`);
+			if (bound.code !== 0)
+				throw new Error("nothing is listening at the remote socket");
+			const probe = await this.sh(`${shellQuote(forward.cli)} --version`);
+			if (probe.code !== 0)
+				throw new Error(
+					`DevHub did not answer: ${lastLine(probe.stderr.toString("utf8"))}`,
+				);
+			const after = await this.#readMasterPid();
+			if (before !== after)
+				throw new Error("SSH ControlMaster changed during forwarding");
+			forward.pid = after;
+			this.#setControlForwardStatus(forward, undefined);
+		} catch (failure: unknown) {
+			const reason = `DevHub's control socket could not be forwarded to ${forward.remote} on ${this.#host}: ${describeFailure(failure)}`;
+			this.lastFailure = reason;
+			this.#setControlForwardStatus(forward, reason);
+		}
+	}
+
+	#setControlForwardStatus(
+		forward: ControlForward,
+		reason: string | undefined,
+	): void {
+		if (forward.unreachable === reason) return;
+		forward.unreachable = reason;
+		forward.onStatusChange?.(reason);
+	}
+
+	async #readMasterPid(): Promise<number | undefined> {
+		const result = await runBounded(
+			{
+				file: this.#sshPath,
+				args: [
+					...sshOptionArgv(this.#controlDirectory),
+					"-O",
+					"check",
+					this.#host,
+				],
+				cwd: undefined,
+				env: this.#localEnvironment,
+			},
+			OperationDeadline.in(PROBE_TIMEOUT_MS),
+			new CancellationToken(),
+			PROBE_LIMITS,
+		);
+		const pid = /pid=(\d+)/u.exec(
+			result.stdout.toString("utf8") + result.stderr.toString("utf8"),
+		)?.[1];
+		return result.code === 0 && pid !== undefined ? Number(pid) : undefined;
 	}
 
 	/**
@@ -1189,6 +1266,11 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	 * reach — so only a master that refused to exit is reported.
 	 */
 	async dispose(): Promise<void> {
+		if (this.#controlForwardTimer !== undefined)
+			clearInterval(this.#controlForwardTimer);
+		this.#controlForwardTimer = undefined;
+		this.#controlForward = undefined;
+		await this.#checkingControlForward;
 		this.#connected = false;
 		this.#masterPid = undefined;
 		// Read again on the next connection rather than remembered across one: a
@@ -1233,31 +1315,11 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	#learnMasterPid(): void {
 		if (this.#askedForMasterPid) return;
 		this.#askedForMasterPid = true;
-		void runBounded(
-			{
-				file: this.#sshPath,
-				args: [
-					...sshOptionArgv(this.#controlDirectory),
-					"-O",
-					"check",
-					this.#host,
-				],
-				cwd: undefined,
-				env: this.#localEnvironment,
-			},
-			OperationDeadline.in(PROBE_TIMEOUT_MS),
-			new CancellationToken(),
-			PROBE_LIMITS,
-		)
-			.then((result) => {
-				const said =
-					result.stdout.toString("utf8") + result.stderr.toString("utf8");
-				const pid = /pid=(\d+)/u.exec(said)?.[1];
-				this.#masterPid = pid === undefined ? undefined : Number(pid);
+		void this.#readMasterPid()
+			.then((pid) => {
+				this.#masterPid = pid;
 			})
 			.catch((failure: unknown) => {
-				// Not a swallow: the pid is a line in `devhub --metrics`, and the
-				// reading it belongs to has a field for what went wrong.
 				this.lastFailure = describeFailure(failure);
 			});
 	}

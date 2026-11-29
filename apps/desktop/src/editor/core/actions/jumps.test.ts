@@ -177,6 +177,13 @@ describe(":jumps :changes", () => {
         "   2     2    0 two",
       ].join("\n"),
     );
+    const rows = v.engine.message?.table?.rows;
+    expect(rows?.map((row) => row.current === true)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(rows?.[2].cells[3]).toEqual({ text: "two", mono: true });
   });
 
   it(":changes lists the change positions", () => {

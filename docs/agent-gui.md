@@ -7,9 +7,10 @@ shows its status and unread mark, injections reach it through the same queue,
 and Stop and close work as they do for a terminal Agent. What changes is what
 runs inside the session and what the Agents page draws for it.
 
-Only Claude Code, Codex and OpenCode can be GUI Agents, because only they
-have a structured mode to talk to. Cursor and custom profiles are always
-terminals.
+Only Claude Code, Codex, OpenCode and Cursor can be GUI Agents, because only
+they have a structured mode to talk to. Custom profiles are always
+terminals. Cursor's GUI has no past sessions to resume, rewind or restart
+into: a restart begins a new session.
 
 ## Choosing a terminal or a GUI
 
@@ -77,8 +78,43 @@ profile's own arguments first and its own flags after them, so a
   arguments follow `acp`, so they are `acp`'s options (`--pure`,
   `--log-level`), not the TUI's.
 
+- **Cursor**:
+
+      <command> <profile args> acp
+
+  (`cursor-agent acp`) speaks the same Agent Client Protocol as OpenCode, and
+  the same adapter (`opencode/adapter.ts`, flavor `cursor`) reads it. The
+  profile's arguments come before `acp`, since they are the root command's
+  (`--api-key`, `-e`). After `initialize` DevHub sends `authenticate` with
+  `methodId: "cursor_login"`, then `session/new`. Permissions are
+  `session/request_permission` (`allow-once`, `allow-always`, `reject-once`).
+  Cursor's blocking extensions are answered in the conversation:
+  `cursor/ask_question` is a question card (answered with option ids, or
+  `skipped` when nothing is picked) and `cursor/create_plan` is a plan to
+  accept, reject (with a reason) or cancel. Its notification extensions
+  (`cursor/update_todos`, `cursor/task`, `cursor/generate_image`) are read
+  past, not drawn yet. Sign in with `cursor-agent login` (or `CURSOR_API_KEY`).
+  The model comes from Cursor's `model` config
+  option (`session/set_config_option`); Agent, Plan and Ask are the modes.
+  Checked against `cursor-agent` for initialize, permission, cancel and
+  prompt (issue #7).
+
+  **Auto-approval** is Cursor's own, and DevHub adds none on top. Out of the
+  box every shell command off the allowlist asks. To have fewer cards:
+  - `args = ["--force"]` on the profile: commands run without asking, unless
+    a `permissions.deny` rule forbids them. It is the root command's option,
+    which is why it works before `acp`.
+  - `permissions.allow` / `permissions.deny` in `~/.cursor/cli-config.json`
+    or the project's `.cursor/cli.json`
+    ([permissions](https://cursor.com/docs/cli/reference/permissions)): an
+    allowed command runs without a card, a denied one is refused without one.
+
+  Seen against `cursor-agent` 2026.11.22 over ACP, on a Free account: `--yolo`
+  (documented as `--force`'s alias) and `--auto-review` still asked, so do not
+  count on either here.
+
 `main/agent/conversation/claude/argv.ts` and `codex/argv.ts` hold these
-(OpenCode's is in `hostCommand.ts`). The
+(OpenCode's and Cursor's are in `hostCommand.ts`). The
 [sources](#sources) are where each flag and message comes from.
 
 ## Why this is fine to use with your own subscription

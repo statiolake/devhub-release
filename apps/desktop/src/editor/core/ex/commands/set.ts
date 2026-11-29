@@ -16,6 +16,7 @@
 
 import type { OptionInfo, OptionValue } from "../../context";
 import type { ExContext } from "../../context";
+import type { TableRow } from "../../table";
 import { defineEx } from "../../registry";
 
 /** Options that are comma lists whatever their default is. */
@@ -107,17 +108,23 @@ function number(text: string, arg: string): number {
   return Number(text);
 }
 
-function one(ctx: ExContext, arg: string, shown: string[]): void {
+/** Set or show one option; true when it listed options (`all`). */
+function one(
+  ctx: ExContext,
+  arg: string,
+  shown: string[],
+  listed: TableRow[],
+): boolean {
   const parsed = SYNTAX.exec(arg)?.groups;
   if (!parsed) throw new Failure(`E518: Unknown option: ${arg}`);
   const { name, op = "", value: text } = parsed;
   if (name === "all" && (op === "" || op.startsWith("&")) && text === "") {
     if (op === "") {
-      lines(ctx, ctx.options.list(), shown);
-    } else {
-      for (const info of ctx.options.list()) setValue(ctx, info, info.default);
+      lines(ctx, ctx.options.list(), shown, listed);
+      return true;
     }
-    return;
+    for (const info of ctx.options.list()) setValue(ctx, info, info.default);
+    return false;
   }
   let info = ctx.options.find(name);
   let prefix: "" | "no" | "inv" = "";
@@ -134,7 +141,7 @@ function one(ctx: ExContext, arg: string, shown: string[]): void {
   if (prefix !== "") {
     if (info.type !== "boolean" || op !== "" || text !== "") throw invalid;
     setValue(ctx, info, prefix === "no" ? false : !now);
-    return;
+    return false;
   }
   if (op !== "=" && op !== ":" && !op.endsWith("=") && text !== "")
     throw invalid;
@@ -161,6 +168,7 @@ function one(ctx: ExContext, arg: string, shown: string[]): void {
       combine(info, now, op as "+=" | "-=" | "^=", text, arg),
     );
   }
+  return false;
 }
 
 /** The pager's lines of `list` (a header, then one option a line). */
@@ -168,11 +176,30 @@ function lines(
   ctx: ExContext,
   list: readonly OptionInfo[],
   shown: string[],
+  listed: TableRow[],
 ): void {
-  const rows = [...list]
-    .sort((a, b) => (a.name < b.name ? -1 : 1))
-    .map((info) => `  ${show(info, ctx.options.get(info.name))}`);
+  const sorted = [...list].sort((a, b) => (a.name < b.name ? -1 : 1));
+  const rows = sorted.map(
+    (info) => `  ${show(info, ctx.options.get(info.name))}`,
+  );
   shown.push(["--- Options ---", ...rows].join("\n"));
+  for (const info of sorted) {
+    const value = ctx.options.get(info.name);
+    listed.push({
+      cells: [
+        info.name,
+        info.type === "boolean"
+          ? value
+            ? "on"
+            : "off"
+          : { text: String(value), mono: info.type === "string" },
+        {
+          text: ctx.options.isDefault(info.name) ? "default" : "set",
+          dim: true,
+        },
+      ],
+    });
+  }
 }
 
 export const set = defineEx({
@@ -183,6 +210,9 @@ export const set = defineEx({
   complete: "option",
   run(ctx, command) {
     const shown: string[] = [];
+    // the options a listing showed (`:set`, `:set all`): a table
+    const listed: TableRow[] = [];
+    let listing = false;
     const args = split(command.args);
     try {
       if (args.length === 0) {
@@ -192,9 +222,11 @@ export const set = defineEx({
             .list()
             .filter((info) => !ctx.options.isDefault(info.name)),
           shown,
+          listed,
         );
+        listing = true;
       }
-      for (const arg of args) one(ctx, arg, shown);
+      for (const arg of args) listing = one(ctx, arg, shown, listed) || listing;
     } catch (error) {
       if (error instanceof Failure) {
         ctx.error(error.message);
@@ -202,7 +234,16 @@ export const set = defineEx({
       }
       throw error;
     }
-    // Queries of one line join as Vim's do; a listing opens the pager.
-    if (shown.length > 0) ctx.message(shown.join("  "));
+    // Queries of one line join as Vim's do; a listing is a table.
+    if (listing) {
+      ctx.table(
+        {
+          title: "Options",
+          columns: [{ label: "Option" }, { label: "Value" }, { label: "" }],
+          rows: listed,
+        },
+        shown.join("  "),
+      );
+    } else if (shown.length > 0) ctx.message(shown.join("  "));
   },
 });

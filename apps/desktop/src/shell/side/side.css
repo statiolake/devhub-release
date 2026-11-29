@@ -407,7 +407,7 @@ body {
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, currentColor 14%, transparent);
-  font: 500 11px/1.2 var(--font-mono);
+  font: 500 11px/1.2 var(--font-ui);
 }
 
 .browser-action:focus-visible,
@@ -632,7 +632,7 @@ body {
 
 .review-button kbd {
   color: inherit;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   opacity: 0.7;
   text-autospace: no-autospace;
   text-spacing-trim: space-all;

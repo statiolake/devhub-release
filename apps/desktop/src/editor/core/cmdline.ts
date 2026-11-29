@@ -1,21 +1,20 @@
 /**
  * The command line and the pager as pure reducers (`docs/editor.md` "The
- * command line, messages and status lines"). The page draws them (a real
- * `<input>` for the line: `page/CommandLine.tsx`, `page/Pager.tsx`) and
- * gives them the keys that are theirs (`isCmdlineKey`); plain text and IME
- * compositions go to the input itself, which reports its text back
- * (`cmdlineTyped`). The test harness and fed keys (`:normal`, a macro)
- * give every key here.
+ * chrome"). The page draws them (a real `<input>` for the line:
+ * `page/CommandLine.tsx`, `page/Panel.tsx`) and gives them the keys that
+ * are theirs (`isCmdlineKey`); plain text and IME compositions go to the
+ * input itself, which reports its text back (`cmdlineTyped`). The test
+ * harness and fed keys (`:normal`, a macro) give every key here.
  *
  * The line's keys (`:help cmdline-editing`): `<CR>` (`CTRL-M`, `CTRL-J`)
  * runs it; `<Esc>` (`CTRL-C`, `CTRL-[`) and `<BS>` (`CTRL-H`) on an empty
  * line leave it; `<Up>` / `<Down>` walk the history by the text before the
  * caret when the walk began, `CTRL-P` / `CTRL-N` (`<S-Up>` `<S-Down>`
  * `<PageUp>` `<PageDown>`) all of it; `CTRL-R {reg}` inserts a register as
- * one line; `CTRL-W` deletes the word before the caret, `CTRL-U` all
- * before it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<Tab>`
- * / `<S-Tab>` ask `CmdlineEnv.complete` (E7's); `<D-v>` pastes the
- * clipboard as one line.
+ * one line; `CTRL-W` deletes the word before the caret, `CTRL-U` all before
+ * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<Tab>` /
+ * `<S-Tab>` ask `CmdlineEnv.complete` (E7's); `<D-v>` pastes the clipboard
+ * as one line.
  */
 
 import { isPlainChar } from "./keys";

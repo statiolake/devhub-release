@@ -69,7 +69,7 @@ import {
 } from "../core/fileNames";
 import { cursorsThrough, reload } from "../core/reload";
 import { clampPos } from "../core/cursors";
-import type { Engine } from "../core/engine";
+import type { Engine, Message } from "../core/engine";
 import {
   cmdlineEnv,
   createEngine,
@@ -106,7 +106,7 @@ import { MonacoBuffer } from "../monaco/buffer";
 import type { InputTarget } from "../monaco/input";
 import { monaco } from "../monaco/load";
 import { listenMouse } from "../monaco/mouse";
-import { editorOptions } from "../monaco/options";
+import { editorOptions, windowOptions } from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
   listBuffers,
@@ -135,6 +135,7 @@ import {
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
 import { quitAll } from "../session/quit";
+import { goToTab, tabClose } from "../session/tabs";
 import { closeWindow, goToWindow } from "../session/windows";
 import type {
   EditorFileChangeWire,
@@ -163,14 +164,14 @@ import {
 import {
   pageFrames,
   SEPARATOR_WIDTH,
-  STATUS_LINE_HEIGHT,
+  WINDOW_TITLE_HEIGHT,
   statusLine,
   tabLineItems,
 } from "./frames";
 import { hotExitRecord, placeHotExit, restoreFile } from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { MessageCenter } from "./messages";
-import type { PageFrames, StatusLine, TabLineItem } from "./frames";
+import type { PageFrames, StatusBar, StatusLine, TabLineItem } from "./frames";
 
 export const THEME_NAME = "devhub-editor";
 
@@ -253,22 +254,23 @@ class EngineBuffer extends MonacoBuffer {
   }
 }
 
-/** What the page's chrome draws: the frames, the status lines, the tab line, the command line. */
+/** What the page's chrome draws: the frames, the tab strip, the window titles, the status bar, the command input. */
 export interface Chrome {
   readonly frames: PageFrames;
+  /** Each window's, for its title (with splits). */
   readonly status: ReadonlyMap<WindowId, StatusLine>;
-  readonly tabs: readonly TabLineItem[] | undefined;
+  /** The current window's, with the file's language, indent and line ends. */
+  readonly statusBar: StatusBar | undefined;
+  readonly tabs: readonly TabLineItem[];
   /** The command line the current engine waits for, by its first character. */
   readonly awaited: ":" | "/" | "?" | undefined;
   /** What that command line starts with (`'<,'>`). */
   readonly lineStart: string;
-  /** The message row's (`messages.ts`). */
-  readonly message:
-    | { readonly text: string; readonly error: boolean }
-    | undefined;
-  /** The pager's text, while it is open. */
-  readonly pager: string | undefined;
-  /** What the current engine asks (`:s///c`), shown in the message row while it waits. */
+  /** The one-line message shown (`messages.ts`). */
+  readonly message: Message | undefined;
+  /** The panel's message (a listing, an output), while it is open. */
+  readonly pager: Message | undefined;
+  /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
   readonly question: Question | undefined;
 }
 
@@ -400,6 +402,9 @@ export class EditorController {
       const m = this.mounted.get(currentWindowId(this.store.state));
       return m?.buffer === buffer ? m.engine : undefined;
     };
+    // `bomb`: the file's, as it was read (`FileState.bom`).
+    const options = new OptionStore(this.registry);
+    options.provide("bomb", (buffer) => this.models.get(buffer.id)?.file?.bom);
     this.shared = {
       hub,
       registers: new RegisterStore(clipboard, {
@@ -418,7 +423,7 @@ export class EditorController {
           return entry.path === undefined ? undefined : bufferName(s, entry);
         },
       }),
-      options: new OptionStore(this.registry),
+      options,
       state,
     };
     const parsed: Step = parseSession(start.session, start.root);
@@ -438,7 +443,7 @@ export class EditorController {
     if (refused.length === 1) {
       this.messages.shown = { text: refused[0], error: true };
     } else if (refused.length > 1) {
-      this.messages.pager = refused.join("\n");
+      this.messages.pager = { text: refused.join("\n"), error: true };
     }
     this.store = new SessionStore(
       initial,
@@ -482,6 +487,12 @@ export class EditorController {
         }
         if (this.giveBackFocus()) return;
         if (this.holding(() => this.target.handleKey(key))) return;
+        // An error's notification goes with the next key, as VS Code's
+        // toasts go with Esc: it lies over the text (decision 9).
+        if (this.messages.shown?.error === true) {
+          this.messages.shown = undefined;
+          this.chromeNow = undefined;
+        }
         const m = current();
         this.run(m, () => {
           m.engine.handleKey(key);
@@ -684,10 +695,12 @@ export class EditorController {
       register: undefined,
       chars: [],
       line: text,
-      option: (ref) => options.get(ref.name, m.lines) as never,
+      option: (ref) => options.get(ref.name, m.lines, m.window) as never,
       get: (ref) => state.get(ref, m.lines.id),
       set: () => undefined,
       message: () => undefined,
+      table: () => undefined,
+      output: () => undefined,
       error: () => undefined,
       fail: () => undefined,
     };
@@ -709,7 +722,7 @@ export class EditorController {
     return {
       buffer: m.lines,
       view: m.view,
-      option: (ref) => options.get(ref.name, m.lines) as never,
+      option: (ref) => options.get(ref.name, m.lines, m.window) as never,
       get: (ref) => state.get(ref, m.lines.id),
       set: (ref, value) => {
         state.set(ref, m.lines.id, value);
@@ -778,6 +791,14 @@ export class EditorController {
   private shellWaiting(): Mounted | undefined {
     for (const m of this.mounted.values()) if (m.engine.waiting) return m;
     return undefined;
+  }
+
+  /**
+   * A question (`:s///c`) or a shell command waits: the next key is the
+   * editor's, whatever else has the focus (the file tree, `<C-b>`).
+   */
+  waitsForKey(): boolean {
+    return this.asking() !== undefined || this.shellWaiting() !== undefined;
   }
 
   /** The window whose engine asks a question (`:s///c`): it has the keys, page-wide. */
@@ -924,7 +945,7 @@ export class EditorController {
       area: frames.windowArea,
       lineHeight: m.editor.getOption(monaco.editor.EditorOption.lineHeight),
       cellWidth: m.view.cellWidth(),
-      frame: { height: STATUS_LINE_HEIGHT, width: SEPARATOR_WIDTH },
+      frame: { height: WINDOW_TITLE_HEIGHT, width: SEPARATOR_WIDTH },
     };
   }
 
@@ -951,6 +972,7 @@ export class EditorController {
     const closed = new Set<WindowId>();
     let restart = false;
     const writes: Promise<boolean>[] = [];
+    const placements: Extract<Effect, { type: "placeCursor" }>[] = [];
     for (const effect of this.queue.splice(0)) {
       switch (effect.type) {
         case "loadBuffer": {
@@ -979,6 +1001,7 @@ export class EditorController {
           break;
         case "openWindow": {
           if (effect.from === undefined) break;
+          this.shared.options.copyWindow(effect.from, effect.window);
           const from = this.mounted.get(effect.from);
           const state = from
             ? {
@@ -1021,9 +1044,13 @@ export class EditorController {
         case "restartEditor":
           restart = true;
           break;
+        case "placeCursor":
+          placements.push(effect);
+          break;
       }
     }
     this.reconcile(closed);
+    for (const m of this.mounted.values()) this.applyWindowOptions(m);
     if (this.depth > 0) {
       // Mid-command (`elsewhere`): the engines on the call stack still use them.
       this.later.dispose.push(...drop);
@@ -1044,6 +1071,7 @@ export class EditorController {
     }
     this.tellMain();
     this.changed();
+    for (const placement of placements) this.placeCursor(placement);
     // `:restart`, last: the page sends what it has not sent on `pagehide`,
     // and main gives the reloaded page the session and the kept buffers.
     if (restart) this.windowsEl.ownerDocument.defaultView?.location.reload();
@@ -1167,6 +1195,7 @@ export class EditorController {
       session: this.store,
       shell: this.shellHost(() => this.mounted.get(window)),
       cursors: this.startCursors(window, lines),
+      window,
       elsewhere: () => (self.m ? this.elsewhere(self.m) : undefined),
     });
     const m: Mounted = {
@@ -1207,7 +1236,63 @@ export class EditorController {
       }),
     );
     self.m = m;
+    this.applyWindowOptions(m);
     this.mounted.set(window, m);
+  }
+
+  /** What each editor was last given of its window's options (`applyWindowOptions`). */
+  private readonly windowOptionsGiven = new WeakMap<Mounted, string>();
+
+  /** The window's options (`core/options/window.ts`) to its editor, when they changed. */
+  private applyWindowOptions(m: Mounted): void {
+    const get = (name: string) =>
+      this.shared.options.get(name, m.lines, m.window);
+    const values = {
+      wrap: get("wrap") === true,
+      number: get("number") === true,
+      relativenumber: get("relativenumber") === true,
+      list: get("list") === true,
+      cursorline: get("cursorline") === true,
+      scrolloff: Number(get("scrolloff")),
+    };
+    const key = JSON.stringify(values);
+    if (this.windowOptionsGiven.get(m) === key) return;
+    this.windowOptionsGiven.set(m, key);
+    m.editor.updateOptions(windowOptions(values));
+  }
+
+  /**
+   * `openPath`'s `at` in a window that kept its engine (it showed the
+   * buffer already): the cursor goes there. A window whose file is still
+   * being read starts there anyway, at the session's cursors, once it is.
+   */
+  private placeCursor(e: Extract<Effect, { type: "placeCursor" }>): void {
+    const m = this.mounted.get(e.window);
+    const win = this.store.state.windows.get(e.window);
+    if (!m || win?.buffer !== m.buffer) return;
+    const loaded = this.models.get(m.buffer);
+    if (loaded?.gen !== m.gen || loaded.file?.status === "loading") return;
+    const at = clampPos(m.lines, e.at, "normal");
+    this.run(m, () => {
+      m.engine.handleViewCursors({
+        cursors: [{ head: at, anchor: at }],
+        primary: 0,
+      });
+    });
+  }
+
+  /**
+   * An open from outside a command (a picker, the file tree, the result
+   * list) is a jump: `window`'s engine hears it from its primary cursor, so
+   * `CTRL-O` there comes back (Vim's setpcmark).
+   */
+  markJump(window: WindowId): void {
+    const m = this.mounted.get(window);
+    if (!m) return;
+    const set = m.engine.cursors;
+    this.run(m, () => {
+      m.engine.emit({ type: "jump", from: set.cursors[set.primary].head });
+    });
   }
 
   /** The cursors a window starts with, clamped to its text (a file may have changed). */
@@ -1853,9 +1938,11 @@ export class EditorController {
       );
     }
     const current = this.mounted.get(currentWindowId(s));
+    const here = current && status.get(current.window);
     return {
       frames,
       status,
+      statusBar: current && here ? this.statusBar(current, here) : undefined,
       tabs: tabLineItems(s),
       awaited: current?.engine.awaitedLine,
       lineStart: current?.engine.lineStart ?? "",
@@ -1863,6 +1950,56 @@ export class EditorController {
       pager: this.messages.pager,
       question: current?.engine.question,
     };
+  }
+
+  /** The status bar: the current window's state and its file's language, indent, line ends. */
+  private statusBar(m: Mounted, status: StatusLine): StatusBar {
+    const { options } = this.shared;
+    const spaces = options.get("expandtab", m.lines) === true;
+    const width = options.get(spaces ? "shiftwidth" : "tabstop", m.lines);
+    const id = m.model.getLanguageId();
+    const language = monaco.languages
+      .getLanguages()
+      .find((one) => one.id === id);
+    const recording = m.engine.recording;
+    return {
+      ...status,
+      language:
+        id === "plaintext" ? "Plain Text" : (language?.aliases?.[0] ?? id),
+      indent: `${spaces ? "Spaces" : "Tab Size"}: ${String(width)}`,
+      encoding: "UTF-8",
+      eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
+      ...(recording === undefined
+        ? {}
+        : { recording: `Recording @${recording}` }),
+    };
+  }
+
+  /** A tab of the tab strip pressed: its tab page is current, as `{N}gt` makes it. */
+  goToTabPage(index: number): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    if (index !== this.store.state.currentTab) {
+      this.apply(goToTab(this.store.state, index));
+    }
+    this.focus();
+  }
+
+  /** A tab's close button pressed: `:tabclose {N}`. */
+  closeTabPage(index: number): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    const step = tabClose(this.store.state, { index });
+    if (step.error !== undefined) this.say(step.error, true);
+    else this.apply(step);
+    this.focus();
+  }
+
+  /** A window's title pressed: it is current, as a click into its text makes it. */
+  goToWindowOf(window: WindowId): void {
+    if (this.asking() || this.giveBackFocus()) return;
+    if (currentWindowId(this.store.state) !== window) {
+      this.apply(goToWindow(this.store.state, window));
+    }
+    this.focus();
   }
 
   /** Send the session now, if it changed (the page is going away). */

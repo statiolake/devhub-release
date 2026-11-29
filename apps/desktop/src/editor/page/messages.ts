@@ -1,21 +1,23 @@
 /**
- * What the message row and the pager show (`docs/editor.md` "The command
- * line, messages and status lines"). An engine keeps its last message until
- * a command says another, so a message is new when it is another object
- * than the one this engine was last seen with. A new one-line message is
- * the row's; a new one of more lines opens the pager (Vim's hit-enter
- * prompt), and the row is empty after it. A command line that ran and said
- * nothing leaves itself on the row (`:noh`, `/foo`), as Vim does.
+ * What the status bar's message, the error notification and the panel show
+ * (`docs/editor.md` "The chrome"). An engine keeps its last message until a
+ * command says another, so a message is new when it is another object than
+ * the one this engine was last seen with. A new one-line message is shown
+ * (`shown`: the status bar's, or a notification for an error); a listing
+ * (`table`), a shell command's output (`output`) or a message of more lines
+ * opens the panel (Vim's hit-enter prompt), and nothing is shown after it.
+ * A command line that ran and said nothing shows itself (`:noh`, `/foo`),
+ * as Vim does.
  */
 
 import type { Engine, Message } from "../core/engine";
 
 export class MessageCenter {
   private readonly seen = new WeakMap<Engine, Message | undefined>();
-  /** The row's message. */
+  /** The one-line message shown. */
   shown: Message | undefined;
-  /** The pager's text, while it is open. */
-  pager: string | undefined;
+  /** The panel's message, while it is open. */
+  pager: Message | undefined;
   private echo: string | undefined;
 
   /** The line about to run, shown if it says nothing itself. */
@@ -35,8 +37,8 @@ export class MessageCenter {
       this.shown = { text: echo, error: false };
       return true;
     }
-    if (message.text.includes("\n")) {
-      this.pager = message.text;
+    if (inPanel(message)) {
+      this.pager = message;
       this.shown = undefined;
     } else {
       this.shown = message;
@@ -47,4 +49,13 @@ export class MessageCenter {
   closePager(): void {
     this.pager = undefined;
   }
+}
+
+/** A listing, an output or more than one line: the panel's, not a one-line message. */
+export function inPanel(message: Message): boolean {
+  return (
+    message.table !== undefined ||
+    message.output === true ||
+    message.text.includes("\n")
+  );
 }

@@ -76,3 +76,34 @@ export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOpti
     multiCursorModifier: "alt",
   };
 }
+
+/** A window's options (`core/options/window.ts`) as its editor's. */
+export interface WindowOptionValues {
+  readonly wrap: boolean;
+  readonly number: boolean;
+  readonly relativenumber: boolean;
+  readonly list: boolean;
+  readonly cursorline: boolean;
+  readonly scrolloff: number;
+}
+
+/**
+ * `wrap` `number` `relativenumber` `list` `cursorline` `scrolloff` as
+ * Monaco's options. `relativenumber` is Monaco's `relative`, which shows
+ * the cursor line's own number (Vim's `nu rnu`; with `rnu` alone Vim shows
+ * 0 there). `scrolloff` is `cursorSurroundingLines`, kept for every reveal
+ * of the cursor ("all"), as Vim's is.
+ */
+export function windowOptions(
+  o: WindowOptionValues,
+): monaco.editor.IEditorOptions {
+  return {
+    wordWrap: o.wrap ? "on" : "off",
+    lineNumbers: o.relativenumber ? "relative" : o.number ? "on" : "off",
+    // Without 'list', VS Code's look: the whitespace of a selection.
+    renderWhitespace: o.list ? "all" : "selection",
+    renderLineHighlight: o.cursorline ? "line" : "none",
+    cursorSurroundingLines: o.scrolloff,
+    cursorSurroundingLinesStyle: "all",
+  };
+}

@@ -88,6 +88,19 @@ describe(":set forms", () => {
     v.keys(":set all<CR>");
     expect(said(v)).toContain("\n  incsearch");
     expect(said(v)).toContain("  textwidth=3");
+    v.keys(":set<CR>");
+    expect(v.engine.message?.table?.rows).toEqual([
+      { cells: ["ignorecase", "on", { text: "set", dim: true }] },
+      {
+        cells: [
+          "textwidth",
+          { text: "3", mono: false },
+          { text: "set", dim: true },
+        ],
+      },
+    ]);
+    v.keys(":set ts?<CR>");
+    expect(v.engine.message?.table).toBeUndefined();
     v.keys(":set all&<CR>");
     expect(v.option("ignorecase")).toBe(false);
     expect(v.option("textwidth")).toBe(0);

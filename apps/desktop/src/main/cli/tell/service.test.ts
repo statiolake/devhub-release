@@ -7375,7 +7375,7 @@ describe("the reviewer's tools", () => {
 	});
 });
 
-describe("what is escalated: only an irreversible question or a completion review", () => {
+describe("what is escalated: an irreversible question, a completion review or a secret", () => {
 	function world() {
 		const { service, ports } = setup();
 		ports.conversations.get("aaaa1111-0000")!.pending = [];
@@ -7407,7 +7407,7 @@ describe("what is escalated: only an irreversible question or a completion revie
 		await expect(
 			viaSocket(service, ask(["--reversible", "--undo", "戻す"]), undefined),
 		).rejects.toThrow(
-			/only an --irreversible question or a completion --review.*decide it.*decisions search/su,
+			/only an --irreversible question, a completion --review or a request for a credential.*--secret.*decide it.*decisions search/su,
 		);
 		expect(ports.service.escalations()).toEqual([]);
 	});
@@ -7467,6 +7467,26 @@ describe("what is escalated: only an irreversible question or a completion revie
 		expect(all).toHaveLength(2);
 		expect(all[0]!.recommendation?.reversible).toBe(false);
 		expect(all[1]!.review).toBe(true);
+	});
+
+	it("accepts a request for a secret, offering 済ませた / できない", async () => {
+		const { service, ports } = world();
+		await expect(
+			viaSocket(
+				service,
+				ask(["--reversible", "--secret", "--review"]),
+				undefined,
+			),
+		).rejects.toThrow(/--review or --secret: one, not both/u);
+		const raised = await viaSocket(
+			service,
+			ask(["--reversible", "--secret"]),
+			undefined,
+		);
+		expect(raised.message).toMatch(/check yourself that it works/u);
+		const [made] = ports.service.escalations();
+		expect(made!.secret).toBe(true);
+		expect(made!.question.options).toEqual(["済ませた", "できない"]);
 	});
 });
 
@@ -8105,6 +8125,47 @@ describe("the session context: live first, its defaults, its rules and its recor
 		).rejects.toThrow(/router|worker/u);
 	});
 
+	it("a worker's request for a secret is passed to the person by the router, which never answers it", async () => {
+		const { service, ports, a } = world();
+		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
+		await viaSocket(
+			service,
+			[
+				"escalation",
+				"new",
+				"--task",
+				String(a.id),
+				"--title",
+				"cursor-agent へのログインをお願いする",
+				"--body",
+				"## 背景\nレビューに cursor-agent を使う。\n## 決めてほしいこと\nbuild-box で `cursor-agent login` を実行してほしい。済めばレビューが進む。\n## マスターに聞く理由\nログインに使うアカウントはマスターしか持っていない\n## 推奨\nログインする",
+				"--recommend",
+				"ログインを確かめて続ける",
+				"--reversible",
+				"--secret",
+				"--agent",
+				"aaaa1111-0000",
+			],
+			WORKER,
+		);
+		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
+		for (const how of [["--yes"], ["--option", "できない"]])
+			await expect(
+				viaSocket(
+					service,
+					["escalation", "answer", "1", ...how, "--reason", "x"],
+					router,
+				),
+			).rejects.toThrow(/only they can provide it/u);
+		await viaSocket(
+			service,
+			["escalation", "release", "1", "--reason", "マスターのアカウントが要る"],
+			router,
+		);
+		expect(ports.service.escalation(1)?.screening).toBeUndefined();
+		expect(ports.service.escalation(1)?.secret).toBe(true);
+	});
+
 	it("--task defaults from a worker's own task", () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
@@ -8561,8 +8622,8 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		await expect(run(gate)).rejects.toThrow(
 			/is not blocked: its cards are 担当が他の人/u,
 		);
-		// Read already: not read again.
-		expect(calls).toEqual([CARD]);
+		// Refused on the reading, the card is read again and judged again.
+		expect(calls).toEqual([CARD, CARD]);
 	});
 
 	it("fails the operation with GitHub's reason and raises a DevHub problem that supersedes the task's pending question", async () => {
@@ -8676,6 +8737,75 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 		expect(made.message).toMatch(/^Made gate=1 /u);
 		expect(calls).toEqual([CARD]);
 		expect(ports.service.escalations()).toEqual([]);
+	});
+
+	it("task drop refused on a stale reading reads the task's cards again, once, and the new reading decides", async () => {
+		const { ports, calls, run } = onDemand();
+		ports.items = [];
+		ports.readCard = (url) => {
+			calls.push(url);
+			readBlocked(ports, url);
+			return Promise.resolve();
+		};
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		calls.length = 0;
+		// GitHub now says someone else's; the cache still says the person's.
+		ports.readCard = (url) => {
+			calls.push(url);
+			readElsewhere(ports, 42);
+			return Promise.resolve();
+		};
+		const dropped = await run(["task", "drop", "1"]);
+		expect(calls).toEqual([CARD]);
+		expect(dropped.message).toMatch(/%1/u);
+	});
+
+	it("task drop still refused on the fresh reading stays refused, after one read", async () => {
+		const { ports, calls, run } = onDemand();
+		ports.items = [];
+		ports.readCard = (url) => {
+			calls.push(url);
+			readBlocked(ports, url);
+			return Promise.resolve();
+		};
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		calls.length = 0;
+		await expect(run(["task", "drop", "1"])).rejects.toThrow(/外せない/u);
+		expect(calls).toEqual([CARD]);
+	});
+
+	it("reads nothing again for a command that is not refused, nor for a refusal that is not about a card", async () => {
+		const { ports, calls, run } = onDemand();
+		ports.items = [];
+		ports.readCard = (url) => {
+			calls.push(url);
+			readElsewhere(ports, 42);
+			return Promise.resolve();
+		};
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		calls.length = 0;
+		await run(["task", "drop", "1"]);
+		expect(calls).toEqual([]);
+		await run(["task", "new", "--title", "B"]);
+		await expect(run(["task", "done", "2"])).rejects.toThrow(
+			/まだ閉じられない/u,
+		);
+		expect(calls).toEqual([]);
+	});
+
+	it("fails with GitHub's reason when the card cannot be read again, instead of the refusal on the old reading", async () => {
+		const { ports, run } = onDemand();
+		ports.items = [];
+		ports.readCard = (url) => {
+			readBlocked(ports, url);
+			return Promise.resolve();
+		};
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		ports.readCard = () =>
+			Promise.reject(new Error("GitHub rate limit: 0/5000"));
+		await expect(run(["task", "drop", "1"])).rejects.toThrow(
+			/task drop: DevHub could not read .*rate limit/u,
+		);
 	});
 });
 

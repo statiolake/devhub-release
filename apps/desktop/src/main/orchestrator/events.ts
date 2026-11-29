@@ -838,7 +838,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 
 /**
  * The other open escalations an answer's message lists, with the rule: act
- * on one it can decide (`escalation answer`), never an irreversible one or a review. Absent
+ * on one it can decide (`escalation answer`), never an irreversible one, a review or a request for a secret. Absent
  * (not computed): the general instruction alone.
  */
 export function othersWords(
@@ -847,7 +847,7 @@ export function othersWords(
 	if (others === undefined) return ANSWER_SPREAD;
 	if (others.length === 0)
 		return "ほかに関係しそうな開いているエスカレーションはない";
-	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ`;
+	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないもの、レビューを「完了」と受け入れること、認証情報・機密情報の依頼だけ`;
 }
 
 /**
@@ -887,11 +887,12 @@ export function workerAnswerMessage(
 /** The custom lines DevHub itself sends (`OrchestratorService`): never cut. */
 const DEVHUB_CUSTOM: ReadonlySet<string> = new Set([
 	"custom.escalation_screening",
+	"custom.gate_removed",
 ]);
 
 /** What every answer adds: the decision may settle the other open questions too. */
 export const ANSWER_SPREAD =
-	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないものと、レビューを「完了」と受け入れることだけ)";
+	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないもの、レビューを「完了」と受け入れること、認証情報・機密情報の依頼だけ)";
 
 /** What every request adds: it may be an instruction to a task already open. */
 export const REQUEST_FOLD =

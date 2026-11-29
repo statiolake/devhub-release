@@ -16,8 +16,8 @@
  * `<PageUp>` scroll a window less two rows, `count` times, and fail when the
  * last line is already at the top (the first row already at the top). Half
  * a window is half `View.windowRows`, the window's height also with the end
- * of the file on screen (Vim's 'scroll'); a page is the rows
- * `visibleViewLines` reports. There is no 'scrolloff'.
+ * of the file on screen (Vim's 'scroll'); a page is `View.windowRows` too. 'scrolloff' is the view's (Monaco's
+ * `cursorSurroundingLines`, kept on every reveal of the cursor).
  */
 
 import type { ChangeContext, Placement } from "../context";
@@ -168,7 +168,9 @@ export const scrollPageDown = defineAction({
   keys: ["<PageDown>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
-    const { first, rows, total } = window(ctx);
+    const { first, total } = window(ctx);
+    // A page is the window's height, also with the end of the file on screen.
+    const rows = ctx.view.windowRows();
     if (first >= total) {
       ctx.fail();
       return;
@@ -184,7 +186,8 @@ export const scrollPageUp = defineAction({
   keys: ["<PageUp>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
-    const { first, rows } = window(ctx);
+    const { first } = window(ctx);
+    const rows = ctx.view.windowRows();
     if (first <= 1) {
       ctx.fail();
       return;

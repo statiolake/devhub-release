@@ -1040,6 +1040,65 @@ describe("task done with a link still open", () => {
 	});
 });
 
+describe("cards read again before a refusal by state (readCards fresh)", () => {
+	it("reads every card of the task again, read or not, and the refusal then runs on what GitHub says now", async () => {
+		const reads: string[] = [];
+		const run = world({
+			items: [issue()],
+			readCard: (url) => {
+				reads.push(url);
+				run.invariant.items = [issue({ state: "closed" })];
+				run.service.observe();
+				return Promise.resolve();
+			},
+		});
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.later(1_000);
+		// The cache still says open: refused on it.
+		expect(() => run.service.completeTask(task.id, "済み")).toThrow(
+			/が開いている/u,
+		);
+		await run.service.readCards({
+			operation: "task done",
+			tasks: [task.id],
+			fresh: true,
+		});
+		expect(reads).toEqual([ISSUE_URL]);
+		expect(run.service.completeTask(task.id, "済み").done).toBeDefined();
+	});
+
+	it("does not read a card that is already read when not fresh", async () => {
+		const reads: string[] = [];
+		const run = world({
+			items: [issue()],
+			readCard: (url) => {
+				reads.push(url);
+				return Promise.resolve();
+			},
+		});
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.later(1_000);
+		await run.service.readCards({ operation: "task done", tasks: [task.id] });
+		expect(reads).toEqual([]);
+	});
+
+	it("fails with GitHub's reason when a card cannot be read again, instead of judging on the old reading", async () => {
+		const run = world({
+			items: [issue()],
+			readCard: () => Promise.reject(new Error("GitHub rate limit: 0/5000")),
+		});
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.later(1_000);
+		await expect(
+			run.service.readCards({
+				operation: "task done",
+				tasks: [task.id],
+				fresh: true,
+			}),
+		).rejects.toThrow(/task done: DevHub could not read .*rate limit/u);
+	});
+});
+
 describe("a task whose links all closed (task.needs_handling: links_closed)", () => {
 	it("says which closed at its onset, once — never re-sent — and stops once an open Issue is linked", () => {
 		const run = world({ items: [issue()], timers: true });
@@ -4187,6 +4246,75 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 				/を %1 から外した: カードがもうブロックされていない \(作業できるカードがある\)/u,
 			),
 		);
+	});
+
+	const removals = (run: ReturnType<typeof world>) =>
+		run.service.events
+			.recent(100)
+			.flatMap((one) =>
+				one.event.type === "custom.gate_removed" ? [one.event.text] : [],
+			);
+
+	it("removes a stored checks- gate at startup, and tells the orchestrator", () => {
+		// Stored before the rule: written with no rule to refuse it.
+		const store = TaskStore.inMemory();
+		const task = store.createTask({ title: "B" }, 1);
+		store.createGate(
+			{
+				...external(task.id),
+				conditions: [{ kind: "checks-passed", item: PR5 }],
+			},
+			1,
+		);
+		const { run } = cards([], { store, gateRule: true });
+		run.service.observe();
+		expect(run.service.gates()).toEqual([]);
+		expect(removals(run)).toContainEqual(
+			expect.stringMatching(/%1 から外した: checks-passed: は廃止/u),
+		);
+		expect(store.file.gateNotices).toBeUndefined();
+	});
+
+	it("removes a changed: gate once its item becomes the task's own card", () => {
+		const { run } = cards([
+			card(ISSUE_URL, { lane: "Blocked" }),
+			card(PR5, { lane: "Blocked" }),
+		]);
+		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		run.service.observe();
+		run.service.newGate({
+			...external(task.id),
+			conditions: [{ kind: "changed", item: PR5 }],
+		});
+		run.later(1_000);
+		expect(run.service.gates()).toHaveLength(1);
+		run.invariant.items = [
+			card(ISSUE_URL, { lane: "Blocked", related: [PR5] }),
+			card(PR5, { lane: "Blocked" }),
+		];
+		run.later(1_000);
+		expect(run.service.gates()).toEqual([]);
+		expect(removals(run)).toContainEqual(
+			expect.stringMatching(/はタスク自身のカード/u),
+		);
+	});
+
+	it("keeps a removed gate's notice until an orchestrator is assigned", () => {
+		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
+		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		run.service.observe();
+		run.service.newGate(external(task.id));
+		run.service.release();
+		run.invariant.items = [card(ISSUE_URL, { lane: "In Progress" })];
+		run.later(1_000);
+		expect(run.service.gates()).toEqual([]);
+		expect(removals(run)).toEqual([]);
+		expect(run.store.file.gateNotices).toHaveLength(1);
+		run.service.assign(ORCH);
+		expect(removals(run)).toContainEqual(
+			expect.stringMatching(/カードがもうブロックされていない/u),
+		);
+		expect(run.store.file.gateNotices).toBeUndefined();
 	});
 
 	it("raises the line when every gate is met while the card is still blocked", () => {

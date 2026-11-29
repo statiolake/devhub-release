@@ -79,7 +79,7 @@ describe("[orchestrator] settings", () => {
     ).toThrow(/invalid_orchestrator_purpose/u);
     expect(() =>
       interpretConfig({
-        agents: gui,
+        agents: { default_presentation: "tui" },
         orchestrator: { purposes: { research: "cursor" } },
       }),
     ).toThrow(/invalid_orchestrator_purpose/u);

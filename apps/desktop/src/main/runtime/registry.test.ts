@@ -37,6 +37,12 @@ const NO_BASH: ToolDelivery = {
 	directory: toolInstallDirectory(".devhub-server", "bash"),
 };
 
+const NO_RG: ToolDelivery = {
+	...NO_TMUX,
+	tool: "rg",
+	directory: toolInstallDirectory(".devhub-server", "rg"),
+};
+
 const NO_DEVHUB: ToolDelivery = {
 	...NO_TMUX,
 	tool: "devhub",
@@ -58,6 +64,7 @@ beforeAll(async () => {
 		tmux: NO_TMUX,
 		bash: NO_BASH,
 		devhub: NO_DEVHUB,
+		rg: NO_RG,
 	});
 });
 afterAll(async () => {
@@ -110,6 +117,7 @@ describe("runtimeFor", () => {
 			tmux: NO_TMUX,
 			bash: NO_BASH,
 			devhub: NO_DEVHUB,
+			rg: NO_RG,
 		});
 	});
 
@@ -121,6 +129,7 @@ describe("runtimeFor", () => {
 				tmux: NO_TMUX,
 				bash: NO_BASH,
 				devhub: NO_DEVHUB,
+				rg: NO_RG,
 			}),
 		).toThrow(/already been set/u);
 	});

@@ -1,8 +1,11 @@
 /**
  * The values of the options the registry defines (`defineOption`): global
- * and window options once per engine, buffer options per buffer, and the
- * buffer's indent options (`ts` `sw` `et`) read from and written to the
- * `TextBuffer` itself (`backing`).
+ * options once, buffer options per buffer, window options per window (by
+ * the session's window id; 0 without a session), and the buffer's indent
+ * options (`ts` `sw` `et`) read from and written to the `TextBuffer`
+ * itself (`backing`). An information option (`info`: `ff`, `bomb`) is
+ * read from the buffer, or from what the page provides (`provide`), and
+ * never set.
  */
 
 import type { TextBuffer } from "./buffer";
@@ -13,6 +16,12 @@ import type { BufferId } from "./types";
 export class OptionStore {
   private readonly global = new Map<string, OptionValue>();
   private readonly perBuffer = new Map<BufferId, Map<string, OptionValue>>();
+  private readonly perWindow = new Map<number, Map<string, OptionValue>>();
+  /** What the page says an information option is in a buffer (`provide`). */
+  private readonly provided = new Map<
+    string,
+    (buffer: TextBuffer) => OptionValue | undefined
+  >();
   /** `[editor.options]` (`startup`): what a buffer option is in a buffer that has not set it. */
   private readonly initial = new Map<string, OptionValue>();
 
@@ -24,12 +33,20 @@ export class OptionStore {
     return entry;
   }
 
-  /** An option's value in `buffer`; throws on a name no entry has. */
-  get(name: string, buffer: TextBuffer): OptionValue {
+  /** An option's value in `buffer` and `window`; throws on a name no entry has. */
+  get(name: string, buffer: TextBuffer, window = 0): OptionValue {
     const entry = this.entry(name);
     if (entry.backing) return buffer.getOptions()[entry.backing];
+    if (entry.info) {
+      const info = entry.info as (b: TextBuffer) => OptionValue;
+      return this.provided.get(entry.name)?.(buffer) ?? info(buffer);
+    }
     const values =
-      entry.scope === "buffer" ? this.perBuffer.get(buffer.id) : this.global;
+      entry.scope === "buffer"
+        ? this.perBuffer.get(buffer.id)
+        : entry.scope === "window"
+          ? this.perWindow.get(window)
+          : this.global;
     return (
       values?.get(entry.name) ?? this.initial.get(entry.name) ?? entry.default
     );
@@ -63,8 +80,12 @@ export class OptionStore {
         refused.push(why);
         continue;
       }
-      if (entry.scope === "buffer") this.initial.set(entry.name, value);
-      else this.global.set(entry.name, value);
+      if (entry.info) {
+        refused.push(readOnlyOption(entry.name));
+        continue;
+      }
+      if (entry.scope === "global") this.global.set(entry.name, value);
+      else this.initial.set(entry.name, value);
     }
     return refused;
   }
@@ -77,6 +98,20 @@ export class OptionStore {
       if (backing) indent[backing] = value;
     }
     if (Object.keys(indent).length > 0) buffer.updateOptions(indent);
+  }
+
+  /** What an information option is in a buffer, as the page knows it (`bomb`: the file's). */
+  provide(
+    name: string,
+    value: (buffer: TextBuffer) => OptionValue | undefined,
+  ): void {
+    this.provided.set(this.entry(name).name, value);
+  }
+
+  /** A new window's options are those of the window it was split from (Vim). */
+  copyWindow(from: number, to: number): void {
+    const values = this.perWindow.get(from);
+    if (values) this.perWindow.set(to, new Map(values));
   }
 
   /** Whether `name` is an option. */
@@ -92,8 +127,10 @@ export class OptionStore {
     name: string,
     value: OptionValue,
     buffer: TextBuffer,
+    window = 0,
   ): string | undefined {
     const entry = this.entry(name);
+    if (entry.info) return readOnlyOption(entry.name);
     if (typeof value !== entry.type) {
       throw new Error(
         `options: ${entry.name} is a ${entry.type}, not ${JSON.stringify(value)}`,
@@ -112,9 +149,19 @@ export class OptionStore {
         this.perBuffer.get(buffer.id) ?? new Map<string, OptionValue>();
       values.set(entry.name, value);
       this.perBuffer.set(buffer.id, values);
+    } else if (entry.scope === "window") {
+      const values =
+        this.perWindow.get(window) ?? new Map<string, OptionValue>();
+      values.set(entry.name, value);
+      this.perWindow.set(window, values);
     } else {
       this.global.set(entry.name, value);
     }
     return undefined;
   }
+}
+
+/** Why an information option (`ff`, `bomb`) is not set. */
+function readOnlyOption(name: string): string {
+  return `E: '${name}' is shown here, not set: the file keeps its own`;
 }

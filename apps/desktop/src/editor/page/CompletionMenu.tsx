@@ -3,7 +3,7 @@
  * look of VS Code's suggest widget (`docs/editor.md` decision 9): the UI
  * font, one row per match with a glyph for its kind, the typed part of the
  * name highlighted, a dim detail at the right, the selected row filled
- * with the accent. It floats above the command line row at the word being
+ * with the accent. It opens below the command input at the word being
  * completed. The keys stay the line's (`<Tab>` / `<S-Tab>`); the pointer
  * picks with a press that does not take the focus from the line.
  */
@@ -83,7 +83,7 @@ export function CompletionMenu({
   onPick,
 }: {
   readonly menu: Menu;
-  /** Where the menu's left edge and bottom edge are, in the page. */
+  /** Where the menu's left edge and top edge are, in the page. */
   readonly left: number;
   readonly top: number;
   readonly onPick: (index: number) => void;

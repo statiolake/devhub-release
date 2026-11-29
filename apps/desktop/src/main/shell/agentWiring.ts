@@ -399,7 +399,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			if (
 				profile.kind !== "claude" &&
 				profile.kind !== "codex" &&
-				profile.kind !== "opencode"
+				profile.kind !== "opencode" &&
+				profile.kind !== "cursor"
 			)
 				throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);
 			const kind = profile.kind;
@@ -1259,6 +1260,13 @@ function adapterFor(
 				clientVersion: context.clientVersion,
 				cwd: context.cwd,
 				resumeSessionId: resumedSession("opencode", profile.args),
+			});
+		case "cursor":
+			return new OpenCodeAdapter({
+				clientVersion: context.clientVersion,
+				cwd: context.cwd,
+				resumeSessionId: undefined,
+				flavor: "cursor",
 			});
 		default:
 			throw new Error(`a ${profile.kind} Agent cannot be a GUI Agent`);

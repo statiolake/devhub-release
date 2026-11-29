@@ -34,6 +34,7 @@ import type {
   RegisterValue,
 } from "./types";
 import type { Registers } from "./registers";
+import type { Table } from "./table";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
 import type { WindowGeometry } from "../session/host";
 import type { Direction } from "../session/layout";
@@ -223,6 +224,10 @@ export interface CommandContext {
   set<T>(ref: StateRef<T>, value: T): void;
   /** Show a message. */
   message(text: string): void;
+  /** Show a listing: `table` in the panel, `text` its plain form (decision 9). */
+  table(table: Table, text: string): void;
+  /** Show a shell command's output, monospace in the panel. */
+  output(text: string): void;
   /** Show an error (`E…: …`) and fail the command. */
   error(text: string): void;
   /** Fail the command with no message (Vim's beep): a macro stops, `.` records nothing. */

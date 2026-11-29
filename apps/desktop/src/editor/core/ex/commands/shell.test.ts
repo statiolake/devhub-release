@@ -127,6 +127,17 @@ describe(":!cmd", () => {
     v.is("|a\nb");
   });
 
+  it("says it as a command's output (monospace in the panel), not a listing", () => {
+    const { v, sh } = shellVim("|a");
+    v.keys(":!ls<CR>");
+    sh.answer("x\n");
+    expect(v.engine.message).toEqual({
+      text: ":!ls\nx",
+      error: false,
+      output: true,
+    });
+  });
+
   it("shows the exit code", () => {
     const { v, sh } = shellVim("|a");
     v.keys(":!false<CR>");

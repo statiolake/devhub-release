@@ -32,8 +32,8 @@ import type {
   EditorSearchEventWire,
   EditorSearchRequestWire,
 } from "../../../ipc/contract";
-import type { Key, Pos } from "../../core/types";
-import { bufferForPath, editBuffer } from "../../session/buffers";
+import type { Key } from "../../core/types";
+import { addList, editBuffer } from "../../session/buffers";
 import {
   andThen,
   bufferName,
@@ -46,7 +46,6 @@ import {
   type WindowId,
 } from "../../session/model";
 import { openPath } from "../../session/open";
-import { addList } from "../../session/buffers";
 import { goToWindow, splitWindow, type Side } from "../../session/windows";
 import type { EditorController } from "../controller";
 import {
@@ -275,14 +274,8 @@ export class Pickers {
     this.close();
     const s = this.controller.session;
     const step = openItem(s, item, where);
-    const here =
-      item.kind === "match" &&
-      where === "window" &&
-      bufferForPath(s, item.path) === currentWindow(s).buffer;
+    if (!isFailed(step)) this.controller.markJump(currentWindowId(s));
     this.controller.apply(step);
-    if (here && !isFailed(step)) {
-      this.cursorTo({ lineNumber: item.line, column: item.column });
-    }
     if (step.error !== undefined) this.controller.say(step.error, true);
     else if (step.message !== undefined)
       this.controller.say(step.message, false);
@@ -468,11 +461,9 @@ export class Pickers {
             (next) => goToWindow(next, into),
           )
         : openPath(s, { path: target.path, split: "above", at });
-    const here =
-      into !== undefined &&
-      bufferForPath(s, target.path) === s.windows.get(into)?.buffer;
+    // The jump is the window's the match opens in: `CTRL-O` there comes back.
+    if (!isFailed(step)) this.controller.markJump(into ?? win.id);
     this.controller.apply(step);
-    if (here && !isFailed(step)) this.cursorTo(at);
     if (step.error !== undefined) this.controller.say(step.error, true);
     return true;
   }
@@ -500,21 +491,6 @@ export class Pickers {
   }
 
   // ---- helpers ------------------------------------------------------------------------
-
-  /**
-   * The current window's cursor to `at`, where the window already showed
-   * the file: `openPath` places the cursor of a window that comes to show
-   * it, and this one keeps its engine.
-   */
-  private cursorTo(at: Pos): void {
-    const m = this.controller.current();
-    this.controller.run(m, () => {
-      m.engine.handleViewCursors({
-        cursors: [{ head: at, anchor: at }],
-        primary: 0,
-      });
-    });
-  }
 
   private editorIdle(): boolean {
     if (this.now) return false;

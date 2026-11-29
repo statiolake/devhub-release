@@ -19,6 +19,7 @@ import {
   editBuffer,
   edgeBuffer,
   findBuffer,
+  bufferTable,
   formatBufferLine,
   listBuffers,
   stepBuffer,
@@ -31,6 +32,9 @@ import { defineEx } from "../../registry";
 /** Edit the buffer `found` names, or fail with its error. */
 function editFound(ctx: ExContext, found: Found): void {
   const { state } = ctx.session;
+  // Another buffer is a jump (Vim's setpcmark): `CTRL-O` comes back.
+  if (found.error === undefined && found.buffer !== ctx.buffer.id)
+    ctx.markJump();
   ctx.session.apply(
     found.error === undefined
       ? editBuffer(state, { buffer: found.buffer })
@@ -148,11 +152,15 @@ export const blast = defineEx({
 /** `:ls[!] [flags]` and its names: the buffer list in the pager (one line: the message row). */
 function list(ctx: ExContext): void {
   const { state } = ctx.session;
-  const lines = listBuffers(state, {
+  const entries = listBuffers(state, {
     bang: ctx.command.bang,
     flags: ctx.command.args,
-  }).map((entry) => formatBufferLine(state, entry));
-  if (lines.length > 0) ctx.message(lines.join("\n"));
+  });
+  if (entries.length === 0) return;
+  ctx.table(
+    bufferTable(state, entries),
+    entries.map((entry) => formatBufferLine(state, entry)).join("\n"),
+  );
 }
 
 export const ls = defineEx({

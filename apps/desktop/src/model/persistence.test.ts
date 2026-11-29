@@ -1072,7 +1072,7 @@ describe("store", () => {
   it("refuses a GUI Agent whose profile's kind has no GUI", () => {
     const state = stateFromSnapshot(populatedModel().snapshot());
     const record = state.workspaces[0]!.agents[0]!;
-    record.profile_kind = "cursor";
+    record.profile_kind = "custom";
     record.presentation = "gui";
     expect(() => hydrateModel(state, [], today())).toThrow(StateError);
   });

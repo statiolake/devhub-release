@@ -165,7 +165,7 @@ export interface Gate {
 
 /** A task as the plan reads it. */
 /** An Issue's or pull request's URL as a key: no case, suffix or fragment. */
-function itemKey(link: string): string | undefined {
+export function itemKey(link: string): string | undefined {
   const item = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:pull|issues)\/\d+/iu.exec(
     link.trim(),
   );
@@ -211,7 +211,17 @@ export interface PlanCards {
 export type Ownership = Pick<PlanInput, "cards" | "gateRule">;
 
 export class PlanError extends Error {
-  override readonly name = "PlanError";
+  override readonly name: string = "PlanError";
+}
+
+/**
+ * A refusal that rests on what DevHub last read of a card (its state, its
+ * lane, its assignee): the one that may be wrong only because the reading
+ * lags behind GitHub. The command is run again once on a fresh reading
+ * before it stands (`cardNeeds`).
+ */
+export class CardStateRefusal extends PlanError {
+  override readonly name: string = "CardStateRefusal";
 }
 
 function refuse(message: string): never {
@@ -547,9 +557,9 @@ export class Plan {
    * own change is not waiting). A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
    * task is refused: nobody would ever satisfy it. Checked when a gate is
-   * added or put before more work; afterwards the cards are kept
-   * consistent on every reading instead (a gate on a task no longer
-   * blocked is removed: `OrchestratorService.#keepGatesConsistent`).
+   * added or put before more work, and kept after: a gate that no longer
+   * meets it is removed, with its reason
+   * (`OrchestratorService.#keepGatesConsistent`).
    */
   gateRefusal(id: number): string | undefined {
     const gate = this.#gates.get(id);

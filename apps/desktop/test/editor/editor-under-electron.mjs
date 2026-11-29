@@ -288,6 +288,25 @@ function answerTheEditorPage() {
     followedDirectories = paths;
     directoryEvents = event.sender;
   });
+  // `:!` (`main/editorHost/shell.ts`, tested there): a canned listing, so
+  // the screenshots of its output are the same on every machine.
+  ipcMain.handle(CHANNELS.runShell, (_event, _id, requests) => ({
+    results: requests.map(() => ({
+      output: [
+        "total 48",
+        "-rw-r--r--  1 dev  staff  1320 Nov 28 09:12 CONTRIBUTING.md",
+        "-rw-r--r--  1 dev  staff  4211 Nov 28 09:12 README.md",
+        "drwxr-xr-x  4 dev  staff   128 Nov 28 09:12 apps",
+        "drwxr-xr-x 22 dev  staff   704 Nov 28 09:12 docs",
+        "-rw-r--r--  1 dev  staff   912 Nov 28 09:12 package.json",
+        "drwxr-xr-x  9 dev  staff   288 Nov 28 09:12 scripts",
+        "",
+      ].join("\n"),
+      code: 0,
+      signal: null,
+    })),
+  }));
+  ipcMain.on(CHANNELS.cancelShell, () => undefined);
   ipcMain.handle(CHANNELS.askEditor, (_event, request) => {
     treeAsked.push(request);
     return treeAnswers.shift() ?? -1;
@@ -1028,8 +1047,19 @@ async function main() {
       2,
     );
     assert.equal(
-      await page(`document.querySelectorAll(".devhub-editor-status").length`),
+      await page(`document.querySelectorAll(".devhub-editor-title").length`),
       2,
+    );
+    // one status bar for the page, in the UI font (decision 9)
+    assert.equal(
+      await page(`document.querySelectorAll(".devhub-editor-statusbar").length`),
+      1,
+    );
+    assert.doesNotMatch(
+      await page(
+        `getComputedStyle(document.querySelector(".devhub-editor-statusbar")).fontFamily`,
+      ),
+      /monospace/u,
     );
     // One buffer, two windows: both show its text.
     assert.equal(left.value, "one\ntwo\n");
@@ -1044,7 +1074,7 @@ async function main() {
     await noLeak("two windows");
   });
 
-  await test("a tab line with two tab pages; coming back restores the page's windows", async () => {
+  await test("a tab strip, one tab per tab page; coming back restores the page's windows", async () => {
     await probe(`split("above")`);
     await probe("tabNew()");
     assert.deepEqual(
@@ -1059,7 +1089,7 @@ async function main() {
       ],
     );
     assert.equal(
-      await page(`!!document.querySelector(".devhub-editor-tabline")`),
+      await page(`document.querySelectorAll(".devhub-editor-tab").length === 2`),
       true,
     );
     assert.equal(
@@ -1073,6 +1103,27 @@ async function main() {
       2,
     );
     assert.equal(await probe("value()"), "one\none\ntwo\n");
+    // The pointer: a press on a tab goes to its tab page, one on its close
+    // button is :tabclose; the editor keeps the keys either way.
+    const centre = (selector) =>
+      page(`(() => {
+        const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`);
+    const press = async (at) => {
+      await mouse("mouseDown", at);
+      await mouse("mouseUp", at);
+    };
+    await press(await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-label"));
+    assert.equal((await probe("session()")).currentTab, 1);
+    assert.equal(await probe("currentFocused()"), true);
+    await press(await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-close"));
+    assert.equal((await probe("session()")).tabs, 1);
+    assert.equal(await probe("currentFocused()"), true);
+    assert.equal(await probe("value()"), "one\none\ntwo\n");
+    // as it was: a second tab page, the first current
+    await probe("tabNew()");
+    await probe("nextTab()");
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -1397,7 +1448,7 @@ async function main() {
     assert.equal(await probe("value()"), "one a\ntwo a a\nthree");
   });
 
-  await test("output of more than one line opens the pager; it has the keys until q", async () => {
+  await test("a listing opens the panel as a table; it has the keys until q", async () => {
     await probe(
       `setValue(${JSON.stringify(Array.from({ length: 60 }, (_, i) => `l${String(i)}`).join("\n"))})`,
     );
@@ -1411,11 +1462,17 @@ async function main() {
     let pager = await probe("pager()");
     assert.ok(pager);
     assert.equal(pager.focused, true);
-    assert.match(pager.lines[0], /jump line/u);
-    assert.match(pager.prompt, /More/u);
+    // a listing is a table (decision 9)
+    assert.equal(pager.title, "Jumps");
+    assert.deepEqual(pager.columns, ["Jump", "Line", "Col", "File / Text"]);
+    // Opens and `:e`, `:b` of the tests before are jumps too (the list is
+    // the editor's): the forty are the newest.
+    const total = Number(/^1–\d+ of (\d+)$/u.exec(pager.prompt)?.[1]);
+    assert.ok(total >= 40, pager.prompt);
+    assert.match(pager.lines[0], /^\d+\t\d+\t0\t/u);
     await key("G", ["shift"]);
     pager = await probe("pager()");
-    assert.match(pager.prompt, /Press ENTER/u);
+    assert.match(pager.prompt, new RegExp(`–${String(total)} of ${String(total)}$`, "u"));
     // the editor hears nothing meanwhile
     const before = await probe("cursors()");
     await key("j");
@@ -1427,7 +1484,7 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
-  await test("each window's editor fills its frame: no band above the status line", async () => {
+  await test("each window's editor fills its frame: no band under its title", async () => {
     await probe("layout(innerWidth, innerHeight)");
     await probe(`split("left")`);
     for (const g of await probe("geometry()")) {
@@ -1437,7 +1494,7 @@ async function main() {
         width: g.frame.width,
         height: g.frame.height,
       });
-      assert.equal(g.frame.y + g.frame.height, g.status.y);
+      assert.equal(g.title.y + g.title.height, g.frame.y);
     }
     // no scrollbar band down the right edge (Vim's windows have none)
     assert.deepEqual(
@@ -1810,6 +1867,24 @@ async function main() {
       );
       assert.equal((await probe("session()")).windows, windows + 1);
       assert.notEqual(origin, undefined);
+      // Again, the window showing the file already: its cursor goes to the
+      // match all the same, and the open is a jump (CTRL-O comes back).
+      await key("g");
+      await key("g");
+      assert.deepEqual((await probe("where()")).cursor, [1, 1]);
+      await key("w", ["control"]);
+      await key("j");
+      assert.equal((await probe("where()")).kind, "list");
+      await key("Enter");
+      await until("the match again, in the window that showed it", async () => {
+        const w = await probe("where()");
+        return (
+          w.path === `/work/${path}` && w.cursor[0] === Number(lineNumber)
+        );
+      });
+      await key("o", ["control"]);
+      assert.deepEqual((await probe("where()")).cursor, [1, 1]);
+      assert.equal((await probe("where()")).path, `/work/${path}`);
       // The list stays, below; close it.
       await key("w", ["control"]);
       await key("j");
@@ -2011,6 +2086,148 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
+  await test("window options: :set nu rnu wrap list cul so reach the window's editor, a split copies them", async () => {
+    const opt = (name) => probe(`editorOption(${JSON.stringify(name)})`);
+    const before = await probe("session()");
+    await probe("tabNew()");
+    await probe(
+      `setValue(${JSON.stringify(Array.from({ length: 200 }, (_, i) => `line ${String(i + 1)} ${"word ".repeat(i % 7)}`).join("\n"))})`,
+    );
+    assert.equal((await opt("lineNumbers")).renderType, 1);
+    assert.equal(await opt("wordWrap"), "on");
+    await probe(`ex("set rnu nowrap list cul so=5")`);
+    assert.equal((await opt("lineNumbers")).renderType, 2);
+    assert.equal(await opt("wordWrap"), "off");
+    assert.equal(await opt("renderWhitespace"), "all");
+    assert.equal(await opt("renderLineHighlight"), "line");
+    assert.equal(await opt("cursorSurroundingLines"), 5);
+    await probe(`ex("set nonu nornu")`);
+    assert.equal((await opt("lineNumbers")).renderType, 0);
+    // The gutter changed: curswant stays where the text is.
+    await probe(`key("w")`);
+    const column = (await probe("where()")).cursor[1];
+    await probe(`key("j")`);
+    await probe(`key("j")`);
+    assert.equal((await probe("where()")).cursor[1], column);
+    // scrolloff: j keeps five lines below the cursor on screen.
+    await probe(`ex("1")`);
+    for (let i = 0; i < 60; i++) await probe(`key("j")`);
+    const { last } = await probe("visibleViewLines()");
+    const line = (await probe("where()")).cursor[0];
+    assert.equal(line, 61);
+    assert.ok(last - line >= 5, `last ${String(last)}, cursor ${String(line)}`);
+    // A split has the window's options; setting them there is its own.
+    await probe(`ex("sp")`);
+    assert.equal(await opt("wordWrap"), "off");
+    assert.equal(await opt("cursorSurroundingLines"), 5);
+    await probe(`ex("set wrap")`);
+    assert.equal(await opt("wordWrap"), "on");
+    await probe(`key("<C-w>")`);
+    await probe(`key("j")`);
+    assert.equal(await opt("wordWrap"), "off");
+    await probe(`ex("set ff?")`);
+    assert.match(await probe("message()"), /fileformat=unix/u);
+    await probe(`ex("set ff=dos")`);
+    assert.match(await probe("message()"), /^E: 'fileformat' is shown here, not set/u);
+    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    assert.equal((await probe("session()")).windows, before.windows);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("visual J joins the selection, as typed and after a drag", async () => {
+    const before = await probe("session()");
+    await probe("tabNew()");
+    const text = `setValue("one\\ntwo\\nthree\\nfour")`;
+    const typed = async (keys) => {
+      for (const k of keys) {
+        await key(k, k === k.toUpperCase() && k !== "$" ? ["shift"] : []);
+      }
+    };
+    for (const [keys, want] of [
+      ["Vj", "one two\nthree\nfour"],
+      ["V", "one two\nthree\nfour"],
+      ["jVk", "one two\nthree\nfour"],
+      ["VG", "one two three four"],
+      ["wVjj", "one\ntwo three four"],
+      ["$Vj", "one two\nthree\nfour"],
+    ]) {
+      await probe(text);
+      await typed(keys);
+      assert.equal(await probe("mode()"), "visualLine", keys);
+      await key("J", ["shift"]);
+      assert.equal(await probe("value()"), want, keys);
+      assert.equal(await probe("mode()"), "normal", keys);
+    }
+    // A drag (charwise), then V (linewise) or not.
+    for (const then of ["", "V"]) {
+      await probe(text);
+      const from = mid(await point(1, 1), await point(1, 2));
+      const to = mid(await point(2, 2), await point(2, 3));
+      await mouse("mouseDown", from);
+      await mouse(
+        "mouseMove",
+        { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+        ["leftButtonDown"],
+      );
+      await mouse("mouseMove", to, ["leftButtonDown"]);
+      await mouse("mouseUp", to);
+      if (then) await key("V", ["shift"]);
+      await key("J", ["shift"]);
+      assert.equal(await probe("value()"), "one two\nthree\nfour", then);
+      assert.equal(await probe("mode()"), "normal", then);
+    }
+    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("while :s///c asks, <C-b> and a click into the file tree leave the key to it", async () => {
+    const before = await probe("session()");
+    const tree = () => probe("tree()");
+    const asked = () => page(`!!document.querySelector(".devhub-editor-question")`);
+    const root = mkdtempSync(join(scratch, "tree-asked-"));
+    writeFileSync(join(root, "a.txt"), "a\n");
+    writeFileSync(join(root, "b.txt"), "b\n");
+    await probe(`treeRoot(${JSON.stringify(root)})`);
+    await probe("tabNew()");
+    await probe(`setValue("x x")`);
+    await probe("setCursors([[1, 1]])");
+    await key("b", ["control"]);
+    await until("the tree listed", async () => (await tree()).rows.length > 0);
+    await key("w", ["control"]);
+    await key("l");
+    assert.equal((await tree()).focused, false);
+    await type(":s/x/y/gc");
+    await key("Enter");
+    assert.equal(await asked(), true);
+    const row = await page(`(() => {
+      const r = document.querySelector(".devhub-editor-tree-row").getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    const cursorBefore = (await tree()).cursor;
+    await mouse("mouseDown", row);
+    await mouse("mouseUp", row);
+    await sleep(50);
+    assert.equal((await tree()).focused, false);
+    assert.equal((await tree()).cursor, cursorBefore);
+    assert.equal(await asked(), true);
+    await key("b", ["control"]);
+    await sleep(50);
+    assert.equal((await tree()).focused, false);
+    assert.equal(await asked(), true);
+    await key("y");
+    assert.equal(await probe("value()"), "y x");
+    await key("n");
+    assert.equal(await asked(), false);
+    assert.equal(await probe("value()"), "y x");
+    // Now <C-b> gives the tree the keys again; q closes it.
+    await key("b", ["control"]);
+    await until("the tree has the keys", async () => (await tree()).focused);
+    await key("q");
+    assert.equal((await tree()).open, false);
+    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
   await test("the session is sent to main to keep, and nothing failed", async () => {
     // Debounced: the last one sent is the session as it stands.
     await until(
@@ -2170,13 +2387,55 @@ async function main() {
       await probe(`setValue(${JSON.stringify(TS)})`);
       await probe("setCursors([[3, 9]])");
       const base = name.endsWith("Light") ? "light" : "dark";
+      // Two tab pages, the first current: the tab strip has two tabs.
+      mkdirSync(join(WORK, "src"), { recursive: true });
+      writeFileSync(join(WORK, "src/greet.ts"), TS);
+      writeFileSync(join(WORK, "README.md"), "# Greet\n");
+      await probe("tabNew()");
+      await probe(`open("/work/README.md")`);
+      await probe("nextTab()");
+      await probe(`open("/work/src/greet.ts")`);
+      await sleep(200);
+      await probe(`setLanguage("typescript")`);
+      await probe("setCursors([[3, 9]])");
+      await probe("ex('set ts?')");
       await shot(`${base}-one-window`);
       await probe(`split("left")`);
       await probe("setCursors([[1, 8], [2, 6]])");
+      await key("i");
       await shot(`${base}-two-windows`);
+      await key("Escape");
       await type(":s/greet/hello/g");
       await shot(`${base}-two-windows-cmdline`);
       await key("Escape");
+      // the completion menu under the command input
+      await type(":tab");
+      await key("Tab");
+      await shot(`${base}-cmdline-completion`);
+      await key("Escape");
+      await key("Escape");
+      // an error, as a notification
+      await type(":frob");
+      await key("Enter");
+      await shot(`${base}-error`);
+      // :ls as a table, in the panel
+      await type(":ls");
+      await key("Enter");
+      await shot(`${base}-ls-table`);
+      await key("q");
+      // :reg, buffer text monospace in its cells
+      await probe("setCursors([[1, 1]])");
+      await type('"ayy');
+      await type(":reg");
+      await key("Enter");
+      await shot(`${base}-reg-table`);
+      await key("q");
+      // :!ls, terminal output monospace in the same panel
+      await type(":!ls -l");
+      await key("Enter");
+      await until("the output shown", async () => (await probe("pager()")) !== null);
+      await shot(`${base}-shell-output`);
+      await key("q");
       await fresh();
       await key("e", ["control"]);
       await until("the files listed", async () => {

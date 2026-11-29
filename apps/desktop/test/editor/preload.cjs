@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld("devhub", {
   },
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
+  runShell: (id, requests) =>
+    ipcRenderer.invoke(channels.runShell, id, requests),
+  cancelShell: (id) => {
+    ipcRenderer.send(channels.cancelShell, id);
+  },
   readEditorFile: (path) => ipcRenderer.invoke(channels.readEditorFile, path),
   writeEditorFile: (request) =>
     ipcRenderer.invoke(channels.writeEditorFile, request),

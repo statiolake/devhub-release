@@ -524,15 +524,18 @@ export function agentPresentation(raw: string): AgentPresentation {
 /**
  * The presentations a kind can have.
  *
- * GUI needs a structured protocol to read, and only Claude, Codex and
- * OpenCode (`opencode acp`) have one.
- * A Cursor or custom profile is a terminal whatever it asks for, so asking for
+ * GUI needs a structured protocol to read, and only Claude, Codex,
+ * OpenCode (`opencode acp`) and Cursor (`cursor-agent acp`) have one.
+ * A custom profile is a terminal whatever it asks for, so asking for
  * anything else is refused rather than quietly shown as a terminal.
  */
 export function presentationsFor(
   kind: AgentProfileKind,
 ): readonly AgentPresentation[] {
-  return kind === "claude" || kind === "codex" || kind === "opencode"
+  return kind === "claude" ||
+    kind === "codex" ||
+    kind === "opencode" ||
+    kind === "cursor"
     ? ["tui", "gui"]
     : ["tui"];
 }

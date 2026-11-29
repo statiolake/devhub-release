@@ -149,6 +149,8 @@ class AppLayout(unittest.TestCase):
 		for name in ("linux-x64", "darwin-arm64"):
 			self.write(f"node_modules/@anthropic-ai/claude-agent-sdk-{name}/claude", "#!/bin/sh\n")
 			(self.app / f"node_modules/@anthropic-ai/claude-agent-sdk-{name}/claude").chmod(0o755)
+		self.write("out/rg/rg", "#!/bin/sh\n")
+		(self.app / "out/rg/rg").chmod(0o755)
 		self.write("out/tmux/bin/tmux", "#!/bin/sh\n")
 		(self.app / "out/tmux/bin/tmux").chmod(0o755)
 		self.write("out/tmux/terminfo/t/tmux-256color")
@@ -160,14 +162,18 @@ class AppLayout(unittest.TestCase):
 			sums.append(f"{hashlib.sha256(binary.read_bytes()).hexdigest()}  {name}/devhub")
 		self.write("out/cli/SHA256SUMS", "\n".join(sums) + "\n")
 		tools = {}
-		for tool in ("tmux", "bash"):
+		for tool in ("tmux", "bash", "rg"):
 			platforms = {}
 			for name in ("linux-x64", "linux-arm64"):
 				file = f"{name}/{tool}.tar.gz"
 				self.write(f"out/host-tools/{file}", f"{tool} for {name}")
 				digest = hashlib.sha256(f"{tool} for {name}".encode()).hexdigest()
 				platforms[name] = {"file": file, "sha256": digest, "topLevelDirectory": tool}
-			tools[tool] = {"version": "1", "binary": f"bin/{tool}", "platforms": platforms}
+			tools[tool] = {
+				"version": "1",
+				"binary": tool if tool == "rg" else f"bin/{tool}",
+				"platforms": platforms,
+			}
 		self.write("out/host-tools/manifest.json", json.dumps({"tools": tools}))
 
 	def test_names_a_host_tool_that_is_missing_or_damaged(self) -> None:
@@ -202,6 +208,12 @@ class AppLayout(unittest.TestCase):
 		(self.app / "out/bash/bin/bash").unlink()
 		faults = check_app_layout(self.app, "linux-x64")
 		self.assertTrue(any("out/bash/bin/bash" in fault for fault in faults))
+
+	def test_names_a_missing_rg(self) -> None:
+		self.lay_out()
+		(self.app / "out/rg/rg").unlink()
+		faults = check_app_layout(self.app, "linux-x64")
+		self.assertTrue(any("out/rg/rg" in fault for fault in faults))
 
 	def test_names_a_missing_claude_sdk_executable(self) -> None:
 		self.lay_out()

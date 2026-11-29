@@ -105,7 +105,7 @@
 
 .control-menu-key {
   color: var(--menu-key);
-  font: 11px / var(--menu-row) var(--font-mono);
+  font: 11px / var(--menu-row) var(--font-ui);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }

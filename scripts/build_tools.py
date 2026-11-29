@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Build one architecture's DevHub tools: the binaries no upstream distributes.
 
-DevHub carries binaries no upstream distributes (docs/bundled-binaries.md):
-tmux and bash have no release of static or self-contained builds for every
-architecture, with checksums. A static, musl-linked
+DevHub carries two kinds of binary (docs/bundled-binaries.md). ripgrep comes
+from its own upstream release, which publishes exactly what DevHub needs:
+static builds for every architecture, with checksums. tmux and bash have no
+such release. A static, musl-linked
 tmux with its own terminfo database, and a static bash with every upstream
 patch applied, are things DevHub has to build. So it builds them here,
 `build_tmux.py` and `build_bash.py` once each, and publishes all of one

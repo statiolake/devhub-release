@@ -63,8 +63,6 @@ export interface EditorHostPorts {
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
 	font(): { readonly family: string; readonly size: number };
 	readClipboard(): string;
-	/** This Mac's launch PATH, where a local `rg` is looked for. */
-	searchPath(): string;
 	/** `[editor.options]`, as the settings have it now. */
 	options(): Readonly<Record<string, boolean | number | string>>;
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
@@ -434,7 +432,6 @@ export class EditorHost {
 		const search = new EditorSearch(
 			workspace.runtime,
 			workspace.root,
-			this.ports.searchPath(),
 			(search) => {
 				if (!contents.isDestroyed())
 					contents.send(CHANNELS.editorSearchEvent, search);

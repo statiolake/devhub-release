@@ -116,7 +116,7 @@ export interface EscalationAnswer {
    * Answered by DevHub's handler (or the router) on the person's behalf, not
    * by the person (`escalation answer`): who, why, and the decision or
    * earlier answer it rests on. Never an irreversible one, a review accepted
-   * as complete or a DevHub bug (`handlerAnswerRefusal`); the person can see
+   * as complete, a request for a secret or a DevHub bug (`handlerAnswerRefusal`); the person can see
    * it and reverse it.
    */
   readonly by?: EscalationAnsweredBy;
@@ -202,6 +202,11 @@ export interface Escalation {
   readonly byDevhub?: true;
   /** `--review`: a review of a deliverable — the person's call alone. */
   readonly review?: true;
+  /**
+   * `--secret`: asks the person for a credential or secret only they have (a
+   * login, an API key, an OAuth approval): only they can answer it.
+   */
+  readonly secret?: true;
   /**
    * Written by a worker and not yet passed by the router: not on the
    * person's board. The router returns it, answers it for the person, or
@@ -455,6 +460,8 @@ export interface NewEscalation {
   readonly byDevhub?: true;
   /** `--review`: a review of a deliverable. */
   readonly review?: true;
+  /** `--secret`: a credential or secret only the person has. */
+  readonly secret?: true;
   /** DevHub's rule that raised it (`Escalation.rule`). */
   readonly rule?: string;
   /** The contact agent (`--agent`): one of the task's. */
@@ -528,6 +535,7 @@ export function createEscalation(
     ...(after.length === 0 ? {} : { after }),
     ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
     ...(request.review === true ? { review: true as const } : {}),
+    ...(request.secret === true ? { secret: true as const } : {}),
     ...(request.rule === undefined ? {} : { rule: request.rule }),
     ...(request.agentId === undefined ? {} : { agentId: request.agentId }),
     ...(request.cause === undefined ? {} : { cause: request.cause }),
@@ -855,6 +863,7 @@ function ruleFieldsFrom(
     | "premise"
     | "byDevhub"
     | "review"
+    | "secret"
     | "rule"
     | "repeats"
     | "agentId"
@@ -924,6 +933,7 @@ function ruleFieldsFrom(
       : {}),
     ...(value["byDevhub"] === true ? { byDevhub: true as const } : {}),
     ...(value["review"] === true ? { review: true as const } : {}),
+    ...(value["secret"] === true ? { secret: true as const } : {}),
     ...(isRecord(value["screening"]) &&
     typeof value["screening"]["by"] === "string"
       ? { screening: { by: value["screening"]["by"] } }
@@ -1058,8 +1068,9 @@ export function acceptsReview(
  * Why DevHub's handler or router may not answer `escalation` with
  * `markdown` for the person; undefined: it may (`escalation answer`).
  * Enforced in the service, not only in the charter. The person keeps only
- * what they take responsibility for: an irreversible question, accepting a
- * deliverable as complete (完了), and DevHub's own bug reports. Everything
+ * what they take responsibility for or alone can do: an irreversible
+ * question, accepting a deliverable as complete (完了), a request for a
+ * credential or secret (`--secret`), and DevHub's own bug reports. Everything
  * else — a review sent back 直してほしい with the reason, DevHub's
  * rule-based escalations (agent stopped, ladder end, direct talk, unmanage,
  * a deadline) — the handler decides on the person's behalf.
@@ -1076,6 +1087,8 @@ export function handlerAnswerRefusal(
     return `${id} is a DevHub bug report (DevHub の不具合): it stays with the person.`;
   if (escalation.title.startsWith(REQUEST_PREFIX))
     return `${id} is a request for DevHub (${REQUEST_PREFIX}): it stays with the person.`;
+  if (escalation.secret === true)
+    return `${id} asks the person for a credential or secret (--secret): only they can provide it, so it is never answered for them. If it needs nothing from them after all, return it (screening) or withdraw it.`;
   const recommendation = escalation.recommendation;
   if (recommendation === undefined)
     return `${id} declares no recommendation, so whether its answer can be undone is unknown: it stays with the person.`;

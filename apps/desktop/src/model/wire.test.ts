@@ -534,7 +534,7 @@ describe("how an Agent is shown, across the wire", () => {
         displayName: "Cursor",
         kind: "cursor",
         presentation: "tui",
-        presentations: ["tui"],
+        presentations: ["tui", "gui"],
       },
     ]);
   });

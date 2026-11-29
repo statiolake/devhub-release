@@ -71,7 +71,7 @@ jobs:
       - name: devhub command (gofmt, go vet, go test in cli/)
         run: pnpm run test:cli
 
-  # Every Linux binary DevHub sends to SSH hosts (tmux, bash) starts on the
+  # Every Linux binary DevHub sends to SSH hosts (tmux, bash, ripgrep) starts on the
   # oldest CPU of its architecture: x86-64 without AVX, ARMv8.0 without LSE
   # (issue #52). On a native runner for each.
   baseline-cpu:

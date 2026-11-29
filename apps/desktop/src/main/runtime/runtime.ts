@@ -303,6 +303,8 @@ export interface RuntimeReading {
 export interface TerminalLauncherSpec {
 	/** DevHub's control socket, on the machine DevHub is running on. */
 	readonly controlSocketPath: string;
+	/** Called when the command's reachability changes after installation. */
+	readonly onStatusChange?: (unreachable: string | undefined) => void;
 	/**
 	 * The `/devhub` skills' SKILL.md files by skill name (`devhub` and the
 	 * on-demand ones beside it), given the path of the `devhub` command they
@@ -344,7 +346,7 @@ export type TmuxProgram =
 	| { readonly kind: "unavailable"; readonly reason: string };
 
 /**
- * One of DevHub's own programs on a machine (the `devhub` command), as an
+ * One of DevHub's own programs on a machine (the `devhub` command, `rg`), as an
  * absolute path there; `unavailable` carries the sentence to show.
  */
 export type ToolProgram =
@@ -526,6 +528,15 @@ export interface Runtime {
 	 * `tmuxProgram`; an unavailable answer is asked again next time.
 	 */
 	devhubProgram(): Promise<ToolProgram>;
+
+	/**
+	 * DevHub's own ripgrep on this machine (`ToolProgram`), for the Editor's
+	 * search: the one inside the app here (`out/rg`, `runtime/bundledRg.ts`),
+	 * the delivered one on a host (`~/.devhub-server/rg/<version>`), never the
+	 * PATH's or the host's — as for tmux. Idempotent like `devhubProgram`;
+	 * an unavailable answer is asked again next time.
+	 */
+	rgProgram(): Promise<ToolProgram>;
 
 	/**
 	 * What a Claude Agent started on this machine adds to its environment for

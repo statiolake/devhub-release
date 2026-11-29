@@ -399,7 +399,7 @@ is, what it is about, who works on it and what is next.
   conversation (below). This absorbs what the work records were. **An agent
   is bound to at most one open task**: binding it moves it off any other.
   A done task keeps its agents, as history.
-- **Done** on the person's explicit OK only: its member raises the completion report (`escalation new --review`), the person answers 完了, the member merges as the repository does, and the leader's `task done T [--note]` closes it. `task done` is refused without an accepted completion report (the task's latest answered review) and while a linked Issue or pull request is open; nothing overrides it. An ephemeral task (below) is the exception; an
+- **Done** on the person's explicit OK only: its member raises the completion report (`escalation new --review`), the person answers 完了, the member merges as the repository does, and the leader's `task done T [--note]` closes it. `task done` is refused without an accepted completion report (the task's latest answered review) and while a linked Issue or pull request is open; nothing overrides it. A refusal that rests on a card's cached state (an open link, a lane, an assignee) is judged again once after DevHub reads the task's cards from GitHub, so a reading lagging behind GitHub never refuses what GitHub allows; the same holds for `task drop` and the gate rule. Nothing is read for a command that is not refused, and a card that cannot be read fails the command with GitHub's reason. A lagging reading letting through what GitHub no longer allows is not covered. An ephemeral task (below) is the exception; an
   open question on it is withdrawn with it (`タスク完了で取り下げ`).
   **Refused while it links an open Issue or pull request** — or one whose
   state DevHub has not read yet: worked out from the links' states each
@@ -910,8 +910,8 @@ pass` on it says it was met and deleted. A file from when met gates
   - `checks-passed:` / `checks-failed:` are gone (the person:
     「IssueやPR変更のゲートは削除…ゲートの有無にかかわらず普通に通知して
     ほしい」): a pull request's checks are notified as they settle, never
-    waited on. They are refused at `--until`; a gate stored with one still
-    runs until it is met or removed.
+    waited on. They are refused at `--until`; a gate stored with one is
+    removed ("Kept consistent" below).
   - `cmd:'<shell>' every=10m`: run on the machine and in the folder of the
     gate's satisfier (an agent, or a task's last agent), else here, every
     `every` (at least 1m, each run at most 60 s) while an orchestrator is
@@ -922,7 +922,7 @@ pass` on it says it was met and deleted. A file from when met gates
     Slack). Met when the orchestrator says so: `task gate pass G`.
   - `lane-left:` is gone: a parked card holds its task by itself ("The
     task's cards"), with no gate. It is refused at `--until`, and a stored
-    lane gate is deleted on load (said once in the log).
+    lane gate is deleted on load (logged, with a notice).
 - **When a gate may be added** (`Plan.gateRefusal`). Every task it holds
   must be **blocked** by its cards — every card of its lane set in a
   blocked lane (`[orchestrator.github] blocked_lanes`) or closed, at least
@@ -936,7 +936,9 @@ pass` on it says it was met and deleted. A file from when met gates
   `task new --after g`), and refused while a question is open on the task.
   **Task-to-task edges are free** whatever the lanes, refused only on a
   cycle.
-- **Kept consistent on every reading** (`OrchestratorService.#keepGatesConsistent`):
+- **Kept consistent** (`OrchestratorService.#keepGatesConsistent`): on
+  startup, on every plan change and on every reading. No gate the rule
+  would not allow stays, however it was made:
   - blocked with no open gate before it: `task.needs_handling`
     (`blocked_no_gate`, 「カードがブロックされたレーンにあるのに、何を待っているかが記録されていない」),
     through the ladder as any reason, except while an agent of the task is
@@ -945,7 +947,18 @@ pass` on it says it was met and deleted. A file from when met gates
     really not blocked, tells the worker to change the lane on GitHub;
   - a gate before a task no longer blocked (a card left the blocked lane
     or became workable): the gate's edge to the task is taken off (the gate
-    with it when that was all it held), each logged;
+    with it when that was all it held);
+  - a `changed:` gate on what has become the task's own card: its edge to
+    that task is taken off;
+  - a gate with `checks-*:`, or whose `--by %X` waits, through other
+    gates' satisfiers, on what it holds: removed whole. (One whose `--by` is a
+    task it holds, or after it, stays and holds nothing: `Plan.selfHeld`.) These need no card, so they do not wait for GitHub's
+    first complete pass; the card rules above do, and a card not read yet
+    removes nothing;
+  - each removal is logged and goes to the orchestrator with its reason
+    (`custom.gate_removed`, naming the tasks it was before); with none
+    assigned the notice is kept in the task store, across restarts, until
+    one is. The decision log holds only the master's decisions;
   - every gate met while the cards are still blocked: no lane moves — the
     task is blocked with no gate (above); forgotten, it is said again.
 - **A second look, for an agent's gate** (`main/cli/tell/confirmations.ts`).
@@ -1425,15 +1438,28 @@ answer goes to the orchestrator as words, as it always did.
 **The person answers in DevHub's window.** The board's composer is their
 door (`answerEscalation` on the Agents page's bridge).
 
-**What may be escalated** (the person: escalations are only of two
-kinds — an irreversible act, for which the person takes responsibility, and
-a completion report, "is this deliverable done?"). `escalation new` from
-any agent refuses a question that is neither `--irreversible` nor
-`--review` (a 「DevHub への要望:」 aside): decide it and act; the person
+**What may be escalated** (the person: three kinds — an irreversible act,
+for which the person takes responsibility; a completion report, "is this
+deliverable done?"; and a request for a credential or secret only they
+have). `escalation new` from any agent refuses a question that is none of
+`--irreversible`, `--review` and `--secret` (a 「DevHub への要望:」 aside):
+decide it and act; the person
 corrects it if it was wrong. A worker's own
 question (to the orchestrator, AskUserQuestion) is the orchestrator's to
 decide in the same way. DevHub's own (`byDevhub`, `rule`) are raised inside
 DevHub and are not refused.
+
+**A request for a credential or secret** (`escalation new --secret`) is
+for what an agent cannot go on without and only the person has: a CLI login
+(`cursor-agent login`), an API key or token, an OAuth approval — neither a
+test one nor one they explicitly allowed the agent to handle beforehand.
+It says what is needed, where (which machine, which command) they do what,
+and what goes on once done; the secret itself is never written in the
+answer, which is logged. Its options are 済ませた / できない when none are
+given; the router can only return it or pass it on, and the person's answer
+goes to the worker, which checks that it works and goes on. It is on the
+board, unlike a gate, which may not wait on the person
+(`--by` `human`, `person`, `人`, `マスター` are refused).
 
 **DevHub's handler or router answers for the person everything else**
 (the orchestrator's job is the judgement a single agent cannot make —
@@ -1444,6 +1470,7 @@ person's is **DevHub's rule, in the service** (`handlerAnswerRefusal` in
 `model/escalations.ts`), refused for any command caller:
 
 - an `--irreversible` one (force-push, delete, publish…);
+- a `--secret` one: only the person can provide it, whatever the answer;
 - accepting a review as complete: 完了, "yes", or the option of a
   recommendation whose action is `done`. Sending a review back
   (`--option 直してほしい` with the reason) **is** the handler's: when the
@@ -1816,8 +1843,8 @@ and asks again in full, or leaves it.
 ### A member writes it, and the leader screens it
 
 Whoever knows the work best writes the question: a **member** raises the
-escalations the person must decide — an irreversible one, and the
-completion report (`escalation new`, its own task and id by default; the
+escalations the person must decide — an irreversible one, a request for a
+secret, and the completion report (`escalation new`, its own task and id by default; the
 `/devhub-member` skill says what and how). **A leader raises none**: from the
 router, a fork or the gate checker `escalation new` is refused, saying to
 have the task's member raise it. A 「DevHub への要望:」 is anyone's — the
@@ -1833,8 +1860,8 @@ orchestrator, as a `custom.escalation_screening` delivery), who reads it as
 someone who knows nothing of the work, and judges it if it can; when it
 cannot, it says why (the `screening` text words this): information
 missing → send it back (never investigate itself); its own recommendation
-but not its decision (irreversible, or a deliverable to accept) → pass it
-on.
+but not its decision (irreversible, a deliverable to accept, or a secret
+only they have) → pass it on.
 The line is in the one event queue the handlers read, about its task: while it
 waits there, or the router has read it and not decided, the task is
 **確認待ち N** (never 放置, never read as stuck by the invariant), 確認中 while
@@ -1844,7 +1871,7 @@ the router is on it, and 回答待ち only once it is passed to the person:
 | --------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | send it back          | `escalation return N --reason …`                   | it is closed (`withdrawn`, with the reason), never shown; the worker is told and writes a **new** escalation. The cases: it cannot be read alone (points outside it, background missing), it has no evidence (a run on a real machine, screenshots, test output, the PR's URL), its options and buttons disagree. |
 | answer for the person | `escalation answer N --yes\|--option … --reason …` | what can be undone, or follows from the person's decisions (`decisions search`): recorded with its reason on the answer.                                                                                                                                                                                                         |
-| pass it to the person | `escalation release N --reason …`                  | only an irreversible decision or a deliverable to accept, and only one that passes the checks again (`release` refuses what does not stand alone, or a reversible one that is not a completion review): it turns `open` and its gates and premise are taken then.                                                 |
+| pass it to the person | `escalation release N --reason …`                  | only an irreversible decision, a deliverable to accept or a request for a secret, and only one that passes the checks again (`release` refuses what does not stand alone, or a reversible one that is neither a completion review nor a request for a secret): it turns `open` and its gates and premise are taken then.                                                 |
 
 ### Answers go to the worker
 
@@ -4020,7 +4047,7 @@ devhub --tell agent manage A | agent unmanage A     # under the orchestrator's m
 devhub --tell workspace manage W | workspace unmanage W   # a workspace, the same flag (unmanage: its agents too)
 devhub --tell --json agent status A                 # managed, its task, invariant (settled or the clause)
 devhub --tell --json workspace status W             # branch, Issue (state, lanes), PR (state, draft, review decision), conversations, checks
-devhub --tell escalation new --task T --title T --body -|TEXT [--link URL[=LABEL]]... [--option TEXT]... [--review]
+devhub --tell escalation new --task T --title T --body -|TEXT [--link URL[=LABEL]]... [--option TEXT]... [--review | --secret]
                          [--attach FILE[=CAPTION]]...   # one question; its task is 回答待ち until answered
 devhub --tell escalation show ID [--json]           # the question and its answer (acknowledges the answer)
 devhub --tell escalation list [--state open|answered|withdrawn] [--task T] [--cause KIND] [--json]
@@ -4179,7 +4206,8 @@ A --before B`) owned by an agent; a gate DevHub cannot check answered at
      Deleting data or branches, force-pushes and rewritten history, merges,
      releases, deploys or production changes that reach others, messages to
      people, spending money, permissions or visibility, anything not easily
-     undone — and what only the person knows or may allow. What the person
+     undone — and what only the person knows or may allow (a credential or
+     secret only they have: `--secret`). What the person
      explicitly handed over beforehand (their skill, a past answer) it may
      do within that.
    - **Work with a deliverable ends in a review** — anything the person

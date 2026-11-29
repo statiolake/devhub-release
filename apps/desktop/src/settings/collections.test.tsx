@@ -350,11 +350,11 @@ describe("a collection of agent profiles", () => {
       }),
     );
     fireEvent.change(screen.getByLabelText("Agent runtime"), {
-      target: { value: "cursor" },
+      target: { value: "custom" },
     });
     await vi.waitFor(() => {
       expect(saves.at(-1)?.agentProfiles[0]).toMatchObject({
-        kind: "cursor",
+        kind: "custom",
         presentation: "tui",
       });
     });

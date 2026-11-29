@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { setModified, updateBuffer } from "../../../session/buffers";
+import { addBuffer, setModified, updateBuffer } from "../../../session/buffers";
 import { SessionStore } from "../../../session/host";
 import { emptySession, type Session } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { defineEx } from "../../registry";
+import { jumpList } from "../../jumps";
 import { vim } from "../../testing/vim";
 
 /** Buffer 1 as the file `/work/a.txt`, or untitled. */
@@ -285,5 +286,25 @@ describe("ZZ and ZQ", () => {
     vim("|a\n‖b", { entries }).keys("ZZ").is("|a\n‖b");
     vim("|a\n‖b", { entries }).keys("ZQ");
     expect(said).toEqual(["x", "q!"]);
+  });
+});
+
+describe(":e and :b are jumps", () => {
+  it(":e {file} puts where the cursor was on the jump list", () => {
+    const s = store();
+    const v = vim("a\nb\n|c", { session: s }).keys(":e other.txt<CR>");
+    expect(v.services?.state.get(jumpList, 1).entries).toEqual([
+      { buffer: 1, pos: { lineNumber: 3, column: 1 } },
+    ]);
+  });
+
+  it(":b N puts where the cursor was on the jump list; :b of this buffer does not", () => {
+    const s = store(true, (now) => addBuffer(now, "b.txt").session);
+    const v = vim("a\n|b", { session: s }).keys(":b 1<CR>");
+    expect(v.services?.state.get(jumpList, 1).entries).toEqual([]);
+    v.keys(":b 2<CR>");
+    expect(v.services?.state.get(jumpList, 1).entries).toEqual([
+      { buffer: 1, pos: { lineNumber: 2, column: 1 } },
+    ]);
   });
 });

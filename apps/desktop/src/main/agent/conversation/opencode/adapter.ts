@@ -76,6 +76,12 @@ export interface OpenCodeAdapterOptions {
 	readonly cwd: string;
 	/** A session to go on with (`session/load`), rather than a new one. */
 	readonly resumeSessionId: string | undefined;
+	/**
+	 * Which CLI is behind this ACP connection: `opencode acp` (the default),
+	 * or Cursor's `cursor-agent acp`, which adds an `authenticate` step and
+	 * its own blocking requests (`cursor/ask_question`, `cursor/create_plan`).
+	 */
+	readonly flavor?: "opencode" | "cursor";
 }
 
 /**
@@ -118,6 +124,10 @@ const DEVHUB_COMMANDS: readonly SlashCommand[] = [
 	},
 ];
 
+/** How to sign Cursor in, in its documented command. */
+const CURSOR_SIGN_IN =
+	"Sign in with `cursor-agent login` in a terminal on this Agent's machine (or set CURSOR_API_KEY), then restart the session.";
+
 /** How to sign OpenCode in, in its documented command. */
 const OPENCODE_SIGN_IN =
 	"Sign in with `opencode auth login` in a terminal on this Agent's machine (for OpenCode Go, choose OpenCode Go and paste its API key), then restart the session.";
@@ -126,6 +136,7 @@ type JsonObject = { readonly [key: string]: JsonValue };
 
 type ClientMethod =
 	| "initialize"
+	| "authenticate"
 	| "session/new"
 	| "session/load"
 	| "session/resume"
@@ -138,6 +149,19 @@ interface OpenPermission {
 	readonly rpc: string | number;
 	readonly options: readonly { readonly id: string; readonly kind: string }[];
 	readonly call: EntryId | undefined;
+	/** Cursor's `cursor/ask_question` / `cursor/create_plan`: how an answer is built. */
+	readonly cursor?:
+		| {
+				readonly kind: "questions";
+				readonly questions: readonly {
+					readonly id: string;
+					readonly options: readonly {
+						readonly id: string;
+						readonly label: string;
+					}[];
+				}[];
+		  }
+		| { readonly kind: "plan" };
 }
 
 /** A thing the CLI sent in a shape DevHub does not read. */
@@ -372,10 +396,65 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		if (open === undefined) {
 			throw new Error(`${request} is not a question OpenCode is waiting on`);
 		}
+		if (open.cursor?.kind === "questions") {
+			if (answer.kind !== "answers")
+				throw new Error("Cursor's questions are answered with answers");
+			const answers = open.cursor.questions.flatMap((question) => {
+				const given = answer.values[question.id];
+				const labels =
+					given === undefined
+						? []
+						: typeof given === "string"
+							? [given]
+							: given;
+				const selectedOptionIds = labels.flatMap((label) => {
+					const option = question.options.find(
+						(candidate) => candidate.label === label || candidate.id === label,
+					);
+					return option === undefined ? [] : [option.id];
+				});
+				return selectedOptionIds.length === 0
+					? []
+					: [{ questionId: question.id, selectedOptionIds }];
+			});
+			this.writes.push(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: open.rpc,
+					result: {
+						outcome:
+							answers.length === 0
+								? { outcome: "skipped" }
+								: { outcome: "answered", answers },
+					},
+				}),
+			);
+			return;
+		}
 		if (answer.kind !== "choice") {
 			throw new Error(
 				"an OpenCode permission is answered with one of its choices",
 			);
+		}
+		if (open.cursor?.kind === "plan") {
+			this.writes.push(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: open.rpc,
+					result: {
+						outcome:
+							answer.choiceId === "accept"
+								? { outcome: "accepted" }
+								: answer.choiceId === "reject"
+									? {
+											outcome: "rejected",
+											...(answer.text ? { reason: answer.text } : {}),
+										}
+									: { outcome: "cancelled" },
+					},
+				}),
+			);
+			return;
 		}
 		if (!open.options.some((option) => option.id === answer.choiceId)) {
 			throw new Error(
@@ -570,8 +649,17 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		this.notice("info", words, raw);
 	}
 
+	private get cursor(): boolean {
+		return this.options.flavor === "cursor";
+	}
+
+	private get signIn(): string {
+		return this.cursor ? CURSOR_SIGN_IN : OPENCODE_SIGN_IN;
+	}
+
 	private get name(): string {
-		return this.version === undefined ? "opencode" : `opencode ${this.version}`;
+		const base = this.cursor ? "cursor-agent" : "opencode";
+		return this.version === undefined ? base : `${base} ${this.version}`;
 	}
 
 	private publishSession(): void {
@@ -816,9 +904,30 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 				const info = field(body, "agentInfo");
 				if (isObject(info)) this.version = text(info, "version");
 				this.publishSession();
+				// Cursor wants its login method named before any session: the
+				// one it advertises (`cursor_login`), whatever it is called.
+				if (this.cursor) {
+					const methods = field(body, "authMethods");
+					const ids = (Array.isArray(methods) ? methods : []).flatMap(
+						(method) =>
+							isObject(method) && text(method, "id") !== undefined
+								? [text(method, "id")!]
+								: [],
+					);
+					const methodId = ids.includes("cursor_login")
+						? "cursor_login"
+						: ids[0];
+					if (methodId !== undefined) {
+						this.call("authenticate", { methodId });
+						return;
+					}
+				}
 				this.openSession();
 				return;
 			}
+			case "authenticate":
+				this.openSession();
+				return;
 			case "session/new":
 			case "session/resume":
 			case "session/load": {
@@ -886,6 +995,7 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		);
 		switch (method) {
 			case "initialize":
+			case "authenticate":
 			case "session/new":
 			case "session/load":
 			case "session/resume":
@@ -896,17 +1006,13 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 					failure: {
 						code: auth ? "not_signed_in" : "refused",
 						detail: auth
-							? `${this.name} is not signed in: ${words}. ${OPENCODE_SIGN_IN}`
+							? `${this.name} is not signed in: ${words}. ${this.signIn}`
 							: `${this.name} refused \`${method}\`: ${words}`,
 					},
 				});
 				return;
 			case "session/prompt":
-				this.notice(
-					"error",
-					auth ? `${words}. ${OPENCODE_SIGN_IN}` : words,
-					error,
-				);
+				this.notice("error", auth ? `${words}. ${this.signIn}` : words, error);
 				return this.endTurn(key, "failed", undefined, words);
 			case "session/set_config_option":
 			case "session/set_mode":
@@ -1056,6 +1162,11 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 		if (method === "session/request_permission" && isObject(params)) {
 			return this.askPermission(id, params);
 		}
+		if (this.cursor && isObject(params)) {
+			if (method === "cursor/ask_question")
+				return this.askQuestions(id, params);
+			if (method === "cursor/create_plan") return this.askPlan(id, params);
+		}
 		// DevHub offered no files or terminals (`initialize`), and OpenCode
 		// does both itself: anything else it asks is refused as unknown.
 		this.writes.push(
@@ -1070,6 +1181,131 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 			`${this.name} asked DevHub for \`${method}\`, which DevHub does not offer; it was refused.`,
 			message,
 		);
+	}
+
+	/** Cursor's `cursor/ask_question`: multiple-choice questions the agent waits on. */
+	private askQuestions(rpc: string | number, params: JsonObject): void {
+		const raw = field(params, "questions");
+		if (!Array.isArray(raw))
+			throw new Unreadable("cursor/ask_question.questions");
+		const asked = raw.flatMap((question) => {
+			if (!isObject(question)) return [];
+			const id = text(question, "id");
+			const prompt = text(question, "prompt");
+			const options = field(question, "options");
+			if (id === undefined || prompt === undefined || !Array.isArray(options))
+				return [];
+			return [
+				{
+					id,
+					prompt,
+					multi: field(question, "allowMultiple") === true,
+					options: options.flatMap((option) =>
+						isObject(option) && text(option, "id") !== undefined
+							? [
+									{
+										id: text(option, "id")!,
+										label: text(option, "label") ?? text(option, "id")!,
+									},
+								]
+							: [],
+					),
+				},
+			];
+		});
+		const usable = asked.filter((question) => question.options.length > 0);
+		if (usable.length === 0) {
+			// Nothing DevHub can draw: Cursor waits on an answer, so skip it.
+			this.writes.push(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: rpc,
+					result: { outcome: { outcome: "skipped" } },
+				}),
+			);
+			this.noticeOnce(
+				"cursor/ask_question",
+				`${this.name} asked a question DevHub could not read; it was skipped.`,
+				params,
+			);
+			return;
+		}
+		const title = text(params, "title") ?? "Question";
+		const id = requestId(
+			`cursor-question/${String(rpc)}/${String(this.prompts)}`,
+		);
+		this.open.set(id, {
+			rpc,
+			options: [],
+			call: undefined,
+			cursor: {
+				kind: "questions",
+				questions: asked.map((q) => ({ id: q.id, options: q.options })),
+			},
+		});
+		this.endStreaming();
+		this.emit({
+			type: "request-opened",
+			request: {
+				id,
+				entry: undefined,
+				subject: {
+					kind: "question",
+					questions: asked.map((q) => ({
+						id: q.id,
+						header: title,
+						text: q.prompt,
+						options: q.options.map((option) => ({
+							label: option.label,
+							description: "",
+							preview: undefined,
+						})),
+						multiSelect: q.multi,
+						allowsOther: false,
+					})),
+				},
+				choices: [],
+			},
+		});
+	}
+
+	/** Cursor's `cursor/create_plan`: a plan to accept or reject before it goes on. */
+	private askPlan(rpc: string | number, params: JsonObject): void {
+		const plan = text(params, "plan") ?? "";
+		const name = text(params, "name") ?? "Plan";
+		const overview = text(params, "overview");
+		const id = requestId(`cursor-plan/${String(rpc)}/${String(this.prompts)}`);
+		this.open.set(id, {
+			rpc,
+			options: [],
+			call: undefined,
+			cursor: { kind: "plan" },
+		});
+		this.endStreaming();
+		this.emit({
+			type: "request-opened",
+			request: {
+				id,
+				entry: undefined,
+				subject: {
+					kind: "tool",
+					tool: "plan",
+					title: name,
+					input: { plan },
+					reason: overview,
+				},
+				choices: [
+					{
+						id: "accept",
+						label: "Accept plan",
+						tone: "allow",
+						takesText: false,
+					},
+					{ id: "reject", label: "Reject", tone: "deny", takesText: true },
+					{ id: "cancel", label: "Cancel", tone: "neutral", takesText: false },
+				],
+			},
+		});
 	}
 
 	private askPermission(rpc: string | number, params: JsonObject): void {
@@ -1122,6 +1358,16 @@ export class OpenCodeAdapter implements ProtocolAdapter {
 
 	private onNotification(method: string, params: JsonValue | undefined): void {
 		if (method !== "session/update") {
+			// Cursor's fire-and-forget extensions carry nothing DevHub draws yet.
+			if (
+				this.cursor &&
+				[
+					"cursor/update_todos",
+					"cursor/task",
+					"cursor/generate_image",
+				].includes(method)
+			)
+				return;
 			return this.noticeOnce(
 				`method/${method}`,
 				`${this.name} reported \`${method}\``,

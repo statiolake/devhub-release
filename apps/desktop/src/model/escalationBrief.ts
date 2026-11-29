@@ -79,6 +79,9 @@ export const REVIEW_EVIDENCE_HEADINGS: readonly string[] = [
 /** The options a review gets when it is given none. */
 export const REVIEW_OPTIONS: readonly string[] = ["完了", "直してほしい"];
 
+/** The options a request for a secret (`--secret`) gets when it is given none. */
+export const SECRET_OPTIONS: readonly string[] = ["済ませた", "できない"];
+
 /** A reason that names the review: what a review's マスターに聞く理由 may say. */
 const NAMES_REVIEW = /レビュー|成果物|review|deliverable/iu;
 
@@ -321,7 +324,7 @@ export function urlsIn(markdown: string): readonly string[] {
 
 /** What a マスターに聞く理由 must name, said in every refusal about it. */
 const REASON_HINT =
-  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
+  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may; a credential or secret only they have is asked with --secret). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
 
 /**
  * What may keep the escalation from standing on its own and the command

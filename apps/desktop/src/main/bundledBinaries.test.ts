@@ -58,6 +58,7 @@ const DEVHUB_CARRIES = [
 	"node",
 	"nodejs",
 	"tmux",
+	"rg",
 	"env",
 	"python",
 	"python3",
@@ -147,7 +148,7 @@ describe("the programs DevHub runs", () => {
 
 	// `env -0` prints the login environment and runs nothing, so `env` alone
 	// is not caught here; `/usr/bin/env` is, above.
-	it("starts no bash, node or tmux by name from a script", () => {
+	it("starts no bash, node, tmux or rg by name from a script", () => {
 		const carried = DEVHUB_CARRIES.filter((name) => name !== "env").join("|");
 		const started = new RegExp(
 			`(?:^|[\\s;|&({\`'"])(?:exec\\s+|command\\s+)?(?:${carried})\\s+-[A-Za-z0-9]`,
