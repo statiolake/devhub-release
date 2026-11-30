@@ -48,7 +48,7 @@ class Rounds {
 	): (string | undefined)[] {
 		return Array.from({ length: count }, () => {
 			this.now += everyMs;
-			return this.queue.due(AGENT, status, this.now);
+			return this.queue.due(AGENT, status, this.now)?.text;
 		});
 	}
 }
@@ -57,6 +57,28 @@ class Rounds {
 const ENOUGH = Math.ceil(IDLE_SETTLE_MS / 300) + 1;
 
 describe("the Agent injection queue", () => {
+	it("hands an interrupting intent over a running turn at once", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, {
+			id: "i1",
+			text: "stop and do this",
+			state: "confirmed",
+			interrupts: true,
+		});
+		expect(queue.due(AGENT, "working", 1)).toEqual({
+			text: "stop and do this",
+			interrupts: true,
+		});
+		expect(queue.due(AGENT, "waiting", 2)).toBeUndefined();
+		expect(queue.due(AGENT, "unknown", 3)).toBeUndefined();
+	});
+
+	it("keeps an ordinary intent waiting through a running turn", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, { id: "i1", text: "later", state: "confirmed" });
+		expect(queue.due(AGENT, "working", 1)).toBeUndefined();
+	});
+
 	it("sends nothing until the prompt has been idle for a whole second", () => {
 		const queue = new AgentInjectionQueue();
 		const rounds = new Rounds(queue);

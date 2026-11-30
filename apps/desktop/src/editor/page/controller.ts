@@ -82,6 +82,7 @@ import {
 import type { CmdlineEnv, CmdlineKind } from "../core/cmdline";
 import {
   endIncsearch,
+  followScroll,
   showIncsearch,
   type HighlightHost,
 } from "../core/actions/highlight";
@@ -106,7 +107,7 @@ import { MonacoBuffer } from "../monaco/buffer";
 import type { InputTarget } from "../monaco/input";
 import { monaco } from "../monaco/load";
 import { listenMouse } from "../monaco/mouse";
-import { editorOptions, windowOptions } from "../monaco/options";
+import { editorOptions, sizeClass, windowOptions } from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
   listBuffers,
@@ -143,7 +144,9 @@ import type {
   EditorListingWire,
   EditorFileWriteWire,
   EditorFileWrittenWire,
+  EditorBackupWire,
   EditorHotExitBufferWire,
+  QuickPickRequestWire,
   EditorStartWire,
   EditorThemeWire,
 } from "../../ipc/contract";
@@ -168,7 +171,13 @@ import {
   statusLine,
   tabLineItems,
 } from "./frames";
-import { hotExitRecord, placeHotExit, restoreFile } from "./hotExit";
+import {
+  backupDelayMs,
+  hotExitBackup,
+  keptBackup,
+  placeHotExit,
+  restoreFile,
+} from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { MessageCenter } from "./messages";
 import type { PageFrames, StatusBar, StatusLine, TabLineItem } from "./frames";
@@ -186,12 +195,17 @@ export interface EditorPagePorts {
     requests: readonly ShellRequest[],
   ): Promise<ShellOutcome>;
   cancelShell(id: number): void;
-  readFile(path: string): Promise<EditorFileReadWire>;
+  /** `large`: even past the large-file confirmation limit (the person said yes). */
+  readFile(path: string, large?: boolean): Promise<EditorFileReadWire>;
+  /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
+  ask(request: QuickPickRequestWire): Promise<number | string>;
   writeFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
   watchFiles(paths: readonly string[]): void;
   tellModified(names: readonly string[]): void;
-  /** Hot exit: every modified buffer, whenever one changes (`hotExit.ts`). */
-  saveHotExit(buffers: readonly EditorHotExitBufferWire[]): void;
+  /** Hot exit: keep this modified buffer as it is now (`hotExit.ts`). */
+  backup(backup: EditorBackupWire): void;
+  /** Hot exit: buffer `number` no longer needs keeping. */
+  discardBackup(number: BufferNumber): void;
   /** A directory's entries on the Workspace's machine (`<Tab>` completion of file names). */
   listDirectory(path: string): Promise<EditorListingWire>;
 }
@@ -199,7 +213,8 @@ export interface EditorPagePorts {
 /** A buffer's text model. */
 interface Loaded {
   readonly number: BufferNumber;
-  readonly model: monaco.editor.ITextModel;
+  /** A new one once its file is read (`retext`): Monaco decides a model's large-file mode when it makes it. */
+  model: monaco.editor.ITextModel;
   /** Which model this is under its number: a new one after unload+load, and once its file is read. */
   gen: number;
   /** The alternative version id the text was read or written at (`DELETED`: never equal). */
@@ -208,7 +223,12 @@ interface Loaded {
   file?: FileState;
 }
 
-/** The saved alternative version of a buffer whose file was deleted: it is modified (E211). */
+/**
+ * The saved alternative version of a buffer whose saved text no version of
+ * its model is: its file was deleted (E211), or it was made again from a
+ * text it was not saved at (`:r` past the large-file threshold). It is
+ * modified until written.
+ */
 const DELETED = -1;
 
 /** A window of the current tab page, on screen. */
@@ -294,6 +314,28 @@ export function languageForPath(path: string | undefined): string {
   return "plaintext";
 }
 
+/** Whether Monaco made `model` in its large-file mode (`docs/editor.md` "Large files"). */
+/** The size class of a text (`sizeClass`), its lines counted. */
+function textClass(text: string): "large" | "simple" | "advanced" {
+  let lines = 1;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1))
+    lines++;
+  return sizeClass(lines, text.length);
+}
+
+function isLargeModel(model: monaco.editor.ITextModel): boolean {
+  return (
+    model as unknown as { isTooLargeForTokenization(): boolean }
+  ).isTooLargeForTokenization();
+}
+
+/** The status bar's note on a large file: what is off, as VS Code's notification says it. */
+const LARGE_FILE_NOTE = {
+  label: "Large File",
+  detail:
+    "Syntax highlighting, wrapping and folding are turned off for this large file to keep the Editor responsive.",
+};
+
 /** The current window, if the session has one yet. */
 const currentWindowOf = (session: Session) =>
   session.windows.get(currentWindowId(session));
@@ -367,7 +409,13 @@ export class EditorController {
   /** Hot exit's kept buffers not restored yet, by the buffer each restores (`hotExit.ts`). */
   private readonly restores = new Map<BufferNumber, EditorHotExitBufferWire>();
   /** What the modified buffers were when hot exit was last sent: their versions, not their texts. */
-  private hotExitSent = "[]";
+  /** What main keeps of each buffer number (`backupKey`; `kept:N`: record N as it was kept). */
+  private readonly backedUp = new Map<BufferNumber, string>();
+  /** The backups waiting their delay (`backupDelayMs`), by buffer, with the key they will send. */
+  private readonly backupDue = new Map<
+    BufferNumber,
+    { readonly key: string; readonly timer: ReturnType<typeof setTimeout> }
+  >();
 
   constructor(
     private readonly windowsEl: HTMLElement,
@@ -376,6 +424,14 @@ export class EditorController {
     private readonly ports: EditorPagePorts,
   ) {
     this.theme = theme;
+    // The page gaining or losing the focus (another pane, the window): the
+    // current window's caret is filled or hollow (`syncActive`).
+    const frame = windowsEl.ownerDocument.defaultView;
+    for (const type of ["focus", "blur"]) {
+      frame?.addEventListener(type, () => {
+        this.syncActive();
+      });
+    }
     this.size = { x: 0, y: 0, width: 0, height: 0 };
     this.watched = new Told((paths) => {
       this.ports.watchFiles(paths);
@@ -430,6 +486,8 @@ export class EditorController {
     // Hot exit: the kept buffers placed in the session, loaded, restored as
     // their models are made (untitled) or their files read.
     const kept = placeHotExit(parsed.session, start.hotExit ?? []);
+    for (const record of start.hotExit ?? [])
+      this.backedUp.set(record.number, `kept:${String(record.number)}`);
     for (const [number, record] of kept.placed)
       this.restores.set(number, record);
     const initial: Step = ok(kept.step.session, [
@@ -1050,6 +1108,7 @@ export class EditorController {
       }
     }
     this.reconcile(closed);
+    this.syncActive();
     for (const m of this.mounted.values()) this.applyWindowOptions(m);
     if (this.depth > 0) {
       // Mid-command (`elsewhere`): the engines on the call stack still use them.
@@ -1100,14 +1159,7 @@ export class EditorController {
     const entry = bufferOf(this.store.state, number);
     // A file's text comes when main has read it (`readFile`); a list's is
     // its own (`ListContent`).
-    const model = monaco.editor.createModel(
-      entry.list?.text ?? "",
-      languageFor(entry),
-    );
-    this.shared.options.applyStartup(new MonacoBuffer(number, model));
-    model.onDidChangeContent(() => {
-      if (this.inside === 0 && !this.composing) this.outsideChanges += 1;
-    });
+    const model = this.newModel(number, entry.list?.text ?? "", entry);
     this.generation += 1;
     const loaded: Loaded = {
       number,
@@ -1123,8 +1175,81 @@ export class EditorController {
       // Hot exit: its empty text, the kept one on top as one undo step.
       this.restores.delete(number);
       this.keptOnTop(loaded, kept.text);
+      this.restored(loaded, entry, kept);
     }
     return loaded;
+  }
+
+  /**
+   * Whether `text` takes a new model rather than the least edits to this
+   * one: only when it crosses Monaco's large-file threshold, either way
+   * (the mode is decided when Monaco makes a model: `isTooLargeForTokenization`),
+   * and the buffer has its saved text (unmodified, or its file refused),
+   * so its undo has nothing of the person's to lose. Otherwise the reload
+   * is the least edits, one undo step, cursors and marks kept; a modified
+   * buffer's changes stay one `u` away.
+   */
+  private retextInstead(loaded: Loaded, text: string): boolean {
+    const model = loaded.model;
+    const unmodified = model.getAlternativeVersionId() === loaded.savedAlt;
+    if (!unmodified && loaded.file?.status !== "refused") return false;
+    return isLargeModel(model) !== (textClass(text) === "large");
+  }
+
+  /**
+   * The windows on `loaded` wrap as a text of `text`'s size is wrapped
+   * (`wrappingFor`), before the text becomes it: a buffer grown past the
+   * DOM's measure is wrapped by count, so its new lines are not measured.
+   */
+  private wrapFor(loaded: Loaded, text: string): void {
+    const want = textClass(text) === "advanced" ? "advanced" : "simple";
+    for (const m of this.mounted.values())
+      if (
+        m.model === loaded.model &&
+        m.editor.getOption(monaco.editor.EditorOption.wrappingStrategy) !== want
+      )
+        m.editor.updateOptions({ wrappingStrategy: want });
+  }
+
+  /** A text model for buffer `number`: its language, the startup options, the count of outside changes. */
+  private newModel(
+    number: BufferNumber,
+    text: string,
+    entry: BufferEntry,
+  ): monaco.editor.ITextModel {
+    const model = monaco.editor.createModel(text, languageFor(entry));
+    this.shared.options.applyStartup(new MonacoBuffer(number, model));
+    model.onDidChangeContent(() => {
+      if (this.inside === 0 && !this.composing) this.outsideChanges += 1;
+    });
+    return model;
+  }
+
+  /**
+   * A file buffer's text, as it is read: a new model made from it, not
+   * `setValue` on the empty one, since Monaco decides a model's large-file
+   * mode (no tokens, no wrapping, no folding: `isTooLargeForTokenization`)
+   * only when it makes it. The new model keeps the old one's indent options
+   * (a file's indentation is not detected: `:set` decides it), and its undo
+   * starts at this text. The windows on it start again (`gen`), and the old
+   * model goes once they have let go of it.
+   */
+  private retext(loaded: Loaded, text: string): void {
+    const old = loaded.model;
+    const entry = bufferOf(this.store.state, loaded.number);
+    const o = old.getOptions();
+    this.outside(() => {
+      loaded.model = this.newModel(loaded.number, text, entry);
+      loaded.model.updateOptions({
+        tabSize: o.tabSize,
+        indentSize: o.indentSize,
+        insertSpaces: o.insertSpaces,
+      });
+    });
+    loaded.savedAlt = loaded.model.getAlternativeVersionId();
+    this.generation += 1;
+    loaded.gen = this.generation;
+    this.later.dispose.push({ ...loaded, model: old });
   }
 
   private reconcile(closed: ReadonlySet<WindowId>): void {
@@ -1172,8 +1297,23 @@ export class EditorController {
     host.className = "devhub-editor-window";
     host.dataset.window = String(window);
     this.windowsEl.append(host);
+    // Laid out before it is created: the engine shows its cursors and
+    // reveals the primary as it starts, and an editor of 0x0 renders none
+    // of it until something else changes (a new window had no caret).
+    const frame = pageFrames(s, this.size).windows.find(
+      (f) => f.window === window,
+    );
+    if (frame) this.place(host, frame.editor);
     const editor = monaco.editor.create(host, {
-      ...editorOptions(),
+      ...editorOptions(loaded.model),
+      ...(frame
+        ? {
+            dimension: {
+              width: frame.editor.width,
+              height: frame.editor.height,
+            },
+          }
+        : {}),
       model: loaded.model,
       theme: THEME_NAME,
       fontFamily: this.theme.fontFamily,
@@ -1212,6 +1352,11 @@ export class EditorController {
       disposables: [],
     };
     m.disposables.push(
+      // 'hlsearch' draws the lines on screen: a scroll may show others.
+      editor.onDidScrollChange((e) => {
+        if (e.scrollTopChanged && this.mounted.get(window) === m)
+          followScroll(this.highlightHost(m));
+      }),
       // A click into another window makes it current first, so the
       // selection it makes is reported to that window's engine.
       editor.onMouseDown(() => {
@@ -1238,6 +1383,24 @@ export class EditorController {
     self.m = m;
     this.applyWindowOptions(m);
     this.mounted.set(window, m);
+    this.syncActive();
+  }
+
+  /**
+   * Which window draws the filled caret: the current one, while this page
+   * has the keys (not the file tree, a picker or another pane). The others
+   * draw it hollow (`devhub-window-active`, `page/editor.css`).
+   */
+  syncActive(): void {
+    const current = currentWindowId(this.store.state);
+    const page =
+      this.windowsEl.ownerDocument.hasFocus() && !this.keysElsewhere();
+    for (const m of this.mounted.values()) {
+      m.host.classList.toggle(
+        "devhub-window-active",
+        page && m.window === current,
+      );
+    }
   }
 
   /** What each editor was last given of its window's options (`applyWindowOptions`). */
@@ -1390,11 +1553,18 @@ export class EditorController {
     return path;
   }
 
-  /** Read a file buffer's text into its new model. */
-  private readFile(loaded: Loaded): void {
-    void this.ports.readFile(this.pathOf(loaded.number)).then(
+  /**
+   * Read a file buffer's text into its new model. One past the large-file
+   * confirmation limit (VS Code's: a file on another machine over 10 MB) is
+   * read once the person says so in the quick pick, as VS Code's "Open
+   * Anyway"; the buffer is loading meanwhile, so keys wait.
+   */
+  private readFile(loaded: Loaded, large = false): void {
+    void this.ports.readFile(this.pathOf(loaded.number), large).then(
       (read) => {
-        if (this.still(loaded)) this.takeRead(loaded, read);
+        if (!this.still(loaded)) return;
+        if (read.kind === "large") void this.askLarge(loaded, read.bytes);
+        else this.takeRead(loaded, read);
       },
       (error: unknown) => {
         if (this.still(loaded))
@@ -1403,7 +1573,29 @@ export class EditorController {
     );
   }
 
-  private takeRead(loaded: Loaded, read: EditorFileReadWire): void {
+  /** A large file: open it anyway, or not (it is then refused, read-only, as a file that is too large). */
+  private async askLarge(loaded: Loaded, bytes: number): Promise<void> {
+    const name = this.nameOf(loaded.number);
+    const size = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    const answer = await this.ports.ask({
+      title: `${name} is very large (${size})`,
+      question:
+        "The whole file is read over the connection. Some features are turned off for a large file.",
+      rows: [{ label: "Open Anyway" }, { label: "Don't Open" }],
+    });
+    if (!this.still(loaded)) return;
+    if (answer === 0) this.readFile(loaded, true);
+    else
+      this.takeRead(loaded, {
+        kind: "refused",
+        reason: `very large (${size}), not opened`,
+      });
+  }
+
+  private takeRead(
+    loaded: Loaded,
+    read: Exclude<EditorFileReadWire, { readonly kind: "large" }>,
+  ): void {
     const file = loaded.file;
     if (!file) return;
     const kept = this.restores.get(loaded.number);
@@ -1416,16 +1608,11 @@ export class EditorController {
     const name = this.nameOf(loaded.number);
     switch (read.kind) {
       case "text":
-        this.outside(() => {
-          loaded.model.setValue(read.text);
-        });
-        loaded.savedAlt = loaded.model.getAlternativeVersionId();
+        // Its windows start again at the session's cursors, on the text.
+        this.retext(loaded, read.text);
         file.status = "ready";
         file.base = read.hash;
         file.bom = read.bom;
-        // Its windows start again at the session's cursors, on the text.
-        this.generation += 1;
-        loaded.gen = this.generation;
         break;
       case "absent":
         file.status = "ready";
@@ -1464,16 +1651,11 @@ export class EditorController {
     file.base = kept.base;
     switch (action.kind) {
       case "onBase":
-        this.outside(() => {
-          loaded.model.setValue(action.saved);
-        });
-        loaded.savedAlt = loaded.model.getAlternativeVersionId();
+        this.retext(loaded, action.saved);
         this.keptOnTop(loaded, kept.text);
         break;
       case "conflict":
-        this.outside(() => {
-          loaded.model.setValue(kept.text);
-        });
+        this.retext(loaded, kept.text);
         loaded.savedAlt = DELETED;
         this.store.update((now) =>
           updateBuffer(now, loaded.number, {
@@ -1483,17 +1665,32 @@ export class EditorController {
         this.say(conflictMessage(name), true);
         break;
       case "deleted":
-        this.outside(() => {
-          loaded.model.setValue(kept.text);
-        });
+        this.retext(loaded, kept.text);
         loaded.savedAlt = DELETED;
         file.base = null;
         this.say(goneMessage(name), true);
         break;
     }
-    // Its windows start again at the session's cursors, on the text.
-    this.generation += 1;
-    loaded.gen = this.generation;
+    // Its windows start again at the session's cursors, on the text
+    // (`retext`).
+    this.restored(loaded, bufferOf(this.store.state, loaded.number), kept);
+  }
+
+  /**
+   * A kept buffer is back: when it is the buffer it was kept from and as it
+   * was kept (its text, its base), main's backup of it stands, and nothing
+   * is sent for it until it changes.
+   */
+  private restored(
+    loaded: Loaded,
+    entry: BufferEntry,
+    kept: EditorHotExitBufferWire,
+  ): void {
+    if (
+      kept.number === loaded.number &&
+      (loaded.file?.base ?? null) === kept.base
+    )
+      this.backedUp.set(loaded.number, this.backupKey(loaded, entry));
   }
 
   /** `text` over the model's, as one undo step of the least line edits: `u` gives the saved text back. */
@@ -1604,10 +1801,13 @@ export class EditorController {
     }
     if (file.status === "loading") return;
     const name = this.nameOf(buffer);
-    void this.ports.readFile(this.pathOf(buffer)).then((read) => {
+    // A loaded buffer was opened already, large or not.
+    void this.ports.readFile(this.pathOf(buffer), true).then((read) => {
       if (!this.still(loaded)) return;
       if (read.kind === "absent") {
         this.say(goneMessage(name), true);
+      } else if (read.kind === "large") {
+        throw new Error("editor page: a read with large came back large");
       } else if (read.kind === "refused") {
         this.say(refusedMessage(name, read.reason), true);
       } else {
@@ -1708,6 +1908,11 @@ export class EditorController {
 
   /** A file's new text (`applyText`), the buffer unmodified at it. */
   private reloadText(loaded: Loaded, text: string): void {
+    if (this.retextInstead(loaded, text)) {
+      this.retext(loaded, text);
+      return;
+    }
+    this.wrapFor(loaded, text);
     const { edits, before } = this.applyText(loaded, text);
     loaded.savedAlt = loaded.model.getAlternativeVersionId();
     if (edits.length === 0) return;
@@ -1805,10 +2010,12 @@ export class EditorController {
     const loaded = this.models.get(e.buffer);
     if (!loaded) return;
     const name = relativeTo(this.store.state.root, e.path);
-    void this.ports.readFile(e.path).then((read) => {
+    void this.ports.readFile(e.path, true).then((read) => {
       if (!this.still(loaded)) return;
       if (read.kind === "absent") {
         this.say(`E484: Can't open file ${name}`, true);
+      } else if (read.kind === "large") {
+        throw new Error("editor page: a read with large came back large");
       } else if (read.kind === "refused") {
         this.say(refusedMessage(name, read.reason), true);
       } else {
@@ -1819,10 +2026,24 @@ export class EditorController {
             e.after,
             file,
           );
-          const { edits, before } = this.applyText(
-            loaded,
-            inserted.lines.join(loaded.model.getEOL()),
-          );
+          const text = inserted.lines.join(loaded.model.getEOL());
+          if (!isLargeModel(loaded.model) && textClass(text) === "large") {
+            // Past Monaco's large-file threshold: a new model, in its
+            // large-file mode. Its undo starts here (`u` cannot go back
+            // across it), and it is modified until written.
+            this.retext(loaded, text);
+            loaded.savedAlt = DELETED;
+            // Said once its windows are on the new model.
+            this.afterFiles();
+            this.say(
+              `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; a large file now: undo starts here`,
+              false,
+            );
+            this.afterFiles();
+            return;
+          }
+          this.wrapFor(loaded, text);
+          const { edits, before } = this.applyText(loaded, text);
           const here = currentWindowId(this.store.state);
           for (const [m, set] of before) {
             this.run(m, () => {
@@ -1882,18 +2103,23 @@ export class EditorController {
     for (const frame of frames.windows) {
       const m = this.mounted.get(frame.window);
       if (!m) continue;
-      const { x, y, width, height } = frame.editor;
-      Object.assign(m.host.style, {
-        left: `${String(x)}px`,
-        top: `${String(y)}px`,
-        width: `${String(width)}px`,
-        height: `${String(height)}px`,
-      });
+      const { width, height } = frame.editor;
+      this.place(m.host, frame.editor);
       const now = m.editor.getLayoutInfo();
       if (now.width !== width || now.height !== height) {
         m.editor.layout({ width, height });
       }
     }
+  }
+
+  /** A window's host where its frame puts it. */
+  private place(host: HTMLElement, at: Rect): void {
+    Object.assign(host.style, {
+      left: `${String(at.x)}px`,
+      top: `${String(at.y)}px`,
+      width: `${String(at.width)}px`,
+      height: `${String(at.height)}px`,
+    });
   }
 
   setTheme(theme: EditorThemeWire): void {
@@ -1972,6 +2198,7 @@ export class EditorController {
       ...(recording === undefined
         ? {}
         : { recording: `Recording @${recording}` }),
+      ...(isLargeModel(m.model) ? { largeFile: LARGE_FILE_NOTE } : {}),
     };
   }
 
@@ -2002,16 +2229,15 @@ export class EditorController {
     this.focus();
   }
 
-  /** Send the session now, if it changed (the page is going away). */
+  /** Send the session and every backup now, if they changed (the page is going away). */
   flushSave(): void {
-    if (this.saveTimer === undefined) return;
-    clearTimeout(this.saveTimer);
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
-    this.save();
+    this.save(true);
   }
 
-  private save(): void {
-    this.saveHotExit();
+  private save(now = false): void {
+    this.saveHotExit(now);
     const text = serializeSession(this.store.state);
     if (text === this.savedSession) return;
     this.savedSession = text;
@@ -2019,46 +2245,99 @@ export class EditorController {
   }
 
   /**
-   * Hot exit: every modified buffer to main, when one changed (by its model's
-   * version: the texts are read only then, and a cursor move alone sends
-   * nothing; the record's cursor is a fallback). A kept buffer not restored yet
-   * (its file still being read) is sent as it was kept, so a page reloaded
-   * again meanwhile loses nothing.
+   * Hot exit, as VS Code's working-copy backups: each modified buffer to
+   * main when it changed (by its model's version: a cursor move alone sends
+   * nothing; the record's cursor is a fallback), `backupDelayMs` after its
+   * last change, or at once when the page goes (`now`); a buffer no longer
+   * modified is discarded there. Only the buffer that changed is read, as
+   * its snapshot's chunks. A kept buffer not restored yet (its file still
+   * being read) stays as it was kept, so a page reloaded again meanwhile
+   * loses nothing; one placed in another buffer than its own is sent as
+   * that buffer's, and its own number discarded.
    */
-  private saveHotExit(): void {
+  private saveHotExit(now: boolean): void {
     const s = this.store.state;
-    const sent: (() => EditorHotExitBufferWire)[] = [];
-    const versions: unknown[] = [];
+    const wanted = new Set<BufferNumber>();
     for (const loaded of this.models.values()) {
       const entry = s.buffers.get(loaded.number);
       if (entry === undefined || entry.kind === "page" || entry.kind === "list")
         continue;
-      const pending = this.restores.get(loaded.number);
+      const n = loaded.number;
+      const pending = this.restores.get(n);
       if (pending !== undefined) {
-        const record = { ...pending, number: loaded.number };
-        sent.push(() => record);
-        versions.push(["kept", record.number]);
+        wanted.add(n);
+        const key = `kept:${String(pending.number)}`;
+        if (this.backedUp.get(n) === key) continue;
+        this.ports.backup(keptBackup(pending, n));
+        this.backedUp.set(n, key);
         continue;
       }
       if (loaded.model.getAlternativeVersionId() === loaded.savedAlt) continue;
-      const cursor = entry.lastCursor ?? { lineNumber: 1, column: 1 };
-      const file = loaded.file;
-      sent.push(() =>
-        hotExitRecord(entry, loaded.model.getValue(), file, cursor),
-      );
-      versions.push([
-        entry.number,
-        loaded.gen,
-        loaded.model.getVersionId(),
-        entry.path,
-        file?.base,
-        file?.bom,
-      ]);
+      wanted.add(n);
+      const key = this.backupKey(loaded, entry);
+      const due = this.backupDue.get(n);
+      if (this.backedUp.get(n) === key) {
+        if (due !== undefined) clearTimeout(due.timer);
+        this.backupDue.delete(n);
+        continue;
+      }
+      if (now) {
+        this.backupNow(n);
+        continue;
+      }
+      if (due?.key === key) continue;
+      if (due !== undefined) clearTimeout(due.timer);
+      this.backupDue.set(n, {
+        key,
+        timer: setTimeout(() => {
+          this.backupDue.delete(n);
+          this.backupNow(n);
+        }, backupDelayMs(loaded.model.getValueLength())),
+      });
     }
-    const key = JSON.stringify(versions);
-    if (key === this.hotExitSent) return;
-    this.hotExitSent = key;
-    this.ports.saveHotExit(sent.map((record) => record()));
+    for (const [n, due] of [...this.backupDue])
+      if (!wanted.has(n)) {
+        clearTimeout(due.timer);
+        this.backupDue.delete(n);
+      }
+    for (const n of [...this.backedUp.keys()])
+      if (!wanted.has(n)) {
+        this.ports.discardBackup(n);
+        this.backedUp.delete(n);
+      }
+  }
+
+  /** What a modified buffer's backup is of: its model and version, its path, its base and BOM. */
+  private backupKey(loaded: Loaded, entry: BufferEntry): string {
+    return JSON.stringify([
+      loaded.gen,
+      loaded.model.getVersionId(),
+      entry.path,
+      loaded.file?.base,
+      loaded.file?.bom,
+    ]);
+  }
+
+  /** Send buffer `n`'s backup now, if it is still modified and changed since the last. */
+  private backupNow(n: BufferNumber): void {
+    const loaded = this.models.get(n);
+    const entry = this.store.state.buffers.get(n);
+    if (
+      loaded === undefined ||
+      entry === undefined ||
+      this.restores.has(n) ||
+      loaded.model.getAlternativeVersionId() === loaded.savedAlt
+    )
+      return;
+    const key = this.backupKey(loaded, entry);
+    if (this.backedUp.get(n) === key) return;
+    const snapshot = loaded.model.createSnapshot();
+    const chunks: string[] = [];
+    for (let chunk = snapshot.read(); chunk !== null; chunk = snapshot.read())
+      chunks.push(chunk);
+    const cursor = entry.lastCursor ?? { lineNumber: 1, column: 1 };
+    this.ports.backup(hotExitBackup(entry, chunks, loaded.file, cursor));
+    this.backedUp.set(n, key);
   }
 
   private scheduleSave(): void {

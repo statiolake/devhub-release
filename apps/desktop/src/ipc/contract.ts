@@ -26,6 +26,7 @@ import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
 import type { ConversationApi, FileRange } from "./conversation.js";
 import type { VoiceApi, VoiceConsentWire } from "./voice.js";
+import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
 import type {
 	AgentLaunchWire,
 	AgentPresentationWire,
@@ -1335,6 +1336,13 @@ export interface OrchestratorActionsBridge {
 	 */
 	answerEscalation(id: number, markdown: string): Promise<void>;
 	/**
+	 * The escalations the person has an unsent answer for (every composer's
+	 * draft), as the whole set each time. While one is in it, nothing
+	 * answers or closes it for them: `escalation answer`, `withdraw` and
+	 * the router's `return` are refused (`OrchestratorService.setTyping`).
+	 */
+	setEscalationDrafts(ids: readonly number[]): Promise<void>;
+	/**
 	 * A task's stopped agent clicked (再開できる): brought back on its
 	 * conversation, by the path `agent resume <id>` takes, and jumped to.
 	 * The person's own act: never refused for the run queue, and it counts.
@@ -1368,6 +1376,11 @@ export interface OrchestratorActionsBridge {
 	setOrchestratorTaskPinned(task: number, pinned: boolean): Promise<void>;
 	/** The board's +: a 待機 task from the person's words, sent to the orchestrator. */
 	sendOrchestratorRequest(text: string): Promise<void>;
+	/**
+	 * A task's popover: the person's instruction about the task, in their
+	 * words, to the leader (`human.instruction`), logged as their decision.
+	 */
+	sendOrchestratorInstruction(task: number, text: string): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest(listener: () => void): () => void;
 	/**
@@ -2709,6 +2722,16 @@ export interface PickerBridge
 		answer: "close" | "delete",
 	): Promise<AppOutcome>;
 	/**
+	 * Answer the trust question (`trust-review`): the rows the person
+	 * checked, each repository or folder with the scope chosen for it. Main
+	 * closes the sheet; a row it did not ask about, or a parent not above
+	 * the row, is refused.
+	 */
+	answerTrust(
+		batchId: string,
+		checked: readonly TrustAnswerWire[],
+	): Promise<void>;
+	/**
 	 * Stop the lookup a question is waiting for, and kill what it started.
 	 *
 	 * Any of them — which clones a repository has, which folders a clone could
@@ -2905,14 +2928,39 @@ export interface BrowserTabWire {
 	readonly loading: boolean;
 	/** Its session is not kept: an in-memory profile, gone when it closes. */
 	readonly incognito: boolean;
+	/** Its container: 0 the full session, 1, 2, 3 … a secret container. */
+	readonly container: number;
 	/** The Agent acting on it now, by name: the strip says so on the tab. */
 	readonly actor?: string;
+	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
+	readonly problem?: BrowserPageProblemWire;
 }
+
+/**
+ * Why a tab's page shows nothing (`docs/browser.md`). Electron draws neither
+ * case itself — a failed navigation leaves an empty white document, a
+ * renderer that went leaves no picture at all — so the pane says it.
+ */
+export type BrowserPageProblemWire =
+	| {
+			/** Its last main-frame navigation failed: DNS, refused, TLS, … */
+			readonly kind: "failed";
+			readonly url: string;
+			/** Chromium's net error: -105 and `ERR_NAME_NOT_RESOLVED`. */
+			readonly code: number;
+			readonly error: string;
+	  }
+	| {
+			/** Its renderer went: crashed, killed, out of memory. */
+			readonly kind: "crashed";
+			/** Electron's `render-process-gone` reason: `crashed`, `killed`, `oom`, … */
+			readonly reason: string;
+	  };
 
 /** A Workspace's browser, as its right area's toolbar draws it. */
 export interface BrowserChromeWire {
-	/** Agents may use the browser: the switch in the right area's tab row (default off). */
-	readonly agentsOn: boolean;
+	/** What this Workspace's Agents may do with the browser: the dropdown in the right area's tab row (`[browser] mode` is the default; OFF at every start unless it says otherwise). The person is never held to it. */
+	readonly mode: "full" | "secret" | "off";
 	/** Who has it: an Agent, or the person (they took over, or were asked). */
 	readonly holder: "agent" | "person";
 	/** An Agent is acting now, or did under two seconds ago. */
@@ -2974,9 +3022,15 @@ export type SideAction =
 	| { readonly kind: "stop" }
 	| { readonly kind: "select-tab"; readonly id: number }
 	| { readonly kind: "close-tab"; readonly id: number }
-	| { readonly kind: "new-tab"; readonly incognito: boolean }
+	| {
+			readonly kind: "new-tab";
+			/** A new secret container, with this tab its first. */
+			readonly incognito: boolean;
+			/** An existing container's number (0 the full session), a new tab in it. */
+			readonly container?: number;
+	  }
+	| { readonly kind: "browser-mode"; readonly mode: "full" | "secret" | "off" }
 	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
-	| { readonly kind: "agents-on"; readonly on: boolean }
 	| { readonly kind: "take-over" }
 	| { readonly kind: "hand-back" }
 	| { readonly kind: "decline"; readonly words: string }
@@ -3180,11 +3234,33 @@ export interface EditorHotExitBufferWire {
 	readonly cursor: { readonly lineNumber: number; readonly column: number };
 }
 
+/**
+ * A modified buffer the page sends to be kept (`main/editorHost/hotExit.ts`):
+ * what `EditorHotExitBufferWire` says of it, and its text as the chunks of
+ * its model's snapshot (`ITextModel.createSnapshot`), not one string.
+ */
+export type EditorBackupWire = Omit<EditorHotExitBufferWire, "text"> & {
+	readonly chunks: readonly string[];
+};
+
 /** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
 export interface EditorThemeWire {
 	readonly theme: EditorTheme;
 	readonly fontFamily: string;
 	readonly fontSize: number;
+}
+
+/**
+ * Which file, and on which side of a Workspace (`docs/container-workspaces.md`,
+ * "Path mapping"): `machine`, an absolute path on the Workspace's machine,
+ * where its files are and what every buffer names today; `toolchain`, an
+ * absolute path in its toolchain — a **container file**, outside every mount,
+ * read and written through the toolchain runtime. Without a container the
+ * toolchain is the machine, and a file is always `machine`.
+ */
+export interface FileRef {
+	readonly on: "machine" | "toolchain";
+	readonly path: string;
 }
 
 /** A file as the Editor reads it (`main/editorHost/files.ts`). */
@@ -3199,6 +3275,11 @@ export type EditorFileReadWire =
 	  }
 	/** Nothing at the path: a new file. */
 	| { readonly kind: "absent" }
+	/**
+	 * Past VS Code's large-file confirmation limit (10 MB on another
+	 * machine): read only once the person says so (`readEditorFile`'s `large`).
+	 */
+	| { readonly kind: "large"; readonly bytes: number }
 	/** Not opened, and why (`binary or not UTF-8, not opened`). */
 	| { readonly kind: "refused"; readonly reason: string };
 
@@ -3352,7 +3433,16 @@ export interface EditorBridge extends PageBridge {
 	/** CTRL-C: stop what `runShell(id)` started. */
 	cancelShell(id: number): void;
 	/** A file on the Workspace's machine, by its absolute path (`docs/editor.md` "Files"). */
-	readEditorFile(path: string): Promise<EditorFileReadWire>;
+	/**
+	 * `large`: read it even past the large-file confirmation limit (the
+	 * person said so). `atMost`: a file of more bytes is said to be large,
+	 * not read (the picker's preview).
+	 */
+	readEditorFile(
+		path: string,
+		large?: boolean,
+		atMost?: number,
+	): Promise<EditorFileReadWire>;
 	/** Write a buffer, checked against the hash it was read at unless `force`. */
 	writeEditorFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
 	/** Follow exactly these files (the loaded file buffers) for changes on disk. */
@@ -3381,8 +3471,10 @@ export interface EditorBridge extends PageBridge {
 	): Promise<readonly string[]>;
 	/** A file a `--wait` follows is closed here: the waiting `devhub` returns. */
 	tellEditorClosed(path: string): void;
-	/** Hot exit: every modified buffer, whenever one changes (`main/editorHost/hotExit.ts`). */
-	saveEditorHotExit(buffers: readonly EditorHotExitBufferWire[]): void;
+	/** Hot exit: keep this modified buffer as it is now (`main/editorHost/hotExit.ts`). */
+	backupEditorBuffer(backup: EditorBackupWire): void;
+	/** Hot exit: buffer `number` no longer needs keeping (written, undone, dropped). */
+	discardEditorBackup(number: number): void;
 	/** Main asks for what the page has not sent yet (quitting): send it, then `editorFlushed`. */
 	onEditorFlush(listener: () => void): () => void;
 	editorFlushed(): void;
@@ -3440,6 +3532,7 @@ export const CHANNELS = {
 	getUsageLimits: "devhub:get-usage-limits",
 	getOrchestratorBoard: "devhub:get-orchestrator-board",
 	answerEscalation: "devhub:answer-escalation",
+	setEscalationDrafts: "devhub:set-escalation-drafts",
 	resumeAgent: "devhub:resume-agent",
 	setAgentDirect: "devhub:set-agent-direct",
 	startOrchestrator: "devhub:start-orchestrator",
@@ -3448,6 +3541,7 @@ export const CHANNELS = {
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
 	setOrchestratorTaskPinned: "devhub:set-orchestrator-task-pinned",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
+	sendOrchestratorInstruction: "devhub:send-orchestrator-instruction",
 	openOrchestratorRequest: "devhub:open-orchestrator-request",
 	focusOrchestratorHalf: "devhub:focus-orchestrator-half",
 	reportOrchestratorView: "devhub:report-orchestrator-view",
@@ -3467,6 +3561,7 @@ export const CHANNELS = {
 	assignmentBranch: "devhub:assignment-branch",
 	fetchForAssignment: "devhub:fetch-for-assignment",
 	answerWorktreeClose: "devhub:answer-worktree-close",
+	answerTrust: "devhub:answer-trust",
 	closeWorkspace: "devhub:close-workspace",
 	runAgentAction: "devhub:run-agent-action",
 	confirmInjection: "devhub:confirm-injection",
@@ -3571,7 +3666,8 @@ export const CHANNELS = {
 	takeEditorOpens: "devhub:editor:take-opens",
 	editorOpen: "devhub:editor:open",
 	editorClosed: "devhub:editor:closed",
-	saveEditorHotExit: "devhub:editor:save-hot-exit",
+	backupEditorBuffer: "devhub:editor:backup-buffer",
+	discardEditorBackup: "devhub:editor:discard-backup",
 	flushEditor: "devhub:editor:flush",
 	editorFlushed: "devhub:editor:flushed",
 	listEditorDirectory: "devhub:editor:list-directory",
@@ -3822,6 +3918,12 @@ export type ModalRequest =
 			/** The template, rendered. The starting contents of the field. */
 			readonly text: string;
 	  }
+	/**
+	 * Everything waiting for the person's trust, on one sheet of checkboxes
+	 * (`main/shell/trustBroker.ts`). Main redraws it as more joins; the page
+	 * answers with `answerTrust`, and any other close is a no to all of it.
+	 */
+	| { readonly kind: "trust-review"; readonly review: TrustReviewWire }
 	| {
 			readonly kind: "close-confirmation";
 			readonly confirmationId: string;

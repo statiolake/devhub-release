@@ -67,7 +67,7 @@ import {
   motionTarget,
   selectionTarget,
 } from "./targets";
-import { graphemes, previousGrapheme, vcolOf } from "./text";
+import { graphemes, nextGrapheme, previousGrapheme, vcolOf } from "./text";
 import type {
   BufferId,
   Cursor,
@@ -1046,13 +1046,15 @@ function amountTarget(
   }
   let end: Pos;
   if (amount.lines === 0) {
+    // The start of the `columns`th grapheme from the head, or of the last.
     const text = core.buffer.getLineContent(head.lineNumber);
-    const starts = graphemes(text.slice(head.column - 1));
-    const n = Math.min(amount.columns, starts.length);
-    end = {
-      lineNumber: head.lineNumber,
-      column: head.column + (starts[n - 1]?.index ?? 0),
-    };
+    let at = head.column - 1;
+    for (let k = 1; k < amount.columns && at < text.length; k++) {
+      const next = nextGrapheme(text, at);
+      if (next >= text.length) break;
+      at = next;
+    }
+    end = { lineNumber: head.lineNumber, column: at + 1 };
   } else {
     const max = core.buffer.getLineMaxColumn(last);
     end = {

@@ -12,6 +12,8 @@
     "../../src/main/browser/cdpEndpoint.ts",
     "../../src/main/browser/driver.ts",
     "../../src/main/browser/cliCommand.ts",
-    "../../src/main/browser/session.ts"
+    "../../src/main/browser/session.ts",
+    "../../src/main/browser/browserHost.ts",
+    "../../src/main/browser/pagePreload.cts"
   ]
 }

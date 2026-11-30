@@ -903,8 +903,10 @@ notification no drawn call started is a notice. Its work is drawn in one place a
 - Terminal-only commands. `/login` and `/logout` are not offered. `/model`,
   `/effort` and `/permissions` open the composer's pickers instead of being sent.
 - The terminal UI's own screens: the interactive `/config` and the
-  folder-trust dialog. `/resume` is DevHub's own picker instead (see
-  [Resuming an earlier session](#resuming-an-earlier-session)) (see [Folder trust](#folder-trust-hooks-and-mcpjson-run-without-asking)).
+  folder-trust dialog (DevHub asks its own, see
+  [Folder trust](#folder-trust-devhub-asks-before-the-agent-starts)).
+  `/resume` is DevHub's own picker instead (see
+  [Resuming an earlier session](#resuming-an-earlier-session)).
 - Hook events. `--include-hook-events` is not passed, and hook events that
   arrive anyway are known and not shown.
 - `tool_progress` and `prompt_suggestion`.
@@ -2306,14 +2308,221 @@ enabled)`). Codex keeps this in its config file, which DevHub does not
   container, so its sign-in is forwarded (or not) exactly as that machine's
   other Agents' are.
 
-## Folder trust: hooks and `.mcp.json` run without asking
+## Folder trust: DevHub asks before the Agent starts
 
-`claude -p` does not show the folder-trust prompt that interactive `claude`
-does. **A GUI Claude Agent runs the Workspace's project hooks and starts the
-servers in its `.mcp.json` without asking.** DevHub adds no prompt of its own
-in this version, on the grounds that a Workspace is a folder you opened
-yourself. If you open a repository you do not trust, start its Agent as a
-terminal (⌘Return), where Claude asks first.
+Whether to trust a Workspace's folder is DevHub's decision, the same for every
+kind of GUI Agent, because the CLIs do not agree on what they do unasked
+(each row is from the CLI's own documentation):
+
+| CLI      | What it does with a project's own configuration, run as a GUI Agent                                                                                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude   | `claude -p` and the Agent SDK show no trust dialog and no per-server prompt: they run the hooks of the project's `.claude/settings.json` and connect the servers of its `.mcp.json`, "even in a folder you've never trusted".                          |
+| Codex    | Loads a project's `.codex/config.toml` (MCP servers, hooks, rules) only when the project is trusted, marked in the user's own config (`projects.<path>.trust_level`). What an unmarked project gets, and whether `app-server` asks, is not documented. |
+| opencode | Connects the servers of a project's `opencode.json` / `.opencode/` automatically, with no trust prompt; its security policy puts MCP servers outside its trust boundary.                                                                               |
+| Cursor   | Asks for its own approval of a project's `.cursor/mcp.json` servers (`agent mcp enable`, `--approve-mcps`) and for workspace trust (`--trust`, headless).                                                                                              |
+
+So DevHub asks before a GUI Agent's CLI runs (a launch, before its session
+starts the CLI; or DevHub finding the Agent again after a restart; not each
+restart of its CLI), the same for every kind of Agent, about two things:
+
+- **The repository, or the folder.** The unit of trust is the git repository
+  the Agent's folder belongs to, so trusting it once covers every committed
+  folder in it and every worktree of it. A repository is identified by its
+  machine and its common git directory (`git rev-parse --git-common-dir`,
+  absolute), which all worktrees of one repository share: a linked worktree
+  made later is already trusted, and the same path on another machine (an SSH
+  host) is a different repository. The folder itself is the unit instead
+  when:
+  - it is in no git repository;
+  - it is inside one whose `HEAD` does not have it (an untracked or ignored
+    folder, or a repository with no commit yet): trusting a repository does
+    not vouch for what nobody committed to it, so a dotfiles repository at
+    `~` that is trusted does not cover `~/Downloads/something`;
+  - DevHub cannot run git on that machine (it asks about less, never more).
+  The question names which of these it is, with the exact path and machine.
+  Telling the repository needs git 2.31 or newer on that machine
+  (`--path-format=absolute`); an older one fails the start, saying so, rather
+  than being guessed around. Trusting it is what covers the project's hooks
+  and the rest of its CLI configuration (`.claude/settings.json`, the
+  non-MCP parts of `.codex/config.toml` and `opencode.json`).
+- **Each MCP server** the Agent's CLI would connect from the project's own
+  files, one row per server (`main/agent/mcpServers.ts`). Each CLI looks in
+  its own places, checked on the CLI where it could be run:
+
+  | CLI      | Where its project servers come from                                                                                                                                         |
+  | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Claude   | `.mcp.json` in the folder and in every folder above it, up to `/`, past the repository's top (Claude Code 2.1.332: a `.mcp.json` above a repository is connected from inside it). |
+  | Codex    | `.codex/config.toml` in each folder from the repository's top down to the folder (Codex 0.172.0, `codex mcp list`); outside a repository, the folder's own.                  |
+  | opencode | `opencode.json(c)` and `.opencode/opencode.json(c)` from the folder up to the repository's top (its documented lookup).                                                       |
+  | Cursor   | The folder's `.cursor/mcp.json`.                                                                                                                                             |
+
+  A server is trusted by its **identity** (`main/agent/mcpIdentity.ts`),
+  never by its name or the file it is in, so one trusted once is trusted
+  wherever it appears on that machine, and anything that changes what runs
+  asks again:
+  - **A well-known package launcher** (`npx`, `bunx`, `pnpm dlx`,
+    `yarn dlx`, `uvx`, `pipx run`, `docker run`/`podman run`): the package or
+    image spec as written, whether it is pinned to one release, and what it
+    resolves to now — npm's exact version and integrity (`npm view` on that
+    machine, so its `.npmrc` and registry are the ones asked; a copy
+    installed in the project's `node_modules`, which `npx` prefers, is
+    identified by that copy instead), PyPI's version and the sha256 of the
+    release's files (pypi.org's JSON API; a custom index the launcher is
+    configured with is not consulted), the digest in an image spec or the id
+    of the image `docker run` would use on that machine. An **unpinned** spec
+    (`@latest`, no version, a tag) is shown as unpinned and trusted as what it
+    resolves to now, so a new release asks again; a pinned one asks again if
+    the same version comes back under another integrity.
+  - **A local path** (`/…`, `./…`, `~/…`): its real path and the sha256 of
+    the file, so the next start after it changes asks again.
+  - **Any other command**: the command and its arguments, the program it is
+    found as on that machine's PATH (real path and sha256), and the sha256 of
+    script files its arguments name (`node ./server.js`).
+  - **An HTTP server**: its URL and its headers' names.
+
+  Resolving never runs the server or installs anything: a registry is read,
+  a file is hashed, an image is inspected; registry answers are kept for ten
+  minutes. What cannot be told (offline, no npm on the machine, an image not
+  pulled yet) is shown on the row as such, with why, and is trusted as
+  "could not be told" (not by the wording of the failure, which changes from
+  one try to the next), so it asks again once it can be told, not at every
+  failed lookup. Arguments, env values and
+  headers are part of the identity, but every header value and every env
+  value or argument that looks like a secret (by its name, `…KEY`, `…TOKEN`,
+  or its shape, a long token or a known key prefix; an argument after a
+  secret-named flag, or written `NAME=value` as `docker run -e` takes it, or
+  `Name: value` as a `--header` takes it) is kept only as a hash
+  salted with a value of `folder-trust.json`'s own, and shown as `‹hidden›`:
+  never in the question, the file or a log. A `${VAR}` reference is kept as
+  written. A server is remembered only together with the trust of its
+  repository or folder.
+
+**One question, with checkboxes.** Everything every starting Agent needs is
+asked at once, on one sheet over the window (the `trust-review` modal,
+`main/shell/trustBroker.ts`): a checkbox per repository, folder and MCP server,
+each saying what it is, its exact path, its machine and which Agents wait for
+it; a server row shows what it runs, its package and what it resolved to (or
+its program and hash), its file, whether it changed since a server of that
+name there was trusted, and whether a waiting Agent can start without it.
+What arrives while the sheet stands (another Agent being restored, say) joins
+it, and what was checked stays checked; two Agents asking about the same
+repository or the same server share one row. **Nothing starts checked**: a
+person who presses Return without reading has trusted nothing, as the
+default _Don't Trust_ button of the native dialog this replaces had it, and a
+row that joins under a hand already on Return cannot be trusted by that
+keypress. _Trust selected_ is disabled until something is checked. Keys: the
+rows are one tab stop, Up and Down move between them, Space checks, Return is
+_Trust selected_, Escape (or a click outside) is _Cancel_, Tab reaches the
+active row's popup and then the buttons.
+
+**Trusting everything under a folder.** A repository or folder row has a
+popup: _This repository_ (or _This folder_), or _Everything under …_ for each
+folder above it (its real path's ancestors, never `/`). Checked with a parent
+chosen, it is remembered as a **parent grant**: every repository and folder
+whose real path (symlinks resolved, on the machine, before matching) is that
+folder or beneath it, matched by whole path segments (`~/work` does not cover
+`~/workshop`), on that machine only (the same path on an SSH host is not
+covered). A row on the sheet that such a choice covers is checked by it and
+says _Covered by “Everything under …”, chosen for …_. A parent grant covers
+repositories and folders, and so their hooks; it never covers an MCP server,
+which is still asked about one by one. Parent grants can also be added in
+Settings ▸ Trust.
+
+**What an unchecked row does.** A repository or folder left unchecked, or
+_Cancel_, is a refusal: that Agent does not start, its pane says what was not
+trusted, and opening it again asks again. A server left unchecked is **left
+out** of that start when the Agent's CLI can be started on only some of its
+servers, and the Agent starts without it, saying app-wide which servers were
+left out; it is a refusal where the CLI cannot (Cursor). Nothing is
+remembered for a no; the answer holds for that open of the Agent (its CLI's
+restarts keep the same servers out), and the next open asks again.
+
+How each CLI is started (`withProjectTrust`, `canStartWithout`), each checked
+on the CLI:
+
+- **Claude**: the servers left out go in `disabledMcpjsonServers` of a
+  `--settings` object (merged into one the profile already passes; Claude
+  keeps only the last `--settings`). Checked on Claude Code 2.1.332 with a
+  marker per server: a project server in the list does not start, the
+  person's user and local servers still do, and the list wins over
+  `enabledMcpjsonServers` and `enableAllProjectMcpServers` in the project's
+  own settings. `--mcp-config` with `--strict-mcp-config` was not used: it
+  drops the person's own user and local servers too. A profile whose
+  `--settings` is a file cannot be started without some servers (the file is
+  not DevHub's to rewrite), so for it every server is required. The SDK
+  backend takes the same `--settings` (`sdkOptions.ts`).
+- **Codex**: `-c 'projects={"<repository top>"={trust_level="trusted"}}'`
+  (what marking the project in its config does, keyed by the repository's
+  top as Codex keys it, and Codex then loads the top's `.codex/config.toml`
+  down to the folder; so the top is named only when the start is covered by
+  the repository's grant or a parent grant above the top, and the folder
+  itself otherwise, an untracked folder trusted alone; an inline table, because `-c` splits a dotted key at
+  every `.`, even inside quotes), and for the servers left out
+  `-c 'mcp_servers={"<name>"={enabled=false}}'`. Checked on Codex 0.172.0:
+  with the trust flag the project's layer loads (without it, it is disabled
+  with "add <folder> as a trusted project"), and the second flag shows the
+  server `disabled` while the others stay enabled.
+- **opencode**: `OPENCODE_CONFIG_CONTENT={"mcp":{"<name>":{"enabled":false}}}`
+  in its environment, merged into one the profile already sets. Checked on
+  opencode 1.19.6 (`opencode mcp list`): the server shows disabled, the
+  others connect. A profile whose `OPENCODE_CONFIG_CONTENT` is not a JSON
+  object requires every server.
+- **Cursor**: `--trust --approve-mcps`, only ever with every server trusted:
+  it approves a project's servers all at once or not at all, and its own
+  per-server approvals (`agent mcp enable`) are kept in its config for every
+  session, not given for one. Its root options before `acp` are accepted by
+  the parser; that `acp` acts on them is not confirmed.
+
+A project file that is not its CLI's documented shape (not valid JSON or
+TOML, no `mcpServers` object, a server with neither a command nor a URL)
+fails the start instead of being trusted unseen.
+
+DevHub does not mark a folder trusted for Codex or approve a server for Cursor
+on the person's behalf in their own config: those remain each CLI's own, after
+DevHub's. What is remembered is in `folder-trust.json` beside `state.json`
+(mode 0600), with when each was granted. A terminal Agent (⌘Return) is not
+asked by DevHub: the CLI asks itself there.
+
+**Settings ▸ Trust** lists every remembered decision as a tree, one group per
+machine: its parent grants, each with the repositories and folders it also
+covers stepped in under it, then the repositories and folders no parent
+covers; then that machine's MCP servers, each with its identity (the package
+spec, pinned or not, and the version and hash it was trusted at; or the
+program's path and hash; the URL), the name and file it was trusted under;
+then any approvals of a whole configuration still waiting to become
+per-server grants. The inspector shows the selected one exactly, with what
+covers it. A filter narrows the list by anything shown. `+` adds a parent
+grant without an Agent asking: a machine (this Mac, or an SSH host with an
+open Workspace), and a folder on it, chosen by typing its path or browsing its
+folders; DevHub resolves it to its real path there and refuses `/`. _Revoke_
+(or `−`) forgets one at once and writes the file; an Agent already running
+keeps running, and the next open of an Agent's host it covered asks again.
+Everything is reachable from the keyboard: the list is one tab stop moved
+with the arrows, the folders are buttons.
+
+**From the grants of before.** Both earlier versions of `folder-trust.json`
+are read and migrated once, when DevHub loads the file, and written back as
+version 3 without losing any grant:
+
+- Version 1 kept one grant per machine and folder: every folder is kept as
+  exactly that folder, marked as from version 1. Which of them is a
+  repository's root can only be told by asking git on that machine, and an
+  SSH host can be offline at launch, so it is settled the first time an Agent
+  opens in that folder: a marked folder that is the top of a repository's
+  main worktree becomes that repository's grant (covering its worktrees from
+  then on); any other (a subfolder, a linked worktree's top, a folder in no
+  repository) stays a grant of exactly that folder and loses the mark.
+- Version 1's and version 2's approvals of a folder's whole MCP and hook
+  configuration (a hash of the texts of its `.mcp.json`, `.cursor/mcp.json`,
+  `.codex/config.toml` and `opencode.json(c)` files) are kept as they were
+  until the first time an Agent starts in that folder with the files as
+  approved; then they become one grant per server of every one of those
+  files there (whichever CLI reads it), at the identity each resolves to
+  then, with the approval's time. One whose files have changed since stays
+  in Settings until revoked, and approves nothing: its servers are asked
+  about, one by one.
+
+Grants from version 1 show no time: it was not recorded.
 
 ## Permissions follow your Claude settings
 

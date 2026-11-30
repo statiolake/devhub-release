@@ -58,20 +58,22 @@ export function forkWords(fork: OrchestratorForkWire): string {
   }
 }
 
-/** The footer's line: how many forks are at work, and how many failed. */
+/**
+ * The footer's line: how many forks are at work (started or starting), how
+ * many deliveries wait for one, and how many failed — each its own count.
+ */
 export function forkSentence(forks: readonly OrchestratorForkWire[]): string {
   const working = forks.filter(
-    (one) =>
-      one.state === "working" ||
-      one.state === "starting" ||
-      one.state === "queued",
+    (one) => one.state === "working" || one.state === "starting",
   ).length;
+  const queued = forks.filter((one) => one.state === "queued").length;
   const failed = forks.filter(
     (one) => one.state === "failed" && one.routed !== true,
   ).length;
   const parts = [
     working === 1 ? "1 fork working" : `${String(working)} forks working`,
   ];
+  if (queued > 0) parts.push(`${String(queued)} queued`);
   if (failed > 0) parts.push(`${String(failed)} failed`);
   return parts.join(" · ");
 }

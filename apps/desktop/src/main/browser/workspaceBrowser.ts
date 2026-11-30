@@ -4,17 +4,23 @@
  * control (who has it) and its log (`docs/browser.md`). Shared by the
  * Workspace's Agents, as its terminal is.
  *
- * A tab's page has no preload, runs sandboxed and isolated, and has no DevHub
- * channel at all: it is somebody else's document. It is never throttled in the
+ * A tab's page runs sandboxed and isolated, and has no DevHub channel but
+ * its zoom: it is somebody else's document. Its one preload
+ * (`pagePreload.cts`) sets the zoom DevHub keeps for the tab's Workspace and
+ * site and gives the page nothing; DevHub answers it on the tab's own
+ * `webContents.ipc`, never on `ipcMain` (`zoom.ts`). It is never throttled in the
  * background (`backgroundThrottling: false`, which also keeps Chromium from
  * marking a page hidden): an Agent drives a tab the person is not looking at
  * — another tab, the terminal's tab, another Workspace — and a page whose
  * timers or `requestAnimationFrame` stopped, or a screenshot of a page that
  * is not painted, is a page that does not do what it says.
  *
- * An incognito tab gets an in-memory profile of its own (`devhub-incognito-N`,
- * not `persist:`), which its popups share; its cookies and storage are
- * cleared when the last tab in it closes.
+ * A tab lives in a container. Container 0 is the full session (DevHub's kept
+ * profile). Containers 1, 2, 3 … are secret: each an in-memory profile of its
+ * own (not `persist:`), shared by every tab in it and by their popups; its
+ * cookies and storage are cleared when the last tab in it closes, and its
+ * number is free again. Which kinds are on is `allowed()` (`[browser]` in the
+ * settings, the full session per Workspace).
  *
  * A popup — `window.open`, a `target=_blank` link — opens as a tab of the
  * same browser, beside its opener. Through `createWindow`, so the popup is
@@ -29,15 +35,20 @@ import { BrowserControl } from "./control.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
 import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
+import { BROWSER_ZOOM_CHANNEL, type BrowserZoomStep } from "./zoom.js";
 import { electron } from "../electron.js";
+import { fileURLToPath } from "node:url";
+
+/** Every tab's preload: its zoom, and nothing else. Beside this module, as tsgo emits it. */
+const PAGE_PRELOAD = fileURLToPath(new URL("pagePreload.cjs", import.meta.url));
 
 export interface WorkspaceBrowserOptions {
 	readonly workspaceId: string;
 	readonly session: Electron.Session;
-	/** A fresh in-memory profile for an incognito tab (and its popups). */
-	incognitoSession(): Electron.Session;
+	/** The in-memory profile of secret container `container` (1, 2, 3 …). */
+	incognitoSession(container: number): Electron.Session;
 	readonly audit: AuditLog;
-	/** Whether Agents' access is on as this browser is made. */
+	/** Whether Agents' access is on (the mode is not OFF) as this browser is made. */
 	readonly agentsOn: boolean;
 	/**
 	 * The window a tab that is not on screen is parked in, so that it goes on
@@ -46,6 +57,15 @@ export interface WorkspaceBrowserOptions {
 	parkIn(): Electron.BaseWindow | undefined;
 	/** Something the pane draws moved: a tab, a title, a load, who has it. */
 	changed(): void;
+	/**
+	 * What is in the page's place changed — another tab came in front, or
+	 * the one in front failed, crashed or recovered: lay the window out
+	 * again (`ShellWindow.layout`), which places the tab in front through
+	 * `place` and puts the keys where they now belong. The window's layout
+	 * is the one road onto the screen, so the stacking of every child
+	 * stays its own.
+	 */
+	relayout(): void;
 	/**
 	 * A page asked to leave the web for another scheme (`mailto:`, an app's):
 	 * ask the person, and open it in the system when they say yes. Refused
@@ -56,7 +76,17 @@ export interface WorkspaceBrowserOptions {
 	keys(tab: BrowserTab, event: Electron.Event, input: Electron.Input): void;
 	/** A press or a key of the person's in a tab's page. */
 	personInput(tab: BrowserTab): void;
+	/**
+	 * The factor a document of the tab is drawn at, as it starts: its
+	 * Workspace's (or its secret container's) for the site of `url`
+	 * (`zoom.ts`).
+	 */
+	zoomFor(tab: BrowserTab, url: string): number;
+	/** The person asked the page to zoom: Ctrl and the wheel, or a pinch. */
+	zoomStep(tab: BrowserTab, step: BrowserZoomStep): void;
 }
+
+export const FULL_SESSION = 0;
 
 interface Tab extends BrowserTab {
 	readonly view: Electron.WebContentsView;
@@ -133,6 +163,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		options: {
 			readonly activate?: boolean;
 			readonly incognito?: boolean;
+			readonly container?: number;
 			readonly actor?: string;
 		} = {},
 	): Promise<BrowserTab> {
@@ -140,14 +171,43 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			undefined,
 			undefined,
 			options.activate !== false,
-			options.incognito === true ? this.options.incognitoSession() : undefined,
+			this.containerFor(options),
 		);
 		if (options.actor !== undefined) tab.actor = options.actor;
 		await tab.contents.loadURL(url).catch(() => {
-			// A page that fails to load is still a tab, showing Chromium's
-			// error page: what the person would see typing the address.
+			// A page that fails to load is still a tab. Electron shows no
+			// error page of Chromium's — the document is left empty and
+			// white — so the failure is the tab's `problem`, which the pane
+			// draws with a reload (`did-fail-load`, in `wire`).
 		});
 		return tab;
+	}
+
+	/** The smallest secret container number no tab is in. */
+	freeContainer(): number {
+		const used = new Set(this.tabList.map((one) => one.container));
+		let n = 1;
+		while (used.has(n)) n += 1;
+		return n;
+	}
+
+	/**
+	 * The container a new tab goes in: the one named, a fresh secret one for
+	 * `incognito`, else the one the tab in front is in, else the full session.
+	 * The person may open any of them; an Agent's view (`AgentBrowser`) holds
+	 * back the full session unless the mode is Full Access.
+	 */
+	private containerFor(options: {
+		readonly incognito?: boolean;
+		readonly container?: number;
+	}): number {
+		if (options.container !== undefined) {
+			if (!Number.isInteger(options.container) || options.container < 0)
+				throw new Error("A container is 0 (the full session) or 1, 2, 3 ….");
+			return options.container;
+		}
+		if (options.incognito === true) return this.freeContainer();
+		return this.active?.container ?? FULL_SESSION;
 	}
 
 	/**
@@ -158,13 +218,11 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		webContents: Electron.WebContents | undefined,
 		opener: Tab | undefined,
 		activate: boolean,
-		incognitoSession?: Electron.Session,
+		container?: number,
 	): Tab {
+		const kept = container ?? opener?.container ?? FULL_SESSION;
 		const session =
-			incognitoSession ??
-			(opener?.incognito === true
-				? opener.contents.session
-				: this.options.session);
+			kept === FULL_SESSION ? this.options.session : this.secretSession(kept);
 		const view = new electron.WebContentsView({
 			...(webContents === undefined ? {} : { webContents }),
 			webPreferences: {
@@ -175,6 +233,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				backgroundThrottling: false,
 				focusOnNavigation: false,
 				spellcheck: false,
+				preload: PAGE_PRELOAD,
 			},
 		});
 		const contents = view.webContents;
@@ -183,7 +242,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			contents,
 			view,
 			mux: new DebuggerMux(contents),
-			incognito: session !== this.options.session,
+			incognito: kept !== FULL_SESSION,
+			container: kept,
 			...(opener === undefined ? {} : { openerId: opener.id }),
 		};
 		this.nextId += 1;
@@ -199,6 +259,17 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		for (const listener of [...this.added]) listener(tab);
 		this.options.changed();
 		return tab;
+	}
+
+	private readonly secretSessions = new Map<number, Electron.Session>();
+
+	private secretSession(container: number): Electron.Session {
+		let session = this.secretSessions.get(container);
+		if (session === undefined) {
+			session = this.options.incognitoSession(container);
+			this.secretSessions.set(container, session);
+		}
+		return session;
 	}
 
 	private wire(tab: Tab): void {
@@ -246,6 +317,20 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		] as const) {
 			contents.on(event as "did-stop-loading", () => this.options.changed());
 		}
+		// The zoom of each document, asked by the preload as it starts. Only
+		// the main frame's preload runs, and only its question is answered.
+		contents.ipc.on(BROWSER_ZOOM_CHANNEL, (event) => {
+			const frame = event.senderFrame;
+			const main = frame !== null && frame === contents.mainFrame;
+			const factor = main ? this.options.zoomFor(tab, frame.url) : 1;
+			tab.zoom = factor;
+			event.returnValue = factor;
+		});
+		// Ctrl and the wheel (and a pinch): Electron only says so, and the
+		// zoom is DevHub's to make (`zoom.ts`).
+		contents.on("zoom-changed", (_event, direction) => {
+			this.options.zoomStep(tab, direction);
+		});
 		contents.on("before-input-event", (event, input) => {
 			this.options.keys(tab, event, input);
 			if (
@@ -278,8 +363,38 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			if (tab.mux.agentInputActive()) return;
 			this.options.personInput(tab);
 		});
-		contents.on("destroyed", () => this.forget(tab));
-		contents.on("render-process-gone", () => this.options.changed());
+		contents.on("destroyed", () => this.forget(tab, "ended"));
+		// Why the page shows nothing, said rather than left white
+		// (`BrowserTab.problem`). A navigation starting clears it: the
+		// reload, an address typed, a link.
+		contents.on("did-start-navigation", (details) => {
+			if (!details.isMainFrame || details.isSameDocument) return;
+			this.setProblem(tab, undefined);
+		});
+		contents.on("did-fail-load", (_event, code, error, url, isMainFrame) => {
+			// -3 is ERR_ABORTED: a load superseded by another, stopped by
+			// the person, or turned into a download. Nothing failed.
+			if (!isMainFrame || code === -3) return;
+			this.setProblem(tab, { kind: "failed", url, code, error });
+		});
+		contents.on("render-process-gone", (_event, details) => {
+			this.setProblem(tab, { kind: "crashed", reason: details.reason });
+		});
+	}
+
+	/** Draw a tab's document at `factor` now (its preload sets it): the person zoomed its site. */
+	setZoom(tab: BrowserTab, factor: number): void {
+		if (tab.contents.isDestroyed()) return;
+		tab.zoom = factor;
+		tab.contents.send(BROWSER_ZOOM_CHANNEL, factor);
+	}
+
+	private setProblem(tab: Tab, problem: Tab["problem"]): void {
+		if (tab.problem === undefined && problem === undefined) return;
+		if (problem === undefined) delete tab.problem;
+		else tab.problem = problem;
+		if (tab === this.active) this.options.relayout();
+		this.options.changed();
 	}
 
 	activate(id: number): void {
@@ -288,20 +403,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		const previous = this.active;
 		this.active = tab;
 		if (previous !== undefined) this.park(previous);
-		// On screen: the new tab in front takes the place at once, its cursor
-		// with it, before the window's next layout.
-		if (this.shownAt !== undefined)
-			this.place(this.shownAt.window, this.shownAt.rect, true);
+		// The new tab in front takes the place at once, its cursor with it.
+		this.options.relayout();
 		this.options.changed();
 	}
-
-	/** Where the tab in front is laid, while it is on screen. */
-	private shownAt:
-		| {
-				readonly window: Electron.BaseWindow;
-				readonly rect: Electron.Rectangle;
-		  }
-		| undefined;
 
 	closeTab(id: number): void {
 		const tab = this.tabList.find((one) => one.id === id);
@@ -313,30 +418,46 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			: tab.contents.session;
 		if (!tab.contents.isDestroyed()) tab.contents.close();
 		this.forget(tab);
-		// An incognito profile goes with its last tab: nothing of it is kept.
+		// A secret container goes with its last tab: nothing of it is kept.
 		if (
 			tab.incognito &&
 			session !== undefined &&
-			!this.tabList.some(
-				(one) =>
-					!one.contents.isDestroyed() && one.contents.session === session,
-			)
+			!this.tabList.some((one) => one.container === tab.container)
 		) {
+			this.secretSessions.delete(tab.container);
 			void session.clearStorageData().catch(() => undefined);
 			void session.clearCache().catch(() => undefined);
 		}
 	}
 
-	private forget(tab: Tab): void {
+	/**
+	 * A tab is gone — closed by the person or an Agent, or its page closed
+	 * itself (an OAuth popup's `window.close()`). The tab that comes in
+	 * front is laid in its place: left parked, the area showed no page at
+	 * all until something else happened to lay the window out. A view whose
+	 * page ended by itself leaves the window at the next layout
+	 * (`departed`), and that layout comes after the event: an ended page is
+	 * also DevHub quitting, every page ending as the window goes, and taking
+	 * a view out of a window being torn down hung the exit (measured).
+	 */
+	private forget(tab: Tab, how: "closed" | "ended" = "closed"): void {
 		const index = this.tabList.indexOf(tab);
 		if (index < 0) return;
 		this.tabList.splice(index, 1);
 		this.cursor.forget(tab);
 		tab.mux.dispose();
-		if (this.active === tab) {
+		this.departed.add(tab.view);
+		const wasActive = this.active === tab;
+		if (wasActive) {
 			this.active = this.tabList[Math.min(index, this.tabList.length - 1)];
 		}
 		for (const listener of [...this.closed]) listener(tab);
+		if (wasActive) {
+			// A page that ended by itself is laid out after the event, so
+			// that DevHub quitting — which ends every page — lays nothing out.
+			if (how === "closed") this.options.relayout();
+			else setImmediate(() => this.options.relayout());
+		}
 		this.options.changed();
 	}
 
@@ -361,12 +482,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
-	 * Lay the tab in front into a window, or take it out. Every other tab is
-	 * out of the window: a hidden tab still runs, and an Agent may drive it.
-	 */
-	/**
 	 * Lay the tab in front into a window at `rect`, or park it there when
-	 * the area is not on screen. Every other tab is parked.
+	 * the area is not on screen. Every other tab is parked, and so is the
+	 * tab in front while its page has a `problem`: the pane's own page under
+	 * it says what happened, with a reload, where the page would be.
 	 */
 	place(
 		window: Electron.BaseWindow,
@@ -375,8 +494,10 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	): void {
 		this.placedIn = window;
 		this.size = { width: rect.width, height: rect.height };
-		this.shownAt = visible ? { window, rect } : undefined;
-		const view = this.active?.view;
+		for (const gone of this.departed) this.removeFrom(window, gone);
+		this.departed.clear();
+		const shown = this.pageShown();
+		const view = shown?.view;
 		for (const tab of this.tabList) {
 			if (tab.view !== view || !visible) this.park(tab);
 		}
@@ -392,9 +513,17 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.cursor.place(this.active, { window, rect });
 	}
 
+	/**
+	 * The tab whose page is in the area's place: the one in front, unless
+	 * its page has a problem to say instead.
+	 */
+	pageShown(): Tab | undefined {
+		const tab = this.active;
+		return tab === undefined || tab.problem !== undefined ? undefined : tab;
+	}
+
 	/** The right area's page went: its tabs are parked, still running. */
 	unplace(_window: Electron.BaseWindow): void {
-		this.shownAt = undefined;
 		for (const tab of this.tabList) this.park(tab);
 		this.cursor.place(undefined, undefined);
 	}
@@ -423,6 +552,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		}
 		tab.view.setVisible(true);
 	}
+
+	/** Views of tabs that went, to take out of the window at its next layout. */
+	private readonly departed = new Set<Electron.WebContentsView>();
 
 	/** The size a tab is laid out at: the area's, once shown. */
 	private size = { width: 1280, height: 800 };
@@ -478,5 +610,115 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	async clearCookies(): Promise<void> {
 		await this.options.session.clearStorageData({ storages: ["cookies"] });
+	}
+}
+
+/**
+ * A Workspace's browser as its Agents see it: the person's, less what the
+ * mode keeps from them. In Secret Containers Only the full-session container
+ * (the kept profile, the person's real sign-ins) is out of reach — its tabs
+ * are not listed, in front, opened or closed, and its cookies are not read
+ * or written — and a tab an Agent opens goes in a secret container. In Full
+ * Access nothing is held back. The person's own roads (the pane, the keys)
+ * use the browser itself and are never held back.
+ */
+export class AgentBrowser implements WorkspaceBrowser {
+	constructor(
+		private readonly browser: WorkspaceBrowserImpl,
+		private readonly fullAccess: () => boolean,
+	) {}
+
+	get workspaceId(): string {
+		return this.browser.workspaceId;
+	}
+	get control(): BrowserControl {
+		return this.browser.control;
+	}
+	get audit(): AuditLog {
+		return this.browser.audit;
+	}
+
+	private visible(tab: BrowserTab): boolean {
+		return tab.container !== FULL_SESSION || this.fullAccess();
+	}
+
+	tabs(): readonly BrowserTab[] {
+		return this.browser.tabs().filter((tab) => this.visible(tab));
+	}
+
+	activeTab(): BrowserTab | undefined {
+		const front = this.browser.activeTab();
+		return front !== undefined && this.visible(front) ? front : undefined;
+	}
+
+	openTab(
+		url: string,
+		options: {
+			readonly activate?: boolean;
+			readonly incognito?: boolean;
+			readonly container?: number;
+			readonly actor?: string;
+		} = {},
+	): Promise<BrowserTab> {
+		if (this.fullAccess()) return this.browser.openTab(url, options);
+		if (options.container === FULL_SESSION)
+			return Promise.reject(
+				new Error(
+					"The full-session container needs Full Access: the person sets it in the browser's mode, in the right area's tab row.",
+				),
+			);
+		const front = this.activeTab();
+		return this.browser.openTab(url, {
+			...options,
+			...(options.container === undefined && front === undefined
+				? { incognito: true }
+				: {}),
+		});
+	}
+
+	activate(id: number): void {
+		if (this.owns(id)) this.browser.activate(id);
+	}
+
+	closeTab(id: number): void {
+		if (this.owns(id)) this.browser.closeTab(id);
+	}
+
+	private owns(id: number): boolean {
+		return this.tabs().some((tab) => tab.id === id);
+	}
+
+	onTabAdded(listener: (tab: BrowserTab) => void): () => void {
+		return this.browser.onTabAdded((tab) => {
+			if (this.visible(tab)) listener(tab);
+		});
+	}
+
+	onTabClosed(listener: (tab: BrowserTab) => void): () => void {
+		return this.browser.onTabClosed((tab) => {
+			if (this.visible(tab)) listener(tab);
+		});
+	}
+
+	downloads(): readonly BrowserDownload[] {
+		return this.browser.downloads();
+	}
+
+	cookies(): Promise<readonly Electron.Cookie[]> {
+		return this.fullAccess() ? this.browser.cookies() : Promise.resolve([]);
+	}
+
+	async setCookies(
+		cookies: readonly Electron.CookiesSetDetails[],
+	): Promise<void> {
+		if (this.fullAccess()) await this.browser.setCookies(cookies);
+	}
+
+	async clearCookies(): Promise<void> {
+		if (this.fullAccess()) await this.browser.clearCookies();
+	}
+
+	setActor(tab: BrowserTab, agentId: string | undefined): void {
+		this.browser.setActor(tab, agentId);
 	}
 }

@@ -12,7 +12,8 @@
  * `codex` only ever showed that thread read-only, so its exit freed nothing.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,16 +48,11 @@ const SECOND = "00000000-0000-7000-8000-0000000000c2";
 const CWD = "/home/testuser/project";
 
 const scratch: string[] = [];
-const hosts: ChildProcess[] = [];
 const conversations: AgentConversation[] = [];
 
 afterEach(async () => {
 	for (const conversation of conversations.splice(0)) await conversation.stop();
-	for (const host of hosts.splice(0)) {
-		if (host.exitCode === null && host.signalCode === null) {
-			process.kill(-(host.pid as number), "SIGKILL");
-		}
-	}
+	reapHostGroups();
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -96,16 +92,13 @@ function agent(
 	const directory = agentStateDirectory(home, "0123456789ab", id);
 	mkdirSync(directory, { recursive: true });
 	const command = hostSessionCommand(directory, guiAgentCli(profile));
-	const host = spawn(command.file, [...command.args], {
-		stdio: "ignore",
-		detached: true,
+	const host = spawnHostGroup(command.file, command.args, {
 		env: {
 			...process.env,
 			FAKE_CODEX_LOCKS: locks,
 			FAKE_CODEX_HANDSHAKE: HANDSHAKE,
 		},
 	});
-	hosts.push(host);
 	const conversation = new AgentConversation(
 		hostOn(new HostLink(new LocalRuntime(), directory), (session) =>
 			guiAgentCli(profile, session),

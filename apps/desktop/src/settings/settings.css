@@ -241,10 +241,17 @@ body {
 
 /* ---------------------------------------------------------------- a row */
 
+/*
+ * The label and the first line of its value share one text baseline, whatever
+ * the value is: a field, a popup, a button, a line of text, a smaller code
+ * span. The grid lines them up (`baseline`), so nothing is nudged by hand. A
+ * value with no text to line up with (a switch) has its label's line centred
+ * on it instead.
+ */
 .sf-row {
   display: grid;
   grid-template-columns: var(--sf-label-width) 1fr;
-  align-items: start;
+  align-items: baseline;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-2) var(--space-3);
 }
@@ -255,9 +262,6 @@ body {
 
 .sf-label {
   justify-self: end;
-  /* The control is 22px tall and the label is a line of 13px text, so the two
-     only look aligned when the label is nudged onto the control's baseline. */
-  padding-top: 3px;
   min-width: 0;
   text-align: right;
   color: var(--primary);
@@ -267,11 +271,24 @@ body {
   text-wrap: balance;
 }
 
+.sf-row:has(> .sf-value > .mac-switch:first-child) > .sf-label,
+.sf-row:has(> .sf-value > .mac-switch:first-child) > .sf-value {
+  align-self: center;
+}
+
 .sf-value {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* What has no text of its own sits centred on the line it is in. */
+.sf-value > .mac-switch,
+.sf-value > svg,
+.sf-line > .mac-switch,
+.sf-line > svg {
+  align-self: center;
 }
 
 .sf-help {
@@ -304,7 +321,7 @@ body {
 
 .sf-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -368,7 +385,7 @@ body {
 
 .sf-check {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   color: var(--primary);
 }
@@ -380,7 +397,7 @@ body {
 .sf-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
 }
 
@@ -508,6 +525,15 @@ body {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-row);
   color: var(--primary);
+}
+
+/* A tree's deeper rows step in by the glyph's width and its gap. */
+.sf-list-row.is-depth-1 {
+  padding-left: calc(var(--space-2) + 24px);
+}
+
+.sf-list-row.is-depth-2 {
+  padding-left: calc(var(--space-2) + 48px);
 }
 
 .sf-list-row:hover:not(.is-selected) {
@@ -712,7 +738,7 @@ body {
  */
 .keyboard-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   flex-wrap: wrap;
 }
@@ -864,4 +890,105 @@ body {
   display: inline-flex;
   gap: 5px;
   align-items: center;
+}
+
+/* Phone: the sign-in QR code and the phones signed in (`PhoneGroup`). */
+.sf-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.sf-qr {
+  width: 240px;
+  height: 240px;
+  border-radius: 6px;
+}
+
+.sf-phone-sessions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.sf-phone-sessions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A collection's filter, above its list, in the list's own column. */
+.sf-list-filter {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.sf-list-filter .mac-field {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+/* The trust inspector's paths are what is trusted: never cut short. */
+.sf-trust-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sf-trust-list {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.sf-list-filter .mac-field:focus-visible,
+.sf-trust-goto .mac-field:focus-visible,
+.sf-trust-goto .mac-button:focus-visible,
+.sf-trust-actions .mac-button:focus-visible {
+  outline-offset: 0;
+}
+
+.sf-trust-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.sf-trust-goto {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.sf-trust-goto .mac-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The folders of the folder picker: one plain row each, keyboard-reachable. */
+.sf-trust-folders {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.sf-trust-folder {
+  padding: 3px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.sf-trust-folder:hover {
+  background: var(--wash);
+}
+
+.sf-trust-folder:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }

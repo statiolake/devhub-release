@@ -54,7 +54,11 @@ export default tseslint.config(
   {
     // DevHub's browser under Electron: a Node main process, and the
     // functions it hands Playwright to run in the page.
-    files: ["test/browser/**/*.mjs", "test/editor/**/*.mjs"],
+    files: [
+      "test/browser/**/*.mjs",
+      "test/editor/**/*.mjs",
+      "test/settings/**/*.mjs",
+    ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   {

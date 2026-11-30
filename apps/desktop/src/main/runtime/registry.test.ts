@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSocketDir } from "../../model/testScratch.js";
-import { workspaceLocation } from "../../model/domain.js";
+import { containerAttachment, workspaceLocation } from "../../model/domain.js";
 import {
 	disposeRuntime,
 	forgetRuntimeProfile,
@@ -14,7 +14,10 @@ import {
 	localRuntime,
 	runtimeFor,
 	setRuntimeProfile,
+	toolchainFor,
 } from "./registry.js";
+import { IDENTITY_PATH_MAP } from "./pathMap.js";
+import { containerToolchainId } from "./runtime.js";
 import { toolInstallDirectory, type ToolDelivery } from "./toolDelivery.js";
 
 /**
@@ -157,5 +160,41 @@ describe("runtimeFor", () => {
 		expect(liveRuntimes()).toContain(before);
 		await disposeRuntime(before.id);
 		expect(liveRuntimes()).not.toContain(before);
+	});
+});
+
+describe("toolchainFor", () => {
+	it("gives the machine's own runtime, with the identity map, when nothing is attached", async () => {
+		const local = workspaceLocation({ kind: "local", path: "/projects/api" });
+		const toolchain = await toolchainFor({ location: local });
+		expect(toolchain).toBe(localRuntime());
+		expect(toolchain.paths).toBe(IDENTITY_PATH_MAP);
+		expect(toolchain.paths.toToolchain("/projects/api/a.rs")).toBe(
+			"/projects/api/a.rs",
+		);
+		const ssh = workspaceLocation({
+			kind: "ssh",
+			host: "build-box",
+			path: "/srv/api",
+		});
+		const remote = await toolchainFor({ location: ssh, container: undefined });
+		expect(remote).toBe(runtimeFor(ssh));
+		expect(remote.id).toBe("ssh:build-box");
+		expect(remote.paths).toBe(IDENTITY_PATH_MAP);
+	});
+
+	it("never answers a container with its machine", async () => {
+		await expect(
+			toolchainFor({
+				location: workspaceLocation({ kind: "local", path: "/projects/api" }),
+				container: containerAttachment({ ref: { by: "name", name: "api" } }),
+			}),
+		).rejects.toThrow(/container/u);
+	});
+
+	it("spells a container's id with its Docker id and its machine", () => {
+		expect(containerToolchainId("ssh:build-box", "0123456789ab")).toBe(
+			"container:0123456789ab@ssh:build-box",
+		);
 	});
 });

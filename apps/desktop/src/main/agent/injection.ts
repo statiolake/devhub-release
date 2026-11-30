@@ -110,6 +110,19 @@ export interface AgentInjectionIntent {
 	 * nothing and say nothing.
 	 */
 	readonly state: "pending-review" | "confirmed";
+	/**
+	 * Say it now, over the turn the Agent is running: the delivery interrupts
+	 * the turn first. For words nobody will edit and that must not wait behind
+	 * the work they are about — the leader's instructions.
+	 */
+	readonly interrupts?: boolean;
+}
+
+/** What `due` hands the caller to send. */
+export interface DueInjection {
+	readonly text: string;
+	/** Interrupt the running turn before typing the text. */
+	readonly interrupts: boolean;
 }
 
 interface Entry {
@@ -211,9 +224,21 @@ export class AgentInjectionQueue {
 		agentId: string,
 		status: AgentStatus,
 		now: number = Date.now(),
-	): string | undefined {
+	): DueInjection | undefined {
 		const entry = this.#entries.get(agentId);
 		if (entry === undefined) return undefined;
+		const first = entry.intents[0];
+		// An interrupting intent does not wait for the turn to end — that is
+		// what it is for — and a turn that is running has no settle to wait
+		// out. A screen that is asking something, or unreadable, is still
+		// never typed into.
+		if (
+			status === "working" &&
+			first?.interrupts === true &&
+			first.state === "confirmed"
+		) {
+			return { text: first.text, interrupts: true };
+		}
 		if (!agentAtPrompt(status)) {
 			// Any reading that is not at the prompt starts the wait over. The
 			// Agent has to be *continuously* idle, not idle as often as not.
@@ -227,7 +252,7 @@ export class AgentInjectionQueue {
 		if (now - entry.idleSince < IDLE_SETTLE_MS) return undefined;
 		const head = entry.intents[0];
 		if (head === undefined || head.state !== "confirmed") return undefined;
-		return head.text;
+		return { text: head.text, interrupts: false };
 	}
 
 	/** The text went. Drop the intent and say so. */

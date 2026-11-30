@@ -15,6 +15,7 @@
  * a count and a latency that will read as zero, which is the true answer.
  */
 
+import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { REPOSITORY_FOCUS_REFRESH_MIN_INTERVAL_MS } from "./cadence.js";
@@ -128,6 +129,7 @@ export class LocalRuntime implements Runtime {
 	readonly id: RuntimeId = "local";
 	readonly where = "";
 	readonly cadence = LOCAL_CADENCE;
+	readonly paths = IDENTITY_PATH_MAP;
 
 	/** Round-trip times of the last few execs, newest last. */
 	readonly #latencies: number[] = [];

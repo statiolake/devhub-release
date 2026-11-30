@@ -81,7 +81,12 @@ export interface AgentAdapter {
 	 * cancels. Throws if the text is empty, which is a caller's bug rather than
 	 * a state of the world: a bare Enter into an Agent's prompt is not a no-op.
 	 */
-	queueInjection(agentId: AgentId, text: string, review: boolean): string;
+	queueInjection(
+		agentId: AgentId,
+		text: string,
+		review: boolean,
+		interrupts?: boolean,
+	): string;
 	/** The wording as the person settled on it. False if it is no longer there. */
 	confirmInjection(
 		agentId: AgentId,

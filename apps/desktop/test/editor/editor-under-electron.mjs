@@ -22,6 +22,9 @@
  * - paste, copy and cut never reach Monaco.
  * - The mouse: a click is clamped, a drag enters visual mode, Alt+click adds
  *   a cursor; outside insert mode the carets are DevHub's blocks.
+ * - Outside insert mode no other caret is drawn (Monaco's, the input's),
+ *   after `<Esc>`, a click, a window or tab page switch, the picker: in the
+ *   DOM and in the pixels around the block.
  * - Hot exit: modified buffers (a file, a file changed on disk meanwhile,
  *   an untitled one) survive a reload of the page (`:restart`).
  * - The `View` geometry with a proportional font: wrapped rows, `j` keeping
@@ -184,12 +187,18 @@ function answerTheEditorPage() {
           root: "/work",
           options: {},
           session: sessions.at(-1),
-          hotExit: hotExits.at(-1) ?? [],
+          hotExit: keptBuffers(),
         }
       : { root: "/work", options: {} },
   );
-  ipcMain.on(CHANNELS.saveEditorHotExit, (_event, buffers) => {
-    hotExits.push(buffers);
+  // Hot exit's backups, one per buffer, as `main/editorHost/hotExit.ts`
+  // keeps them (each kept as it came: its text in chunks).
+  ipcMain.on(CHANNELS.backupEditorBuffer, (_event, backup) => {
+    backups.set(backup.number, backup);
+    backupsSent.set(backup.number, (backupsSent.get(backup.number) ?? 0) + 1);
+  });
+  ipcMain.on(CHANNELS.discardEditorBackup, (_event, number) => {
+    backups.delete(number);
   });
   ipcMain.handle(CHANNELS.getEditorTheme, () => themeWire());
   ipcMain.on(CHANNELS.saveEditorSession, (_event, session) => {
@@ -215,7 +224,11 @@ function answerTheEditorPage() {
     };
   };
   const known = new Map();
-  ipcMain.handle(CHANNELS.readEditorFile, (_event, path) => {
+  ipcMain.handle(CHANNELS.readEditorFile, (_event, path, large) => {
+    // A file named `*.asked` is past the large-file confirmation limit, as
+    // main says of a file over 10 MB on another machine (`files.ts`).
+    if (path.endsWith(".asked") && large !== true)
+      return { kind: "large", bytes: 12 * 1024 * 1024 };
     const now = read(workPath(path));
     known.set(path, now.kind === "text" ? now.hash : null);
     return now;
@@ -415,7 +428,14 @@ const treeAnswers = [];
 const treeAsked = [];
 const treePlaces = [];
 const modifiedNames = [];
-const hotExits = [];
+/** Hot exit's backups, by buffer number, and how many times each was sent. */
+const backups = new Map();
+const backupsSent = new Map();
+/** The backups as main gives them back (`EditorStartWire.hotExit`). */
+const keptBuffers = () =>
+  [...backups.values()]
+    .sort((a, b) => a.number - b.number)
+    .map(({ chunks, ...record }) => ({ ...record, text: chunks.join("") }));
 let restarting = false;
 
 async function main() {
@@ -1052,7 +1072,9 @@ async function main() {
     );
     // one status bar for the page, in the UI font (decision 9)
     assert.equal(
-      await page(`document.querySelectorAll(".devhub-editor-statusbar").length`),
+      await page(
+        `document.querySelectorAll(".devhub-editor-statusbar").length`,
+      ),
       1,
     );
     assert.doesNotMatch(
@@ -1089,7 +1111,9 @@ async function main() {
       ],
     );
     assert.equal(
-      await page(`document.querySelectorAll(".devhub-editor-tab").length === 2`),
+      await page(
+        `document.querySelectorAll(".devhub-editor-tab").length === 2`,
+      ),
       true,
     );
     assert.equal(
@@ -1114,10 +1138,14 @@ async function main() {
       await mouse("mouseDown", at);
       await mouse("mouseUp", at);
     };
-    await press(await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-label"));
+    await press(
+      await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-label"),
+    );
     assert.equal((await probe("session()")).currentTab, 1);
     assert.equal(await probe("currentFocused()"), true);
-    await press(await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-close"));
+    await press(
+      await centre(".devhub-editor-tab:nth-child(2) .devhub-editor-tab-close"),
+    );
     assert.equal((await probe("session()")).tabs, 1);
     assert.equal(await probe("currentFocused()"), true);
     assert.equal(await probe("value()"), "one\none\ntwo\n");
@@ -1472,7 +1500,10 @@ async function main() {
     assert.match(pager.lines[0], /^\d+\t\d+\t0\t/u);
     await key("G", ["shift"]);
     pager = await probe("pager()");
-    assert.match(pager.prompt, new RegExp(`–${String(total)} of ${String(total)}$`, "u"));
+    assert.match(
+      pager.prompt,
+      new RegExp(`–${String(total)} of ${String(total)}$`, "u"),
+    );
     // the editor hears nothing meanwhile
     const before = await probe("cursors()");
     await key("j");
@@ -1512,7 +1543,7 @@ async function main() {
     writeFileSync(hot, "one\ntwo\n");
     writeFileSync(agent, "mine\n");
     const value = () => probe("value()");
-    const kept = () => hotExits.at(-1) ?? [];
+    const kept = keptBuffers;
     const keptPaths = () => kept().map((b) => b.path ?? b.text);
     const toTabOf = async (path) => {
       for (let i = 0; i < 8 && (await probe("buffer()")).path !== path; i++)
@@ -1539,6 +1570,25 @@ async function main() {
     assert.equal(record.kind, "file");
     assert.equal(typeof record.base, "string");
     assert.equal(kept().find((b) => b.text === "hello").kind, "untitled");
+    // Only the buffer that changed is sent again, as its chunks.
+    const numberOf = (path) => kept().find((b) => b.path === path).number;
+    const sentBefore = new Map(backupsSent);
+    await toTabOf(hot);
+    await probe(`key("x")`);
+    await until("hot.txt sent again", () =>
+      kept().find((b) => b.path === hot)?.text === "ne\nto\n",
+    );
+    assert.equal(
+      backupsSent.get(numberOf(agent)),
+      sentBefore.get(numberOf(agent)),
+    );
+    assert.ok(Array.isArray(backups.get(numberOf(hot)).chunks));
+    await probe(`key("u")`);
+    await until("hot.txt as it was", () =>
+      kept().find((b) => b.path === hot)?.text === "ne\ntwo\n",
+    );
+    for (let i = 0; i < 8 && (await value()) !== "hello"; i++)
+      await probe("nextTab()");
 
     // DevHub is gone a while: an Agent edits agent.txt meanwhile.
     writeFileSync(agent, "an Agent's\n");
@@ -1878,9 +1928,7 @@ async function main() {
       await key("Enter");
       await until("the match again, in the window that showed it", async () => {
         const w = await probe("where()");
-        return (
-          w.path === `/work/${path}` && w.cursor[0] === Number(lineNumber)
-        );
+        return w.path === `/work/${path}` && w.cursor[0] === Number(lineNumber);
       });
       await key("o", ["control"]);
       assert.deepEqual((await probe("where()")).cursor, [1, 1]);
@@ -2080,7 +2128,8 @@ async function main() {
     await probe(`key("k")`);
     assert.equal(await value(), "a\nb\nc");
     await probe(`ex("bw! ${n} ${m}")`);
-    while ((await probe("session()")).tabs > before.tabs) await probe("close()");
+    while ((await probe("session()")).tabs > before.tabs)
+      await probe("close()");
     assert.equal((await probe("session()")).windows, before.windows);
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
@@ -2128,8 +2177,12 @@ async function main() {
     await probe(`ex("set ff?")`);
     assert.match(await probe("message()"), /fileformat=unix/u);
     await probe(`ex("set ff=dos")`);
-    assert.match(await probe("message()"), /^E: 'fileformat' is shown here, not set/u);
-    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    assert.match(
+      await probe("message()"),
+      /^E: 'fileformat' is shown here, not set/u,
+    );
+    while ((await probe("session()")).tabs > before.tabs)
+      await probe(`ex("q!")`);
     assert.equal((await probe("session()")).windows, before.windows);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -2176,14 +2229,16 @@ async function main() {
       assert.equal(await probe("value()"), "one two\nthree\nfour", then);
       assert.equal(await probe("mode()"), "normal", then);
     }
-    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    while ((await probe("session()")).tabs > before.tabs)
+      await probe(`ex("q!")`);
     assert.deepEqual(await probe("errors()"), []);
   });
 
   await test("while :s///c asks, <C-b> and a click into the file tree leave the key to it", async () => {
     const before = await probe("session()");
     const tree = () => probe("tree()");
-    const asked = () => page(`!!document.querySelector(".devhub-editor-question")`);
+    const asked = () =>
+      page(`!!document.querySelector(".devhub-editor-question")`);
     const root = mkdtempSync(join(scratch, "tree-asked-"));
     writeFileSync(join(root, "a.txt"), "a\n");
     writeFileSync(join(root, "b.txt"), "b\n");
@@ -2224,7 +2279,8 @@ async function main() {
     await until("the tree has the keys", async () => (await tree()).focused);
     await key("q");
     assert.equal((await tree()).open, false);
-    while ((await probe("session()")).tabs > before.tabs) await probe(`ex("q!")`);
+    while ((await probe("session()")).tabs > before.tabs)
+      await probe(`ex("q!")`);
     assert.deepEqual(await probe("errors()"), []);
   });
 
@@ -2356,6 +2412,514 @@ async function main() {
     assert.equal(await probe("value()"), "");
   });
 
+  await test("a large file opens in Monaco's large-file mode, said in the status bar, with no folds; one past the confirmation limit is asked about", async () => {
+    await probe(`ex("qa!")`);
+    const big = join(scratch, "big.ts");
+    const lines = 310_000;
+    writeFileSync(
+      big,
+      Array.from({ length: lines }, (_, i) =>
+        i % 2 === 0 ? `if (a${String(i)}) {` : "  b();",
+      ).join("\n"),
+    );
+    await probe(`open(${JSON.stringify(big)})`);
+    await until("big.ts", async () => (await probe("size()")).lines === lines);
+    assert.equal((await probe("size()")).tooLargeForTokenization, true);
+    await until("the status bar's note", async () =>
+      /Large File/u.test(
+        (await page(
+          `document.querySelector(".devhub-editor-statusbar-large")?.textContent`,
+        )) ?? "",
+      ),
+    );
+    // Monaco has no folding for it: no folds, as Vim says.
+    await probe(`key("z")`);
+    await probe(`key("c")`);
+    assert.equal(await probe("message()"), "E490: No fold found");
+    assert.deepEqual(await probe("errors()"), []);
+
+    // Past the confirmation limit: asked, and opened on "Open Anyway".
+    const asked = join(scratch, "remote.asked");
+    writeFileSync(asked, readFileSync(big, "utf8"));
+    treeAnswers.push(0);
+    await probe("tabNew()");
+    await probe(`open(${JSON.stringify(asked)})`);
+    await until("remote.asked", async () => (await probe("size()")).lines === lines);
+    assert.equal((await probe("size()")).tooLargeForTokenization, true);
+    assert.deepEqual(
+      treeAsked.at(-1).rows.map((row) => row.label),
+      ["Open Anyway", "Don't Open"],
+    );
+    assert.match(treeAsked.at(-1).title, /remote\.asked is very large \(12\.0 MB\)/u);
+    // "Don't Open": refused, read-only, said.
+    await probe(`ex("bwipe!")`);
+    treeAnswers.push(1);
+    await probe(`open(${JSON.stringify(asked)})`);
+    await until("the refusal", async () =>
+      /very large \(12\.0 MB\), not opened/u.test((await probe("message()")) ?? ""),
+    );
+    assert.equal(await probe("value()"), "");
+    // :e! reads it after all: a new model, in the large-file mode.
+    await probe(`ex("e!")`);
+    await until("remote.asked again", async () => (await probe("size()")).lines === lines);
+    assert.equal((await probe("size()")).tooLargeForTokenization, true);
+    assert.equal((await probe("buffer()")).modified, false);
+    await probe(`ex("qa!")`);
+  });
+
+  await test("a reload keeps its one undo step unless it crosses the large-file threshold; :r past it makes a large model", async () => {
+    await probe(`ex("qa!")`);
+    const grows = join(scratch, "grows.txt");
+    writeFileSync(grows, "a\nb\n");
+    await probe(`open(${JSON.stringify(grows)})`);
+    await until("grows.txt", async () => (await probe("value()")) === "a\nb\n");
+    assert.equal(await probe(`editorOption("wrappingStrategy")`), "advanced");
+    // Past the DOM's measure, not the large-file threshold: the least
+    // edits, wrapped by count, and `u` gives the text before.
+    const longer = Array.from({ length: 3000 }, (_, i) => `line ${String(i)}`);
+    writeFileSync(grows, `${longer.join("\n")}\n`);
+    await until("the reload", async () => (await probe("size()")).lines === 3001);
+    assert.equal(await probe(`editorOption("wrappingStrategy")`), "simple");
+    assert.equal((await probe("size()")).tooLargeForTokenization, false);
+    await probe(`key("u")`);
+    assert.equal(await probe("value()"), "a\nb\n");
+    await probe(`ex("e!")`);
+    await until("as on disk", async () => (await probe("size()")).lines === 3001);
+    // Past the large-file threshold: a new model, in its large-file mode.
+    const many = Array.from({ length: 310_000 }, () => "x").join("\n");
+    writeFileSync(grows, many);
+    await until("the large reload", async () => (await probe("size()")).lines === 310_000);
+    assert.equal((await probe("size()")).tooLargeForTokenization, true);
+    assert.equal((await probe("buffer()")).modified, false);
+
+    // :r of a large file into a small buffer: a large model, modified,
+    // its undo starting there.
+    const small = join(scratch, "small.txt");
+    writeFileSync(small, "one\n");
+    await probe("tabNew()");
+    await probe(`open(${JSON.stringify(small)})`);
+    await until("small.txt", async () => (await probe("value()")) === "one\n");
+    await probe(`ex(${JSON.stringify(`r ${grows}`)})`);
+    await until("the :r", async () => (await probe("size()")).lines > 300_000);
+    assert.equal((await probe("size()")).tooLargeForTokenization, true);
+    assert.equal((await probe("buffer()")).modified, true);
+    assert.match((await probe("message()")) ?? "", /undo starts here/u);
+    assert.deepEqual(await probe("errors()"), []);
+    await probe(`ex("qa!")`);
+  });
+
+  // ---- no caret but DevHub's outside insert mode ------------------------------
+
+  /**
+   * Outside insert and replace mode the only carets on screen are DevHub's
+   * blocks: no Monaco editor in the page (every window's, the picker
+   * preview's) shows its line caret, and the focused input paints none.
+   * Monaco rewrites its root's `className` on a focus, option or theme
+   * change, so the class that hides its caret lives on the window's host.
+   */
+  const STRAY_CARETS = `(() => {
+    const stray = [];
+    for (const editor of document.querySelectorAll(".monaco-editor")) {
+      const where = editor.closest(".devhub-editor-window")
+        ? "window " + editor.closest(".devhub-editor-window").dataset.window
+        : "another editor";
+      for (const cursor of editor.querySelectorAll(".cursors-layer > .cursor")) {
+        const layer = getComputedStyle(cursor.parentElement);
+        const own = getComputedStyle(cursor);
+        if (layer.display !== "none" && own.display !== "none" && own.visibility !== "hidden" && cursor.getBoundingClientRect().width > 0) {
+          stray.push(where + ": Monaco's caret is shown");
+        }
+      }
+      const input = editor.querySelector("textarea.inputarea");
+      if (input === document.activeElement) {
+        if (!input.readOnly) stray.push(where + ": the input is editable");
+        if (input.classList.contains("ime-input")) stray.push(where + ": the input is shown for a composition");
+        const caret = getComputedStyle(input).caretColor;
+        if (!/^rgba\\(.*, 0\\)$/u.test(caret)) stray.push(where + ": the input's caret is " + caret);
+      }
+    }
+    return stray;
+  })()`;
+  /** The text, the line numbers, selections and DevHub's carets made transparent. */
+  const MASK = `.devhub-editor-window .view-lines, .devhub-editor-window .view-lines *,
+    .devhub-editor-window .margin, .devhub-editor-window .margin * { color: transparent !important; }
+    .devhub-caret, .selected-text, .core-guide { background: transparent !important; box-shadow: none !important; }
+    .devhub-editor-window .view-overlays svg { display: none !important; }`;
+  /** The pixels around the current window's primary caret, everything but a caret masked. */
+  async function caretCrop(what) {
+    await until("the caret laid out", () =>
+      page(`(() => {
+        const c = document.querySelector(".devhub-editor-window .monaco-editor.focused .devhub-caret");
+        return !!c && c.getBoundingClientRect().height > 0;
+      })()`),
+    );
+    const rect = await page(`(() => {
+      const b = document.querySelector(".devhub-editor-window .monaco-editor.focused .devhub-caret").getBoundingClientRect();
+      return { x: Math.round(b.left) - 12, y: Math.round(b.top), width: 36, height: Math.round(b.height) };
+    })()`);
+    // With EDITOR_SHOTS, the crop as it is drawn, at 2x.
+    if (SHOTS) {
+      const name = what.replace(/[^a-z0-9]+/giu, "-");
+      writeFileSync(
+        join(SHOTS, `caret-${name}.png`),
+        (await win.webContents.capturePage(rect)).toPNG(),
+      );
+    }
+    await page(`(() => {
+      const s = document.createElement("style");
+      s.id = "devhub-test-mask";
+      s.textContent = ${JSON.stringify(MASK)};
+      document.head.append(s);
+    })()`);
+    try {
+      await sleep(100);
+      return await win.webContents.capturePage(rect);
+    } finally {
+      await page(`document.getElementById("devhub-test-mask").remove()`);
+    }
+  }
+  /** Whatever the mode's carets, nothing else draws one. */
+  async function onlyDevHubCarets(what) {
+    const mode = await probe("mode()");
+    assert.ok(!["insert", "replace"].includes(mode), `${what}: ${mode}`);
+    const image = await caretCrop(what);
+    const bitmap = image.toBitmap();
+    const width = image.getSize().width;
+    // the crop's first pixel is the editor's ground (12px left of the block)
+    const odd = [];
+    for (let i = 0; i < bitmap.length; i += 4) {
+      const off = [0, 1, 2].reduce(
+        (s, c) => s + Math.abs(bitmap[i + c] - bitmap[c]),
+        0,
+      );
+      if (off > 24) odd.push((i / 4) % width);
+    }
+    assert.deepEqual(
+      [...new Set(odd)],
+      [],
+      `${what}: something painted at these x`,
+    );
+    assert.deepEqual(await page(STRAY_CARETS), [], what);
+    assert.equal(await probe("ownCarets()"), true, `${what}: the class`);
+  }
+  /** The text and selections transparent, DevHub's carets as drawn. */
+  const MASK_TEXT = `.devhub-editor-window .view-lines, .devhub-editor-window .view-lines *,
+    .devhub-editor-window .margin, .devhub-editor-window .margin * { color: transparent !important; }
+    .selected-text, .core-guide { background: transparent !important; box-shadow: none !important; }
+    .devhub-editor-window .view-overlays svg { display: none !important; }`;
+  /**
+   * How one window's first caret is drawn, by its pixels: "filled" (the
+   * middle of the cell is not the ground) or "hollow" (the middle is the
+   * ground, the cell's edge is not).
+   */
+  async function caretLook(window, what) {
+    const sel = `.devhub-editor-window[data-window="${String(window)}"] .devhub-caret`;
+    await until(`${what}: window ${String(window)}'s caret laid out`, () =>
+      page(`(() => {
+        const c = document.querySelector(${JSON.stringify(sel)});
+        return !!c && c.getBoundingClientRect().height > 0;
+      })()`),
+    );
+    const rect = await page(`(() => {
+      const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+      return { x: Math.round(b.left) - 8, y: Math.round(b.top), width: Math.round(b.width) + 16, height: Math.round(b.height) };
+    })()`);
+    await page(`(() => {
+      const s = document.createElement("style");
+      s.id = "devhub-test-mask";
+      s.textContent = ${JSON.stringify(MASK_TEXT)};
+      document.head.append(s);
+    })()`);
+    let image;
+    try {
+      await sleep(100);
+      image = await win.webContents.capturePage(rect);
+    } finally {
+      await page(`document.getElementById("devhub-test-mask").remove()`);
+    }
+    const bitmap = image.toBitmap();
+    const size = image.getSize();
+    const ratio = size.width / rect.width;
+    const at = (x, y) => {
+      const i = (Math.floor(y) * size.width + Math.floor(x)) * 4;
+      return [bitmap[i], bitmap[i + 1], bitmap[i + 2]];
+    };
+    const differs = (a, b) =>
+      [0, 1, 2].reduce((n, c) => n + Math.abs(a[c] - b[c]), 0) > 24;
+    const ground = at(2 * ratio, (rect.height / 2) * ratio);
+    const midX = (rect.width / 2) * ratio;
+    const centre = at(midX, (rect.height / 2) * ratio);
+    const edge = [
+      at(midX, 0.5 * ratio),
+      at(midX, size.height - 0.5 * ratio - 1),
+    ];
+    if (differs(centre, ground)) return "filled";
+    return edge.some((e) => differs(e, ground)) ? "hollow" : "nothing";
+  }
+  /**
+   * Every window's caret as it should be: the filled block in the current
+   * window while the page has the keys, a hollow one elsewhere.
+   */
+  async function caretsLookRight(what, pageHasKeys = true) {
+    const windows = await probe("windows()");
+    await until(`${what}: the classes`, async () =>
+      (
+        await page(
+          `[...document.querySelectorAll(".devhub-editor-window")].map((h) => [h.dataset.window, h.classList.contains("devhub-window-active")])`,
+        )
+      ).every(([id, active]) => {
+        const w = windows.find((x) => String(x.window) === id);
+        return active === (w.current && pageHasKeys);
+      }),
+    );
+    for (const w of windows) {
+      const filled = w.current && pageHasKeys;
+      const name = `${what}: window ${String(w.window)}${w.current ? " (current)" : ""}`;
+      assert.equal(
+        await caretLook(w.window, what),
+        filled ? "filled" : "hollow",
+        name,
+      );
+      const style = await page(`(() => {
+        const c = document.querySelector('.devhub-editor-window[data-window="${String(w.window)}"] .devhub-caret');
+        const st = getComputedStyle(c);
+        return { background: st.backgroundColor, shadow: st.boxShadow };
+      })()`);
+      assert.equal(
+        /rgba\(.*, 0\)|transparent/u.test(style.background),
+        !filled,
+        `${name}: fill ${style.background}`,
+      );
+      assert.equal(style.shadow !== "none", !filled, `${name}: outline`);
+    }
+  }
+  /** The page loses the focus (another pane has it) and gets it back. */
+  const pageBlur = async () => {
+    win.blur();
+    await until(
+      "the page unfocused",
+      async () => !(await page("document.hasFocus()")),
+    );
+  };
+  const pageFocus = async () => {
+    win.focus();
+    win.webContents.focus();
+    await until("the page focused", () => page("document.hasFocus()"));
+  };
+  const clickAt = async (at) => {
+    for (const type of ["mouseDown", "mouseUp"]) {
+      win.webContents.sendInputEvent({
+        type,
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        button: "left",
+        clickCount: 1,
+      });
+      await sleep(40);
+    }
+  };
+
+  await test("outside insert mode no caret but DevHub's: <Esc>, visual mode, a click, a window switch", async () => {
+    await probe(`ex("qa!")`);
+    await probe(`setValue(${JSON.stringify(TEXT)})`);
+    await probe("setCursors([[2, 9]])");
+    await onlyDevHubCarets("normal mode");
+    await key("i");
+    assert.equal(await probe("ownCarets()"), false);
+    await key("Escape");
+    await onlyDevHubCarets("after <Esc>");
+    await key("v");
+    await key("l");
+    await onlyDevHubCarets("visual mode");
+    await key("Escape");
+    const at = await probe("clientPoint(3, 5)");
+    await clickAt({ x: at.x + 2, y: at.y });
+    await onlyDevHubCarets("after a click");
+    await key("i");
+    await clickAt({ x: at.x + 30, y: at.y });
+    await key("Escape");
+    await onlyDevHubCarets("after a click in insert mode and <Esc>");
+    // The window loses the focus and gets it back: Monaco redraws its root.
+    win.blur();
+    await sleep(200);
+    win.focus();
+    win.webContents.focus();
+    await until("the editor focused", () =>
+      page(`!!document.querySelector(".monaco-editor.focused")`),
+    );
+    await onlyDevHubCarets("after a window switch");
+    await caretsLookRight("one window, page focused");
+    await pageBlur();
+    await caretsLookRight("one window, page unfocused", false);
+    await pageFocus();
+    await caretsLookRight("one window, page focused again");
+  });
+
+  await test("outside insert mode no caret but DevHub's: splits, <C-w>, tab pages", async () => {
+    await probe(`ex("vsplit")`);
+    await onlyDevHubCarets("a new split");
+    await caretsLookRight("a new split");
+    await key("i");
+    await key("Escape");
+    await key("w", ["control"]);
+    await key("l");
+    await onlyDevHubCarets("<C-w>l");
+    await caretsLookRight("<C-w>l");
+    await key("w", ["control"]);
+    await key("h");
+    await onlyDevHubCarets("<C-w>h");
+    await caretsLookRight("<C-w>h");
+    await key("w", ["control"]);
+    await key("w");
+    await caretsLookRight("<C-w>w");
+    await key("w", ["control"]);
+    await key("p");
+    await caretsLookRight("<C-w>p");
+    await key("w", ["control"]);
+    await key("j");
+    await caretsLookRight("<C-w>j (no window below)");
+    await key("w", ["control"]);
+    await key("k");
+    await caretsLookRight("<C-w>k (no window above)");
+    // a click into the other window
+    const other = (await probe("windows()")).find((w) => !w.current);
+    const where = await page(`(() => {
+      const r = document.querySelector('.devhub-editor-window[data-window="${String(other.window)}"] .view-lines').getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 8 };
+    })()`);
+    await clickAt(where);
+    await until(
+      "the click's window current",
+      async () =>
+        (await probe("windows()")).find((w) => w.window === other.window)
+          .current,
+    );
+    await caretsLookRight("a click into the other window");
+    // a second cursor in each window: the same rule for every cursor
+    await probe("setCursors([[1, 3], [2, 5]])");
+    await caretsLookRight("two cursors");
+    const count = async (id) =>
+      page(
+        `[...document.querySelectorAll('.devhub-editor-window[data-window="${String(id)}"] .devhub-caret')].length`,
+      );
+    const current = (await probe("windows()")).find((w) => w.current);
+    assert.equal(await count(current.window), 2);
+    await key("w", ["control"]);
+    await key("w");
+    // the two carets of the window that lost the keys are both hollow
+    assert.equal(await count(current.window), 2);
+    assert.equal(
+      await page(
+        `[...document.querySelectorAll('.devhub-editor-window[data-window="${String(current.window)}"] .devhub-caret')].every((c) => getComputedStyle(c).boxShadow !== "none")`,
+      ),
+      true,
+    );
+    await caretsLookRight("two cursors, the other window current");
+    await key("w", ["control"]);
+    await key("w");
+    await probe("setCursors([[1, 1]])");
+    await pageBlur();
+    await caretsLookRight("two windows, page unfocused", false);
+    await pageFocus();
+    await caretsLookRight("two windows, page focused again");
+    // the file tree takes the keys and gives them back
+    const root = mkdtempSync(join(scratch, "caret-tree-"));
+    writeFileSync(join(root, "a.txt"), "a\n");
+    await probe(`treeRoot(${JSON.stringify(root)})`);
+    await key("b", ["control"]);
+    await until(
+      "the tree listed",
+      async () => (await probe("tree()")).rows.length > 0,
+    );
+    await key("w", ["control"]);
+    await key("h");
+    await until(
+      "the tree has the keys",
+      async () => (await probe("tree()")).focused,
+    );
+    await caretsLookRight("the file tree has the keys", false);
+    await key("w", ["control"]);
+    await key("l");
+    await until(
+      "the tree gave them back",
+      async () => !(await probe("tree()")).focused,
+    );
+    await caretsLookRight("the file tree gave the keys back");
+    await key("b", ["control"]);
+    await until(
+      "the tree has the keys again",
+      async () => (await probe("tree()")).focused,
+    );
+    await key("q");
+    await until("the tree closed", async () => !(await probe("tree()")).open);
+    await caretsLookRight("the file tree closed");
+    // :s///c asks in the current window
+    await probe(`setValue("x x\\nx\\n")`);
+    await probe("setCursors([[1, 1]])");
+    // the other window's cursor is a valid place in the shorter text too
+    await key("w", ["control"]);
+    await key("w");
+    await probe("setCursors([[1, 1]])");
+    await key("w", ["control"]);
+    await key("w");
+    await type(":s/x/y/gc");
+    await key("Enter");
+    await until("asked", () =>
+      page(`!!document.querySelector(".devhub-editor-question")`),
+    );
+    await caretsLookRight("while :s///c asks");
+    await key("q");
+    await until(
+      "the question ended",
+      async () =>
+        !(await page(`!!document.querySelector(".devhub-editor-question")`)),
+    );
+    await caretsLookRight("after :s///c");
+    // two windows, a tab page of one, back
+    await probe("tabNew()");
+    await caretsLookRight("a new tab page");
+    await probe("nextTab()");
+    await caretsLookRight("back to the two windows' tab page");
+    await probe("nextTab()");
+    await probe("close()");
+    await caretsLookRight("the tab page closed");
+
+    await probe("close()");
+    await onlyDevHubCarets("the split closed");
+    await probe("tabNew()");
+    await probe(`setValue("one\\ntwo\\n")`);
+    await onlyDevHubCarets("a new tab page");
+    await probe("nextTab()");
+    await onlyDevHubCarets("back to the first tab page");
+    await probe("nextTab()");
+    await probe("close()");
+    await onlyDevHubCarets("the tab page closed");
+  });
+
+  await test("outside insert mode no caret but DevHub's: the picker and its preview", async () => {
+    try {
+      await key("e", ["control"]);
+      await until(
+        "the picker",
+        async () => (await probe("picker()")) !== undefined,
+      );
+      await type("fuzzy");
+      await sleep(300);
+      // the preview's Monaco (when there is room for one) shows no caret either
+      assert.deepEqual(await page(STRAY_CARETS), []);
+      await caretsLookRight("the picker has the keys", false);
+      await key("Escape");
+      await until(
+        "the picker closed",
+        async () => (await probe("picker()")) === undefined,
+      );
+      await onlyDevHubCarets("the picker closed");
+      await caretsLookRight("the picker closed");
+    } finally {
+      if ((await probe("picker()")) !== undefined) await key("Escape");
+    }
+  });
+
   if (SHOTS) {
     const shot = async (name) => {
       await sleep(300);
@@ -2405,6 +2969,13 @@ async function main() {
       await key("i");
       await shot(`${base}-two-windows`);
       await key("Escape");
+      // The current window's caret filled, the other's hollow; then the
+      // page without the focus: both hollow.
+      await probe("setCursors([[3, 9]])");
+      await shot(`${base}-carets-page-focused`);
+      await pageBlur();
+      await shot(`${base}-carets-page-unfocused`);
+      await pageFocus();
       await type(":s/greet/hello/g");
       await shot(`${base}-two-windows-cmdline`);
       await key("Escape");
@@ -2433,7 +3004,10 @@ async function main() {
       // :!ls, terminal output monospace in the same panel
       await type(":!ls -l");
       await key("Enter");
-      await until("the output shown", async () => (await probe("pager()")) !== null);
+      await until(
+        "the output shown",
+        async () => (await probe("pager()")) !== null,
+      );
       await shot(`${base}-shell-output`);
       await key("q");
       await fresh();

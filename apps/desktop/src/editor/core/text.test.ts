@@ -78,6 +78,32 @@ describe("graphemes", () => {
     expect(lastGraphemeStart("ab👍🏽")).toBe(2);
     expect(lastGraphemeStart("")).toBe(0);
   });
+
+  it("start and next agree with segmenting the whole line, which they do not", () => {
+    const whole = (text: string) => {
+      const starts = graphemes(text).map((g) => g.index);
+      return {
+        start: (i: number) => starts.filter((s) => s <= i).at(-1) ?? 0,
+        next: (i: number) => starts.find((s) => s > i) ?? text.length,
+      };
+    };
+    for (const text of [
+      "ab🇯🇵🇺🇸🇫🇷cd",
+      "x👨‍👩‍👧y👍🏽z",
+      "かﾞきゃ漢字テスト、ｶﾞ",
+      "e\u0301\u0301ab\r\ncd",
+      "한국어ab각",
+      "क्षab",
+      "\u0600ab\u0600",
+      "abc",
+    ]) {
+      const w = whole(text);
+      for (let i = 0; i < text.length; i++) {
+        expect(graphemeStart(text, i), `${text} ${String(i)}`).toBe(w.start(i));
+        expect(nextGrapheme(text, i), `${text} ${String(i)}`).toBe(w.next(i));
+      }
+    }
+  });
 });
 
 describe("script classes", () => {

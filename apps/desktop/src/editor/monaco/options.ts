@@ -17,7 +17,51 @@ export function inputEditable(editable: boolean): monaco.editor.IEditorOptions {
   return { readOnly: !editable, domReadOnly: !editable };
 }
 
-export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOptions {
+/**
+ * The text a window wraps by the DOM's measure (`wrappingStrategy:
+ * "advanced"`), at most: Monaco measures every line of the model when the
+ * editor takes it (some 100 µs a line), so past this the lines wrap by
+ * Monaco's character count (`"simple"`, VS Code's default; exact for a
+ * monospace font but for the odd wide glyph). A model Monaco treats as large
+ * (`isTooLargeForTokenization`) is not wrapped at all.
+ */
+export const DOM_WRAP_MAX_LINES = 2_000;
+export const DOM_WRAP_MAX_LENGTH = 256 * 1024;
+
+/**
+ * Monaco's large-file mode, as `TextModel` decides it when it makes a
+ * model (`LARGE_FILE_SIZE_THRESHOLD`, `LARGE_FILE_LINE_COUNT_THRESHOLD`):
+ * past 20M characters or 300K lines, no tokens, no wrapping, no folding.
+ */
+export const LARGE_MODEL_LENGTH = 20 * 1024 * 1024;
+export const LARGE_MODEL_LINES = 300_000;
+
+/** How a text of `lines` lines and `length` characters is shown: Monaco's large-file mode, or wrapped by the DOM or by count. */
+export function sizeClass(
+  lines: number,
+  length: number,
+): "large" | "simple" | "advanced" {
+  if (length > LARGE_MODEL_LENGTH || lines > LARGE_MODEL_LINES) return "large";
+  return lines <= DOM_WRAP_MAX_LINES && length <= DOM_WRAP_MAX_LENGTH
+    ? "advanced"
+    : "simple";
+}
+
+/** How `model`'s lines are wrapped (`DOM_WRAP_MAX_LINES`). */
+export function wrappingFor(
+  model: monaco.editor.ITextModel | null,
+): "advanced" | "simple" {
+  return model === null ||
+    (model.getLineCount() <= DOM_WRAP_MAX_LINES &&
+      model.getValueLength() <= DOM_WRAP_MAX_LENGTH)
+    ? "advanced"
+    : "simple";
+}
+
+/** A window's options, on `model` (its size decides the wrapping, `wrappingFor`). */
+export function editorOptions(
+  model: monaco.editor.ITextModel | null,
+): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     // A textarea, not the native EditContext: `domReadOnly` makes the
     // textarea `readonly`, and is not applied to an EditContext (the spike).
@@ -69,7 +113,7 @@ export function editorOptions(): monaco.editor.IStandaloneEditorConstructionOpti
     // where it is drawn (`View`, curswant as a pixel x). Vim's 'wrap' is on
     // and 'breakindent' off: a wrapped row starts at the window's left edge,
     // so a row's x starts where its text does.
-    wrappingStrategy: "advanced",
+    wrappingStrategy: wrappingFor(model),
     wordWrap: "on",
     wrappingIndent: "none",
     // Alt+click adds a cursor, reported to the engine.

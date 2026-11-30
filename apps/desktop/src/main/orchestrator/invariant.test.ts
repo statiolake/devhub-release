@@ -7,6 +7,7 @@ import {
 	type PullFacts,
 	InvariantWatch,
 	itemLinkKey,
+	startRefusal,
 	readInvariant,
 	type InvariantAgent,
 	type InvariantTask,
@@ -158,7 +159,6 @@ describe("the invariant, about tasks", () => {
 			tasks: [task()],
 		});
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(reading);
@@ -186,7 +186,6 @@ describe("a task whose cards are all closed", () => {
 			],
 		});
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(reading);
@@ -215,7 +214,6 @@ describe("an open pull request under a closed Issue", () => {
 			],
 		});
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(reading);
@@ -359,7 +357,6 @@ describe("the watch: said once per onset, again only on a real change", () => {
 		return {
 			clock,
 			watch: new InvariantWatch({
-				dispatch: () => undefined,
 				now: () => clock.now,
 			}),
 		};
@@ -431,7 +428,6 @@ describe("the watch: said once per onset, again only on a real change", () => {
 describe("the ladder: onset, one retry, one rule-based escalation, then nothing", () => {
 	it("retries once, then escalates, then sends nothing until the state really changes", () => {
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		const read = (head: string) =>
@@ -455,7 +451,6 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 
 	it("does nothing while CI runs on the head: the outcome decides", () => {
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(
@@ -484,7 +479,6 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 
 	it("skips the retry while an escalation is open on the task: the person has it", () => {
 		const watch = new InvariantWatch({
-			dispatch: () => undefined,
 			now: () => 0,
 		});
 		watch.observe(
@@ -507,7 +501,6 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 				return x / 2147483648;
 			};
 			const watch = new InvariantWatch({
-				dispatch: () => undefined,
 				now: () => 0,
 			});
 			const escalated = rand() < 0.3;
@@ -543,5 +536,33 @@ describe("an item link's key", () => {
 		expect(itemLinkKey(`${PR}/files#diff`)).toBe(PR);
 		expect(itemLinkKey("https://notion.so/page")).toBeUndefined();
 		expect(itemLinkKey("devhub:agent/abcd")).toBeUndefined();
+	});
+});
+
+describe("startRefusal: one agent per item", () => {
+	const item = { owner: "o", repository: "r", number: 7 };
+	const on = (url: string) => ({ name: "Claude 7", meta: { issue: url } });
+
+	it("names the agent already on the item, whichever kind of URL it carries", () => {
+		for (const url of [
+			"https://github.com/o/r/issues/7",
+			"https://github.com/O/R/pull/7",
+		])
+			expect(startRefusal([on(url)], item)).toBe(
+				"o/r#7 already has an agent (Claude 7). Go to it, or stop it first.",
+			);
+	});
+
+	it("is silent for other items, agents with no link, and nobody", () => {
+		expect(startRefusal([], item)).toBeUndefined();
+		expect(
+			startRefusal(
+				[{ name: "a" }, on("https://github.com/o/r/issues/8")],
+				item,
+			),
+		).toBeUndefined();
+		expect(
+			startRefusal([on("https://github.com/o/other/issues/7")], item),
+		).toBeUndefined();
 	});
 });

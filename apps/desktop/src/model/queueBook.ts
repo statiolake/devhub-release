@@ -47,6 +47,8 @@ export interface BookTask {
   readonly liveAgent: boolean;
   /** A handler is on a delivery about it now (確認中). */
   readonly handling: boolean;
+  /** A handler made it and is still at it (`TaskStateFacts.made`). */
+  readonly made?: boolean;
   /** Its first delivery's place in the event queue (1: next). */
   readonly eventOrder?: number;
   /** Its standing from its cards (`cardsStateOf`): blocked or held waits. */
@@ -100,6 +102,7 @@ export function queueBookOf(input: QueueBookInput): QueueBook {
         done: one.done,
         atWork: one.atWork || one.reserved,
         handling: one.handling,
+        ...(one.made === true ? { made: true } : {}),
         answer: one.answer,
         ...(startAt < 0 ? {} : { startOrder: startAt + 1 }),
         ...(one.eventOrder === undefined ? {} : { eventOrder: one.eventOrder }),

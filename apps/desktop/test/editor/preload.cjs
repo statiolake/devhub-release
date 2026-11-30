@@ -36,7 +36,8 @@ contextBridge.exposeInMainWorld("devhub", {
   cancelShell: (id) => {
     ipcRenderer.send(channels.cancelShell, id);
   },
-  readEditorFile: (path) => ipcRenderer.invoke(channels.readEditorFile, path),
+  readEditorFile: (path, large, atMost) =>
+    ipcRenderer.invoke(channels.readEditorFile, path, large === true, atMost),
   writeEditorFile: (request) =>
     ipcRenderer.invoke(channels.writeEditorFile, request),
   watchEditorFiles: (paths) => {
@@ -50,8 +51,11 @@ contextBridge.exposeInMainWorld("devhub", {
   tellEditorModified: (names) => {
     ipcRenderer.send(channels.editorModified, names);
   },
-  saveEditorHotExit: (buffers) => {
-    ipcRenderer.send(channels.saveEditorHotExit, buffers);
+  backupEditorBuffer: (backup) => {
+    ipcRenderer.send(channels.backupEditorBuffer, backup);
+  },
+  discardEditorBackup: (number) => {
+    ipcRenderer.send(channels.discardEditorBackup, number);
   },
   onEditorFlush: (listener) => {
     const handler = () => listener();

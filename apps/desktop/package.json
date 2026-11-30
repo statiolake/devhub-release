@@ -17,7 +17,7 @@
     "typecheck:tsc": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.preload.json --noEmit && tsc -p tsconfig.shell.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint/ .",
     "test": "pnpm run build:devhub-cli && pnpm run build:binaries && vitest run && pnpm run test:pty",
-    "test:pty": "test/terminal/run-under-electron.sh && test/browser/run-under-electron.sh && test/editor/run-under-electron.sh",
+    "test:pty": "test/terminal/run-under-electron.sh && test/browser/run-under-electron.sh && test/editor/run-under-electron.sh && test/settings/run-under-electron.sh",
     "fmt": "prettier --write src scripts test/harness test/perf index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html token-manager.html editor.html package.json vite.config.ts eslint.config.js",
     "fmt:check": "prettier --check --cache src scripts test/harness test/perf index.html toasts.html picker.html sidebar.html agents.html pane.html tooltip.html side.html settings.html task-manager.html token-manager.html editor.html package.json vite.config.ts eslint.config.js",
     "build:preload": "node scripts/build-preloads.mjs"
@@ -30,6 +30,7 @@
     "minimist": "1.2.8",
     "monaco-editor": "0.58.0",
     "node-pty": "1.2.0-beta.15",
+    "qrcode-generator": "2.0.4",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "react-markdown": "10.1.0",

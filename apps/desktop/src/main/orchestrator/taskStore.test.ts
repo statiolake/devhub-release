@@ -324,3 +324,168 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		expect(store.file.emptiedGates).toMatchObject([{ gate: 1, at: 5 }]);
 	});
 });
+
+describe("one open task per item", () => {
+	const ISSUE = "https://github.com/acme/app/issues/94";
+
+	it("refuses a second task for an item an open task links, whatever the URL's tail, and says which", () => {
+		const { store } = TaskStore.load(folder());
+		const first = store.createTask({ title: "A", links: [ISSUE] }, 1);
+		for (const link of [ISSUE, `${ISSUE}#issuecomment-1`, ISSUE.toUpperCase()])
+			expect(() => store.createTask({ title: "B", links: [link] }, 2)).toThrow(
+				new RegExp(`already linked by %${String(first.id)}`, "u"),
+			);
+		expect(store.tasks()).toHaveLength(1);
+		// Another item, or no item, is no duplicate.
+		store.createTask(
+			{ title: "C", links: ["https://github.com/acme/app/issues/95"] },
+			3,
+		);
+		store.createTask({ title: "D" }, 4);
+		expect(store.tasks()).toHaveLength(3);
+	});
+
+	it("allows a new task for an item once the open task has let go of it", () => {
+		const { store } = TaskStore.load(folder());
+		const first = store.createTask({ title: "A", links: [ISSUE] }, 1);
+		store.unlink(first.id, [ISSUE], 2);
+		expect(() =>
+			store.createTask({ title: "B", links: [ISSUE] }, 3),
+		).not.toThrow();
+	});
+});
+
+describe("the graph edited as one change", () => {
+	it("removes and adds in one commit, telling the listeners once", () => {
+		const store = TaskStore.inMemory();
+		const a = store.createTask({ title: "A" }, 1);
+		const b = store.createTask({ title: "B" }, 1);
+		const c = store.createTask({ title: "C" }, 1);
+		store.addEdges([{ from: taskRef(a.id), to: taskRef(c.id) }], 2);
+		let told = 0;
+		const seen: string[][] = [];
+		store.onChange(() => {
+			told += 1;
+			seen.push(store.file.edges.map((one) => `${one.from}>${one.to}`));
+		});
+		store.editEdges(
+			{
+				remove: [{ from: taskRef(a.id), to: taskRef(c.id) }],
+				add: [{ from: taskRef(b.id), to: taskRef(c.id) }],
+			},
+			3,
+		);
+		// Never a moment with %3 after nothing.
+		expect(told).toBe(1);
+		expect(seen).toEqual([["t2>t3"]]);
+	});
+
+	it("is refused whole on a cycle in the result, changing nothing", () => {
+		const store = TaskStore.inMemory();
+		const a = store.createTask({ title: "A" }, 1);
+		const b = store.createTask({ title: "B" }, 1);
+		store.addEdges([{ from: taskRef(a.id), to: taskRef(b.id) }], 2);
+		const before = store.file;
+		expect(() =>
+			store.editEdges(
+				{
+					remove: [],
+					add: [{ from: taskRef(b.id), to: taskRef(a.id) }],
+				},
+				3,
+			),
+		).toThrow(/cycle/u);
+		expect(store.file).toBe(before);
+		// The same edge is fine once the one it would cycle with goes.
+		store.editEdges(
+			{
+				remove: [{ from: taskRef(a.id), to: taskRef(b.id) }],
+				add: [{ from: taskRef(b.id), to: taskRef(a.id) }],
+			},
+			4,
+		);
+		expect(store.file.edges).toEqual([{ from: "t2", to: "t1" }]);
+	});
+
+	it("refuses a task not there", () => {
+		const store = TaskStore.inMemory();
+		const a = store.createTask({ title: "A" }, 1);
+		expect(() =>
+			store.editEdges(
+				{ remove: [], add: [{ from: "t9", to: taskRef(a.id) }] },
+				2,
+			),
+		).toThrow();
+		expect(store.file.edges).toEqual([]);
+	});
+});
+
+describe("a transaction", () => {
+	it("tells the listeners once, at the end, with every change in", () => {
+		const store = TaskStore.inMemory();
+		let told = 0;
+		store.onChange(() => {
+			told += 1;
+		});
+		store.transaction(() => {
+			const a = store.createTask({ title: "A" }, 1);
+			const b = store.createTask({ title: "B" }, 1);
+			store.addEdges([{ from: taskRef(a.id), to: taskRef(b.id) }], 1);
+			expect(told).toBe(0);
+		});
+		expect(told).toBe(1);
+		expect(store.tasks()).toHaveLength(2);
+	});
+
+	it("puts the file back on a throw, and tells nothing", () => {
+		const store = TaskStore.inMemory();
+		const before = store.file;
+		let told = 0;
+		store.onChange(() => {
+			told += 1;
+		});
+		expect(() =>
+			store.transaction(() => {
+				store.createTask({ title: "A" }, 1);
+				throw new Error("no");
+			}),
+		).toThrow("no");
+		expect(store.file).toBe(before);
+		expect(told).toBe(0);
+	});
+});
+
+describe("one Issue per task, on load", () => {
+	it("splits a stored task with two Issues once, says so, and keeps the list for the main leader", () => {
+		const dir = folder();
+		const { store } = TaskStore.load(dir);
+		const task = store.createTask(
+			{ title: "A", links: ["https://github.com/acme/app/issues/1"] },
+			1,
+		);
+		store.flush();
+		const path = join(dir, TASKS_FILE);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as {
+			tasks: { links: string[] }[];
+		};
+		raw.tasks[0]!.links.push("https://github.com/acme/app/issues/2");
+		writeFileSync(path, JSON.stringify(raw));
+		const loaded = TaskStore.load(dir, undefined, 5);
+		expect(loaded.migrated).toMatch(
+			/a task links one Issue now: %1 split into %1, %2/u,
+		);
+		expect(loaded.store.tasks().map((one) => one.links)).toEqual([
+			["https://github.com/acme/app/issues/1"],
+			["https://github.com/acme/app/issues/2"],
+		]);
+		expect(loaded.store.task(task.id + 1)?.title).toBe("A (acme/app#2)");
+		// On disk, and never again.
+		const again = TaskStore.load(dir, undefined, 6);
+		expect(again.migrated).toBeUndefined();
+		expect(again.store.tasks()).toHaveLength(2);
+		expect(again.store.takeIssueSplits()).toEqual([
+			"- %1「A」: acme/app#1 のまま。%2 に acme/app#2",
+		]);
+		expect(again.store.takeIssueSplits()).toEqual([]);
+	});
+});

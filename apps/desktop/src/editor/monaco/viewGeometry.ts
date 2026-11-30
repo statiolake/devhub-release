@@ -23,7 +23,7 @@
  */
 
 import type { Pos, Range } from "../core/types";
-import { graphemes } from "../core/text";
+import { graphemeStart, nextGrapheme } from "../core/text";
 import type { View, ViewPos } from "../core/view";
 import { monaco } from "./load";
 
@@ -212,9 +212,15 @@ export class ViewGeometry implements View {
     const range = this.viewLineRange(viewLine);
     const lineNumber = range.startLineNumber;
     const text = this.model.getLineContent(lineNumber);
-    const starts = graphemes(text)
-      .map((g) => g.index + 1)
-      .filter((c) => c >= range.startColumn && c < range.endColumn);
+    // The graphemes that start on this row, found from its start (not by
+    // segmenting the line, which may be megabytes long).
+    const starts: number[] = [];
+    for (
+      let at = graphemeStart(text, range.startColumn - 1);
+      at < range.endColumn - 1 && at < text.length;
+      at = nextGrapheme(text, at)
+    )
+      if (at + 1 >= range.startColumn) starts.push(at + 1);
     if (starts.length === 0) return { lineNumber, column: range.startColumn };
     const last = this.lastRow(viewLine);
     const columns = last ? [...starts, range.endColumn] : starts;

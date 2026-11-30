@@ -503,6 +503,9 @@ class ScriptHost implements ScriptPort {
 				const tab = await this.browser.openTab(url, {
 					activate: true,
 					incognito: args["incognito"] === true,
+					...(typeof args["container"] === "number"
+						? { container: args["container"] }
+						: {}),
 					actor: this.caller.agentName,
 				});
 				this.browser.audit.record({
@@ -511,7 +514,9 @@ class ScriptHost implements ScriptPort {
 					tab: tab.id,
 					url,
 					action: "newTab",
-					...(tab.incognito ? { detail: "incognito" } : {}),
+					...(tab.incognito
+						? { detail: `secret container ${String(tab.container)}` }
+						: {}),
 					outcome: "ok",
 				});
 				return {

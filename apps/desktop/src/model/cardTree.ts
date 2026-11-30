@@ -2,9 +2,10 @@
  * A task's cards: the Issues and pull requests it is about, as a tree
  * (`docs/orchestrator.md`, "The task's cards").
  *
- * - **The tree.** A task owns Issues, each with its pull requests under it
- *   (0 or more), and pull requests under no Issue at the top. A task may
- *   have several Issues.
+ * - **The tree.** A task owns its Issue, with its pull requests under it
+ *   (0 or more), and pull requests under no Issue at the top. A task links
+ *   one Issue at most (`checkOneIssue`, `model/tasks.ts`); the tree still
+ *   reads several, as GitHub's relations can reach another.
  * - **Relations.** An Issue→pull request relation is *detected* from
  *   GitHub (closing references and the Development box's connections, with
  *   its disconnects: `githubItems.ts`) or *manual*, stored on the task

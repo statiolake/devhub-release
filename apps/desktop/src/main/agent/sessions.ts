@@ -210,6 +210,7 @@ export class AgentSessions {
 		agentId: string,
 		workspaceId: string,
 		text: string,
+		interrupts = false,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		const runtime = await this.#runtimeFor(machine);
@@ -221,6 +222,7 @@ export class AgentSessions {
 				sessionName: agentSessionName(agentId),
 			},
 			text,
+			interrupts,
 			cancel,
 		);
 	}

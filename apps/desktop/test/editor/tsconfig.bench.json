@@ -1,0 +1,21 @@
+{
+  // The large-files bench's build of main's modules (`bench-large.mjs`):
+  // the page is served as in the editor test, and its files are main's own
+  // `EditorFiles` on the local runtime and on a fake ssh, its hot exit main's
+  // `EditorHotExit`, compiled as they ship.
+  "extends": "../../tsconfig.main.json",
+  "compilerOptions": {
+    "outDir": "../../out/test-editor-bench/main-out",
+    "rootDir": "../../src"
+  },
+  "include": [
+    "../../src/main/shell/shellPageProtocol.ts",
+    "../../src/ipc/contract.ts",
+    "../../src/model/themes/monacoTheme.ts",
+    "../../src/model/themes/devhubThemes.ts",
+    "../../src/main/editorHost/files.ts",
+    "../../src/main/editorHost/hotExit.ts",
+    "../../src/main/runtime/local.ts",
+    "../../src/main/runtime/ssh.ts"
+  ]
+}

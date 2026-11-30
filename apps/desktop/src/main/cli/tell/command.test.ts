@@ -772,6 +772,20 @@ describe("devhub --tell task", () => {
 			id: 3,
 			refs: ["t1", "g2"],
 		});
+		expect(told("task", "deps", "set", "%3@2=1,4", "5=")).toEqual({
+			verb: "task-deps-set",
+			sets: [
+				{ id: 3, after: [1, 4], rev: 2 },
+				{ id: 5, after: [] },
+			],
+		});
+		expect(refusal("task", "deps", "set", "3")).toMatch(
+			/task deps set takes <task>\[@<rev>\]=/u,
+		);
+		expect(refusal("task", "deps", "set", "3=1", "%3=2")).toMatch(
+			/names %3 twice/u,
+		);
+		expect(refusal("task", "deps", "set")).toMatch(/at least one/u);
 		expect(told("task", "before", "3", "4", "--remove")).toEqual({
 			verb: "task-before",
 			id: 3,

@@ -217,6 +217,30 @@ export class PickerView {
 		});
 	}
 
+	/**
+	 * Put up a sheet main redraws while it stands, and be told when it goes,
+	 * however it goes. `onClosed` is called once, after the sheet is off.
+	 */
+	openWatched(request: ModalRequest, onClosed: () => void): string {
+		const id = this.openModal(request);
+		this.pending.set(id, () => {
+			onClosed();
+		});
+		return id;
+	}
+
+	/**
+	 * Redraw a standing sheet with a new request, the same sheet: the page
+	 * keeps it mounted, so what the person did on it (a checkbox, the row
+	 * under the arrows) stays. A sheet no longer open throws.
+	 */
+	updateModal(id: string, request: ModalRequest): void {
+		const index = this.open.findIndex((modal) => modal.id === id);
+		if (index === -1) throw new Error(`there is no open modal ${id} to update`);
+		this.open[index] = { id, request };
+		this.host?.modalsChanged();
+	}
+
 	//#endregion
 
 	//#region presentation

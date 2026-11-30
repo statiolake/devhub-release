@@ -28,6 +28,18 @@ const DELEGATION = [
 const delegation = (text: string) =>
 	DELEGATION.filter((pattern) => pattern.test(text)).map(String);
 
+describe("the charter's start line", () => {
+	it("passes every flag issue assign requires, --action included", () => {
+		const line = /issue assign <URL> --task T [^(]*/u.exec(
+			ORCHESTRATOR_CHARTER,
+		)?.[0];
+		expect(line).toContain("--action issue_assignment");
+		expect(ORCHESTRATOR_CHARTER).toMatch(
+			/issue assign には --action <id> も要る/u,
+		);
+	});
+});
+
 describe("the charter, by role", () => {
 	it("has two roles: the leader (router and forks), and the gate checker", () => {
 		expect(CHARTER_ROLES).toEqual(["fork", "gate"]);

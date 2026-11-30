@@ -15,6 +15,8 @@
 
 export const SETTINGS_SCHEMA_VERSION = 1 as const;
 
+import type { TrustSettingsApi } from "./trust.js";
+import type { WebSignInApi } from "./web.js";
 import type { AgentActionTriggerWire } from "./contract.js";
 import type { VoiceModelId, VoiceSetupApi } from "./voice.js";
 
@@ -199,6 +201,20 @@ export interface SettingsConfigWire {
 	readonly voice: {
 		readonly enabled: boolean;
 		readonly model: VoiceModelId;
+	};
+	/** `[browser]`: which containers the built-in browser offers. */
+	readonly browser: {
+		readonly mode: "full" | "secret" | "off";
+	};
+	/**
+	 * `[web]`: the page for a phone (`docs/web-ui.md`). Carried so that a save
+	 * keeps it; the page has no fields for it yet — it is edited in the file.
+	 */
+	readonly web: {
+		readonly enabled: boolean;
+		readonly host: string;
+		readonly port: number;
+		readonly url?: string;
 	};
 	/**
 	 * `[claude]`: the Claude billing order, the API backend and the API spend (`docs/claude-billing.md`).
@@ -693,6 +709,10 @@ export interface SettingsApi {
 	previewThemes(): Promise<void>;
 	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
 	readonly voice: VoiceSetupApi;
+	/** Phone: the sign-in QR code for the page for a phone (`ipc/web.ts`). */
+	readonly web: WebSignInApi;
+	/** Trust: the decisions remembered, and revoking them (`ipc/trust.ts`). */
+	readonly trust: TrustSettingsApi;
 }
 
 export const SETTINGS_CHANNELS = {

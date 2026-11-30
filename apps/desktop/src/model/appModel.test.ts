@@ -1207,26 +1207,30 @@ describe("Back and Forward over the Orchestrator pane", () => {
     expect(on(model)).toEqual({ context: A, view: undefined });
   });
 
-  it("keeps the diagram's popovers in Back and Forward, and closes one as Back", () => {
+  it("shows one popover at a time: moving it writes the entry over, and closing is one step", () => {
     const model = orchestratorModel();
     const graph = { kind: "graph" } as const;
     const pop = (ref: string) => ({ kind: "graph", popover: ref }) as const;
     model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(graph, undefined, true);
     model.showOrchestratorView(pop("t2"), "explicit", true);
-    // From one popover to another (a predecessor followed): a place each.
+    // From one popover to another (a link followed, a node clicked): the
+    // same place, written over.
     model.showOrchestratorView(pop("g1"), "explicit", true);
-    model.navigateHistory("back");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
-    model.navigateHistory("forward");
-    expect(on(model)).toEqual({ context: ORCH, view: pop("g1") });
-    // Closed (Esc, a click outside): as Back, to the popover before.
-    model.leaveOrchestratorView();
-    expect(on(model)).toEqual({ context: ORCH, view: pop("t2") });
+    model.showOrchestratorView(pop("t3"), "explicit");
+    expect(on(model)).toEqual({ context: ORCH, view: pop("t3") });
+    // Closed (Esc, a click outside): the diagram at once.
     model.leaveOrchestratorView();
     expect(on(model)).toEqual({ context: ORCH, view: graph });
     expect(model.snapshot().history.canGoForward).toBe(true);
+    // The popovers are not in the history.
+    model.navigateHistory("forward");
+    expect(on(model)).toEqual({ context: ORCH, view: pop("t3") });
+    model.navigateHistory("back");
+    model.navigateHistory("back");
+    expect(on(model)).toEqual({ context: A, view: undefined });
     // A task opened from a popover goes back up to it.
+    model.selectContext(ORCH, "full", "explicit");
     model.showOrchestratorView(pop("t2"), "explicit", true);
     model.showOrchestratorView({ kind: "task", id: 2 }, "explicit", true);
     model.leaveOrchestratorView(true);

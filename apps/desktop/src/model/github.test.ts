@@ -4,6 +4,7 @@ import {
   gitHubItemUrl,
   issueNumberFromBranch,
   issueUrl,
+  linkNamesItem,
   parseGitHubItemUrl,
   parseGitHubRepositoryUrl,
   parseIssueUrl,
@@ -170,5 +171,29 @@ describe("a repository URL", () => {
       "git@github.com:acme/app.git",
     ])
       expect(parseGitHubRepositoryUrl(url)).toBeUndefined();
+  });
+});
+
+describe("an agent's link naming an item", () => {
+  const item = { owner: "Example", repository: "Widget", number: 97 };
+
+  it("matches the same number in the same repository, whichever URL kind", () => {
+    expect(
+      linkNamesItem("https://github.com/example/widget/issues/97", item),
+    ).toBe(true);
+    expect(
+      linkNamesItem("https://github.com/Example/Widget/pull/97", item),
+    ).toBe(true);
+  });
+
+  it("does not match another number, another repository, or no link", () => {
+    expect(
+      linkNamesItem("https://github.com/Example/Widget/issues/98", item),
+    ).toBe(false);
+    expect(
+      linkNamesItem("https://github.com/Example/Other/issues/97", item),
+    ).toBe(false);
+    expect(linkNamesItem(undefined, item)).toBe(false);
+    expect(linkNamesItem("not a url", item)).toBe(false);
   });
 });

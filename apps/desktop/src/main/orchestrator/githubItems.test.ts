@@ -1,6 +1,7 @@
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
+	blockedByMutation,
 	GitHubItemSource,
 	githubQuery,
 	ITEMS_PER_PAGE,
@@ -850,6 +851,97 @@ describe("an Issue and the pull requests related to it, as GitHub says", () => {
 		expect(githubQuery({ search: { after: null } }).query).toContain(
 			"itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT]",
 		);
+	});
+});
+
+describe("an Issue's blocked-by, read and written", () => {
+	it("reads the blockers only when given in full, and writes changes as one request of aliased mutations", () => {
+		expect(githubQuery({ search: { after: null } }).query).toContain(
+			"blockedBy(first:20){ pageInfo{ hasNextPage } nodes{ id url title state } }",
+		);
+		const one = node({ kind: "Issue", id: "I1", number: 1 });
+		const blockers = {
+			pageInfo: { hasNextPage: false },
+			nodes: [
+				{
+					id: "I2",
+					url: "https://github.com/acme/app/issues/2",
+					title: "x",
+					state: "OPEN",
+				},
+				{
+					id: "I3",
+					url: "https://github.com/acme/app/issues/3",
+					state: "CLOSED",
+				},
+			],
+		};
+		expect(parseItem({ ...one, blockedBy: blockers })?.blockedBy).toEqual([
+			{
+				id: "I2",
+				url: "https://github.com/acme/app/issues/2",
+				title: "x",
+				open: true,
+			},
+			{ id: "I3", url: "https://github.com/acme/app/issues/3", open: false },
+		]);
+		expect(
+			parseItem({
+				...one,
+				blockedBy: { ...blockers, pageInfo: { hasNextPage: true } },
+			})?.blockedBy,
+		).toBeUndefined();
+		expect(parseItem(one)?.blockedBy).toBeUndefined();
+		expect(
+			blockedByMutation([
+				{ kind: "add", issueId: "I1", blockingIssueId: "I2" },
+				{ kind: "remove", issueId: "I1", blockingIssueId: "I3" },
+			]),
+		).toEqual({
+			query:
+				"mutation($i0: ID!, $b0: ID!, $i1: ID!, $b1: ID!){ w0: addBlockedBy(input:{issueId:$i0, blockingIssueId:$b0}){ clientMutationId } w1: removeBlockedBy(input:{issueId:$i1, blockingIssueId:$b1}){ clientMutationId } }",
+			variables: { i0: "I1", b0: "I2", i1: "I1", b1: "I3" },
+		});
+	});
+});
+
+describe("an API without issue dependencies", () => {
+	it("reads Issues without blockedBy from the first refusal on, and says why", async () => {
+		const asked: string[] = [];
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: [], interval: "5m" }),
+			token: () => Promise.resolve({ token: "t" }),
+			post: (body) => {
+				asked.push(body.query);
+				return Promise.resolve(
+					body.query.includes("blockedBy")
+						? {
+								errors: [
+									{
+										message: "Field 'blockedBy' doesn't exist on type 'Issue'",
+										type: "undefinedField",
+									},
+								],
+							}
+						: { data: { l0: null } },
+				);
+			},
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		expect(
+			githubQuery({ linked: ["x"], noBlockedBy: true }).query,
+		).not.toContain("blockedBy");
+		await source
+			.readNow("https://github.com/acme/app/issues/1")
+			.catch(() => undefined);
+		expect(source.blockedByProblem()).toMatch(
+			/GitHub refused an Issue's blockedBy/u,
+		);
+		await source
+			.readNow("https://github.com/acme/app/issues/1")
+			.catch(() => undefined);
+		expect(asked).toHaveLength(2);
+		expect(asked[1]).not.toContain("blockedBy");
 	});
 });
 

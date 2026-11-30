@@ -26,8 +26,7 @@ applies once per cursor, and registers, `.`, undo and counts each have a
 stated rule for N cursors ([Multiple cursors](#multiple-cursors)).
 
 This phase is a plain editor. It has no LSP, no Copilot and no extension
-host, but leaves room for all three ([Later: language servers, extensions,
-Copilot](#later-language-servers-extensions-copilot)). It is DevHub's only
+host, but leaves room for all three ([`editor-extensions.md`](editor-extensions.md)). It is DevHub's only
 editor: the Neovim editor that came before it was removed, and `nvim` is an
 ordinary program in a Workspace's terminal. Every file DevHub opens — the
 Review tab's エディタで開く, `devhub <file>`, a conversation's file link, an
@@ -62,10 +61,10 @@ devhubVim](#what-changes-against-devhubvim).
 | Command line, messages, status lines | Drawn by DevHub's own components in VS Code's look, not Monaco widgets                                                                                                                                                                                                                                                                                                              |
 | Buffers, windows, tab pages          | DevHub's own pure model (`editor/session/`). A tab page is a layout tree of windows. Monaco editors are created to match it                                                                                                                                                                                                                                       |
 | Files                                | Read and written on the Workspace's machine through its `Runtime` (local or SSH), like the Review tab. Every write checks a hash first. When a file changes on disk, an unmodified buffer reloads and a modified one is marked as a conflict                                                                                                                      |
-| Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` |
+| Display geometry                     | The engine works on model positions only. Wrapping and layout are the view's, reached through a `View` interface (model↔view positions, view-line ranges, the visible rows, x of a position, position at an x). curswant is a **pixel x**, not a column, so vertical moves do not drift with proportional fonts. Monaco runs with `wrappingStrategy: "advanced"` for a model of up to 2,000 lines and 256 KB ([Large files](#large-files)) |
 | Bundling                             | `monaco-editor` 0.58.0 ESM, bundled by Vite, with `editor.worker` through `?worker`, served from `devhub-app:` under a page CSP. No CDN and no AMD loader. A spike checked this ([Spike](#spike-what-was-measured))                                                                                                                                               |
 | Placement                            | A page of its own, `editor.html#<workspace id>`, shown as the right area's fourth tab, **エディタ**, opened with `Cmd+Q Cmd+E`. This is the long-term placement (decision 1)                                                                                                                                                                                      |
-| LSP, extensions                      | Interfaces reserved: buffer change events in LSP shape, a `LanguageFeatures` registry, a buffer kind for a page. None of them are built                                                                                                                                                                                                                           |
+| LSP, extensions                      | Phase 2: [`editor-extensions.md`](editor-extensions.md) (servers, the extension mechanism, Copilot) and [`container-workspaces.md`](container-workspaces.md) (a container as the toolchain) |
 
 ## Where it lives
 
@@ -620,8 +619,16 @@ widget to agree with. Monaco only draws: 'hlsearch' and 'incsearch' are
 decorations from `WindowView.setHighlights`. 'hlsearch' is drawn by a hook
 on `inputDone` (after every key, commit, command line or click the engine
 handled), when the buffer's version, the pattern, its case or the switch
-changed. Monaco's find widget is never
-created ([Keys](#keys-what-reaches-monaco)).
+changed, or the rows on screen are no longer among those drawn. It draws
+the matches on the lines on screen and one window's height above and below
+(`shownLines`), as VS Code's find draws what the view shows, and a scroll
+that leaves them draws again (`followScroll`, from the page's scroll
+event); 'incsearch''s other matches and 'inccommand''s `:s` preview are
+drawn the same way. A pattern that cannot match a line break (by its
+spelling, on the safe side: `mayCrossLines`) is searched a line at a time
+from the cursor, with the same matches as over the whole text; one that may
+is searched over the buffer's text joined, once per version. Monaco's find
+widget is never created ([Keys](#keys-what-reaches-monaco)).
 
 ## Marks, jumps, macros
 
@@ -1130,7 +1137,10 @@ undo restores), so for such a row the adapter scrolls the editor to it,
 measures and scrolls back, synchronously (no frame is drawn in between;
 only scroll listeners see it). A row it still cannot measure throws. Monaco runs with
 `wrappingStrategy: "advanced"`, which measures wrap points in the DOM, so a
-proportional font wraps where it is drawn, with `wordWrap: "on"` (Vim's
+proportional font wraps where it is drawn; for a model of up to 2,000 lines
+and 256 KB only, since Monaco measures every line when an editor takes the
+model, and past that with `"simple"` (by character count, VS Code's
+default; [Large files](#large-files)), with `wordWrap: "on"` (Vim's
 'wrap') and `wrappingIndent: "none"` (Vim's 'nobreakindent': a wrapped row
 starts at the left edge).
 
@@ -1244,14 +1254,18 @@ Workspace's `Runtime` (`runtimeById`), the same way the Review tab uses its
 git (`main/review/reviewHost.ts`), so an SSH Workspace edits the files on its
 host:
 
-- **Read**: `runtime.stat` + `readTextFile(path, MAX)` (16 MiB). A file with
+- **Read**: `runtime.stat`, the size (`wc -c` on the machine), then
+  `readTextFile` of that size; up to 256 MiB, and past VS Code's
+  large-file confirmation limit only once the person says so
+  ([Large files](#large-files)). A file with
   a NUL byte, or one that is not valid UTF-8, is refused with a message
   (`E…: binary or not UTF-8, not opened`). Other encodings come later
   (decision 5: UTF-8 only in phase 1). A UTF-8 BOM and CRLF line ends are kept as the file had
   them (`:set ff` / `:set bomb`). The read returns the text and a `sha256`
   of the bytes.
 - **Write**: `:w` sends the text and the hash the buffer was read at. Main
-  reads the file again, and if its hash is different, refuses with
+  takes the file's hash on its machine (`sha256sum`, or `shasum -a 256`:
+  the file is not read over the link), and if it is different, refuses with
   `E949: File changed while writing` (Vim's
   "WARNING: The file has been changed since reading it!!!"), and `:w!`
   overwrites. Otherwise main writes, keeping the file's mode (the text as
@@ -1264,12 +1278,14 @@ host:
   `readTextFile` decodes as UTF-8 with U+FFFD for what is not, so a file
   holding a U+FFFD is refused as not UTF-8 (rare; refusing is the safe
   side), and the hash is of the text as UTF-8, which is the file's bytes
-  for every file that opens. A file buffer's text arrives after its model
-  is made: keys typed while it is read wait for it.
+  for every file that opens. A file buffer's model is made empty and made
+  again from its text when it is read (Monaco decides a model's large-file
+  mode only when it makes it): keys typed while it is read wait for it.
 - **Watching**: locally, `fs.watch` on the directory of each loaded buffer.
-  On SSH, a poll of `stat` and hash at the host's cadence (`RuntimeCadence`),
-  as Review does, since `Runtime` gives no remote watch. Only loaded buffers
-  are watched or polled.
+  On SSH, a poll of the hash, taken on the host, at the host's cadence
+  (`RuntimeCadence`), as Review does, since `Runtime` gives no remote watch;
+  a file is read only when its hash changed. Only loaded buffers are
+  watched or polled.
 - **External change** (an Agent edited an open file):
 
 | Buffer     | Disk changed | What happens                                                                                                                                                                                                                                                                                                 |
@@ -1305,26 +1321,38 @@ stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
 ### Hot exit
 
 Unsaved buffers survive a restart of DevHub, and `:restart` (decision 8, as
-VS Code's hot exit). Main keeps, per Workspace, each modified buffer's
-text, which buffer it is (its number, and its path or that it is
-untitled), the hash of the disk version it was read at, its BOM and its
-primary cursor, beside the session (`editor-sessions.json`): one file per
-Workspace in `<userData>/editor-hot-exit/`, named by a hash of the
-Workspace's folder and machine, written atomically with mode 0600
-(`main/editorHost/hotExit.ts`). The page sends the list whenever a modified
-buffer changes, debounced with the session (and at once on `pagehide`, and
-when main asks before a quit); main keeps the newest in memory, writes it
-debounced, and removes the file once the list is empty: a buffer written,
-or its changes undone or dropped, leaves nothing behind. Closing the
-Workspace (whose question names the buffers) drops its file; a quit asks
-nothing. The texts are never logged, and cross IPC only in that list and in
-`EditorStartWire.hotExit`.
+VS Code's hot exit and its working-copy backups). Main keeps, per
+Workspace, a backup of each modified buffer: one file per buffer,
+`<userData>/editor-hot-exit/<workspace>/<n>.backup`, the directory named by
+a hash of the Workspace's folder and machine (`main/editorHost/hotExit.ts`).
+A backup is a header line, the JSON of which buffer it is (its number, and
+its path or that it is untitled), the hash of the disk version it was read
+at, its BOM, its primary cursor, the text's length (so a file cut short is
+told and moved aside) and when it was written, and then the text. It is
+written atomically (a `.part` written a chunk at a time, synced and renamed
+over it), mode 0600 in a 0700 directory.
+
+The page sends only the buffer that changed (by its model's version: a
+cursor move alone sends nothing), as its model's snapshot chunks
+(`createSnapshot`, so no one string of the text is made), VS Code's 1 s
+after its last change and a second more for every 10M characters, to 10 s
+(`backupDelayMs`); at once on `pagehide` and when main asks before a quit,
+before it answers. Main writes each backup as it comes, and keeps the
+newest in memory for a reloaded page. A buffer written, or its changes
+undone or dropped, is discarded: its file goes. Closing the Workspace
+(whose question names the buffers) drops its directory; a quit asks
+nothing. The texts are never logged, and cross IPC only in the backups and
+in `EditorStartWire.hotExit`. The first format (one JSON file per
+Workspace) is read once at startup, written out as backups, and deleted
+only when they all are.
 
 On load (`page/hotExit.ts`) each kept buffer goes back into the session:
 the buffer of its number when it is the same buffer, else the buffer of its
 path, else a new one, and it is loaded whether a window shows it or not.
 Nothing kept is dropped there; a kept buffer whose file is still being read
-is sent on as it was kept, so a second restart meanwhile loses nothing. A
+stays as it was kept, so a second restart meanwhile loses nothing. One
+placed in another buffer than its own is sent as that buffer's, and its own
+number discarded; one restored as it was kept is not sent again. A
 file buffer is restored when its file is read, through the external-change
 policy with its kept hash as its base:
 
@@ -1345,6 +1373,89 @@ have starts at its kept cursor.
 effect, which the controller carries out last (`location.reload()`); the page
 sends what it has not sent on `pagehide`, and main gives the reloaded page
 the session and the kept buffers from memory, so nothing more is needed.
+
+### Large files
+
+The Editor opens large files as VS Code does:
+
+- **Up to 256 MiB** (`MAX_FILE_BYTES`, `main/editorHost/files.ts`):
+  Monaco's own bound on whole-text work
+  (`TextModel.LARGE_FILE_HEAP_OPERATION_THRESHOLD`, 256M characters, past
+  which `getValue` throws), as the text crosses to the page as one string.
+  A larger file is refused (`"name" larger than 256 MiB, not opened`);
+  VS Code would open it after asking.
+- **The picker's preview** reads at most 2 MB (`atMost`): main says a
+  larger file is large without reading it.
+- **Asked first** past VS Code's large-file confirmation limit
+  (`getLargeFileConfirmationLimit`): 10 MB on another machine, where the
+  whole file crosses the link, and 1 GB on this one, past the 256 MiB, so a
+  local file is never asked about. Main's read says the file is large
+  (`kind: "large"`) and the page asks in the quick pick, as VS Code's "Open
+  Anyway"; "Don't Open" refuses it, read-only. Keys wait meanwhile.
+- **Monaco's large-file mode** (`largeFileOptimizations`): a model of more
+  than 20 MB or 300K lines (`LARGE_FILE_SIZE_THRESHOLD`,
+  `LARGE_FILE_LINE_COUNT_THRESHOLD`) has no tokens (no syntax colours), no
+  wrapping and no folding, decided when Monaco makes the model, so a file's
+  model is made from its text when it is read. A reload (an external
+  change, `:e!`) is the least edits, one undo step with cursors and marks
+  kept, unless it crosses the large-file threshold either way while the
+  buffer has its saved text (unmodified, or its file refused): then it is
+  a new model, and `u` cannot go back across it. A modified buffer always
+  takes the least edits, so its changes stay one `u` away. `:r` that takes
+  a buffer past the threshold makes a new model too, modified until
+  written; its undo starts there (the message says so). The status bar says
+  **Large File**, its tooltip what is off; a fold command finds no fold
+  (`E490`). Long lines are tokenized up to Monaco's
+  `maxTokenizationLineLength` (20,000) and drawn up to its
+  `stopRenderingLineAfter` (10,000), as they are by default.
+- **Wrapping**: by the DOM's measure (`"advanced"`) for a model of up to
+  2,000 lines and 256 KB, by character count (`"simple"`, VS Code's
+  default) past that (`wrappingFor`, `monaco/options.ts`). A reload or `:r`
+  that takes a buffer past it (or back) switches its windows' wrapping
+  first, so the new lines are not measured.
+- **What a key costs**: the lines on screen, not the buffer. 'hlsearch',
+  'incsearch' and 'inccommand' draw what is on screen and a window's height
+  around it, a one-line pattern is searched a line at a time from the
+  cursor ([Search](#search)), folds are computed once per text version, and
+  a grapheme step looks at the characters around it. A hot exit backup is
+  of the buffer that changed only, later the larger it is ([Hot
+  exit](#hot-exit)). A write's check and an SSH poll hash the file on its
+  machine.
+
+**The bench** (`apps/desktop/test/editor/run-bench-large.sh`; `BENCH_FILES`
+picks files, `BENCH_PROFILE=<file>:<step>` logs a step's heaviest
+functions) times each step on the page in DevHub's Electron, from the call
+to the frame after it, with main's own `EditorFiles` (locally and over a
+fake ssh) and `EditorHotExit`. On this machine (Linux, 4 cores, under
+`xvfb-run`), before (`b85aed1e`) and after:
+
+| ms, before → after | 1 MB | 50 MB | 1M short lines | 4 lines × 3 MB |
+| --- | ---: | ---: | ---: | ---: |
+| open (read, IPC, model, first paint) | 6.9 s → 352 | refused → 730 | 121.7 s → 191 | > 180 s → 1.4 s |
+| `G` | 83 → 22 | — → 15 | 16 → 20 | — → 21 |
+| `gg` | 31 → 34 | — → 26 | 14 → 28 | — → 46 |
+| external change (reload) | 166 → 222 | — → 1.6 s | 621 → 478 | — → 468 |
+| `/needle<CR>`, typed with 'incsearch' | 175 → 26 | — → 20 | 4.0 s → 15 | — → 25 |
+| `n` | 29 → 19 | — → 13 | 124 → 15 | — → 18 |
+| `x` | 11 → 18 | — → 8 | 11 → 13 | — → 86 |
+| `x` with 'hlsearch' (its redraw) | 19 → 12 | — → 18 | 111 → 13 | — → 88 |
+| a key typed in insert mode | 16 → 15 | — → 16 | 126 → 16 | — → 79 |
+| `zM` | 159 → 116 | — → 32 | 617 → 32 | — → 45 |
+| `zR` | 124 → 42 | — → 32 | 303 → 33 | — → 71 |
+| `zc` | 54 → 35 | — → 32 | 419 → 31 | — → 71 |
+| hot exit: the page's backup | 11 → 6 | — → 96 | 20 → 25 | — → 19 |
+| `:%s/a/b/g` | 2.1 s → 482 | — → 14.9 s | 57.7 s → 4.6 s | — → 5.2 s |
+| `u` after it | 1.4 s → 250 | — → 10.5 s | 40.3 s → 2.1 s | — → 910 |
+| `:w` (hash check + write) | 63 → 49 | — → 1.1 s | 481 → 368 | — → 224 |
+| open (read, IPC, model, first paint), over ssh | 7.4 s → 344 | refused → 861 | 122.1 s → 301 | > 180 s → 1.5 s |
+| `:w` (hash check + write), over ssh | 169 → 71 | — → 469 | 213 → 141 | — → 165 |
+
+Open was the DOM measuring every line for `"advanced"` wrapping (7 s for
+1 MB) on a model that, made empty and given its text, was never in the
+large-file mode. What is left is Monaco's: `:%s` of a million matches and
+its `u` are Monaco's edits and undo of a million ranges; on lines of
+megabytes, each edit has Monaco wrap the line again (some 80 ms a key),
+and an external change of 50 MB is read, hashed and diffed whole.
 
 ## Options
 
@@ -1394,42 +1505,9 @@ the table as the file has it. Changing it takes a new Editor page.
 
 ## Later: language servers, extensions, Copilot
 
-Nothing here is built in this phase. It is written down so that the core
-does not rule any of it out:
-
-- **Document sync.** `TextBuffer.onDidChangeContent` gives `{ versionId, changes }` (it is `ITextModel`'s own event)
-  in edit order, which is LSP's incremental `didChange`. Buffers have a
-  language id (from the file's extension, Monaco's language registry). An LSP
-  client needs no other hook into the core.
-- **`LanguageFeatures`** (`core/languageFeatures.ts`): a registry by
-  language id of providers for definition, references, hover, completion,
-  signature help, rename, code actions, formatting, diagnostics and inline
-  completion. It is empty now. Neovim's LSP defaults are registered as keys
-  today, and each says `E: no language server for <lang>` until a provider
-  exists: `K`, `grn`, `gra`, `grr`, `gri`, `grt`, `gO`, `CTRL-]`, `CTRL-W ]`,
-  `[d`, `]d`, `CTRL-W d`, and insert-mode `CTRL-S`, `CTRL-X CTRL-O`. So the
-  keymap does not change when servers arrive. `gq` uses the range formatter
-  when there is one (devhubVim's rule) and Vim's own formatting at
-  'textwidth' until then.
-- **Where servers run**: on the Workspace's machine, beside the files, as a
-  `runtime.spawnStream` (stdio JSON-RPC). Locally they run in a utility
-  process. The page talks to them only through main.
-- **Drawing**: diagnostics become Monaco model markers, hover and signature
-  help become DevHub-drawn floats, and inline completion becomes a Monaco
-  inline completions provider. The completion menu is decided then
-  (decision 6): Monaco's suggest widget, driven by commands, is fine if it
-  causes no trouble; otherwise DevHub's own. The keys
-  are reserved: insert `<C-n>` `<C-p>` `<C-y>` `<C-e>`, `<Tab>` (accept an
-  inline suggestion) and `<C-]>` (dismiss), as copilot.vim has them.
-- **Extension host**: a Node process, local or on the Workspace's machine,
-  started by main. It speaks a DevHub API, not VS Code's. Extensions add
-  language support (an LSP server, a Monarch grammar, a language
-  configuration) and **pages**. A page is a buffer of kind `"page"` that a
-  window can show, or a right-area tab. `BufferEntry.kind` already reserves
-  `"page"`. **Copilot** is one such extension, which runs
-  `copilot-language-server` and feeds `LanguageFeatures.inlineCompletion`.
-  `:js` (devhubVim's, which ran in VS Code's extension host) waits for this
-  host.
+Designed in [`editor-extensions.md`](editor-extensions.md), which also
+corrects this section's earlier claim that the LSP keys were already
+registered (they were not).
 
 ## What changes against devhubVim
 

@@ -37,6 +37,7 @@ import {
 	applySettingsWindowPalette,
 	installSettingsWindow,
 	logDirectoryFor,
+	settingsWindowContents,
 } from "./settingsWindow.js";
 import {
 	applyTaskManagerPalette,
@@ -49,6 +50,9 @@ import {
 import { commandOf } from "./taskManagerReading.js";
 import { refreshMenu } from "./menu.js";
 import { startControlServer } from "../cli/controlServer.js";
+import { startWebServer, type WebServer } from "../web/webServer.js";
+import { WebSessions, webSessionsPath } from "../web/webSessions.js";
+import { registerWebSignInIpc } from "../web/webSignIn.js";
 import { controlSocketPath } from "../cli/protocol.js";
 import { activeProfile } from "../../model/profile.js";
 import {
@@ -224,6 +228,46 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 	});
 	startupTrace("main:control-socket");
 
+	// The page for a phone (`docs/web-ui.md`), only when `[web] enabled` asks.
+	// A port that cannot be taken is a warning, not a startup failure: DevHub
+	// works without it, and the person is told why it does not answer.
+	// A phone signs in with a QR code Settings → Phone shows (`webSignIn.ts`);
+	// the sessions it gets are kept in the user-data directory, so they
+	// outlive a restart (`webSessions.ts`).
+	const webConfig = settings.config.web;
+	let web: WebServer | undefined;
+	let webSessions: WebSessions | undefined;
+	let webProblem: string | undefined;
+	if (webConfig.enabled) {
+		try {
+			webSessions = new WebSessions(webSessionsPath(userDataPath));
+			web = await startWebServer({
+				host: webConfig.host,
+				port: webConfig.port,
+				sessions: webSessions,
+				tell: (command) => controller.tellFromCli(command, undefined),
+				orchestrator: controller.webOrchestrator(userDataPath),
+				onError: (error) => controller.noteFailure(error),
+			});
+			console.log(`[devhub] web: listening on ${web.host}:${String(web.port)}`);
+		} catch (error) {
+			webProblem = `The page for a phone did not start: ${error instanceof Error ? error.message : String(error)}`;
+			console.warn("[devhub] web: not started —", error);
+		}
+	}
+	registerWebSignInIpc({
+		ipcMain: electron.ipcMain,
+		settingsPage: settingsWindowContents,
+		state: () => ({
+			config: webConfig,
+			...(web === undefined
+				? {}
+				: { listening: { host: web.host, port: web.port } }),
+			...(webSessions === undefined ? {} : { sessions: webSessions }),
+			...(webProblem === undefined ? {} : { problem: webProblem }),
+		}),
+	});
+
 	// macOS: the dock icon brings the shell back after its window was hidden.
 	// DevHub is the app, not the window, and the window it comes back to is the
 	// same one, with every workbench, terminal and agent still in it.
@@ -275,6 +319,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		// Nothing new may be accepted from here: the model behind every request
 		// is about to be torn down.
 		void control.close();
+		void web?.close();
 		const deadline = new Promise<void>((resolve) => {
 			setTimeout(() => {
 				console.warn("[devhub] quit: shutdown did not finish in time");
@@ -305,6 +350,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		},
 		changeSocket: (name) => controller.changeTerminalSocket(name),
 		quietLaneOptions: () => controller.quietLaneOptions(),
+		trust: controller.trustSettings(),
 		themes: themeSettings({
 			theme: shellTheme,
 			preview: () => {

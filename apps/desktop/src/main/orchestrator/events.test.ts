@@ -43,7 +43,6 @@ function world(
 		events?: readonly string[];
 		event_prompt?: string;
 		init_prompt?: string;
-		busy?: boolean;
 		interval?: string;
 		/** `state_resend`; absent: off. */
 		resend?: string;
@@ -60,7 +59,7 @@ function world(
 ) {
 	const sent: string[] = [];
 	const delivered: OrchestratorEvent[] = [];
-	const state = { busy: options.busy ?? false, now: 1_000_000 };
+	const state = { now: 1_000_000 };
 	const timers: { at: number; run: () => void }[] = [];
 	const dispatcher = new EventDispatcher({
 		orchestrator: options.orchestrator ?? (() => ORCH),
@@ -77,7 +76,6 @@ function world(
 		delivered: (events) => {
 			delivered.push(...events);
 		},
-		busy: () => state.busy,
 		...(options.mode === undefined ? {} : { mode: options.mode }),
 		...(options.forward === undefined
 			? {}
@@ -368,12 +366,11 @@ describe("the person's words", () => {
 		]);
 	});
 
-	it("are sent at once, whatever is pending or busy, and never in the template", () => {
-		const { dispatcher, sent, delivered, state } = world({
+	it("are sent at once, whatever is pending, and never in the template", () => {
+		const { dispatcher, sent, delivered } = world({
 			mode: "off",
 		});
 		dispatcher.dispatch(needsActionIssue());
-		state.busy = true;
 		dispatcher.dispatch({
 			type: "human.answered",
 			task: TASK,
@@ -419,10 +416,10 @@ describe("the person's words", () => {
 
 describe("full: every delivery goes the moment it is queued", () => {
 	it("sends at once, with no batch window, no interval and no wait after the last delivery", () => {
-		const { dispatcher, sent } = world({ interval: "5m", busy: true });
+		const { dispatcher, sent } = world({ interval: "5m" });
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
 		expect(sent).toHaveLength(1);
-		// Right after another delivery, the router still busy: at once.
+		// Right after another delivery: at once.
 		dispatcher.dispatch({ type: "custom.b", text: "b" });
 		dispatcher.dispatch(needsActionIssue());
 		expect(sent).toHaveLength(3);
@@ -458,10 +455,9 @@ describe("the dispatcher", () => {
 	});
 
 	it("keeps one pending event per timer", () => {
-		const { dispatcher, state, advance, sent } = world({ busy: true });
+		const { dispatcher, advance, sent } = world();
 		dispatcher.dispatch({ type: "timer.elapsed", name: "t", interval: "5m" });
 		dispatcher.dispatch({ type: "timer.elapsed", name: "t", interval: "5m" });
-		state.busy = false;
 		advance(300);
 		expect(sent[0]?.match(/\[timer\.elapsed\]/gu)).toHaveLength(1);
 	});
@@ -780,11 +776,10 @@ describe("one event, one fork", () => {
 });
 
 describe("saving: the router's turn holding nothing", () => {
-	it("hands each line to a handler of its own at once, the router (the reviewer) busy: no interval", () => {
+	it("hands each line to a handler of its own at once, no interval", () => {
 		const forked: string[][] = [];
 		const { dispatcher, sent, advance } = world({
 			mode: "saving",
-			busy: true,
 			forward: (texts) => {
 				forked.push([...texts]);
 				return true;
@@ -801,8 +796,8 @@ describe("saving: the router's turn holding nothing", () => {
 		expect(sent).toEqual([]);
 	});
 
-	it("sends devhub.init to the router at once, busy or not", () => {
-		const { dispatcher, sent } = world({ mode: "saving", busy: true });
+	it("sends devhub.init to the router at once", () => {
+		const { dispatcher, sent } = world({ mode: "saving" });
 		dispatcher.dispatch({ type: "custom.deploy", text: "staging" });
 		dispatcher.dispatch({ type: "devhub.init" });
 		expect(sent).toHaveLength(2);
@@ -969,13 +964,12 @@ describe("a skill the template invokes", () => {
 });
 
 describe("turning events on", () => {
-	it("delivers at once, past a busy orchestrator", () => {
-		const { dispatcher, sent, state } = world({ mode: "saving" });
+	it("delivers at once on resume", () => {
+		const { dispatcher, sent } = world({ mode: "saving" });
 		dispatcher.dispatch({ type: "devhub.init" });
 		expect(sent).toHaveLength(1);
 		dispatcher.pause();
 		dispatcher.dispatch({ type: "custom.a", text: "a" });
-		state.busy = true;
 		expect(dispatcher.resume()).toBe(1);
 		expect(sent).toEqual([
 			expect.any(String),
@@ -1102,7 +1096,7 @@ describe("an agent the person hands over, or takes back", () => {
 	});
 
 	it("goes at once as its own message, in full and in saving, never in a batch", () => {
-		const { dispatcher, sent } = world({ busy: true });
+		const { dispatcher, sent } = world();
 		dispatcher.dispatch(handed);
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).not.toContain("handle:");
@@ -1113,7 +1107,7 @@ describe("an agent the person hands over, or takes back", () => {
 	});
 
 	it("while off: both go at once, as in full (what the person did)", () => {
-		const { dispatcher, sent } = world({ busy: true });
+		const { dispatcher, sent } = world();
 		dispatcher.pause();
 		expect(dispatcher.dispatch(handed).fate).toBe("delivered");
 		expect(dispatcher.dispatch(taken).fate).toBe("delivered");

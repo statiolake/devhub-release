@@ -133,6 +133,7 @@ const answerEscalation = vi.fn(() => Promise.resolve());
 function bridge(voice: VoiceApi | undefined) {
   window.devhub = {
     answerEscalation,
+    setEscalationDrafts: vi.fn(() => Promise.resolve()),
     setOrchestratorPaused: vi.fn(() => Promise.resolve()),
     openLink: vi.fn(() => Promise.resolve()),
     conversation: { resolvePaths: () => Promise.resolve([]) },

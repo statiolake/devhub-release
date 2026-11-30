@@ -4,6 +4,7 @@
  * and a test can hand them a real one without the window.
  */
 
+import type { BrowserPageProblemWire } from "../../ipc/contract.js";
 import type { AuditLog } from "./audit.js";
 import type { BrowserControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
@@ -21,10 +22,27 @@ export interface BrowserTab {
 	 * popups), gone when it closes.
 	 */
 	readonly incognito: boolean;
+	/**
+	 * Its container: 0 the full session (the kept profile), 1, 2, 3 … a
+	 * secret container, shared by every tab in it.
+	 */
+	readonly container: number;
 	/** The Agent acting on it last, while it does: the strip names it. */
 	actor?: string;
+	/**
+	 * The zoom its document is drawn at, DevHub's (`zoom.ts`): set as each
+	 * document starts and when the person zooms. 1 until a document asked.
+	 */
+	zoom?: number;
 	/** Chromium's id for the tab, once asked (`targetIdOf`). */
 	targetId?: string;
+	/**
+	 * Why its page shows nothing: its last navigation failed, or its
+	 * renderer went. Electron draws neither (no error page of Chromium's, no
+	 * sad tab): the pane says it, with a reload, in the page's place. Cleared
+	 * when the next navigation starts.
+	 */
+	problem?: BrowserPageProblemWire;
 }
 
 export interface BrowserDownload {
@@ -51,6 +69,8 @@ export interface WorkspaceBrowser {
 		options?: {
 			readonly activate?: boolean;
 			readonly incognito?: boolean;
+			/** A container by number; absent, `incognito` or the front tab's. */
+			readonly container?: number;
 			readonly actor?: string;
 		},
 	): Promise<BrowserTab>;

@@ -16,7 +16,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../electron.js", () => ({ electron: {} }));
 import { gestureOf, toPane } from "./agentCursor.js";
 import { AuditLog, KEEP_DAYS, typedLength } from "./audit.js";
-import { BrowserHost, opensInTheBrowser, personUrl } from "./browserHost.js";
+import {
+	BrowserHost,
+	keptTabs,
+	opensInTheBrowser,
+	personUrl,
+} from "./browserHost.js";
 import { browserReadsStdin, parseBrowserWords } from "./cliCommand.js";
 import { BrowserControl, NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
 import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
@@ -703,6 +708,7 @@ function hostFor(
 			sideWorkspaces: () => [...pages.keys()],
 			sideOf: () => "w1",
 			browserPageFocused: () => undefined,
+			layout: () => undefined,
 		}),
 		sideTab: () => "terminal",
 		showSide: () => undefined,
@@ -734,37 +740,37 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 	return control;
 }
 
-describe("the switch for Agents", () => {
+describe("the mode for Agents", () => {
 	it("says on to the right area at once, though the Workspace has no browser yet", async () => {
 		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
 		const told: unknown[] = [];
 		const host = hostFor(userData, { told });
 		expect(host.side("w1").browser).toMatchObject({
-			agentsOn: false,
+			mode: "off",
 			tabs: [],
 		});
-		await host.act("w1", { kind: "agents-on", on: true });
+		await host.act("w1", { kind: "browser-mode", mode: "secret" });
 		expect(host.agentsOn("w1")).toBe(true);
 		expect(told).toEqual([
 			[
 				"devhub:side:changed",
 				expect.objectContaining({
 					workspaceId: "w1",
-					browser: expect.objectContaining({ agentsOn: true, tabs: [] }),
+					browser: expect.objectContaining({ mode: "secret", tabs: [] }),
 				}),
 			],
 		]);
 		// The other Workspace's switch is its own, and nothing is kept.
-		expect(host.side("w2").browser.agentsOn).toBe(false);
+		expect(host.side("w2").browser.mode).toBe("off");
 		expect(host.agentsOn("w2")).toBe(false);
 		expect(() =>
 			readFileSync(join(userData, "browser.json"), "utf8"),
 		).toThrow();
-		await host.act("w1", { kind: "agents-on", on: false });
+		await host.act("w1", { kind: "browser-mode", mode: "off" });
 		expect(told.at(-1)).toEqual([
 			"devhub:side:changed",
 			expect.objectContaining({
-				browser: expect.objectContaining({ agentsOn: false }),
+				browser: expect.objectContaining({ mode: "off" }),
 			}),
 		]);
 	});
@@ -781,7 +787,7 @@ describe("the switch for Agents", () => {
 		const host = hostFor(userData);
 		fakeBrowser(host, "w1");
 		expect(host.agentsOn("w1")).toBe(false);
-		expect(host.side("w1").browser.agentsOn).toBe(false);
+		expect(host.side("w1").browser.mode).toBe("off");
 		await expect(
 			host.run("a1", { verb: "cdp-endpoint" } as never, {
 				local: true,
@@ -920,10 +926,85 @@ describe("a link clicked in DevHub", () => {
 		expect(opensInTheBrowser("github.com/a/b")).toBe(false);
 	});
 
+	it("opens on the full session, whatever container is in front", async () => {
+		const open = vi.fn(async () => undefined);
+		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
+		vi.spyOn(host as never, "browser").mockReturnValue({
+			openTab: open,
+		} as never);
+		vi.spyOn(host as never, "publish").mockImplementation(() => undefined);
+		await host.openLink("w1", "https://example.com/");
+		expect(open).toHaveBeenCalledWith("https://example.com/", {
+			container: 0,
+		});
+	});
+
 	it("is refused by the browser when it is not a web page", async () => {
 		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
 		await expect(host.openLink("w1", "mailto:x@example.com")).rejects.toThrow(
 			/not a web page/u,
 		);
+	});
+});
+
+describe("the tabs kept across a restart", () => {
+	it("are the full-session pages in the strip's order, the one in front by its place", () => {
+		expect(
+			keptTabs([
+				{ container: 0, url: "https://a.test/", front: false },
+				{ container: 1, url: "https://secret.test/", front: false },
+				{ container: 0, url: "about:blank", front: false },
+				{ container: 0, url: "https://b.test/", front: true },
+			]),
+		).toEqual({ urls: ["https://a.test/", "https://b.test/"], front: 1 });
+	});
+
+	it("keep no secret container's page, and no front when a secret tab was in front", () => {
+		expect(
+			keptTabs([
+				{ container: 0, url: "https://a.test/", front: false },
+				{ container: 2, url: "https://secret.test/", front: true },
+			]),
+		).toEqual({ urls: ["https://a.test/"], front: -1 });
+	});
+
+	it("are read back per Workspace, and anything else in the file is dropped", () => {
+		const userData = mkdtempSync(join(tmpdir(), "devhub-kept-"));
+		writeFileSync(
+			join(userData, "browser.json"),
+			JSON.stringify({
+				tabs: {
+					w1: { urls: ["https://a.test/", "file:///etc/passwd", 3], front: 0 },
+					w2: { urls: "nope", front: 0 },
+					w3: { urls: ["https://c.test/"], front: 5 },
+				},
+			}),
+		);
+		const host = hostFor(userData);
+		const stored = (host as unknown as { stored: { tabs: unknown } }).stored;
+		expect(stored.tabs).toEqual({
+			w1: { urls: ["https://a.test/"], front: 0 },
+			w3: { urls: ["https://c.test/"], front: -1 },
+		});
+	});
+
+	it("are dropped for a Workspace seen open this run and then closed, never for one not yet seen", () => {
+		const userData = mkdtempSync(join(tmpdir(), "devhub-kept-"));
+		const kept = { urls: ["https://a.test/"], front: 0 };
+		writeFileSync(
+			join(userData, "browser.json"),
+			JSON.stringify({ tabs: { w1: kept, w3: kept } }),
+		);
+		const host = hostFor(userData);
+		const stored = () =>
+			(host as unknown as { stored: { tabs: Record<string, unknown> } }).stored
+				.tabs;
+		host.prune(new Set(["w1", "w2"]), new Set());
+		expect(Object.keys(stored())).toEqual(["w1", "w3"]);
+		host.prune(new Set(["w2"]), new Set());
+		expect(Object.keys(stored())).toEqual(["w3"]);
+		expect(
+			JSON.parse(readFileSync(join(userData, "browser.json"), "utf8")).tabs,
+		).toEqual({ w3: kept });
 	});
 });

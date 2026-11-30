@@ -21,6 +21,11 @@
  * - **Folding** is Monaco's indentation folding, driven by `viewFolding.ts`.
  * - **The IME switch** is `options.ts`' `inputEditable`.
  *
+ * Whether a caret is the filled block or a hollow one is the window host's
+ * `devhub-window-active` class (the current window while the page has the
+ * keys; `EditorController.syncActive`), not a decoration: the decorations
+ * stay the same, so the switch needs no new `showCursors`.
+ *
  * The look is the page's stylesheet's (`page/editor.css`): the classes here
  * (`OWN_CARETS`, `devhub-caret`, `devhub-caret-eol`, `devhub-highlight-*`),
  * coloured by the theme's custom properties (`--devhub-editor-caret`,
@@ -45,7 +50,12 @@ import { inputEditable } from "./options";
 import { MonacoFolding } from "./viewFolding";
 import { ViewGeometry } from "./viewGeometry";
 
-/** The class on the editor's DOM node while the carets are DevHub's. */
+/**
+ * The class on the editor's container (the window's host) while the carets
+ * are DevHub's. Never on Monaco's own root (`getDomNode()`): Monaco rewrites
+ * that node's `className` whole on a focus, option or theme change, which
+ * dropped the class and let its line caret show beside the block.
+ */
 export const OWN_CARETS = "devhub-own-carets";
 
 const IMMEDIATE = monaco.editor.ScrollType.Immediate;
@@ -124,9 +134,9 @@ export class MonacoView implements WindowView {
   // ---- cursors -------------------------------------------------------------------
 
   showCursors(set: CursorSet, mode: Mode): void {
-    const node = this.editor.getDomNode();
+    const node = this.editor.getContainerDomNode();
     if (mode === "insert" || mode === "replace") {
-      node?.classList.remove(OWN_CARETS);
+      node.classList.remove(OWN_CARETS);
       this.carets.clear();
       this.editor.updateOptions({
         cursorStyle: mode === "replace" ? "underline" : "line",
@@ -134,7 +144,7 @@ export class MonacoView implements WindowView {
       this.editor.setSelections(placesToSelections(set));
       return;
     }
-    node?.classList.add(OWN_CARETS);
+    node.classList.add(OWN_CARETS);
     this.editor.setSelections(
       isVisual(mode) ? this.visualSelections(set, mode) : caretsOf(set),
     );

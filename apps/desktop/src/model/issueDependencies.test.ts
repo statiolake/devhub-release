@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import {
+  planDependencySync,
+  type DependencySyncInput,
+  type GitHubBlocker,
+} from "./issueDependencies.js";
+
+const A = "https://github.com/acme/app/issues/1";
+const B = "https://github.com/acme/app/issues/2";
+const C = "https://github.com/acme/lib/issues/3";
+
+const open = (key: string, title?: string): GitHubBlocker => ({
+  key,
+  open: true,
+  ...(title === undefined ? {} : { title }),
+});
+
+function input(patch: Partial<DependencySyncInput>): DependencySyncInput {
+  return {
+    tasks: [{ id: 1, issue: A }, { id: 2, issue: B }, { id: 4 }],
+    edges: [],
+    github: new Map(),
+    synced: [],
+    ...patch,
+  };
+}
+
+describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => {
+  it("agrees: recorded as synced, nothing done", () => {
+    const plan = planDependencySync(
+      input({
+        edges: [{ from: "t2", to: "t1" }],
+        github: new Map([[A, [open(B)]]]),
+      }),
+    );
+    expect(plan).toEqual({
+      addEdges: [],
+      removeEdges: [],
+      newTasks: [],
+      writeAdd: [],
+      writeRemove: [],
+      synced: [{ blocked: A, blocker: B }],
+    });
+  });
+
+  it("imports GitHub's new one: an edge, or a task for a blocker with none", () => {
+    const plan = planDependencySync(
+      input({ github: new Map([[A, [open(B), open(C, "lib の修正")]]]) }),
+    );
+    expect(plan.addEdges).toEqual([{ from: "t2", to: "t1" }]);
+    expect(plan.newTasks).toEqual([
+      { issue: C, title: "lib の修正", before: 1 },
+    ]);
+    expect(plan.synced).toHaveLength(2);
+  });
+
+  it("writes DevHub's new one to GitHub", () => {
+    const plan = planDependencySync(
+      input({ edges: [{ from: "t2", to: "t1" }], github: new Map([[A, []]]) }),
+    );
+    expect(plan.writeAdd).toEqual([{ blocked: A, blocker: B }]);
+    expect(plan.synced).toEqual([{ blocked: A, blocker: B }]);
+  });
+
+  it("crosses a removal only for a pair once on both sides", () => {
+    const synced = [{ blocked: A, blocker: B }];
+    // Taken off in DevHub: off GitHub too.
+    expect(
+      planDependencySync(input({ github: new Map([[A, [open(B)]]]), synced })),
+    ).toMatchObject({ writeRemove: synced, addEdges: [], synced: [] });
+    // Taken off on GitHub: the edge goes.
+    expect(
+      planDependencySync(
+        input({
+          edges: [{ from: "t2", to: "t1" }],
+          github: new Map([[A, []]]),
+          synced,
+        }),
+      ),
+    ).toMatchObject({
+      removeEdges: [{ from: "t2", to: "t1" }],
+      writeAdd: [],
+      synced: [],
+    });
+    // Gone on both: forgotten.
+    expect(
+      planDependencySync(input({ github: new Map([[A, []]]), synced })).synced,
+    ).toEqual([]);
+  });
+
+  it("imports no closed blocker, judges only what was read in full, and waits on its own writes", () => {
+    expect(
+      planDependencySync(
+        input({ github: new Map([[A, [{ key: C, open: false }]]]) }),
+      ),
+    ).toMatchObject({ newTasks: [], addEdges: [], synced: [] });
+    // A's list not read: DevHub's edge waits, nothing written.
+    expect(
+      planDependencySync(input({ edges: [{ from: "t2", to: "t1" }] })).writeAdd,
+    ).toEqual([]);
+    expect(
+      planDependencySync(
+        input({
+          edges: [{ from: "t2", to: "t1" }],
+          github: new Map([[A, []]]),
+          synced: [{ blocked: A, blocker: B }],
+          settling: new Set([A]),
+        }),
+      ),
+    ).toMatchObject({ removeEdges: [], synced: [{ blocked: A, blocker: B }] });
+  });
+
+  it("keeps GitHub's pair when the blocker's task is done: a node gone is no removal", () => {
+    const plan = planDependencySync(
+      input({
+        tasks: [{ id: 1, issue: A }],
+        github: new Map([[A, [open(B)]]]),
+        synced: [{ blocked: A, blocker: B }],
+      }),
+    );
+    expect(plan).toMatchObject({
+      writeRemove: [],
+      newTasks: [],
+      synced: [{ blocked: A, blocker: B, left: true }],
+    });
+    // Read again, the pair still on GitHub: not made again, not removed.
+    const again = planDependencySync(
+      input({
+        tasks: [{ id: 1, issue: A }],
+        github: new Map([[A, [open(B)]]]),
+        synced: plan.synced,
+      }),
+    );
+    expect(again).toMatchObject({
+      newTasks: [],
+      addEdges: [],
+      writeRemove: [],
+      synced: plan.synced,
+    });
+    // GitHub drops it: forgotten.
+    expect(
+      planDependencySync(
+        input({
+          tasks: [{ id: 1, issue: A }],
+          github: new Map([[A, []]]),
+          synced: plan.synced,
+        }),
+      ).synced,
+    ).toEqual([]);
+  });
+
+  it("is still when the plan is applied: running it again does nothing", () => {
+    const first = planDependencySync(
+      input({ edges: [{ from: "t2", to: "t1" }], github: new Map([[A, []]]) }),
+    );
+    const again = planDependencySync(
+      input({
+        edges: [{ from: "t2", to: "t1" }],
+        github: new Map([[A, [open(B)]]]),
+        synced: first.synced,
+      }),
+    );
+    expect(again).toMatchObject({
+      addEdges: [],
+      removeEdges: [],
+      writeAdd: [],
+      writeRemove: [],
+      newTasks: [],
+    });
+  });
+});

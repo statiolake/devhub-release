@@ -17,6 +17,7 @@ import {
 	type SessionPreviewLineWire,
 } from "../ipc/contract.js";
 import type { AppOutcome } from "../ipc/appShell.js";
+import type { TrustAnswerWire } from "../ipc/trust.js";
 import {
 	agentActionsBridge,
 	agentProfilesBridge,
@@ -58,6 +59,8 @@ const api: PickerBridge = {
 			workspaceId,
 			answer,
 		) as Promise<AppOutcome>,
+	answerTrust: (batchId: string, checked: readonly TrustAnswerWire[]) =>
+		ipcRenderer.invoke(CHANNELS.answerTrust, batchId, checked) as Promise<void>,
 	cancelPickerLookup: () =>
 		ipcRenderer.invoke(CHANNELS.cancelPickerLookup) as Promise<void>,
 	previewColorTheme: (name: string) =>

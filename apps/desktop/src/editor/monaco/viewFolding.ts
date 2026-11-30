@@ -51,10 +51,22 @@ interface LanguageConfigurationService {
 }
 
 export class MonacoFolding implements Folding {
+  /** The model version the folding model was last brought up to (`current`). */
+  private upTo:
+    | { model: monaco.editor.ITextModel; version: number }
+    | undefined;
+
   constructor(private readonly editor: monaco.editor.ICodeEditor) {}
 
-  /** The controller's folding model, brought up to date with the text. */
-  private current(): FoldingModelInternals {
+  /**
+   * The controller's folding model, brought up to date with the text: the
+   * ranges are computed again only when the text changed since (a fold
+   * command reads the regions several times, and the computation is over the
+   * whole model). `undefined` when Monaco has no folding for the model: a
+   * large file (`isTooLargeForTokenization`, `docs/editor.md` "Large
+   * files"), which then has no folds.
+   */
+  private current(): FoldingModelInternals | undefined {
     const controller = this.editor.getContribution(
       "editor.contrib.folding",
     ) as FoldingControllerInternals | null;
@@ -64,21 +76,31 @@ export class MonacoFolding implements Folding {
     }
     const folding = controller.foldingModel;
     if (!folding) {
-      throw new Error(
-        "MonacoFolding: folding is off for this model (too large, or the option is off)",
-      );
+      if (
+        (
+          model as unknown as { isTooLargeForTokenization(): boolean }
+        ).isTooLargeForTokenization()
+      )
+        return undefined;
+      throw new Error("MonacoFolding: folding is off for this model");
     }
+    const version = model.getVersionId();
+    if (this.upTo?.model === model && this.upTo.version === version)
+      return folding;
     const rules = (
       foldingInternals.languageConfiguration() as LanguageConfigurationService
     ).getLanguageConfiguration(model.getLanguageId()).foldingRules;
     folding.update(
       foldingInternals.computeRanges(model, !!rules?.offSide, rules?.markers),
     );
+    this.upTo = { model, version };
     return folding;
   }
 
   regions(): readonly FoldRegion[] {
-    const { regions } = this.current();
+    const folding = this.current();
+    if (!folding) return [];
+    const { regions } = folding;
     const out: FoldRegion[] = [];
     for (let i = 0; i < regions.length; i++) {
       out.push({
@@ -92,10 +114,10 @@ export class MonacoFolding implements Folding {
 
   setCollapsed(startLines: readonly number[], collapsed: boolean): void {
     const folding = this.current();
-    const { regions } = folding;
+    const regions = folding?.regions;
     const wanted = new Set(startLines);
     const toggle: unknown[] = [];
-    for (let i = 0; i < regions.length; i++) {
+    for (let i = 0; regions && i < regions.length; i++) {
       if (!wanted.delete(regions.getStartLineNumber(i))) continue;
       if (regions.isCollapsed(i) !== collapsed)
         toggle.push(regions.toRegion(i));
@@ -105,6 +127,6 @@ export class MonacoFolding implements Folding {
         `MonacoFolding: no fold starts on line ${[...wanted].join(", ")}`,
       );
     }
-    folding.toggleCollapseState(toggle);
+    folding?.toggleCollapseState(toggle);
   }
 }

@@ -342,6 +342,14 @@ function StatusBar({
       </span>
       {status ? (
         <>
+          {status.largeFile === undefined ? null : (
+            <span
+              className="devhub-editor-statusbar-item devhub-editor-statusbar-large"
+              title={status.largeFile.detail}
+            >
+              {status.largeFile.label}
+            </span>
+          )}
           {status.cursors === undefined ? null : (
             <span className="devhub-editor-statusbar-item">
               {status.cursors}

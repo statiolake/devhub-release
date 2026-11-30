@@ -62,7 +62,7 @@ body {
   align-items: center;
   height: 38px;
   box-sizing: border-box;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
 }
 
 .side-tabs {
@@ -77,7 +77,7 @@ body {
   height: 22px;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -159,12 +159,15 @@ body {
   height: 36px;
   box-sizing: border-box;
   padding: 0 var(--space-2);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .browser-tab {
   display: flex;
-  min-width: 0;
+  /* Wide enough for its mask, container number and close: a strip with more
+     tabs than fit scrolls rather than crushing them into each other. */
+  min-width: 64px;
   max-width: 200px;
   flex: 0 1 200px;
   align-items: center;
@@ -227,6 +230,54 @@ body {
   background: var(--accent);
 }
 
+/* A tab whose page shows nothing — it failed to load, or crashed — says so
+   by its mark, in the error colour; the page's place says what happened. */
+.browser-tab[data-problem] .browser-tab-dot {
+  background: var(--danger);
+}
+
+.browser-tab[data-problem] .browser-tab-title {
+  color: var(--danger);
+}
+
+/* Moving a tab by a drag, as the Sidebar's rows move (`reorder.css`): the
+   tab in the air goes faint, and the one saturated thing is the 2px accent
+   line in the gap it will land in, half its width either side of the gap's
+   centre so neither neighbour seems to grow a border. */
+.browser-tab {
+  position: relative;
+}
+
+.browser-tab[data-dragging] {
+  opacity: 0.3;
+}
+
+.browser-tab[data-drop-before]::after,
+.browser-tab[data-drop-after]::after {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: "";
+  pointer-events: none;
+}
+
+/* The row's gap is 4px: its centre is 2px out, less half the line. */
+.browser-tab[data-drop-before]::after {
+  left: -4px;
+}
+
+.browser-tab[data-drop-after]::after {
+  right: -4px;
+}
+
+.browser-tab-container {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .browser-tab-title {
   min-width: 0;
   flex: 1;
@@ -264,6 +315,19 @@ body {
 
 .browser-new {
   align-self: center;
+}
+
+/* The full-session switch: a word, not an icon; lit while it is on. */
+.browser-new.browser-full {
+  width: auto;
+  padding: 0 var(--space-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.browser-new.browser-full[aria-pressed="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
 }
 
 .browser-icon {
@@ -411,7 +475,7 @@ body {
 }
 
 .browser-action:focus-visible,
-.browser-agents:focus-visible,
+.browser-mode:focus-visible,
 .browser-tab-close:focus-visible,
 .browser-new:focus-visible,
 .browser-icon:focus-visible {
@@ -419,74 +483,36 @@ body {
   box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
-/* The switch for Agents' access: off by default. At the right end of the
-   area's tab row, as tall as its tabs; a track and a thumb, never a tab's
-   fill, so it reads as a switch beside them. */
-.side-strip .browser-agents {
-  height: 22px;
-  margin-left: auto;
-}
-
-.browser-agents {
+/* What Agents may do with the browser: a word and a dropdown at the right
+   end of the area's tab row, on the browser tab only. In a narrow area the
+   dropdown gives way, so that it is never cut off at the edge. */
+.side-strip .browser-mode-label {
   display: inline-flex;
-  flex: none;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
+  gap: 4px;
+  min-width: 0;
+  margin-left: auto;
+  white-space: nowrap;
   color: var(--secondary);
-  font: inherit;
   font-size: 12px;
   font-weight: 500;
-  white-space: nowrap;
 }
 
-.browser-agents:hover {
-  background: var(--wash);
+.side-strip .browser-mode {
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
   color: var(--primary);
+  font: inherit;
+  font-size: 11px;
 }
 
-.browser-agents-track {
-  position: relative;
-  width: 26px;
-  height: 15px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--primary) 22%, transparent);
-  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
-}
-
-.browser-agents-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
-  transition: transform var(--motion-fast, 120ms) var(--ease-standard, ease);
-}
-
-.browser-agents[aria-checked="true"] {
-  color: var(--primary);
-}
-
-.browser-agents[aria-checked="true"] .browser-agents-track {
-  background: var(--accent);
-}
-
-.browser-agents[aria-checked="true"] .browser-agents-thumb {
-  transform: translateX(11px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .browser-agents-track,
-  .browser-agents-thumb {
-    transition: none;
-  }
+.side-strip .browser-mode option {
+  background: Canvas;
+  color: CanvasText;
 }
 
 /* An Agent driving: the whole header takes the accent — tabs and toolbar,
@@ -958,5 +984,31 @@ body {
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------- a page that shows nothing */
+
+/* In the page's place (main keeps the tab's view out of it): what happened,
+   and Reload. The empty state's layout, with the address and the error
+   allowed to wrap rather than run out of the area. */
+.browser-problem {
+  padding: 0 var(--space-4);
+  text-align: center;
+}
+
+.browser-problem-title {
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.browser-problem-url {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.browser-problem code {
+  font-family: var(--font-mono);
   font-size: 12px;
 }

@@ -58,6 +58,8 @@ const api: AgentsBridge = {
 			id,
 			markdown,
 		) as Promise<void>,
+	setEscalationDrafts: (ids: readonly number[]) =>
+		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,
 	setAgentDirect: (agentId: string, on: boolean) =>
 		ipcRenderer.invoke(CHANNELS.setAgentDirect, agentId, on) as Promise<void>,
 	resumeAgent: (agentId: string) =>
@@ -78,6 +80,12 @@ const api: AgentsBridge = {
 		) as Promise<void>,
 	sendOrchestratorRequest: (text: string) =>
 		ipcRenderer.invoke(CHANNELS.sendOrchestratorRequest, text) as Promise<void>,
+	sendOrchestratorInstruction: (task: number, text: string) =>
+		ipcRenderer.invoke(
+			CHANNELS.sendOrchestratorInstruction,
+			task,
+			text,
+		) as Promise<void>,
 	onOpenOrchestratorRequest: (listener) =>
 		on<void>(CHANNELS.openOrchestratorRequest, () => {
 			listener();

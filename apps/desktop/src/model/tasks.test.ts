@@ -386,3 +386,31 @@ describe("a met gate (withGateMet)", () => {
     expect(file.tasks[1]!.updatedAt).toBe(100);
   });
 });
+
+describe("one Issue per task", () => {
+  const OTHER = "https://github.com/acme/app/issues/129";
+  const PR = "https://github.com/acme/app/pull/130";
+
+  it("refuses a second Issue, saying to split the work, and keeps pull requests", () => {
+    const task = linkTask(made(), [ISSUE, PR], undefined, 2);
+    expect(() => linkTask(task, [OTHER], undefined, 3)).toThrow(
+      /%1 would link 2 Issues .*a task links one Issue \(its pull requests go under it\)\. Split the work: one task per Issue/u,
+    );
+    expect(() => made({ links: [ISSUE, OTHER] })).toThrow(
+      /a task would link 2 Issues/u,
+    );
+    // --under an Issue that is not the task's is a second Issue too.
+    expect(() => linkTask(task, [PR], undefined, 3, { under: OTHER })).toThrow(
+      /would link 2 Issues/u,
+    );
+    // The same Issue again, and its pull requests, are fine.
+    expect(
+      linkTask(
+        task,
+        [ISSUE, "https://github.com/acme/app/pull/131"],
+        undefined,
+        3,
+      ).links,
+    ).toHaveLength(3);
+  });
+});

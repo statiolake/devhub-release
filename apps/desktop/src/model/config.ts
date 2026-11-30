@@ -620,6 +620,40 @@ export interface TerminalConfig {
 }
 
 /**
+ * What a Workspace's Agents may do with the built-in browser (`docs/browser.md`):
+ * `full` — use every tab, the full-session container (DevHub's kept profile)
+ * included; `secret` — secret containers (1, 2, 3 …: each its own in-memory
+ * profile) only, the full session out of reach; `off` — nothing. It is about
+ * Agents only: the person opens any container whatever it says.
+ */
+export const BROWSER_MODES = ["full", "secret", "off"] as const;
+export type BrowserMode = (typeof BROWSER_MODES)[number];
+
+/**
+ * `[browser]`: the mode new Workspaces start in (`off` by default); each
+ * Workspace may change its own from the browser's tab row.
+ */
+export interface BrowserConfig {
+  readonly mode: BrowserMode;
+}
+
+/**
+ * `[web]`: DevHub's own small web page, for reaching the Agents from a phone
+ * (`docs/web-ui.md`). Off by default. `host` is the address it listens on:
+ * the loopback by default, which `tailscale serve` can put on the tailnet; a
+ * Tailscale address (100.x) puts it there directly. A phone signs in by
+ * reading the QR code Settings → Phone shows; `url` is the address that code
+ * opens (`https://<machine>.<tailnet>.ts.net` behind `tailscale serve`),
+ * absent: `http://<host>:<port>`.
+ */
+export interface WebConfig {
+  readonly enabled: boolean;
+  readonly host: string;
+  readonly port: number;
+  readonly url?: string;
+}
+
+/**
  * `[voice]`: dictation into the composer. Off by default, and the model it
  * reads is downloaded only when it is turned on and the person agrees
  * (`main/voice/voiceSetup.ts`). `model` names one of `VOICE_MODEL_IDS`.
@@ -759,6 +793,10 @@ export interface Config {
   readonly editor: EditorConfig;
   /** `[voice]`: whether voice input is on, and with which model. */
   readonly voice: VoiceConfig;
+  /** `[browser]`: which containers the built-in browser offers. */
+  readonly browser: BrowserConfig;
+  /** `[web]`: the page for a phone, off by default. */
+  readonly web: WebConfig;
   /**
    * What arms a chord, and what the second stroke reaches.
    *
@@ -1000,6 +1038,8 @@ export function defaultConfig(): Config {
     },
     editor: { options: {} },
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
+    browser: { mode: "off" },
+    web: { enabled: false, host: "127.0.0.1", port: 8787 },
     keybindings: defaultKeybindings(),
     workspaceSources: defaultWorkspaceSources(),
     scratch: { daily: DEFAULT_SCRATCH_DAILY },
@@ -1411,6 +1451,19 @@ function generalDuration(
   return value;
 }
 
+/** `[web]`: a host with no spaces, a port that is a whole number 1–65535. */
+function validateWeb(web: WebConfig): void {
+  if (web.host.trim() === "" || /\s/.test(web.host)) {
+    fail("invalid_type", "web.host");
+  }
+  if (!Number.isInteger(web.port) || web.port < 1 || web.port > 65535) {
+    fail("invalid_type", "web.port");
+  }
+  if (web.url !== undefined && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(web.url)) {
+    fail("invalid_type", "web.url");
+  }
+}
+
 function optionalBoolean(
   table: Record<string, unknown>,
   key: string,
@@ -1813,6 +1866,7 @@ export function validateConfig(config: Config): void {
   if (!isVoiceModelId(config.voice.model)) {
     fail("invalid_voice_model", "voice.model");
   }
+  validateWeb(config.web);
   validateKeybindings(config.keybindings);
   validateWorkspaceSources(config.workspaceSources);
   if (scratchDailyProblem(config.scratch.daily)) {
@@ -1892,6 +1946,8 @@ const TOP_LEVEL_KEYS = [
   "terminal",
   "editor",
   "voice",
+  "browser",
+  "web",
   "keybindings",
   "workspace_sources",
   "scratch",
@@ -2725,6 +2781,12 @@ export function interpretConfig(document: unknown): Config {
     api_keys: claudeList("api_keys"),
   };
 
+  const browserTable = requireTable(table["browser"] ?? {}, "browser");
+  checkKeys(browserTable, ["mode"], "browser");
+  const browserMode = optionalString(browserTable, "mode", "browser", "off");
+  if (!(BROWSER_MODES as readonly string[]).includes(browserMode)) {
+    fail("invalid_type", "browser.mode");
+  }
   const voiceTable = requireTable(table["voice"] ?? {}, "voice");
   checkKeys(voiceTable, ["enabled", "model"], "voice");
   const voiceModel = optionalString(
@@ -2734,6 +2796,17 @@ export function interpretConfig(document: unknown): Config {
     DEFAULT_VOICE_MODEL,
   );
   if (!isVoiceModelId(voiceModel)) fail("invalid_voice_model", "voice.model");
+
+  const webTable = requireTable(table["web"] ?? {}, "web");
+  checkKeys(webTable, ["enabled", "host", "port", "url"], "web");
+  const webUrl = optionalString(webTable, "url", "web", "");
+  const web: WebConfig = {
+    enabled: optionalBoolean(webTable, "enabled", "web", false),
+    host: optionalString(webTable, "host", "web", "127.0.0.1"),
+    port: optionalNumber(webTable, "port", "web", 8787),
+    ...(webUrl === "" ? {} : { url: webUrl }),
+  };
+  validateWeb(web);
 
   const keybindingsTable = requireTable(
     table["keybindings"] ?? {},
@@ -2876,11 +2949,13 @@ export function interpretConfig(document: unknown): Config {
         true,
       ),
     },
+    web,
     editor: { options: editorOptions },
     voice: {
       enabled: optionalBoolean(voiceTable, "enabled", "voice", false),
       model: voiceModel as VoiceModelId,
     },
+    browser: { mode: browserMode as BrowserMode },
     keybindings: {
       prefix: optionalString(
         keybindingsTable,
@@ -3167,6 +3242,15 @@ export function configDocument(config: Config): Record<string, TomlValue> {
     voice: {
       enabled: config.voice.enabled,
       model: config.voice.model,
+    },
+    browser: {
+      mode: config.browser.mode,
+    },
+    web: {
+      enabled: config.web.enabled,
+      host: config.web.host,
+      port: config.web.port,
+      ...(config.web.url === undefined ? {} : { url: config.web.url }),
     },
     keybindings: {
       prefix: config.keybindings.prefix,

@@ -38,6 +38,12 @@ export interface CollectionEntry {
    * "what does the inspector show", and there is only one inspector.
    */
   readonly group?: string;
+  /**
+   * How far in it is drawn under the entry above it, for a tree with one
+   * more level than its group headings (Trust: a folder under the parent
+   * grant that covers it). 0 or absent: not indented.
+   */
+  readonly depth?: number;
 }
 
 export function Collection({
@@ -52,6 +58,8 @@ export function Collection({
   onMove,
   empty,
   reset,
+  filter,
+  emptyBody,
   children,
 }: {
   readonly label: string;
@@ -92,6 +100,17 @@ export function Collection({
    * below is for.
    */
   readonly reset?: ReactNode;
+  /**
+   * A field that narrows the list, above it: for a collection that is a
+   * record of what happened rather than a short list somebody made.
+   */
+  readonly filter?: ReactNode;
+  /**
+   * What the inspector shows while nothing is selected, in place of the
+   * empty message: a form `+` opened that is not an entry yet (Trust's
+   * "everything under a folder").
+   */
+  readonly emptyBody?: ReactNode;
   /** The inspector for the selected entry. */
   readonly children: ReactNode;
 }) {
@@ -135,6 +154,9 @@ export function Collection({
   return (
     <div className="sf-split">
       <div className="sf-list-pane">
+        {filter === undefined ? null : (
+          <div className="sf-list-filter">{filter}</div>
+        )}
         <div
           className="sf-list"
           role="listbox"
@@ -154,7 +176,7 @@ export function Collection({
                 role="option"
                 aria-selected={index === selected}
                 tabIndex={index === selected ? 0 : -1}
-                className={`sf-list-row${index === selected ? " is-selected" : ""}`}
+                className={`sf-list-row${index === selected ? " is-selected" : ""}${entry.depth ? ` is-depth-${String(Math.min(entry.depth, 2))}` : ""}`}
                 onClick={() => {
                   onSelect(index);
                 }}
@@ -225,9 +247,13 @@ export function Collection({
         ) : null}
       </div>
 
-      <div className={`sf-detail${selected === undefined ? " is-empty" : ""}`}>
+      <div
+        className={`sf-detail${selected === undefined && emptyBody === undefined ? " is-empty" : ""}`}
+      >
         {reset ? <div className="sf-screen-head">{reset}</div> : null}
-        {selected === undefined ? (
+        {selected === undefined && emptyBody !== undefined ? (
+          <div className="sf-detail-column">{emptyBody}</div>
+        ) : selected === undefined ? (
           <div className="mac-empty">
             <span className="mac-empty-glyph">
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">

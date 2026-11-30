@@ -61,7 +61,7 @@ export interface Imported {
 }
 
 /** `![alt](target "title")`, `#` before it or not. Not across lines. */
-const IMAGE =
+export const IMAGE =
 	/(#?)!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(\s+"[^"\n]*")?\s*\)/gu;
 
 function isLocal(target: string): boolean {
@@ -94,7 +94,7 @@ function realOrUndefined(path: string): string | undefined {
 }
 
 /** The stretches of `markdown` that are code: fences and inline spans. */
-function codeRanges(markdown: string): readonly [number, number][] {
+export function codeRanges(markdown: string): readonly [number, number][] {
 	const ranges: [number, number][] = [];
 	const fence =
 		/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu;

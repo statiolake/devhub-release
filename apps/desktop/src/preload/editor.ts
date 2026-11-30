@@ -56,10 +56,12 @@ const api: EditorBridge = {
 	cancelShell: (id) => {
 		ipcRenderer.send(CHANNELS.cancelShell, id);
 	},
-	readEditorFile: (path) =>
+	readEditorFile: (path, large, atMost) =>
 		ipcRenderer.invoke(
 			CHANNELS.readEditorFile,
 			path,
+			large === true,
+			atMost,
 		) as Promise<EditorFileReadWire>,
 	writeEditorFile: (request) =>
 		ipcRenderer.invoke(
@@ -111,8 +113,11 @@ const api: EditorBridge = {
 	tellEditorClosed: (path) => {
 		ipcRenderer.send(CHANNELS.editorClosed, path);
 	},
-	saveEditorHotExit: (buffers) => {
-		ipcRenderer.send(CHANNELS.saveEditorHotExit, buffers);
+	backupEditorBuffer: (backup) => {
+		ipcRenderer.send(CHANNELS.backupEditorBuffer, backup);
+	},
+	discardEditorBackup: (number) => {
+		ipcRenderer.send(CHANNELS.discardEditorBackup, number);
 	},
 	onEditorFlush: (listener) => {
 		const handler = () => {

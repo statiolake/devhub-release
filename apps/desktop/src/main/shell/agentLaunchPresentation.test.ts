@@ -8,6 +8,7 @@
  * domain refuses a GUI presentation to any other kind before it gets here.
  */
 
+import { FolderTrustRefused, type TrustOutcome } from "../agent/folderTrust.js";
 import { describe, expect, it, vi } from "vitest";
 import { AppModel } from "../../model/appModel.js";
 import {
@@ -54,6 +55,10 @@ const ON_DELIVERED_BASH = {
 function wired(
 	claudeShell: () => Promise<Readonly<Record<string, string>>> = () =>
 		Promise.resolve({}),
+	trust: {
+		readonly check?: () => Promise<TrustOutcome>;
+		readonly report?: (message: string) => void;
+	} = {},
 ) {
 	const model = new AppModel(
 		new Workspace(
@@ -83,13 +88,25 @@ function wired(
 				claudeShell: askedForShell,
 				where: "",
 			}) as unknown as Runtime,
-		report: () => {
-			throw new Error("nothing ended in these tests");
-		},
+		report:
+			trust.report ??
+			(() => {
+				throw new Error("nothing ended in these tests");
+			}),
 		clientVersion: "0.0.0-test",
 		profileTag: "0123456789ab",
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
+		folderTrust: {
+			check:
+				trust.check ??
+				(() =>
+					Promise.resolve({
+						servers: [],
+						leftOut: [],
+						projectRoot: "/srv/api",
+					})),
+		},
 	});
 	const adapter = agents();
 	if (!adapter) throw new Error("the Agent adapter was not registered");
@@ -158,6 +175,67 @@ describe("launching a GUI Claude Agent", () => {
 	});
 });
 
+describe("trust before a GUI Agent's CLI runs", () => {
+	it("starts nothing when the person did not trust the folder", async () => {
+		const { adapter, launchAgent } = wired(undefined, {
+			check: () =>
+				Promise.reject(
+					new FolderTrustRefused(
+						"the repository /srv/api is not trusted, so no Agent was started in /srv/api.",
+					),
+				),
+		});
+		const result = await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			profile("claude"),
+			"gui",
+			"/srv/api",
+		);
+		expect(result).toMatchObject({ kind: "failed" });
+		expect(JSON.stringify(result)).toContain("is not trusted");
+		expect(launchAgent).not.toHaveBeenCalled();
+	});
+
+	it("starts Claude without the servers left out, and says which", async () => {
+		const reported: string[] = [];
+		const docs = {
+			name: "docs",
+			file: "/srv/api/.mcp.json",
+			identity: {
+				transport: "stdio" as const,
+				command: "npx",
+				args: ["-y", "@acme/docs"],
+			},
+		};
+		const { adapter, launchAgent } = wired(undefined, {
+			check: () =>
+				Promise.resolve({
+					servers: [docs],
+					leftOut: [docs],
+					projectRoot: "/srv/api",
+				}),
+			report: (message) => reported.push(message),
+		});
+		await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			profile("claude"),
+			"gui",
+			"/srv/api",
+		);
+		const args = (
+			launchAgent.mock.calls[0] as unknown as [unknown, { args: string[] }]
+		)[1].args;
+		expect(args).toContain('{"disabledMcpjsonServers":["docs"]}');
+		expect(reported).toEqual([
+			expect.stringMatching(
+				/starts without the MCP server docs \(npx -y @acme\/docs\)/,
+			),
+		]);
+	});
+});
+
 describe("launching a GUI Codex Agent", () => {
 	it("runs codex's app-server under the host, after the profile's own arguments", async () => {
 		const { adapter, launchAgent, makeDirectory } = wired();
@@ -185,6 +263,9 @@ describe("launching a GUI Codex Agent", () => {
 					"codex",
 					"--model",
 					"opus",
+					// Trusted before the CLI runs: the session starts it.
+					"-c",
+					'projects={"/srv/api"={trust_level="trusted"}}',
 					"app-server",
 				],
 				env: { EXAMPLE: "1" },

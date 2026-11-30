@@ -8,7 +8,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import net from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { appDir, PROFILE } from "./profile.mjs";
 
 const electron = () =>
@@ -16,6 +17,11 @@ const electron = () =>
     .toString()
     .trim();
 const tmux = join(appDir, "out", "tmux", "bin", "tmux");
+// Kills a process group if the process that started it ends first.
+const watchGroup = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "watch-group.sh",
+);
 const cliBinary = () => {
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   const os = process.platform === "darwin" ? "darwin" : "linux";
@@ -126,21 +132,50 @@ export async function startApp(
     detached: true,
   });
   const socket = join(userData, "devhub", "control.sock");
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    if (child.exitCode !== null)
-      throw new Error(`the app exited (${child.exitCode}); see ${logPath}`);
-    if (existsSync(socket)) {
-      try {
-        const reply = await ask(socket, { kind: "version" }, 2_000);
-        if (reply.ok) break;
-      } catch {
-        // not listening yet
-      }
+  const stop = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
     }
-    if (Date.now() > deadline)
-      throw new Error(`the app never answered on ${socket}; see ${logPath}`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    try {
+      execFileSync(tmux, ["-L", `devhub-${PROFILE}`, "kill-server"], {
+        env,
+        stdio: "ignore",
+      });
+    } catch {
+      // no server
+    }
+  };
+  // The app is its own group; this ends it if we end first (see the script).
+  spawn("/bin/sh", [watchGroup, String(process.pid), String(child.pid)], {
+    stdio: "ignore",
+    detached: true,
+  }).unref();
+  // An app that never came up is ended here: the caller has no handle to.
+  try {
+    await waitForControlSocket();
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  async function waitForControlSocket() {
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      if (child.exitCode !== null)
+        throw new Error(`the app exited (${child.exitCode}); see ${logPath}`);
+      if (existsSync(socket)) {
+        try {
+          const reply = await ask(socket, { kind: "version" }, 2_000);
+          if (reply.ok) break;
+        } catch {
+          // not listening yet
+        }
+      }
+      if (Date.now() > deadline)
+        throw new Error(`the app never answered on ${socket}; see ${logPath}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
   return {
     child,
@@ -172,20 +207,6 @@ export async function startApp(
         stdio: ["ignore", "pipe", "ignore"],
       }).toString();
     },
-    stop() {
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
-      try {
-        execFileSync(tmux, ["-L", `devhub-${PROFILE}`, "kill-server"], {
-          env,
-          stdio: "ignore",
-        });
-      } catch {
-        // no server
-      }
-    },
+    stop,
   };
 }

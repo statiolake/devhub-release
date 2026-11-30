@@ -30,6 +30,7 @@ import {
 	parseGateCondition,
 	type GateCondition,
 } from "../../../model/gateConditions.js";
+import { REQUEST_PREFIX } from "../../../model/escalations.js";
 import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
 import {
@@ -452,7 +453,11 @@ export type TellCommand =
 			 * The person answers it; DevHub's handler may for them (`escalation answer`).
 			 */
 			readonly verb: "escalation-new";
-			readonly task: number;
+			/**
+			 * Absent only for a 「DevHub への要望:」: DevHub makes the task that
+			 * tracks it (`TellService.raise`).
+			 */
+			readonly task?: number;
 			readonly title: string;
 			readonly body: string;
 			readonly links: readonly string[];
@@ -586,6 +591,18 @@ export type TellCommand =
 			readonly refs: readonly NodeRef[];
 			readonly remove?: true;
 			readonly rev?: number;
+	  }
+	| {
+			/**
+			 * `task deps set T=A,B T2= …`: each named task's whole set of tasks
+			 * it comes after, replaced as one change (its gates untouched).
+			 */
+			readonly verb: "task-deps-set";
+			readonly sets: readonly {
+				readonly id: number;
+				readonly after: readonly number[];
+				readonly rev?: number;
+			}[];
 	  }
 	| { readonly verb: "task-plan" }
 	| {
@@ -1034,9 +1051,11 @@ issues
                                    names the open Workspace whose clone to
                                    use (on any machine); it must be in the
                                    code repository.
-                                   --action none tells the agent nothing;
-                                   otherwise the action's wording is sent as
-                                   its first message (no review sheet).
+                                   --action is required: one of 'issue
+                                   actions' (issue_assignment: read the
+                                   Issue and implement it), whose wording
+                                   is sent as the agent's first message (no
+                                   review sheet); none tells it nothing.
                                    --managed / --unmanaged and --model as
                                    'agent new'. The agent is bound to --task, else to
                                    the open task that links the item, else
@@ -1183,10 +1202,16 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    (--after A --before B), owned by an
                                    agent. Refused on a cycle. --priority…:
                                    its priority (see task priority); none:
-                                   below the lowest open task. --ephemeral: only in a
-                                   custom timer's delivery — off the
-                                   board, no escalations, closed by
-                                   task done itself
+                                   below the lowest open task. --ephemeral: only
+                                   while handling a custom timer's
+                                   delivery (its fork, or the main leader
+                                   in the turn it was sent the timer
+                                   itself) — off the board, no
+                                   escalations, closed by task done
+                                   itself. A task a handler makes is that
+                                   handler's (確認中, never 放置) until its
+                                   pass ends: give it its owner (agent
+                                   new --task / task bind) in that pass
   task edit <t> [--title <t>] [--estimate S|M|L] [--scope <path>]...
                 [--no-scope]
                                    retitle it, set its estimate or its scope
@@ -1200,8 +1225,16 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    edges: <t> after each node (after), or
                                    each node after <t> (before). Refused on
                                    a cycle
+  task deps set <t>[@<rev>]=[<t2>,...]...
+                                   the dependencies between tasks as one
+                                   change: each <t> comes after exactly the
+                                   tasks listed (none: after none), its
+                                   gates untouched. Checked as a whole (a
+                                   cycle, a task not there) and written at
+                                   once, so nothing is told of a step in
+                                   between; use it for more than one edge
                                    --rev <n> on task edit, deadline, after,
-                                   before and done: the task's revision as
+                                   before and done (@<rev> in deps set): the task's revision as
                                    you read it (task show / task plan: rev
                                    3); refused if it moved since — read it
                                    again and redo the change
@@ -1312,13 +1345,16 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    its completion report (escalation new
                                    --review, raised by its member) and its
                                    linked Issues and pull requests are
-                                   closed; refused before. A done task
-                                   leaves at once
+                                   closed; refused before. The main
+                                   leader closes without the review (its
+                                   housekeeping). A done task leaves at
+                                   once
   task drop <t>                    the leader only: remove a task whose
                                    every root card is someone else's
                                    (not done, nothing said; refused with
                                    no card, a card of the person's or
-                                   unread, or an agent running on it)
+                                   unread, or an agent running on it; the
+                                   main leader: any card)
   task show <t>                    the task, its agents and its open
                                    questions
   task list                        the open tasks (DevHub keeps no other)
@@ -1374,7 +1410,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    --recommend (what "yes" does, safe on
                                    its own; with none, plan an
                                    investigation instead) and whether it can
-                                   be undone are required; --action is what
+                                   be undone are required; with --option,
+                                   --recommend-option names the one "yes"
+                                   is (a review's defaults to 完了, a
+                                   --secret's to 済ませた); --action is what
                                    DevHub carries out itself on "yes". One
                                    escalation per task: while one is open
                                    on the task, a second is refused —
@@ -1405,7 +1444,13 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    one, it goes straight to the person,
                                    --recommend and --reversible may be left
                                    out, and its option is 「DevHub を更新し
-                                   たので読み直してほしい」 unless given
+                                   たので読み直してほしい」 unless given.
+                                   It alone may leave --task out: DevHub
+                                   makes a task 「DevHub の不具合/要望: …
+                                   を追跡」 and raises it there (for what
+                                   slows you but does not block your
+                                   task; on your task, --task, for what
+                                   blocks it or keeps notifying)
   escalation show <id>             an open question (a closed one is gone:
                                    the master's answer is in decisions
                                    search)
@@ -2555,16 +2600,16 @@ function parseEscalation(
 			const task = taskFlag(flags);
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
-			if (task === undefined)
-				throw new Refusal(
-					"--task is required: an escalation is one question about a task (make one first: task new --title …).",
-				);
 			if (title === undefined) throw new Refusal("--title is required.");
+			if (task === undefined && !title.trim().startsWith(REQUEST_PREFIX))
+				throw new Refusal(
+					`--task is required: an escalation is one question about a task (make one first: task new --title …). Only a 「${REQUEST_PREFIX}」 may leave it out: DevHub then makes a task to track it.`,
+				);
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
 			return {
 				verb: "escalation-new",
-				task,
+				...defined({ task }),
 				title,
 				body,
 				...linkFlags(flags),
@@ -2776,6 +2821,47 @@ function parseTask(
 				...(at === undefined ? {} : { at: isoTime(at, "task deadline") }),
 				...revFlag(flags),
 			};
+		}
+		case "deps": {
+			const [verb, ...words] = rest;
+			if (verb !== "set")
+				throw new Refusal(
+					"task deps takes set <task>[@<rev>]=[<task>,...]...: each task's whole set of tasks it comes after, as one change.",
+				);
+			const flags = readFlags(words, NO_FLAGS);
+			if (flags.positional.length === 0)
+				throw new Refusal(
+					"task deps set names at least one <task>[@<rev>]=[<task>,...] (12=7,9 or %12@3=7; 12= takes every task off before 12).",
+				);
+			const seen = new Set<number>();
+			const sets = flags.positional.map((word) => {
+				const at = word.indexOf("=");
+				const head = at < 0 ? undefined : word.slice(0, at);
+				const match =
+					head === undefined ? null : /^([^@]+)(?:@(\d{1,9}))?$/u.exec(head);
+				if (match === null)
+					throw new Refusal(
+						`task deps set takes <task>[@<rev>]=[<task>,...], not ${JSON.stringify(word)}.`,
+					);
+				const id = taskId(match[1]);
+				if (seen.has(id))
+					throw new Refusal(
+						`task deps set names %${String(id)} twice: give its whole set once.`,
+					);
+				seen.add(id);
+				const after = word
+					.slice(at + 1)
+					.split(",")
+					.map((one) => one.trim())
+					.filter((one) => one !== "")
+					.map((one) => taskId(one));
+				return {
+					id,
+					after: [...new Set(after)],
+					...(match[2] === undefined ? {} : { rev: Number(match[2]) }),
+				};
+			});
+			return { verb: "task-deps-set", sets };
 		}
 		case "after":
 		case "before": {

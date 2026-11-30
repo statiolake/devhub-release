@@ -4,14 +4,19 @@
  *
  * A record is made when the master answers an escalation (`answer`),
  * corrects a member by talking to it directly (`correction`), or tells the
- * leader something (`instruction`): a `quick_text` step summarises their
- * words into one record, what was decided and its scope
- * (`decisionPrompt`). Sessions only search it (`decisions search`,
- * `decisions show`); nothing else writes it.
+ * leader something — a request, an instruction about a task from its
+ * popover, their words to it (`instruction`). It is made at once, with their words
+ * as written, so it is searchable the moment they are said; a
+ * `quick_text` step then summarises them into what was decided and its
+ * scope (`decisionPrompt`), and the summary replaces the record's text
+ * (`summarized`). The words stay on the record and are searched too.
+ * Sessions only search it (`decisions search`, `decisions show`); nothing
+ * else writes it.
  *
  * Kept as JSON lines (`decisions.jsonl`, beside the task store), read once
- * at start and appended line by line. A record of a kind no longer made
- * (the log before) is ignored.
+ * at start and appended line by line: a summary is the same id written
+ * again, and the last line of an id is the record. A record of a kind no
+ * longer made (the log before) is ignored.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -27,8 +32,12 @@ export interface Decision {
 	readonly kind: DecisionKind;
 	readonly task?: number;
 	readonly escalation?: number;
-	/** What was decided and its scope, as summarised. */
+	/** What was decided and its scope: as summarised, or the words as written until then. */
 	readonly text: string;
+	/** The master's words, as written. */
+	readonly words?: string;
+	/** The summary is still to come (`summarized` replaces the text). */
+	readonly summarizing?: true;
 }
 
 export type NewDecision = Omit<Decision, "id" | "at">;
@@ -72,6 +81,8 @@ export class DecisionLog {
 		const file = join(directory, DECISIONS_FILE);
 		const out = new DecisionLog(file);
 		let ignored = 0;
+		// Records whose summary never came (DevHub quit first): kept as written.
+		const unsummarized = new Set<number>();
 		if (existsSync(file))
 			for (const line of readFileSync(file, "utf8").split("\n")) {
 				if (line.trim() === "") continue;
@@ -90,7 +101,7 @@ export class DecisionLog {
 					typeof record.text === "string" &&
 					isKind(record.kind)
 				)
-					out.#records.push({
+					out.#put({
 						id: record.id,
 						at: record.at,
 						kind: record.kind,
@@ -99,9 +110,18 @@ export class DecisionLog {
 							? { escalation: record.escalation }
 							: {}),
 						text: record.text,
+						...(typeof record.words === "string"
+							? { words: record.words }
+							: {}),
 					});
 				else ignored += 1;
+				if (record.summarizing === true) unsummarized.add(record.id!);
+				else unsummarized.delete(record.id!);
 			}
+		if (unsummarized.size > 0)
+			log?.(
+				`[devhub] decision log: ${String(unsummarized.size)} record(s) whose summary never came (DevHub quit first) kept as written: ${[...unsummarized].map((id) => `#${String(id)}`).join(", ")}`,
+			);
 		if (ignored > 0)
 			log?.(
 				`[devhub] decision log: ${String(ignored)} record(s) of kinds no longer kept ignored`,
@@ -109,8 +129,24 @@ export class DecisionLog {
 		return out;
 	}
 
+	/** A record read, or written again: the last of an id is the record, in its first place. */
+	#put(record: Decision): void {
+		const at = this.#records.findIndex((one) => one.id === record.id);
+		if (at < 0) this.#records.push(record);
+		else this.#records[at] = record;
+	}
+
+	#write(record: Decision): void {
+		this.#put(record);
+		if (this.file !== undefined) {
+			mkdirSync(dirname(this.file), { recursive: true });
+			appendFileSync(this.file, `${JSON.stringify(record)}\n`);
+		}
+	}
+
 	append(decision: NewDecision, at: number): Decision {
 		this.#lastId += 1;
+		const words = decision.words?.trim().slice(0, TEXT_MAX);
 		const record: Decision = {
 			id: this.#lastId,
 			at,
@@ -120,12 +156,24 @@ export class DecisionLog {
 				? {}
 				: { escalation: decision.escalation }),
 			text: decision.text.trim().slice(0, TEXT_MAX),
+			...(words === undefined || words === "" ? {} : { words }),
+			...(decision.summarizing === true ? { summarizing: true as const } : {}),
 		};
-		this.#records.push(record);
-		if (this.file !== undefined) {
-			mkdirSync(dirname(this.file), { recursive: true });
-			appendFileSync(this.file, `${JSON.stringify(record)}\n`);
-		}
+		this.#write(record);
+		return record;
+	}
+
+	/**
+	 * Record `id`'s summary come: its text replaced, the words kept, its id
+	 * and time unchanged. A record that is not there is an anomaly: thrown.
+	 */
+	summarized(id: number, text: string): Decision {
+		const one = this.show(id);
+		if (one === undefined)
+			throw new Error(`decision #${String(id)} is not in the log`);
+		const { summarizing: _done, ...rest } = one;
+		const record: Decision = { ...rest, text: text.trim().slice(0, TEXT_MAX) };
+		this.#write(record);
 		return record;
 	}
 
@@ -147,7 +195,7 @@ export class DecisionLog {
 			if (query.kind !== undefined && one.kind !== query.kind) continue;
 			if (words.length > 0) {
 				const hay =
-					`${one.kind} ${one.task === undefined ? "" : `%${String(one.task)}`} ${one.escalation === undefined ? "" : `!${String(one.escalation)}`} ${one.text}`.toLowerCase();
+					`${one.kind} ${one.task === undefined ? "" : `%${String(one.task)}`} ${one.escalation === undefined ? "" : `!${String(one.escalation)}`} ${one.text} ${one.words ?? ""}`.toLowerCase();
 				if (!words.every((word) => hay.includes(word))) continue;
 			}
 			out.push(one);
@@ -167,7 +215,7 @@ export function decisionLine(
 		one.escalation === undefined ? undefined : `!${String(one.escalation)}`,
 	].filter((ref) => ref !== undefined);
 	const first = one.text.replace(/\s*\n\s*/gu, " / ");
-	return `#${String(one.id)} ${when(one.at)} [${one.kind}]${refs.length === 0 ? "" : ` ${refs.join(" ")}`} ${first.length > 200 ? `${first.slice(0, 199)}…` : first}`;
+	return `#${String(one.id)} ${when(one.at)} [${one.kind}]${refs.length === 0 ? "" : ` ${refs.join(" ")}`}${one.summarizing === true ? " (要約中)" : ""} ${first.length > 200 ? `${first.slice(0, 199)}…` : first}`;
 }
 
 /** What the master's words were in reply to, for their summary. */

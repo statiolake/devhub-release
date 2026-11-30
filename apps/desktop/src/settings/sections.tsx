@@ -117,6 +117,8 @@ import {
 } from "../model/agentActions";
 import { Collection } from "./Collection";
 import { VoiceGroup } from "./VoiceGroup";
+import { PhoneGroup } from "./PhoneGroup";
+import type { WebSignInApi } from "../ipc/web";
 import type { VoiceSetupApi } from "../ipc/voice";
 import {
   Group,
@@ -203,10 +205,13 @@ export function GeneralSection({
   onReset,
   themes,
   voice,
+  web,
   quietLaneOptions,
 }: {
   /** Voice input's setup; absent in a harness without it. */
   readonly voice?: VoiceSetupApi;
+  /** Phone sign-in; absent in a harness without it. */
+  readonly web?: WebSignInApi;
   /** The Projects' lanes, for the quiet lanes; absent in a harness. */
   readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
   /** The colour themes and the library; absent in a harness without them. */
@@ -281,6 +286,8 @@ export function GeneralSection({
       {voice ? (
         <VoiceGroup client={voice} config={config} update={update} />
       ) : null}
+
+      {web ? <PhoneGroup client={web} /> : null}
 
       <Group
         heading="Terminals"
@@ -2110,7 +2117,9 @@ export function TerminalSection({
                   setArgs("-u", event.target.checked);
                 }}
               />
-              Force UTF-8 <code className="mac-mono">-u</code>
+              <span>
+                Force UTF-8 <code className="mac-mono">-u</code>
+              </span>
             </label>
             <label className="sf-check">
               <input
@@ -2120,7 +2129,9 @@ export function TerminalSection({
                   setArgs("-2", event.target.checked);
                 }}
               />
-              Force 256 colours <code className="mac-mono">-2</code>
+              <span>
+                Force 256 colours <code className="mac-mono">-2</code>
+              </span>
             </label>
           </div>
         </Row>

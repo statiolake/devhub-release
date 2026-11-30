@@ -13,7 +13,7 @@
 
 import type { EditorFileReadWire } from "../../../ipc/contract";
 import { monaco } from "../../monaco/load";
-import { editorOptions } from "../../monaco/options";
+import { editorOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath, THEME_NAME } from "../controller";
 
 /** What the preview shows: a file (absolute), and where in it. */
@@ -29,7 +29,8 @@ export interface PreviewTarget {
 export interface PreviewPorts {
   /** The model of the buffer that has the file loaded, if one has. */
   loadedModel(path: string): monaco.editor.ITextModel | undefined;
-  readFile(path: string): Promise<EditorFileReadWire>;
+  /** A file of more than `atMost` bytes is not read: it says it is large. */
+  readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
   readonly font: { readonly fontFamily: string; readonly fontSize: number };
 }
 
@@ -53,7 +54,7 @@ export class Preview {
     private readonly ports: PreviewPorts,
   ) {
     this.editor = monaco.editor.create(host, {
-      ...editorOptions(),
+      ...editorOptions(null),
       readOnly: true,
       domReadOnly: true,
       theme: THEME_NAME,
@@ -90,8 +91,14 @@ export class Preview {
         return;
       }
       this.setNote("");
-      if (this.editor.getModel() !== read.model)
+      if (this.editor.getModel() !== read.model) {
+        // A loaded buffer's model may be large: measured by the DOM, its
+        // every line would be (`wrappingFor`).
+        this.editor.updateOptions({
+          wrappingStrategy: wrappingFor(read.model),
+        });
         this.editor.setModel(read.model);
+      }
       this.reveal(target, read.model);
     });
   }
@@ -146,13 +153,15 @@ export class Preview {
     if (loaded) return Promise.resolve({ kind: "model", model: loaded });
     let read = this.own.get(path);
     if (!read) {
-      read = this.ports.readFile(path).then(
+      read = this.ports.readFile(path, MAX_PREVIEW).then(
         (file): Read => {
           if (file.kind === "absent") {
             return { kind: "note", text: "The file is not there." };
           }
           if (file.kind === "refused")
             return { kind: "note", text: file.reason };
+          if (file.kind === "large")
+            return { kind: "note", text: "Too big to preview." };
           if (file.text.length > MAX_PREVIEW) {
             return { kind: "note", text: "Too big to preview." };
           }

@@ -32,6 +32,7 @@ import {
   type AgentRestoreRecord,
   type AgentStatus,
   type CloseStep,
+  type ContainerAttachment,
   type WorkspaceClose,
   type CloseInspection,
   type DiagnosticCode,
@@ -258,6 +259,8 @@ export interface WorkspaceSnapshot {
   readonly managed: boolean;
   /** Whether the person opened it. See `Workspace.pinned`. */
   readonly pinned: boolean;
+  /** The container attached as its toolchain. See `Workspace.container`. */
+  readonly container?: ContainerAttachment;
   /** Its right area's tab (`model/sideArea.ts`). */
   readonly sideTab: SideTab;
 }
@@ -811,6 +814,19 @@ export class AppModel {
     reason?: NavigationReason,
     drawn = false,
   ): void {
+    // A popover over the diagram is one at a time: moving it to another
+    // node (a link inside it, a node clicked) is the same place showing
+    // another, not a place of its own. Written over, so closing it is
+    // one step whatever was shown before — never a rewind through them.
+    if (
+      reason === "explicit" &&
+      this.selectionValue.context.kind === "orchestrator" &&
+      this.orchestratorViewValue.kind === "graph" &&
+      this.orchestratorViewValue.popover !== undefined &&
+      view.kind === "graph" &&
+      view.popover !== undefined
+    )
+      reason = undefined;
     const moved = !sameOrchestratorView(this.orchestratorViewValue, view);
     this.orchestratorViewValue = view;
     if (moved && !drawn) {
@@ -2561,6 +2577,9 @@ export class AppModel {
       terminals: workspace.terminals.activity,
       managed: workspace.managed,
       pinned: workspace.pinned,
+      ...(workspace.container === undefined
+        ? {}
+        : { container: workspace.container }),
       sideTab: this.sideTab(workspace.id),
       agents: workspace.agents.map((agent) => ({
         id: agent.id,

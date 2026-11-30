@@ -1973,7 +1973,7 @@ describe.skipIf(TMUX === undefined)(
           }
           const due = queue.due(agentId, status);
           if (due !== undefined) {
-            await sessions.inject("local", agentId, workspaceId, due);
+            await sessions.inject("local", agentId, workspaceId, due.text);
             queue.sent(agentId);
             sends += 1;
             sentAt = Date.now();
@@ -2525,6 +2525,10 @@ describe.skipIf(TMUX === undefined)(
         profileTag: "0123456789ab",
         settings: AGENTS_OFF,
         limitResumes: memoryRecords(),
+        folderTrust: {
+          check: () =>
+            Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
+        },
       });
       const adapter = agents();
       if (!adapter) throw new Error("the Agent adapter was not registered");

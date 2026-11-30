@@ -32,6 +32,7 @@ import type { StreamSink } from "../terminal/streamRun.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type { RuntimeId } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
+import type { PathMap } from "./pathMap.js";
 
 export type { RuntimeId } from "../../model/domain.js";
 
@@ -660,6 +661,13 @@ export interface Runtime {
 
 	readonly cadence: RuntimeCadence;
 	/**
+	 * The machine as its own toolchain's path table: always the identity
+	 * (`IDENTITY_PATH_MAP`). It is here so that a machine's runtime *is* a
+	 * `ToolchainRuntime`, the Workspace's toolchain when no container is
+	 * attached, with no wrapper to hold apart from it.
+	 */
+	readonly paths: PathMap;
+	/**
 	 * This Mac woke up, so anything this machine was holding may be a corpse.
 	 *
 	 * On every runtime and not only the ssh one, because "what a sleep did to
@@ -675,4 +683,65 @@ export interface Runtime {
 	 */
 	resumed(): void;
 	reading(): RuntimeReading;
+}
+
+/**
+ * Which toolchain, as a key: a machine's own `RuntimeId`, or a container on
+ * a machine, made by `containerToolchainId` alone.
+ *
+ * A container's names its Docker id, not the name or the labels it was found
+ * by: a rebuild gives a new id and a new filesystem, and so a new key, under
+ * which everything delivered into the old one (Node, the toolchain host) is
+ * made again (`docs/container-workspaces.md`, "One id, one filesystem").
+ */
+export type ToolchainId = RuntimeId | `container:${string}@${RuntimeId}`;
+
+/** The id of the container `containerId` (Docker's) on the machine `machine`. */
+export function containerToolchainId(
+	machine: RuntimeId,
+	containerId: string,
+): ToolchainId {
+	return `container:${containerId}@${machine}`;
+}
+
+/** `RuntimeReading`, for a toolchain. */
+export type ToolchainReading = Omit<RuntimeReading, "id"> & {
+	readonly id: ToolchainId;
+};
+
+/**
+ * The part of `Runtime` a Workspace's toolchain needs, and its path table
+ * (`docs/container-workspaces.md`, "The toolchain runtime").
+ *
+ * The toolchain is where language servers, `:!`, builds and the `toolchain`
+ * extension parts run: the container attached to the Workspace, else the
+ * machine. A machine's `Runtime` is one as it stands (`paths` is the
+ * identity); a container's is `ContainerToolchain` (CW2), composed on its
+ * machine's runtime. What is not here (a pty, tmux, the `devhub` command, a
+ * git watch) cannot be asked of a toolchain, because nothing should.
+ *
+ * Its `id` and `reading` are a `ToolchainId`'s, so a container can name
+ * itself; every other member is `Runtime`'s own. `nodeProgram` joins the
+ * `Pick` with task XN, which adds it to `Runtime`.
+ */
+export interface ToolchainRuntime
+	extends Pick<
+		Runtime,
+		| "where"
+		| "home"
+		| "environment"
+		| "exec"
+		| "spawnStream"
+		| "resolveProgram"
+		| "stat"
+		| "readTextFile"
+		| "writeTextFile"
+		| "readdir"
+		| "realpath"
+		| "cadence"
+		| "resumed"
+		| "paths"
+	> {
+	readonly id: ToolchainId;
+	reading(): ToolchainReading;
 }

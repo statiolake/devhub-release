@@ -12,6 +12,8 @@ import { pageBridge } from "../shell/bridge";
 import { describeFailure } from "../model/describeFailure";
 import type { ThemesClient } from "./ThemePreviewRow";
 import type { VoiceSetupApi } from "../ipc/voice";
+import type { WebSignInApi } from "../ipc/web";
+import type { TrustSettingsApi } from "../ipc/trust";
 
 export interface SettingsClient {
   getSnapshot(): Promise<SettingsSnapshot>;
@@ -29,8 +31,12 @@ export interface SettingsClient {
   readonly themes?: ThemesClient;
   /** Voice input's setup; absent where there is no main to ask. */
   readonly voice?: VoiceSetupApi;
+  /** Phone sign-in; absent where there is no main to ask. */
+  readonly web?: WebSignInApi;
   /** The Projects' lanes, for the quiet lanes; absent where there is no main. */
   readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
+  /** Workspace trust's decisions; absent where there is no main to ask. */
+  readonly trust?: TrustSettingsApi;
 }
 
 declare global {
@@ -79,7 +85,9 @@ export function createSettingsClient(
       preview: () => api.previewThemes(),
     },
     voice: api.voice,
+    web: api.web,
     quietLaneOptions: () => api.quietLaneOptions(),
+    trust: api.trust,
   };
 }
 

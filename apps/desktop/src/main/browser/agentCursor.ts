@@ -126,6 +126,8 @@ const FOLLOW_MS = 120;
 export interface CursorTab {
 	readonly contents: Electron.WebContents;
 	readonly mux: DebuggerMux;
+	/** The zoom its document is drawn at, DevHub's (`zoom.ts`); 1 when unset. */
+	readonly zoom?: number;
 }
 
 /**
@@ -253,7 +255,7 @@ export class AgentCursor {
 	private async gesture(tab: CursorTab, gesture: Gesture): Promise<void> {
 		if (tab !== this.tab) return;
 		this.personHere = false;
-		const zoom = tab.contents.isDestroyed() ? 1 : tab.contents.getZoomFactor();
+		const zoom = tab.zoom ?? 1;
 		switch (gesture.kind) {
 			case "point":
 			case "scroll":
@@ -377,9 +379,7 @@ export class AgentCursor {
 				quads: number[][];
 			};
 			const quad = quads[0];
-			return quad === undefined
-				? undefined
-				: toPane(quad, tab.contents.getZoomFactor());
+			return quad === undefined ? undefined : toPane(quad, tab.zoom ?? 1);
 		} catch {
 			return undefined;
 		}

@@ -246,8 +246,29 @@ class FakePorts implements TellPorts {
 	cards: ItemFacts[] = [];
 	/** Whether the gate rule applies (a test of the rule sets it). */
 	gateRuleOn = false;
-	/** The on-demand read of one card (`readCards`); here: nothing read. */
+	/** The on-demand read of one card (`readCards`); here: an open one. */
 	readCard: (url: string) => Promise<unknown> = () => Promise.resolve();
+	/** What a read of `url` leaves when the test's own read left nothing: an open card. */
+	/** Off: a read leaves the card unread (a test of what is done unread). */
+	readsOpen = true;
+	private readOpen(url: string): void {
+		const found =
+			/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)/u.exec(url);
+		if (found !== null)
+			this.cards.push({
+				item: {
+					repo: found[1]!,
+					number: Number(found[3]),
+					title: `#${found[3]!}`,
+					url,
+				},
+				kind: found[2] === "pull" ? "pr" : "issue",
+				state: "open",
+				assignedToMe: false,
+				assignees: [],
+				projects: [],
+			});
+	}
 	/** `[orchestrator.github] blocked_lanes`. */
 	blockedLanes: OrchestratorConfig["github"]["blocked_lanes"] = [];
 	readonly decisionLog = DecisionLog.inMemory();
@@ -284,7 +305,13 @@ class FakePorts implements TellPorts {
 				})),
 			),
 		gateRule: () => this.gateRuleOn,
-		readCard: (url) => this.readCard(url),
+		readCard: async (url) => {
+			await this.readCard(url);
+			const known = [...this.cards, ...(this.items ?? [])].some(
+				(one) => one.item.url === url,
+			);
+			if (!known && this.readsOpen) this.readOpen(url);
+		},
 		settings: () => ({
 			...DEFAULT_ORCHESTRATOR,
 			github: {
@@ -311,14 +338,15 @@ class FakePorts implements TellPorts {
 		gateMetHow: (id) => this.service.gateMetHow(id),
 		escalationClosed: (id) => this.service.escalationClosed(id),
 		taskFinished: (id) => this.service.taskFinished(id),
-		newTask: (request) => this.service.taskWire(this.service.newTask(request)),
+		newTask: (request, madeIn) =>
+			this.service.taskWire(this.service.newTask(request, madeIn)),
+		routerContext: () => this.service.routerContext(),
 		editTask: (id, edit) =>
 			this.service.taskWire(this.service.editTask(id, edit)),
 		setDeadline: (id, at) =>
 			this.service.taskWire(this.service.setDeadline(id, at)),
-		editEdges: (edges, remove) => {
-			if (remove) this.service.removeEdges(edges);
-			else this.service.addEdges(edges);
+		editEdges: (change) => {
+			this.service.editEdges(change);
 		},
 		newGate: (request) => this.service.gateWire(this.service.newGate(request)),
 		readCards: (request) => this.service.readCards(request),
@@ -347,9 +375,9 @@ class FakePorts implements TellPorts {
 		beginStart: (task) => this.service.beginStart(task),
 		decisions: () => this.service.decisions,
 		stopFork: (key) => this.service.stopFork(key),
-		finishTask: (id, note) =>
-			this.service.taskWire(this.service.finishTask(id, note)),
-		dropTask: (id) => this.service.dropTask(id),
+		finishTask: (id, note, mainLeader) =>
+			this.service.taskWire(this.service.finishTask(id, note, mainLeader)),
+		dropTask: (id, mainLeader) => this.service.dropTask(id, mainLeader),
 		pickAgent: (taskId, liveOnly) => this.service.pickAgent(taskId, liveOnly),
 		resumeTarget: (text) => {
 			const found = this.service.resumeTarget(text);
@@ -416,6 +444,7 @@ class FakePorts implements TellPorts {
 		},
 		standing: (agentId) => this.service.standing(agentId),
 		status: (target) => this.service.status(target),
+		cardState: (url) => this.service.cardState(url),
 	};
 	constructor() {
 		this.conversations.set("aaaa1111-0000", new FakeConversation());
@@ -583,10 +612,20 @@ class FakePorts implements TellPorts {
 		this.calls.push(`rename ${agentId} ${name}`);
 		return Promise.resolve();
 	}
-	queueText(agentId: string, text: string) {
+	interrupting: string[] = [];
+	queueText(agentId: string, text: string, interrupts?: boolean) {
+		if (interrupts === true) this.interrupting.push(agentId);
 		this.queued.push([agentId, text]);
 	}
-	assignIssue(request: IssueAssignRequest) {
+	prepares: string[] = [];
+	prepareIssue(request: IssueAssignRequest) {
+		this.prepares.push(request.url);
+		return Promise.resolve({
+			place: { kind: "local" as const, path: "/work/issue" },
+			origin: undefined,
+		});
+	}
+	assignIssue(request: IssueAssignRequest, _prepared?: unknown) {
 		this.calls.push(`assign ${JSON.stringify(request)}`);
 		return Promise.resolve({
 			workspaceId: "w1",
@@ -1278,6 +1317,21 @@ describe("devhub --tell, in the app", () => {
 		await expect(
 			service.run({ verb: "agent-read", agent: "Shell" }, undefined),
 		).rejects.toThrow(/terminal agent/);
+	});
+
+	it("interrupts a terminal agent for the leader's words only", async () => {
+		const { service, ports } = setup();
+		await service.run(
+			{ verb: "agent-send", agent: "Shell", text: "ls" },
+			undefined,
+		);
+		expect(ports.interrupting).toEqual([]);
+		ports.service.assign("bbbb2222-0000");
+		await service.run(
+			{ verb: "agent-send", agent: "Shell", text: "ls" },
+			coordinator,
+		);
+		expect(ports.interrupting).toEqual(["cccc3333-0000"]);
 	});
 
 	it("reads a transcript tail and goes on from its cursor", async () => {
@@ -3565,6 +3619,49 @@ describe("no --tell call opens a picker", () => {
 		]);
 	});
 
+	it("makes no task on a closed Issue: task new and a managed issue assign refuse it", async () => {
+		const { service, ports } = setup();
+		ports.items = [
+			{
+				item: {
+					repo: "o/r",
+					number: 7,
+					title: "#7",
+					url: "https://github.com/o/r/issues/7",
+				},
+				kind: "issue",
+				state: "closed",
+				assignedToMe: false,
+				assignees: [],
+				projects: [],
+			},
+		];
+		ports.service.observe();
+		await expect(
+			viaSocket(
+				service,
+				[
+					"task",
+					"new",
+					"--title",
+					"閉じた Issue",
+					"--link",
+					"https://github.com/o/r/issues/7",
+				],
+				coordinator,
+			),
+		).rejects.toThrow(
+			/task new refused: .*issues\/7 is closed.*Nothing was made/u,
+		);
+		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
+			/issue assign refused: .*issues\/7 is closed/u,
+		);
+		expect(ports.service.tasks()).toHaveLength(0);
+		expect(ports.calls.filter((call) => call.startsWith("assign "))).toEqual(
+			[],
+		);
+	});
+
 	it("passes every choice of issue assign through, and none it was not given", async () => {
 		const { service, ports } = setup();
 		await viaSocket(service, FULL_ASSIGN, coordinator);
@@ -3594,6 +3691,128 @@ describe("no --tell call opens a picker", () => {
 		expect(bare.action).toBeUndefined();
 	});
 
+	it("refuses a start on an Issue an agent is already on, in every way a start is made, and does nothing", async () => {
+		const { service, ports } = setup();
+		ports.spaces[0] = {
+			...ports.spaces[0]!,
+			agents: [
+				agent({
+					name: "Claude 7",
+					meta: { issue: "https://github.com/o/r/issues/7" },
+				}),
+			],
+		};
+		const said = /o\/r#7 already has an agent \(Claude 7\)/u;
+		await expect(viaSocket(service, FULL_ASSIGN, coordinator)).rejects.toThrow(
+			said,
+		);
+		await expect(
+			viaSocket(
+				service,
+				[
+					"agent",
+					"new",
+					"--workspace",
+					"w1",
+					"--profile",
+					"claude",
+					"--gui",
+					"--unmanaged",
+					"--meta",
+					"issue=https://github.com/o/r/pull/7",
+				],
+				coordinator,
+			),
+		).rejects.toThrow(said);
+		// A start held for a slot is checked again when it is carried out.
+		await expect(
+			service.runQueued({
+				at: 0,
+				verb: "issue-assign",
+				command: {
+					verb: "issue-assign",
+					url: "https://github.com/o/r/issues/7",
+					repo: "https://github.com/o/r",
+					branch: "7-fix",
+					place: "worktree",
+					profile: "claude",
+					presentation: "tui",
+					managed: true,
+					action: "issue_assignment",
+				},
+				caller: { ...coordinator },
+			}),
+		).rejects.toThrow(said);
+		expect(ports.calls).toEqual([]);
+		// Another Issue is not in the way.
+		const other = setup();
+		other.ports.spaces[0] = ports.spaces[0]!;
+		await viaSocket(
+			other.service,
+			FULL_ASSIGN.map((word) =>
+				word === "https://github.com/o/r/issues/7"
+					? "https://github.com/o/r/issues/8"
+					: word,
+			),
+			coordinator,
+		);
+		expect(other.ports.calls[0]).toMatch(/^assign /u);
+	});
+
+	it("refuses a wrong issue assign the same way whether a slot is free or not, and holds only the start (project-items#44)", async () => {
+		for (const free of [true, false]) {
+			const { service, ports } = setup();
+			ports.service.newTask({ title: "T" });
+			(ports.orchestrator as { admit?: unknown }).admit = () => free;
+			ports.prepareIssue = () =>
+				Promise.reject(new Error("no clone of o/r was found"));
+			await expect(
+				viaSocket(service, [...FULL_ASSIGN, "--task", "1"], coordinator),
+			).rejects.toThrow("no clone of o/r was found");
+			expect(ports.service.task(1)!.queuedStart).toBeUndefined();
+			expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
+		}
+	});
+
+	it("settles the folder of an issue assign when it is typed, holds it prepared, and starts the agent in it when a slot frees", async () => {
+		const { service, ports } = setup();
+		ports.service.newTask({ title: "T" });
+		(ports.orchestrator as { admit?: unknown }).admit = () => false;
+		// From the orchestrator's side a start is GUI only.
+		const args = [
+			...FULL_ASSIGN.map((one) => (one === "--tui" ? "--gui" : one)),
+			"--task",
+			"1",
+		];
+		const held = await viaSocket(service, args, coordinator);
+		expect(held.message).toMatch(/^queued: %1 will start/u);
+		expect(ports.prepares).toEqual(["https://github.com/o/r/issues/7"]);
+		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(false);
+		const start = ports.service.task(1)!.queuedStart!;
+		expect(start.prepared).toMatchObject({
+			place: { kind: "local", path: "/work/issue" },
+		});
+		ports.calls = [];
+		await new TellService(ports).runQueued(start);
+		// Prepared once: the queued start does not prepare again.
+		expect(ports.prepares).toHaveLength(1);
+		expect(ports.calls.some((one) => one.startsWith("assign "))).toBe(true);
+	});
+
+	it("links the Issue to its task when typed, a slot free or not (project-items#44)", async () => {
+		for (const free of [true, false]) {
+			const { service, ports } = setup();
+			ports.service.newTask({ title: "T" });
+			(ports.orchestrator as { admit?: unknown }).admit = () => free;
+			const args = FULL_ASSIGN.map((one) => (one === "--tui" ? "--gui" : one));
+			await viaSocket(service, [...args, "--task", "1"], coordinator);
+			expect(ports.service.task(1)!.links).toEqual([
+				"https://github.com/o/r/issues/7",
+			]);
+			expect(ports.service.task(1)!.queuedStart !== undefined).toBe(!free);
+		}
+	});
+
 	it("refuses an issue assign that leaves any choice open, naming every flag and its values, and does nothing", async () => {
 		const { service, ports } = setup();
 		await expect(
@@ -3608,7 +3827,7 @@ describe("no --tell call opens a picker", () => {
 				"--profile is required: claude, codex, cursor (see devhub --tell profiles)",
 				"--gui or --tui is required: --gui, --tui (see devhub --tell profiles)",
 				"--managed or --unmanaged is required: --managed puts the agent under the orchestrator's management (it is held to the invariant and its state is reported), --unmanaged leaves it the person's",
-				"--action is required: issue_assignment, review, none (see devhub --tell issue actions; none tells the agent nothing)",
+				"--action <id> is required: what the new agent is told first. One of: issue_assignment (Work on the Issue: このIssueを読み、実装をしてください。); review (Review it: Review {{ISSUE_URL}} and leave comments.); none (start the agent and tell it nothing)",
 			].join("\n"),
 		);
 		// Each one missing on its own is named on its own.
@@ -3628,7 +3847,7 @@ describe("no --tell call opens a picker", () => {
 			],
 			[
 				without("--action"),
-				/^--action is required: issue_assignment, review, none/u,
+				/^--action <id> is required: .* One of: issue_assignment \(Work on the Issue: .*\); review \(Review it: .*\); none \(/u,
 			],
 			[without("--managed", 0), /^--managed or --unmanaged is required/u],
 		] as const) {
@@ -3641,7 +3860,7 @@ describe("no --tell call opens a picker", () => {
 				coordinator,
 			),
 		).rejects.toThrow(
-			"there is no Issue action called 'nope': issue_assignment, review, none (see devhub --tell issue actions)",
+			"there is no Issue action called 'nope'. --action is one of: issue_assignment (Work on the Issue: このIssueを読み、実装をしてください。); review (Review it: Review {{ISSUE_URL}} and leave comments.); none (start the agent and tell it nothing)",
 		);
 		// Nothing at all was done by any of those.
 		expect(ports.calls).toEqual([]);
@@ -4814,6 +5033,37 @@ describe("the Orchestrator row from the command line", () => {
 		).toThrow(/--rev is the task's revision/u);
 	});
 
+	it("sets the dependencies between tasks as one change (task deps set)", async () => {
+		const { service, ports } = orchestrated();
+		const run = (args: string[]) => viaSocket(service, args, coordinator);
+		for (const title of ["A", "B", "C", "D"])
+			await run(["task", "new", "--title", title]);
+		await run(["task", "after", "3", "1"]);
+		const answer = await run(["task", "deps", "set", "3=2", "4=1,3"]);
+		expect(answer.message).toContain(
+			"Dependencies set as one change: + %3 after %2, + %4 after %1, + %4 after %3, - %3 after %1.",
+		);
+		const after = (id: number) =>
+			ports.service
+				.taskWires()
+				.find((one) => one.id === id)!
+				.plan.after.map((one) => one.ref);
+		expect(after(3)).toEqual(["t2"]);
+		expect([...after(4)].sort()).toEqual(["t1", "t3"]);
+		// Refused whole: a cycle in the result, or a task not there.
+		await expect(run(["task", "deps", "set", "2=4"])).rejects.toThrow(/cycle/u);
+		await expect(run(["task", "deps", "set", "3=2,9"])).rejects.toThrow();
+		expect(after(3)).toEqual(["t2"]);
+		// Already so: nothing.
+		expect((await run(["task", "deps", "set", "3=2"])).message).toContain(
+			"Nothing to change",
+		);
+		// Its revision as read.
+		await expect(run(["task", "deps", "set", "3@1="])).rejects.toThrow(
+			/moved since you read it/u,
+		);
+	});
+
 	it("refuses an unplaced task, and an unordered scope overlap: an ordinary task between the two orders them", async () => {
 		const { service } = orchestrated();
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
@@ -4889,6 +5139,8 @@ describe("the Orchestrator row from the command line", () => {
 			"upstream maintainer",
 		];
 		// Not read yet: its lane is not known, so refused.
+		ports.readsOpen = false;
+		ports.cards = [];
 		await expect(run(gate)).rejects.toThrow(
 			/gate=1 is refused: .*has not been read from GitHub yet.*blocked lane/u,
 		);
@@ -5226,13 +5478,10 @@ describe("the Orchestrator row from the command line", () => {
 				callerFromOrigin("local\tscratch\tcccc3333-0000"),
 			),
 		).rejects.toThrow(/task drop is the leader's/u);
-		// Done is the master's OK only: refused until a review is accepted.
+		// Done is the master's OK: refused until a review is accepted (the
+		// main leader's own housekeeping aside: below).
 		await expect(
-			viaSocket(
-				service,
-				["task", "done", "1", "--note", "直した"],
-				coordinator,
-			),
+			viaSocket(service, ["task", "done", "1", "--note", "直した"], undefined),
 		).rejects.toThrow(/完了報告がない/u);
 		const review = ports.service.raise({
 			taskId: 1,
@@ -5302,6 +5551,8 @@ describe("the Orchestrator row from the command line", () => {
 				"--body",
 				`${BRIEF}\n実行してよいですか?`,
 				"--option",
+				"実行する",
+				"--recommend-option",
 				"実行する",
 				"--link",
 				"https://github.com/acme/app/pull/7",
@@ -5608,11 +5859,13 @@ describe("the Orchestrator row from the command line", () => {
 				"setDeadline",
 				"setMode",
 				"standing",
+				"cardState",
 				"start",
 				"stopFork",
 				"status",
 				"tasks",
 				"timers",
+				"routerContext",
 				"planReview",
 				"unbindTask",
 				"unlinkTask",
@@ -6846,8 +7099,11 @@ describe("a start with a task is never untasked, not for an instant", () => {
 			this.#appear(id, this.bornManaged);
 			return id;
 		}
-		override async assignIssue(request: IssueAssignRequest) {
-			const assigned = await super.assignIssue(request);
+		override async assignIssue(
+			request: IssueAssignRequest,
+			prepared?: unknown,
+		) {
+			const assigned = await super.assignIssue(request, prepared);
 			if (assigned.agentId !== undefined)
 				this.#appear(assigned.agentId, request.managed === true);
 			return assigned;
@@ -7029,6 +7285,73 @@ describe("a start with a task is never untasked, not for an instant", () => {
 		);
 		expect(bound(ports, task.id)).toContain("resumed-agent");
 		expect(ports.fired).toEqual([]);
+	});
+
+	/** A task's agent that ran in `folder` and left, its session listed there. */
+	function leftIn(folder: string, branch: string | undefined) {
+		const built = world();
+		const { ports, task } = built;
+		const was = {
+			agentId: "dddd4444-0000",
+			name: "128 login fix",
+			named: true,
+			profileId: "claude",
+			kind: "claude",
+			presentation: "gui" as const,
+			machine: "local",
+			folder,
+			branch: "128-fix",
+			session: "c1aa-0001",
+		};
+		ports.service.bindTask(task.id, [was.agentId]);
+		ports.service.observeWork([was]);
+		ports.service.observeWork([]);
+		ports.pastIn.set(`here ${folder} claude`, [
+			{ ...PAST.claude![0]!, cwd: folder, branch },
+		]);
+		return built;
+	}
+	const resumeTask = (built: ReturnType<typeof leftIn>) =>
+		viaSocket(
+			built.service,
+			["agent", "resume", `%${String(built.task.id)}`],
+			coordinator,
+		);
+
+	it("agent resume %T checks the worktree out again when its folder is gone", async () => {
+		// /src/app is an open workspace's repository: the worktree comes from it.
+		const built = leftIn("/src/app_128", "128-fix");
+		await resumeTask(built);
+		expect(built.ports.calls).toContain(
+			"resume-in local:/src/app claude c1aa-0001 worktree /src/app_128 (gone)",
+		);
+		expect(bound(built.ports, built.task.id)).toContain("resumed-agent");
+	});
+
+	it("agent resume %T says why a gone folder cannot be checked out again", async () => {
+		const noClone = leftIn("/elsewhere/proj_128", "128-fix");
+		await expect(resumeTask(noClone)).rejects.toThrow(
+			/ran in \/elsewhere\/proj_128, which no longer exists on local, and it is not a worktree of a clone DevHub can find/,
+		);
+		const many = leftIn("/src/my_app_128", "128-fix");
+		many.ports.paths.set("/src/my", "directory");
+		many.ports.paths.set("/src/my_app", "directory");
+		await expect(resumeTask(many)).rejects.toThrow(
+			/--folder is required: session c1aa-0001 ran in \/src\/my_app_128, which no longer exists/,
+		);
+		const noBranch = leftIn("/src/app_128", undefined);
+		await expect(resumeTask(noBranch)).rejects.toThrow(
+			/did not record which branch/,
+		);
+		const file = leftIn("/src/app_128", "128-fix");
+		file.ports.paths.set("/src/app_128", "file");
+		await expect(resumeTask(file)).rejects.toThrow(
+			/ran in \/src\/app_128, which is now a file/,
+		);
+		for (const built of [noClone, many, noBranch, file])
+			expect(built.ports.calls.some((c) => c.startsWith("resume-in"))).toBe(
+				false,
+			);
 	});
 
 	it("a queued start, carried out by DevHub, binds the agent it launched", async () => {
@@ -7439,6 +7762,70 @@ describe("what is escalated: an irreversible question, a completion review or a 
 		expect(made!.screening).toBeUndefined();
 	});
 
+	it("takes a 「DevHub への要望:」 with no --task on a task made to track it; a worker's own task stays its own", async () => {
+		const { service, ports } = world();
+		ports.service.bindTask(1, ["aaaa1111-0000"]);
+		const worker = callerFromOrigin("local\tscratch\taaaa1111-0000");
+		const answer = await viaSocket(
+			service,
+			[
+				"escalation",
+				"new",
+				"--title",
+				"DevHub への要望: 依存をまとめて変えたい",
+				"--body",
+				BRIEF,
+			],
+			worker,
+		);
+		expect(answer.message).toContain(
+			"%2「DevHub の不具合/要望: 依存をまとめて変えたい を追跡」 was made to track it (no --task)",
+		);
+		const [made] = ports.service.escalations();
+		expect(made).toMatchObject({ taskId: 2 });
+		// Its answer (the default 「読み直してほしい」) comes back to the member.
+		expect(made!.agentId).toBe("aaaa1111-0000");
+		// The worker stays on its own task, which can still report.
+		expect(ports.service.task(1)!.agents.map((one) => one.agentId)).toEqual([
+			"aaaa1111-0000",
+		]);
+		expect(ports.service.task(2)!.deadline).toBeDefined();
+		// Any other kind still needs --task.
+		expect(
+			parseTellArguments([
+				"escalation",
+				"new",
+				"--title",
+				"本番に流す",
+				"--body",
+				BRIEF,
+			]),
+		).toMatchObject({
+			kind: "invalid",
+			message: expect.stringMatching(
+				/--task is required.*Only a 「DevHub への要望:」 may leave it out/u,
+			),
+		});
+		// A refused one leaves no task behind.
+		await expect(
+			viaSocket(
+				service,
+				[
+					"escalation",
+					"new",
+					"--title",
+					"DevHub への要望: y",
+					"--body",
+					BRIEF,
+					"--replaces",
+					"1",
+				],
+				worker,
+			),
+		).rejects.toThrow(/give --task for those/u);
+		expect(ports.service.tasks().map((one) => one.id)).toEqual([1, 2]);
+	});
+
 	it("accepts an irreversible question and a review", async () => {
 		const { service, ports } = world();
 		ports.service.newTask({ title: "B" });
@@ -7846,6 +8233,29 @@ describe("a worker from the orchestrator's side: its Issue linked, in its own wo
 		).rejects.toThrow(/is not a clone of one: a code repository is needed/u);
 	});
 
+	it("agent new --task makes its worktree when typed, a slot free or not; only the agent waits (project-items#44)", async () => {
+		for (const free of [true, false]) {
+			const { ports, service } = world();
+			const task = ports.service.newTask({ title: "Fix login" });
+			(ports.orchestrator as { admit?: unknown }).admit = () => free;
+			await viaSocket(service, agentNew(task.id), coordinator);
+			expect(ports.calls.some((one) => one.startsWith("open /src/app"))).toBe(
+				true,
+			);
+			if (free) {
+				expect(ports.calls.some((one) => one.startsWith("create"))).toBe(true);
+				continue;
+			}
+			expect(ports.calls.some((one) => one.startsWith("create"))).toBe(false);
+			const held = ports.service.task(task.id)!.queuedStart!;
+			expect(held.prepared).toEqual({ workspaceId: "wt" });
+			ports.calls = [];
+			await new TellService(ports).runQueued(held);
+			expect(ports.calls.some((one) => one.startsWith("open "))).toBe(false);
+			expect(ports.calls.some((one) => one.startsWith("create wt"))).toBe(true);
+		}
+	});
+
 	it("the queued agent new for such a task is refused too, not carried out", async () => {
 		const { ports, service } = world();
 		const task = ports.service.newTask({ title: "Fix login", links: [ISSUE] });
@@ -8062,6 +8472,29 @@ describe("the session context: live first, its defaults, its rules and its recor
 		});
 	});
 
+	it("task unbind takes an agent that is no longer open, by id or short id", async () => {
+		const { service, ports, a } = world();
+		const names = ["aaaa1111-0000", "aaaa1111"];
+		for (const name of names) {
+			ports.service.bindTask(a.id, ["aaaa1111-0000"]);
+			ports.spaces = ports.spaces.map((one) => ({ ...one, agents: [] }));
+			await viaSocket(
+				service,
+				["task", "unbind", String(a.id), name],
+				coordinator,
+			);
+			expect(ports.service.task(a.id)?.agents).toEqual([]);
+		}
+		// A name the task does not hold is refused as such, never as an unknown agent.
+		await expect(
+			viaSocket(
+				service,
+				["task", "unbind", String(a.id), "zzzz9999"],
+				coordinator,
+			),
+		).rejects.toThrow(/is not bound to %/u);
+	});
+
 	it("a handler's calls resolve to the handler and its delivery's task", () => {
 		const { service } = world();
 		expect(service.sessionContext(HANDLER)).toMatchObject({
@@ -8109,6 +8542,8 @@ describe("the session context: live first, its defaults, its rules and its recor
 			"--option",
 			"(a) 戻す",
 			"--option",
+			"(b) 続ける",
+			"--recommend-option",
 			"(b) 続ける",
 		);
 		expect(raised.message).toMatch(/not on the person's board yet/u);
@@ -8583,26 +9018,49 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 			calls.push(url);
 			return Promise.resolve();
 		};
-		// A question is the person's own here: a leader raises none.
+		(ports as { orchestrator: TellPorts["orchestrator"] }).orchestrator = {
+			...ports.orchestrator,
+			isFork: (id: string) => id === "handler-0000",
+		};
+		// A question is the person's own here: a leader raises none. Done and
+		// drop as a fork asks them: the main leader's need no card read.
 		const run = (args: string[]) =>
 			viaSocket(
 				service,
 				args,
-				args[0] === "escalation" && args[1] === "new" ? undefined : coordinator,
+				args[0] === "escalation" && args[1] === "new"
+					? undefined
+					: args[0] === "task" && (args[1] === "drop" || args[1] === "done")
+						? callerFromOrigin("local\tscratch\thandler-0000")
+						: coordinator,
 			);
 		return { service, ports, calls, run };
 	}
 
+	it("refuses task new when DevHub's adoption made the item's task while its card was being read", async () => {
+		const { ports, run } = onDemand();
+		ports.readCard = (url) => {
+			readBlocked(ports, url);
+			return Promise.resolve();
+		};
+		await expect(
+			run(["task", "new", "--title", "API", "--link", CARD]),
+		).rejects.toThrow(/already linked by %1/u);
+		expect(ports.service.tasks()).toHaveLength(1);
+	});
+
 	it("reads an unread card for a gate, then the gate rule runs on what was read", async () => {
 		const { ports, calls, run } = onDemand();
+		// The card is read while the task is made, and that read must not let
+		// DevHub's own adoption make a task for it first (one per item).
+		ports.items = [];
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		calls.length = 0;
 		ports.readCard = (url) => {
 			calls.push(url);
 			readBlocked(ports, url);
 			return Promise.resolve();
 		};
-		await run(["task", "new", "--title", "API", "--link", CARD]);
-		calls.length = 0;
-		ports.items = [];
 		const made = await run(gate);
 		expect(calls).toEqual([CARD]);
 		expect(made.message).toMatch(/^Made gate=1 /u);
@@ -8742,12 +9200,13 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 	it("task drop refused on a stale reading reads the task's cards again, once, and the new reading decides", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
+		// The card is read while the task is made: the read must not adopt it.
+		await run(["task", "new", "--title", "API", "--link", CARD]);
 		ports.readCard = (url) => {
 			calls.push(url);
 			readBlocked(ports, url);
 			return Promise.resolve();
 		};
-		await run(["task", "new", "--title", "API", "--link", CARD]);
 		calls.length = 0;
 		// GitHub now says someone else's; the cache still says the person's.
 		ports.readCard = (url) => {
@@ -8763,12 +9222,14 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 	it("task drop still refused on the fresh reading stays refused, after one read", async () => {
 		const { ports, calls, run } = onDemand();
 		ports.items = [];
+		// The card is read while the task is made: the read must not adopt it.
+		await run(["task", "new", "--title", "API", "--link", CARD]);
+		readBlocked(ports, CARD);
 		ports.readCard = (url) => {
 			calls.push(url);
 			readBlocked(ports, url);
 			return Promise.resolve();
 		};
-		await run(["task", "new", "--title", "API", "--link", CARD]);
 		calls.length = 0;
 		await expect(run(["task", "drop", "1"])).rejects.toThrow(/外せない/u);
 		expect(calls).toEqual([CARD]);
@@ -8796,11 +9257,8 @@ describe("a card an operation needs, read from GitHub on demand", () => {
 	it("fails with GitHub's reason when the card cannot be read again, instead of the refusal on the old reading", async () => {
 		const { ports, run } = onDemand();
 		ports.items = [];
-		ports.readCard = (url) => {
-			readBlocked(ports, url);
-			return Promise.resolve();
-		};
 		await run(["task", "new", "--title", "API", "--link", CARD]);
+		readBlocked(ports, CARD);
 		ports.readCard = () =>
 			Promise.reject(new Error("GitHub rate limit: 0/5000"));
 		await expect(run(["task", "drop", "1"])).rejects.toThrow(
@@ -8825,7 +9283,35 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 					["task", "new", "--title", "定時の確認", "--ephemeral"],
 					caller,
 				),
-			).rejects.toThrow(/only made in the delivery of a custom timer/u);
+			).rejects.toThrow(/only made while handling a custom timer's delivery/u);
+	});
+
+	it("is made in a timer's fork, and by the main leader in the turn a timer was sent to it itself", async () => {
+		const { service, ports } = world();
+		const timerFork = callerFromOrigin("local\tscratch\thandler-0000");
+		(ports as { orchestrator: TellPorts["orchestrator"] }).orchestrator = {
+			...ports.orchestrator,
+			isFork: (id: string) => id === "handler-0000",
+			forkContext: (id: string) =>
+				id === "handler-0000"
+					? { role: "handler", delivery: "fork-1", timer: true }
+					: undefined,
+		};
+		const line = ["task", "new", "--title", "定時の確認", "--ephemeral"];
+		const forked = await viaSocket(service, line, timerFork);
+		expect(forked.message).toMatch(/^Made %/u);
+		// No fork took the timer: the main leader was sent it itself.
+		ports.service.events.dispatch({
+			type: "timer.elapsed",
+			name: "slack",
+			interval: "1h",
+			source: "settings",
+		});
+		const routed = await viaSocket(service, line, coordinator);
+		expect(routed.message).toMatch(/^Made %/u);
+		expect(ports.service.tasks().filter((one) => one.ephemeral)).toHaveLength(
+			2,
+		);
 	});
 
 	it("raises no escalation, and closes by task done alone", async () => {
@@ -8859,5 +9345,56 @@ describe("an ephemeral task: a custom timer's own scratch work", () => {
 			coordinator,
 		);
 		expect(done.message).toMatch(/^Closed %/u);
+	});
+});
+
+describe("the main leader's housekeeping: task done / task drop without the master's OK", () => {
+	function world() {
+		const { service, ports } = setup();
+		ports.conversations.get("aaaa1111-0000")!.pending = [];
+		ports.service.assign("bbbb2222-0000");
+		(ports as { orchestrator: TellPorts["orchestrator"] }).orchestrator = {
+			...ports.orchestrator,
+			isFork: (id: string) => id === "handler-0000",
+		};
+		return { service, ports };
+	}
+	const fork = callerFromOrigin("local\tscratch\thandler-0000");
+
+	it("closes and drops as the main leader (its subagents share its origin); a fork still needs the review, and the cards for a drop", async () => {
+		const { service, ports } = world();
+		ports.service.newTask({ title: "重複 A" });
+		ports.service.newTask({ title: "重複 B" });
+		ports.service.newTask({
+			title: "C",
+			links: ["https://github.com/acme/app/issues/5"],
+		});
+		await expect(
+			viaSocket(service, ["task", "done", "1"], fork),
+		).rejects.toThrow(/完了報告がない.*メインリーダーに「リーダーへ:」で頼む/u);
+		await expect(
+			viaSocket(service, ["task", "drop", "1"], fork),
+		).rejects.toThrow(/外せない: カードがない/u);
+		// A role claimed in the environment changes nothing: only the live id counts.
+		const claimed = tellCaller(
+			"local\tscratch\thandler-0000",
+			undefined,
+			undefined,
+			"role=router",
+		);
+		await expect(
+			viaSocket(service, ["task", "done", "1"], claimed),
+		).rejects.toThrow(/完了報告がない/u);
+		expect(
+			(await viaSocket(service, ["task", "done", "1"], coordinator)).message,
+		).toMatch(/^Closed %1/u);
+		expect(
+			(await viaSocket(service, ["task", "drop", "2"], coordinator)).message,
+		).toMatch(/^Dropped %2/u);
+		// Open links still refuse a close, the main leader's too.
+		await expect(
+			viaSocket(service, ["task", "done", "3"], coordinator),
+		).rejects.toThrow(/リンクに開いた Issue \/ PR がある/u);
+		expect(ports.service.tasks().map((one) => one.id)).toEqual([3]);
 	});
 });

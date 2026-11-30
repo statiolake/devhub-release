@@ -1,4 +1,5 @@
-import type { LinkedBacklog } from "./githubItems.js";
+import type { BlockedByWrite, LinkedBacklog } from "./githubItems.js";
+import { FORK_CAP } from "./forks.js";
 import { DecisionLog } from "./decisions.js";
 import { ANSWER_SPREAD } from "./events.js";
 import { directEnterMessage, directLeaveMessage } from "./workerMessages.js";
@@ -8,7 +9,10 @@ import {
 	DEFAULT_ORCHESTRATOR,
 	type OrchestratorConfig,
 } from "../../model/orchestratorSettings.js";
-import { TaskStore } from "./taskStore.js";
+import { TASKS_FILE, TaskStore } from "./taskStore.js";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eventLine } from "./events.js";
 import type { ProjectLane } from "../../model/orchestratorSettings.js";
 
@@ -44,7 +48,7 @@ const ISSUE_URL = "https://github.com/acme/app/issues/123";
 const tick = () => new Promise((done) => setTimeout(done, 0));
 
 /**
- * A service, its orchestrator free unless `busy`, its live agents (idle),
+ * A service, its live agents (idle),
  * and what the invariant reads: the board's Issues and each agent's flag.
  */
 function world(
@@ -79,6 +83,12 @@ function world(
 		gateRule?: boolean;
 		/** The on-demand read of one card (`readCards`); absent: none. */
 		readCard?: (url: string) => Promise<unknown>;
+		/** GitHub's blocked-by written (a fake GitHub); absent: never written. */
+		writeBlockedBy?: ConstructorParameters<
+			typeof OrchestratorService
+		>[0]["writeBlockedBy"];
+		/** Why the blockers are not read; absent: they are. */
+		blockedByProblem?: () => string | undefined;
 		/** `[orchestrator.github] blocked_lanes`; a bare name is acme/7's; absent: none. */
 		blockingLanes?: (string | ProjectLane)[];
 		/** `[orchestrator.github] quiet_lanes`; absent: none. */
@@ -120,7 +130,6 @@ function world(
 	/** Each message with who it went to. */
 	const to: { agent: string; text: string }[] = [];
 	const read: [string, number][] = [];
-	const state = { busy: false };
 	const agents: LiveAgent[] = [ORCH, WORKER, OTHER].map((id) => ({
 		id,
 		name: id === ORCH ? "orchestrator" : `agent ${id.slice(0, 2)}`,
@@ -174,6 +183,12 @@ function world(
 				options.quietLanes !== undefined),
 		startProblem: () => undefined,
 		...(options.readCard === undefined ? {} : { readCard: options.readCard }),
+		...(options.writeBlockedBy === undefined
+			? {}
+			: { writeBlockedBy: options.writeBlockedBy }),
+		...(options.blockedByProblem === undefined
+			? {}
+			: { blockedByProblem: options.blockedByProblem }),
 		...(options.forks === undefined ? {} : { forks: options.forks }),
 		deliver: (agent, text) => {
 			to.push({ agent, text });
@@ -197,7 +212,6 @@ function world(
 					relatedEscalations: (_answer, candidates) =>
 						options.related!(candidates),
 				}),
-		busy: () => state.busy,
 		acknowledged: (agentId, id) => read.push([agentId, id]),
 		publish: () => undefined,
 		personMessage: () =>
@@ -344,7 +358,6 @@ function world(
 		sent,
 		to,
 		read,
-		state,
 		clock,
 		status,
 		later,
@@ -424,7 +437,7 @@ describe("a task", () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
-			recommendation: REC,
+			recommendation: { ...REC, option: "承認する" },
 			taskId: task.id,
 			title: "本番DB",
 			markdown: BODY,
@@ -755,12 +768,16 @@ describe("the decision log: the master's decisions only, summarised", () => {
 	it("records the master's answer as summarised by quick_text, and nothing a leader does", async () => {
 		const decisions = DecisionLog.inMemory();
 		const prompts: string[] = [];
+		// The summary comes when the test says: the record is there before it.
+		let reply: (text: string) => void = () => undefined;
 		const run = world({
 			decisions,
 			purposes: { quick_text: ["quick"] },
 			summarize: (prompt) => {
 				prompts.push(prompt);
-				return Promise.resolve("決定: 金曜に出す\n範囲: このタスクだけ");
+				return new Promise<string>((resolve) => {
+					reply = resolve;
+				});
 			},
 		});
 		const task = run.service.newTask({ title: "移行" });
@@ -772,6 +789,18 @@ describe("the decision log: the master's decisions only, summarised", () => {
 			markdown: BODY,
 		});
 		await run.service.answer(one.id, "金曜にして");
+		// Searchable the moment it is said, as written, before its summary.
+		expect(decisions.search({ words: ["金曜にして"] })).toEqual([
+			expect.objectContaining({
+				kind: "answer",
+				escalation: one.id,
+				summarizing: true,
+				text: expect.stringMatching(
+					/^決定 \(マスターの言葉のまま\): 金曜にして/u,
+				),
+			}),
+		]);
+		reply("決定: 金曜に出す\n範囲: このタスクだけ");
 		await tick();
 		expect(prompts).toHaveLength(1);
 		expect(prompts[0]).toContain("金曜にして");
@@ -782,8 +811,12 @@ describe("the decision log: the master's decisions only, summarised", () => {
 				task: task.id,
 				escalation: one.id,
 				text: "決定: 金曜に出す\n範囲: このタスクだけ",
+				words: "金曜にして",
 			}),
 		]);
+		// The summary replaced the record: one record, still found by the words.
+		expect(decisions.search({ words: ["金曜にして"] })).toHaveLength(1);
+		expect(decisions.search()[0]!.summarizing).toBeUndefined();
 	});
 
 	it("keeps the words as written, and says why, when there is no quick_text step or it fails", async () => {
@@ -855,6 +888,35 @@ describe("DevHub's version", () => {
 		expect(line).toContain("1.0 から 1.1 に更新された");
 		expect(line).toContain("「DevHub への要望:」");
 		expect(eventLine({ type: "devhub.init" }, 0)).not.toContain("更新");
+	});
+
+	it("tells the main leader, once, of the tasks split into one per Issue", () => {
+		const dir = mkdtempSync(join(tmpdir(), "split-"));
+		const first = TaskStore.load(dir).store;
+		first.createTask(
+			{ title: "A", links: ["https://github.com/acme/app/issues/1"] },
+			1,
+		);
+		first.flush();
+		const path = join(dir, TASKS_FILE);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as {
+			tasks: { links: string[] }[];
+		};
+		raw.tasks[0]!.links.push("https://github.com/acme/app/issues/2");
+		writeFileSync(path, JSON.stringify(raw));
+		const store = TaskStore.load(dir).store;
+		const run = world({ store });
+		const told = run.to.filter(
+			(one) => one.agent === ORCH && one.text.includes("Issue は 1 つになった"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.text).toContain(
+			"- %1「A」: acme/app#1 のまま。%2 に acme/app#2",
+		);
+		run.service.assign(ORCH);
+		expect(
+			run.to.filter((one) => one.text.includes("Issue は 1 つになった")),
+		).toHaveLength(1);
 	});
 });
 
@@ -1139,6 +1201,11 @@ describe("a task whose links all closed (task.needs_handling: links_closed)", ()
 				},
 			}),
 		];
+		// One Issue per task: a second one is refused, the closed one let go first.
+		expect(() =>
+			run.service.linkTask(task.id, ["https://github.com/acme/app/issues/124"]),
+		).toThrow(/a task links one Issue/u);
+		run.service.unlinkTask(task.id, [ISSUE_URL]);
 		run.service.linkTask(task.id, ["https://github.com/acme/app/issues/124"]);
 		run.later(1_000);
 		run.sent.length = 0;
@@ -2418,10 +2485,19 @@ describe("a task's Issues, on rows of their own", () => {
 				}),
 			],
 		});
-		const task = run.service.newTask({
-			title: "x",
-			links: [ISSUE_URL, "https://github.com/acme/app/issues/77"],
+		const task = run.service.newTask({ title: "x", links: [ISSUE_URL] });
+		const other = run.service.newTask({
+			title: "y",
+			links: ["https://github.com/acme/app/issues/77"],
 		});
+		expect(run.service.taskWire(run.service.task(other.id)!).issues).toEqual([
+			// Not read yet: what its link says.
+			{
+				url: "https://github.com/acme/app/issues/77",
+				repo: "acme/app",
+				number: 77,
+			},
+		]);
 		expect(run.service.taskWire(run.service.task(task.id)!).issues).toEqual([
 			{
 				url: ISSUE_URL,
@@ -2433,12 +2509,6 @@ describe("a task's Issues, on rows of their own", () => {
 				reason: "not_planned",
 				assignees: ["me", "bob"],
 				lanes: ["ほぼ完了"],
-			},
-			// Not read yet: what its link says.
-			{
-				url: "https://github.com/acme/app/issues/77",
-				repo: "acme/app",
-				number: 77,
 			},
 		]);
 	});
@@ -2705,12 +2775,23 @@ describe("a start queued for a slot", () => {
 		await settle();
 		expect(run.service.task(two.id)!.queuedStart).toBeUndefined();
 		run.later(1_000);
-		// Never swallowed: a DevHub bug, raised to the person on the task.
-		const bugs = run.service
-			.escalations()
-			.filter((one) => one.title.startsWith("DevHub の不具合"));
-		expect(bugs.map((one) => one.taskId)).toEqual([two.id]);
-		expect(run.service.taskStates().get(two.id)?.kind).toBe("answer");
+		// Not a bug of DevHub's: nothing is raised to the person's board, the
+		// failure and its reason are the task's, and its handler is told.
+		expect(
+			run.service
+				.escalations()
+				.filter((one) => one.title.startsWith("DevHub の不具合")),
+		).toEqual([]);
+		expect(run.service.task(two.id)!.startFailure).toMatchObject({
+			verb: "agent-new",
+			reason: "no such profile",
+		});
+		expect(run.service.taskStates().get(two.id)?.kind).not.toBe("answer");
+		run.pass(60_000);
+		run.later(0);
+		const told = run.sent.find((one) => one.includes("start_failed"))!;
+		expect(told).toContain("no such profile");
+		expect(told).toContain("引数の誤りではない");
 	});
 
 	it("is kept across a restart, and carried out after it", () => {
@@ -3157,7 +3238,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		prompt,
 	});
 
-	it("raises a queued start that failed to launch, on its task", async () => {
+	it("does not raise a queued start that failed to launch as a DevHub bug: it goes back to its handler with the reason", async () => {
 		const run = world({
 			maxRunning: 1,
 			startQueued: () => Promise.reject(new Error("no such profile")),
@@ -3169,10 +3250,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.service.queueStart(two.id, START("次をやる"));
 		run.service.completeTask(one.id, "済み");
 		await settle();
-		expect(bugs(run).map((bug) => bug.rule)).toEqual([
-			`devhub-bug start_failed %${String(two.id)}`,
-		]);
-		expect(bugs(run)[0]!.question.markdown).toContain("no such profile");
+		expect(bugs(run)).toEqual([]);
+		expect(run.service.task(two.id)!.startFailure?.reason).toBe(
+			"no such profile",
+		);
 	});
 
 	it("is never left in no queue when a handler's act made its waiting line stale and its agent stayed idle", async () => {
@@ -3231,6 +3312,336 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await settle();
 		expect(bugs(run)).toEqual([]);
 		expect(run.service.taskStates().has(task.id)).toBe(true);
+	});
+
+	/** A world whose fork handlers start at once and end when told. */
+	const forkWorld = () => {
+		const started: string[] = [];
+		/** Each fork's first message, by its id. */
+		const firsts = new Map<string, string>();
+		const ends = new Map<string, (summary: string) => void>();
+		const run: ReturnType<typeof world> = world({
+			forks: {
+				problem: () => undefined,
+				start: (request) => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					firsts.set(id, request.text);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					});
+					return Promise.resolve(id);
+				},
+				finished: (id) =>
+					new Promise((resolve) => {
+						ends.set(id, resolve as (summary: string) => void);
+					}),
+				close: () => undefined,
+			},
+		});
+		return { run, started, ends, firsts };
+	};
+
+	it("copies the person's every answer to the main leader, to answer 「了解」, unless it is the addressee", async () => {
+		const { run, started } = forkWorld();
+		const task = run.service.newTask({ title: "A" });
+		run.service.bindTask(task.id, [WORKER]);
+		const copies = () =>
+			run.to
+				.filter(
+					(one) => one.agent === ORCH && one.text.includes("マスターが答えた"),
+				)
+				.map((one) => one.text);
+		// In words, to a fork: the main leader is told who handles it.
+		const words = run.service.raise({
+			recommendation: REC,
+			taskId: task.id,
+			title: "q1",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		await run.service.answer(words.id, "B 案にして");
+		await settle();
+		expect(started.length).toBeGreaterThan(0);
+		expect(copies()).toHaveLength(1);
+		expect(copies()[0]).toMatch(
+			/^\[fork\] [^\n]*「了解」とだけ返す。\n\[fork\] !1: マスターが答えた \(fork が処理する。中継は要らない\): 「B 案にして」$/u,
+		);
+		// The recommendation taken, straight to the member: told too.
+		const yes = run.service.raise({
+			recommendation: REC,
+			taskId: task.id,
+			title: "q2",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		await run.service.answer(yes.id, "はい");
+		await settle();
+		expect(copies()).toHaveLength(2);
+		expect(copies()[1]).toContain("推奨どおり: DevHub が実行し");
+		// No fork took it: the main leader is its addressee, sent it once.
+		const plain = world();
+		const other = plain.service.newTask({ title: "B" });
+		plain.service.bindTask(other.id, [WORKER]);
+		const own = plain.service.raise({
+			recommendation: REC,
+			taskId: other.id,
+			title: "q3",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		await plain.service.answer(own.id, "C 案にして");
+		await settle();
+		const atRouter = plain.to.filter(
+			(one) => one.agent === ORCH && one.text.includes("C 案にして"),
+		);
+		expect(atRouter).toHaveLength(1);
+		expect(atRouter[0]!.text).not.toContain("マスターが答えた");
+	});
+
+	it("keeps a task a handler made its own until its pass ends: no not_blocked to another handler meanwhile", async () => {
+		const { run, started, ends } = forkWorld();
+		run.service.events.dispatch({
+			type: "timer.elapsed",
+			name: "slack",
+			interval: "1h",
+			source: "settings",
+		});
+		await settle();
+		expect(started).toHaveLength(1);
+		expect(run.service.forkContext(started[0]!)).toMatchObject({
+			role: "handler",
+			delivery: "fork-1",
+			timer: true,
+		});
+		run.status(started[0]!, "working");
+		// The fork makes the timer's task; before it gives it an owner...
+		const made = run.service.newTask(
+			{ title: "Slack を読む", ephemeral: true },
+			"fork-1",
+		);
+		await settle();
+		run.later(1_000);
+		await settle();
+		// ...the task is the fork's (確認中), and nothing about it goes elsewhere.
+		expect(run.service.taskStates().get(made.id)?.kind).toBe("checking");
+		expect(started).toHaveLength(1);
+		// The fork's pass ends with the task still ownerless: now it is 放置.
+		run.status(started[0]!, "idle");
+		ends.get(started[0]!)!("済み");
+		await settle();
+		await settle();
+		expect(run.service.taskStates().get(made.id)?.kind).toBe("neglected");
+	});
+
+	it("keeps a task the router made its own until its turn ends; a timer sent to it lets it make an ephemeral one", async () => {
+		const run = world();
+		expect(run.service.routerContext()).toEqual({ role: "router" });
+		run.service.events.dispatch({
+			type: "timer.elapsed",
+			name: "slack",
+			interval: "1h",
+			source: "settings",
+		});
+		await settle();
+		expect(run.service.routerContext()).toEqual({
+			role: "router",
+			timer: true,
+		});
+		run.status(ORCH, "working");
+		const made = run.service.newTask({ title: "Slack を読む" }, "router");
+		const aboutIt = () =>
+			run.to.filter(
+				(one) =>
+					one.agent === ORCH &&
+					one.text.includes("task.needs_handling") &&
+					one.text.includes(`%${String(made.id)}`),
+			);
+		await settle();
+		expect(run.service.taskStates().get(made.id)?.kind).toBe("checking");
+		expect(aboutIt()).toEqual([]);
+		// Its turn ended with the task still ownerless: now it is said.
+		run.status(ORCH, "idle");
+		await settle();
+		expect(aboutIt()).toHaveLength(1);
+		// Its turn on the timer is over: a later turn makes no ephemeral task.
+		expect(run.service.routerContext()).toEqual({ role: "router" });
+	});
+
+	it("says a task's needs_handling once, after the person's direct talk with its agent, not twice in it", async () => {
+		const { run, started, ends, firsts } = forkWorld();
+		const PR = "https://github.com/acme/app/pull/42";
+		const task = run.service.newTask({ title: "API整理", links: [PR] });
+		run.service.bindTask(task.id, [WORKER]);
+		const pull = (unresolved: number, head: string) => {
+			run.invariant.items = [
+				{
+					item: { repo: "acme/app", number: 42, title: "決済", url: PR },
+					kind: "pr",
+					state: "open",
+					assignedToMe: true,
+					projects: [],
+					pull: {
+						number: 42,
+						url: PR,
+						state: "open",
+						review: "none",
+						unresolved,
+						checks: "failing",
+						head,
+						additions: 1,
+						deletions: 1,
+					},
+				},
+			];
+		};
+		const aboutIt = () =>
+			[...firsts.values()].filter((text) =>
+				text.startsWith("[task.needs_handling"),
+			);
+		run.service.setDirect(WORKER, true);
+		// While they talk: the state, then a real change of it (a new head).
+		pull(2, "aaaaaaa");
+		run.later(61_000);
+		await settle();
+		pull(3, "bbbbbbb");
+		run.later(61_000);
+		await settle();
+		expect(aboutIt()).toEqual([]);
+		// The talk over: said once, as it stands now.
+		run.service.setDirect(WORKER, false);
+		run.later(1_000);
+		await settle();
+		for (const id of [...started]) {
+			run.status(id, "working");
+			run.status(id, "idle");
+			ends.get(id)?.("済み");
+		}
+		await settle();
+		run.later(1_000);
+		await settle();
+		const said = aboutIt();
+		expect(said).toHaveLength(1);
+		expect(said[0]).toContain("bbbbbbb");
+	});
+
+	it("takes the person's instruction about a task: a fork handles it, the main leader acknowledges a copy, the log keeps it at once", async () => {
+		const decisions = DecisionLog.inMemory();
+		const started: string[] = [];
+		const firsts: string[] = [];
+		const run: ReturnType<typeof world> = world({
+			decisions,
+			forks: {
+				problem: () => undefined,
+				start: (request) => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					firsts.push(request.text);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					});
+					return Promise.resolve(id);
+				},
+				finished: () => new Promise(() => undefined),
+				close: () => undefined,
+			},
+		});
+		const task = run.service.newTask({ title: "古い移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.instruct(task.id, " このタスクはもう要らない ");
+		expect(decisions.search({ task: task.id })).toEqual([
+			expect.objectContaining({
+				kind: "instruction",
+				words: "このタスクはもう要らない",
+			}),
+		]);
+		await settle();
+		expect(firsts).toHaveLength(1);
+		expect(firsts[0]).toMatch(
+			/^%1「古い移行」へのマスターの指示 \(マスターの決定。[^\n]*\nこのタスクはもう要らない/u,
+		);
+		expect(
+			run.to.filter(
+				(one) =>
+					one.agent === ORCH &&
+					one.text.includes(
+						"[fork] %1: マスターが %1 に指示した (fork が処理する。中継は要らない): 「このタスクはもう要らない」",
+					),
+			),
+		).toHaveLength(1);
+		expect(() => run.service.instruct(99, "x")).toThrow(
+			"%99 is not an open task",
+		);
+		expect(() => run.service.instruct(task.id, "  ")).toThrow(
+			"an instruction needs words",
+		);
+	});
+
+	it("sends the person's instruction to the main leader itself when no fork takes it, once", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "古い移行" });
+		run.service.instruct(task.id, "やめて");
+		await settle();
+		const told = run.to.filter(
+			(one) => one.agent === ORCH && one.text.includes("やめて"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.text).toContain("へのマスターの指示");
+	});
+
+	it("forks a delivery while the router is in a turn of its own", async () => {
+		const { run, started } = forkWorld();
+		run.status(ORCH, "working");
+		run.service.events.dispatch({ type: "custom.a", text: "a" });
+		await settle();
+		expect(started).toHaveLength(1);
+	});
+
+	it("starts the next waiting fork the moment one ends, the router in a turn", async () => {
+		const { run, started, ends } = forkWorld();
+		run.status(ORCH, "working");
+		for (const name of ["a", "b", "c", "d"])
+			run.service.events.dispatch({ type: `custom.${name}`, text: name });
+		await settle();
+		expect(started).toHaveLength(FORK_CAP);
+		run.status(started[0]!, "working");
+		run.status(started[0]!, "idle");
+		ends.get(started[0]!)!("済み");
+		await settle();
+		expect(started).toHaveLength(FORK_CAP + 1);
+	});
+
+	it("forks a pinned task's delivery while the router is in a turn, past the cap, as an ordinary one does", async () => {
+		const { run, started } = forkWorld();
+		run.status(ORCH, "working");
+		for (const name of ["a", "b", "c", "d"])
+			run.service.events.dispatch({ type: `custom.${name}`, text: name });
+		await settle();
+		// The cap is full and "d" waits.
+		expect(started).toHaveLength(FORK_CAP);
+		const pinned = run.service.newTask({ title: "P" });
+		run.service.setPinned(pinned.id, true);
+		run.service.events.dispatch({
+			type: "task.needs_handling",
+			subject: { kind: "task", task: { id: pinned.id, title: "P" } },
+			breach: {
+				clause: "needs_handling",
+				reasons: ["not_blocked"],
+				marks: { not_blocked: 1 },
+			},
+		});
+		await settle();
+		expect(started).toHaveLength(FORK_CAP + 1);
 	});
 
 	it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])(
@@ -3799,7 +4210,7 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		const run = world({ decisions });
 		const task = run.service.newTask({ title: "移行" });
 		const asked = run.service.raise({
-			recommendation: REC,
+			recommendation: { ...REC, option: "進める" },
 			taskId: task.id,
 			title: "進めるか",
 			markdown: BODY,
@@ -4007,7 +4418,7 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		// The router gets the content as a fork's summary line, nothing to relay.
 		const told = sent.filter((one) => one.agent === ORCH);
 		expect(told.map((one) => one.text).join("\n")).toMatch(
-			/\[fork\] !1: マスターが .* に直接答えた[^\n]*夜間にやってください/u,
+			/\[fork\] !1: マスターが答えた \(.* に直接届いている。中継は要らない\)[^\n]*夜間にやってください/u,
 		);
 		await tick();
 		expect(
@@ -4037,6 +4448,37 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			agentId: WORKER,
 			screeningBy: WORKER,
 		});
+		const done = await run.service.answerFor(one.id, "はい", {
+			agentId: ORCH,
+			reason: "決定 12 による",
+		});
+		expect(done.escalation.answer?.by?.kind).toBe("router");
+	});
+
+	it("leaves a question alone while the person has an unsent answer to it", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			recommendation: { ...REC, reversible: true },
+			taskId: task.id,
+			title: "名前を決める",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		run.service.setTyping([one.id]);
+		await expect(
+			run.service.answerFor(one.id, "はい", {
+				agentId: ORCH,
+				reason: "決定 12 による",
+			}),
+		).rejects.toThrow(/unsent draft/);
+		expect(() => run.service.withdraw(one.id, undefined)).toThrow(
+			/unsent draft/,
+		);
+		expect(run.service.escalation(one.id)).toBeDefined();
+		// The draft sent or cleared: the lock goes with it.
+		run.service.setTyping([]);
 		const done = await run.service.answerFor(one.id, "はい", {
 			agentId: ORCH,
 			reason: "決定 12 による",
@@ -4224,7 +4666,10 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 	it("does not say blocked_no_gate while a task before it is not done", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
 		const before = run.service.newTask({ title: "A" });
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		// The one task of the item is the one DevHub adopted it into.
+		const task = run.service
+			.tasks()
+			.find((one) => one.links.includes(ISSUE_URL))!;
 		run.service.addEdges([{ from: taskRef(before.id), to: taskRef(task.id) }]);
 		run.later(61_000);
 		expect(lines(run, task.id)).not.toContain("blocked_no_gate");
@@ -4596,10 +5041,7 @@ describe("cards unread for DevHub's own limits", () => {
 		const run = world({ items: [] });
 		// The unread card's own task carries the escalation; the other is free.
 		run.service.newTask({ title: "未読だけ", links: [OTHER] });
-		const task = run.service.newTask({
-			title: "API整理",
-			links: [ISSUE_URL, OTHER],
-		});
+		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
 		run.invariant.items = [issue()];
 		run.invariant.unread = backlog();
 		run.later(61_000);
@@ -4755,5 +5197,237 @@ describe("before GitHub's first complete pass", () => {
 		run.invariant.cards = [issue()];
 		for (let pass = 0; pass < 3; pass += 1) run.later(61_000);
 		expect(run.service.tasks()).toEqual([]);
+	});
+});
+
+describe("adopting items: one task per item", () => {
+	it("makes one task for an item however many times it is read, and none beside a task that links it unread", () => {
+		const run = world({ items: [issue(), issue()] });
+		run.later(1_000);
+		run.later(1_000);
+		expect(run.service.tasks()).toHaveLength(1);
+		// An item a task links whose card is not read yet is that task's.
+		const other = "https://github.com/acme/app/issues/456";
+		run.service.newTask({ title: "手で作った", links: [other] });
+		run.invariant.items = [
+			issue(),
+			issue({
+				item: { repo: "acme/app", number: 456, title: "x", url: other },
+			}),
+		];
+		run.later(1_000);
+		expect(run.service.tasks()).toHaveLength(2);
+	});
+
+	it("makes n tasks for n unowned items in one reading, however the commits re-read the invariant", () => {
+		const url = (n: number) =>
+			`https://github.com/acme/app/issues/${String(n)}`;
+		const item = (n: number) =>
+			issue({
+				item: {
+					repo: "acme/app",
+					number: n,
+					title: `t${String(n)}`,
+					url: url(n),
+				},
+			});
+		const run = world({ items: [] });
+		run.invariant.items = [item(201), item(202), item(203), item(204)];
+		run.later(1_000);
+		const links = run.service.tasks().map((one) => one.links.join());
+		expect(links.toSorted()).toEqual([201, 202, 203, 204].map(url));
+	});
+
+	it("refuses task new for an item an open task has, naming it", () => {
+		const run = world({ items: [] });
+		run.service.newTask({ title: "A", links: [ISSUE_URL] });
+		expect(() =>
+			run.service.newTask({ title: "B", links: [ISSUE_URL] }),
+		).toThrow(/already linked by %/u);
+	});
+});
+
+describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
+	const A = "https://github.com/acme/app/issues/1";
+	const B = "https://github.com/acme/app/issues/2";
+	const C = "https://github.com/acme/lib/issues/3";
+	const read = (
+		url: string,
+		number: number,
+		blockedBy: ItemFacts["blockedBy"],
+	): ItemFacts =>
+		issue({
+			item: { repo: "acme/app", number, title: `#${String(number)}`, url },
+			nodeId: `N${String(number)}`,
+			...(blockedBy === undefined ? {} : { blockedBy }),
+		});
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+	function fakeGitHub() {
+		const writes: BlockedByWrite[][] = [];
+		const refuse = new Set<string>();
+		return {
+			writes,
+			refuse,
+			writeBlockedBy: (changes: readonly BlockedByWrite[]) => {
+				writes.push([...changes]);
+				return Promise.resolve(
+					changes.flatMap((one, at) =>
+						refuse.has(one.blockingIssueId)
+							? [{ at, reason: "no permission" }]
+							: [],
+					),
+				);
+			},
+		};
+	}
+
+	it("imports GitHub's blocker as an edge, and a blocker with no task as a task before it, in one change", async () => {
+		const gh = fakeGitHub();
+		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
+		const a = run.service.newTask({ title: "A", links: [A] });
+		const b = run.service.newTask({ title: "B", links: [B] });
+		run.invariant.items = [
+			read(A, 1, [
+				{ id: "N2", url: B, open: true },
+				{ id: "N3", url: C, title: "lib を直す", open: true },
+			]),
+			read(B, 2, []),
+		];
+		run.later(1_000);
+		run.service.githubPolled();
+		const tasks = run.service.taskWires();
+		const made = tasks.find((one) => one.links.includes(C))!;
+		expect(made.title).toBe("lib を直す");
+		const after = tasks
+			.find((one) => one.id === a.id)!
+			.plan.after.map((one) => one.ref)
+			.sort();
+		expect(after).toEqual([`t${String(b.id)}`, `t${String(made.id)}`].sort());
+		// Just above the task it blocks.
+		expect(run.service.task(made.id)!.priority).toBeGreaterThan(
+			run.service.task(a.id)!.priority!,
+		);
+		expect(gh.writes).toEqual([]);
+		expect(
+			run.to.some(
+				(one) => one.agent === ORCH && one.text.includes("依存の GitHub 同期"),
+			),
+		).toBe(true);
+		// Read again: nothing more to do.
+		run.service.githubPolled();
+		await settle();
+		expect(run.service.taskWires()).toHaveLength(tasks.length);
+		expect(gh.writes).toEqual([]);
+	});
+
+	it("writes DevHub's edge to GitHub; a removal crosses only once both had it; no ping-pong", async () => {
+		const gh = fakeGitHub();
+		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
+		const a = run.service.newTask({ title: "A", links: [A] });
+		const b = run.service.newTask({ title: "B", links: [B] });
+		run.service.addEdges([{ from: taskRef(b.id), to: taskRef(a.id) }]);
+		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
+		run.later(1_000);
+		run.service.githubPolled();
+		await settle();
+		expect(gh.writes).toEqual([
+			[{ kind: "add", issueId: "N1", blockingIssueId: "N2" }],
+		]);
+		// GitHub not read back yet: its old answer changes nothing, however
+		// many readings give it (settling until the write shows).
+		for (let poll = 0; poll < 6; poll++) run.service.githubPolled();
+		await settle();
+		const after = () =>
+			run.service
+				.taskWires()
+				.find((one) => one.id === a.id)!
+				.plan.after.map((one) => one.ref);
+		expect(after()).toEqual([`t${String(b.id)}`]);
+		expect(gh.writes).toHaveLength(1);
+		// GitHub has it now: agreed.
+		run.invariant.items = [
+			read(A, 1, [{ id: "N2", url: B, open: true }]),
+			read(B, 2, []),
+		];
+		run.service.githubPolled();
+		await settle();
+		expect(gh.writes).toHaveLength(1);
+		// Taken off on GitHub: the edge goes, and nothing is written.
+		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
+		run.service.githubPolled();
+		await settle();
+		expect(after()).toEqual([]);
+		expect(gh.writes).toHaveLength(1);
+	});
+
+	it("takes a pair off GitHub when DevHub takes the edge off; says a refused write once, never as an escalation", async () => {
+		const gh = fakeGitHub();
+		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
+		const a = run.service.newTask({ title: "A", links: [A] });
+		const b = run.service.newTask({ title: "B", links: [B] });
+		run.invariant.items = [
+			read(A, 1, [{ id: "N2", url: B, open: true }]),
+			read(B, 2, []),
+		];
+		run.later(1_000);
+		run.service.githubPolled();
+		await settle();
+		run.service.editEdges({
+			add: [],
+			remove: [{ from: taskRef(b.id), to: taskRef(a.id) }],
+		});
+		gh.refuse.add("N2");
+		run.service.githubPolled();
+		await settle();
+		expect(gh.writes).toEqual([
+			[{ kind: "remove", issueId: "N1", blockingIssueId: "N2" }],
+		]);
+		const told = () =>
+			run.to.filter((one) => one.text.includes("消せなかった")).length;
+		expect(told()).toBe(1);
+		// Not tried again within the hour, not said again, not imported back.
+		run.service.githubPolled();
+		run.service.githubPolled();
+		await settle();
+		expect(gh.writes).toHaveLength(1);
+		expect(told()).toBe(1);
+		expect(
+			run.service.taskWires().find((one) => one.id === a.id)!.plan.after,
+		).toEqual([]);
+		expect(run.service.escalations()).toEqual([]);
+	});
+
+	it("does not make a blocker's task again once it was dropped, while GitHub keeps the pair", async () => {
+		const gh = fakeGitHub();
+		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
+		run.service.newTask({ title: "A", links: [A] });
+		run.invariant.items = [
+			read(A, 1, [{ id: "N3", url: C, title: "lib", open: true }]),
+		];
+		run.later(1_000);
+		run.service.githubPolled();
+		const made = run.service.taskWires().find((one) => one.links.includes(C))!;
+		run.service.dropTask(made.id, true);
+		run.service.githubPolled();
+		run.service.githubPolled();
+		await settle();
+		expect(run.service.taskWires().some((one) => one.links.includes(C))).toBe(
+			false,
+		);
+		expect(gh.writes).toEqual([]);
+	});
+
+	it("says once when GitHub refused the blockers' field, and syncs nothing", () => {
+		const run = world({
+			items: [],
+			blockedByProblem: () => "GitHub refused an Issue's blockedBy",
+		});
+		run.later(1_000);
+		run.service.githubPolled();
+		run.service.githubPolled();
+		expect(
+			run.to.filter((one) => one.text.includes("refused an Issue's blockedBy")),
+		).toHaveLength(1);
 	});
 });

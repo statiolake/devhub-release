@@ -38,6 +38,7 @@
  * turns neglect into one rule-based escalation, never into repetition.
  */
 
+import { linkNamesItem } from "../../model/github.js";
 import type { CardClass, CardsState } from "../../model/cardTree.js";
 import { agentAtWork } from "../../model/domain.js";
 import { injected } from "../../model/injectedTexts.js";
@@ -79,6 +80,32 @@ export interface PlanNeed {
  * invariant reads it only to leave the person's own work out.
  */
 export const ISSUE_LINK_KEY = "issue";
+
+/**
+ * Why an agent may not be started on `item`: one is on it already. The one
+ * rule every start reads — the window's Assign Issue, `issue assign`,
+ * `agent new --task` and a start held for a slot being carried out — so they
+ * refuse in the same words, in their validation step, before anything is made.
+ * `undefined`: nobody is on it.
+ */
+export function startRefusal(
+	agents: readonly {
+		readonly name: string;
+		readonly meta?: Readonly<Record<string, string>>;
+	}[],
+	item: {
+		readonly owner: string;
+		readonly repository: string;
+		readonly number: number;
+	},
+): string | undefined {
+	const running = agents.find((agent) =>
+		linkNamesItem(agent.meta?.[ISSUE_LINK_KEY], item),
+	);
+	return running === undefined
+		? undefined
+		: `${item.owner}/${item.repository}#${String(item.number)} already has an agent (${running.name}). Go to it, or stop it first.`;
+}
 
 /** A pull request's state, as `status` gives it. */
 export interface PullFacts {
@@ -143,6 +170,18 @@ export interface ItemFacts {
 	 * closes it (the open one, else the latest).
 	 */
 	readonly pull?: PullFacts;
+	/** Its GitHub node id: what a write about it names. */
+	readonly nodeId?: string;
+	/**
+	 * An Issue's blockers (GitHub's "blocked by"), when GitHub gave them in
+	 * full (`ReadItem.blockedBy`): what the dependency sync reads.
+	 */
+	readonly blockedBy?: readonly {
+		readonly id: string;
+		readonly url: string;
+		readonly title?: string;
+		readonly open: boolean;
+	}[];
 }
 
 export interface InvariantAgent {
@@ -192,6 +231,8 @@ export interface InvariantTask {
 	 * its own `task.needs_handling` line: 確認中.
 	 */
 	readonly handling?: boolean;
+	/** A handler made it and is still at it (`TaskStateFacts.made`). */
+	readonly made?: boolean;
 	/**
 	 * Its first delivery's place in the event queue, other than its own
 	 * `task.needs_handling` line: 確認待ち.
@@ -216,6 +257,10 @@ export interface InvariantTask {
 	 * (`links_closed`): which closed, in words.
 	 */
 	readonly linksClosed?: string;
+	/**
+	 * A start held for it failed to launch (`start_failed`): why, in words.
+	 */
+	readonly startFailed?: string;
 	/**
 	 * Its cards (`model/cardTree.ts`): the lane set by key, each card's class
 	 * (undefined: not read), and its standing from them. Absent: none read
@@ -449,6 +494,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			done: false,
 			atWork: task.atWork ?? on.some(atWork),
 			handling: task.handling === true,
+			made: task.made === true,
 			answer: task.status === "answer",
 			...(task.startOrder === undefined ? {} : { startOrder: task.startOrder }),
 			...(task.eventOrder === undefined ? {} : { eventOrder: task.eventOrder }),
@@ -591,7 +637,15 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				`${task.linksClosed}: このタスクがリンクしたものがこれですべて閉じた`,
 			);
 			resolve.push(
-				`links_closed: task show ${id} で確かめ、終わっていれば task done ${id} --note "<結果>"、対象が変わったなら task link / task unlink、続きがあるなら Issue に起票して (gh issue create) task link ${id} <URL>。解決: 完了するか、開いた Issue / PR がリンクされる`,
+				`links_closed: task show ${id} で確かめ、終わっていれば task done ${id} --note "<結果>"、対象が変わったなら task link / task unlink、続きがあるなら Issue に起票して (gh issue create) task link ${id} <URL> (Issue はタスクに 1 つ: もうあれば task new --link <URL> で続きのタスクにする)。解決: 完了するか、開いた Issue / PR がリンクされる`,
+			);
+		}
+		if (task.startFailed !== undefined) {
+			reasons.push("start_failed");
+			marks["start_failed"] = 1;
+			onset.push(`預けた起動が失敗した: ${task.startFailed}`);
+			resolve.push(
+				`start_failed: 預けた起動は枠が空いて実行したときに失敗した。引数の誤りではない (引数は預けたときに確かめてある)。理由を読み、プロセスの起動の失敗なら同じ起動をもう一度頼み、外の状況が変わった (Workspace が閉じたなど) なら状況に合わせて頼み直す。解決: 新しい起動が預けられるか、担当エージェントが付くか、タスクが完了する`,
 			);
 		}
 		if (task.blockedNoGate === true) {
@@ -744,7 +798,6 @@ export interface NeedsActionView {
 }
 
 export interface InvariantWatchPorts {
-	readonly dispatch: (event: OrchestratorEvent) => void;
 	readonly now: () => number;
 }
 

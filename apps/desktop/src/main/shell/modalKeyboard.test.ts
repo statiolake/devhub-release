@@ -203,4 +203,43 @@ describe("the keyboard while a sheet stands", () => {
 
 		expect(restored).toBe(1);
 	});
+
+	it("redraws a watched sheet in place, the same sheet, and says when it goes however it goes", () => {
+		const review = (folder: string) => ({
+			kind: "trust-review" as const,
+			review: {
+				batchId: "b",
+				entries: [
+					{
+						item: {
+							kind: "unit" as const,
+							key: folder,
+							unit: {
+								kind: "folder" as const,
+								machine: "local" as const,
+								path: folder,
+								reason: "not-a-repository" as const,
+							},
+							folder,
+							realFolder: folder,
+							ancestors: [],
+						},
+						requesters: ["x"],
+					},
+				],
+			},
+		});
+		let closed = 0;
+		const id = modals.openWatched(review("/a"), () => {
+			closed += 1;
+		});
+		modals.updateModal(id, review("/b"));
+		expect(modals.openModals()).toEqual([{ id, request: review("/b") }]);
+		expect(closed).toBe(0);
+		modals.closeModal(id);
+		expect(closed).toBe(1);
+		expect(() => {
+			modals.updateModal(id, review("/c"));
+		}).toThrow(/no open modal/);
+	});
 });

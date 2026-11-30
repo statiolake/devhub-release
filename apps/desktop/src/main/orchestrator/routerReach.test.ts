@@ -38,7 +38,6 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 	const forks = new ForkPool({
 		enabled: () => true,
 		problem: () => undefined,
-		busy: () => false,
 		purposeFor: (events) => deliveryPurpose(events.map((event) => event.type)),
 		start: (request) => {
 			started.push(request);

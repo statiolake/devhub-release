@@ -22,6 +22,7 @@
  */
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -59,7 +60,6 @@ export const FAKE_AGENT = fileURLToPath(
 export const TEST_POLL = { pollTenths: 1 } as const;
 
 const scratch: string[] = [];
-const hosts: ChildProcess[] = [];
 
 function stateDirectory(): string {
 	mkdirSync(SCRATCH_ROOT, { recursive: true });
@@ -81,11 +81,7 @@ function startHost(
 ): ChildProcess {
 	const [file = "", ...args] = cli;
 	const command = hostSessionCommand(directory, { file, args, env: {} });
-	const host = spawn(command.file, [...command.args], {
-		stdio: "ignore",
-		detached: true,
-	});
-	hosts.push(host);
+	const host = spawnHostGroup(command.file, command.args, {});
 	return host;
 }
 
@@ -95,16 +91,7 @@ function hangUp(host: ChildProcess): void {
 }
 
 afterEach(() => {
-	for (const host of hosts.splice(0)) {
-		if (host.exitCode === null && host.signalCode === null) {
-			try {
-				process.kill(-(host.pid as number), "SIGKILL");
-			} catch {
-				// Not a swallow: the group is already gone, which is the state
-				// the teardown exists to reach.
-			}
-		}
-	}
+	reapHostGroups();
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}

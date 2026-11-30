@@ -5,7 +5,7 @@
  * a second DevHub attaching to what the first left.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,6 @@ const FAKE_AGENT = fileURLToPath(
 );
 
 const scratch: string[] = [];
-const hosts: ChildProcess[] = [];
 
 function stateDirectory(): string {
 	mkdirSync(SCRATCH_ROOT, { recursive: true });
@@ -50,12 +49,7 @@ function stateDirectory(): string {
 }
 
 afterEach(() => {
-	for (const host of hosts.splice(0)) {
-		if (host.exitCode === null && host.signalCode === null) {
-			// The whole group: the host and the CLI beside it.
-			process.kill(-(host.pid as number), "SIGKILL");
-		}
-	}
+	reapHostGroups();
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -77,9 +71,7 @@ describe("rewinding through a real host", () => {
 			env: new Map<string, string>(),
 		} as const;
 		const command = hostSessionCommand(directory, guiAgentCli(profile));
-		const host = spawn(command.file, [...command.args], {
-			stdio: "ignore",
-			detached: true,
+		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
 				FAKE_AGENT_SCRIPT: join(FIXTURES, "claude-rewind.first.ndjson"),
@@ -89,7 +81,6 @@ describe("rewinding through a real host", () => {
 				),
 			},
 		});
-		hosts.push(host);
 
 		const texts = (conversation: AgentConversation) =>
 			conversation

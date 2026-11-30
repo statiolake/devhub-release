@@ -53,7 +53,9 @@ import {
   AVAILABLE,
   sshHost,
   workspaceLocation,
+  containerAttachment,
   type AgentControlState,
+  type ContainerAttachment,
   type DiagnosticCode,
   type AgentPresentation,
   type AgentProfileKind,
@@ -237,8 +239,20 @@ import { decodeSessionNames, type SessionNameRecord } from "./sessionNames.js";
  * (`migrateToVersion13`) — the setting it was an offset from is not in this
  * file. The bump is for the other direction: a version-12 DevHub would refuse
  * a file with no `zoom_offset` in it as corrupt, or read a percent as pixels.
+ *
+ * Version 14 is `workspaces[].container`: the container attached to a
+ * Workspace as its toolchain (`Workspace.container`,
+ * `docs/container-workspaces.md`), named by what survives a rebuild — `ref`
+ * by `name`, by Compose `project` and `service`, or by `devcontainer`
+ * `config_file` — with the `user` to run as and the `started_id` DevHub
+ * started. The Workspace is still its folder: `location` and the key are
+ * unchanged, so nothing older needs migrating, and a version-13 file loads
+ * with no container anywhere. The bump is for the other direction: a
+ * version-13 DevHub would drop the key on its next save and with it the
+ * attachment, without a word; with the bump it says the file is from a newer
+ * DevHub and leaves it alone.
  */
-export const STATE_SCHEMA_VERSION = 13;
+export const STATE_SCHEMA_VERSION = 14;
 export { SIDEBAR_DEFAULT_WIDTH };
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -519,6 +533,19 @@ export type WorkspaceLocationRecord =
   | { kind: "local" }
   | { kind: "ssh"; host: string };
 
+/**
+ * A Workspace's container (`Workspace.container`), as the file spells it.
+ * See version 14.
+ */
+export interface ContainerAttachmentRecord {
+  ref:
+    | { by: "name"; name: string }
+    | { by: "compose"; project: string; service: string }
+    | { by: "devcontainer"; config_file: string };
+  user?: string;
+  started_id?: string;
+}
+
 export interface WorkspaceStateRecord {
   workspace_id: string;
   selected_path: string;
@@ -562,6 +589,8 @@ export interface WorkspaceStateRecord {
   managed?: boolean;
   /** The person opened it (`Workspace.pinned`); absent is not. */
   pinned?: boolean;
+  /** Its toolchain's container (`Workspace.container`); absent: none. See version 14. */
+  container?: ContainerAttachmentRecord;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
   /** Its right area is on ブラウザ, レビュー or エディタ (`model/sideArea.ts`); absent: ターミナル. */
@@ -997,6 +1026,14 @@ function validateWorkspaceRecord(
     decodeWorkspaceLocation(`${where}.location`, record.location);
   }
   decodeLifecycle(`${where}.lifecycle`, record.lifecycle);
+  if (record.container !== undefined) {
+    const container = record.container;
+    refuseRecord(`workspace ${record.workspace_id}'s container`, () =>
+      containerAttachmentFromRecord(
+        decodeContainerAttachment(`${where}.container`, container),
+      ),
+    );
+  }
   decodeArray(`${where}.agents`, record.agents);
   validateUuid(`${where}.workspace_id`, record.workspace_id);
   validateAbsolutePath(`${where}.selected_path`, record.selected_path);
@@ -1396,6 +1433,14 @@ export function hydrateModel(
     );
     workspace.setManaged(record.managed === true);
     workspace.setPinned(record.pinned === true);
+    if (record.container !== undefined) {
+      const container = record.container;
+      workspace.setContainer(
+        refuseRecord(`${where}'s container`, () =>
+          containerAttachmentFromRecord(container),
+        ),
+      );
+    }
     return { record, where, workspace };
   });
   const scratch =
@@ -1609,6 +1654,9 @@ export function stateFromSnapshot(
       last_agent_id: workspace.lastAgentId,
       ...(workspace.managed ? { managed: true } : {}),
       ...(workspace.pinned ? { pinned: true } : {}),
+      ...(workspace.container === undefined
+        ? {}
+        : { container: containerAttachmentRecord(workspace.container) }),
       ...(workspace.sideTab === "terminal"
         ? {}
         : { side_tab: workspace.sideTab }),
@@ -1971,6 +2019,79 @@ function decodeUnread(where: string, value: unknown): UnreadReason | boolean {
   return decodeMember(where, value, AGENT_STATUSES);
 }
 
+/** A container attachment, as the file spells it. */
+function containerAttachmentRecord(
+  attachment: ContainerAttachment,
+): ContainerAttachmentRecord {
+  const ref = attachment.ref;
+  return {
+    ref:
+      ref.by === "devcontainer"
+        ? { by: "devcontainer", config_file: ref.configFile }
+        : { ...ref },
+    ...(attachment.user === undefined ? {} : { user: attachment.user }),
+    ...(attachment.startedId === undefined
+      ? {}
+      : { started_id: attachment.startedId }),
+  };
+}
+
+/** The inverse of `containerAttachmentRecord`, checked by the domain. */
+function containerAttachmentFromRecord(
+  record: ContainerAttachmentRecord,
+): ContainerAttachment {
+  const ref = record.ref;
+  return containerAttachment({
+    ref:
+      ref.by === "devcontainer"
+        ? { by: "devcontainer", configFile: ref.config_file }
+        : ref,
+    user: record.user,
+    startedId: record.started_id,
+  });
+}
+
+const CONTAINER_REF_KINDS = ["name", "compose", "devcontainer"] as const;
+
+function decodeContainerAttachment(
+  where: string,
+  value: unknown,
+): ContainerAttachmentRecord {
+  const object = decodeObject(where, value);
+  const refWhere = `${where}.ref`;
+  const refObject = decodeObject(refWhere, object["ref"]);
+  const by = decodeMember(
+    `${refWhere}.by`,
+    refObject["by"],
+    CONTAINER_REF_KINDS,
+  );
+  const field = (key: string): string =>
+    decodeString(`${refWhere}.${key}`, refObject[key]);
+  let ref: ContainerAttachmentRecord["ref"];
+  switch (by) {
+    case "name":
+      ref = { by, name: field("name") };
+      break;
+    case "compose":
+      ref = { by, project: field("project"), service: field("service") };
+      break;
+    case "devcontainer":
+      ref = { by, config_file: field("config_file") };
+      break;
+  }
+  const user = decodeOptional(object["user"], (entry) =>
+    decodeString(`${where}.user`, entry),
+  );
+  const startedId = decodeOptional(object["started_id"], (entry) =>
+    decodeString(`${where}.started_id`, entry),
+  );
+  return {
+    ref,
+    ...(user === undefined ? {} : { user }),
+    ...(startedId === undefined ? {} : { started_id: startedId }),
+  };
+}
+
 /** The place, as the file spells it. The path travels in `canonical_path`. */
 function locationRecord(location: WorkspaceLocation): WorkspaceLocationRecord {
   switch (location.kind) {
@@ -2130,6 +2251,17 @@ function decodeWorkspaceRecord(
     ...(object["managed"] === undefined
       ? {}
       : { managed: decodeBoolean(at("managed"), object["managed"]) }),
+    ...(object["pinned"] === undefined
+      ? {}
+      : { pinned: decodeBoolean(at("pinned"), object["pinned"]) }),
+    ...(object["container"] === undefined
+      ? {}
+      : {
+          container: decodeContainerAttachment(
+            at("container"),
+            object["container"],
+          ),
+        }),
     lifecycle: decodeLifecycle(at("lifecycle"), object["lifecycle"]),
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),

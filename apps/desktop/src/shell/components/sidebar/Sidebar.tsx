@@ -809,9 +809,6 @@ function AgentRowItem({
             <span className="row-text">
               <span className="row-label">{leading}</span>
               {naming ? <span className="row-name">{naming}</span> : null}
-              {model === undefined ? null : (
-                <span className="row-model">{model}</span>
-              )}
               {agent.billing === "api" ? (
                 <span
                   className="row-model billing-tag"
@@ -827,6 +824,11 @@ function AgentRowItem({
                 >
                   {agent.account}
                 </span>
+              )}
+              {/* After the tags above: the line keeps only what fits whole,
+                  and which account is paying matters more than the model. */}
+              {model === undefined ? null : (
+                <span className="row-model">{model}</span>
               )}
               {note ? <span className="row-note">{note}</span> : null}
             </span>

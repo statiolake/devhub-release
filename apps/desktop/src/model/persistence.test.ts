@@ -6,6 +6,7 @@ import {
   AgentProfile,
   agentId,
   agentProfileId,
+  containerAttachment,
   displayPath,
   Workspace,
   workspaceId,
@@ -2149,5 +2150,136 @@ describe("what was closed, across a restart", () => {
     expect(load.metadata.origin).toBe("primary");
     expect(load.state.recently_closed).toEqual([closedAgent]);
     removeScratchDir(directory);
+  });
+});
+
+describe("a Workspace's container across a restart", () => {
+  const attachments = [
+    containerAttachment({ ref: { by: "name", name: "api-dev" } }),
+    containerAttachment({
+      ref: { by: "compose", project: "api", service: "app" },
+      user: "node",
+    }),
+    containerAttachment({
+      ref: {
+        by: "devcontainer",
+        configFile: "/dev/b/.devcontainer/devcontainer.json",
+      },
+      user: "1000:1000",
+      startedId: "0123456789abcdef0123",
+    }),
+  ];
+
+  it.each(attachments.map((attachment) => [attachment.ref.by, attachment]))(
+    "round-trips a container attached by %s, through the file",
+    async (_by, attachment) => {
+      const model = populatedModel();
+      expect(
+        "container" in stateFromSnapshot(model.snapshot()).workspaces[1],
+      ).toBe(false);
+      expect(model.workspace(WS_B)?.setContainer(attachment)).toBe(true);
+      expect(model.workspace(WS_B)?.setContainer(attachment)).toBe(false);
+      const directory = makeScratchDir("state");
+      const store = new JsonStateStore(join(directory, "state.json"));
+      await store.saveState(stateFromSnapshot(model.snapshot()));
+      const written = JSON.parse(
+        await readFile(join(directory, "state.json"), "utf8"),
+      ) as { workspaces: Record<string, unknown>[] };
+      expect(written.workspaces[1]?.["container"]).toMatchObject({
+        ref: { by: attachment.ref.by },
+      });
+      const load = await store.loadState();
+      removeScratchDir(directory);
+      expect(load.metadata.origin).toBe("primary");
+      const restored = hydrateModel(load.state, [codex], today()).snapshot();
+      expect(restored.workspaces[1]?.container).toEqual(attachment);
+      expect(restored.workspaces[1]?.key).toBe("/dev/b");
+      expect(restored.workspaces[0]?.container).toBeUndefined();
+    },
+  );
+
+  it("spells the file's keys in snake case", () => {
+    const model = populatedModel();
+    model.workspace(WS_B)?.setContainer(attachments[2]);
+    expect(
+      stateFromSnapshot(model.snapshot()).workspaces[1]?.container,
+    ).toEqual({
+      ref: {
+        by: "devcontainer",
+        config_file: "/dev/b/.devcontainer/devcontainer.json",
+      },
+      user: "1000:1000",
+      started_id: "0123456789abcdef0123",
+    });
+  });
+
+  it("loads a version-13 file, which has no container anywhere", async () => {
+    const document = JSON.parse(
+      JSON.stringify(stateFromSnapshot(populatedModel().snapshot())),
+    ) as Record<string, unknown>;
+    document["schema_version"] = 13;
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const load = await new JsonStateStore(path).loadState();
+    removeScratchDir(directory);
+    expect(load.metadata.origin).toBe("primary");
+    expect(load.metadata.migrated).toBe(true);
+    expect(load.state.schema_version).toBe(STATE_SCHEMA_VERSION);
+    expect(
+      hydrateModel(load.state, [codex], today())
+        .snapshot()
+        .workspaces.map((workspace) => workspace.container),
+    ).toEqual([undefined, undefined]);
+  });
+
+  it("refuses a file from a DevHub newer than this one, as newer and not corrupt", async () => {
+    // What a version-13 DevHub does with this build's files, one version on.
+    const document = JSON.parse(JSON.stringify(freshState())) as Record<
+      string,
+      unknown
+    >;
+    document["schema_version"] = STATE_SCHEMA_VERSION + 1;
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    await writeFile(path, JSON.stringify(document), { mode: 0o600 });
+    const error = await new JsonStateStore(path).loadState().then(
+      () => undefined,
+      (failure: unknown) => failure,
+    );
+    removeScratchDir(directory);
+    expect(error).toBeInstanceOf(StateError);
+    expect((error as StateError).code).toBe("STATE_NEWER_VERSION");
+  });
+
+  it.each([
+    [{ ref: { by: "name", name: "-bad name" } }],
+    [{ ref: { by: "devcontainer", config_file: "relative.json" } }],
+    [{ ref: { by: "compose", project: "api" } }],
+    [{ ref: { by: "id", id: "0123456789ab" } }],
+    [{ ref: { by: "name", name: "api" }, started_id: "not-hex" }],
+    [{ ref: { by: "name", name: "api" }, user: "a b" }],
+  ])("refuses a container record that does not read: %j", (container) => {
+    const state = stateFromSnapshot(populatedModel().snapshot());
+    (state.workspaces[1] as unknown as Record<string, unknown>)["container"] =
+      container;
+    expect(() => hydrateModel(state, [codex], today())).toThrow(StateError);
+  });
+});
+
+describe("a pinned Workspace across a restart", () => {
+  it("keeps the pin through the file", async () => {
+    const model = populatedModel();
+    model.workspace(WS_B)?.setPinned(true);
+    const directory = makeScratchDir("state");
+    const store = new JsonStateStore(join(directory, "state.json"));
+    await store.saveState(stateFromSnapshot(model.snapshot()));
+    const load = await store.loadState();
+    removeScratchDir(directory);
+    expect(
+      hydrateModel(load.state, [codex], today())
+        .snapshot()
+        .workspaces.map((workspace) => workspace.pinned),
+    ).toEqual([false, true]);
   });
 });

@@ -10,9 +10,10 @@
  * Each is copied into the escalation's own folder,
  * `<userData>/devhub/escalations/<id>/`, beside the pictures its body names
  * (`escalationFiles.ts`), when the escalation is raised or asked again, and
- * the entry's Markdown gains a `## 添付` section pointing at the copies — so
- * the board draws them with the thread's own renderer (and its lightbox),
- * and `escalation show` lists them.
+ * the entry's Markdown points at the copies — where the body names a picture
+ * by its file name (`![alt](shot.png)`), there; the rest under a `## 添付`
+ * section — so the board draws them with the thread's own renderer (and its
+ * lightbox), and `escalation show` lists them.
  *
  * Pictures only (PNG, JPEG, GIF, WebP, SVG), checked by their bytes, at most
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
@@ -20,7 +21,7 @@
 
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
+import { codeRanges, IMAGE, MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
 import { ATTACHMENTS_HEADING } from "../../model/escalationAttachments.js";
 
 export { MAX_FILE, MAX_TOTAL };
@@ -141,30 +142,70 @@ function safeName(name: string): string {
 export { ATTACHMENTS_HEADING };
 
 /**
- * Copy `files` into the escalation's folder and say them as Markdown: the
- * `## 添付` section the entry ends with, each picture under its caption (or
- * its name). Empty for none.
+ * Copy `files` into the escalation's folder and place them in `markdown`.
+ *
+ * A picture the body names where it belongs — `![alt](shot.png)`, the
+ * file's own name — is drawn there: the reference is pointed at the copy.
+ * Those the body does not name go under a `## 添付` section the entry ends
+ * with, each under its caption (or its name). Code spans and fences are left
+ * alone. A name two attachments share cannot be named inline: it is refused.
  */
-export function writeEscalationAttachments(
+export function placeEscalationAttachments(
+	markdown: string,
 	folder: string,
 	files: readonly AttachmentFile[],
 ): string {
-	if (files.length === 0) return "";
+	if (files.length === 0) return markdown;
 	checkAttachments(files);
 	mkdirSync(folder, { recursive: true });
 	const taken = new Set(safeReaddir(folder));
-	const parts = files.map((file, index) => {
+	const copies = files.map((file, index) => {
 		let to = `a${String(index + 1)}-${safeName(file.name)}`;
 		for (let n = 2; taken.has(to); n += 1)
 			to = `a${String(index + 1)}-${String(n)}-${safeName(file.name)}`;
 		taken.add(to);
-		const path = join(folder, to);
-		writeFileSync(path, file.bytes);
-		const caption = checkCaption(file.caption);
-		const label = (caption ?? basename(file.name)).replace(/[[\]]/gu, "");
-		return `${caption === undefined ? `*${basename(file.name)}*` : `**${caption}** — *${basename(file.name)}*`}\n\n![${label}](<${path}>)`;
+		return { file, name: basename(file.name), path: join(folder, to) };
 	});
-	return `## ${ATTACHMENTS_HEADING}\n\n${parts.join("\n\n")}`;
+	const named = new Set<string>();
+	const code = codeRanges(markdown);
+	let body = "";
+	let last = 0;
+	for (const match of markdown.matchAll(IMAGE)) {
+		const at = match.index;
+		if (code.some(([from, to]) => at >= from && at < to)) continue;
+		const raw = match[3]!;
+		const target = raw.startsWith("<") ? raw.slice(1, -1) : raw;
+		const same = copies.filter((one) => one.name === decoded(target));
+		if (same.length === 0) continue;
+		if (same.length > 1)
+			throw new AttachmentError(
+				`${target} names ${String(same.length)} attachments: give them different names to place one in the body.`,
+			);
+		const one = same[0]!;
+		named.add(one.path);
+		body +=
+			markdown.slice(last, at) +
+			`${match[1]!}![${match[2]!}](<${one.path}>${match[4] ?? ""})`;
+		last = at + match[0].length;
+	}
+	body += markdown.slice(last);
+	for (const one of copies) writeFileSync(one.path, one.file.bytes);
+	const rest = copies.filter((one) => !named.has(one.path));
+	if (rest.length === 0) return body;
+	const parts = rest.map((one) => {
+		const caption = checkCaption(one.file.caption);
+		const label = (caption ?? one.name).replace(/[[\]]/gu, "");
+		return `${caption === undefined ? `*${one.name}*` : `**${caption}** — *${one.name}*`}\n\n![${label}](<${one.path}>)`;
+	});
+	return `${body.replace(/\s+$/u, "")}\n\n## ${ATTACHMENTS_HEADING}\n\n${parts.join("\n\n")}`;
+}
+
+function decoded(target: string): string {
+	try {
+		return decodeURI(target);
+	} catch {
+		return target;
+	}
 }
 
 function safeReaddir(folder: string): string[] {
@@ -173,14 +214,4 @@ function safeReaddir(folder: string): string[] {
 	} catch {
 		return [];
 	}
-}
-
-/** `markdown` with the attachments' section after it. */
-export function withAttachmentsSection(
-	markdown: string,
-	section: string,
-): string {
-	return section === ""
-		? markdown
-		: `${markdown.replace(/\s+$/u, "")}\n\n${section}`;
 }

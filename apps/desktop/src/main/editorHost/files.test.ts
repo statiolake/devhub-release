@@ -12,6 +12,7 @@ import {
 	readFile,
 	rm,
 	stat,
+	truncate,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
@@ -24,7 +25,12 @@ import type { Runtime } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
 import type { EditorDirectoryChangeWire } from "../../ipc/contract.js";
-import { EditorFiles, hashText, type FileChange } from "./files.js";
+import {
+	EditorFiles,
+	hashText,
+	MAX_FILE_BYTES,
+	type FileChange,
+} from "./files.js";
 
 /** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
 const FAKE_SSH = `#!/bin/sh
@@ -155,6 +161,37 @@ for (const [name, local, make] of runtimes) {
 			expect(await files.read(dir)).toEqual({
 				kind: "refused",
 				reason: "is a directory",
+			});
+		});
+
+		it("says a file past the confirmation limit is large, reads it when told to, and refuses one past 256 MiB", async () => {
+			files = new EditorFiles(make(), {
+				local,
+				confirmBytes: 8,
+				onChange: () => undefined,
+			});
+			dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+			const path = join(dir, "big.txt");
+			await writeFile(path, "123456789\n");
+			expect(await files.read(path)).toEqual({ kind: "large", bytes: 10 });
+			expect(await files.read(path, true)).toEqual({
+				kind: "text",
+				text: "123456789\n",
+				bom: false,
+				hash: hashText("123456789\n"),
+			});
+			// The picker's preview reads at most so much, said or not.
+			expect(await files.read(path, true, 9)).toEqual({
+				kind: "large",
+				bytes: 10,
+			});
+			// A sparse file: its size is said without reading it.
+			const huge = join(dir, "huge.txt");
+			await writeFile(huge, "");
+			await truncate(huge, MAX_FILE_BYTES + 1);
+			expect(await files.read(huge, true)).toEqual({
+				kind: "refused",
+				reason: "larger than 256 MiB, not opened",
 			});
 		});
 

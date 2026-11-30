@@ -4,6 +4,7 @@ import type { OptionRef, StateRef } from "../context";
 import {
   allMatches,
   endIncsearch,
+  followScroll,
   incsearchPreview,
   refreshHighlights,
   searchHighlights,
@@ -21,6 +22,18 @@ function host(v: Vim): HighlightHost {
     option: <T extends boolean | number | string>(ref: OptionRef<T>) =>
       services.options.get(ref.name, v.buffer) as T,
     get: <T>(ref: StateRef<T>) => services.state.get(ref, v.buffer.id),
+  };
+}
+
+/** The host with the engine's state writable, as the page's is. */
+function hostWithSet(v: Vim): HighlightHost {
+  const services = v.services;
+  if (!services) throw new Error("no services");
+  return {
+    ...host(v),
+    set: <T>(ref: StateRef<T>, value: T) => {
+      services.state.set(ref, v.buffer.id, value);
+    },
   };
 }
 
@@ -65,6 +78,28 @@ describe("'hlsearch'", () => {
     expect(searchHighlights(host(v))).toHaveLength(2);
     v.keys("/Foo<CR>");
     expect(searchHighlights(host(v))).toEqual([r(1, 1, 1, 4)]);
+  });
+
+  it("draws the matches on screen and a window's height around it, and again when a scroll leaves them", () => {
+    const text = Array.from({ length: 100 }, () => "foo").join("\n");
+    const v = harness(`|${text}`, {
+      options: { hlsearch: true },
+      view: { height: 10 },
+    });
+    v.keys("/foo<CR>");
+    const lines = () =>
+      (v.view.highlights.get("search") ?? []).map((one) => one.startLineNumber);
+    // Rows 1-10 on screen: lines 1-20 drawn (none above the first).
+    expect(Math.min(...lines())).toBe(1);
+    expect(Math.max(...lines())).toBe(20);
+    v.view.top = 8;
+    followScroll(host(v));
+    // Still among those drawn: nothing new.
+    expect(Math.max(...lines())).toBe(20);
+    v.view.top = 50;
+    followScroll(hostWithSet(v));
+    expect(Math.min(...lines())).toBe(40);
+    expect(Math.max(...lines())).toBe(69);
   });
 
   it("draws nothing before a search", () => {

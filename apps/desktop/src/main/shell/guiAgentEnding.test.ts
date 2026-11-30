@@ -223,6 +223,10 @@ function wired(options: WiredOptions = {}) {
 		profileTag: "0123456789ab",
 		settings: AGENTS_OFF,
 		limitResumes: memoryRecords(),
+		folderTrust: {
+			check: () =>
+				Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
+		},
 	});
 	const adapter = agents();
 	if (!adapter) throw new Error("the Agent adapter was not registered");

@@ -208,4 +208,6 @@ export interface StatusBar extends StatusLine {
   readonly eol: string;
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
+  /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
+  readonly largeFile?: { readonly label: string; readonly detail: string };
 }

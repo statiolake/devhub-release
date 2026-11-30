@@ -28,18 +28,60 @@ export function graphemes(text: string): Grapheme[] {
   }));
 }
 
+/**
+ * A character after which, and before which, a grapheme always breaks:
+ * printable ASCII, and the Han, Hiragana and Katakana letters (their
+ * Grapheme_Cluster_Break is Other, and two Others always break: UAX #29,
+ * GB999). The half-width voiced marks are Extend.
+ */
+const PLAIN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+function plainAt(text: string, i: number): boolean {
+  const c = text.charCodeAt(i);
+  if (c >= 0x20 && c < 0x7f) return true;
+  if (c < 0x3000 || c === 0xff9e || c === 0xff9f) return false;
+  if (c >= 0xd800 && c <= 0xdfff) return false;
+  return PLAIN.test(text[i]);
+}
+
+/** Whether a grapheme surely breaks at offset `i` (between two plain characters, or an end). */
+function surelyBreaks(text: string, i: number): boolean {
+  return (
+    i <= 0 || i >= text.length || (plainAt(text, i - 1) && plainAt(text, i))
+  );
+}
+
+/**
+ * The grapheme holding offset `index` (`0 <= index < text.length`): the
+ * text is segmented only between the nearest places around it where a
+ * grapheme surely breaks, so a step on a line of megabytes costs a few
+ * characters, not the line.
+ */
+function holding(text: string, index: number): { start: number; end: number } {
+  let from = index;
+  while (!surelyBreaks(text, from)) from--;
+  let to = index + 1;
+  while (!surelyBreaks(text, to)) to++;
+  const segment = SEGMENTER.segment(text.slice(from, to)).containing(
+    index - from,
+  );
+  if (!segment) return { start: index, end: index + 1 };
+  return {
+    start: from + segment.index,
+    end: from + segment.index + segment.segment.length,
+  };
+}
+
 /** Where the grapheme holding offset `index` starts; `text.length` at or past the end. */
 export function graphemeStart(text: string, index: number): number {
   if (index >= text.length) return text.length;
   if (index <= 0) return 0;
-  return SEGMENTER.segment(text).containing(index)?.index ?? text.length;
+  return holding(text, index).start;
 }
 
 /** The offset just after the grapheme holding `index` (the next one's start). */
 export function nextGrapheme(text: string, index: number): number {
   if (index >= text.length) return text.length;
-  const segment = SEGMENTER.segment(text).containing(Math.max(0, index));
-  return segment ? segment.index + segment.segment.length : text.length;
+  return holding(text, Math.max(0, index)).end;
 }
 
 /** The start of the grapheme before the one at `index`; 0 at the start. */

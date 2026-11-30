@@ -967,6 +967,31 @@ kind = "codex"
       expect(parseConfig(written).voice).toEqual(config.voice);
     });
 
+    it("[web] is off on the loopback by default, and round-trips", () => {
+      expect(parseConfig("version = 1\n").web).toEqual({
+        enabled: false,
+        host: "127.0.0.1",
+        port: 8787,
+      });
+      const config = parseConfig(
+        'version = 1\n[web]\nenabled = true\nhost = "100.64.0.1"\nport = 9000\n',
+      );
+      expect(config.web).toEqual({
+        enabled: true,
+        host: "100.64.0.1",
+        port: 9000,
+      });
+      expect(parseConfig(configToToml(config)).web).toEqual(config.web);
+    });
+
+    it("[web] refuses a port out of range and an unknown key", () => {
+      const text = "version = 1\n[web]\nport = 70000\n";
+      expect(pathOf(() => parseConfig(text))).toBe("web.port");
+      expect(
+        codeOf(() => parseConfig('version = 1\n[web]\ntoken = "x"\n')),
+      ).toBe("unknown_key");
+    });
+
     it("refuses a model DevHub does not know, and an unknown key", () => {
       const text = 'version = 1\n[voice]\nmodel = "tiny"\n';
       expect(codeOf(() => parseConfig(text))).toBe("invalid_voice_model");
@@ -2578,5 +2603,28 @@ describe("going on after a usage limit, as [agents] says", () => {
     const source = withAgents('resume_after_limit = "yes"');
     expect(codeOf(() => parseConfig(source))).toBe("invalid_type");
     expect(pathOf(() => parseConfig(source))).toBe("agents.resume_after_limit");
+  });
+});
+
+describe("[browser]", () => {
+  it("defaults to OFF: Agents get nothing until the person says", () => {
+    expect(parseConfig(MINIMAL).browser).toEqual({ mode: "off" });
+  });
+
+  it("reads and writes the mode", () => {
+    const config = parseConfig('version = 1\n[browser]\nmode = "full"\n');
+    expect(config.browser).toEqual({ mode: "full" });
+    expect(configToToml(config)).toContain('mode = "full"');
+  });
+
+  it("refuses a mode it does not know, and the old two switches", () => {
+    expect(
+      codeOf(() => parseConfig('version = 1\n[browser]\nmode = "all"\n')),
+    ).toBe("invalid_type");
+    expect(
+      codeOf(() =>
+        parseConfig("version = 1\n[browser]\nsecret_containers = true\n"),
+      ),
+    ).not.toBe(undefined);
   });
 });

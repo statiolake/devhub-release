@@ -423,6 +423,11 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		task: { id: 2, title: "依頼" },
 		text: "調べて",
 	},
+	"human.instruction": {
+		type: "human.instruction",
+		task: { id: 2, title: "依頼" },
+		text: "もう要らない",
+	},
 	"human.manage_agent": {
 		type: "human.manage_agent",
 		agent: { id: "w2", name: "x" },
@@ -504,6 +509,7 @@ describe("every class in every mode", () => {
 			// What the person did: at once, alone, in every mode.
 			"human.answered": ["at_once", "at_once", "at_once"],
 			"human.new_request": ["at_once", "at_once", "at_once"],
+			"human.instruction": ["at_once", "at_once", "at_once"],
 			"human.manage_agent": ["at_once", "at_once", "at_once"],
 			"human.unmanage_agent": ["at_once", "at_once", "at_once"],
 			// Everything else goes at once in full and saving alike, and is
@@ -535,6 +541,7 @@ describe("the delivery classes", () => {
 			"timer.review_plan": "event",
 			"human.answered": "by_person",
 			"human.new_request": "by_person",
+			"human.instruction": "by_person",
 			"human.manage_agent": "by_person",
 			"human.unmanage_agent": "by_person",
 			"task.needs_handling": "both",

@@ -14,6 +14,7 @@
  * happens to be current.
  */
 
+import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
 import { startPerfProbe } from "../orchestrator/perfProbe.js";
 import {
 	formatContext,
@@ -371,6 +372,7 @@ import { ApiKeyPool } from "../agent/apiKeyPool.js";
 import {
 	ACCOUNT_RECORDS,
 	ClaudeAccounts,
+	type AccountRecord,
 	type ClaudeAccount,
 } from "../agent/claudeAccounts.js";
 import { localSessionFiles } from "../agent/claudeSessionFiles.js";
@@ -422,8 +424,7 @@ import {
 } from "../orchestrator/root.js";
 import { importEscalationFiles } from "../orchestrator/escalationFiles.js";
 import {
-	withAttachmentsSection,
-	writeEscalationAttachments,
+	placeEscalationAttachments,
 	type AttachmentFile,
 } from "../orchestrator/attachments.js";
 import { workspaceToken } from "../orchestrator/events.js";
@@ -431,11 +432,13 @@ import { GitHubItemSource } from "../orchestrator/githubItems.js";
 import type { QuietLaneOptionsWire } from "../../ipc/settings.js";
 import {
 	ISSUE_LINK_KEY,
+	startRefusal,
 	itemLinkKey,
 	type InvariantAgent,
 	type PullFacts,
 } from "../orchestrator/invariant.js";
 import { registerConversationIpc } from "./conversationIpc.js";
+import type { WebOrchestrator } from "../web/webServer.js";
 import {
 	MICROPHONE_SETTINGS_URL,
 	registerVoiceIpc,
@@ -451,6 +454,11 @@ import { AgentDrafts } from "../agent/conversation/drafts.js";
 import { AgentRecords } from "../agent/conversation/agentRecords.js";
 import { SessionMetaFile } from "../agent/conversation/sessionMetaFile.js";
 import { SessionMetaKeeper, type KnownSession } from "./sessionMetaKeeper.js";
+import { FolderTrust, FolderTrustRefused } from "../agent/folderTrust.js";
+import { readFolderIdentity } from "../agent/folderIdentity.js";
+import { machineProbe } from "../agent/mcpProbe.js";
+import type { TrustAnswerWire } from "../../ipc/trust.js";
+import { TrustBroker } from "./trustBroker.js";
 import {
 	LIMIT_RESUME_RECORDS,
 	type LimitResumeRecord,
@@ -659,6 +667,7 @@ import {
 	TellMemory,
 	TellService,
 	type IssueAssignRequest,
+	type PreparedIssue,
 	type TellAnswer,
 	type TellCloseAnswers,
 	type TellClosed,
@@ -708,6 +717,7 @@ import {
 	publishSettingsSnapshot,
 	settingsWindowContents,
 	settingsWindowIsFocused,
+	type SettingsTrustHost,
 } from "./settingsWindow.js";
 import {
 	openTaskManagerWindow,
@@ -990,6 +1000,8 @@ export class AppController {
 	private readonly automaticActions = new AutomaticActions();
 	/** What each GUI Agent decided about the usage limit it stopped at (`limitResume.ts`). */
 	private readonly limitResumes: AgentRecords<LimitResumeRecord>;
+	private readonly folderTrust: FolderTrust;
+	private readonly trustBroker: TrustBroker;
 	/**
 	 * The metadata of the Agents that ran each CLI session, kept once they are
 	 * stopped or closed, beside `state.json`. See `model/sessionMeta.ts`.
@@ -1194,6 +1206,7 @@ export class AppController {
 			showSide: (workspaceId, tab, focus) => {
 				this.showSideArea(parseWorkspaceId(workspaceId), tab, { focus });
 			},
+			browserConfig: () => this.config.browser,
 			keysTo: (workspaceId, part) => {
 				const model = this.coordinator.model;
 				this.sideChromeKeys = part === "chrome";
@@ -1357,6 +1370,81 @@ export class AppController {
 		if (limitResumes.refused !== undefined) {
 			this.noteStartupFailure(
 				withDetail(errorWireAt("persistence_degraded"), limitResumes.refused),
+			);
+		}
+		// The one trust question, on the modal layer of the window: every
+		// Agent waiting to start asks through it, together
+		// (`trustBroker.ts`). There is no window-less fallback: the window
+		// is made before the controller, and a question with nowhere to be
+		// asked is refused with that said.
+		let trustSheet: string | undefined;
+		const trustBroker: TrustBroker = new TrustBroker(
+			{
+				open: (review) => {
+					const shell = shellWindowIfCreated();
+					if (shell === undefined) {
+						throw new FolderTrustRefused(
+							"DevHub's window is not open, so there is nowhere to ask whether to trust this folder. Open the Agent again once the window is open.",
+						);
+					}
+					trustSheet = shell.picker.openWatched(
+						{ kind: "trust-review", review },
+						() => {
+							trustSheet = undefined;
+							trustBroker.cancelled(review.batchId);
+						},
+					);
+				},
+				update: (review) => {
+					if (trustSheet === undefined) {
+						throw new Error("the trust question has no sheet to update");
+					}
+					shellWindow().picker.updateModal(trustSheet, {
+						kind: "trust-review",
+						review,
+					});
+				},
+				close: () => {
+					if (trustSheet !== undefined) {
+						shellWindowIfCreated()?.picker.closeModal(trustSheet);
+					}
+				},
+			},
+			() => randomUUID(),
+		);
+		this.trustBroker = trustBroker;
+		const folderTrust = FolderTrust.load(
+			join(dirname(stateStore.path), "folder-trust.json"),
+			{
+				ask: (request) => trustBroker.ask(request),
+				identify: async (runtime, _machine, root) => {
+					const git = await runtime.resolveProgram(
+						this.config.runtimes.git,
+						this.launchEnvironment["PATH"] ?? "",
+					);
+					return readFolderIdentity(
+						git.kind === "unavailable"
+							? undefined
+							: { runtime, git: git.value },
+						root,
+					);
+				},
+				probe: (runtime, machine) =>
+					machineProbe(runtime, machine, {
+						searchPath: this.launchEnvironment["PATH"] ?? "",
+						fetchJson: async (url) => {
+							const response = await electron.net.fetch(url);
+							if (!response.ok)
+								throw new Error(`${url} answered ${String(response.status)}`);
+							return (await response.json()) as unknown;
+						},
+					}),
+			},
+		);
+		this.folderTrust = folderTrust.trust;
+		if (folderTrust.refused !== undefined) {
+			this.noteStartupFailure(
+				withDetail(errorWireAt("persistence_degraded"), folderTrust.refused),
 			);
 		}
 		const sessionMeta = SessionMetaFile.load(
@@ -1545,11 +1633,10 @@ export class AppController {
 				withDetail(errorWireAt("persistence_degraded"), apiBilling.refused),
 			);
 		}
-		const accountRecords = AgentRecords.load(
+		const accountRecords = this.loadAccountRecords(
 			join(dirname(this.stateStore.path), "claude-accounts.json"),
-			ACCOUNT_RECORDS,
-			() => this.modelAgentIds(),
 		);
+		this.accountRecords = accountRecords.records;
 		if (accountRecords.refused !== undefined) {
 			this.noteStartupFailure(
 				withDetail(errorWireAt("persistence_degraded"), accountRecords.refused),
@@ -1666,7 +1753,7 @@ export class AppController {
 						agentId,
 						machine: "local",
 						profile,
-						name: this.agentDisplayName(agentId),
+						name: this.accountAgentName(agentId),
 					},
 					session,
 				),
@@ -1788,6 +1875,7 @@ export class AppController {
 			profileTag: remoteProfileTag(controlSocketPath(userDataPath)),
 			settings: this.settings,
 			limitResumes: this.limitResumes,
+			folderTrust: this.folderTrust,
 			listingContext: (runtime, root, kind) =>
 				this.listingContext(runtime, root, kind),
 		});
@@ -2049,6 +2137,31 @@ export class AppController {
 				workspace.agents.map((agent) => agent.id),
 			),
 		);
+	}
+
+	/**
+	 * `claude-accounts.json`. The Agents being launched count: a new Agent's
+	 * account is chosen when its CLI starts, before it has a row.
+	 */
+	private loadAccountRecords(path: string) {
+		return AgentRecords.load(path, ACCOUNT_RECORDS, () =>
+			this.modelOrLaunchingAgentIds(),
+		);
+	}
+
+	/** An Agent's name for an account notice; one with no row yet has none. */
+	private accountAgentName(agentId: string): string {
+		return this.modelAgentIds().has(agentId)
+			? this.agentDisplayName(agentId)
+			: "A new Agent";
+	}
+
+	/** `modelAgentIds`, and the Agents being launched, which have no row yet. */
+	private modelOrLaunchingAgentIds(): ReadonlySet<string> {
+		return new Set([
+			...this.modelAgentIds(),
+			...this.coordinator.launchingAgents(),
+		]);
 	}
 
 	/**
@@ -4252,18 +4365,20 @@ export class AppController {
 				);
 			}
 		}
-		const before = this.modelAgentIds();
-		await this.dispatchAwaiting({
-			type: "create_agent",
-			workspaceId,
-			profileId: agentProfileId(agent.profile_id),
-			presentation: "full",
-			agentPresentation: agent.presentation,
-			resume: resumable.session,
+		const created = await this.creatingAgent(async () => {
+			const before = this.modelAgentIds();
+			await this.dispatchAwaiting({
+				type: "create_agent",
+				workspaceId,
+				profileId: agentProfileId(agent.profile_id),
+				presentation: "full",
+				agentPresentation: agent.presentation,
+				resume: resumable.session,
+			});
+			return this.coordinator.model.workspaces
+				.flatMap((workspace) => workspace.agents)
+				.find((each) => !before.has(each.id));
 		});
-		const created = this.coordinator.model.workspaces
-			.flatMap((workspace) => workspace.agents)
-			.find((each) => !before.has(each.id));
 		if (created === undefined) {
 			throw new Error("DevHub did not start the Agent.");
 		}
@@ -4911,6 +5026,7 @@ export class AppController {
 
 	/** Which backend each Claude Agent is on (`claudeBilling.ts`); made with the Agents' wiring. */
 	private apiFallback: ClaudeBilling | undefined;
+	private accountRecords: AgentRecords<AccountRecord> | undefined;
 	/** Which Claude account each Agent is on (`claudeAccounts.ts`); made with the Agents' wiring. */
 	private claudeAccounts: ClaudeAccounts | undefined;
 	/** The API keys of `[claude] api_keys` (`apiKeyPool.ts`). */
@@ -5276,6 +5392,7 @@ export class AppController {
 		this.drafts.prune();
 		this.limitResumes.prune();
 		this.apiBilling?.prune();
+		this.accountRecords?.prune();
 		this.apiFallback?.follow(this.modelAgentIds());
 		// An Agent gone idle, or a box ticked, is when an automatic action may
 		// be due.
@@ -6301,13 +6418,9 @@ export class AppController {
 				for (const { event } of subscription.events) {
 					switch (event.kind) {
 						case "snapshot":
-							latest = snapshotWire(
-								event.snapshot,
-								this.coordinator.readiness,
-								this.repositoryOf,
-								this.homeOf,
-								this.directOf,
-							);
+							// `snapshot()`, not the event's own: it adds what main alone
+							// knows of an Agent (API billing, its Claude account).
+							latest = this.snapshot();
 							break;
 						case "error":
 							this.publishError(event.error.wire);
@@ -9123,8 +9236,20 @@ export class AppController {
 				this.isOrchestratorFork(agentId))
 		);
 	}
-	/** One fork created at a time, so `orchestratorForkStarting` is one fork's. */
-	private orchestratorForkChain: Promise<unknown> = Promise.resolve();
+	/**
+	 * One agent created at a time, whoever asks (a fork, `agent new`, a resume,
+	 * a reopen). A creator finds its agent as the one that appeared since it
+	 * began (`modelAgentIds`), and a profile resolves asynchronously: with two
+	 * creations in flight each could take the other's agent (a fork read as a
+	 * task's worker, bound to it).
+	 */
+	private agentCreationChain: Promise<unknown> = Promise.resolve();
+
+	private creatingAgent<T>(create: () => Promise<T>): Promise<T> {
+		const run = this.agentCreationChain.then(create);
+		this.agentCreationChain = run.catch(() => undefined);
+		return run;
+	}
 	/** Each fork's source: the orchestrator's session it was made from. */
 	private readonly orchestratorForkSources = new Map<string, string>();
 
@@ -9181,14 +9306,12 @@ export class AppController {
 			start: (request) => {
 				// A fork's first message carries the person's
 				// grant (`orchestratorPermissions.ts`).
-				const started = this.orchestratorForkChain.then(() =>
+				return this.creatingAgent(() =>
 					this.startOrchestratorFork({
 						...request,
 						text: withGrant(request.text, this.config.orchestrator.permissions),
 					}),
 				);
-				this.orchestratorForkChain = started.catch(() => undefined);
-				return started;
 			},
 			finished: async (forkId) => {
 				const wiring = this.agentWiring;
@@ -9435,19 +9558,22 @@ export class AppController {
 			.map((one) => one.root as string);
 		const orchestratorRoot = this.orchestratorFolder();
 		const storeRoot = join(this.userDataPath, "devhub", "escalations");
-		const imported = importEscalationFiles(markdown, {
+		// `--attach`: the bytes the command sent, from whichever machine it
+		// ran on, placed where the body names them, else under it
+		// (`orchestrator/attachments.ts`). First, so a name it holds is not
+		// looked up among the Workspace's files.
+		const placed = placeEscalationAttachments(
+			markdown,
+			join(storeRoot, String(id)),
+			attachments,
+		);
+		return importEscalationFiles(placed, {
 			storeRoot,
 			id,
 			baseDir: this.escalationBase(agents),
 			allowedRoots:
 				orchestratorRoot === undefined ? roots : [...roots, orchestratorRoot],
 		}).markdown;
-		// `--attach`: the bytes the command sent, from whichever machine it
-		// ran on, under the body (`orchestrator/attachments.ts`).
-		return withAttachmentsSection(
-			imported,
-			writeEscalationAttachments(join(storeRoot, String(id)), attachments),
-		);
 	}
 
 	/**
@@ -9727,22 +9853,9 @@ export class AppController {
 						"[devhub] an orchestrator event could not be queued: the agents are not running yet",
 					);
 			},
-			// In a foreground turn, or still holding something of ours: a batch
-			// waits, and goes out once it can take it. Its own background work
-			// (shells, tasks, subagents: `background`) holds nothing — the
-			// router is never blocked by the subagents it started — and the
-			// person's words never wait for this at all.
-			busy: (agentId) => {
-				const agent = this.coordinator
-					.snapshot()
-					.workspaces.flatMap((workspace) => workspace.agents)
-					.find((one) => one.id === agentId);
-				return (
-					agent !== undefined &&
-					(agent.status === "working" || agent.injection.queued > 0)
-				);
-			},
 			readCard: (url) => this.githubItems.readNow(url),
+			writeBlockedBy: (changes) => this.githubItems.writeBlockedBy(changes),
+			blockedByProblem: () => this.githubItems.blockedByProblem(),
 			invariant: () => ({
 				items: this.githubItems.items(),
 				cards: this.githubItems.onDemandItems(),
@@ -9997,6 +10110,21 @@ export class AppController {
 			}
 	}
 
+	/**
+	 * The Orchestrator for the page on a phone (`web/webServer.ts`): the
+	 * board, and the person's answer by the window's own door — whoever is
+	 * signed in there is the person.
+	 */
+	webOrchestrator(userDataPath: string): WebOrchestrator {
+		return {
+			board: () => this.orchestrator?.wire(),
+			answer: async (id, markdown) => {
+				await this.requireOrchestrator().answer(id, markdown);
+			},
+			attachmentsRoot: join(userDataPath, "devhub", "escalations"),
+		};
+	}
+
 	private requireOrchestrator(): OrchestratorService {
 		if (this.orchestrator === undefined)
 			throw new Error("DevHub has not finished starting.");
@@ -10138,7 +10266,7 @@ export class AppController {
 		},
 		post: postGraphQl,
 		// What the invariant reads may have moved.
-		polled: () => this.orchestrator?.observe(),
+		polled: () => this.orchestrator?.githubPolled(),
 		changed: () => this.orchestrator?.publish(),
 		setTimer: (ms, run) => {
 			const timer = setTimeout(run, ms);
@@ -10542,6 +10670,66 @@ export class AppController {
 	 * at them (cached by it; nothing is asked for this): what the settings'
 	 * quiet lanes are picked from, or why there is nothing to pick.
 	 */
+	/** Settings ▸ Trust: what is remembered, and revoking it. */
+	trustSettings(): SettingsTrustHost {
+		return {
+			grants: () => this.folderTrust.grants(),
+			revoke: (id) => {
+				this.folderTrust.revoke(id);
+			},
+			onChanged: (listener) => this.folderTrust.onChanged(listener),
+			machines: () =>
+				this.trustMachines().map(([id]) => ({
+					id,
+					label:
+						id === "local" ? "This Mac" : `${id.slice("ssh:".length)} (SSH)`,
+				})),
+			browse: async (machine, path) => {
+				const runtime = this.trustMachine(machine);
+				const real = await runtime.realpath(path ?? (await runtime.home()));
+				if ((await runtime.stat(real)) !== "directory")
+					throw new Error(`${real}${runtime.where} is not a folder`);
+				const folders = (await runtime.readdir(real))
+					.filter((entry) => entry.directory && !entry.name.startsWith("."))
+					.map((entry) => entry.name)
+					.sort((a, b) => a.localeCompare(b));
+				const parent = posix.dirname(real);
+				return { path: real, parent: parent === real ? null : parent, folders };
+			},
+			trustParent: (machine, path) =>
+				this.folderTrust.trustParent(this.trustMachine(machine), machine, path),
+		};
+	}
+
+	/** This Mac and every machine an open Workspace is on: where a parent grant can be added. */
+	private trustMachines(): [RuntimeId, Runtime][] {
+		const machines = new Map<RuntimeId, Runtime>([
+			[
+				"local",
+				runtimeFor(workspaceLocation({ kind: "local", path: homedir() })),
+			],
+		]);
+		for (const workspace of this.coordinator.model.workspaces) {
+			const id = runtimeIdFor(workspace.location);
+			if (machines.has(id)) continue;
+			try {
+				machines.set(id, runtimeFor(workspace.location));
+			} catch {
+				// Its runtime is not up yet: not offered until it is.
+			}
+		}
+		return [...machines];
+	}
+
+	private trustMachine(machine: RuntimeId): Runtime {
+		const found = this.trustMachines().find(([id]) => id === machine);
+		if (found === undefined)
+			throw new Error(
+				`${machine} is not a machine DevHub has open, so nothing on it can be trusted from here`,
+			);
+		return found[1];
+	}
+
 	quietLaneOptions(): QuietLaneOptionsWire {
 		const projects = this.githubItems.lanes();
 		if (projects.length === 0)
@@ -10587,11 +10775,13 @@ export class AppController {
 				handlerActed: (acts) => this.orchestrator?.handlerActed(acts),
 				standing: (agentId) => orchestrator().standing(agentId),
 				status: (target) => orchestrator().status(target),
+				cardState: (url) => orchestrator().cardState(url),
 				tasks: () => orchestrator().taskWires(),
-				newTask: (request) => {
+				newTask: (request, madeIn) => {
 					const o = orchestrator();
-					return o.taskWire(o.newTask(request));
+					return o.taskWire(o.newTask(request, madeIn));
 				},
+				routerContext: () => orchestrator().routerContext(),
 				editTask: (id, edit) => {
 					const o = orchestrator();
 					return o.taskWire(o.editTask(id, edit));
@@ -10600,10 +10790,8 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.setDeadline(id, at));
 				},
-				editEdges: (edges, remove) => {
-					const o = orchestrator();
-					if (remove) o.removeEdges(edges);
-					else o.addEdges(edges);
+				editEdges: (change) => {
+					orchestrator().editEdges(change);
 				},
 				newGate: (request) => {
 					const o = orchestrator();
@@ -10655,11 +10843,11 @@ export class AppController {
 				escalationClosed: (id) => orchestrator().escalationClosed(id),
 				taskFinished: (id) => orchestrator().taskFinished(id),
 				stopFork: (key) => orchestrator().stopFork(key),
-				finishTask: (id, note) => {
+				finishTask: (id, note, mainLeader) => {
 					const o = orchestrator();
-					return o.taskWire(o.finishTask(id, note));
+					return o.taskWire(o.finishTask(id, note, mainLeader));
 				},
-				dropTask: (id) => orchestrator().dropTask(id),
+				dropTask: (id, mainLeader) => orchestrator().dropTask(id, mainLeader),
 				pickAgent: (taskId, liveOnly) =>
 					orchestrator().pickAgent(taskId, liveOnly),
 				resumeTarget: (text) => {
@@ -10883,24 +11071,25 @@ export class AppController {
 					managed,
 				);
 			},
-			createAgent: async (workspaceId, profileId, presentation, model) => {
-				const before = this.modelAgentIds();
-				await this.dispatchAwaiting({
-					type: "create_agent",
-					workspaceId: this.workspaceIdOf(workspaceId),
-					profileId: agentProfileId(profileId),
-					presentation: "full",
-					focus: "none",
-					...(model === undefined ? {} : { model }),
-					...(presentation === undefined
-						? {}
-						: { agentPresentation: agentPresentation(presentation) }),
-				});
-				const created = newAgent(before);
-				if (created === undefined)
-					throw new Error("DevHub did not start the agent.");
-				return created;
-			},
+			createAgent: (workspaceId, profileId, presentation, model) =>
+				this.creatingAgent(async () => {
+					const before = this.modelAgentIds();
+					await this.dispatchAwaiting({
+						type: "create_agent",
+						workspaceId: this.workspaceIdOf(workspaceId),
+						profileId: agentProfileId(profileId),
+						presentation: "full",
+						focus: "none",
+						...(model === undefined ? {} : { model }),
+						...(presentation === undefined
+							? {}
+							: { agentPresentation: agentPresentation(presentation) }),
+					});
+					const created = newAgent(before);
+					if (created === undefined)
+						throw new Error("DevHub did not start the agent.");
+					return created;
+				}),
 			// The rename sheet's intent, and the model's own way back to its label.
 			renameAgent: async (agentId, name) => {
 				await this.dispatchAwaiting({
@@ -10943,16 +11132,19 @@ export class AppController {
 					...(value === undefined ? {} : { value }),
 				});
 			},
-			queueText: (agentId, text) => {
+			queueText: (agentId, text, interrupts) => {
 				const queued = agents()?.queueInjection(
 					parseAgentId(agentId),
 					text,
 					false,
+					interrupts,
 				);
 				if (queued === undefined)
 					throw new Error("DevHub's agents are not running yet.");
 			},
-			assignIssue: (request) => this.assignIssueFromCli(request),
+			prepareIssue: (request) => this.prepareIssueFromCli(request),
+			assignIssue: (request, prepared) =>
+				this.assignIssueFromCli(request, prepared),
 			conversation: async (agentId) => {
 				const agent = this.coordinator.model.agent(parseAgentId(agentId));
 				if (
@@ -11198,42 +11390,43 @@ export class AppController {
 					await this.listingContext(runtime, place.path, profile.kind),
 				);
 			},
-			resumeSession: async (workspaceId, profileId, session, model) => {
-				const workspace = this.cliWorkspace(workspaceId);
-				const before = this.modelAgentIds();
-				// The agent picker's two ways on (`AgentProfilePicker`): another
-				// worktree's session in that worktree, the rest here — always in
-				// DevHub's conversation view, which is what can be read from here.
-				if (session.worktree !== undefined) {
-					await this.resumeSessionElsewhere(
-						{
-							place: workspacePlaceOf(workspace),
-							profileId,
-							session: session.id,
-							worktree: session.worktree,
-							...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-							presentation: "gui",
-						},
-						"none",
-						model,
-					);
-				} else {
-					await this.dispatchAwaiting({
-						type: "create_agent",
-						workspaceId: workspace.id,
-						profileId: agentProfileId(profileId),
-						presentation: "full",
-						agentPresentation: agentPresentation("gui"),
-						resume: sessionId(session.id),
-						focus: "none",
-						...(model === undefined ? {} : { model }),
-					});
-				}
-				const created = newAgent(before);
-				if (created === undefined)
-					throw new Error("DevHub did not start the agent.");
-				return created;
-			},
+			resumeSession: (workspaceId, profileId, session, model) =>
+				this.creatingAgent(async () => {
+					const workspace = this.cliWorkspace(workspaceId);
+					const before = this.modelAgentIds();
+					// The agent picker's two ways on (`AgentProfilePicker`): another
+					// worktree's session in that worktree, the rest here — always in
+					// DevHub's conversation view, which is what can be read from here.
+					if (session.worktree !== undefined) {
+						await this.resumeSessionElsewhere(
+							{
+								place: workspacePlaceOf(workspace),
+								profileId,
+								session: session.id,
+								worktree: session.worktree,
+								...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+								presentation: "gui",
+							},
+							"none",
+							model,
+						);
+					} else {
+						await this.dispatchAwaiting({
+							type: "create_agent",
+							workspaceId: workspace.id,
+							profileId: agentProfileId(profileId),
+							presentation: "full",
+							agentPresentation: agentPresentation("gui"),
+							resume: sessionId(session.id),
+							focus: "none",
+							...(model === undefined ? {} : { model }),
+						});
+					}
+					const created = newAgent(before);
+					if (created === undefined)
+						throw new Error("DevHub did not start the agent.");
+					return created;
+				}),
 			pastSessionsIn: async (folder, machine, profileId, scope) => {
 				// The same listing, for a folder no workspace need have open.
 				const place = tellPlace(folder, machine);
@@ -11249,46 +11442,47 @@ export class AppController {
 					await this.listingContext(runtime, place.path, profile.kind),
 				);
 			},
-			resumeSessionIn: async (folder, machine, profileId, session, model) => {
-				const place = tellPlace(folder, machine);
-				const before = this.modelAgentIds();
-				if (session.worktree !== undefined) {
-					// Another worktree of the clone at `folder`: opened, or checked
-					// out again, unfocused (`resumeSessionElsewhere`).
-					await this.resumeSessionElsewhere(
-						{
-							place,
-							profileId,
-							session: session.id,
-							worktree: session.worktree,
-							...(session.cwd === undefined ? {} : { cwd: session.cwd }),
-							presentation: "gui",
-						},
-						"none",
-						model,
-					);
-				} else {
-					// An Agent asking, not a person: the folder in the Sidebar,
-					// nothing selected, shown or focused (as `workspace open`).
-					const workspaceId = await this.openFolderUnfocused(
-						requestedLocation(place),
-					);
-					await this.dispatchAwaiting({
-						type: "create_agent",
-						workspaceId,
-						profileId: agentProfileId(profileId),
-						presentation: "full",
-						agentPresentation: agentPresentation("gui"),
-						resume: sessionId(session.id),
-						focus: "none",
-						...(model === undefined ? {} : { model }),
-					});
-				}
-				const created = newAgent(before);
-				if (created === undefined)
-					throw new Error("DevHub did not start the agent.");
-				return created;
-			},
+			resumeSessionIn: (folder, machine, profileId, session, model) =>
+				this.creatingAgent(async () => {
+					const place = tellPlace(folder, machine);
+					const before = this.modelAgentIds();
+					if (session.worktree !== undefined) {
+						// Another worktree of the clone at `folder`: opened, or checked
+						// out again, unfocused (`resumeSessionElsewhere`).
+						await this.resumeSessionElsewhere(
+							{
+								place,
+								profileId,
+								session: session.id,
+								worktree: session.worktree,
+								...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+								presentation: "gui",
+							},
+							"none",
+							model,
+						);
+					} else {
+						// An Agent asking, not a person: the folder in the Sidebar,
+						// nothing selected, shown or focused (as `workspace open`).
+						const workspaceId = await this.openFolderUnfocused(
+							requestedLocation(place),
+						);
+						await this.dispatchAwaiting({
+							type: "create_agent",
+							workspaceId,
+							profileId: agentProfileId(profileId),
+							presentation: "full",
+							agentPresentation: agentPresentation("gui"),
+							resume: sessionId(session.id),
+							focus: "none",
+							...(model === undefined ? {} : { model }),
+						});
+					}
+					const created = newAgent(before);
+					if (created === undefined)
+						throw new Error("DevHub did not start the agent.");
+					return created;
+				}),
 			pathKind: (path, machine) =>
 				runtimeFor(workspaceLocation(tellPlace(path, machine))).stat(path),
 			setSessionMeta: (profileId, session, key, value) => {
@@ -11486,16 +11680,16 @@ export class AppController {
 	}
 
 	/**
-	 * `--tell issue assign`: the Assign Issue sheet's steps, with the person's
-	 * choices given as arguments — the repository (its clone the one rule's,
-	 * `cloneForAssignment`, on whichever machine it is), the branch, then the
-	 * folder and the agent.
+	 * `--tell issue assign`, its first half: everything that can be settled
+	 * before an agent is started — the repository (its clone the one rule's,
+	 * `cloneForAssignment`, on whichever machine it is), the fetch and the
+	 * branch's folder. It runs when the command is typed, whether or not a
+	 * slot is free; only the start of the agent (`assignIssueFromCli`) waits
+	 * for one.
 	 */
-	private async assignIssueFromCli(request: IssueAssignRequest): Promise<{
-		readonly workspaceId: string;
-		readonly agentId: string | undefined;
-		readonly origin: "fetched" | "on-disk" | undefined;
-	}> {
+	private async prepareIssueFromCli(
+		request: IssueAssignRequest,
+	): Promise<PreparedIssue> {
 		// Everything is named (`tell/service.ts` refuses a call that leaves a
 		// choice open): no branch derived, no profile, mode or action taken
 		// from the settings or the first of a list, and the clone is the one
@@ -11532,7 +11726,7 @@ export class AppController {
 		// `origin` is fetched once, first, inside: a fetch that fails stops
 		// here with git's reason unless `--offline` said to go on from the copy
 		// on disk — the window's "Start from the copy on this machine".
-		const { place: folder, origin } = await this.issueFolder({
+		const { place, origin } = await this.issueFolder({
 			issueUrl: request.url,
 			place: clone,
 			...(request.branch === undefined
@@ -11540,6 +11734,24 @@ export class AppController {
 				: { branch: request.branch, inRoot: request.place === "root" }),
 			...(request.offline ? { allowStaleBase: true } : {}),
 		});
+		return { place, origin };
+	}
+
+	/**
+	 * `--tell issue assign`, its second half: the Assign Issue sheet's steps
+	 * after the folder is decided, with the person's choices given as
+	 * arguments — open the folder, then the agent.
+	 */
+	private async assignIssueFromCli(
+		request: IssueAssignRequest,
+		prepared: PreparedIssue,
+	): Promise<{
+		readonly workspaceId: string;
+		readonly agentId: string | undefined;
+		readonly origin: "fetched" | "on-disk" | undefined;
+	}> {
+		const config = this.config;
+		const { place: folder, origin } = prepared;
 		if (request.editorOnly) {
 			// The folder in the Sidebar, as `workspace open` puts it there.
 			return {
@@ -11559,7 +11771,8 @@ export class AppController {
 			throw new Error(
 				`there is no agent profile called '${String(request.profile)}'.`,
 			);
-		if (request.presentation === undefined)
+		const presentation = request.presentation;
+		if (presentation === undefined)
 			throw new Error("--gui or --tui is required.");
 		const action =
 			request.action === undefined
@@ -11572,27 +11785,31 @@ export class AppController {
 					);
 		if (request.action !== undefined && action === undefined)
 			throw new Error(`there is no Issue action called '${request.action}'.`);
-		const before = this.modelAgentIds();
-		await this.assignIssue(
-			{
-				issueUrl: request.url,
-				place: folder,
-				profileId: profile.id,
-				...(action === undefined ? {} : { actionId: action.id }),
-				split: false,
-				presentation: request.presentation,
-				...(request.name === undefined ? {} : { name: request.name }),
-			},
-			{
-				review: false,
-				focus: "none",
-				...(request.managed === undefined ? {} : { managed: request.managed }),
-				...(request.model === undefined ? {} : { model: request.model }),
-			},
-		);
-		const agent = this.coordinator.model.workspaces
-			.flatMap((workspace) => workspace.agents)
-			.find((candidate) => !before.has(candidate.id));
+		const agent = await this.creatingAgent(async () => {
+			const before = this.modelAgentIds();
+			await this.assignIssue(
+				{
+					issueUrl: request.url,
+					place: folder,
+					profileId: profile.id,
+					...(action === undefined ? {} : { actionId: action.id }),
+					split: false,
+					presentation: presentation,
+					...(request.name === undefined ? {} : { name: request.name }),
+				},
+				{
+					review: false,
+					focus: "none",
+					...(request.managed === undefined
+						? {}
+						: { managed: request.managed }),
+					...(request.model === undefined ? {} : { model: request.model }),
+				},
+			);
+			return this.coordinator.model.workspaces
+				.flatMap((workspace) => workspace.agents)
+				.find((candidate) => !before.has(candidate.id));
+		});
 		return {
 			workspaceId:
 				agent?.workspaceId ??
@@ -12067,6 +12284,19 @@ export class AppController {
 			// with its editor, and no agent is started or told anything.
 			return this.openFolder(opening);
 		}
+		// One agent per Issue: the Sidebar, the window's sheet and `issue
+		// assign` all start here, so a second agent for work that already has
+		// one is refused here and nowhere else — before anything is opened.
+		const refusal = startRefusal(
+			this.coordinator.model.workspaces.flatMap((workspace) =>
+				workspace.agents.map((agent) => ({
+					name: agent.displayName,
+					...(agent.meta === undefined ? {} : { meta: agent.meta }),
+				})),
+			),
+			item,
+		);
+		if (refusal !== undefined) throw workspaceFailure(refusal);
 		const quiet = how.focus === "none";
 		let workspaceId: WorkspaceId;
 		if (quiet) {
@@ -12725,6 +12955,21 @@ export class AppController {
 				}
 			},
 		);
+		// The page that reports them owns the list: gone or reloaded, it is
+		// emptied (`draftOwner.ts`).
+		const watchDraftOwner = createDraftOwnerWatch(() => {
+			this.orchestrator?.setTyping([]);
+		});
+		handle(CHANNELS.setEscalationDrafts, (event, ids: unknown) => {
+			try {
+				watchDraftOwner(event.sender);
+				if (!Array.isArray(ids) || !ids.every((id) => typeof id === "number"))
+					throw new Error("drafts name escalations by number");
+				this.requireOrchestrator().setTyping(ids as number[]);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		// Direct mode, from an agent's banner: the person's act.
 		handle(CHANNELS.setAgentDirect, (_event, agentId: unknown, on: unknown) => {
 			try {
@@ -12836,6 +13081,22 @@ export class AppController {
 				);
 			this.requireOrchestrator().request(text.trim());
 		});
+		handle(
+			CHANNELS.sendOrchestratorInstruction,
+			(_event, task: unknown, text: unknown) => {
+				if (typeof task !== "number" || !Number.isInteger(task))
+					throw namedFailure(new Error(`${String(task)} is not a task id`));
+				if (
+					typeof text !== "string" ||
+					text.trim() === "" ||
+					text.length > REQUEST_LIMIT
+				)
+					throw namedFailure(
+						new Error("an instruction is some text, at most 20,000 characters"),
+					);
+				this.requireOrchestrator().instruct(task, text);
+			},
+		);
 		// An escalation's embeds: the conversation's own readers, on this Mac
 		// (its pictures are copied here when it is raised: `escalationFiles.ts`).
 		handle(
@@ -12900,6 +13161,30 @@ export class AppController {
 		// says which of the two answers it was told; `--force` is main's, and
 		// so is what "delete" means. "Cancel" is the sheet dismissing itself
 		// and never arrives here.
+		// The trust question's answer: the rows checked. Anything that does
+		// not match the question open throws, and is that page's failure.
+		handle(
+			CHANNELS.answerTrust,
+			(_event, batchId: unknown, checked: unknown) => {
+				if (
+					typeof batchId !== "string" ||
+					!Array.isArray(checked) ||
+					!checked.every(
+						(row: unknown) =>
+							typeof row === "object" &&
+							row !== null &&
+							typeof (row as TrustAnswerWire).key === "string" &&
+							((row as TrustAnswerWire).parent === undefined ||
+								typeof (row as TrustAnswerWire).parent === "string"),
+					)
+				) {
+					throw new Error(
+						"answerTrust takes a batch id and a list of checked rows",
+					);
+				}
+				this.trustBroker.answer(batchId, checked as TrustAnswerWire[]);
+			},
+		);
 		handle(
 			CHANNELS.answerWorktreeClose,
 			async (_event, workspaceId: string, answer: "close" | "delete") => {

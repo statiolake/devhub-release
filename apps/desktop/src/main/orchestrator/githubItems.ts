@@ -1,6 +1,10 @@
 /**
  * The GitHub source: the items — Issues and pull requests alike — the
- * invariant (`invariant.ts`) is read off, read and never written.
+ * invariant (`invariant.ts`) is read off. Read; the one thing written is an
+ * Issue's "blocked by" (`writeBlockedBy`), for the sync of the plan's
+ * dependencies (`OrchestratorService`, `model/issueDependencies.ts`). An
+ * Issue is read with its blockers (`blockedBy`, `MAX_BLOCKED_BY`): what
+ * the sync reads, on every reading.
  *
  * **What is read.** The population is asked of GitHub directly: one search,
  * `is:open assignee:@me archived:false` (`SEARCH_QUERY`, 100 a page — one
@@ -101,6 +105,42 @@ export interface ItemBoard {
 	readonly laneId?: string;
 }
 
+/** An Issue blocking another, as GitHub gave it. */
+export interface ItemBlocker {
+	readonly id: string;
+	readonly url: string;
+	readonly title?: string;
+	readonly open: boolean;
+}
+
+/** One "blocked by" relation to put on GitHub or take off, by node ids. */
+export interface BlockedByWrite {
+	readonly kind: "add" | "remove";
+	readonly issueId: string;
+	readonly blockingIssueId: string;
+}
+
+/** The one request writing `changes`: an alias `w<n>` each, ids as variables. */
+export function blockedByMutation(changes: readonly BlockedByWrite[]): {
+	readonly query: string;
+	readonly variables: Readonly<Record<string, string>>;
+} {
+	const variables: Record<string, string> = {};
+	const head: string[] = [];
+	const body = changes.map((one, at) => {
+		const n = String(at);
+		variables[`i${n}`] = one.issueId;
+		variables[`b${n}`] = one.blockingIssueId;
+		head.push(`$i${n}: ID!`, `$b${n}: ID!`);
+		const field = one.kind === "add" ? "addBlockedBy" : "removeBlockedBy";
+		return `w${n}: ${field}(input:{issueId:$i${n}, blockingIssueId:$b${n}}){ clientMutationId }`;
+	});
+	return {
+		query: `mutation(${head.join(", ")}){ ${body.join(" ")} }`,
+		variables,
+	};
+}
+
 /** A lane of a registered Project: its Status field's option. */
 export interface LaneOption {
 	readonly id: string;
@@ -138,6 +178,12 @@ export interface ReadItem {
 	 * fields, or cut it short. Why, in words.
 	 */
 	readonly linksUnknown?: string;
+	/**
+	 * An Issue's blockers (GitHub's "blocked by"), when GitHub gave the list
+	 * in full; absent otherwise (a pull request, an answer without it, one
+	 * cut short), so nothing is judged from part of it.
+	 */
+	readonly blockedBy?: readonly ItemBlocker[];
 	/** Every Project it is on (registered or not), with its lane on each. */
 	readonly boards: readonly ItemBoard[];
 	/**
@@ -205,6 +251,8 @@ export const MAX_WATCHED_PULLS = 50;
 export const MAX_LINKED_ITEMS = 20;
 /** How many connected items an item's links are read for. */
 export const MAX_ITEM_LINKS = 10;
+/** An Issue's blockers read with it; one past it leaves the list unjudged. */
+export const MAX_BLOCKED_BY = 20;
 /** How many Projects an item's lanes are read on. */
 export const MAX_ITEM_PROJECTS = 20;
 /**
@@ -291,11 +339,14 @@ const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT]
         nodes{ __typename ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } }
           ... on DisconnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
 
-const ITEM = `__typename
+const BLOCKED_BY = `blockedBy(first:${String(MAX_BLOCKED_BY)}){ pageInfo{ hasNextPage } nodes{ id url title state } }`;
+
+const ITEM_FIELDS = `__typename
     ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
       closedByPullRequestsReferences(first:5, includeClosedPrs:true){ pageInfo{ hasNextPage }
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
+      ${BLOCKED_BY}
       ${CONNECTED} ${BOARDS} }
     ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner }
       assignees(first:10){ nodes{ login } }
@@ -319,6 +370,8 @@ export interface GitHubAsk {
 	readonly linked?: readonly string[];
 	/** Pull request node ids, for their details. */
 	readonly pulls?: readonly string[];
+	/** GitHub refused `blockedBy` once: the Issues are read without it. */
+	readonly noBlockedBy?: true;
 }
 
 /** The one request of a tick. */
@@ -329,6 +382,10 @@ export function githubQuery(ask: GitHubAsk): {
 	const declarations: string[] = [];
 	const selections: string[] = [];
 	const variables: Record<string, unknown> = {};
+	const ITEM =
+		ask.noBlockedBy === true
+			? ITEM_FIELDS.replace(BLOCKED_BY, "")
+			: ITEM_FIELDS;
 	if (ask.search !== undefined) {
 		declarations.push("$q:String!", "$after:String");
 		variables["q"] = SEARCH_QUERY;
@@ -434,6 +491,30 @@ function boardsOf(node: Json): ItemBoard[] {
 	});
 }
 
+/** An Issue's `blockedBy`, when the answer holds all of it. */
+function blockedByOf(node: Json): { readonly blockedBy?: ItemBlocker[] } {
+	const list = record(node["blockedBy"]);
+	if (list === undefined || !Array.isArray(list["nodes"])) return {};
+	if (record(list["pageInfo"])?.["hasNextPage"] === true) return {};
+	return {
+		blockedBy: nodes(list).flatMap((one) => {
+			const id = str(one["id"]);
+			const url = str(one["url"]);
+			const title = str(one["title"]);
+			return id === undefined || url === undefined
+				? []
+				: [
+						{
+							id,
+							url,
+							...(title === undefined ? {} : { title }),
+							open: str(one["state"]) === "OPEN",
+						},
+					];
+		}),
+	};
+}
+
 /**
  * Whether `boardsOf` is every Project the item is on: the list answered,
  * not cut short, and each card's Project readable.
@@ -522,6 +603,7 @@ export function parseItem(node: Json | undefined): ReadItem | undefined {
 			},
 		),
 		...linksOf(node, type === "Issue"),
+		...blockedByOf(node),
 		boards: boardsOf(node),
 		...(str(node["updatedAt"]) === undefined
 			? {}
@@ -1188,6 +1270,8 @@ export class GitHubItemSource {
 					? { projectsPartial: true as const }
 					: {}),
 				...(pull === undefined ? {} : { pull: this.#pullFacts(pull) }),
+				nodeId: item.id,
+				...(item.blockedBy === undefined ? {} : { blockedBy: item.blockedBy }),
 			};
 		}
 	}
@@ -1485,9 +1569,10 @@ export class GitHubItemSource {
 		const credentials = await this.ports.token();
 		if ("problem" in credentials) throw new Error(credentials.problem);
 		const answer = await this.ports.post(
-			githubQuery({ linked: urls }),
+			githubQuery(this.#withoutBlockedBy({ linked: urls })),
 			credentials.token,
 		);
+		this.#watchBlockedBy(answer);
 		if (this.#mode !== "suspended") return;
 		const reading = parseReading(answer, {
 			search: false,
@@ -1524,6 +1609,73 @@ export class GitHubItemSource {
 	 * GitHub's error, not found or no access, the timeout. Gives the card's
 	 * facts.
 	 */
+	/**
+	 * GitHub's "blocked by" relations written (`addBlockedBy` /
+	 * `removeBlockedBy`), in one request of aliased mutations, the ids as
+	 * variables; the dependency sync's own writes (`OrchestratorService`,
+	 * "Dependencies and GitHub's blocked-by"), rate-limited there. Refused
+	 * whole, thrown, when it cannot be sent (no token, the rate limit, the
+	 * request failed); otherwise each change GitHub refused, with its words.
+	 */
+	async writeBlockedBy(
+		changes: readonly BlockedByWrite[],
+	): Promise<readonly { readonly at: number; readonly reason: string }[]> {
+		if (changes.length === 0) return [];
+		const rate = this.#rate;
+		if (rate !== undefined && rateLimited(rate, this.#now()))
+			throw new Error(
+				`GitHub rate limit: ${String(rate.remaining)}/${String(rate.limit)} points left, resets at ${new Date(rate.resetAt).toISOString()}`,
+			);
+		const credentials = await this.ports.token();
+		if ("problem" in credentials) throw new Error(credentials.problem);
+		const answer = await this.ports.post(
+			blockedByMutation(changes),
+			credentials.token,
+		);
+		return (answer.errors ?? []).map((error) => {
+			const alias = String(error.path?.[0] ?? "");
+			const at = /^w(\d+)$/u.exec(alias)?.[1];
+			return {
+				at: at === undefined ? -1 : Number(at),
+				reason: error.message ?? "GitHub refused it",
+			};
+		});
+	}
+
+	/**
+	 * Why the Issues are read without their blockers, once GitHub refused
+	 * the field (an API without issue dependencies): the sync then has
+	 * nothing to read, and says so (`OrchestratorService`). Undefined: read.
+	 */
+	blockedByProblem(): string | undefined {
+		return this.#blockedByRefused;
+	}
+
+	#blockedByRefused: string | undefined;
+
+	#withoutBlockedBy(ask: GitHubAsk): GitHubAsk {
+		return this.#blockedByRefused === undefined
+			? ask
+			: { ...ask, noBlockedBy: true };
+	}
+
+	/**
+	 * An answer refusing `blockedBy` (an undefined field fails the whole
+	 * request): read without it from now on, for this session, and said —
+	 * the next request reads everything else again.
+	 */
+	#watchBlockedBy(answer: {
+		readonly errors?: readonly GraphQlError[] | null;
+	}): void {
+		if (this.#blockedByRefused !== undefined) return;
+		const refused = (answer.errors ?? []).find((one) =>
+			/blockedBy/u.test(one.message ?? ""),
+		);
+		if (refused === undefined) return;
+		this.#blockedByRefused = `GitHub refused an Issue's blockedBy (${refused.message ?? "no words"}): Issues are read without it, and the plan's dependencies are not synced with GitHub's blocked-by`;
+		this.ports.log?.(`[devhub] orchestrator: ${this.#blockedByRefused}`);
+	}
+
 	readNow(url: string): Promise<ItemFacts | undefined> {
 		const key = issueUrlKey(url);
 		const running = this.#readingNow.get(key);
@@ -1562,7 +1714,15 @@ export class GitHubItemSource {
 		let answer: Awaited<ReturnType<GitHubSourcePorts["post"]>>;
 		try {
 			answer = await Promise.race([
-				this.ports.post(githubQuery({ linked: [url] }), credentials.token),
+				this.ports
+					.post(
+						githubQuery(this.#withoutBlockedBy({ linked: [url] })),
+						credentials.token,
+					)
+					.then((one) => {
+						this.#watchBlockedBy(one);
+						return one;
+					}),
 				timeout,
 			]);
 		} finally {
@@ -1660,7 +1820,11 @@ export class GitHubItemSource {
 			boards: ask.boards === undefined ? [] : registered,
 			linked: ask.linked ?? [],
 		};
-		const answer = await this.ports.post(githubQuery(ask), credentials.token);
+		const answer = await this.ports.post(
+			githubQuery(this.#withoutBlockedBy(ask)),
+			credentials.token,
+		);
+		this.#watchBlockedBy(answer);
 		// Stopped while it was asked: what it says is nobody's.
 		if (this.#mode === "idle") return;
 		const reading = parseReading(answer, asked);

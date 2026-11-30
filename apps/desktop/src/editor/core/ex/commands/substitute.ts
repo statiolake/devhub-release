@@ -22,6 +22,8 @@
  */
 
 import type { Lines } from "../../buffer";
+import type { View } from "../../view";
+import { shownLines } from "../../actions/highlight";
 import type {
   CommandContext,
   ExCommand,
@@ -41,7 +43,12 @@ import {
   defineState,
   type Registry,
 } from "../../registry";
-import { lastSearch, patternMatchCase, regexError } from "../../search";
+import {
+  lastSearch,
+  mayCrossLines,
+  patternMatchCase,
+  regexError,
+} from "../../search";
 import type { TextEdit } from "../../types";
 import {
   exSpans,
@@ -338,10 +345,22 @@ export function substituteMatches(
   matchCase: boolean,
   all: boolean,
 ): SubstituteMatch[] {
+  // The lines searched: the spans', or for a pattern that may cross a line
+  // break (and look behind or past one) the whole buffer, as `value`; line
+  // `base` is its first.
+  if (spans.length === 0) return [];
+  const crosses = mayCrossLines(pattern);
+  let base = crosses ? 1 : Infinity;
+  let top = crosses ? lines.getLineCount() : 0;
+  if (!crosses)
+    for (const span of spans) {
+      base = Math.min(base, span.start);
+      top = Math.max(top, span.end);
+    }
   const starts: number[] = [];
   const parts: string[] = [];
   let at = 0;
-  for (let l = 1; l <= lines.getLineCount(); l++) {
+  for (let l = base; l <= top; l++) {
     const text = lines.getLineContent(l);
     starts.push(at);
     parts.push(text);
@@ -362,14 +381,14 @@ export function substituteMatches(
     line + 1 < starts.length ? starts[line + 1] - 1 : value.length;
   const pos = (offset: number): Pos => {
     const l = lineOf(offset);
-    return { lineNumber: l + 1, column: offset - starts[l] + 1 };
+    return { lineNumber: l + base, column: offset - starts[l] + 1 };
   };
   const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
   const out: SubstituteMatch[] = [];
   let consumed = 0;
   for (const span of spans) {
-    let from = Math.max(starts[span.start - 1], consumed);
-    const stop = lineEnd(span.end - 1);
+    let from = Math.max(starts[span.start - base], consumed);
+    const stop = lineEnd(span.end - base);
     while (from <= stop) {
       regex.lastIndex = from;
       const m = regex.exec(value);
@@ -923,7 +942,10 @@ export const repeatSubstituteAll = defineAction({
 /** What the preview reads and draws on (`HighlightHost`'s part of it). */
 export interface PreviewHost {
   readonly buffer: Lines;
-  readonly view: {
+  readonly view: Pick<
+    View,
+    "visibleViewLines" | "viewLineCount" | "viewLineRange"
+  > & {
     setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
   };
   option<T extends OptionValue>(ref: OptionRef<T>): T;
@@ -931,14 +953,22 @@ export interface PreviewHost {
 
 /**
  * The matches the `:s` argument `args` typed so far would replace in
- * `spans`, or none when it is not far enough (no pattern yet), the pattern
- * does not compile, or it matches nothing. A half-typed line is no error.
+ * `spans`, on the lines shown (`shownLines`: a preview is drawn, so `:%s`
+ * costs the screen, not the buffer), or none when it is not far enough (no
+ * pattern yet), the pattern does not compile, or it matches nothing. A
+ * half-typed line is no error.
  */
 export function previewSubstitute(
   host: PreviewHost,
-  spans: readonly Span[],
+  all: readonly Span[],
   args: string,
 ): Range[] {
+  const shown = shownLines(host.view);
+  const spans = all.flatMap((span): Span[] => {
+    const start = Math.max(span.start, shown.first);
+    const end = Math.min(span.end, shown.last);
+    return start <= end ? [{ start, end }] : [];
+  });
   const parsed = parseSubstitute(args);
   if (parsed.pattern === undefined || parsed.pattern === "") return [];
   if (regexError(parsed.pattern) !== undefined) return [];

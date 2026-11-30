@@ -11,6 +11,7 @@
  * that is not this machine and could not be mistaken for it.
  */
 
+import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/wire.js";
@@ -50,6 +51,7 @@ class RecordingRuntime implements Runtime {
 	readonly id = "local" as const;
 	readonly where = " on the fake";
 	readonly cadence = LOCAL_CADENCE;
+	readonly paths = IDENTITY_PATH_MAP;
 	readonly execs: ExecRequest[] = [];
 	readonly stats: string[] = [];
 	readonly reads: string[] = [];

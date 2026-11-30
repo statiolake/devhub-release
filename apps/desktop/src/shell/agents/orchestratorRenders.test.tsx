@@ -64,6 +64,7 @@ window.devhub = {
   onFocusOrchestratorHalf: () => () => undefined,
   reportOrchestratorView: vi.fn(),
   previewLayout: vi.fn(() => Promise.resolve()),
+  setEscalationDrafts: vi.fn(() => Promise.resolve()),
   conversation: { resolvePaths: () => Promise.resolve([]) },
   resolveEscalationPaths: () => Promise.resolve([]),
   readEscalationEmbed: () => Promise.resolve(null),

@@ -65,6 +65,10 @@ export function externalChange(
     case "refused":
       // It is no longer a text DevHub opens: kept as it is, as a conflict.
       return { kind: "conflict", diskHash: `refused:${read.reason}` };
+    case "large":
+      // Main reads a followed file whatever its size; a read that was not
+      // is not a version of the file.
+      throw new Error("editor page: a change on disk came as a large file");
     case "text":
       if (read.hash === file.base)
         return buffer.conflict ? { kind: "settled" } : { kind: "none" };

@@ -18,21 +18,22 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 
 ## The decisions, in one table
 
-| Question            | Decision                                                                                                                                                                                                                | Why                                                                                                                                               |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives      | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                   | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
-| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                 | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
-| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                              | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
-| Incognito           | A tab can be **incognito**: an in-memory profile of its own, shared by its popups, gone when it closes                                                                                                                  | Testing a sign-in flow from scratch, without the person's sessions                                                                                |
-| Agents' access      | **Off at every start**, one switch per Workspace, kept nowhere (at the right end of the right area's tab row, beside ターミナル and ブラウザ, whatever tab is selected and with no browser tab open; and the palette's) | Nothing drives the person's signed-in browser until they say so                                                                                   |
-| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                            | Off is an emergency brake for Agents, not a shutdown                                                                                              |
-| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                               | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
-| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                     | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
-| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                        | The person's words: implicit waits make an action not do what was asked                                                                           |
-| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                          | That is what being inside Electron buys                                                                                                           |
-| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                           | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
-| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                          | A TCP port on a shared host is anyone's on it                                                                                                     |
-| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                          | There is no lock to find and break                                                                                                                |
+| Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                          | Why                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it lives      | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                                                                                                                                                                                             | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                           | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
+| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                        | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
+| Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
+| Which are on        | One **mode** per Workspace, for Agents only: **Full Access**, **Secret Containers Only** or **OFF** (a dropdown beside the tab row, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                          | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
+| Agents' access      | **OFF at every start**, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                                                                                           | Nothing drives the person's signed-in browser until they say so                                                                                   |
+| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                      | Off is an emergency brake for Agents, not a shutdown                                                                                              |
+| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                         | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
+| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                               | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
+| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                  | The person's words: implicit waits make an action not do what was asked                                                                           |
+| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                                                                                                                                                                                                    | That is what being inside Electron buys                                                                                                           |
+| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                     | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
+| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                    | A TCP port on a shared host is anyone's on it                                                                                                     |
+| Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                    | There is no lock to find and break                                                                                                                |
 
 ## Where it lives: the right area
 
@@ -83,7 +84,12 @@ walks the content and the area. `Cmd+Q X` with the keys in the area hides it
 with its mask and a darker ground; the Agent acting on one named on it while
 it acts. New tab (`Cmd+T`) and new incognito tab (`Cmd+Shift+N`) at its
 end; `Ctrl+Tab` / `Ctrl+Shift+Tab` walk them, `Cmd+W` closes the one in
-front, a middle click closes one. A popup — `window.open`, a
+front, a middle click closes one. A tab is moved by a drag along the row (the
+tab in the air goes faint, an accent line marks the gap, as the Sidebar's
+rows) or, with the keys in the row, by `Alt+←` / `Alt+→`; `←` / `→`, `Home`
+and `End` walk the row. When the tab in front closes — the person's `Cmd+W`,
+an Agent's `close`, a popup's own `window.close()` — the next one is laid in
+its place at once (`relayout`), never left parked out of sight. A popup — `window.open`, a
 `target=_blank` link — opens as a tab beside its opener, through
 `createWindow`, so it is the very web contents Chromium made for it and
 keeps `window.opener` (an OAuth popup posts back to it; measured).
@@ -96,6 +102,30 @@ for Agents' access. While an Agent drives, the
 toolbar takes the accent and names it, with **Take over** (`Cmd+Q Cmd+T`);
 while the person has it, the waiting colour, with **Hand back**, and under
 the toolbar what the Agent asked. Nothing is drawn round the page itself.
+
+**A page that shows nothing says why.** Electron draws neither case
+itself: a navigation that fails (DNS, refused, a certificate refused, …)
+leaves an empty white document, and a renderer that goes (`render-process-gone`)
+leaves no picture at all. So each is the tab's `problem`: its view is kept out
+of the page's place, and the area's own page says there what happened — the
+address and Chromium's error (`ERR_NAME_NOT_RESOLVED (-105)`), or the crash's
+reason — with **Reload**, which has the keys. The tab's mark and title take
+the error colour. The next navigation clears it. An Agent's verb on a crashed
+tab is refused with the reason, but `reload`, rather than left waiting on a
+renderer that is not there.
+
+**Each Workspace's own, kept across a restart.** Tabs, their order, the tab
+in front and each tab's history are its Workspace's browser's; a link opens
+in its Workspace's browser only; an Agent sees its own Workspace's tabs only;
+switching Workspaces swaps whose tab is laid in the page's place, never one
+web contents for another; closing a Workspace ends its tabs and clears its
+secret containers. A page's zoom is its Workspace's too (**Zoom**, below).
+Shared on purpose: the full session — one profile, for "sign in once" —
+with its cookies, storage, cache and kept permissions. The full-session tabs of each Workspace, in order,
+and which was in front, are kept in `<profile>/browser.json` and opened
+again in that Workspace's browser when it is next made (the area shown on
+ブラウザ, a link, an Agent); a secret container's tab is never kept, and a
+closed Workspace's are dropped.
 
 **Links in DevHub open here.** A web link clicked anywhere in DevHub — the
 board, a question or a gate, an Orchestrator popover, an Agent's
@@ -110,6 +140,39 @@ link with no Workspace to go to, or to one with no Agent to show its
 browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
 system's handler. `devhub:` links (a file: the editor, the レビュー tab) are
 DevHub's own and unchanged.
+
+**Zoom: per Workspace and site, DevHub's.** `Cmd+=` (or `Cmd+Shift+=`,
+`Cmd+Shift+-`) zooms the page in, `Cmd+-` out, `Cmd+0` back to 100 % (Ctrl
+off the Mac; matched by the physical key, as the Agent panes' zoom keys are,
+so `Cmd+Shift+-` is in on a JIS keyboard too), and so do Ctrl and the wheel,
+along Chrome's ladder (25 % … 500 %). A zoom is the **site's in that
+Workspace**: every tab of the Workspace on the site (its host, without the
+port), in the same container, is drawn at it, and a document of the site
+opened later starts at it — a new tab, a navigation, a popup, a tab opened
+again after a restart. Another Workspace's tabs of the same site keep their
+own. Per site rather than per tab, because that is what a browser's zoom
+is (Chrome's too) and what the person means by zooming a site; per
+Workspace, because a Workspace's browser is its own. The full session's
+zooms are kept in `browser.json` (`zoom`: Workspace → site → factor, 100 %
+not written) and dropped with a closed Workspace; a secret container's are
+this run's only and go with the container, since nothing of one is kept.
+
+Why DevHub's and not Chromium's: Chromium keeps a page's zoom per host in
+the profile, and the full session is one profile, so a zoom made in one
+Workspace zoomed the same site in every other (measured on this Electron:
+`webContents.setZoomFactor` and the `zoomFactor` web preference both write
+that map). DevHub never writes it — it stays at 100 % for every host, and
+the Ctrl-and-wheel zoom Electron only reports (`zoom-changed`) is made by
+DevHub. Each tab has one preload (`main/browser/pagePreload.cts`), sandboxed
+in Electron's isolated world, which asks DevHub as each document starts
+(synchronously, before the page's first script, so nothing is drawn at the
+wrong size) for its factor and sets it with the renderer's own zoom of the
+document (`webFrame.setZoomFactor`, the frame's own), and is told the new
+one when the person zooms. It gives the page nothing — no global, no
+`contextBridge` — and DevHub answers its one channel on the tab's own
+`webContents.ipc`, never on `ipcMain`, so no other DevHub channel is heard
+from a page (`main/browser/zoom.ts`). The Agent's cursor scales by the
+zoom DevHub set (below).
 
 **Keys over the page**, as in any browser: `Cmd+[` / `Cmd+]` (`Alt+←/→` off
 the Mac) are the page's own Back and Forward; DevHub's history stays on
@@ -145,17 +208,33 @@ cache are cleared when its last tab closes. An Agent opens one with
 
 ## On and off
 
-One switch per Workspace, **off whenever DevHub starts and for every new
-Workspace**, and kept nowhere (an `agentsOn` left in an old
-`<profile>/browser.json` is ignored and dropped): the "Agents" switch at the right end of the right
-area's tab row — there whichever of ターミナル and ブラウザ is selected, and
-with no browser tab open — and the palette's
-**Switch Agents' access to the browser on or off**, both acting on the current
-Workspace. On in one Workspace gives no Agent of another Workspace anything;
-an Agent in no Workspace, or whose Workspace is gone, is refused. The person
-can always browse by hand; off is about Agents only.
+One **mode** per Workspace says what its Agents may do, and it is the only
+control for them: a dropdown at the right end of the right area's tab row,
+shown on the ブラウザ tab, and the palette's **Switch Agents' access to the
+browser on or off** (OFF, or `[browser] mode`, or Secret Containers Only if
+that is OFF too), both acting on the current Workspace.
 
-Switching a Workspace off **stops that Workspace's Agents at once** (no other
+| Mode                       | Agents may                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------- |
+| **OFF**                    | nothing                                                                                           |
+| **Secret Containers Only** | use secret containers (1, 2, 3 …); the full-session container's tabs and cookies are out of reach |
+| **Full Access**            | use every tab, the full session (the person's kept sign-ins) too                                  |
+
+It is **OFF whenever DevHub starts and for every new Workspace** (unless
+`[browser] mode` says otherwise), and kept nowhere (an `agentsOn` left in an
+old `<profile>/browser.json` is ignored and dropped). **The person is never
+held to it**: they open any container, always — the mode is about Agents only.
+A mode in one Workspace gives no Agent of another Workspace anything; an
+Agent in no Workspace, or whose Workspace is gone, is refused.
+
+Secret Containers Only is enforced where Agents reach the browser (the CLI
+driver, scripts and the CDP endpoint all go through `AgentBrowser`): tabs in
+the full-session container are not listed, in front, opened, selected or
+closed, `Storage.getCookies` and friends see nothing of it, a tab an Agent
+opens is in a secret container, and `--container 0` is refused. Lowering the
+mode from Full Access closes that Workspace's Agents' CDP connections.
+
+Choosing OFF **stops that Workspace's Agents at once** (no other
 Workspace's):
 
 - a CLI verb in flight is refused at its next CDP command (every Agent
@@ -178,30 +257,30 @@ not change are still good.
 browser. The verbs are **Playwright MCP's tools**, with `browser_` dropped,
 `_` as `-`, and the arguments as flags of the same names:
 
-| Playwright MCP                                                 | DevHub                                                                                     | Notes                                                                   |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `browser_navigate {url}`                                       | `browser navigate <url>`                                                                   | http(s) and about:blank only                                            |
-| `browser_navigate_back`                                        | `browser navigate-back`                                                                    | also `navigate-forward`, `reload`                                       |
-| `browser_snapshot`                                             | `browser snapshot`                                                                         | the same YAML, `[ref=eN]`                                               |
-| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]` |                                                                         |
-| `browser_type {element, ref, text, submit, slowly}`            | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]`                                | replaces the value (Playwright's `fill`); `--slowly` presses key by key |
-| `browser_press_key {key}`                                      | `browser press-key Enter`                                                                  | Playwright's names: `a`, `Control+a`                                    |
-| `browser_hover {element, ref}`                                 | `browser hover --ref e6`                                                                   |                                                                         |
-| `browser_drag {startRef, endRef, …}`                           | `browser drag --start-ref e1 --end-ref e2`                                                 |                                                                         |
-| `browser_select_option {ref, values}`                          | `browser select-option --ref e7 --value a [--value b]`                                     |                                                                         |
-| `browser_fill_form {fields}`                                   | `browser fill-form --fields <json\|->`                                                     | textbox, checkbox, radio, combobox, slider                              |
-| `browser_wait_for {time, text, textGone}`                      | `browser wait-for [--time S] [--text T] [--text-gone T]`                                   | the only waiting; also `--handed-back`                                  |
-| `browser_tabs {action, index}`                                 | `browser tabs [list \| new [url] [--incognito] [--background] \| select N \| close N]`     |                                                                         |
-| `browser_take_screenshot {type, filename, ref, fullPage}`      | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]`            | written on this Mac; on a host, `--json` carries the bytes              |
-| `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                           | runs in the page                                                        |
-| `browser_console_messages`                                     | `browser console-messages`                                                                 | since the tab's last navigation                                         |
-| `browser_network_requests`                                     | `browser network-requests`                                                                 | the same                                                                |
-| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                              |                                                                         |
-| `browser_file_upload {paths}`                                  | `browser file-upload --ref e9 --path F`                                                    | by the file input's ref; this Mac only                                  |
-| `browser_resize`                                               | refused                                                                                    | the pane's size is the person's                                         |
-| `browser_close`                                                | `browser close`                                                                            | closes the Agent's current tab                                          |
-| —                                                              | `browser ask <text\|->`                                                                    | hand the browser to the person and wait                                 |
-| —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                    |                                                                         |
+| Playwright MCP                                                 | DevHub                                                                                                  | Notes                                                                   |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `browser_navigate {url}`                                       | `browser navigate <url>`                                                                                | http(s) and about:blank only                                            |
+| `browser_navigate_back`                                        | `browser navigate-back`                                                                                 | also `navigate-forward`, `reload`                                       |
+| `browser_snapshot`                                             | `browser snapshot`                                                                                      | the same YAML, `[ref=eN]`                                               |
+| `browser_click {element, ref, doubleClick, button, modifiers}` | `browser click --ref e6 [--element …] [--double] [--button right] [--modifiers Shift,Alt]`              |                                                                         |
+| `browser_type {element, ref, text, submit, slowly}`            | `browser type --ref e5 --text <t\|-> [--submit] [--slowly]`                                             | replaces the value (Playwright's `fill`); `--slowly` presses key by key |
+| `browser_press_key {key}`                                      | `browser press-key Enter`                                                                               | Playwright's names: `a`, `Control+a`                                    |
+| `browser_hover {element, ref}`                                 | `browser hover --ref e6`                                                                                |                                                                         |
+| `browser_drag {startRef, endRef, …}`                           | `browser drag --start-ref e1 --end-ref e2`                                                              |                                                                         |
+| `browser_select_option {ref, values}`                          | `browser select-option --ref e7 --value a [--value b]`                                                  |                                                                         |
+| `browser_fill_form {fields}`                                   | `browser fill-form --fields <json\|->`                                                                  | textbox, checkbox, radio, combobox, slider                              |
+| `browser_wait_for {time, text, textGone}`                      | `browser wait-for [--time S] [--text T] [--text-gone T]`                                                | the only waiting; also `--handed-back`                                  |
+| `browser_tabs {action, index}`                                 | `browser tabs [list \| new [url] [--incognito \| --container N] [--background] \| select N \| close N]` |                                                                         |
+| `browser_take_screenshot {type, filename, ref, fullPage}`      | `browser take-screenshot [--type jpeg] [--filename F] [--ref e6] [--full-page]`                         | written on this Mac; on a host, `--json` carries the bytes              |
+| `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                                        | runs in the page                                                        |
+| `browser_console_messages`                                     | `browser console-messages`                                                                              | since the tab's last navigation                                         |
+| `browser_network_requests`                                     | `browser network-requests`                                                                              | the same                                                                |
+| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                                           |                                                                         |
+| `browser_file_upload {paths}`                                  | `browser file-upload --ref e9 --path F`                                                                 | by the file input's ref; this Mac only                                  |
+| `browser_resize`                                               | refused                                                                                                 | the pane's size is the person's                                         |
+| `browser_close`                                                | `browser close`                                                                                         | closes the Agent's current tab                                          |
+| —                                                              | `browser ask <text\|->`                                                                                 | hand the browser to the person and wait                                 |
+| —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                                 |                                                                         |
 
 Every verb takes `--tab N` (by index, from 0). **The Agent's current tab**
 is the default: the one it opened or selected last — not the one the person
@@ -382,8 +461,10 @@ that is not shown and a Workspace that is not selected are driven the same
 
 ## Security
 
-- **Only the Workspace's tabs.** The site's views have no preload, run
-  sandboxed and isolated, and have no DevHub channel. Nothing either road
+- **Only the Workspace's tabs.** The site's views run sandboxed and
+  isolated, and have no DevHub channel but their zoom's: one preload that
+  gives the page nothing and is answered on the tab's own
+  `webContents.ipc` only (**Zoom**, above). Nothing either road
   forwards names a target, a context or the browser.
 - **Localhost, a token, no page.** The endpoint listens on `127.0.0.1`, on a
   port the system chooses, at `/devtools/browser/<token>`: 128 bits per
@@ -430,7 +511,7 @@ person's goes through it to the page. (A view laid in the main window would
 take those presses, and a view cannot let them through; a child window
 can.) Element boxes come from the
 debugger (`DOM.getContentQuads`) in the page's CSS pixels and are scaled by
-the page's zoom; both views are in the window's DIPs, so the screen's pixel
+the page's zoom, the one DevHub set (**Zoom**); both views are in the window's DIPs, so the screen's pixel
 ratio does not enter. The element followed is measured again every 120 ms
 while the cursor shows, so it stays on it while the page scrolls.
 

@@ -216,13 +216,20 @@ export function insertLines(
   after: readonly number[],
   file: readonly string[],
 ): Inserted {
-  const out = [...lines];
+  // Built in one pass, not by `splice(at, 0, ...file)`: a file of some
+  // hundred thousand lines is more arguments than a call takes.
+  const out: string[] = [];
   const first: number[] = [];
-  after.forEach((line, i) => {
-    const at = line + i * file.length;
-    out.splice(at, 0, ...file);
-    first.push(at + 1);
-  });
+  const at = [...after].sort((a, b) => a - b);
+  let next = 0;
+  for (let l = 0; l <= lines.length; l++) {
+    while (next < at.length && at[next] === l) {
+      first.push(out.length + 1);
+      for (const one of file) out.push(one);
+      next++;
+    }
+    if (l < lines.length) out.push(lines[l]);
+  }
   return { lines: out, first };
 }
 

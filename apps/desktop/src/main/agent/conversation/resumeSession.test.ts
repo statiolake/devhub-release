@@ -5,7 +5,7 @@
  * second DevHub attaching to what the first left.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,14 +39,9 @@ const FIXTURES = fileURLToPath(
 const OTHER = "00000000-0000-4000-8000-0000000000a1";
 
 const scratch: string[] = [];
-const hosts: ChildProcess[] = [];
 
 afterEach(() => {
-	for (const host of hosts.splice(0)) {
-		if (host.exitCode === null && host.signalCode === null) {
-			process.kill(-(host.pid as number), "SIGKILL");
-		}
-	}
+	reapHostGroups();
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -104,9 +99,7 @@ describe("/resume through a real host", () => {
 		const command = hostSessionCommand(directory, guiAgentCli(profile));
 		const hosted = (link: HostLink) =>
 			hostOn(link, (session) => guiAgentCli(profile, session));
-		const host = spawn(command.file, [...command.args], {
-			stdio: "ignore",
-			detached: true,
+		spawnHostGroup(command.file, command.args, {
 			env: {
 				...process.env,
 				FAKE_AGENT_SCRIPT: join(FIXTURES, "claude-resume.first.ndjson"),
@@ -116,7 +109,6 @@ describe("/resume through a real host", () => {
 				),
 			},
 		});
-		hosts.push(host);
 
 		const conversation = new AgentConversation(
 			hosted(new HostLink(new LocalRuntime(), directory)),

@@ -28,6 +28,11 @@
  */
 
 import type { LinkPlace } from "../../model/tasks.js";
+import type { IssuePair } from "../../model/issueDependencies.js";
+import {
+	issueSplitLines,
+	withOneIssuePerTask,
+} from "../../model/oneIssuePerTask.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -36,6 +41,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { itemLinkKey } from "./invariant.js";
 import {
 	acceptsReview,
 	EscalationError,
@@ -75,6 +81,7 @@ import {
 	type LiveTaskAgent,
 	type NewTask,
 	type QueuedStart,
+	type StartFailure,
 	type Task,
 	type TaskEdit,
 	type TasksFile,
@@ -247,6 +254,19 @@ export function gateRuleWords(id: number, why: string): string {
 /** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
 export class DryRunPassed extends Error {
 	override readonly name = "DryRunPassed";
+}
+
+/** A task made for an item an open task already links (`TaskStore.createTask`). */
+export class DuplicateTask extends Error {
+	override readonly name = "DuplicateTask";
+	constructor(
+		readonly existing: Task,
+		readonly link: string,
+	) {
+		super(
+			`${link} is already linked by %${String(existing.id)} 「${existing.title}」: one open task per Issue or pull request. Work on %${String(existing.id)} (agent new --task ${String(existing.id)} / issue assign --task ${String(existing.id)}), or unlink it there first. Nothing was made.`,
+		);
+	}
 }
 
 /** The stored gates with a `lane-left:` condition (gone: deleted on load). */
@@ -423,6 +443,11 @@ export class TaskStore {
 		if (!io.exists(path)) return TaskStore.#migrate(folder, path, io, now);
 		try {
 			const parsed: unknown = JSON.parse(io.read(path));
+			// Each conversion in turn, on what the one before made; written
+			// once, when one changed anything.
+			const said: string[] = [];
+			let file: TasksFile;
+			let changed = false;
 			if (
 				typeof parsed === "object" &&
 				parsed !== null &&
@@ -431,39 +456,53 @@ export class TaskStore {
 				const converted = migrateTasksV1(parsed, now);
 				const aside = `${path}.v1.migrated`;
 				io.moveAside(path, aside);
-				const store = new TaskStore(path, io, converted.file);
-				store.#commit(converted.file);
-				store.flush();
-				return {
-					store,
-					refused: undefined,
-					migrated: `the tasks file was converted to the plan (version 2): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits; the old file was moved aside as ${aside}.`,
-				};
+				file = converted.file;
+				changed = true;
+				said.push(
+					`the tasks file was converted to the plan (version 2): no stored status, ${String(converted.gates)} gates and ${String(converted.edges)} edges made from the 待機 tasks' waits; the old file was moved aside as ${aside}.`,
+				);
+			} else {
+				file = tasksFromJson(parsed);
+				// Lane gates (`lane-left:`) are gone: a stored one is deleted.
+				const removed = laneGates(parsed);
+				if (removed.length > 0) {
+					file = {
+						...file,
+						gateNotices: [
+							...(file.gateNotices ?? []),
+							...removed.map(
+								(one) =>
+									`gate=${String(one.id)} を ${one.tasks.map((task) => `%${String(task)}`).join(", ") || "計画"} から外した: lane-left: は廃止された種類のゲート`,
+							),
+						],
+					};
+					changed = true;
+					said.push(
+						`lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
+					);
+				}
 			}
-			const file = tasksFromJson(parsed);
-			// Lane gates (`lane-left:`) are gone: a stored one is deleted.
-			const removed = laneGates(parsed);
-			if (removed.length > 0) {
-				const noticed: TasksFile = {
-					...file,
-					gateNotices: [
-						...(file.gateNotices ?? []),
-						...removed.map(
-							(one) =>
-								`gate=${String(one.id)} を ${one.tasks.map((task) => `%${String(task)}`).join(", ") || "計画"} から外した: lane-left: は廃止された種類のゲート`,
-						),
+			// One Issue per task: a task linking several is split, once.
+			const split = withOneIssuePerTask(file, now);
+			if (split.splits.length > 0) {
+				file = {
+					...split.file,
+					issueSplits: [
+						...(split.file.issueSplits ?? []),
+						...issueSplitLines(split.splits),
 					],
 				};
-				const store = new TaskStore(path, io, noticed);
-				store.#commit(noticed);
-				store.flush();
-				return {
-					store,
-					refused: undefined,
-					migrated: `lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
-				};
+				changed = true;
+				said.push(
+					`a task links one Issue now: ${split.splits.map((one) => `%${String(one.task)} split into ${[one.task, ...one.made.map((made) => made.task)].map((id) => `%${String(id)}`).join(", ")}`).join("; ")} (the main leader is told).`,
+				);
 			}
 			const store = new TaskStore(path, io, file);
+			if (changed) {
+				store.#commit(file);
+				store.flush();
+				return { store, refused: undefined, migrated: said.join(" ") };
+			}
 			// Done tasks and closed questions kept from before leave now.
 			if (
 				file.tasks.some((one) => one.done !== undefined) ||
@@ -748,6 +787,13 @@ export class TaskStore {
 	 * whose denominators are frozen now.
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
+		// One open task per item, whatever made it (the sweep's adoption,
+		// `task new`, `issue assign`, the person's request): an item an open
+		// task links already is that task's, and a second is refused here, at
+		// the one place a task is made, so no path can race past a check of
+		// its own.
+		const taken = this.openTaskLinking(request.links ?? []);
+		if (taken !== undefined) throw new DuplicateTask(taken.task, taken.link);
 		const id = this.#file.nextTask;
 		const priority =
 			request.priority === undefined
@@ -781,6 +827,23 @@ export class TaskStore {
 			file = deadlineIn(file, id, now + DEFAULT_DEADLINE_MS, now);
 		this.#commit(file);
 		return this.requireTask(id);
+	}
+
+	/** The open task that links one of `links` (as an item), and which. */
+	openTaskLinking(
+		links: readonly string[],
+	): { readonly task: Task; readonly link: string } | undefined {
+		for (const link of links) {
+			const key = itemLinkKey(link);
+			if (key === undefined) continue;
+			const task = this.#file.tasks.find(
+				(one) =>
+					one.done === undefined &&
+					one.links.some((each) => itemLinkKey(each) === key),
+			);
+			if (task !== undefined) return { task, link };
+		}
+		return undefined;
 	}
 
 	edit(id: number, edit: TaskEdit, now: number): Task {
@@ -818,7 +881,16 @@ export class TaskStore {
 		}
 		if (task.done !== undefined)
 			throw new PlanError(`%${String(id)} is done: it starts nothing.`);
-		this.#replace({ ...task, queuedStart: start });
+		// A new start answers the one that failed.
+		const { startFailure: _failure, ...open } = task;
+		this.#replace({ ...open, queuedStart: start });
+	}
+
+	/** A held start of task `id` failed to launch (`Task.startFailure`). */
+	setStartFailure(id: number, failure: StartFailure): void {
+		const task = this.requireTask(id);
+		if (task.done !== undefined) return;
+		this.#replace({ ...task, startFailure: failure });
 	}
 
 	/**
@@ -850,6 +922,37 @@ export class TaskStore {
 
 	/** Edges added (`to` after `from`): refused whole on a cycle. */
 	addEdges(requested: readonly PlanEdge[], now: number): void {
+		this.editEdges({ add: requested, remove: [] }, now);
+	}
+
+	/**
+	 * The graph edited as one change (`task deps set`, an import of
+	 * GitHub's blocked-by): `remove` taken out, then `add` put in, checked
+	 * as a whole on the result — a cycle, a node not there, a task done, the
+	 * gate rule — and written in one commit, so what reads the plan sees
+	 * only before and after, never a step between. Refused whole.
+	 */
+	editEdges(
+		change: {
+			readonly add: readonly PlanEdge[];
+			readonly remove: readonly PlanEdge[];
+		},
+		now: number,
+	): void {
+		const base =
+			change.remove.length === 0
+				? this.#file
+				: withoutEdges(this.#file, change.remove, now);
+		const file = this.#withAdded(base, change.add, now);
+		if (file === this.#file) return;
+		this.#commit(file);
+	}
+
+	#withAdded(
+		base: TasksFile,
+		requested: readonly PlanEdge[],
+		now: number,
+	): TasksFile {
 		// After a finished task: satisfied already, nothing to hold.
 		// Before one: refused, as before any done task.
 		const letGo = (ref: NodeRef) =>
@@ -860,15 +963,16 @@ export class TaskStore {
 					`%${String(refId(edge.to))} is done: nothing can come before it now.`,
 				);
 		const edges = requested.filter((edge) => !letGo(edge.from));
-		if (edges.length === 0) return;
-		const file = withEdges(this.#file, edges, now);
-		refuseGatesOnAsked(this.#file, file);
+		if (edges.length === 0) return base;
+		const file = withEdges(base, edges, now);
+		refuseGatesOnAsked(base, file);
 		// A gate put before a task (or a task after one) may not have that
 		// task's own work as its satisfier.
+		const before = planOf(base, this.#assignedToMe);
 		refuseSelfHeld(
 			file,
 			file.gates
-				.filter((one) => this.#selfHeldNow(one.id) === undefined)
+				.filter((one) => before.selfHeld(one.id) === undefined)
 				.map((one) => one.id),
 			this.#assignedToMe,
 		);
@@ -884,12 +988,7 @@ export class TaskStore {
 			],
 			this.#assignedToMe,
 		);
-		this.#commit(file);
-	}
-
-	/** Why gate `id` holds only its own work in the file as it is. */
-	#selfHeldNow(id: number): string | undefined {
-		return planOf(this.#file, this.#assignedToMe).selfHeld(id);
+		return file;
 	}
 
 	removeEdges(edges: readonly PlanEdge[], now: number): void {
@@ -1094,6 +1193,31 @@ export class TaskStore {
 			...this.#file,
 			gateNotices: [...(this.#file.gateNotices ?? []), words],
 		});
+	}
+
+	/** The blocked-by sync's provenance (`TasksFile.issueDependencies`). */
+	setIssueDependencies(pairs: readonly IssuePair[]): void {
+		const { issueDependencies: was, ...rest } = this.#file;
+		const same =
+			(was ?? []).length === pairs.length &&
+			(was ?? []).every(
+				(one, at) =>
+					one.blocked === pairs[at]!.blocked &&
+					one.blocker === pairs[at]!.blocker &&
+					one.left === pairs[at]!.left,
+			);
+		if (same) return;
+		this.#commit(
+			pairs.length === 0 ? rest : { ...rest, issueDependencies: pairs },
+		);
+	}
+
+	/** The tasks split into one per Issue, not yet told; then forgotten. */
+	takeIssueSplits(): readonly string[] {
+		const { issueSplits, ...rest } = this.#file;
+		if (issueSplits === undefined || issueSplits.length === 0) return [];
+		this.#commit(rest);
+		return issueSplits;
 	}
 
 	/** The removed-gate notices not yet told, which are then forgotten. */
@@ -1511,6 +1635,43 @@ export class TaskStore {
 		// questions still asked and the work still open, what the board shows.
 		next = withoutDone(withoutClosed(next).file);
 		this.#file = next;
+		if (this.#transaction !== undefined) {
+			this.#transaction.changed = true;
+			return;
+		}
+		this.#published();
+	}
+
+	/** Set while `transaction` runs: the file before it, and whether it moved. */
+	#transaction: { readonly before: TasksFile; changed: boolean } | undefined;
+
+	/**
+	 * `fn`'s changes as one: each still checked and applied as it is made,
+	 * but written and told to the listeners (the invariant, the plan's
+	 * schedule, the board) once, at the end — what reads the store sees the
+	 * state before and the state after, never one between. A throw puts the
+	 * file back as it was, and nothing is told. Synchronous only; one inside
+	 * another is part of the outer one.
+	 */
+	transaction<T>(fn: () => T): T {
+		if (this.#transaction !== undefined) return fn();
+		const open = { before: this.#file, changed: false };
+		this.#transaction = open;
+		let result: T;
+		try {
+			result = fn();
+		} catch (error: unknown) {
+			this.#file = open.before;
+			this.#transaction = undefined;
+			throw error;
+		}
+		this.#transaction = undefined;
+		if (open.changed) this.#published();
+		return result;
+	}
+
+	/** The file as it is now: written (or held to be) and told. */
+	#published(): void {
 		if (this.path !== undefined) {
 			if (this.io.later === undefined) this.flush(true);
 			else if (!this.#unwritten) {

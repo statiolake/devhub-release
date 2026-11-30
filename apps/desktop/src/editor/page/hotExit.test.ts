@@ -9,7 +9,13 @@ import { addUntitled } from "../session/buffers";
 import { emptySession, type Session, type Step } from "../session/model";
 import { openPath } from "../session/open";
 import { parseSession, serializeSession } from "../session/persist";
-import { hotExitRecord, placeHotExit, restoreFile } from "./hotExit";
+import {
+  backupDelayMs,
+  hotExitBackup,
+  keptBackup,
+  placeHotExit,
+  restoreFile,
+} from "./hotExit";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -151,17 +157,19 @@ describe("restoring a kept file", () => {
   });
 });
 
-describe("the record kept", () => {
-  it("holds the buffer, its text, base, BOM and cursor; an untitled one no path", () => {
+describe("the backup kept", () => {
+  it("holds the buffer, its text's chunks, base, BOM and cursor; an untitled one no path", () => {
     let s = emptySession("/work").session;
     s = must(openPath(s, { path: "a" }));
     const a = s.buffers.get(1);
     if (!a) throw new Error("no buffer 1");
-    expect(hotExitRecord(a, "t", { base: "h", bom: true }, at(2, 3))).toEqual({
+    expect(
+      hotExitBackup(a, ["t", "u"], { base: "h", bom: true }, at(2, 3)),
+    ).toEqual({
       number: 1,
       kind: "file",
       path: "/work/a",
-      text: "t",
+      chunks: ["t", "u"],
       base: "h",
       bom: true,
       cursor: at(2, 3),
@@ -169,13 +177,47 @@ describe("the record kept", () => {
     const u = addUntitled(s);
     const entry = u.session.buffers.get(u.buffer);
     if (!entry) throw new Error("no untitled buffer");
-    expect(hotExitRecord(entry, "u", undefined, at(1, 1))).toEqual({
+    expect(hotExitBackup(entry, ["u"], undefined, at(1, 1))).toEqual({
       number: u.buffer,
       kind: "untitled",
-      text: "u",
+      chunks: ["u"],
       base: null,
       bom: false,
       cursor: at(1, 1),
     });
+  });
+});
+
+describe("a kept record placed in another buffer", () => {
+  it("is that buffer's backup, its text one chunk", () => {
+    expect(
+      keptBackup(
+        {
+          number: 4,
+          kind: "untitled",
+          text: "kept",
+          base: null,
+          bom: false,
+          cursor: at(1, 2),
+        },
+        7,
+      ),
+    ).toEqual({
+      number: 7,
+      kind: "untitled",
+      chunks: ["kept"],
+      base: null,
+      bom: false,
+      cursor: at(1, 2),
+    });
+  });
+});
+
+describe("the backup's delay", () => {
+  it("is VS Code's second, a second more for every 10M characters, at most 10 s", () => {
+    expect(backupDelayMs(0)).toBe(1_000);
+    expect(backupDelayMs(9_999_999)).toBe(1_000);
+    expect(backupDelayMs(50_000_000)).toBe(6_000);
+    expect(backupDelayMs(500_000_000)).toBe(10_000);
   });
 });

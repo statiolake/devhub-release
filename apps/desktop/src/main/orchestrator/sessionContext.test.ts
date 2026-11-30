@@ -162,6 +162,13 @@ describe("defaults from the context", () => {
 			"--agent",
 			"a1",
 		]);
+		// A 「DevHub への要望:」 with no --task is a task of its own: nothing put in.
+		const request = ["escalation", "new", "--title", "DevHub への要望: x"];
+		expect(withContextDefaults(request, ctx, "a1")).toEqual(request);
+		// On one's own task, named: its contact too.
+		expect(
+			withContextDefaults([...request, "--task", "12"], ctx, "a1"),
+		).toEqual([...request, "--task", "12", "--agent", "a1"]);
 		expect(
 			withContextDefaults(
 				["escalation", "withdraw", "--note", "x"],

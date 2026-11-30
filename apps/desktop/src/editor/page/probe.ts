@@ -53,6 +53,28 @@ export function installProbe(options: ProbeOptions): void {
   const probe = {
     value: () => m().model.getValue(),
     versionId: () => m().model.getVersionId(),
+    /** The current model's size, without reading its text (the large-files bench). */
+    size: () => ({
+      lines: m().model.getLineCount(),
+      length: m().model.getValueLength(),
+      tooLargeForTokenization: (
+        m().model as unknown as { isTooLargeForTokenization(): boolean }
+      ).isTooLargeForTokenization(),
+    }),
+    /** One line of the current model. */
+    line: (n: number) => m().model.getLineContent(n),
+    /** 'incsearch' / 'inccommand': the command line's text as typed so far. */
+    previewLine: (kind: "/" | "?" | ":", text: string) => {
+      c.previewSearch(kind, text);
+    },
+    /** The command line typed after `/`, `?` or `:` ends with `<CR>`. */
+    submitLine: (text: string) => {
+      c.handleLine(text);
+    },
+    /** Send what the page has not sent yet (the session, hot exit) now. */
+    flushSave: () => {
+      c.flushSave();
+    },
     mode: () => m().engine.mode,
     message: () => m().engine.message?.text,
     errors: () => [...options.errors],
@@ -91,7 +113,7 @@ export function installProbe(options: ProbeOptions): void {
     },
     carets: () => m().host.querySelectorAll(".devhub-caret").length,
     ownCarets: () =>
-      m().editor.getDomNode()?.classList.contains(OWN_CARETS) ?? false,
+      m().editor.getContainerDomNode().classList.contains(OWN_CARETS),
     monacoCursorShown: () => {
       const layer = m().host.querySelector(".cursors-layer");
       return layer !== null && getComputedStyle(layer).display !== "none";

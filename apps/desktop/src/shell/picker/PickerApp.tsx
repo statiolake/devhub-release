@@ -61,6 +61,7 @@ import { QuickPickSheet } from "./QuickPickSheet";
 import { RecentlyClosedSheet } from "./RecentlyClosedSheet";
 import { ThemePreviewSheet } from "./ThemePreviewSheet";
 import { VoiceConsentPicker } from "../voice/VoiceConsent";
+import { TrustReviewSheet } from "./TrustReviewSheet";
 
 /** Take one modal off screen, with the answer if it asked for one. */
 function close(id: string, response?: number | string): void {
@@ -226,6 +227,19 @@ function Modal({ modal }: { readonly modal: OpenModal }) {
           rows={request.rows}
           onDismiss={(chosen) => {
             close(id, chosen);
+          }}
+        />
+      );
+    case "trust-review":
+      return (
+        <TrustReviewSheet
+          review={request.review}
+          onTrust={(checked) => {
+            // Main closes the sheet once it has the answer.
+            void devhub().answerTrust(request.review.batchId, checked);
+          }}
+          onCancel={() => {
+            close(id);
           }}
         />
       );

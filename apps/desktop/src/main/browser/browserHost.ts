@@ -1,18 +1,22 @@
 /**
  * DevHub's browser, as the app holds it: one `WorkspaceBrowser` per
  * Workspace, made the first time it is needed; the profile they share; the
- * on/off switch for Agents' access; the audit log; each Agent's CLI driver;
+ * mode for Agents' access; the audit log; each Agent's CLI driver;
  * the CDP endpoint; and the right area's page for each (`docs/browser.md`).
  *
- * **On and off.** One switch per Workspace, off when DevHub starts and for a
- * new Workspace, and kept nowhere: on in one Workspace gives no Agent of
- * another one anything. Off stops that Workspace's Agents at once — a command in flight
- * is refused at its next step, a held CDP command is refused, every CDP
- * connection is closed, an `ask` is answered — and nothing else changes:
- * every tab, page, session and incognito tab stays exactly as it is, and the
- * person goes on using them. On again, Agents find the same tabs.
+ * **What Agents may do.** One mode per Workspace — Full Access, Secret
+ * Containers Only, or OFF — off when DevHub starts (unless `[browser] mode`
+ * says otherwise) and kept nowhere: a mode in one Workspace gives no Agent
+ * of another one anything. It is about Agents only; the person opens any
+ * container whatever it says. OFF stops that Workspace's Agents at once — a
+ * command in flight is refused at its next step, a held CDP command is
+ * refused, every CDP connection is closed, an `ask` is answered — and
+ * nothing else changes: every tab, page and session stays as it is, and the
+ * person goes on using them. Secret Containers Only keeps the full-session
+ * container out of Agents' reach (`AgentBrowser`).
  */
 
+import type { BrowserMode } from "../../model/config.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
@@ -33,7 +37,19 @@ import {
 } from "./driver.js";
 import { browserSession, handlePermissions, originOf } from "./session.js";
 import type { BrowserTab } from "./types.js";
-import { WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import {
+	AgentBrowser,
+	FULL_SESSION,
+	WorkspaceBrowserImpl,
+} from "./workspaceBrowser.js";
+import {
+	browserZoomKey,
+	nextBrowserZoom,
+	readKeptZoom,
+	zoomSite,
+	type BrowserZoomStep,
+	type KeptZoom,
+} from "./zoom.js";
 
 export interface BrowserHostPorts {
 	readonly userData: string;
@@ -52,6 +68,8 @@ export interface BrowserHostPorts {
 	workspaceOfAgent(agentId: string): string | undefined;
 	/** Something the person asked for by a key failed: say it to them. */
 	failed(error: unknown): void;
+	/** `[browser]` in the settings: absent, secret containers only. */
+	browserConfig?(): { readonly mode: BrowserMode };
 }
 
 /** What the host needs of the window. */
@@ -62,6 +80,8 @@ export interface BrowserHostShell {
 	sideWorkspaces(): readonly string[];
 	sideOf(contents: Electron.WebContents): string | undefined;
 	browserPageFocused(workspaceId: string): void;
+	/** Lay the window out again: a browser's page in the area's place changed. */
+	layout(): void;
 }
 
 interface Prompt {
@@ -75,6 +95,55 @@ interface Prompt {
 
 interface Stored {
 	permissions?: Record<string, Record<string, boolean>>;
+	/** Each Workspace's full-session tabs, to open again after a restart (`KeptTabs`). */
+	tabs?: Record<string, KeptTabs>;
+	/**
+	 * Each Workspace's zoomed sites in the full session (`zoom.ts`): DevHub's,
+	 * per Workspace, never Chromium's zoom per host, which the one profile
+	 * shares between them. A secret container's is never kept.
+	 */
+	zoom?: KeptZoom;
+}
+
+/**
+ * A Workspace's tabs as they are kept across a restart: the full-session
+ * container's pages, in the strip's order, and which was in front. A secret
+ * container's tab is never kept — nothing of a secret container is
+ * (`docs/browser.md`). Opened again in that Workspace's browser, and no
+ * other's, the first time it is made.
+ */
+export interface KeptTabs {
+	readonly urls: readonly string[];
+	/** The index in `urls` of the tab in front; -1 when that was a secret one. */
+	readonly front: number;
+}
+
+/** What of a browser's tabs is kept: its full-session pages, in order. */
+export function keptTabs(
+	tabs: readonly {
+		readonly container: number;
+		readonly url: string;
+		readonly front: boolean;
+	}[],
+): KeptTabs {
+	const kept = tabs.filter(
+		(tab) => tab.container === FULL_SESSION && opensInTheBrowser(tab.url),
+	);
+	return {
+		urls: kept.map((tab) => tab.url),
+		front: kept.findIndex((tab) => tab.front),
+	};
+}
+
+/** A `KeptTabs` read back from the file, or undefined for anything else. */
+function readKept(value: unknown): KeptTabs | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { urls, front } = value as { urls?: unknown; front?: unknown };
+	if (!Array.isArray(urls) || typeof front !== "number") return undefined;
+	const pages = urls.filter(
+		(url): url is string => typeof url === "string" && opensInTheBrowser(url),
+	);
+	return { urls: pages, front: front < pages.length ? front : -1 };
 }
 
 export class BrowserHost {
@@ -85,10 +154,12 @@ export class BrowserHost {
 	private readonly audit: AuditLog;
 	private readonly storePath: string;
 	private stored: Stored;
-	/** The Workspaces whose Agents may use their browser: this run only. */
-	private readonly agentsOnIn = new Set<string>();
+	/** Each Workspace's browser as its Agents see it (`AgentBrowser`). */
+	private readonly agentViews = new Map<string, AgentBrowser>();
 	private nextPrompt = 1;
-	private nextIncognito = 1;
+	private nextSecret = 0;
+	/** Workspaces that chose their own mode (what Agents may do), and which: this run only. */
+	private readonly modeOf = new Map<string, BrowserMode>();
 	private session: Electron.Session | undefined;
 	readonly endpoint: CdpEndpoint;
 
@@ -97,12 +168,15 @@ export class BrowserHost {
 		this.storePath = join(ports.userData, "browser.json");
 		this.stored = this.read();
 		this.audit = new AuditLog(join(ports.userData, "browser-audit.jsonl"));
+		electron.app?.once("before-quit", () => {
+			this.quitting = true;
+		});
 		this.endpoint = new CdpEndpoint({
 			browserFor: (agentId) => {
 				const workspaceId = ports.workspaceOfAgent(agentId);
 				return workspaceId === undefined
 					? undefined
-					: this.browser(workspaceId);
+					: this.agentBrowser(workspaceId);
 			},
 			version: {
 				product: `Chrome/${process.versions.chrome ?? "0"}`,
@@ -113,31 +187,70 @@ export class BrowserHost {
 
 	// ------------------------------------------------------------- on and off
 
-	/** Whether a Workspace's Agents may use its browser. */
-	agentsOn(workspaceId: string): boolean {
-		return this.agentsOnIn.has(workspaceId);
+	/**
+	 * What a Workspace's Agents may do with its browser: its own choice, else
+	 * `[browser] mode`, else `off`. The person is never held to it: they open
+	 * any container, always.
+	 */
+	mode(workspaceId: string): BrowserMode {
+		return (
+			this.modeOf.get(workspaceId) ?? this.ports.browserConfig?.().mode ?? "off"
+		);
 	}
 
 	/**
-	 * A Workspace's Agents' access, on or off. Off: that browser's control
-	 * switches off (in-flight commands and scripts stop at their next step,
-	 * held ones are refused, an ask is answered) and that Workspace's Agents'
-	 * CDP connections close. Other Workspaces and the tabs are not touched.
+	 * Change what a Workspace's Agents may do. To `off`: that browser's
+	 * control switches off (in-flight commands and scripts stop at their next
+	 * step, held ones are refused, an ask is answered) and that Workspace's
+	 * Agents' CDP connections close. Down from Full Access they close too,
+	 * since a connection made then may hold the full-session container's
+	 * tabs. Every tab, and the person's use of them, is untouched.
 	 */
-	setAgentsOn(workspaceId: string, on: boolean): void {
-		if (this.agentsOn(workspaceId) === on) return;
-		if (on) this.agentsOnIn.add(workspaceId);
-		else this.agentsOnIn.delete(workspaceId);
+	setMode(workspaceId: string, mode: BrowserMode): void {
+		const before = this.mode(workspaceId);
+		this.modeOf.set(workspaceId, mode);
+		if (before === mode) return;
 		const browser = this.browsers.get(workspaceId);
-		if (on) browser?.control.switchOn();
-		else browser?.control.switchOff();
-		if (!on) {
+		if (mode === "off") browser?.control.switchOff();
+		else if (before === "off") browser?.control.switchOn();
+		if (mode === "off" || before === "full") {
 			for (const agentId of this.endpoint.agents()) {
 				if (this.ports.workspaceOfAgent(agentId) === workspaceId)
 					this.endpoint.revoke(agentId);
 			}
 		}
 		this.publish(workspaceId);
+	}
+
+	/** Whether a Workspace's Agents may use its browser at all: the mode is not `off`. */
+	agentsOn(workspaceId: string): boolean {
+		return this.mode(workspaceId) !== "off";
+	}
+
+	/** The palette's and the chord's switch: off, or the `[browser] mode` (Secret Containers Only if that is off too). */
+	setAgentsOn(workspaceId: string, on: boolean): void {
+		const configured = this.ports.browserConfig?.().mode;
+		this.setMode(
+			workspaceId,
+			!on
+				? "off"
+				: configured === undefined || configured === "off"
+					? "secret"
+					: configured,
+		);
+	}
+
+	/** A Workspace's browser as its Agents see it. */
+	agentBrowser(workspaceId: string): AgentBrowser {
+		let view = this.agentViews.get(workspaceId);
+		if (view === undefined) {
+			view = new AgentBrowser(
+				this.browser(workspaceId),
+				() => this.mode(workspaceId) === "full",
+			);
+			this.agentViews.set(workspaceId, view);
+		}
+		return view;
 	}
 
 	/** `Cmd+Q Cmd+T`: take over a Workspace's browser, or hand it back. */
@@ -156,9 +269,13 @@ export class BrowserHost {
 		const browser = new WorkspaceBrowserImpl({
 			workspaceId,
 			session: this.profile(),
-			incognitoSession: () => {
-				const name = `devhub-incognito-${String(this.nextIncognito)}`;
-				this.nextIncognito += 1;
+			incognitoSession: (container) => {
+				// A partition of its own every time: a number that comes back
+				// (its container went with its last tab) must not meet its old
+				// storage's asynchronous clearing, which would wipe a sign-in
+				// made in the new one.
+				this.nextSecret += 1;
+				const name = `devhub-secret-${String(this.nextSecret)}-${workspaceId}-${String(container)}`;
 				const session = electron.session.fromPartition(name);
 				this.configureIncognito(session);
 				return session;
@@ -166,11 +283,19 @@ export class BrowserHost {
 			audit: this.audit,
 			agentsOn: this.agentsOn(workspaceId),
 			parkIn: () => this.ports.shell()?.window,
-			changed: () => this.publish(workspaceId),
+			changed: () => {
+				this.keep(workspaceId);
+				this.publish(workspaceId);
+			},
+			relayout: () => this.ports.shell()?.layout(),
 			external: (tab, url) => this.external(workspaceId, tab, url),
 			keys: (tab, event, input) => this.keys(workspaceId, tab, event, input),
 			personInput: () => {
 				browser.control.personInput();
+			},
+			zoomFor: (tab, url) => this.zoomOf(workspaceId, tab, url),
+			zoomStep: (tab, step) => {
+				this.zoom(workspaceId, tab, step);
 			},
 		});
 		this.browsers.set(workspaceId, browser);
@@ -179,15 +304,150 @@ export class BrowserHost {
 				this.ports.shell()?.browserPageFocused(workspaceId);
 			});
 		});
+		this.restore(workspaceId, browser);
 		return browser;
+	}
+
+	/**
+	 * Open again the tabs a Workspace's browser had when DevHub last ran, in
+	 * their order, the one in front in front: in this Workspace's browser,
+	 * as it is made. A page that fails is a tab with its problem, as any.
+	 */
+	private restore(workspaceId: string, browser: WorkspaceBrowserImpl): void {
+		const kept = this.stored.tabs?.[workspaceId];
+		if (kept === undefined) return;
+		// Not kept again while half made: each tab is kept once it is there.
+		this.restoring.add(workspaceId);
+		try {
+			const opened = kept.urls.map((url) => {
+				void browser
+					.openTab(url, { container: FULL_SESSION, activate: false })
+					.catch(() => undefined);
+				// `openTab` makes the tab before it awaits the load.
+				return browser.tabs().at(-1);
+			});
+			const front = opened[kept.front];
+			if (front !== undefined) browser.activate(front.id);
+		} finally {
+			this.restoring.delete(workspaceId);
+		}
+	}
+
+	private readonly restoring = new Set<string>();
+	/** Every Workspace `prune` has been told is open, this run. */
+	private readonly seenOpen = new Set<string>();
+	/** DevHub is quitting: tabs going with it are not tabs the person closed. */
+	private quitting = false;
+
+	/** Keep a Workspace's tabs for the next run, when they changed. */
+	private keep(workspaceId: string): void {
+		const browser = this.browsers.get(workspaceId);
+		if (
+			browser === undefined ||
+			this.quitting ||
+			this.restoring.has(workspaceId)
+		)
+			return;
+		const active = browser.activeTab();
+		const kept = keptTabs(
+			browser.tabs().map((tab) => ({
+				container: tab.container,
+				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
+				front: tab === active,
+			})),
+		);
+		const before = this.stored.tabs?.[workspaceId];
+		if (JSON.stringify(before) === JSON.stringify(kept)) return;
+		this.stored = {
+			...this.stored,
+			tabs: { ...(this.stored.tabs ?? {}), [workspaceId]: kept },
+		};
+		this.write();
+	}
+
+	/** A Workspace closed: what was kept of its tabs, and its zoom, goes too. */
+	private dropKept(workspaceId: string): void {
+		if (
+			this.stored.tabs?.[workspaceId] === undefined &&
+			this.stored.zoom?.[workspaceId] === undefined
+		)
+			return;
+		const tabs = { ...this.stored.tabs };
+		delete tabs[workspaceId];
+		const zoom = { ...this.stored.zoom };
+		delete zoom[workspaceId];
+		this.stored = { ...this.stored, tabs, zoom };
+		this.write();
+	}
+
+	// ------------------------------------------------------------ zoom
+
+	/**
+	 * Each secret container's zoomed sites, this run only: a container is a
+	 * partition of its own every time it is made, so its zoom goes with it,
+	 * and nothing of it is written (`docs/browser.md`).
+	 */
+	private readonly secretZoom = new WeakMap<
+		Electron.Session,
+		Map<string, number>
+	>();
+
+	/** The factor a tab's document at `url` is drawn at: its Workspace's (or secret container's) for the site. */
+	private zoomOf(workspaceId: string, tab: BrowserTab, url: string): number {
+		const site = zoomSite(url);
+		if (site === undefined || tab.contents.isDestroyed()) return 1;
+		if (tab.container !== FULL_SESSION)
+			return this.secretZoom.get(tab.contents.session)?.get(site) ?? 1;
+		return this.stored.zoom?.[workspaceId]?.[site] ?? 1;
+	}
+
+	/**
+	 * The person zoomed a tab's page: the site's factor for its Workspace (or
+	 * its secret container) moves one step, and every tab of that Workspace
+	 * on the site, in the same container, is drawn at it. No other
+	 * Workspace's tab changes. A page with no site (`about:blank`) stays at
+	 * 100 %.
+	 */
+	zoom(workspaceId: string, tab: BrowserTab, step: BrowserZoomStep): void {
+		const browser = this.browsers.get(workspaceId);
+		if (browser === undefined || tab.contents.isDestroyed()) return;
+		const site = zoomSite(tab.contents.getURL());
+		if (site === undefined) return;
+		const factor = nextBrowserZoom(
+			this.zoomOf(workspaceId, tab, tab.contents.getURL()),
+			step,
+		);
+		if (tab.container === FULL_SESSION) {
+			const sites = { ...(this.stored.zoom?.[workspaceId] ?? {}) };
+			if (factor === 1) delete sites[site];
+			else sites[site] = factor;
+			const zoom = { ...(this.stored.zoom ?? {}) };
+			if (Object.keys(sites).length === 0) delete zoom[workspaceId];
+			else zoom[workspaceId] = sites;
+			this.stored = { ...this.stored, zoom };
+			this.write();
+		} else {
+			const session = tab.contents.session;
+			const sites = this.secretZoom.get(session) ?? new Map<string, number>();
+			sites.set(site, factor);
+			this.secretZoom.set(session, sites);
+		}
+		for (const one of browser.tabs()) {
+			if (one.container !== tab.container || one.contents.isDestroyed())
+				continue;
+			if (zoomSite(one.contents.getURL()) === site)
+				browser.setZoom(one, factor);
+		}
 	}
 
 	/** A Workspace closed: its tabs go with it. */
 	forget(workspaceId: string): void {
+		this.dropKept(workspaceId);
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) return;
 		this.browsers.delete(workspaceId);
-		this.agentsOnIn.delete(workspaceId);
+		this.agentViews.delete(workspaceId);
+		this.modeOf.delete(workspaceId);
 		const window = this.ports.shell()?.window;
 		if (window !== undefined) browser.unplace(window);
 		browser.dispose();
@@ -240,8 +500,10 @@ export class BrowserHost {
 			place: (workspaceId, window, rect, visible) => {
 				this.browsers.get(workspaceId)?.place(window, rect, visible);
 			},
+			// The page whose keys these are: none while the tab in front has a
+			// problem, so the keys stay in the area's own page, on its reload.
 			contents: (workspaceId) =>
-				this.browsers.get(workspaceId)?.activeTab()?.contents,
+				this.browsers.get(workspaceId)?.pageShown()?.contents,
 			unplace: (workspaceId, window) => {
 				this.browsers.get(workspaceId)?.unplace(window);
 			},
@@ -298,6 +560,16 @@ export class BrowserHost {
 	publish(workspaceId: string): void {
 		const contents = this.ports.shell()?.sideContents(workspaceId);
 		if (contents === undefined || contents.isDestroyed()) return;
+		// The area shows ブラウザ for a Workspace whose browser kept tabs from
+		// the last run: it is made now, so they are there, not "no tabs".
+		if (
+			!this.browsers.has(workspaceId) &&
+			this.stored.tabs?.[workspaceId] !== undefined &&
+			this.stored.tabs[workspaceId].urls.length > 0 &&
+			this.ports.sideTab(workspaceId) === "browser"
+		) {
+			this.browser(workspaceId);
+		}
 		contents.send(CHANNELS.sideChanged, this.side(workspaceId));
 	}
 
@@ -313,10 +585,9 @@ export class BrowserHost {
 
 	private chrome(workspaceId: string): BrowserChromeWire {
 		const browser = this.browsers.get(workspaceId);
-		const agentsOn = this.agentsOn(workspaceId);
 		if (browser === undefined) {
 			return {
-				agentsOn,
+				mode: this.mode(workspaceId),
 				holder: "agent",
 				driving: false,
 				connections: 0,
@@ -334,7 +605,7 @@ export class BrowserHost {
 		const actor = browser.tabs().find((tab) => tab.actor !== undefined)?.actor;
 		const prompt = this.prompts.get(workspaceId)?.[0];
 		return {
-			agentsOn,
+			mode: this.mode(workspaceId),
 			holder: state.holder,
 			driving: state.driving,
 			...(actor === undefined ? {} : { actor }),
@@ -349,6 +620,8 @@ export class BrowserHost {
 				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
 				loading: !tab.contents.isDestroyed() && tab.contents.isLoading(),
 				incognito: tab.incognito,
+				container: tab.container,
+				...(tab.problem === undefined ? {} : { problem: tab.problem }),
 				...(tab.actor === undefined || !state.driving
 					? {}
 					: { actor: tab.actor }),
@@ -400,8 +673,8 @@ export class BrowserHost {
 			this.ports.showSide(workspaceId, "terminal", true);
 			return;
 		}
-		if (action.kind === "agents-on") {
-			this.setAgentsOn(workspaceId, action.on);
+		if (action.kind === "browser-mode") {
+			this.setMode(workspaceId, action.mode);
 			return;
 		}
 		const browser = this.browser(workspaceId);
@@ -436,7 +709,14 @@ export class BrowserHost {
 				browser.closeTab(action.id);
 				return;
 			case "new-tab":
-				await browser.openTab("about:blank", { incognito: action.incognito });
+				await browser
+					.openTab("about:blank", {
+						incognito: action.incognito,
+						...(action.container === undefined
+							? {}
+							: { container: action.container }),
+					})
+					.catch(() => undefined);
 				this.ports.keysTo(workspaceId, "chrome");
 				this.focusAddress(workspaceId);
 				return;
@@ -486,7 +766,7 @@ export class BrowserHost {
 	async openLink(workspaceId: string, url: string): Promise<void> {
 		if (!opensInTheBrowser(url))
 			throw new Error(`${url} is not a web page DevHub's browser can open.`);
-		await this.browser(workspaceId).openTab(url);
+		await this.browser(workspaceId).openTab(url, { container: FULL_SESSION });
 		this.publish(workspaceId);
 	}
 
@@ -570,7 +850,7 @@ export class BrowserHost {
 
 	/**
 	 * The keys the pane answers over a page, as a browser does: the address,
-	 * reload, stop, history, tabs, and the Mac's editing keys (DevHub's menu
+	 * reload, stop, history, tabs, zoom (`zoom.ts`), and the Mac's editing keys (DevHub's menu
 	 * registers none, `menu.ts`). A key the chord layer took is not seen.
 	 */
 	private keys(
@@ -590,6 +870,11 @@ export class BrowserHost {
 			event.preventDefault();
 			run();
 		};
+		const zoom = browserZoomKey(input, mac);
+		if (zoom !== undefined)
+			return take(() => {
+				this.zoom(workspaceId, tab, zoom);
+			});
 		if (command && !input.shift && !input.alt && key === "l") {
 			return take(() => {
 				this.ports.keysTo(workspaceId, "chrome");
@@ -696,7 +981,7 @@ export class BrowserHost {
 		}
 		let driver = this.drivers.get(agentId);
 		if (driver === undefined) {
-			driver = new BrowserDriver(browser, () =>
+			driver = new BrowserDriver(this.agentBrowser(workspaceId), () =>
 				browser.control.isOff() ? OFF_MESSAGE : undefined,
 			);
 			this.drivers.set(agentId, driver);
@@ -726,6 +1011,18 @@ export class BrowserHost {
 		for (const workspaceId of [...this.browsers.keys()]) {
 			if (!workspaces.has(workspaceId)) this.forget(workspaceId);
 		}
+		// Kept tabs of a Workspace closed in a run that never made its
+		// browser: only one this run has seen open, and that then went. One
+		// merely not in the set may be one not yet read (a host's, a
+		// container's) and keeps its tabs.
+		for (const workspaceId of new Set([
+			...Object.keys(this.stored.tabs ?? {}),
+			...Object.keys(this.stored.zoom ?? {}),
+		])) {
+			if (this.seenOpen.has(workspaceId) && !workspaces.has(workspaceId))
+				this.dropKept(workspaceId);
+		}
+		for (const workspaceId of workspaces) this.seenOpen.add(workspaceId);
 		for (const agentId of [...this.drivers.keys()]) {
 			if (!agents.has(agentId)) this.agentGone(agentId);
 		}
@@ -747,8 +1044,19 @@ export class BrowserHost {
 			if (typeof value !== "object" || value === null) return {};
 			// Only what is kept: an old `agentsOn` is dropped, since Agents'
 			// access is per Workspace and off at every start.
-			const { permissions } = value as Stored;
-			return permissions === undefined ? {} : { permissions };
+			const { permissions, tabs, zoom } = value as Stored;
+			const kept: Record<string, KeptTabs> = {};
+			for (const [workspaceId, one] of Object.entries(tabs ?? {})) {
+				const read = readKept(one);
+				if (read !== undefined) kept[workspaceId] = read;
+			}
+			return {
+				...(permissions === undefined ? {} : { permissions }),
+				...(Object.keys(kept).length === 0 ? {} : { tabs: kept }),
+				...(Object.keys(readKeptZoom(zoom)).length === 0
+					? {}
+					: { zoom: readKeptZoom(zoom) }),
+			};
 		} catch {
 			return {};
 		}

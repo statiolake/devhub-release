@@ -108,6 +108,13 @@ import type {
 import type { AgentSessionCommand } from "../terminal/ports.js";
 import type { TmuxTerminalRuntime } from "../terminal/tmux.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import {
+	canStartWithout,
+	describeServer,
+	type FolderTrust,
+	type TrustOutcome,
+	withProjectTrust,
+} from "../agent/folderTrust.js";
 import { registerAgentAdapter } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
 import { failureText } from "../../model/wire.js";
@@ -138,6 +145,12 @@ export interface AgentWiringOptions {
 	 * (`runningSettings.ts`), never a failure a conversation could stop on.
 	 */
 	readonly settings: SettingsReader;
+	/**
+	 * Asked before a GUI Agent's host opens: the folder it starts in, and its
+	 * project MCP and hook configuration, are trusted or the Agent does not start
+	 * (`agent/folderTrust.ts`).
+	 */
+	readonly folderTrust: Pick<FolderTrust, "check">;
 	/** What each GUI Agent's conversation decided about a usage limit, kept across restarts. */
 	readonly limitResumes: AgentRecordStore<LimitResumeRecord>;
 	/**
@@ -336,6 +349,48 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 * model puts back (a close's rollback) is the same ended Agent.
 	 */
 	const ended = new Set<AgentId>();
+	/**
+	 * Each GUI Agent's trust, asked once per open in this DevHub
+	 * (`agent/folderTrust.ts`): its launch asks, and its conversation, which
+	 * starts the CLI again on a restart, goes on with the same answer, so a
+	 * server left out at the launch stays out and is not asked about twice.
+	 * Forgotten when the Agent ends or the question fails.
+	 */
+	const trustOutcomes = new Map<AgentId, Promise<TrustOutcome>>();
+	const trustFor = (
+		agentId: AgentId,
+		machine: RuntimeId,
+		root: string,
+		profile: AgentProfile,
+	): Promise<TrustOutcome> => {
+		const known = trustOutcomes.get(agentId);
+		if (known !== undefined) return known;
+		const kind = profile.kind;
+		if (
+			kind !== "claude" &&
+			kind !== "codex" &&
+			kind !== "opencode" &&
+			kind !== "cursor"
+		)
+			throw new Error(`a ${kind} Agent cannot be a GUI Agent`);
+		const name = options.model().agent(agentId)?.displayName ?? agentId;
+		const run = options.folderTrust
+			.check(options.machineRuntime(machine), machine, root, name, {
+				cli: kind,
+				partial: canStartWithout(profile),
+			})
+			.then((outcome) => {
+				if (outcome.leftOut.length > 0) {
+					options.report(
+						`“${name}” starts without ${outcome.leftOut.length === 1 ? "the MCP server" : "the MCP servers"} ${outcome.leftOut.map(describeServer).join(", ")}: not trusted. Open it again to be asked about ${outcome.leftOut.length === 1 ? "it" : "them"}.`,
+					);
+				}
+				return outcome;
+			});
+		trustOutcomes.set(agentId, run);
+		run.catch(() => trustOutcomes.delete(agentId));
+		return run;
+	};
 	/** Each GUI Agent's MCP sign-in, running or run last. */
 	const signIns = new Map<AgentId, McpSignInRun>();
 
@@ -365,10 +420,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		let skill: DevhubSkill | undefined;
 		let prepared = false;
 		const skilledProfile = async () => {
+			const outcome = await trustFor(agentId, machine, root, profile);
 			skill = await options.devhubSkill?.(machine);
 			prepared = true;
 			return withOrchestratorSkill(
-				withDevhubSkill(profile, skill),
+				withDevhubSkill(withProjectTrust(profile, outcome), skill),
 				options.orchestratorSkill?.(machine, agentId),
 			);
 		};
@@ -682,6 +738,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		kind: string,
 	): Promise<void> => {
 		await registry.close(agentId);
+		trustOutcomes.delete(agentId);
 		signIns.get(agentId)?.cancel();
 		signIns.delete(agentId);
 		const runtime = options.machineRuntime(machine);
@@ -809,6 +866,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				// Stop — is the same session.
 				let command = cli;
 				if (presentation === "gui") {
+					// Trust before anything of the CLI runs: the session starts it,
+					// and it connects the project's servers as it starts.
+					const trusted = withProjectTrust(
+						skilled,
+						await trustFor(agentId, machine, workspaceRoot, profile),
+					);
 					const runtime = options.machineRuntime(machine);
 					const directory = await stateDirectory(machine, agentId);
 					await runtime.makeDirectory(directory);
@@ -830,7 +893,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					command = hostSessionCommand(
 						directory,
 						underShell(
-							billed(profile, agentId, machine, guiAgentCli(skilled)),
+							billed(profile, agentId, machine, guiAgentCli(trusted)),
 							shell,
 						),
 					);
@@ -1002,7 +1065,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly contextKey?: string;
 					readonly failure: AgentFailure | undefined;
 				};
-				let send: (text: string) => Promise<void>;
+				let send: (text: string, interrupts: boolean) => Promise<void>;
 				if (about.presentation === "gui") {
 					const conversation = conversationOn(
 						machine,
@@ -1025,13 +1088,15 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							creditStop: conversation.facts().observation.creditStop === true,
 							profile: about.profile.id,
 						});
-					send = (text) =>
-						conversation.command({
+					send = async (text, interrupts) => {
+						if (interrupts) await conversation.command({ kind: "interrupt" });
+						await conversation.command({
 							kind: "send",
 							text,
 							images: [],
 							origin: "injection",
 						});
+					};
 				} else {
 					reading = {
 						...observe(
@@ -1045,8 +1110,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						),
 						failure: undefined,
 					};
-					send = (text) =>
-						sessions.inject(machine, id, about.workspaceId, text);
+					send = (text, interrupts) =>
+						sessions.inject(machine, id, about.workspaceId, text, interrupts);
 				}
 				// The send happens here, on the reading this round settled on,
 				// because this is the only place that knows the Agent is idle
@@ -1072,7 +1137,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			return { observations, exited };
 		},
 
-		queueInjection(agentId: AgentId, text: string, review: boolean): string {
+		queueInjection(
+			agentId: AgentId,
+			text: string,
+			review: boolean,
+			interrupts = false,
+		): string {
 			const id = randomUUID();
 			// Which state it starts in is the whole of what a caller varies. There
 			// is no second path for "send this one straight away": both kinds of
@@ -1082,6 +1152,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				id,
 				text,
 				state: review ? "pending-review" : "confirmed",
+				interrupts,
 			});
 			return id;
 		},
@@ -1367,12 +1438,12 @@ async function deliver(
 	injections: AgentInjectionQueue,
 	agentId: AgentId,
 	status: AgentStatus,
-	send: (text: string) => Promise<void>,
+	send: (text: string, interrupts: boolean) => Promise<void>,
 ): Promise<void> {
-	const text = injections.due(agentId, status);
-	if (text === undefined) return;
+	const due = injections.due(agentId, status);
+	if (due === undefined) return;
 	try {
-		await send(text);
+		await send(due.text, due.interrupts);
 		injections.sent(agentId);
 	} catch (failure: unknown) {
 		injections.failed(agentId, failureText(failure));

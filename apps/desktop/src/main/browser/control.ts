@@ -55,7 +55,7 @@ export class NotTheAgentsTurn extends Error {}
 
 /** What an Agent is told while the browser is off for Agents. */
 export const OFF_MESSAGE =
-	"the person has this workspace's browser switched off for agents: it accepts nothing from an agent until they switch it on for this workspace (the Agents switch at the right end of the right area's tab row, or 'Switch Agents' access to the browser' in the command palette, with this workspace current). Each workspace has its own switch, and every one is off when DevHub starts.";
+	"the person has this workspace's browser switched off for agents (its mode is OFF): it accepts nothing from an agent until they choose Full Access or Secret Containers Only for this workspace (the dropdown at the right end of the right area's tab row, on the Browser tab, or 'Switch Agents' access to the browser' in the command palette, with this workspace current). Each workspace has its own mode, and every one is OFF when DevHub starts.";
 
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";

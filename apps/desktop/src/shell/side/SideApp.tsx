@@ -15,7 +15,11 @@
  * - **The browser's tabs**: one row, each tab its title, an incognito tab
  *   marked, the Agent acting on one named on it. New tab and new incognito
  *   tab at its end. `Ctrl+Tab` walks them and `Cmd+W` closes the one in
- *   front (main answers those over the page).
+ *   front (main answers those over the page); with the keys in the row,
+ *   `←` / `→` walk them and `Alt+←` / `Alt+→` move the tab, as a drag does.
+ * - **A page that shows nothing**: its navigation failed or its renderer
+ *   went. Main keeps the tab's view out of the page's place, and this page
+ *   says what happened there, with Reload (`PageProblem`).
  * - **The toolbar**: Back, Forward, Reload (Stop while loading), the address
  *   (`Cmd+L`). While an
  *   Agent drives, the toolbar takes the accent and names it, with Take over
@@ -37,10 +41,12 @@ import {
 } from "react";
 import type {
   BrowserChromeWire,
+  BrowserPageProblemWire,
   BrowserTabWire,
   SideAction,
   SideWire,
 } from "../../ipc/contract";
+import { dropIndex, gapOver, stepIndex } from "./tabOrder";
 import { toAppError } from "../failure";
 import { devhub } from "./client";
 import { ReviewTab } from "./ReviewTab";
@@ -103,6 +109,9 @@ export function SideArea({
   }, [report]);
   const browser = side.browser;
   const state = browserState(browser);
+  const problem = browser.tabs.find(
+    (tab) => tab.id === browser.activeTab,
+  )?.problem;
   return (
     <div className="side" data-tab={side.tab} data-state={state}>
       <div className="side-chrome" ref={chrome}>
@@ -122,6 +131,9 @@ export function SideArea({
       {side.tab === "browser" && browser.tabs.length === 0 ? (
         <Empty act={act} />
       ) : null}
+      {side.tab === "browser" && problem !== undefined ? (
+        <PageProblem problem={problem} act={act} />
+      ) : null}
       {side.tab === "review" ? <ReviewTab /> : null}
       {side.tab === "terminal" && !side.terminal ? (
         <div className="side-empty">
@@ -140,7 +152,7 @@ type BrowserState = "off" | "idle" | "driving" | "person" | "asked";
 
 /** What the toolbar says, as one word: `data-state` on the area. */
 export function browserState(browser: BrowserChromeWire): BrowserState {
-  if (!browser.agentsOn) return "off";
+  if (browser.mode === "off") return "off";
   if (browser.ask !== undefined) return "asked";
   if (browser.holder === "person") return "person";
   if (browser.driving) return "driving";
@@ -218,9 +230,21 @@ function Strip({
           </button>
         ))}
       </div>
-      <AgentsSwitch browser={side.browser} act={act} />
+      {side.tab === "browser" ? (
+        <BrowserModeSelect browser={side.browser} act={act} />
+      ) : null}
     </header>
   );
+}
+
+/** What a dragged browser tab carries: its id, under a type nothing else reads. */
+const TAB_DRAG_TYPE = "application/x-devhub-browser-tab";
+
+/** A tab being dragged, and the gap the pointer is over. */
+interface TabDrag {
+  readonly id: number;
+  readonly from: number;
+  readonly gap?: number;
 }
 
 function BrowserTabs({
@@ -230,15 +254,112 @@ function BrowserTabs({
   readonly browser: BrowserChromeWire;
   readonly act: (action: SideAction) => void;
 }) {
+  const row = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<TabDrag | undefined>(undefined);
+  // The tab the keys follow once main has said where it went: by its id,
+  // which it keeps wherever it lands.
+  const follow = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const id = follow.current;
+    if (id === undefined) return;
+    follow.current = undefined;
+    row.current
+      ?.querySelector<HTMLElement>(`[data-tab-id="${String(id)}"]`)
+      ?.focus();
+  }, [browser.tabs, browser.activeTab]);
+  const tabs = browser.tabs;
+  const onKey = (event: KeyboardEvent) => {
+    const at = tabs.findIndex(
+      (tab) =>
+        String(tab.id) === (event.target as HTMLElement).dataset["tabId"],
+    );
+    if (at < 0 || event.metaKey || event.ctrlKey) return;
+    const tab = tabs[at]!;
+    if (event.altKey) {
+      // Alt moves the tab instead of moving to the next: the drag, under
+      // a key, so the strip is arranged without a mouse.
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const to = stepIndex(at, event.key === "ArrowLeft" ? -1 : 1, tabs.length);
+      if (to === undefined) return;
+      follow.current = tab.id;
+      act({ kind: "move-tab", id: tab.id, index: to });
+      return;
+    }
+    const next =
+      event.key === "ArrowLeft"
+        ? tabs[(at + tabs.length - 1) % tabs.length]
+        : event.key === "ArrowRight"
+          ? tabs[(at + 1) % tabs.length]
+          : event.key === "Home"
+            ? tabs[0]
+            : event.key === "End"
+              ? tabs.at(-1)
+              : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    follow.current = next.id;
+    act({ kind: "select-tab", id: next.id });
+  };
+  const target =
+    drag?.gap === undefined ? undefined : dropIndex(drag.from, drag.gap);
+  const drop = () => {
+    if (drag !== undefined && target !== undefined)
+      act({ kind: "move-tab", id: drag.id, index: target });
+    setDrag(undefined);
+  };
   return (
-    <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
-      {browser.tabs.map((tab, index) => (
+    <div
+      ref={row}
+      className="browser-tabs"
+      role="tablist"
+      aria-label="Browser tabs"
+      data-reordering={drag === undefined ? undefined : ""}
+      onKeyDown={onKey}
+      onDragOver={(event) => {
+        if (drag === undefined) return;
+        event.preventDefault();
+        // Past the last tab — the buttons, the row's empty end — is the
+        // end of the strip.
+        if (event.target === event.currentTarget)
+          setDrag({ ...drag, gap: tabs.length });
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        drop();
+      }}
+    >
+      {tabs.map((tab, index) => (
         <BrowserTab
           key={tab.id}
           tab={tab}
           index={index}
           active={tab.id === browser.activeTab}
           act={act}
+          dragging={drag?.id === tab.id}
+          dropBefore={target !== undefined && drag?.gap === index}
+          dropAfter={
+            target !== undefined &&
+            drag?.gap === tabs.length &&
+            index === tabs.length - 1
+          }
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = "move";
+            // A type of DevHub's own: dropped on the page or an Agent's
+            // input, a tab inserts nothing there.
+            event.dataTransfer.setData(TAB_DRAG_TYPE, String(tab.id));
+            setDrag({ id: tab.id, from: index });
+          }}
+          onDragOver={(event) => {
+            if (drag === undefined) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = "move";
+            const box = event.currentTarget.getBoundingClientRect();
+            const gap = gapOver(index, box, event.clientX);
+            if (gap !== drag.gap) setDrag({ ...drag, gap });
+          }}
+          onDragEnd={() => setDrag(undefined)}
         />
       ))}
       <button
@@ -253,14 +374,30 @@ function BrowserTabs({
       <button
         type="button"
         className="browser-new"
-        aria-label="New incognito tab"
-        title="New incognito tab: nothing of it is kept (Cmd+Shift+N)"
+        aria-label="New secret container"
+        title="New secret container (1, 2, 3 …): a profile of its own, nothing of it kept (Cmd+Shift+N)"
         onClick={() => act({ kind: "new-tab", incognito: true })}
       >
         <Mask />
       </button>
+      <button
+        type="button"
+        className="browser-new browser-full"
+        aria-label="New full-session tab"
+        title="New tab in the full-session container (the kept profile)"
+        onClick={() => act({ kind: "new-tab", incognito: false, container: 0 })}
+      >
+        + Full
+      </button>
     </div>
   );
+}
+
+/** What a tab's problem is, in a few words: on its tooltip and over the page's place. */
+function problemWords(problem: BrowserPageProblemWire): string {
+  return problem.kind === "crashed"
+    ? `the page crashed (${problem.reason})`
+    : `could not open the page: ${problem.error}`;
 }
 
 function BrowserTab({
@@ -268,11 +405,23 @@ function BrowserTab({
   index,
   active,
   act,
+  dragging,
+  dropBefore,
+  dropAfter,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
 }: {
   readonly tab: BrowserTabWire;
   readonly index: number;
   readonly active: boolean;
   readonly act: (action: SideAction) => void;
+  readonly dragging: boolean;
+  readonly dropBefore: boolean;
+  readonly dropAfter: boolean;
+  readonly onDragStart: (event: React.DragEvent<HTMLDivElement>) => void;
+  readonly onDragOver: (event: React.DragEvent<HTMLDivElement>) => void;
+  readonly onDragEnd: () => void;
 }) {
   const title = tab.title.length > 0 ? tab.title : tab.url || "New tab";
   return (
@@ -280,9 +429,15 @@ function BrowserTab({
       className="browser-tab"
       role="tab"
       aria-selected={active}
+      data-tab-id={tab.id}
       data-incognito={tab.incognito ? "" : undefined}
+      data-problem={tab.problem === undefined ? undefined : tab.problem.kind}
+      data-dragging={dragging ? "" : undefined}
+      data-drop-before={dropBefore ? "" : undefined}
+      data-drop-after={dropAfter ? "" : undefined}
+      draggable
       tabIndex={active ? 0 : -1}
-      title={`${String(index)} · ${title}${tab.incognito ? " (incognito)" : ""}${tab.actor === undefined ? "" : ` — ${tab.actor} is acting on it`}`}
+      title={`${String(index)} · ${title}${tab.incognito ? ` (secret container ${String(tab.container)})` : ""}${tab.problem === undefined ? "" : ` — ${problemWords(tab.problem)}`}${tab.actor === undefined ? "" : ` — ${tab.actor} is acting on it`} (Alt+← / Alt+→ moves it)`}
       onClick={() => act({ kind: "select-tab", id: tab.id })}
       onAuxClick={(event) => {
         if (event.button === 1) act({ kind: "close-tab", id: tab.id });
@@ -291,9 +446,15 @@ function BrowserTab({
         if (event.key === "Enter" || event.key === " ")
           act({ kind: "select-tab", id: tab.id });
       }}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragEnd={onDragEnd}
     >
       {tab.incognito ? (
-        <Mask />
+        <>
+          <Mask />
+          <span className="browser-tab-container">{tab.container}</span>
+        </>
       ) : (
         <span
           className="browser-tab-dot"
@@ -397,10 +558,10 @@ function Toolbar({
         {active?.incognito ? (
           <span
             className="browser-incognito"
-            title="Incognito: nothing of this tab is kept"
+            title="Secret container: nothing of this tab is kept"
           >
             <Mask />
-            Incognito
+            Secret {active.container}
           </span>
         ) : null}
         <span className="visually-hidden">Address (Cmd+L)</span>
@@ -484,13 +645,18 @@ function Driving({
   return null;
 }
 
+const MODES = [
+  { mode: "full", label: "Full Access" },
+  { mode: "secret", label: "Secret Containers Only" },
+  { mode: "off", label: "OFF" },
+] as const;
+
 /**
- * Agents' access to the browser: off by default, and off stops them at once.
- * At the right end of the area's own tab row, so it is there whichever tab
- * is selected and whether or not the browser has a tab open; a switch, not
- * a tab: a track and a thumb, and its word.
+ * What this Workspace's Agents may do with the browser — and nothing about
+ * the person, who opens any container whatever it says. At the right end of
+ * the area's tab row, only while the browser is the tab in front.
  */
-function AgentsSwitch({
+function BrowserModeSelect({
   browser,
   act,
 }: {
@@ -498,23 +664,28 @@ function AgentsSwitch({
   readonly act: (action: SideAction) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      className="browser-agents"
-      aria-checked={browser.agentsOn}
-      title={
-        browser.agentsOn
-          ? "Agents may use this browser. Switch off: they are stopped at once, and every tab stays as it is."
-          : "Agents may not use this browser. Switch on to let them."
-      }
-      onClick={() => act({ kind: "agents-on", on: !browser.agentsOn })}
+    <label
+      className="browser-mode-label"
+      title="What Agents may do with this browser. You can always open any container yourself. Full Access: Agents may use every tab, the full session (your kept sign-ins) too. Secret Containers Only: Agents get secret containers and cannot see or touch the full session. OFF: Agents are stopped at once; every tab stays as it is."
     >
-      <span className="browser-agents-track">
-        <span className="browser-agents-thumb" />
-      </span>
-      Agents {browser.agentsOn ? "on" : "off"}
-    </button>
+      Agents
+      <select
+        className="browser-mode"
+        aria-label="Agents' access to the browser"
+        value={browser.mode}
+        onChange={(event) => {
+          const next = MODES.find((one) => one.mode === event.target.value);
+          if (next !== undefined)
+            act({ kind: "browser-mode", mode: next.mode });
+        }}
+      >
+        {MODES.map((one) => (
+          <option key={one.mode} value={one.mode}>
+            {one.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -667,7 +838,57 @@ function Empty({ act }: { readonly act: (action: SideAction) => void }) {
           onClick={() => act({ kind: "new-tab", incognito: true })}
         >
           <Mask />
-          New incognito tab
+          New secret container
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The tab in front shows nothing — its navigation failed, or its renderer
+ * went — and says so in the page's place, with the one way back. Electron
+ * draws neither case (no error page of Chromium's, no sad tab): left to
+ * it, the area was white, or empty, with nothing to say why.
+ */
+function PageProblem({
+  problem,
+  act,
+}: {
+  readonly problem: BrowserPageProblemWire;
+  readonly act: (action: SideAction) => void;
+}) {
+  return (
+    <div className="side-empty browser-problem" role="alert">
+      {problem.kind === "crashed" ? (
+        <>
+          <p className="browser-problem-title">This page crashed</p>
+          <p>
+            Its renderer went ({problem.reason}), and nothing of the page is
+            left to show. Reloading starts it again.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="browser-problem-title">This page could not be opened</p>
+          <p className="browser-problem-url">{problem.url}</p>
+          <p>
+            <code>{problem.error}</code> ({problem.code})
+          </p>
+        </>
+      )}
+      <div className="side-empty-actions">
+        <button
+          type="button"
+          className="browser-action"
+          data-tone="accent"
+          // The keys are this page's while the tab shows nothing: on the
+          // one thing to do.
+          autoFocus
+          onClick={() => act({ kind: "reload" })}
+        >
+          <Reload />
+          Reload
         </button>
       </div>
     </div>

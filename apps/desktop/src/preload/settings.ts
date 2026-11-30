@@ -27,6 +27,19 @@ import {
 } from "../ipc/settings.js";
 import { on, pageBridge } from "./bridge.js";
 import { voiceSetupApi } from "./voice.js";
+import type { RuntimeId } from "../model/domain.js";
+import {
+	TRUST_CHANNELS,
+	type TrustFolderListingWire,
+	type TrustGrantWire,
+	type TrustMachineWire,
+} from "../ipc/trust.js";
+import {
+	WEB_CHANNELS,
+	type WebCodeWire,
+	type WebResult,
+	type WebStatusWire,
+} from "../ipc/web.js";
 
 const devhub: SettingsPageBridge = {
 	...pageBridge(),
@@ -78,6 +91,44 @@ const devhubSettings: SettingsApi = {
 	previewThemes: () =>
 		ipcRenderer.invoke(SETTINGS_CHANNELS.previewThemes) as Promise<void>,
 	voice: voiceSetupApi,
+	trust: {
+		list: () =>
+			ipcRenderer.invoke(TRUST_CHANNELS.list) as Promise<
+				readonly TrustGrantWire[]
+			>,
+		revoke: (id: string) =>
+			ipcRenderer.invoke(TRUST_CHANNELS.revoke, id) as Promise<
+				readonly TrustGrantWire[]
+			>,
+		onChanged: (listener) =>
+			on<readonly TrustGrantWire[]>(TRUST_CHANNELS.changed, listener),
+		machines: () =>
+			ipcRenderer.invoke(TRUST_CHANNELS.machines) as Promise<
+				readonly TrustMachineWire[]
+			>,
+		browse: (machine: RuntimeId, path?: string) =>
+			ipcRenderer.invoke(
+				TRUST_CHANNELS.browse,
+				machine,
+				path,
+			) as Promise<TrustFolderListingWire>,
+		trustParent: (machine: RuntimeId, path: string) =>
+			ipcRenderer.invoke(TRUST_CHANNELS.trustParent, machine, path) as Promise<
+				readonly TrustGrantWire[]
+			>,
+	},
+	web: {
+		status: () =>
+			ipcRenderer.invoke(WEB_CHANNELS.status) as Promise<WebStatusWire>,
+		showCode: () =>
+			ipcRenderer.invoke(WEB_CHANNELS.showCode) as Promise<
+				WebResult<WebCodeWire>
+			>,
+		signOutAll: () =>
+			ipcRenderer.invoke(WEB_CHANNELS.signOutAll) as Promise<
+				WebResult<WebStatusWire>
+			>,
+	},
 };
 
 contextBridge.exposeInMainWorld("devhub", devhub);

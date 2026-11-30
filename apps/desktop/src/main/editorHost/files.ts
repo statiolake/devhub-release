@@ -4,8 +4,12 @@
  * on the Workspace's `Runtime`, so an SSH Workspace edits the files on its
  * host.
  *
- * - **Read**: `stat`, then `readTextFile` of at most `MAX_FILE_BYTES` (one
- *   byte more is read to tell a file that is larger). A file with a NUL, or
+ * - **Read**: `stat` and the file's size (`wc -c` on its machine), then
+ *   `readTextFile` of that size (and a little more, to tell a file that grew
+ *   while it was read: it is read again). Past `MAX_FILE_BYTES` a file is
+ *   refused; past `confirmBytes` (VS Code's large-file confirmation limit,
+ *   by machine) it is said to be large (`kind: "large"`) unless the read
+ *   says it may be (`large: true`): the page asks first. A file with a NUL, or
  *   one that is not UTF-8, is refused: `readTextFile` decodes as UTF-8 with
  *   U+FFFD for what is not, so a U+FFFD in the text refuses it too (a
  *   valid file holding that character is refused with it; it is rare, and
@@ -13,8 +17,9 @@
  *   (`bom`), to be put back on a write; line ends stay as the file has them
  *   (Monaco keeps a file's CRLF). The hash is the sha256 of the text as
  *   UTF-8, BOM included: the file's bytes, for every file that is read.
- * - **Write**: the file is read again first, and when its hash is not the
- *   one the buffer was read at (or the file is there when the buffer was
+ * - **Write**: the file's hash is taken first (`sha256sum`, or
+ *   `shasum -a 256`, on its machine: the file is not read here), and when it
+ *   is not the one the buffer was read at (or the file is there when the buffer was
  *   new) the write is refused as changed (`E949`), unless `force` (`:w!`).
  *   The text goes as stdin to `sh -c 'cat > "$1"'` through `Runtime.exec`
  *   rather than `writeTextFile`: a redirection truncates the file and keeps
@@ -25,8 +30,9 @@
  * - **Watching** the paths the page has loaded (`watch`): locally an
  *   `fs.watch` of each one's directory; on another machine, which has no
  *   watch to offer, a poll at its cadence (`RuntimeCadence`), as Review does.
- *   A path whose hash is not the one last read or written is read again and
- *   said (`onChange`): its text, or that it is gone. A path being written is
+ *   A path whose hash (taken on its machine, as for a write) is not the one
+ *   last read or written is read again and said (`onChange`): its text, or
+ *   that it is gone. A path being written is
  *   not looked at until the write is done.
  *
  * The file tree (Wave P, FT1) works here too:
@@ -69,12 +75,32 @@ import type { Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 
-/** The largest file the Editor opens (16 MiB). */
-export const MAX_FILE_BYTES = 16 * 1024 * 1024;
+/**
+ * The largest file the Editor opens (256 MiB): Monaco's own bound on
+ * whole-text work (`TextModel.LARGE_FILE_HEAP_OPERATION_THRESHOLD`, 256M
+ * characters: past it `getValue` throws), as the text crosses to the page as
+ * one string. VS Code opens larger ones after asking (1 GB locally); here
+ * they are refused (`docs/editor.md` "Large files").
+ */
+export const MAX_FILE_BYTES = 256 * 1024 * 1024;
+/**
+ * Above this a file is opened only once the person says so: VS Code's
+ * `getLargeFileConfirmationLimit` (`platform/files/common/files.ts`), 10 MB
+ * on another machine (the whole file crosses the link) and 1024 MB on this
+ * one, which is past `MAX_FILE_BYTES`: a local file is never asked about.
+ */
+export const CONFIRM_REMOTE_BYTES = 10 * 1024 * 1024;
+export const CONFIRM_LOCAL_BYTES = 1024 * 1024 * 1024;
 /** How long after a directory's event its files are read again. */
 const SETTLE_MS = 100;
-/** How long a write may go without an answer (16 MiB over a slow link). */
-const WRITE_DEADLINE_MS = 120_000;
+/** How long a write may go without an answer: 2 minutes, or 128 KiB/s for a large one. */
+function writeDeadlineMs(bytes: number): number {
+	return Math.max(120_000, Math.ceil(bytes / (128 * 1024)) * 1000);
+}
+/** How long a size or a hash may take on the file's machine (a hash reads the whole file there). */
+const PROBE_DEADLINE_MS = 60_000;
+/** How many times a file that changes while it is read is read again. */
+const READ_TRIES = 3;
 
 const BOM = "﻿";
 
@@ -86,6 +112,8 @@ export type FileChange = EditorFileChangeWire;
 export interface EditorFilesOptions {
 	/** `fs.watch` here (the Workspace is on this machine); otherwise a poll. */
 	readonly local: boolean;
+	/** Above this size a read asks first (`kind: "large"`); VS Code's limit for the machine by default. */
+	readonly confirmBytes?: number;
 	/** The poll's interval; the machine's cadence by default. */
 	readonly pollMs?: number;
 	onChange(change: FileChange): void;
@@ -102,7 +130,10 @@ export function hashText(text: string): string {
 }
 
 export class EditorFiles {
-	/** The hash each watched path was last read or written at; `null`: not there. */
+	/**
+	 * Each watched path's hash as its machine takes it (`fingerprint`), as it
+	 * was last read or written; `null`: not there.
+	 */
 	private readonly known = new Map<string, string | null>();
 	private watched = new Set<string>();
 	private readonly writing = new Set<string>();
@@ -125,9 +156,13 @@ export class EditorFiles {
 		private readonly options: EditorFilesOptions,
 	) {}
 
-	async read(path: string): Promise<FileRead> {
-		const read = await this.look(path);
-		this.know(path, read);
+	/**
+	 * The file's text; one over `confirmBytes` only with `large` (the person
+	 * said yes), and one over `atMost` bytes never (it is said to be large).
+	 */
+	async read(path: string, large = false, atMost?: number): Promise<FileRead> {
+		const read = await this.look(path, large, atMost);
+		await this.know(path, read);
 		return read;
 	}
 
@@ -138,17 +173,19 @@ export class EditorFiles {
 			const kind = await this.runtime.stat(path);
 			if (kind === "directory")
 				return { kind: "failed", reason: "is a directory" };
-			const now =
-				kind === "absent"
-					? null
-					: hashText(await this.runtime.readTextFile(path, MAX_FILE_BYTES + 1));
+			const now = kind === "absent" ? null : await this.fingerprint(path);
+			if (!request.force && now?.startsWith("failed:"))
+				return {
+					kind: "failed",
+					reason: now.slice("failed:".length) || "could not be read",
+				};
 			if (!request.force && now !== request.hash) return { kind: "changed" };
 			const full = (request.bom ? BOM : "") + request.text;
 			const bytes = Buffer.from(full, "utf8");
 			const result = await this.runtime.exec({
 				argv: ["/bin/sh", "-c", 'cat > "$1"', "sh", path],
 				stdin: bytes,
-				deadline: OperationDeadline.in(WRITE_DEADLINE_MS),
+				deadline: OperationDeadline.in(writeDeadlineMs(bytes.length)),
 				cancel: new CancellationToken(),
 				limits: PROBE_LIMITS,
 			});
@@ -161,7 +198,7 @@ export class EditorFiles {
 						"could not be written",
 				};
 			}
-			const hash = hashText(full);
+			const hash = createHash("sha256").update(bytes).digest("hex");
 			this.known.set(path, hash);
 			return {
 				kind: "written",
@@ -387,45 +424,145 @@ export class EditorFiles {
 	async check(path: string): Promise<void> {
 		if (this.closed || !this.watched.has(path) || this.writing.has(path))
 			return;
-		const read = await this.look(path);
+		// Its hash first, taken where the file is: only a file that changed
+		// is read (on another machine, the whole file over the link).
+		const now = await this.fingerprint(path);
 		if (this.closed || !this.watched.has(path) || this.writing.has(path))
 			return;
 		const was = this.known.get(path);
-		const now = hashOf(read);
 		if (was === undefined) {
 			this.known.set(path, now);
 			return;
 		}
 		if (was === now) return;
-		this.known.set(path, now);
+		// A watched path is a loaded buffer: it was opened, large or not.
+		const read = await this.look(path, true);
+		if (this.closed || !this.watched.has(path) || this.writing.has(path))
+			return;
+		await this.know(path, read);
 		this.options.onChange({ path, read });
 	}
 
-	private async look(path: string): Promise<FileRead> {
+	/**
+	 * The file's hash, taken on its machine: the sha256 of its bytes (what a
+	 * read's `hash` is, for every file that opens), `null` when nothing is
+	 * there, `directory` for one, and `failed:…` when it cannot be taken.
+	 */
+	private async fingerprint(path: string): Promise<string | null> {
+		let result;
+		try {
+			result = await this.runtime.exec({
+				argv: [
+					"/bin/sh",
+					"-c",
+					[
+						'if [ -d "$1" ]; then echo directory',
+						'elif [ ! -e "$1" ] && [ ! -L "$1" ]; then echo absent',
+						'elif command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"',
+						'else shasum -a 256 < "$1"; fi',
+					].join("\n"),
+					"sh",
+					path,
+				],
+				deadline: OperationDeadline.in(PROBE_DEADLINE_MS),
+				cancel: new CancellationToken(),
+				limits: PROBE_LIMITS,
+			});
+		} catch (error: unknown) {
+			return `failed:${failureText(error)}`;
+		}
+		const said = result.stdout.toString("utf8").trim().split(/\s+/u)[0] ?? "";
+		if (result.code !== 0)
+			return `failed:${result.stderr.toString("utf8").trim()}`;
+		if (said === "absent") return null;
+		return said;
+	}
+
+	/** The file's size in bytes, on its machine. */
+	private async sizeOf(path: string): Promise<number> {
+		const result = await this.runtime.exec({
+			argv: ["/bin/sh", "-c", 'wc -c < "$1"', "sh", path],
+			deadline: OperationDeadline.in(PROBE_DEADLINE_MS),
+			cancel: new CancellationToken(),
+			limits: PROBE_LIMITS,
+		});
+		const size = Number(result.stdout.toString("utf8").trim());
+		if (result.code !== 0 || !Number.isSafeInteger(size)) {
+			const said = result.stderr.toString("utf8").trim();
+			throw new Error(
+				said.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "") ||
+					"its size could not be read",
+			);
+		}
+		return size;
+	}
+
+	private get confirmBytes(): number {
+		return (
+			this.options.confirmBytes ??
+			(this.options.local ? CONFIRM_LOCAL_BYTES : CONFIRM_REMOTE_BYTES)
+		);
+	}
+
+	private async look(
+		path: string,
+		large: boolean,
+		atMost?: number,
+	): Promise<FileRead> {
 		try {
 			const kind = await this.runtime.stat(path);
 			if (kind === "absent") return { kind: "absent" };
 			if (kind === "directory")
 				return { kind: "refused", reason: "is a directory" };
-			const raw = await this.runtime.readTextFile(path, MAX_FILE_BYTES + 1);
-			if (Buffer.byteLength(raw, "utf8") > MAX_FILE_BYTES)
-				return { kind: "refused", reason: "larger than 16 MiB, not opened" };
-			if (raw.includes("\0") || raw.includes("�"))
-				return { kind: "refused", reason: "binary or not UTF-8, not opened" };
-			const bom = raw.startsWith(BOM);
-			return {
-				kind: "text",
-				text: bom ? raw.slice(BOM.length) : raw,
-				bom,
-				hash: hashText(raw),
-			};
+			for (let tries = 1; ; tries++) {
+				const size = await this.sizeOf(path);
+				if (size > MAX_FILE_BYTES) return tooLarge();
+				if (
+					(!large && size > this.confirmBytes) ||
+					(atMost !== undefined && size > atMost)
+				)
+					return { kind: "large", bytes: size };
+				// A little more than its size, to tell a file that grew meanwhile.
+				const raw = await this.runtime.readTextFile(path, size + 4096);
+				if (raw.includes("\0") || raw.includes("�"))
+					return {
+						kind: "refused",
+						reason: "binary or not UTF-8, not opened",
+					};
+				if (Buffer.byteLength(raw, "utf8") !== size) {
+					// It changed while it was read: again, with its size now.
+					if (tries < READ_TRIES) continue;
+					return {
+						kind: "refused",
+						reason: "changed while it was read, not opened",
+					};
+				}
+				const bom = raw.startsWith(BOM);
+				return {
+					kind: "text",
+					text: bom ? raw.slice(BOM.length) : raw,
+					bom,
+					hash: hashText(raw),
+				};
+			}
 		} catch (error: unknown) {
 			return { kind: "refused", reason: failureText(error) };
 		}
 	}
 
-	private know(path: string, read: FileRead): void {
-		this.known.set(path, hashOf(read));
+	/** What `path` is now known as, after `read`: its hash; the machine's for a file that did not open. */
+	private async know(path: string, read: FileRead): Promise<void> {
+		switch (read.kind) {
+			case "text":
+				this.known.set(path, hashText((read.bom ? BOM : "") + read.text));
+				return;
+			case "absent":
+				this.known.set(path, null);
+				return;
+			case "large":
+			case "refused":
+				this.known.set(path, await this.fingerprint(path));
+		}
 	}
 
 	private watchDirectory(directory: string): void {
@@ -485,15 +622,11 @@ export class EditorFiles {
 	}
 }
 
-function hashOf(read: FileRead): string | null {
-	switch (read.kind) {
-		case "text":
-			return hashText((read.bom ? BOM : "") + read.text);
-		case "absent":
-			return null;
-		case "refused":
-			return `refused:${read.reason}`;
-	}
+function tooLarge(): FileRead {
+	return {
+		kind: "refused",
+		reason: `larger than ${String(MAX_FILE_BYTES / 1024 / 1024)} MiB, not opened`,
+	};
 }
 
 /** What a listing is, to tell a change: its names and kinds, in order. */

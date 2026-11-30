@@ -133,6 +133,14 @@ describe("the text of the file commands", () => {
       first: [2, 5],
     });
   });
+
+  it(":r inserts a file of a million lines", () => {
+    const big = Array.from({ length: 1_000_000 }, () => "x");
+    const inserted = insertLines(["a", "b"], [1], big);
+    expect(inserted.lines).toHaveLength(1_000_002);
+    expect(inserted.lines.at(-1)).toBe("b");
+    expect(inserted.first).toEqual([2]);
+  });
 });
 
 describe("completing the typed directory", () => {

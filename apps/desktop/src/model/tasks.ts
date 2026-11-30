@@ -39,6 +39,7 @@
  * Pure: no clock (every operation is handed `now`), no I/O.
  */
 
+import type { IssuePair } from "./issueDependencies.js";
 import {
   cardKey,
   isPullKey,
@@ -205,6 +206,14 @@ export interface Task {
    */
   readonly queuedStart?: QueuedStart;
   /**
+   * The start held for it failed when it was carried out (`QueuedStart`):
+   * the reason, kept until the task's next start is held, an agent is
+   * bound to it or it is done. It is the cause of the task's
+   * `task.needs_handling` (`start_failed`), told to the handler with the
+   * reason; it is no bug of DevHub's.
+   */
+  readonly startFailure?: StartFailure;
+  /**
    * Pinned by the person (`docs/orchestrator.md`, "Pinned tasks"): its
    * deliveries and its start go as in full whatever the mode — past off's
    * hold, saving's interval and every cap — and still count toward the
@@ -219,12 +228,25 @@ export interface Task {
   readonly priority?: number;
 }
 
+/** A held start that failed to launch, and why. */
+export interface StartFailure {
+  readonly at: number;
+  readonly verb: QueuedStart["verb"];
+  readonly reason: string;
+}
+
 /** A start held for a slot: the command as asked, whole. */
 export interface QueuedStart {
   readonly at: number;
   readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
   /** The `devhub --tell` command, parsed, every flag in it. */
   readonly command: Readonly<Record<string, unknown>>;
+  /**
+   * What the command settled when it was typed — the folder of an Issue's
+   * branch, the Workspace of a new agent — so that only the agent's start
+   * waits for a slot (`TellService`).
+   */
+  readonly prepared?: Readonly<Record<string, unknown>>;
   /** Who asked (`TellCaller`): the command runs as theirs. */
   readonly caller?: Readonly<Record<string, unknown>>;
   /** For the board: its profile, and the start of its prompt. */
@@ -238,6 +260,23 @@ const QUEUED_VERBS = [
   "agent-resume",
   "agent-send",
 ] as const;
+
+/** A start failure read back; undefined when it does not read. */
+function startFailureFrom(value: unknown): { startFailure?: StartFailure } {
+  if (!isRecord(value)) return {};
+  const verb = value["verb"];
+  const at = value["at"];
+  const reason = value["reason"];
+  if (
+    !(QUEUED_VERBS as readonly unknown[]).includes(verb) ||
+    typeof at !== "number" ||
+    typeof reason !== "string"
+  )
+    return {};
+  return {
+    startFailure: { at, verb: verb as QueuedStart["verb"], reason },
+  };
+}
 
 /** A queued start read back; undefined when it does not read. */
 function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
@@ -257,6 +296,7 @@ function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
       at,
       verb: verb as QueuedStart["verb"],
       command,
+      ...(isRecord(value["prepared"]) ? { prepared: value["prepared"] } : {}),
       ...(isRecord(value["caller"]) ? { caller: value["caller"] } : {}),
       ...(typeof value["profile"] === "string"
         ? { profile: value["profile"] }
@@ -367,8 +407,31 @@ export interface NewTask {
   readonly ephemeral?: true;
 }
 
+/**
+ * A task links one GitHub Issue at most (its pull requests under it, as
+ * many as there are): the work of two Issues is two tasks, ordered in the
+ * plan. Refused with what to do instead; `id` names the task when it is
+ * there already.
+ */
+export function checkOneIssue(links: readonly string[], id?: number): void {
+  const issues = [
+    ...new Set(
+      links.flatMap((one) => {
+        const key = cardKey(one);
+        return key === undefined || isPullKey(key) ? [] : [key];
+      }),
+    ),
+  ];
+  if (issues.length < 2) return;
+  const who = id === undefined ? "a task" : `%${String(id)}`;
+  refuse(
+    `${who} would link ${String(issues.length)} Issues (${issues.join(", ")}): a task links one Issue (its pull requests go under it). Split the work: one task per Issue (task new --title … --link <Issue>), ordered with task deps set / task after when one waits on the other.`,
+  );
+}
+
 export function createTask(id: number, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
+  checkOneIssue(request.links ?? []);
   return {
     id,
     title: checkTitle(request.title, "a task"),
@@ -497,6 +560,7 @@ export function linkTask(
       });
       // The Issue is the task's too: the pull request is under it.
       next = { ...next, ...checkLinks([links[0]!, place.under], labels, next) };
+      checkOneIssue(next.links, task.id);
       return substantive(next, now);
     }
     const issue = relationKey(place.notUnder!, "issue");
@@ -519,7 +583,9 @@ export function linkTask(
       notUnder: relations.notUnder,
     });
   }
-  return substantive({ ...next, ...checkLinks(links, labels, next) }, now);
+  next = { ...next, ...checkLinks(links, labels, next) };
+  checkOneIssue(next.links, task.id);
+  return substantive(next, now);
 }
 
 /**
@@ -586,8 +652,10 @@ export function bindAgent(
     boundAt: now,
   };
   const { stoppedAt: _stopped, ...live } = entry;
+  // An agent on the task: the start that failed is answered.
+  const { startFailure: _failure, ...open } = task;
   return {
-    ...task,
+    ...open,
     agents: [
       ...task.agents.filter((one) => one.agentId !== agent.agentId),
       live,
@@ -711,6 +779,7 @@ export function completeTask(
   // Its priority goes too: only open tasks hold one.
   const {
     queuedStart: _dropped,
+    startFailure: _failure,
     pinned: _pinned,
     priority: _priority,
     ...rest
@@ -818,6 +887,17 @@ export interface TasksFile {
   readonly emptiedGates?: readonly EmptiedGate[];
   /** Gates DevHub removed that the orchestrator has not been told of yet. */
   readonly gateNotices?: readonly string[];
+  /**
+   * The tasks split into one per Issue on load (`withOneIssuePerTask`), a
+   * line each, until the main leader is told (`issues_split`).
+   */
+  readonly issueSplits?: readonly string[];
+  /**
+   * The provenance of the sync with GitHub's "blocked by": the pairs of
+   * Issues (blocked, blocker) last seen on both sides
+   * (`model/issueDependencies.ts`). Only these cross a removal.
+   */
+  readonly issueDependencies?: readonly IssuePair[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -948,6 +1028,7 @@ function taskFrom(value: unknown, index: number): Task {
       : {}),
     ...lastReviewFrom(value["lastReview"]),
     ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
+    ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
       : {}),
@@ -1078,6 +1159,32 @@ export function tasksFromJson(value: unknown): TasksFile {
         ? raw.filter((one): one is string => typeof one === "string")
         : [];
       return notices.length === 0 ? {} : { gateNotices: notices };
+    })(),
+    ...(() => {
+      const raw = value["issueSplits"];
+      const lines = Array.isArray(raw)
+        ? raw.filter((one): one is string => typeof one === "string")
+        : [];
+      return lines.length === 0 ? {} : { issueSplits: lines };
+    })(),
+    ...(() => {
+      const raw = value["issueDependencies"];
+      const pairs = Array.isArray(raw)
+        ? raw.flatMap((one: unknown): IssuePair[] =>
+            isRecord(one) &&
+            typeof one["blocked"] === "string" &&
+            typeof one["blocker"] === "string"
+              ? [
+                  {
+                    blocked: one["blocked"],
+                    blocker: one["blocker"],
+                    ...(one["left"] === true ? { left: true as const } : {}),
+                  },
+                ]
+              : [],
+          )
+        : [];
+      return pairs.length === 0 ? {} : { issueDependencies: pairs };
     })(),
   };
   // Kept from when a met gate stayed in the plan: deleted now, its record

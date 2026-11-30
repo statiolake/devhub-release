@@ -19,6 +19,7 @@ import type { AppSnapshot } from "../../ipc/appShell";
 import { EMPTY_BOARD, type OrchestratorBoardWire } from "../../ipc/contract";
 import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
 import { OrchestratorBoard } from "./OrchestratorScreen";
+import { InstructionButton } from "./OrchestratorRequest";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
 import { popupOpen } from "../popups";
@@ -36,11 +37,13 @@ vi.stubGlobal(
 
 const setOrchestratorMode = vi.fn(() => Promise.resolve());
 const sendOrchestratorRequest = vi.fn(() => Promise.resolve());
+const sendOrchestratorInstruction = vi.fn(() => Promise.resolve());
 let openComposer: (() => void) | undefined;
 window.devhub = {
   openLink: vi.fn(() => Promise.resolve()),
   setOrchestratorMode,
   sendOrchestratorRequest,
+  sendOrchestratorInstruction,
   onOpenOrchestratorRequest: (listener: () => void) => {
     openComposer = listener;
     return () => {
@@ -153,5 +156,41 @@ describe("a request on the board", () => {
     );
     // There is no lane of requests apart from the tasks.
     expect(screen.queryByRole("region", { name: "Requests" })).toBeNull();
+  });
+});
+
+describe("an instruction about a task, from its popover", () => {
+  it("opens in place, sends with ⌘Return, and closes with Esc alone, the keyboard back on its button", async () => {
+    const outer = vi.fn();
+    render(
+      <div onKeyDown={outer}>
+        <InstructionButton taskId={7} />
+      </div>,
+    );
+    const button = screen.getByRole("button", { name: "Instruct…" });
+    fireEvent.click(button);
+    const field = screen.getByRole("textbox", { name: "Instruction about %7" });
+    expect(field).toHaveFocus();
+    // Esc closes the composer, not the popover around it.
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(outer).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(button).toHaveFocus();
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.click(button);
+    const again = screen.getByRole("textbox", { name: "Instruction about %7" });
+    fireEvent.change(again, {
+      target: { value: "  このタスクはもう要らない " },
+    });
+    await act(async () => {
+      fireEvent.keyDown(again, { key: "Enter", metaKey: true });
+      await Promise.resolve();
+    });
+    expect(sendOrchestratorInstruction).toHaveBeenCalledWith(
+      7,
+      "このタスクはもう要らない",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Sent to the leader");
+    expect(button).toHaveFocus();
   });
 });

@@ -12,6 +12,7 @@
  * Two machines throughout, both fakes, neither of them this one.
  */
 
+import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
 import { defaultConfig } from "../../model/config.js";
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
@@ -77,6 +78,7 @@ class FakeMachine implements Runtime {
 	) {}
 
 	readonly cadence = LOCAL_CADENCE;
+	readonly paths = IDENTITY_PATH_MAP;
 
 	home(): Promise<string> {
 		return Promise.resolve(this.homeDirectory);
@@ -630,6 +632,10 @@ describe("a reconcile round is about one machine's Agents", () => {
 			profileTag: "0123456789ab",
 			settings: AGENTS_OFF,
 			limitResumes: memoryRecords(),
+			folderTrust: {
+				check: () =>
+					Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
+			},
 		});
 		const adapter = agents();
 		if (!adapter) throw new Error("the Agent adapter was not registered");
@@ -677,6 +683,10 @@ describe("a launch the Agent port refuses", () => {
 			profileTag: "0123456789ab",
 			settings: AGENTS_OFF,
 			limitResumes: memoryRecords(),
+			folderTrust: {
+				check: () =>
+					Promise.resolve({ servers: [], leftOut: [], projectRoot: "/" }),
+			},
 		});
 		const adapter = agents();
 		if (!adapter) throw new Error("the Agent adapter was not registered");

@@ -244,7 +244,11 @@ describe("one escalation per task", () => {
     const first = raise(fileWith(1), ask(1));
     const merged = raiseEscalation(
       first.file,
-      ask(1, { title: "まとめた問い", options: ["(a)", "(b)"] }),
+      ask(1, {
+        title: "まとめた問い",
+        options: ["(a)", "(b)"],
+        recommendation: { text: "(a)", option: "(a)", reversible: true },
+      }),
       20,
       { replaces: 1 },
     );

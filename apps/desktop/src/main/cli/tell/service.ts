@@ -33,10 +33,12 @@ import {
 	isReadOnly,
 	judge,
 	parseContext,
+	ROUTER_KEY,
 	withContextDefaults,
 	type SessionContext,
 } from "../../orchestrator/sessionContext.js";
 import type { QueuedStart } from "../../../model/tasks.js";
+import type { WorkspacePlaceWire } from "../../../ipc/contract.js";
 import { parseBrowserWords } from "../../browser/cliCommand.js";
 import type { BrowserCommand } from "../../browser/driver.js";
 import {
@@ -50,6 +52,7 @@ import { taskStateWords } from "../../../model/taskState.js";
 import {
 	causeWords,
 	REQUEST_PREFIX,
+	TITLE_LIMIT,
 	YES_REPLY,
 } from "../../../model/escalations.js";
 import { REQUEST_UPDATED } from "../../../model/devhubEscalation.js";
@@ -79,7 +82,11 @@ import type {
 	TokenReportWire,
 } from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
-import { ISSUE_LINK_KEY, itemLinkKey } from "../../orchestrator/invariant.js";
+import {
+	ISSUE_LINK_KEY,
+	itemLinkKey,
+	startRefusal,
+} from "../../orchestrator/invariant.js";
 import {
 	breachWords,
 	shortId as shortAgent,
@@ -385,6 +392,12 @@ export interface TellConversation {
 	answer(request: string, answer: RequestAnswer): Promise<void>;
 }
 
+/** What `prepareIssue` settled: the folder the agent will work in. */
+export interface PreparedIssue {
+	readonly place: WorkspacePlaceWire;
+	readonly origin: "fetched" | "on-disk" | undefined;
+}
+
 export interface IssueAssignRequest {
 	readonly url: string;
 	/**
@@ -583,9 +596,21 @@ export interface TellPorts {
 	/**
 	 * Queue words for an Agent: sent once it is idle, through the same queue
 	 * DevHub's own injections go through. The one way to reach a terminal Agent.
+	 * With `interrupts` they are not waited for: the turn is interrupted and
+	 * the words typed.
 	 */
-	queueText(agentId: string, text: string): void;
-	assignIssue(request: IssueAssignRequest): Promise<{
+	queueText(agentId: string, text: string, interrupts?: boolean): void;
+	/**
+	 * The first half of `issue assign`: the clone, the fetch and the
+	 * branch's folder, settled when the command is typed — whether or not a
+	 * slot is free. A wrong argument is refused here, not when the start runs.
+	 */
+	prepareIssue(request: IssueAssignRequest): Promise<PreparedIssue>;
+	/** The second half: open the prepared folder and start the agent in it. */
+	assignIssue(
+		request: IssueAssignRequest,
+		prepared: PreparedIssue,
+	): Promise<{
 		readonly workspaceId: string;
 		readonly agentId: string | undefined;
 		/**
@@ -796,6 +821,8 @@ export interface TellNewTask {
 	readonly scope?: readonly string[];
 	/** Its priority; absent: below the lowest open task. */
 	readonly priority?: PriorityPlace;
+	/** `--ephemeral`: a custom timer's scratch task. */
+	readonly ephemeral?: true;
 }
 
 /** A gate, as `task gate new` asks for one. */
@@ -840,7 +867,13 @@ export interface TellOrchestratorPorts {
 	forkContext?(agentId: string): SessionContext | undefined;
 	/** The tasks the store holds: the open ones (DevHub keeps no other). */
 	tasks(): readonly TaskWire[];
-	newTask(request: TellNewTask): TaskWire;
+	/**
+	 * `madeIn`: the handler making it (its delivery key, or `router`): the
+	 * task is that handler's until its pass ends (no `not_blocked` meanwhile).
+	 */
+	newTask(request: TellNewTask, madeIn?: string): TaskWire;
+	/** The router's context: its turn on a `timer.elapsed` says `timer`. */
+	routerContext?(): SessionContext;
 	editTask(
 		id: number,
 		edit: {
@@ -851,11 +884,17 @@ export interface TellOrchestratorPorts {
 	): TaskWire;
 	/** Its own deadline set now, or taken away (`undefined`). */
 	setDeadline(id: number, at: number | undefined): TaskWire;
-	/** Edges (`to` after `from`) added, or removed. */
-	editEdges(
-		edges: readonly { readonly from: NodeRef; readonly to: NodeRef }[],
-		remove: boolean,
-	): void;
+	/**
+	 * The graph edited as one change: `remove` taken out, `add` (`to` after
+	 * `from`) put in, checked as a whole and written at once.
+	 */
+	editEdges(change: {
+		readonly add: readonly { readonly from: NodeRef; readonly to: NodeRef }[];
+		readonly remove: readonly {
+			readonly from: NodeRef;
+			readonly to: NodeRef;
+		}[];
+	}): void;
 	newGate(request: TellNewGate): GateWire;
 	/**
 	 * `fn` (plan edits) run as a check: refused as it would be, nothing
@@ -874,6 +913,8 @@ export interface TellOrchestratorPorts {
 		readonly links?: readonly string[];
 		readonly fresh?: true;
 	}): Promise<void>;
+	/** A card's state as last read (`readCards` reads it); undefined: unread. */
+	cardState(url: string): "open" | "closed" | "merged" | undefined;
 	passGate(id: number, note: string | undefined): GateWire;
 	editGate(
 		id: number,
@@ -936,10 +977,20 @@ export interface TellOrchestratorPorts {
 	escalationClosed?(id: number): boolean;
 	/** Whether task `id` was one, done or dropped and gone now. */
 	taskFinished?(id: number): boolean;
-	/** `task done`: closes it on the master's accepted review (or an ephemeral one). */
-	finishTask(id: number, note: string | undefined): TaskWire;
-	/** `task drop`: removes a task whose every root card is someone else's. */
-	dropTask(id: number): void;
+	/**
+	 * `task done`: closes it on the master's accepted review (or an ephemeral
+	 * one); `mainLeader`: asked by the main leader, which needs no review.
+	 */
+	finishTask(
+		id: number,
+		note: string | undefined,
+		mainLeader: boolean,
+	): TaskWire;
+	/**
+	 * `task drop`: removes a task whose every root card is someone else's;
+	 * `mainLeader`: asked by the main leader, whatever its cards.
+	 */
+	dropTask(id: number, mainLeader: boolean): void;
 	/** Every escalation the store holds: the open ones. */
 	escalations(): readonly EscalationWire[];
 	raise(request: TellNewEscalation): EscalationWire;
@@ -1497,7 +1548,8 @@ export class TellService {
 		const id = caller?.agentId;
 		if (id === undefined || caller?.paneless === true) return undefined;
 		const o = this.ports.orchestrator;
-		if (id === o.board().orchestratorAgentId) return { role: "router" };
+		if (id === o.board().orchestratorAgentId)
+			return o.routerContext?.() ?? { role: "router" };
 		const fork = o.forkContext?.(id);
 		if (fork !== undefined) return fork;
 		const bound = o
@@ -2005,13 +2057,15 @@ export class TellService {
 				this.checkRev(command.id, command.rev);
 				const self: NodeRef = `t${String(command.id)}` as NodeRef;
 				this.gateWrite(() => {
+					const edges = command.refs.map((ref) =>
+						command.verb === "task-after"
+							? { from: ref, to: self }
+							: { from: self, to: ref },
+					);
 					this.ports.orchestrator.editEdges(
-						command.refs.map((ref) =>
-							command.verb === "task-after"
-								? { from: ref, to: self }
-								: { from: self, to: ref },
-						),
-						command.remove === true,
+						command.remove === true
+							? { add: [], remove: edges }
+							: { add: edges, remove: [] },
 					);
 				});
 				const task = this.task(command.id);
@@ -2022,6 +2076,48 @@ export class TellService {
 						...conflictWarnings(this.ports.orchestrator.board(), command.id),
 					].join("\n"),
 					data: task,
+				};
+			}
+			case "task-deps-set": {
+				for (const one of command.sets) this.checkRev(one.id, one.rev);
+				const add: { from: NodeRef; to: NodeRef }[] = [];
+				const remove: { from: NodeRef; to: NodeRef }[] = [];
+				for (const one of command.sets) {
+					const to = `t${String(one.id)}` as NodeRef;
+					const now = new Set(
+						this.task(one.id)
+							.plan.after.map((node) => node.ref)
+							.filter((ref) => ref.startsWith("t")),
+					);
+					const wanted = new Set(one.after.map((id) => `t${String(id)}`));
+					for (const ref of now)
+						if (!wanted.has(ref)) remove.push({ from: ref as NodeRef, to });
+					for (const ref of wanted)
+						if (!now.has(ref)) add.push({ from: ref as NodeRef, to });
+				}
+				this.gateWrite(() => {
+					this.ports.orchestrator.editEdges({ add, remove });
+				});
+				const words = (edges: readonly { from: NodeRef; to: NodeRef }[]) =>
+					edges.map((one) => `%${one.to.slice(1)} after %${one.from.slice(1)}`);
+				return {
+					message: [
+						add.length === 0 && remove.length === 0
+							? "Nothing to change: the dependencies are already so."
+							: `Dependencies set as one change: ${[
+									...words(add).map((one) => `+ ${one}`),
+									...words(remove).map((one) => `- ${one}`),
+								].join(", ")}.`,
+						...command.sets.flatMap((one) => {
+							const task = this.task(one.id);
+							return [
+								taskLine(task),
+								...planLines(task, this.clock.now()),
+								...conflictWarnings(this.ports.orchestrator.board(), one.id),
+							];
+						}),
+					].join("\n"),
+					data: command.sets.map((one) => this.task(one.id)),
 				};
 			}
 			case "task-plan":
@@ -2055,7 +2151,7 @@ export class TellService {
 				if (one === undefined)
 					throw new Error(`there is no decision #${String(command.id)}.`);
 				return {
-					message: `${decisionLine(one, clockWords)}\n\n${one.text}`,
+					message: `${decisionLine(one, clockWords)}\n\n${one.text}${one.words === undefined || one.text.includes(one.words) ? "" : `\n\nマスターの言葉: ${one.words}`}`,
 					data: one,
 				};
 			}
@@ -2177,7 +2273,7 @@ export class TellService {
 				};
 			}
 			case "task-unbind": {
-				const id = this.boundAgentId(command.id, command.agent);
+				const id = this.boundAgentOf(command.id, command.agent);
 				const task = this.ports.orchestrator.unbindTask(command.id, id);
 				return {
 					message: `${taskLine(task)}\nagents: ${agentsLine(task)}`,
@@ -2189,6 +2285,7 @@ export class TellService {
 				const task = this.ports.orchestrator.finishTask(
 					command.id,
 					command.note,
+					this.callerIsOrchestrator(),
 				);
 				return { message: `Closed ${taskLine(task)}.`, data: task };
 			}
@@ -2199,7 +2296,10 @@ export class TellService {
 					);
 				this.checkRev(command.id, command.rev);
 				const task = this.task(command.id);
-				this.ports.orchestrator.dropTask(command.id);
+				this.ports.orchestrator.dropTask(
+					command.id,
+					this.callerIsOrchestrator(),
+				);
 				return {
 					message: `Dropped ${taskLine(task)}: not done, nothing said to the person.`,
 					data: null,
@@ -2396,7 +2496,13 @@ export class TellService {
 		return text;
 	}
 
-	/** Whether the caller is the orchestrator agent itself. */
+	/**
+	 * Whether the caller is the orchestrator agent itself: the main leader,
+	 * and the subagents of its CLI (they run in its process, so their
+	 * commands carry the `DEVHUB_ORIGIN` DevHub gave it at its start). Read
+	 * against the live orchestrator's id, never a role the caller states
+	 * (`DEVHUB_CONTEXT`, an argument). A fork is an agent of its own.
+	 */
 	private callerIsOrchestrator(): boolean {
 		const id = this.caller?.agentId;
 		return (
@@ -2443,17 +2549,36 @@ export class TellService {
 		return found;
 	}
 
-	/** An agent named as `task unbind` takes it: open now, or bound to the task. */
-	private boundAgentId(taskId: number, name: string): string {
-		const task = this.task(taskId);
-		const bound = task.agents.filter(
+	/** The agents `task` holds that `name` names: by id, id prefix or name. */
+	private heldAgents(taskId: number, name: string) {
+		return this.task(taskId).agents.filter(
 			(one) =>
 				one.agentId === name ||
 				one.name === name ||
 				(name.length >= 4 && one.agentId.startsWith(name)),
 		);
+	}
+
+	/** An agent named as `escalation edit` takes it: one the task holds, else an open one. */
+	private boundAgentId(taskId: number, name: string): string {
+		const held = this.heldAgents(taskId, name);
+		return held.length === 1 ? held[0]!.agentId : this.agent(name).id;
+	}
+
+	/**
+	 * An agent named as `task unbind` takes it: one the task's record holds,
+	 * by id, id prefix or name, open or not. The record is what is being
+	 * edited, so the agent need not be live (a closed fork stays bound).
+	 */
+	private boundAgentOf(taskId: number, name: string): string {
+		const task = this.task(taskId);
+		const bound = this.heldAgents(taskId, name);
 		if (bound.length === 1) return bound[0]!.agentId;
-		return this.agent(name).id;
+		throw new Error(
+			bound.length === 0
+				? `${JSON.stringify(name)} is not bound to %${String(taskId)} (agents: ${task.agents.map((one) => one.agentId).join(", ") || "none"}).`
+				: `${JSON.stringify(name)} names ${String(bound.length)} of %${String(taskId)}'s agents; use an id: ${bound.map((one) => one.agentId).join(", ")}.`,
+		);
 	}
 
 	/** `usage --by …`: the token report, as a table or the whole of it. */
@@ -2542,25 +2667,36 @@ export class TellService {
 		if (problem !== undefined)
 			throw new Error(`task new refused: ${problem}. Nothing was made.`);
 		const links = await this.checkedLinks(command.links, "");
+		await this.refuseClosedItems("task new", links);
+		const context = this.sessionContext();
+		const madeIn =
+			context?.role === "router"
+				? ROUTER_KEY
+				: context?.role === "handler"
+					? context.delivery
+					: undefined;
 		const task = this.gateWrite(() =>
-			this.ports.orchestrator.newTask({
-				title: command.title,
-				links,
-				...labelsFor(command.links, links, command.linkLabels),
-				...(command.after === undefined ? {} : { after: command.after }),
-				...(command.before === undefined ? {} : { before: command.before }),
-				...(command.deadline === undefined
-					? {}
-					: { deadline: command.deadline }),
-				...(command.estimate === undefined
-					? {}
-					: { estimate: estimateOf(command.estimate) }),
-				...(command.scope === undefined ? {} : { scope: command.scope }),
-				...(command.priority === undefined
-					? {}
-					: { priority: command.priority }),
-				...(command.ephemeral === true ? { ephemeral: true as const } : {}),
-			}),
+			this.ports.orchestrator.newTask(
+				{
+					title: command.title,
+					links,
+					...labelsFor(command.links, links, command.linkLabels),
+					...(command.after === undefined ? {} : { after: command.after }),
+					...(command.before === undefined ? {} : { before: command.before }),
+					...(command.deadline === undefined
+						? {}
+						: { deadline: command.deadline }),
+					...(command.estimate === undefined
+						? {}
+						: { estimate: estimateOf(command.estimate) }),
+					...(command.scope === undefined ? {} : { scope: command.scope }),
+					...(command.priority === undefined
+						? {}
+						: { priority: command.priority }),
+					...(command.ephemeral === true ? { ephemeral: true as const } : {}),
+				},
+				madeIn,
+			),
 		);
 		const order = this.ports.orchestrator.board().plan.run?.order ?? [];
 		const placed = `Priority ${task.plan.priority === undefined ? "none" : priorityWords(task.plan.priority)}: ${String(order.indexOf(task.id) + 1)}/${String(order.length)} in the plan order${command.priority === undefined ? ` (the default, below the lowest: raise it with 'task priority ${String(task.id)} --before <t>')` : ""}.`;
@@ -2769,8 +2905,10 @@ export class TellService {
 	}
 
 	/**
-	 * `task new --ephemeral` is a custom timer's: allowed only in the delivery
-	 * of a `timer.elapsed`, and never inside an ephemeral task itself.
+	 * `task new --ephemeral` is a custom timer's: allowed only while
+	 * handling a `timer.elapsed` — its fork, or the router in the turn the
+	 * timer was sent to it itself (no fork took it) — and never inside an
+	 * ephemeral task itself.
 	 */
 	private refuseEphemeral(): void {
 		const context = this.sessionContext();
@@ -2784,9 +2922,12 @@ export class TellService {
 			throw new Error(
 				`task new --ephemeral refused: you are inside ephemeral %${String(inside.id)}. A task made from here is a normal one (drop --ephemeral): it is what carries a finding to the master.`,
 			);
-		if (context?.role !== "handler" || context.timer !== true)
+		if (
+			(context?.role !== "handler" && context?.role !== "router") ||
+			context.timer !== true
+		)
 			throw new Error(
-				"task new --ephemeral refused: an ephemeral task is only made in the delivery of a custom timer ([[orchestrator.timers]], timer.elapsed). Make a normal task.",
+				"task new --ephemeral refused: an ephemeral task is only made while handling a custom timer's delivery ([[orchestrator.timers]], timer.elapsed) — in its fork, or by the main leader when the timer was sent to it itself. Make a normal task.",
 			);
 	}
 
@@ -2802,7 +2943,8 @@ export class TellService {
 					options:
 						given.options.length === 0 ? [REQUEST_UPDATED] : given.options,
 					recommend: given.recommend ?? REQUEST_UPDATED,
-					...(given.recommend === undefined
+					...(given.recommendOption === undefined &&
+					(given.recommend === undefined || given.options.length === 0)
 						? { recommendOption: REQUEST_UPDATED }
 						: {}),
 					reversible: given.reversible ?? true,
@@ -2836,18 +2978,30 @@ export class TellService {
 		// sees it: it may also ask what can be undone (the router answers it).
 		const workerId =
 			context?.role === "worker" && !request ? this.caller?.agentId : undefined;
-		const task = this.task(command.task);
-		if (task.ephemeral === true && !request)
+		// No --task (a 「DevHub への要望:」 only): a task is made to track it,
+		// once the question passes every check below.
+		const task =
+			command.task === undefined ? undefined : this.task(command.task);
+		if (task?.ephemeral === true && !request)
 			throw new Error(
 				`%${String(task.id)} is ephemeral (a timer's own work): it raises no escalation. What the master needs goes on a normal task (task new) whose member raises it.`,
 			);
-		if (task.status === "done")
+		if (task?.status === "done")
 			throw new Error(
 				`%${String(task.id)} is done: an escalation is about open work.`,
 			);
+		if (
+			task === undefined &&
+			(command.replaces !== undefined ||
+				command.after !== undefined ||
+				command.agent !== undefined)
+		)
+			throw new Error(
+				"a 「DevHub への要望:」 with no --task goes on a new task of its own: --replaces, --after and --agent name another escalation or a task's agent; give --task for those.",
+			);
 		if (command.recommend === undefined || command.recommend.trim() === "")
 			throw new Error(
-				`--recommend is required: what "yes" does, safe to carry out on its own (the person may answer "yes" to every open question, in any order). With no safe recommendation the question is not ready: plan an investigation first (task new --title '調査: …' --before ${String(command.task)}), or split the task.`,
+				`--recommend is required: what "yes" does, safe to carry out on its own (the person may answer "yes" to every open question, in any order). With no safe recommendation the question is not ready: plan an investigation first (task new --title '調査: …' --before ${String(command.task ?? "T")}), or split the task.`,
 			);
 		if (command.reversible === undefined)
 			throw new Error(
@@ -2868,7 +3022,55 @@ export class TellService {
 			);
 		const links = await this.checkedLinks(command.links, command.body);
 		const attachments = this.attachedFiles(command.attachments);
-		const made = this.ports.orchestrator.raise({
+		const tracking =
+			task === undefined
+				? this.ports.orchestrator.newTask({
+						title: trackingTitle(command.title),
+					})
+				: undefined;
+		const on = task ?? tracking!;
+		let made: EscalationWire;
+		try {
+			// A member's request on the task made for it: its answer comes back
+			// to the member (the default 「読み直してほしい」).
+			made = this.raiseOn(on, command, links, attachments, workerId, {
+				tracking: tracking !== undefined,
+				contact:
+					this.sessionContext()?.role === "worker"
+						? this.caller?.agentId
+						: undefined,
+			});
+		} catch (error: unknown) {
+			// Nothing is left of a question that was not raised.
+			if (tracking !== undefined)
+				this.ports.orchestrator.dropTask(tracking.id, true);
+			throw error;
+		}
+		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
+		const merged =
+			command.replaces === undefined
+				? ""
+				: ` !${String(command.replaces)} is withdrawn, merged into it.`;
+		const tracked =
+			tracking === undefined
+				? ""
+				: ` %${String(tracking.id)}「${tracking.title}」 was made to track it (no --task).`;
+		return this.raised(made, on, command, merged + tracked, attachments, brief);
+	}
+
+	/** The question raised on `task`, as `raise` checked it. */
+	private raiseOn(
+		task: TaskWire,
+		command: Extract<TellCommand, { verb: "escalation-new" }>,
+		links: readonly string[],
+		attachments: readonly AttachmentFile[],
+		workerId: string | undefined,
+		{
+			tracking,
+			contact,
+		}: { readonly tracking: boolean; readonly contact: string | undefined },
+	): EscalationWire {
+		return this.ports.orchestrator.raise({
 			taskId: task.id,
 			title: command.title,
 			markdown: command.body,
@@ -2883,11 +3085,11 @@ export class TellService {
 			...labelsFor(command.links, links, command.linkLabels),
 			...(attachments.length === 0 ? {} : { attachments }),
 			recommendation: {
-				text: command.recommend,
+				text: command.recommend!,
 				...(command.recommendOption === undefined
 					? {}
 					: { option: command.recommendOption }),
-				reversible: command.reversible,
+				reversible: command.reversible!,
 				...(command.undo === undefined ? {} : { undo: command.undo }),
 				...(command.action === undefined ? {} : { action: command.action }),
 			},
@@ -2896,9 +3098,11 @@ export class TellService {
 			...(command.branches === undefined ? {} : { branches: command.branches }),
 			...(command.after === undefined ? {} : { after: command.after }),
 			...(command.replaces === undefined ? {} : { replaces: command.replaces }),
-			...(command.agent === undefined
-				? {}
-				: { agentId: this.boundAgentId(task.id, command.agent) }),
+			...(command.agent !== undefined
+				? { agentId: this.boundAgentId(task.id, command.agent) }
+				: tracking && contact !== undefined
+					? { agentId: contact }
+					: {}),
 			...(this.caller?.agentId === undefined
 				? {}
 				: { raisedBy: this.caller.agentId }),
@@ -2906,11 +3110,17 @@ export class TellService {
 			...(command.secret === true ? { secret: true as const } : {}),
 			...(workerId === undefined ? {} : { screeningBy: workerId }),
 		});
-		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
-		const merged =
-			command.replaces === undefined
-				? ""
-				: ` !${String(command.replaces)} is withdrawn, merged into it.`;
+	}
+
+	/** What `raise` answers for the question `made` on `task`. */
+	private raised(
+		made: EscalationWire,
+		task: TaskWire,
+		command: Extract<TellCommand, { verb: "escalation-new" }>,
+		merged: string,
+		attachments: readonly AttachmentFile[],
+		brief: Parameters<typeof briefWarnings>[0],
+	): TellAnswer {
 		if (made.state === "screening")
 			return {
 				message: `Raised !${String(made.id)} 「${made.title}」 on %${String(task.id)}.${merged} It is not on the person's board yet: the router reads it first and returns it to you with a reason (rewrite it as a new escalation), answers it for the person, or passes it on. Wait for the verdict.`,
@@ -3842,6 +4052,28 @@ export class TellService {
 			missing.push(UNMANAGED_IS_THE_PERSONS);
 	}
 
+	/**
+	 * Add to `missing` the refusal of a start on an item an agent is on
+	 * already (`startRefusal`). Part of every start's validation, so it runs
+	 * before the start is held for a slot and again when a held one is carried
+	 * out.
+	 */
+	private refuseSecondAgent(
+		links: readonly (string | undefined)[],
+		missing: string[],
+	): void {
+		const agents = this.ports
+			.workspaces()
+			.flatMap((workspace) => workspace.agents);
+		for (const link of links) {
+			const item = link === undefined ? undefined : parseGitHubItemUrl(link);
+			const refusal =
+				item === undefined ? undefined : startRefusal(agents, item);
+			if (refusal !== undefined && !missing.includes(refusal))
+				missing.push(refusal);
+		}
+	}
+
 	/** Every `--meta` pair onto a new agent, in order. */
 	private async tag(
 		agentId: string,
@@ -3861,6 +4093,8 @@ export class TellService {
 
 	/** Carrying out a start held for a slot: it is not held again. */
 	#fromQueue = false;
+	/** What the held start settled when it was typed (`QueuedStart.prepared`). */
+	#prepared: Readonly<Record<string, unknown>> | undefined;
 
 	/**
 	 * A start held for a slot (`queued`), carried out now its turn has come:
@@ -3868,6 +4102,7 @@ export class TellService {
 	 */
 	runQueued(start: QueuedStart): Promise<TellAnswer> {
 		this.#fromQueue = true;
+		this.#prepared = start.prepared;
 		return this.run(
 			start.command as unknown as TellCommand,
 			start.caller as TellCaller | undefined,
@@ -3928,11 +4163,13 @@ export class TellService {
 		>,
 		profile: string | undefined,
 		prompt: string | undefined,
+		prepared?: Readonly<Record<string, unknown>>,
 	): TellAnswer {
 		const { replaced } = this.ports.orchestrator.queueStart(task.id, {
 			at: this.clock.now(),
 			verb: command.verb,
 			command: { ...command } as Record<string, unknown>,
+			...(prepared === undefined ? {} : { prepared }),
 			...(this.caller === undefined
 				? {}
 				: { caller: { ...this.caller } as Record<string, unknown> }),
@@ -3954,6 +4191,43 @@ export class TellService {
 				...(waitingFor === 0 ? {} : { position: waitingFor }),
 			},
 		};
+	}
+
+	/**
+	 * The Workspace a new agent starts in: the one named, or from the
+	 * orchestrator's side a worktree of its own in place of a clone's main
+	 * checkout. A start that was held settled it when it was typed; it is
+	 * read back, and one that closed since is a failure of the launch.
+	 */
+	private async agentWorkspace(
+		command: Extract<TellCommand, { verb: "agent-new" }>,
+		task: TaskWire | undefined,
+	): Promise<TellWorkspace> {
+		const prepared = this.#prepared?.["workspaceId"];
+		if (typeof prepared === "string") {
+			const found = this.ports.workspaces().find((one) => one.id === prepared);
+			if (found === undefined)
+				throw new Error(
+					`the workspace this start was prepared in (${prepared}) has been closed since it was queued.`,
+				);
+			return found;
+		}
+		const workspace = this.workspace(command.workspace!);
+		if (!(this.startsFromOrchestratorSide() && inMainCheckout(workspace)))
+			return workspace;
+		const branch = workerBranch(task, command.name);
+		const id = await this.ports.openWorkspace(
+			workspace.root,
+			workspace.machine,
+			branch,
+			true,
+		);
+		const opened = this.ports.workspaces().find((each) => each.id === id);
+		if (opened === undefined)
+			throw new Error(
+				`the worktree of ${branch} in ${workspace.root} did not open.`,
+			);
+		return opened;
 	}
 
 	private async newAgent(
@@ -3991,28 +4265,24 @@ export class TellService {
 				: taskIssue(task);
 		if (issue !== undefined)
 			missing.push(this.useIssueAssign(task!, issue, command));
+		this.refuseSecondAgent(
+			(command.meta ?? [])
+				.filter((pair) => pair.key === ISSUE_LINK_KEY)
+				.map((pair) => pair.value),
+			missing,
+		);
 		refuseMissing(missing);
-		let workspace = this.workspace(command.workspace!);
-		if (await this.held(task, "agent new --task"))
-			return this.queued(task!, command, profile!.id, command.prompt);
+		// Everything that can be settled before the agent exists is settled
+		// now, held or not (the worktree and its branch, from the
+		// orchestrator's side): only the agent's start waits for a slot.
 		// From the orchestrator's side an agent never works in a clone's main
 		// checkout: a repository workspace is replaced by a worktree of its own
 		// (made, or the one there already), named for the task or the agent.
-		if (this.startsFromOrchestratorSide() && inMainCheckout(workspace)) {
-			const branch = workerBranch(task, command.name);
-			const id = await this.ports.openWorkspace(
-				workspace.root,
-				workspace.machine,
-				branch,
-				true,
-			);
-			const opened = this.ports.workspaces().find((each) => each.id === id);
-			if (opened === undefined)
-				throw new Error(
-					`the worktree of ${branch} in ${workspace.root} did not open.`,
-				);
-			workspace = opened;
-		}
+		const workspace = await this.agentWorkspace(command, task);
+		if (await this.held(task, "agent new --task"))
+			return this.queued(task!, command, profile!.id, command.prompt, {
+				workspaceId: workspace.id,
+			});
 		// Bound as part of its start: from its creation to its bind it is the
 		// task's (`beginStart`), and it is bound before anything else is done
 		// to it — never a managed agent with no task, not for one reading.
@@ -4050,6 +4320,38 @@ export class TellService {
 				task: bound?.id ?? null,
 			},
 		};
+	}
+
+	/**
+	 * Refuse making a task on a GitHub Issue or pull request that is not
+	 * open: such a task has nothing left to do. The facts are the ones
+	 * DevHub read: `readCards` reads an unread card first, gate rule or not,
+	 * and throws when GitHub cannot be read, so no state is ever guessed.
+	 */
+	private async refuseClosedItems(
+		operation: string,
+		links: readonly string[],
+	): Promise<void> {
+		const items = links.filter(
+			(link) => parseGitHubItemUrl(link) !== undefined,
+		);
+		if (items.length === 0) return;
+		await this.ports.orchestrator.readCards?.({
+			operation,
+			links: items,
+			fresh: true,
+		});
+		for (const link of items) {
+			const state = this.ports.orchestrator.cardState(link);
+			if (state === undefined)
+				throw new Error(
+					`${operation}: ${link} was read from GitHub but DevHub has no state for it (a DevHub bug).`,
+				);
+			if (state !== "open")
+				throw new Error(
+					`${operation} refused: ${link} is ${state}, and a task is made on open work. Nothing was made.`,
+				);
+		}
 	}
 
 	private async assignIssue(
@@ -4120,17 +4422,17 @@ export class TellService {
 			this.requiredManaged(command.managed, missing);
 			this.modelFits(profile, command.model, missing);
 			const actions = this.ports.issueActions();
-			const choices = [...actions.map((one) => one.id), NO_ACTION].join(", ");
+			const choices = issueActionChoices(actions);
 			if (command.action === undefined)
 				missing.push(
-					`--action is required: ${choices} (see devhub --tell issue actions; ${NO_ACTION} tells the agent nothing)`,
+					`--action <id> is required: what the new agent is told first. One of: ${choices}`,
 				);
 			else if (
 				command.action !== NO_ACTION &&
 				!actions.some((one) => one.id === command.action)
 			)
 				missing.push(
-					`there is no Issue action called '${command.action}': ${choices} (see devhub --tell issue actions)`,
+					`there is no Issue action called '${command.action}'. --action is one of: ${choices}`,
 				);
 			else if (command.action !== NO_ACTION) action = command.action;
 		}
@@ -4145,41 +4447,74 @@ export class TellService {
 				`%${String(given.id)} is done: bind new work to an open task`,
 			);
 		if (given !== undefined) waitingProblem(given, missing);
+		if (!command.editorOnly)
+			this.refuseSecondAgent(
+				[
+					command.url,
+					...(command.meta ?? [])
+						.filter((pair) => pair.key === ISSUE_LINK_KEY)
+						.map((pair) => pair.value),
+				],
+				missing,
+			);
 		refuseMissing(missing);
-		if (await this.held(given, "issue assign --task"))
-			return this.queued(given!, command, profile?.id, command.prompt);
-		// Under management: asked for, or started from the orchestrator's side.
+		// The clone, the fetch and the branch's folder are settled now, held or
+		// not (a wrong `--repo` or `--branch` is refused here, as it would be
+		// with a free slot): only the agent's start waits for a slot.
+		const request: IssueAssignRequest = {
+			url: command.url,
+			repository: repository!,
+			workspace: named?.id,
+			branch: command.branch,
+			place: command.place,
+			profile: profile?.id,
+			action,
+			editorOnly: command.editorOnly,
+			presentation: command.presentation,
+			...(command.name === undefined ? {} : { name: command.name.trim() }),
+			offline: command.offline === true,
+			...(this.callerIsOrchestratorSide() ? { managed: true as const } : {}),
+			...(command.model === undefined ? {} : { model: command.model }),
+		};
+		const prepared =
+			this.#prepared === undefined
+				? await this.ports.prepareIssue(request)
+				: (this.#prepared as unknown as PreparedIssue);
+		// The task is settled now too, held or not: the one given, else (for
+		// managed work) the open task linking the item, else a new one linked
+		// to it; and the item is linked to it. Only the agent, which does not
+		// exist yet, is bound when it starts.
 		const managed = command.managed === true || this.callerIsOrchestratorSide();
+		// A new task is made for the item when none is given or links it
+		// (`taskFor` below): never for one that is closed.
+		if (
+			!command.editorOnly &&
+			given === undefined &&
+			managed &&
+			this.taskLinking(command.url) === undefined
+		)
+			await this.refuseClosedItems("issue assign", [command.url]);
+		const target =
+			command.editorOnly || (given === undefined && !managed)
+				? undefined
+				: (given ?? this.taskLinking(command.url) ?? this.taskFor(command.url));
+		if (target !== undefined) this.linkItem(target, command.url);
+		if (await this.held(target, "issue assign --task"))
+			return this.queued(
+				target!,
+				command,
+				profile?.id,
+				command.prompt,
+				prepared as unknown as Record<string, unknown>,
+			);
 		// Bound as part of its start (`starting`), before it is made managed
-		// or tagged: the one given, else (for managed work) the open task
-		// linking the item, else a new one linked to it.
-		const { assigned, task } = await this.starting(given?.id, async () => {
-			const assigned = await this.ports.assignIssue({
-				url: command.url,
-				repository: repository!,
-				workspace: named?.id,
-				branch: command.branch,
-				place: command.place,
-				profile: profile?.id,
-				action,
-				editorOnly: command.editorOnly,
-				presentation: command.presentation,
-				...(command.name === undefined ? {} : { name: command.name.trim() }),
-				offline: command.offline === true,
-				...(this.callerIsOrchestratorSide() ? { managed: true as const } : {}),
-				...(command.model === undefined ? {} : { model: command.model }),
-			});
+		// or tagged.
+		const { assigned, task } = await this.starting(target?.id, async () => {
+			const assigned = await this.ports.assignIssue(request, prepared);
 			const task =
-				assigned.agentId === undefined || (given === undefined && !managed)
+				assigned.agentId === undefined || target === undefined
 					? undefined
-					: this.ports.orchestrator.bindTask(
-							(
-								given ??
-								this.taskLinking(command.url) ??
-								this.taskFor(command.url)
-							).id,
-							[assigned.agentId],
-						);
+					: this.ports.orchestrator.bindTask(target.id, [assigned.agentId]);
 			if (assigned.agentId !== undefined && managed)
 				await this.ports.setAgentManaged(assigned.agentId, true);
 			if (assigned.agentId !== undefined)
@@ -4281,6 +4616,13 @@ export class TellService {
 					one.agents.some((agent) => ids.has(agent.id)),
 			);
 		return space?.repositoryUrl;
+	}
+
+	/** `url` linked to `task`, when it is not already. */
+	private linkItem(task: TaskWire, url: string): void {
+		const key = itemLinkKey(url);
+		if (task.links.some((link) => itemLinkKey(link) === key)) return;
+		this.ports.orchestrator.linkTask(task.id, [url]);
 	}
 
 	/** The open task that links `url` (an Issue's or a pull request's). */
@@ -4514,17 +4856,24 @@ export class TellService {
 			(await this.held(task, "agent send"))
 		)
 			return this.queued(task, command, undefined, text);
+		// The leader's instruction is nobody's to edit and does not wait behind
+		// the turn it is about: it interrupts (project-items#58).
+		const interrupts = this.callerIsFork() || this.callerIsOrchestrator();
 		if (agent.presentation === "gui") {
 			const conversation = await this.guiConversation(agent);
+			if (interrupts && conversation.turn() === "running")
+				await conversation.interrupt();
 			await conversation.submit(this.bySpeaker(text));
 			return {
 				message: `Sent to ${agent.name}${conversation.turn() === "running" ? " (held until its turn ends)" : ""}.`,
 				data: { agentId: agent.id, queued: conversation.turn() === "running" },
 			};
 		}
-		this.ports.queueText(agent.id, this.bySpeaker(text));
+		this.ports.queueText(agent.id, this.bySpeaker(text), interrupts);
 		return {
-			message: `Queued for ${agent.name}; it is typed once the agent is idle.`,
+			message: interrupts
+				? `Sent to ${agent.name}; its turn is interrupted for it.`
+				: `Queued for ${agent.name}; it is typed once the agent is idle.`,
 			data: { agentId: agent.id, queued: true },
 		};
 	}
@@ -5397,7 +5746,12 @@ export class TellService {
 				(where.kind !== "all" || session.worktree !== undefined)
 			)
 				return this.ports.resumeSession(workspace.id, profile, session, model);
-			if (where.kind === "folder")
+			if (
+				where.kind === "folder" &&
+				(session.worktree !== undefined ||
+					(await this.ports.pathKind(where.root, where.machine)) ===
+						"directory")
+			)
 				return this.ports.resumeSessionIn(
 					where.root,
 					where.machine,
@@ -5631,7 +5985,10 @@ export class TellService {
 		};
 	}
 
-	/** Where a task agent's folder is to be resumed in: open, there, or gone. */
+	/**
+	 * Where a task agent's folder is to be resumed in: open, or a folder
+	 * (there or gone; `resumeWhere` checks it out again when it is gone).
+	 */
 	private async workPlace(
 		folder: string,
 		machine: string,
@@ -6105,6 +6462,19 @@ export function taskIssue(task: TaskWire): string | undefined {
 	return task.links.find((link) => itemLinkKey(link) !== undefined);
 }
 
+/**
+ * The title of the task a 「DevHub への要望:」 raised with no `--task` is
+ * put on: 「DevHub の不具合/要望: … を追跡」, at most a title long.
+ */
+export function trackingTitle(title: string): string {
+	const subject = title.trim().slice(REQUEST_PREFIX.length).trim();
+	const head = "DevHub の不具合/要望: ";
+	const tail = " を追跡";
+	const room = TITLE_LIMIT - [...head].length - [...tail].length;
+	const cut = [...subject];
+	return `${head}${cut.length > room ? `${cut.slice(0, room - 1).join("")}…` : subject}${tail}`;
+}
+
 /** `owner/repo` of an Issue or pull request URL. */
 function itemRepository(url: string): string | undefined {
 	return /github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\//u.exec(url)?.[1];
@@ -6266,6 +6636,20 @@ function metaWords(meta: Readonly<Record<string, string>>): string | undefined {
 }
 
 /** A template's first line that says something, for a listing. */
+/**
+ * What `--action` takes, said in a refusal: each action's id, label and
+ * the gist of its wording, then `none` — so the refusal alone is enough
+ * to choose (`issue actions` lists the same).
+ */
+function issueActionChoices(actions: readonly TellIssueAction[]): string {
+	return [
+		...actions.map(
+			(one) => `${one.id} (${one.label}: ${promptSummary(one.template)})`,
+		),
+		`${NO_ACTION} (start the agent and tell it nothing)`,
+	].join("; ");
+}
+
 function promptSummary(template: string): string {
 	const line =
 		template
@@ -7702,6 +8086,14 @@ export function cardNeeds(command: TellCommand):
 			return {
 				operation: "task gate new",
 				tasks: tasksOf(command.before),
+				fresh: true,
+			};
+		case "task-deps-set":
+			return {
+				operation: "task deps set",
+				tasks: [
+					...new Set(command.sets.flatMap((one) => [one.id, ...one.after])),
+				],
 				fresh: true,
 			};
 		case "task-after":

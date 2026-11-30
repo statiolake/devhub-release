@@ -422,6 +422,14 @@ happens between two calls is missed - always read before waiting again.
   your workspace; \`agent resume\` opens a closed folder unfocused.
 - The leader keeps its work as tasks (\`task list\`, \`task show T\`).
   Say where you stopped in your own reply.
+- **The main leader's housekeeping.** As the main leader (the Orchestrator
+  row's own session, and your CLI's subagents; never a fork) you may close
+  (\`task done\`) and drop (\`task drop\`) a task without the master's OK.
+  Use it only for changes that keep the work the same: consolidating
+  duplicate tasks or Issues, splitting or merging tasks, retitling,
+  reordering (\`task priority\`), fixing dependencies (\`task deps set\`).
+  Deciding that work is finished is not housekeeping: that is still the
+  member's completion report and the master's 完了.
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
   \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
@@ -442,9 +450,14 @@ ${NUMBER_NOTATION}
     devhub --tell usage --by agent    # who used how many tokens in the current 5-hour window (--since today|week|7d|12h, --cache weighted)
 
 If a command fails, its message says why; fix the arguments rather than
-retrying the same thing. Anyone may tell the master what DevHub lacks: an
-escalation titled 「DevHub への要望: …」 (\`escalation new --task T --title
-"DevHub への要望: …" --body -\`); never change DevHub yourself.
+retrying the same thing. Anyone may tell the master what DevHub lacks or
+gets wrong: an escalation titled 「DevHub への要望: …」; never change DevHub
+yourself. If the problem blocks your task, or keeps notifying you without
+end, raise it on that task (\`--task T\`). If you can go on without it, only
+less well, leave \`--task\` out (\`escalation new --title "DevHub への要望: …"
+--body -\`): DevHub makes a task to track it (「DevHub の不具合/要望: … を追跡」)
+and raises it there, so the task in progress can still report completion
+(a task holds one open escalation).
 `;
 }
 
@@ -484,15 +497,24 @@ missing), answer it, or pass it to the master. Act on the answer.
 
 Write it to be judged cold, by someone who knows nothing of your work:
 \`## 背景\`, \`## やったこと\`, \`## 決めてほしいこと\` (options (a) (b), each
-with what it leads to, one \`--option\` each), \`## マスターに聞く理由\`,
+with what it leads to, one \`--option\` each, and \`--recommend-option\`
+naming the one you recommend: the master sees it as the one button marked
+推奨), \`## マスターに聞く理由\`,
 \`## 推奨\`, \`## 確認方法\` with evidence (output, test results, the PR's
-full URL, screenshots by \`--attach FILE=CAPTION\`). No 前回 / 先ほど /
+full URL, screenshots by \`--attach FILE=CAPTION\`, placed in the body with \`![画面](FILE)\`). No 前回 / 先ほど /
 上記タスク, no PR by number alone; the title says the decision in words.
 One per task: combine with \`--replaces <N>\`. The command refuses what
 breaks these.
 
-    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT] [--attach FILE=CAPTION]
-    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report
+**DevHub の不具合・足りない機能は「DevHub への要望:」で上げる。** それで
+タスクが進められない・通知が際限なく続くなら、自分のタスクに上げる
+(\`--task 12\`)。非効率でも進められるなら \`--task\` を省く
+(\`escalation new --title "DevHub への要望: …" --body -\`): DevHub が追跡用の
+タスク (「DevHub の不具合/要望: … を追跡」) を作ってそこに上げるので、自分の
+タスクの完了報告を妨げない (1 タスクに開けるエスカレーションは 1 つ)。
+
+    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT... --recommend-option TEXT] [--attach FILE=CAPTION]
+    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report: its options are 完了 (recommended) / 直してほしい
     devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --reversible --secret   # a login / key only the master has
     devhub --tell task link 12 URL=LABEL       # link your PR / Issue to your task (12: your task)
     devhub --tell task show 12                 # your task, read-only

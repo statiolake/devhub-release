@@ -33,6 +33,7 @@ import {
   isDevhubLink,
   parseDevhubLink,
 } from "./devhubLink.js";
+import { SECRET_OPTIONS } from "./escalationBrief.js";
 
 export type EscalationState =
   | "screening"
@@ -493,6 +494,12 @@ export function checkRecommendation(
     refuse(
       `--recommend-option ${JSON.stringify(recommendation.option)} is not one of the --option given.`,
     );
+  // With options, "yes" is one of them: the person sees one button that
+  // does what is recommended, never a separate 推奨 beside them.
+  if (recommendation.option === undefined && (options ?? []).length > 0)
+    refuse(
+      `--recommend-option is required with --option: name which of ${(options ?? []).map((one) => JSON.stringify(one)).join(", ")} you recommend ("yes" is that option).`,
+    );
   const undo = checkNote(recommendation.undo);
   if (!recommendation.reversible && undo !== undefined)
     refuse(
@@ -511,6 +518,29 @@ export function checkRecommendation(
   };
 }
 
+/**
+ * A review recommends its completion (完了) and a request for a secret
+ * that the person did it (済ませた), when it names no option of its own
+ * and has that one: "yes" is then the one button that does it.
+ */
+function withDefaultOption(
+  request: NewEscalation,
+  options: readonly string[] | undefined,
+): Recommendation | undefined {
+  const recommendation = request.recommendation;
+  if (recommendation === undefined || recommendation.option !== undefined)
+    return recommendation;
+  const fallback =
+    request.review === true
+      ? REVIEW_DONE
+      : request.secret === true
+        ? SECRET_OPTIONS[0]
+        : undefined;
+  return fallback !== undefined && (options ?? []).includes(fallback)
+    ? { ...recommendation, option: fallback }
+    : recommendation;
+}
+
 /** The orchestrator asks: born `open` (`waiting` with `after`). */
 export function createEscalation(
   id: number,
@@ -518,7 +548,10 @@ export function createEscalation(
   now: number,
 ): Escalation {
   const options = checkOptions(request.options);
-  const recommendation = checkRecommendation(request.recommendation, options);
+  const recommendation = checkRecommendation(
+    withDefaultOption(request, options),
+    options,
+  );
   const after = [...new Set(request.after ?? [])];
   return {
     id,

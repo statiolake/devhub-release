@@ -83,14 +83,17 @@ describe("the forks line", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says how many work and how many failed, and starts open", () => {
+  it("says how many work, wait and failed, each apart, and starts open", () => {
     expect(forkSentence([working, queued, done, failed])).toBe(
-      "2 forks working · 1 failed",
+      "1 fork working · 1 queued · 1 failed",
+    );
+    expect(forkSentence([queued, { ...queued, key: "fork-9" }])).toBe(
+      "0 forks working · 2 queued",
     );
     expect(forkSentence([{ ...failed, routed: true }])).toBe("0 forks working");
     draw([done, working, queued, failed]);
     const toggle = screen.getByRole("button", {
-      name: /^Forks: 2 forks working/u,
+      name: /^Forks: 1 fork working · 1 queued/u,
     });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(

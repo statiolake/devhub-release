@@ -1,17 +1,28 @@
 /**
  * Hot exit (`docs/editor.md` "Hot exit", decision 8): each Workspace's
  * modified buffers, kept so they survive a restart of DevHub and a reload of
- * the Editor page (`:restart`). Beside the sessions (`session.ts`): one file
- * per Workspace folder on its machine in `<userData>/editor-hot-exit/`,
- * named by a hash of its `sessionKey` and holding the key, so a file is
- * only ever read back for its own Workspace.
+ * the Editor page (`:restart`), as VS Code's working-copy backups.
  *
- * The page sends the whole list whenever it changes (an empty one once every
- * buffer is written or its changes dropped); this keeps the newest in
- * memory, which a reloaded page is given, and writes it debounced,
- * atomically (a `.part` renamed over it, mode 0600), and at once on `flush`
- * (quitting). An empty list removes the file. A Workspace closed with its
- * changes discarded drops its file (`drop`).
+ * One backup file per buffer: `<userData>/editor-hot-exit/<workspace>/<n>.backup`,
+ * the directory named by a hash of the Workspace's `sessionKey`, the file by
+ * the buffer's number. A file is a header line, the JSON of what the buffer
+ * is (`Header`: the Workspace's key, so a file is only ever read back for
+ * its own Workspace; the buffer's number, kind and path; the hash of the disk
+ * version it was read at; its BOM; its cursor; the text's length, so a file
+ * cut short is told; when it was written), then the text itself.
+ *
+ * The page sends a buffer when it changed (`backup`, its text as the
+ * model's snapshot chunks: no one string of it is made on either side), and
+ * says when one no longer needs keeping (`discard`: written, undone, its
+ * changes dropped). A backup is written at once, atomically (a `.part`
+ * written chunk by chunk, synced, renamed over it, mode 0600); the page
+ * decides how often, by the buffer's size. What is kept is also held here,
+ * for a reloaded page (`get`). A Workspace closed with its changes
+ * discarded drops its directory (`drop`).
+ *
+ * The first format (one JSON file per Workspace, version 1) is read once at
+ * startup, written out as backups, and deleted only when every one of them
+ * is written.
  *
  * The texts are the person's unsaved work: nothing here logs them, and no
  * error names what a record held.
@@ -19,138 +30,291 @@
 
 import { createHash } from "node:crypto";
 import {
+	closeSync,
 	existsSync,
+	fsyncSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmdirSync,
 	rmSync,
-	writeFileSync,
+	statSync,
+	writeSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { EditorHotExitBufferWire } from "../../ipc/contract.js";
+import type {
+	EditorBackupWire,
+	EditorHotExitBufferWire,
+} from "../../ipc/contract.js";
 
 export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
-/** How long a Workspace's file waits after its last change. */
-export const HOT_EXIT_SAVE_DEBOUNCE_MS = 1_000;
+const SUFFIX = ".backup";
 
-interface Stored {
-	readonly version: 1;
+/** A backup's first line. */
+interface Header {
+	readonly version: 2;
 	/** The Workspace's `sessionKey`. */
 	readonly key: string;
-	readonly buffers: readonly EditorHotExitBufferWire[];
+	readonly number: number;
+	readonly kind: "file" | "untitled";
+	readonly path?: string;
+	readonly base: string | null;
+	readonly bom: boolean;
+	readonly cursor: { readonly lineNumber: number; readonly column: number };
+	/** The text's length, in UTF-16 code units: a file cut short is not one. */
+	readonly length: number;
+	/** When it was written (ms since the epoch). */
+	readonly savedAt: number;
+}
+
+/** One kept buffer: what it is, and its text as the chunks it came in. */
+interface Kept {
+	readonly record: Omit<EditorHotExitBufferWire, "text">;
+	readonly chunks: readonly string[];
 }
 
 export class EditorHotExit {
 	readonly directory: string;
-	private readonly kept = new Map<string, readonly EditorHotExitBufferWire[]>();
-	private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+	private readonly kept = new Map<string, Map<number, Kept>>();
 	/** Why files could not be read, said once at startup. */
 	readonly refused: string | undefined;
 
-	constructor(
-		userData: string,
-		private readonly debounceMs = HOT_EXIT_SAVE_DEBOUNCE_MS,
-	) {
+	constructor(userData: string) {
 		this.directory = join(userData, HOT_EXIT_DIRECTORY);
 		this.refused = this.load();
 	}
 
-	/** The Workspace's kept buffers (none: an empty list). */
+	/** The Workspace's kept buffers, by number (none: an empty list). */
 	get(key: string): readonly EditorHotExitBufferWire[] {
-		return this.kept.get(key) ?? [];
+		const buffers = this.kept.get(key);
+		if (buffers === undefined) return [];
+		return [...buffers.values()]
+			.sort((a, b) => a.record.number - b.record.number)
+			.map(({ record, chunks }) => ({ ...record, text: chunks.join("") }));
 	}
 
-	/** The page's modified buffers now: kept in memory, written debounced. */
-	set(key: string, buffers: readonly EditorHotExitBufferWire[]): void {
-		if (buffers.length === 0) {
-			if (!this.kept.has(key)) return;
-			this.kept.delete(key);
-		} else {
+	/** A modified buffer as it is now: kept, and written at once. */
+	backup(key: string, backup: EditorBackupWire): void {
+		const { chunks, ...record } = backup;
+		this.write(key, record, chunks);
+		let buffers = this.kept.get(key);
+		if (buffers === undefined) {
+			buffers = new Map();
 			this.kept.set(key, buffers);
 		}
-		const pending = this.timers.get(key);
-		if (pending !== undefined) clearTimeout(pending);
-		this.timers.set(
-			key,
-			setTimeout(() => {
-				this.timers.delete(key);
-				this.write(key);
-			}, this.debounceMs),
-		);
+		buffers.set(record.number, { record, chunks });
 	}
 
-	/** The Workspace was closed with its changes discarded: nothing of it is kept. */
-	drop(key: string): void {
-		const pending = this.timers.get(key);
-		if (pending !== undefined) clearTimeout(pending);
-		this.timers.delete(key);
-		this.kept.delete(key);
-		this.write(key);
-	}
-
-	/** Write what is pending now (quitting). */
-	flush(): void {
-		for (const [key, timer] of [...this.timers]) {
-			clearTimeout(timer);
-			this.timers.delete(key);
-			this.write(key);
-		}
-	}
-
-	private fileOf(key: string): string {
-		const name = createHash("sha256").update(key, "utf8").digest("hex");
-		return join(this.directory, `${name.slice(0, 32)}.json`);
-	}
-
-	private write(key: string): void {
-		const path = this.fileOf(key);
+	/** Buffer `number` no longer needs keeping: its backup goes. */
+	discard(key: string, number: number): void {
 		const buffers = this.kept.get(key);
-		if (buffers === undefined) {
-			rmSync(path, { force: true });
-			return;
-		}
-		mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-		const stored: Stored = { version: 1, key, buffers };
+		buffers?.delete(number);
+		if (buffers?.size === 0) this.kept.delete(key);
+		rmSync(this.fileOf(key, number), { force: true });
+		this.removeFolderIfEmpty(key);
+	}
+
+	/**
+	 * The Workspace was closed with its changes discarded: its backups go.
+	 * A file moved aside as unreadable stays, as it was said to.
+	 */
+	drop(key: string): void {
+		this.kept.delete(key);
+		const folder = this.folderOf(key);
+		if (!existsSync(folder)) return;
+		for (const name of readdirSync(folder))
+			if (name.endsWith(SUFFIX) || name.endsWith(`${SUFFIX}.part`))
+				rmSync(join(folder, name), { force: true });
+		this.removeFolderIfEmpty(key);
+	}
+
+	/** The Workspace's folder, once nothing is in it (an unreadable file moved aside keeps it). */
+	private removeFolderIfEmpty(key: string): void {
+		const folder = this.folderOf(key);
+		if (existsSync(folder) && readdirSync(folder).length === 0)
+			rmdirSync(folder);
+	}
+
+	private folderOf(key: string): string {
+		const name = createHash("sha256").update(key, "utf8").digest("hex");
+		return join(this.directory, name.slice(0, 32));
+	}
+
+	private fileOf(key: string, number: number): string {
+		return join(this.folderOf(key), `${String(number)}${SUFFIX}`);
+	}
+
+	private write(
+		key: string,
+		record: Omit<EditorHotExitBufferWire, "text">,
+		chunks: readonly string[],
+	): void {
+		const folder = this.folderOf(key);
+		mkdirSync(folder, { recursive: true, mode: 0o700 });
+		const header: Header = {
+			version: 2,
+			key,
+			number: record.number,
+			kind: record.kind,
+			...(record.path === undefined ? {} : { path: record.path }),
+			base: record.base,
+			bom: record.bom,
+			cursor: record.cursor,
+			length: chunks.reduce((n, chunk) => n + chunk.length, 0),
+			savedAt: Date.now(),
+		};
+		const path = this.fileOf(key, record.number);
 		const part = `${path}.part`;
-		writeFileSync(part, `${JSON.stringify(stored)}\n`, { mode: 0o600 });
+		const fd = openSync(part, "w", 0o600);
+		try {
+			writeSync(fd, `${JSON.stringify(header)}\n`);
+			for (const chunk of chunks) writeSync(fd, chunk);
+			fsyncSync(fd);
+		} finally {
+			closeSync(fd);
+		}
 		renameSync(part, path);
 	}
 
-	/** Every Workspace's file; one that is not sound is moved aside and said. */
+	/**
+	 * Every Workspace's backups, and the first format's files moved into
+	 * them; a file that is not sound is moved aside and said.
+	 */
 	private load(): string | undefined {
 		if (!existsSync(this.directory)) return undefined;
 		const refused: string[] = [];
-		for (const name of readdirSync(this.directory)) {
+		const aside = (path: string, error: unknown) => {
+			const to = `${path}.unreadable-${String(Date.now())}`;
+			renameSync(path, to);
+			refused.push(
+				`${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${to}.`,
+			);
+		};
+		const names = readdirSync(this.directory);
+		for (const name of names) {
+			const path = join(this.directory, name);
+			if (!/^[0-9a-f]{32}$/u.test(name) || !statSync(path).isDirectory())
+				continue;
+			for (const file of readdirSync(path)) {
+				const one = join(path, file);
+				// A write cut off by the quit: the backup before it stands.
+				if (file.endsWith(`${SUFFIX}.part`)) {
+					rmSync(one, { force: true });
+					continue;
+				}
+				if (!file.endsWith(SUFFIX)) continue;
+				try {
+					const { key, record, text } = parseBackup(readFileSync(one, "utf8"));
+					if (this.fileOf(key, record.number) !== one)
+						throw new Error("it is not the file of the buffer it names");
+					this.keep(key, record, text);
+				} catch (error: unknown) {
+					aside(one, error);
+				}
+			}
+		}
+		// The first format: one JSON file per Workspace.
+		for (const name of names) {
 			if (!name.endsWith(".json")) continue;
 			const path = join(this.directory, name);
+			let stored: FirstFormat;
 			try {
-				const stored = parseStored(readFileSync(path, "utf8"));
-				if (this.fileOf(stored.key) !== path)
+				stored = parseFirstFormat(readFileSync(path, "utf8"));
+				if (this.firstFormatFileOf(stored.key) !== path)
 					throw new Error("it is not the file of the Workspace it names");
-				this.kept.set(stored.key, stored.buffers);
 			} catch (error: unknown) {
-				const aside = `${path}.unreadable-${String(Date.now())}`;
-				renameSync(path, aside);
-				refused.push(
-					`${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${aside}.`,
-				);
+				aside(path, error);
+				continue;
 			}
+			try {
+				for (const buffer of stored.buffers) {
+					const { text, ...record } = buffer;
+					// A backup written since (by this format) is newer.
+					if (this.kept.get(stored.key)?.has(record.number)) continue;
+					this.write(stored.key, record, [text]);
+					this.keep(stored.key, record, text);
+				}
+			} catch (error: unknown) {
+				// Kept as it is, to be moved again at the next start.
+				refused.push(
+					`${path} could not be written as backups (${error instanceof Error ? error.message : String(error)}); it was left as it is.`,
+				);
+				continue;
+			}
+			rmSync(path);
 		}
 		return refused.length === 0
 			? undefined
 			: `The Editor's unsaved buffers: ${refused.join(" ")}`;
 	}
+
+	private keep(
+		key: string,
+		record: Omit<EditorHotExitBufferWire, "text">,
+		text: string,
+	): void {
+		let buffers = this.kept.get(key);
+		if (buffers === undefined) {
+			buffers = new Map();
+			this.kept.set(key, buffers);
+		}
+		buffers.set(record.number, { record, chunks: [text] });
+	}
+
+	/** Where the first format kept a Workspace's buffers. */
+	private firstFormatFileOf(key: string): string {
+		const name = createHash("sha256").update(key, "utf8").digest("hex");
+		return join(this.directory, `${name.slice(0, 32)}.json`);
+	}
 }
 
-function parseStored(raw: string): Stored {
+/** A backup file: its header, checked, and its text, whole. */
+function parseBackup(raw: string): {
+	key: string;
+	record: Omit<EditorHotExitBufferWire, "text">;
+	text: string;
+} {
+	const end = raw.indexOf("\n");
+	if (end < 0) throw new Error("it has no header");
+	let value: unknown;
+	try {
+		value = JSON.parse(raw.slice(0, end));
+	} catch {
+		throw new Error("its header is not JSON");
+	}
+	const h = value as Partial<Header> | null;
+	if (
+		typeof h !== "object" ||
+		h === null ||
+		h.version !== 2 ||
+		typeof h.key !== "string" ||
+		typeof h.length !== "number"
+	)
+		throw new Error("it is not version 2 of an Editor backup");
+	const text = raw.slice(end + 1);
+	if (text.length !== h.length)
+		throw new Error("its text is not as long as its header says");
+	const [checked] = hotExitBuffers([{ ...h, text }]);
+	const { text: _text, ...record } = checked;
+	return { key: h.key, record, text };
+}
+
+interface FirstFormat {
+	readonly version: 1;
+	readonly key: string;
+	readonly buffers: readonly EditorHotExitBufferWire[];
+}
+
+function parseFirstFormat(raw: string): FirstFormat {
 	let value: unknown;
 	try {
 		value = JSON.parse(raw);
 	} catch {
 		throw new Error("it is not JSON");
 	}
-	const v = value as Partial<Stored> | null;
+	const v = value as Partial<FirstFormat> | null;
 	if (
 		typeof v !== "object" ||
 		v === null ||
@@ -162,10 +326,26 @@ function parseStored(raw: string): Stored {
 	return { version: 1, key: v.key, buffers: hotExitBuffers(v.buffers) };
 }
 
+/** A backup the page sent, checked: what `hotExitBuffers` checks, the chunks strings. */
+export function hotExitBackup(value: unknown): EditorBackupWire {
+	const v = value as Partial<EditorBackupWire> | null;
+	if (
+		typeof v !== "object" ||
+		v === null ||
+		!Array.isArray(v.chunks) ||
+		!v.chunks.every((chunk: unknown) => typeof chunk === "string")
+	)
+		throw new Error("the Editor's unsaved buffer is not one");
+	const { chunks, ...rest } = v;
+	const [checked] = hotExitBuffers([{ ...rest, text: "" }]);
+	const { text: _text, ...record } = checked;
+	return { ...record, chunks };
+}
+
 /**
- * The buffers the page sent (or a file held), checked. A record that is
- * not one is refused as a whole, by its place in the list only: its text
- * is never named.
+ * Buffers as hot exit keeps them (a first-format file, a header), checked.
+ * A record that is not one is refused as a whole, by its place in the list
+ * only: its text is never named.
  */
 export function hotExitBuffers(value: unknown): EditorHotExitBufferWire[] {
 	if (!Array.isArray(value))

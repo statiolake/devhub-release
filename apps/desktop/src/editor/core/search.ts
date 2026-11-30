@@ -132,6 +132,44 @@ export function parseOffset(offset: string): SearchOffset | undefined {
   return { kind: kind === "e" ? "end" : "start", n };
 }
 
+/**
+ * Whether `pattern` may match a line break, judged by its spelling and on
+ * the safe side: a literal or escaped line break, a class that is negated,
+ * holds an escape or a range from a control character, and the escapes
+ * that can stand for one (`\s \S \W \D \p \P \x \u \c`). A pattern that
+ * cannot is searched line by line (`findMatch`, `matchesIn`), with the
+ * same matches as over the whole text: `^` `$` `\b` and the lookarounds see
+ * a line's ends as they see them around its `\n`.
+ */
+export function mayCrossLines(pattern: string): boolean {
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "\n" || c === "\r") return true;
+    if (c === "\\") {
+      if ("nrsSWDpPxuc".includes(pattern[i + 1] ?? "")) return true;
+      i++;
+      continue;
+    }
+    if (c === "[") {
+      let j = i + 1;
+      if (pattern[j] === "^") return true;
+      for (; j < pattern.length && pattern[j] !== "]"; j++) {
+        const k = pattern[j];
+        if (k === "\\" || k === "\n" || k === "\r") return true;
+        if (
+          k === "-" &&
+          j > i + 1 &&
+          pattern[j + 1] !== "]" &&
+          pattern.charCodeAt(j - 1) <= 13
+        )
+          return true;
+      }
+      i = j;
+    }
+  }
+  return false;
+}
+
 /** The text as the patterns see it, and where each line starts in it. */
 class Text {
   readonly value: string;
@@ -165,6 +203,31 @@ class Text {
   }
 }
 
+/** A buffer that says when its text changed: its joined text is kept until then. */
+interface Versioned {
+  getVersionId(): number;
+}
+
+const texts = new WeakMap<Lines, { version: number; text: Text }>();
+
+/** The whole text of `lines`, joined once per version of a buffer that has versions. */
+function textOf(lines: Lines): Text {
+  const versioned = lines as Partial<Versioned>;
+  if (typeof versioned.getVersionId !== "function") return new Text(lines);
+  const version = versioned.getVersionId();
+  const kept = texts.get(lines);
+  if (kept?.version === version) return kept.text;
+  const text = new Text(lines);
+  texts.set(lines, { version, text });
+  return text;
+}
+
+/** Where the search looks next after index `i` of `s`: past one code point, so an empty match does not stall it. */
+function after(s: string, i: number): number {
+  const code = s.codePointAt(i);
+  return i + (code !== undefined && code > 0xffff ? 2 : 1);
+}
+
 export interface Match {
   readonly start: Pos;
   /** Exclusive. */
@@ -192,14 +255,11 @@ export function findMatch(
   backwards: boolean,
   wrap: boolean,
 ): Found | undefined {
-  const text = new Text(lines);
   const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  if (!mayCrossLines(pattern))
+    return findInLines(lines, regex, from, backwards, wrap);
+  const text = textOf(lines);
   const here = text.offset(from);
-  const at = (index: number): number => {
-    // the next place to look: an empty match must not stall the scan
-    const code = text.value.codePointAt(index);
-    return index + (code !== undefined && code > 0xffff ? 2 : 1);
-  };
   const found = (m: RegExpExecArray, wrapped: boolean): Found => ({
     match: {
       start: text.pos(m.index),
@@ -209,9 +269,9 @@ export function findMatch(
   });
 
   if (!backwards) {
-    regex.lastIndex = at(here);
-    const after = regex.exec(text.value);
-    if (after) return found(after, false);
+    regex.lastIndex = after(text.value, here);
+    const next = regex.exec(text.value);
+    if (next) return found(next, false);
     if (!wrap) return undefined;
     regex.lastIndex = 0;
     const first = regex.exec(text.value);
@@ -225,11 +285,140 @@ export function findMatch(
     if (m.index < here) before = m;
     last = m;
     // matches may overlap, as Vim finds them
-    regex.lastIndex = at(m.index);
+    regex.lastIndex = after(text.value, m.index);
   }
   if (before) return found(before, false);
   if (!wrap) return undefined;
   return last && found(last, true);
+}
+
+/**
+ * `findMatch` for a pattern that stays on one line: line by line from
+ * `from`, so `n` costs the lines up to the next match, not the buffer.
+ */
+function findInLines(
+  lines: Lines,
+  regex: RegExp,
+  from: Pos,
+  backwards: boolean,
+  wrap: boolean,
+): Found | undefined {
+  const count = lines.getLineCount();
+  const match = (
+    line: number,
+    m: RegExpExecArray,
+    wrapped: boolean,
+  ): Found => ({
+    match: {
+      start: { lineNumber: line, column: m.index + 1 },
+      end: { lineNumber: line, column: m.index + m[0].length + 1 },
+    },
+    wrapped,
+  });
+  /** The first match on `line` at `start` or later. */
+  const first = (line: number, start: number) => {
+    const text = lines.getLineContent(line);
+    if (start > text.length) return null;
+    regex.lastIndex = start;
+    return regex.exec(text);
+  };
+  /** The last match on `line` that starts before `limit` (overlapping, as Vim finds them). */
+  const last = (line: number, limit: number) => {
+    const text = lines.getLineContent(line);
+    let found: RegExpExecArray | null = null;
+    regex.lastIndex = 0;
+    for (let m = regex.exec(text); m && m.index < limit; m = regex.exec(text)) {
+      found = m;
+      if (m.index >= text.length) break;
+      regex.lastIndex = after(text, m.index);
+    }
+    return found;
+  };
+
+  if (!backwards) {
+    const text = lines.getLineContent(from.lineNumber);
+    let m = first(from.lineNumber, after(text, from.column - 1));
+    if (m) return match(from.lineNumber, m, false);
+    for (let line = from.lineNumber + 1; line <= count; line++) {
+      m = first(line, 0);
+      if (m) return match(line, m, false);
+    }
+    if (!wrap) return undefined;
+    for (let line = 1; line <= from.lineNumber; line++) {
+      m = first(line, 0);
+      if (m) return match(line, m, true);
+    }
+    return undefined;
+  }
+
+  let m = last(from.lineNumber, from.column - 1);
+  if (m) return match(from.lineNumber, m, false);
+  for (let line = from.lineNumber - 1; line >= 1; line--) {
+    m = last(line, Infinity);
+    if (m) return match(line, m, false);
+  }
+  if (!wrap) return undefined;
+  for (let line = count; line >= from.lineNumber; line--) {
+    m = last(line, Infinity);
+    if (m) return match(line, m, true);
+  }
+  return undefined;
+}
+
+/**
+ * The matches of `pattern` on lines `first..last` (1-based, inclusive), in
+ * order, none overlapping and none empty: what the highlights draw of the
+ * part of the buffer on screen. A match that starts on an earlier line and
+ * reaches into these is not among them. `pattern` must compile.
+ */
+export function matchesIn(
+  lines: Lines,
+  pattern: string,
+  matchCase: boolean,
+  first: number,
+  last: number,
+): Match[] {
+  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
+  const out: Match[] = [];
+  if (!mayCrossLines(pattern)) {
+    for (let line = first; line <= last; line++) {
+      const text = lines.getLineContent(line);
+      regex.lastIndex = 0;
+      for (let m = regex.exec(text); m; m = regex.exec(text)) {
+        if (m[0] === "") {
+          regex.lastIndex = after(text, m.index);
+          if (m.index >= text.length) break;
+          continue;
+        }
+        out.push({
+          start: { lineNumber: line, column: m.index + 1 },
+          end: { lineNumber: line, column: m.index + m[0].length + 1 },
+        });
+      }
+    }
+    return out;
+  }
+  const text = textOf(lines);
+  const end =
+    last >= lines.getLineCount()
+      ? text.value.length
+      : text.offset({ lineNumber: last + 1, column: 1 });
+  regex.lastIndex = text.offset({ lineNumber: first, column: 1 });
+  for (
+    let m = regex.exec(text.value);
+    m && m.index < end;
+    m = regex.exec(text.value)
+  ) {
+    if (m[0] === "") {
+      regex.lastIndex++;
+      continue;
+    }
+    out.push({
+      start: text.pos(m.index),
+      end: text.pos(m.index + m[0].length),
+    });
+  }
+  return out;
 }
 
 /** `pos` moved `n` characters (graphemes), across line ends, stopping at the buffer's ends. */

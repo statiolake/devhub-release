@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
 /**
- * The right area's switch for Agents: one, at the right end of the area's
- * own tab row — there whichever of ターミナル and ブラウザ is selected, and
- * whether or not the browser has a tab open, so it can always be switched
- * on — and nowhere else (not the toolbar, not the empty browser).
+ * The right area's one control for Agents: the dropdown at the right end of
+ * the area's own tab row (Full Access / Secret Containers Only / OFF), on the
+ * ブラウザ tab only. It says what Agents may do; the person is never held to
+ * it, so every button that opens a container is there in every mode.
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -32,8 +32,8 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-const browser = (agentsOn: boolean, tabs: number): BrowserChromeWire => ({
-  agentsOn,
+const browser = (tabs: number): BrowserChromeWire => ({
+  mode: "secret",
   holder: "agent",
   driving: false,
   connections: 0,
@@ -43,6 +43,7 @@ const browser = (agentsOn: boolean, tabs: number): BrowserChromeWire => ({
     url: "https://example.test/",
     loading: false,
     incognito: false,
+    container: 0,
   })),
   ...(tabs > 0 ? { activeTab: 0 } : {}),
   url: tabs > 0 ? "https://example.test/" : "",
@@ -58,48 +59,225 @@ const side = (
   wire: BrowserChromeWire,
 ): SideWire => ({ workspaceId: "w1", tab, terminal: true, browser: wire });
 
-describe("the switch for Agents", () => {
-  for (const tab of ["terminal", "browser"] as const) {
-    for (const tabs of [0, 2]) {
-      it(`is in the tab row, once, on ${tab} with ${String(tabs)} browser tabs`, () => {
-        render(
-          <SideArea
-            side={side(tab, browser(false, tabs))}
-            act={() => undefined}
-            onChromeHeight={() => undefined}
-          />,
-        );
-        const switches = screen.getAllByRole("switch");
-        expect(switches).toHaveLength(1);
-        const row = document.querySelector(".side-strip");
-        expect(row).toContainElement(switches[0]!);
-        // At its right end: after the area's tabs.
-        expect(row?.lastElementChild).toBe(switches[0]);
-        expect(switches[0]).toHaveAttribute("aria-checked", "false");
-        expect(switches[0]).toHaveTextContent("Agents off");
-      });
-    }
-  }
-
-  it("switches on with no browser tab open, and says so when main does", () => {
-    const acts: SideAction[] = [];
-    const { rerender } = render(
+describe("what Agents may do: the mode dropdown", () => {
+  const wire = (mode: "full" | "secret" | "off"): SideWire =>
+    side("browser", { ...browser(1), mode });
+  const draw = (w: SideWire, acts: SideAction[] = []) =>
+    render(
       <SideArea
-        side={side("browser", browser(false, 0))}
+        side={w}
         act={(action) => acts.push(action)}
         onChromeHeight={() => undefined}
       />,
     );
-    fireEvent.click(screen.getByRole("switch"));
-    expect(acts).toEqual([{ kind: "agents-on", on: true }]);
+
+  it("is the one control for Agents: no on/off switch beside it", () => {
+    draw(wire("secret"));
+    expect(screen.queryByRole("switch")).toBeNull();
+    const row = document.querySelector(".side-strip");
+    const select = screen.getByLabelText("Agents' access to the browser");
+    expect(row).toContainElement(select);
+    expect(row?.lastElementChild).toContainElement(select);
+    expect(select).toHaveValue("secret");
+    expect(
+      [...(select as HTMLSelectElement).options].map((o) => o.textContent),
+    ).toEqual(["Full Access", "Secret Containers Only", "OFF"]);
+  });
+
+  it("asks main for the mode that is chosen, and for nothing else", () => {
+    const acts: SideAction[] = [];
+    draw(wire("off"), acts);
+    fireEvent.change(screen.getByLabelText("Agents' access to the browser"), {
+      target: { value: "full" },
+    });
+    expect(acts).toEqual([{ kind: "browser-mode", mode: "full" }]);
+  });
+
+  it("is on the browser tab only", () => {
+    draw(side("terminal", { ...browser(1), mode: "secret" }));
+    expect(screen.queryByLabelText("Agents' access to the browser")).toBeNull();
+  });
+
+  for (const mode of ["full", "secret", "off"] as const) {
+    it(`leaves the person every container in ${mode}`, () => {
+      const acts: SideAction[] = [];
+      draw(wire(mode), acts);
+      fireEvent.click(screen.getByLabelText("New full-session tab"));
+      fireEvent.click(screen.getByLabelText("New secret container"));
+      fireEvent.click(screen.getByLabelText("New tab"));
+      expect(acts).toEqual([
+        { kind: "new-tab", incognito: false, container: 0 },
+        { kind: "new-tab", incognito: true },
+        { kind: "new-tab", incognito: false },
+      ]);
+    });
+  }
+});
+
+describe("the browser's tab row: walked, moved and dragged", () => {
+  const draw = (wire: BrowserChromeWire, acts: SideAction[]) =>
+    render(
+      <SideArea
+        side={side("browser", wire)}
+        act={(action) => acts.push(action)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+  const tab = (name: string) =>
+    screen.getByRole("tab", { name: new RegExp(name, "u") });
+
+  it("walks the tabs with the arrows, selecting the one it reaches", () => {
+    const acts: SideAction[] = [];
+    draw(browser(3), acts);
+    fireEvent.keyDown(tab("Tab 0"), { key: "ArrowRight" });
+    fireEvent.keyDown(tab("Tab 0"), { key: "ArrowLeft" });
+    fireEvent.keyDown(tab("Tab 0"), { key: "End" });
+    expect(acts).toEqual([
+      { kind: "select-tab", id: 1 },
+      { kind: "select-tab", id: 2 },
+      { kind: "select-tab", id: 2 },
+    ]);
+  });
+
+  it("moves the tab with the keys by Alt+arrow, not past either end, and the keys follow it", () => {
+    const acts: SideAction[] = [];
+    const { rerender } = draw(browser(3), acts);
+    tab("Tab 0").focus();
+    fireEvent.keyDown(tab("Tab 0"), { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(tab("Tab 0"), { key: "ArrowLeft", altKey: true });
+    expect(acts).toEqual([{ kind: "move-tab", id: 0, index: 1 }]);
+    // Main moved it: the row comes back in the new order.
+    const moved = browser(3);
     rerender(
       <SideArea
-        side={side("browser", browser(true, 0))}
+        side={side("browser", {
+          ...moved,
+          tabs: [moved.tabs[1]!, moved.tabs[0]!, moved.tabs[2]!],
+        })}
         act={(action) => acts.push(action)}
         onChromeHeight={() => undefined}
       />,
     );
-    expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("switch")).toHaveTextContent("Agents on");
+    expect(document.activeElement).toBe(tab("Tab 0"));
+    expect(
+      screen
+        .getAllByRole("tab")
+        .filter((one) => one.dataset["tabId"] !== undefined)
+        .map((one) => one.dataset["tabId"]),
+    ).toEqual(["1", "0", "2"]);
+  });
+
+  it("moves a tab dropped in a gap to where it lands, and draws the gap while it is dragged", () => {
+    const acts: SideAction[] = [];
+    draw(browser(3), acts);
+    const data = {
+      effectAllowed: "",
+      dropEffect: "",
+      setData: () => undefined,
+    };
+    const box = (left: number) => () =>
+      ({
+        left,
+        width: 100,
+        top: 0,
+        height: 26,
+        right: left + 100,
+        bottom: 26,
+        x: left,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    tab("Tab 2").getBoundingClientRect = box(200);
+    const carried: [string, string][] = [];
+    fireEvent.dragStart(tab("Tab 0"), {
+      dataTransfer: {
+        ...data,
+        setData: (type: string, value: string) => carried.push([type, value]),
+      },
+    });
+    expect(carried).toEqual([["application/x-devhub-browser-tab", "0"]]);
+    expect(tab("Tab 0")).toHaveAttribute("data-dragging");
+    // The second half of the last tab: the end of the strip.
+    fireEvent.dragOver(tab("Tab 2"), { dataTransfer: data, clientX: 290 });
+    expect(tab("Tab 2")).toHaveAttribute("data-drop-after");
+    fireEvent.drop(tab("Tab 2"), { dataTransfer: data });
+    expect(acts).toEqual([{ kind: "move-tab", id: 0, index: 2 }]);
+    expect(tab("Tab 0")).not.toHaveAttribute("data-dragging");
+  });
+
+  it("draws no gap, and moves nothing, where the tab already is", () => {
+    const acts: SideAction[] = [];
+    draw(browser(3), acts);
+    const data = {
+      effectAllowed: "",
+      dropEffect: "",
+      setData: () => undefined,
+    };
+    tab("Tab 1").getBoundingClientRect = () =>
+      ({ left: 100, width: 100 }) as DOMRect;
+    fireEvent.dragStart(tab("Tab 1"), { dataTransfer: data });
+    fireEvent.dragOver(tab("Tab 1"), { dataTransfer: data, clientX: 110 });
+    expect(
+      document.querySelector("[data-drop-before], [data-drop-after]"),
+    ).toBeNull();
+    fireEvent.drop(tab("Tab 1"), { dataTransfer: data });
+    expect(acts).toEqual([]);
+  });
+});
+
+describe("a page that shows nothing", () => {
+  const draw = (wire: BrowserChromeWire, acts: SideAction[]) =>
+    render(
+      <SideArea
+        side={side("browser", wire)}
+        act={(action) => acts.push(action)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+  const failing = (
+    problem: NonNullable<BrowserChromeWire["tabs"][number]["problem"]>,
+  ) => {
+    const wire = browser(2);
+    return {
+      ...wire,
+      tabs: [{ ...wire.tabs[0]!, problem }, wire.tabs[1]!],
+    };
+  };
+
+  it("says a failed navigation in the page's place, with Reload, which has the keys", () => {
+    const acts: SideAction[] = [];
+    draw(
+      failing({
+        kind: "failed",
+        url: "http://no-such-host.invalid/",
+        code: -105,
+        error: "ERR_NAME_NOT_RESOLVED",
+      }),
+      acts,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("This page could not be opened");
+    expect(alert).toHaveTextContent("http://no-such-host.invalid/");
+    expect(alert).toHaveTextContent("ERR_NAME_NOT_RESOLVED (-105)");
+    const reload = screen.getByRole("button", { name: "Reload" });
+    expect(document.activeElement).toBe(reload);
+    fireEvent.click(reload);
+    expect(acts).toEqual([{ kind: "reload" }]);
+    expect(screen.getByRole("tab", { name: /Tab 0/u })).toHaveAttribute(
+      "data-problem",
+      "failed",
+    );
+  });
+
+  it("says a crashed page, with Reload", () => {
+    draw(failing({ kind: "crashed", reason: "oom" }), []);
+    expect(screen.getByRole("alert")).toHaveTextContent("This page crashed");
+    expect(screen.getByRole("alert")).toHaveTextContent("(oom)");
+  });
+
+  it("says nothing for a tab with a problem that is not in front", () => {
+    const wire = failing({ kind: "crashed", reason: "killed" });
+    draw({ ...wire, activeTab: 1 }, []);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

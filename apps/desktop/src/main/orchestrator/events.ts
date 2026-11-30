@@ -253,6 +253,17 @@ export type OrchestratorEvent =
 			readonly task: EventTask;
 			readonly text: string;
 	  }
+	/**
+	 * The person's instruction about a task, from its popover on the board
+	 * (「このタスクはもう要らない」): a decision of theirs with no question
+	 * asked, their words going at once as their own message, as an answer
+	 * does (`isHumanInput`).
+	 */
+	| {
+			readonly type: "human.instruction";
+			readonly task: EventTask;
+			readonly text: string;
+	  }
 	| { readonly type: `custom.${string}`; readonly text: string };
 
 export type OrchestratorEventType = OrchestratorEvent["type"];
@@ -328,7 +339,7 @@ export interface EventEscalation {
  *
  * - `task.needs_handling` (both) — a task with one or more reasons
  *   (`NeedsHandlingReason`): `not_blocked` (the old 放置), `ci_failing`,
- *   `unresolved_comments`, `links_closed`, `pr_under_closed_issue`, `gate_overdue`, `blocked_no_gate`;
+ *   `unresolved_comments`, `links_closed`, `pr_under_closed_issue`, `gate_overdue`, `blocked_no_gate`, `start_failed`;
  * - `gate.check` — the gates DevHub cannot check (`external:`) whose check
  *   is due, all in one line (one look answers many);
  * - `agent.untasked` — a managed agent bound to no open task.
@@ -363,6 +374,12 @@ export const BOTH_TYPES: readonly StateType[] = ["task.needs_handling"];
  *   or closed) and nothing is recorded as waited on: no open gate before it.
  *   The handler records a gate, or, if it is really not blocked, tells the worker to change the lane on GitHub. Not said while an agent of it is at work.
  *
+ * - `start_failed` — a start held for a slot failed to launch (the process
+ *   did not come up, or something outside changed meanwhile: the Workspace
+ *   closed). The reason is told; the arguments were checked when the command
+ *   was typed. It stands until the task's next start is held, an agent is
+ *   bound or the task is done.
+ *
  * Only `not_blocked` is exempt behind a gate or with an open escalation:
  * the rest hold whatever the task waits on.
  */
@@ -374,6 +391,7 @@ export const NEEDS_HANDLING_REASONS = [
 	"pr_under_closed_issue",
 	"gate_overdue",
 	"blocked_no_gate",
+	"start_failed",
 ] as const;
 
 export type NeedsHandlingReason = (typeof NEEDS_HANDLING_REASONS)[number];
@@ -517,6 +535,7 @@ export const EVENT_TYPES = [
 	"devhub.init",
 	"human.answered",
 	"human.new_request",
+	"human.instruction",
 	"human.manage_agent",
 	"human.unmanage_agent",
 	"timer.elapsed",
@@ -538,7 +557,7 @@ export type HumanInputEvent =
 	| Extract<
 			OrchestratorEvent,
 			{
-				type: "human.answered" | "human.new_request";
+				type: "human.answered" | "human.new_request" | "human.instruction";
 			}
 	  >
 	| AgentHandoverEvent;
@@ -553,6 +572,7 @@ export function isHumanInput(
 	return (
 		event.type === "human.answered" ||
 		event.type === "human.new_request" ||
+		event.type === "human.instruction" ||
 		isHandover(event)
 	);
 }
@@ -573,7 +593,11 @@ export function isAnswer(event: OrchestratorEvent): boolean {
  * board says it (`no_task`).
  */
 export function waitsForOrchestrator(event: OrchestratorEvent): boolean {
-	return isAnswer(event) || event.type === "human.unmanage_agent";
+	return (
+		isAnswer(event) ||
+		event.type === "human.instruction" ||
+		event.type === "human.unmanage_agent"
+	);
 }
 
 /**
@@ -807,6 +831,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。マスターが settings に置いたもの: その時刻の仕事をする (何をするかはチームのスキルにあればそれに従う)。ほかに何も要らなければ何もしない`,
 			};
 		case "human.new_request":
+		case "human.instruction":
 			return {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
@@ -982,6 +1007,13 @@ export function handoverMessage(event: AgentHandoverEvent): string {
 /** The messages one human event goes as: one per piece of their words. */
 export function humanMessages(event: HumanInputEvent): string[] {
 	if (isHandover(event)) return [handoverMessage(event)];
+	if (event.type === "human.instruction")
+		return [
+			`${injected("instruction", {
+				TASK: String(event.task.id),
+				TITLE: event.task.title ?? "",
+			})}\n${event.text}`,
+		];
 	if (event.type === "human.new_request")
 		return [
 			`%${String(event.task.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください。${REQUEST_FOLD}):\n${event.text}`,
@@ -1008,6 +1040,7 @@ export function subjectOf(event: OrchestratorEvent): string {
 			return "devhub.init";
 		case "human.answered":
 		case "human.new_request":
+		case "human.instruction":
 			return `task ${String(event.task.id)}`;
 		case "human.manage_agent":
 		case "human.unmanage_agent":
@@ -1107,11 +1140,6 @@ export interface EventDelivery {
 		texts: readonly string[],
 		events: readonly OrchestratorEvent[],
 	) => boolean;
-	/**
-	 * Whether `agentId` cannot take a batch now: in a foreground turn, or
-	 * something of ours is still queued for it. Absent: it always can.
-	 */
-	readonly busy?: (agentId: string) => boolean;
 	/**
 	 * Whether an event is about a pinned task (`Task.pinned`): it goes as in
 	 * full whatever the mode (`modeOf`). Absent: none is.

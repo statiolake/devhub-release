@@ -193,6 +193,9 @@ export function editorTheme(theme: Theme): EditorTheme {
         c["editorCursor.foreground"],
         0.6,
       ),
+      // The hollow caret (a window without the keys) is a line in the cursor
+      // colour itself.
+      "--devhub-editor-caret-line": c["editorCursor.foreground"],
       "--devhub-editor-highlight": c["editor.findMatchHighlightBackground"],
       "--devhub-editor-incsearch": behindText(
         roles,

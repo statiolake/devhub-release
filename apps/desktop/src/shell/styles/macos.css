@@ -1200,3 +1200,127 @@
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 }
+
+/* ---------------------------------------------------------- trust review */
+
+/*
+ * Everything waiting for trust, as checkboxes (`TrustReviewSheet`). The
+ * picker's bands, with a list of rows that are checkboxes where the ranked
+ * list would be. A row's focus ring is drawn inside it, against its edge.
+ */
+.trust-review {
+  width: min(680px, 92vw);
+  max-height: min(780px, 86vh);
+}
+
+.trust-review-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.trust-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2);
+}
+
+.trust-review-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-row);
+  color: var(--primary);
+}
+
+.trust-review-row:hover {
+  background: var(--wash);
+}
+
+.trust-review .trust-review-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  background: var(--wash);
+}
+
+.trust-review-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.trust-review-box.is-checked {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.trust-review-box svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.trust-review-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.trust-review-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+
+.trust-review-kind {
+  font-weight: 600;
+}
+
+/* Checked by another row's "everything under": shown, not toggled here. */
+.trust-review-row.is-covered .trust-review-box {
+  opacity: 0.6;
+}
+
+.trust-review-cover {
+  color: var(--secondary);
+}
+
+.trust-review-scope {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.trust-review-scope .mac-popup {
+  max-width: 100%;
+}
+
+/* The path is the whole of what is trusted, so it is never cut short. */
+.trust-review-path,
+.trust-review-fact {
+  overflow-wrap: anywhere;
+}
+
+/* The buttons' ring sits against their edge here, with no gap. */
+.trust-review .mac-button:focus-visible {
+  outline-offset: 0;
+}

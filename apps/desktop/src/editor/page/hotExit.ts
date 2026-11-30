@@ -1,7 +1,8 @@
 /**
  * The page's half of hot exit (`docs/editor.md` "Hot exit", decision 8):
  * which buffers main keeps (every modified one, with its text, which buffer
- * it is, the hash of the disk version it was read at and its cursor), and
+ * it is, the hash of the disk version it was read at and its cursor: a
+ * backup each, `hotExitBackup`, sent `backupDelayMs` after it changed), and
  * how the page takes them back on load. Main keeps them
  * (`main/editorHost/hotExit.ts`); the controller (`controller.ts`) carries
  * this out on the text models.
@@ -24,6 +25,7 @@
  */
 
 import type {
+  EditorBackupWire,
   EditorFileReadWire,
   EditorHotExitBufferWire,
 } from "../../ipc/contract";
@@ -135,13 +137,16 @@ export function restoreFile(
   }
 }
 
-/** The record main keeps of a modified buffer. */
-export function hotExitRecord(
+/**
+ * The backup main keeps of a modified buffer: what it is, and its text as
+ * the chunks of its model's snapshot (no one string of it is made).
+ */
+export function hotExitBackup(
   entry: BufferEntry,
-  text: string,
+  chunks: readonly string[],
   file: Pick<FileState, "base" | "bom"> | undefined,
   cursor: EditorHotExitBufferWire["cursor"],
-): EditorHotExitBufferWire {
+): EditorBackupWire {
   // A list's text is the session's own (it is never modified); a page has none.
   if (entry.kind === "page" || entry.kind === "list")
     throw new Error(
@@ -153,9 +158,28 @@ export function hotExitRecord(
     ...(entry.kind === "file" && entry.path !== undefined
       ? { path: entry.path }
       : {}),
-    text,
+    chunks,
     base: file?.base ?? null,
     bom: file?.bom ?? false,
     cursor,
   };
+}
+
+/** A kept record, as the backup of buffer `number` (a record placed in another buffer than its own). */
+export function keptBackup(
+  record: EditorHotExitBufferWire,
+  number: BufferNumber,
+): EditorBackupWire {
+  const { text, ...rest } = record;
+  return { ...rest, number, chunks: [text] };
+}
+
+/**
+ * How long a changed buffer waits before its backup is sent: VS Code's
+ * 1 s (`WorkingCopyBackupTracker`'s default delay), and a second more for
+ * every 10M characters, to 10 s, so a large buffer is not copied while it
+ * is being typed into. A quit or a reload sends it at once.
+ */
+export function backupDelayMs(length: number): number {
+  return Math.min(10_000, 1_000 + 1_000 * Math.floor(length / 10_000_000));
 }

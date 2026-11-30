@@ -84,7 +84,6 @@ function pool(
 	const summaries = new Map<string, string | undefined>();
 	const timers: { ms: number; run: () => void; live: boolean }[] = [];
 	const state = {
-		busy: false,
 		enabled: options.enabled ?? true,
 		session: options.sessionless !== true,
 	};
@@ -93,7 +92,6 @@ function pool(
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
 		enabled: () => state.enabled,
 		problem: () => options.problem,
-		busy: () => state.busy,
 		start: (request) => {
 			if (options.startFails === true)
 				return Promise.reject(new Error("no session yet"));
@@ -227,6 +225,23 @@ describe("the words", () => {
 });
 
 describe("the pool", () => {
+	it("queues one delivery once: the same one offered again while it waits is that fork's", async () => {
+		const run = pool();
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		// A fork is on !12: the next two wait behind it, and are the same.
+		expect(run.forks.offer(ORCH, delivery(answered(12, 7, "続き")))).toBe(true);
+		expect(run.forks.offer(ORCH, delivery(answered(12, 7, "続き")))).toBe(true);
+		expect(
+			run.forks.list().filter((one) => one.state === "queued"),
+		).toHaveLength(1);
+		// A different one is its own.
+		run.forks.offer(ORCH, delivery(answered(12, 7, "別")));
+		expect(
+			run.forks.list().filter((one) => one.state === "queued"),
+		).toHaveLength(2);
+	});
+
 	it("forks each delivery, closes the row when its turn ends, and keeps the summary for the next fork", async () => {
 		const run = pool();
 		expect(run.forks.offer(ORCH, delivery(answered(12, 7, "はい")))).toBe(true);
@@ -340,9 +355,9 @@ describe("the pool", () => {
 		]);
 	});
 
-	it("gives a waiting pinned delivery a free place first", async () => {
+	it("starts a pinned delivery past the cap ahead of an older ordinary one", async () => {
 		const run = pool({
-			cap: () => 2,
+			cap: () => 1,
 			pinned: (events) =>
 				events.some(
 					(one) =>
@@ -353,16 +368,23 @@ describe("the pool", () => {
 		});
 		run.forks.offer(ORCH, delivery(needs(1)));
 		await tick();
-		run.state.busy = true;
 		run.forks.offer(ORCH, delivery(needs(2)));
 		run.forks.offer(ORCH, delivery(needs(9)));
-		run.state.busy = false;
-		run.forks.pump();
 		await tick();
 		expect(run.started.map((one) => one.label)).toEqual([
 			"%1 [task.needs_handling] の対応",
 			"%9 [task.needs_handling] の対応",
 		]);
+	});
+
+	it("keeps a pinned task's deliveries one at a time per subject", async () => {
+		const run = pool({
+			pinned: () => true,
+		});
+		run.forks.offer(ORCH, delivery(needs(9)));
+		run.forks.offer(ORCH, delivery(answered(9, 9, "はい")));
+		await tick();
+		expect(run.started).toHaveLength(1);
 	});
 
 	it("runs at most FORK_CAP at once and queues the rest", async () => {
@@ -486,14 +508,10 @@ describe("the pool", () => {
 		).toBe(false);
 	});
 
-	it("waits for the router's turn to end before forking its session", async () => {
+	it("forks while the router is in a turn of its own", async () => {
 		const run = pool();
-		run.state.busy = true;
+		run.forks.observe([{ id: ORCH, status: "working" }]);
 		run.forks.offer(ORCH, delivery(answered(1, 7, "はい")));
-		await tick();
-		expect(run.started).toHaveLength(0);
-		run.state.busy = false;
-		run.forks.observe([]);
 		await tick();
 		expect(run.started).toHaveLength(1);
 	});
@@ -574,7 +592,6 @@ describe("what the screen shows", () => {
 		const forks = new ForkPool({
 			enabled: () => true,
 			problem: () => undefined,
-			busy: () => false,
 			start: () => {
 				started.push(`fork-${String(started.length + 1)}`);
 				return Promise.resolve(started.at(-1)!);
@@ -696,7 +713,6 @@ describe("the service with forks", () => {
 				sent.push(text);
 				to.push([agent, text]);
 			},
-			busy: () => false,
 			publish: () => undefined,
 			forks: {
 				problem: () => undefined,
@@ -868,7 +884,12 @@ describe("the service with forks", () => {
 		});
 		await run.service.answer(one.id, "承認する");
 		await tick();
-		expect(run.sent).toEqual([]);
+		// The router is only told of it, as of a fork's work.
+		expect(run.sent).toEqual([
+			expect.stringMatching(
+				/\[fork\] !1: マスターが答えた \(fork が処理する。中継は要らない\): 「承認する」$/u,
+			),
+		]);
 		expect(run.started).toHaveLength(1);
 		expect(run.started[0]!.label).toBe(`!${String(one.id)} の対応`);
 		expect(
@@ -884,6 +905,37 @@ describe("the service with forks", () => {
 		expect(run.service.forks().pending).toEqual([
 			`[fork] !${String(one.id)}: task の担当に渡した`,
 		]);
+	});
+
+	it("never binds the router or a fork to a task", async () => {
+		const run = world({ invariant: true });
+		run.service.assign(ORCH);
+		run.service.observe();
+		run.agents.push({
+			id: WORKER,
+			name: "worker",
+			workspaceId: "w",
+			workspaceLabel: "w",
+			status: "idle",
+			stopping: false,
+		});
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			recommendation: { text: "承認する", reversible: true },
+			taskId: task.id,
+			title: "本番DB",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		await run.service.answer(one.id, "承認する");
+		await tick();
+		expect(run.service.isFork("fork-1")).toBe(true);
+		const other = run.service.newTask({ title: "別件" });
+		for (const leader of [ORCH, "fork-1"]) {
+			expect(() => run.service.bindTask(other.id, [leader])).toThrow(/leader/u);
+			expect(run.service.task(other.id)?.agents).toEqual([]);
+		}
 	});
 
 	it("shows an answered task 確認中 while its fork handles the answer, and 放置 (said) the instant the fork ends with nothing moving", async () => {
@@ -1390,7 +1442,6 @@ describe("the service at launch: the router has no session to fork yet", () => {
 			}),
 			startProblem: () => undefined,
 			deliver: (_agent, text) => sent.push(text),
-			busy: () => false,
 			publish: () => undefined,
 			forks: {
 				problem: () => undefined,
@@ -1420,7 +1471,9 @@ describe("the service at launch: the router has no session to fork yet", () => {
 		await service.answer(one.id, "承認する");
 		await tick();
 		expect(started).toEqual([]);
-		expect(sent).toEqual([]);
+		// The router is told of it at once (a record), nothing more.
+		expect(sent).toEqual([expect.stringContaining("マスターが答えた")]);
+		sent.length = 0;
 		expect(service.forkList().map((fork) => fork.state)).toEqual(["queued"]);
 		// On: init goes to the router itself first, its skill invoked.
 		service.setMode("full");

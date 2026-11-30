@@ -80,6 +80,11 @@ export interface TaskStateFacts {
   readonly atWork: boolean;
   /** A handler (a fork) is on a delivery about it now. */
   readonly handling: boolean;
+  /**
+   * A handler made it and its pass is not over: what would be 放置 is
+   * 確認中 under its maker, who gives it its owner in that pass.
+   */
+  readonly made?: boolean;
   /** An escalation of it is open. */
   readonly answer: boolean;
   /** Its place in the agent start queue (1: next); absent: none queued. */
@@ -107,6 +112,7 @@ export function taskStateOf(facts: TaskStateFacts): TaskState {
     return { kind: "pending", order: facts.eventOrder };
   if (cardsHold(facts.cards)) return { kind: "waiting", cards: facts.cards };
   if (facts.waiting) return { kind: "waiting" };
+  if (facts.made === true) return { kind: "checking" };
   return { kind: "neglected" };
 }
 

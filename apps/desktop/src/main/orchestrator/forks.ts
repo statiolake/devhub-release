@@ -167,6 +167,11 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 					key: `%${String(only.task.id)}`,
 					label: `%${String(only.task.id)} の依頼の対応`,
 				};
+			case "human.instruction":
+				return {
+					key: `%${String(only.task.id)}`,
+					label: `%${String(only.task.id)} の指示の対応`,
+				};
 			case "human.manage_agent":
 				return {
 					key: `agent=${shortAgent(only.agent.id)}`,
@@ -220,6 +225,18 @@ export function forkSubjects(
 		} else subjects.add(subjectOf(event).replace(/^obsolete /u, "task "));
 	}
 	return subjects;
+}
+
+/**
+ * A delivery of one state line (`task.needs_handling` of a task, …): its
+ * type and subject — what a newer line of the same state replaces while it
+ * waits. Anything else (the person's words, a notice): undefined.
+ */
+function stateKey(events: readonly OrchestratorEvent[]): string | undefined {
+	const [only] = events;
+	if (events.length !== 1 || only === undefined || !isState(only))
+		return undefined;
+	return `${only.type} ${subjectOf(only)}`;
 }
 
 function overlaps(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -295,8 +312,6 @@ export interface ForkPorts {
 	 * and `start` finds out the rest.
 	 */
 	readonly problem: (agentId: string) => string | undefined;
-	/** Whether the router is in a turn: a fork starts from a settled conversation. */
-	readonly busy: (agentId: string) => boolean;
 	/**
 	 * A handler did not finish (it could not start, its agent failed or
 	 * went, its summary could not be read): a DevHub bug, raised by the
@@ -403,6 +418,8 @@ export interface ForkPorts {
 	readonly activity?: (forkId: string) => Promise<string | undefined>;
 	/** Queue `text` for the router itself, as today's delivery does. */
 	readonly deliver: (agentId: string, text: string) => void;
+	/** A failed fork's delivery went to the router itself: it handles these now. */
+	readonly routed?: (events: readonly OrchestratorEvent[]) => void;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
 	readonly setTimer?: (ms: number, run: () => void) => { cancel(): void };
@@ -645,6 +662,42 @@ export class ForkPool {
 			this.flushSummaries(orchestratorId);
 			return false;
 		}
+		// The same delivery already waiting for its turn is that fork's: it
+		// handles the event once, and a second copy would handle it again.
+		const text = JSON.stringify(delivery.texts);
+		if (
+			this.#queue.some(
+				(one) =>
+					one.orchestratorId === orchestratorId &&
+					JSON.stringify(one.delivery.texts) === text,
+			)
+		) {
+			this.ports.log?.(
+				"[devhub] orchestrator delivery not queued again: the same one is waiting",
+			);
+			return true;
+		}
+		// A newer line of a state still waiting (its subject held, or behind
+		// another handler) takes the older one's place: the state is said
+		// once, as it stands when its handler starts.
+		const state = stateKey(delivery.events);
+		const older =
+			state === undefined
+				? -1
+				: this.#queue.findIndex(
+						(one) =>
+							one.orchestratorId === orchestratorId &&
+							stateKey(one.delivery.events) === state,
+					);
+		if (older >= 0) {
+			const was = this.#queue[older]!;
+			this.#queue[older] = { ...was, delivery, queuedAt: this.#now() };
+			this.ports.log?.(
+				`[devhub] orchestrator delivery ${was.key} (${was.label}) waiting: its state's newer line takes its place`,
+			);
+			this.ports.changed?.();
+			return true;
+		}
 		const { key, label } = forkSubject(delivery.events);
 		this.#seq += 1;
 		const person = delivery.events.some(isHumanInput);
@@ -681,7 +734,8 @@ export class ForkPool {
 	/**
 	 * Start what may start now: up to `FORK_CAP` (a pinned task's past it),
 	 * oldest first, each whose subjects no running fork (nor an older
-	 * waiting delivery) is on, while the router is not in a turn.
+	 * waiting delivery) is on. The router in a turn holds nothing back: a
+	 * fork reads its conversation as far as it is recorded.
 	 */
 	pump(): void {
 		if (this.#heldUntil !== undefined && this.#now() < this.#heldUntil) return;
@@ -698,15 +752,13 @@ export class ForkPool {
 				!pinned(next) &&
 				this.#running.length + this.#queue.filter(pinned).length >=
 					(this.ports.cap?.() ?? FORK_CAP);
-			// A gate check forks nothing: it waits for no router turn.
+			// A gate check forks nothing: it waits for no router session.
 			const fork = !isGateCheck(next.purpose);
 			if (
 				capped ||
 				this.ports.holds?.(next.subjects) === true ||
 				blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
-				(fork &&
-					(this.#sessionless.has(next.orchestratorId) ||
-						this.ports.busy(next.orchestratorId)))
+				(fork && this.#sessionless.has(next.orchestratorId))
 			) {
 				// Held: nothing after it about the same subject may pass it.
 				blocked.push(next.subjects);
@@ -955,6 +1007,11 @@ export class ForkPool {
 		};
 	}
 
+	/** Whether the handler of delivery `key` (`fork-3`) is still at it: starting or running. */
+	handling(key: string): boolean {
+		return this.#running.some((one) => one.key === key);
+	}
+
 	/** Whether a delivery about `subject` (`task 7`) waits or runs in a fork. */
 	busyWith(subject: string): boolean {
 		return [...this.#queue, ...this.#running].some((one) =>
@@ -1150,6 +1207,7 @@ export class ForkPool {
 		this.flushSummaries(ended.orchestratorId);
 		for (const text of ended.delivery.texts)
 			this.ports.deliver(ended.orchestratorId, text);
+		this.ports.routed?.(ended.delivery.events);
 		this.ports.changed?.();
 	}
 

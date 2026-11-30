@@ -21,9 +21,13 @@
  */
 
 import type { TellCommand } from "../cli/tell/command.js";
+import { REQUEST_PREFIX } from "../../model/escalations.js";
 import type { OrchestratorEvent } from "./events.js";
 
 export const DEVHUB_CONTEXT = "DEVHUB_CONTEXT";
+
+/** The handler key of the router itself, where a fork's is its delivery (`fork-3`). */
+export const ROUTER_KEY = "router";
 
 export type SessionRole = "worker" | "handler" | "gate-check" | "router";
 
@@ -38,7 +42,11 @@ export interface SessionContext {
 	readonly item?: string;
 	/** The delivery a handler is handling (its fork key). */
 	readonly delivery?: string;
-	/** The delivery is a custom timer's (`timer.elapsed`): `task new --ephemeral` is its. */
+	/**
+	 * The delivery is a custom timer's (`timer.elapsed`): `task new
+	 * --ephemeral` is its — a fork's, or the router's in the turn the timer
+	 * was sent to it itself.
+	 */
 	readonly timer?: true;
 }
 
@@ -162,7 +170,8 @@ export const ROLE_RULES: Readonly<Record<SessionRole, string>> = {
 		"whether each gate is met (task gate pass / wait); otherwise read-only — whether a gate is right is the plan review's",
 	handler:
 		"anything; its subject is the default and a focus, not a limit, and acts on other subjects are welcome (recorded as also acted on)",
-	router: "anything; every act recorded",
+	router:
+		"anything; every act recorded. As the main leader (its CLI's subagents too) it alone closes or drops a task without the master's OK (task done / task drop), for housekeeping that changes no work",
 };
 
 /** Verbs that change nothing. */
@@ -210,6 +219,7 @@ const UPKEEP: ReadonlySet<string> = new Set([
 	"task-deadline",
 	"task-after",
 	"task-before",
+	"task-deps-set",
 	"task-gate-new",
 	"task-gate-remove",
 	"task-gate-pass",
@@ -268,6 +278,10 @@ export function commandSubjects(command: TellCommand): {
 		command.verb === "escalation-release"
 	)
 		escalations.push(c["id"] as number);
+	else if (command.verb === "task-deps-set")
+		tasks.push(
+			...new Set(command.sets.flatMap((one) => [one.id, ...one.after])),
+		);
 	else if (command.verb.startsWith("task-") && typeof c["id"] === "number")
 		tasks.push(c["id"]);
 	else if (typeof c["task"] === "number") tasks.push(c["task"]);
@@ -364,19 +378,30 @@ export function withContextDefaults(
 	if (context === undefined) return argv;
 	const out = [...argv];
 	const head = `${out[0] ?? ""} ${out[1] ?? ""}`;
+	// A 「DevHub への要望:」 with no --task is a task of its own (DevHub makes
+	// it): neither the caller's task nor the caller as its contact is put in.
+	const title = out[out.indexOf("--title") + 1];
+	const ownRequest =
+		head === "escalation new" &&
+		out.includes("--title") &&
+		title !== undefined &&
+		title.trim().startsWith(REQUEST_PREFIX) &&
+		!out.includes("--task");
 	if (head === "issue assign" && context.item !== undefined && !given(out, 2))
 		out.splice(2, 0, context.item);
 	if (
 		TAKES_TASK.has(head) &&
 		context.task !== undefined &&
-		!out.includes("--task")
+		!out.includes("--task") &&
+		!ownRequest
 	)
 		out.push("--task", String(context.task));
 	if (
 		head === "escalation new" &&
 		context.role === "worker" &&
 		self !== undefined &&
-		!out.includes("--agent")
+		!out.includes("--agent") &&
+		!ownRequest
 	)
 		out.push("--agent", self);
 	if (
@@ -416,7 +441,11 @@ export function deliveryContext(
 		if (event.type === "human.answered") {
 			tasks.add(event.task.id);
 			escalations.add(event.escalationId);
-		} else if (event.type === "human.new_request") tasks.add(event.task.id);
+		} else if (
+			event.type === "human.new_request" ||
+			event.type === "human.instruction"
+		)
+			tasks.add(event.task.id);
 		else if (
 			event.type === "task.needs_handling" ||
 			event.type === "gate.check" ||

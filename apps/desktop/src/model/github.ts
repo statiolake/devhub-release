@@ -175,3 +175,22 @@ export function issueNumberFromBranch(branch: string): number | undefined {
 export function wipBranchForIssue(issueNumber: number): string {
   return `feature/${String(issueNumber)}-wip`;
 }
+
+/**
+ * Whether `link` — an agent's recorded Issue or pull request URL — names
+ * `item`. Owner and repository compare without case, as GitHub does; the kind
+ * of URL (`issues` or `pull`) does not matter, because the number is one
+ * sequence per repository.
+ */
+export function linkNamesItem(
+  link: string | undefined,
+  item: Pick<GitHubItem, "owner" | "repository" | "number">,
+): boolean {
+  const theirs = link === undefined ? undefined : parseGitHubItemUrl(link);
+  return (
+    theirs !== undefined &&
+    theirs.owner.toLowerCase() === item.owner.toLowerCase() &&
+    theirs.repository.toLowerCase() === item.repository.toLowerCase() &&
+    theirs.number === item.number
+  );
+}

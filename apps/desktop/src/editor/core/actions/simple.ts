@@ -13,7 +13,7 @@
  */
 
 import { defineAction, defineAlias } from "../registry";
-import { graphemes } from "../text";
+import { graphemeStart, nextGrapheme } from "../text";
 
 export const deleteChar = defineAlias({
   id: "deleteChar",
@@ -100,16 +100,17 @@ export const replaceChar = defineAction({
     const ranges = ctx.cursors.cursors.map((cursor) => {
       const { lineNumber, column } = cursor.head;
       const text = ctx.buffer.getLineContent(lineNumber);
-      const units = graphemes(text);
-      const first = units.findIndex((g) => g.index >= column - 1);
-      if (first < 0 || first + count > units.length) return undefined;
-      const last = first + count;
-      return {
-        lineNumber,
-        startColumn: units[first].index + 1,
-        endColumn:
-          last < units.length ? units[last].index + 1 : text.length + 1,
-      };
+      // The first grapheme at the cursor or after it, and `count` of them.
+      let start = column - 1;
+      if (start < text.length && graphemeStart(text, start) !== start)
+        start = nextGrapheme(text, start);
+      if (start >= text.length) return undefined;
+      let end = start;
+      for (let n = 0; n < count; n++) {
+        if (end >= text.length) return undefined;
+        end = nextGrapheme(text, end);
+      }
+      return { lineNumber, startColumn: start + 1, endColumn: end + 1 };
     });
     if (ranges.some((r) => r === undefined)) {
       ctx.fail();

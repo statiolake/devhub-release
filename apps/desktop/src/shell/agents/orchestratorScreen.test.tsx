@@ -96,6 +96,7 @@ window.devhub = {
   openLinkedFile,
   openOrchestratorFile,
   answerEscalation,
+  setEscalationDrafts: vi.fn(() => Promise.resolve()),
   previewLayout: vi.fn(() => Promise.resolve()),
   reportOrchestratorView,
   setOrchestratorPaused: vi.fn(() => Promise.resolve()),
@@ -681,6 +682,259 @@ describe("a question, drawn as the conversation draws a message", () => {
     rect.mockRestore();
   });
 
+  it("moves its popover to another node with one word to the model, not a close and then an open", () => {
+    motion(true);
+    const model = mountWithModel({
+      ...BOARD,
+      answer: [TASK, askingTask(2, { title: "別件" })],
+    });
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 900,
+        bottom: 700,
+        width: 900,
+        height: 700,
+        toJSON: () => ({}),
+      });
+    const node = (id: number) =>
+      document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+    fireEvent.click(node(9));
+    // A press on another node, then its click: the press must not close
+    // the popover first, or the model's word for that close can come back
+    // after the click opened the other one, and close it.
+    fireEvent.mouseDown(node(2));
+    fireEvent.click(node(2));
+    expect(
+      document.querySelector(".orchestrator-graph-popover"),
+    ).toHaveAccessibleName(/%2/u);
+    expect(model.said()).toEqual([
+      expect.objectContaining({ view: { kind: "graph", popover: "t9" } }),
+      expect.objectContaining({ view: { kind: "graph", popover: "t2" } }),
+    ]);
+    rect.mockRestore();
+  });
+
+  describe("a popover closed and another opened at once", () => {
+    const BOARD2 = {
+      ...BOARD,
+      answer: [TASK, askingTask(2, { title: "別件" })],
+    };
+    const mount = () => {
+      motion(true);
+      // The model's outcome of a leave arrives only when the test says.
+      let settleLeave: (outcome: unknown) => void = () => undefined;
+      const dispatch = vi.fn((intent: { type: string }) =>
+        intent.type === "leave_orchestrator_view"
+          ? new Promise((resolve) => {
+              settleLeave = resolve;
+            })
+          : Promise.resolve(undefined),
+      );
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockReturnValue({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: 900,
+          bottom: 700,
+          width: 900,
+          height: 700,
+          toJSON: () => ({}),
+        });
+      render(
+        <AgentsValueProvider
+          value={
+            { board: BOARD2, dispatch, reportFailure } as unknown as AgentsValue
+          }
+        >
+          <OrchestratorBoard
+            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshot}
+          />
+        </AgentsValueProvider>,
+      );
+      const node = (id: number) =>
+        document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+      return {
+        dispatch,
+        rect,
+        node,
+        leaveAnswered: (popover?: string) =>
+          act(async () => {
+            settleLeave({
+              kind: "updated",
+              snapshot: {
+                orchestratorView: {
+                  view: { kind: "graph", popover },
+                  seq: 1,
+                  arrived: "open",
+                },
+              },
+            });
+            await Promise.resolve();
+          }),
+      };
+    };
+    const open = () => document.querySelector(".orchestrator-graph-popover");
+
+    it("keeps the one opened after Esc when the answer to the close comes late", async () => {
+      const { node, rect, leaveAnswered } = mount();
+      fireEvent.click(node(9));
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(open()).toBeNull();
+      fireEvent.click(node(2));
+      await leaveAnswered(undefined);
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
+      rect.mockRestore();
+    });
+
+    it("lands where the model says Back led, when nothing was said since", async () => {
+      const { node, rect, leaveAnswered } = mount();
+      fireEvent.click(node(9));
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      await leaveAnswered("t2");
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
+      rect.mockRestore();
+    });
+
+    it("keeps the one opened right after an answer closed the first", async () => {
+      const { node, rect, dispatch } = mount();
+      fireEvent.click(node(9));
+      const field = screen.getByRole("dialog").querySelector("textarea")!;
+      fireEvent.change(field, { target: { value: "実行して" } });
+      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      fireEvent.click(node(2));
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
+      // Nothing the pane said about its popovers is left for the model to
+      // answer with a move of the pane.
+      for (const [intent] of dispatch.mock.calls)
+        expect(intent).toMatchObject({ drawn: true });
+      rect.mockRestore();
+    });
+  });
+
+  describe("one popover at a time", () => {
+    const BOARD2 = {
+      ...BOARD,
+      answer: [TASK, askingTask(2, { title: "別件" })],
+    };
+    const mount = () => {
+      motion(true);
+      const dispatch = vi.fn().mockResolvedValue(undefined);
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockReturnValue({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: 900,
+          bottom: 700,
+          width: 900,
+          height: 700,
+          toJSON: () => ({}),
+        });
+      const tree = (seq: number, popover?: string) => (
+        <AgentsValueProvider
+          value={
+            { board: BOARD2, dispatch, reportFailure } as unknown as AgentsValue
+          }
+        >
+          <OrchestratorBoard
+            snapshot={
+              {
+                workspaces: WORKSPACES,
+                orchestratorView: {
+                  view: { kind: "graph", popover },
+                  seq,
+                  arrived: "open",
+                },
+              } as unknown as AppSnapshot
+            }
+          />
+        </AgentsValueProvider>
+      );
+      const view = render(tree(0));
+      const node = (id: number) =>
+        document.querySelector<HTMLElement>(`[data-task-id="${String(id)}"]`)!;
+      return { dispatch, rect, node, view, tree };
+    };
+    const open = () => document.querySelector(".orchestrator-graph-popover");
+    const left = (dispatch: ReturnType<typeof vi.fn>) =>
+      dispatch.mock.calls.filter(
+        ([intent]) =>
+          (intent as { type: string }).type === "leave_orchestrator_view",
+      );
+
+    it("opens another node's popover in place of the first, and Esc closes it with one word", () => {
+      const { dispatch, node, rect } = mount();
+      fireEvent.click(node(9));
+      fireEvent.click(node(2));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
+      expect(document.querySelector(".orchestrator-popover-back")).toBeNull();
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(open()).toBeNull();
+      expect(left(dispatch)).toHaveLength(1);
+      rect.mockRestore();
+    });
+
+    it("closes with a press outside, whole", () => {
+      const { dispatch, node, rect } = mount();
+      fireEvent.click(node(9));
+      fireEvent.mouseDown(document.body);
+      expect(open()).toBeNull();
+      expect(left(dispatch)).toHaveLength(1);
+      rect.mockRestore();
+    });
+
+    it("offers Back inside the popover after a link moved it, and the backdrop is not Back", () => {
+      const { dispatch, node, rect, view, tree } = mount();
+      fireEvent.click(node(9));
+      // A link inside it (`%2`) moved the popover: the model says so.
+      view.rerender(tree(1, "t2"));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%2/u);
+      const back = document.querySelector<HTMLElement>(
+        ".orchestrator-popover-back",
+      )!;
+      expect(back).toHaveTextContent(/Back/u);
+      // Alt+Left goes back, as the button does.
+      fireEvent.keyDown(screen.getByRole("dialog"), {
+        key: "ArrowLeft",
+        altKey: true,
+      });
+      expect(screen.getByRole("dialog")).toHaveAccessibleName(/%9/u);
+      expect(dispatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "show_orchestrator_view",
+          view: { kind: "graph", popover: "t9" },
+          drawn: true,
+        }),
+      );
+      expect(document.querySelector(".orchestrator-popover-back")).toBeNull();
+      // Moved again, then the backdrop: closed whole, no trail.
+      view.rerender(tree(2, "t2"));
+      expect(
+        document.querySelector(".orchestrator-popover-back"),
+      ).not.toBeNull();
+      fireEvent.mouseDown(document.body);
+      expect(open()).toBeNull();
+      expect(left(dispatch)).toHaveLength(1);
+      rect.mockRestore();
+    });
+  });
+
   describe("an answer sent from the graph popover", () => {
     const mountPopover = () => {
       motion(true);
@@ -756,12 +1010,15 @@ describe("a question, drawn as the conversation draws a message", () => {
       fireEvent.keyDown(field, { key: "Enter", metaKey: true });
       await settle();
       // Back could land on the popover this one was moved to from.
-      expect(dispatch).not.toHaveBeenCalledWith({
-        type: "leave_orchestrator_view",
-      });
+      expect(dispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "leave_orchestrator_view" }),
+      );
+      // Drawn: it never comes back as the model's order, which would close
+      // the popover opened next.
       expect(dispatch).toHaveBeenLastCalledWith({
         type: "show_orchestrator_view",
         view: { kind: "graph" },
+        drawn: true,
       });
       rect.mockRestore();
     });
@@ -1541,6 +1798,66 @@ describe("the answer composer", () => {
     expect(row).toBeEmptyDOMElement();
     expect(row).not.toHaveAttribute("aria-label");
     expect(row).toHaveAttribute("data-empty");
+  });
+
+  it("offers one obvious button for what is recommended: the option itself, marked 推奨, never a separate yes beside 完了", () => {
+    motion(true);
+    mount({
+      ...BOARD,
+      answer: [
+        askingTask(1, {
+          title: "ログイン修正の完了確認",
+          escalations: [
+            questionWire({
+              review: true,
+              recommendation: {
+                text: "この成果物で完了とする",
+                option: "完了",
+                reversible: true,
+              },
+              question: {
+                markdown: "完了としてよいか",
+                at: NOW,
+                options: ["完了", "直してほしい"],
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+    openFull(screen.getByRole("button", { name: /ログイン修正の完了確認/u }));
+    const row = screen.getByLabelText("Quick replies");
+    expect([...row.children].map((one) => one.textContent)).toEqual([
+      "完了推奨",
+      "直してほしい",
+    ]);
+    expect(row).not.toHaveTextContent("はい (推奨どおり)");
+  });
+
+  it("names a yes with no options by what it does", () => {
+    motion(true);
+    mount({
+      ...BOARD,
+      answer: [
+        askingTask(1, {
+          title: "本番マイグレーションの実行承認",
+          escalations: [
+            questionWire({
+              recommendation: {
+                text: "金曜の夜にマイグレーションを流す",
+                reversible: true,
+              },
+              question: { markdown: "どうする?", at: NOW },
+            }),
+          ],
+        }),
+      ],
+    });
+    openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
+    const row = screen.getByLabelText("Quick replies");
+    expect([...row.children].map((one) => one.textContent)).toEqual([
+      "推奨金曜の夜にマイグレーションを流す",
+    ]);
   });
 
   it("puts the replies in that row, before the field", () => {
@@ -2372,7 +2689,10 @@ describe("the グラフ tab", () => {
     dispatch.mockClear();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(dispatch).toHaveBeenCalledWith({ type: "leave_orchestrator_view" });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "leave_orchestrator_view",
+      drawn: true,
+    });
     expect(popupOpen()).toBe(false);
     // 開く: the full view, from the diagram.
     fireEvent.click(node);

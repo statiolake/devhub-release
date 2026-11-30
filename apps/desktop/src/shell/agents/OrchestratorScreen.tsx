@@ -78,7 +78,7 @@ import { splitAttachments } from "../../model/escalationAttachments";
 import { usePopup } from "../popups";
 import { withinLightbox } from "../conversation/Lightbox";
 import { ModeControl } from "./OrchestratorDelivery";
-import { RequestButton } from "./OrchestratorRequest";
+import { InstructionButton, RequestButton } from "./OrchestratorRequest";
 import { GitHubPill } from "./OrchestratorGitHub";
 import { GraphSummary } from "./OrchestratorSummary";
 import { popoverView } from "../../model/orchestratorView";
@@ -718,11 +718,42 @@ function StackPage({
     const said = modelView(snapshot)?.view;
     return said?.kind === "graph" ? said.popover : undefined;
   });
-  useFollowModelView(snapshot, ({ view }) => {
-    if (view.kind === "graph") setPop(view.popover);
+  // Where the popover has been in this opening: one at a time, so a move
+  // replaces it, and this is the way back to what it replaced (its header's
+  // Back). Closing is never a step through it.
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const popNow = useRef(pop);
+  popNow.current = pop;
+  useFollowModelView(snapshot, ({ view, arrived }) => {
+    if (view.kind !== "graph") return;
+    // A link moved the popover to another node: the one it left is behind.
+    const left = popNow.current;
+    setTrail((was) =>
+      arrived === "open" &&
+      left !== undefined &&
+      view.popover !== undefined &&
+      left !== view.popover
+        ? [...was, left]
+        : [],
+    );
+    setPop(view.popover);
   });
+  // Every word the pane says about its popover is drawn already, so none
+  // comes back as the model's order (`seq`): an answer that came back after
+  // a newer word of the pane's would undo it. The one answer that is not
+  // the pane's to know — Back may land on another popover — is read from
+  // the outcome of the word that asked, and only while no newer word was
+  // said.
+  const said = useRef(0);
   const openPop = useCallback(
-    (ref: string) => {
+    (ref: string, follow = false) => {
+      said.current += 1;
+      // A node on the diagram starts over; a link inside the popover keeps
+      // where it came from for Back.
+      const left = popNow.current;
+      setTrail((was) =>
+        follow && left !== undefined && left !== ref ? [...was, left] : [],
+      );
       setPop(ref);
       void dispatch({
         type: "show_orchestrator_view",
@@ -734,18 +765,43 @@ function StackPage({
     [dispatch],
   );
   const closePop = useCallback(() => {
+    said.current += 1;
+    const mine = said.current;
+    setTrail([]);
     setPop(undefined);
-    // Not drawn: Back may land on another popover, which the pane follows.
-    void dispatch({ type: "leave_orchestrator_view" }).catch(() => undefined);
+    void dispatch({ type: "leave_orchestrator_view", drawn: true })
+      .then((outcome) => {
+        const landed = outcome?.snapshot.orchestratorView?.view;
+        if (mine === said.current && landed?.kind === "graph")
+          setPop(landed.popover);
+      })
+      .catch(() => undefined);
   }, [dispatch]);
+  // The popover's own Back: to the node it was moved from, written over.
+  const backPop = useCallback(() => {
+    const to = trail[trail.length - 1];
+    if (to === undefined) return;
+    said.current += 1;
+    setTrail(trail.slice(0, -1));
+    setPop(to);
+    void dispatch({
+      type: "show_orchestrator_view",
+      view: popoverView(to),
+      reason: "explicit",
+      drawn: true,
+    }).catch(() => undefined);
+  }, [dispatch, trail]);
   // An answer sent from a popover closes it for good: the entry is written
   // over with the bare diagram. Closing as Back would land on the popover
   // before it, when this one was moved to from another, and open that.
   const closePopAnswered = useCallback(() => {
+    said.current += 1;
+    setTrail([]);
     setPop(undefined);
     void dispatch({
       type: "show_orchestrator_view",
       view: popoverView(undefined),
+      drawn: true,
     }).catch(() => undefined);
   }, [dispatch]);
   // The task on the page over, as it was when it was opened; the board's
@@ -838,6 +894,8 @@ function StackPage({
               workspaces={workspaces}
               pop={reading ? undefined : pop}
               onPop={openPop}
+              backTo={trail[trail.length - 1]}
+              onBackPop={backPop}
               onClosePop={closePop}
               onClosePopAnswered={closePopAnswered}
               entry={snapshot.historyEntry}
@@ -918,6 +976,8 @@ const PlanGraphView = memo(function PlanGraphView({
   workspaces,
   pop,
   onPop,
+  backTo,
+  onBackPop,
   onClosePop,
   onClosePopAnswered,
   entry,
@@ -934,7 +994,10 @@ const PlanGraphView = memo(function PlanGraphView({
   /** The node whose popover is open over the diagram: one at a time. */
   readonly pop: string | undefined;
   /** Open a node's popover: a place in Back and Forward. */
-  readonly onPop: (ref: string) => void;
+  readonly onPop: (ref: string, follow?: boolean) => void;
+  /** The node the popover was moved from, for its Back. */
+  readonly backTo: string | undefined;
+  readonly onBackPop: () => void;
   /** Its own close (Esc, a click outside, the node again): as Back. */
   readonly onClosePop: () => void;
   /** An answer sent from a popover: closed for good, not as Back. */
@@ -943,6 +1006,13 @@ const PlanGraphView = memo(function PlanGraphView({
   readonly entry: number | undefined;
 }) {
   const graph = useMemo(() => planGraph(board), [board]);
+  // A link inside a popover moves it, and remembers where from.
+  const follow = useCallback(
+    (ref: string) => {
+      onPop(ref, true);
+    },
+    [onPop],
+  );
   const ripples = useRef(new Map<string, string>());
   // The node pointed at or focused: its lines in and out are drawn out.
   const [lit, setLit] = useState<string | undefined>(undefined);
@@ -1176,6 +1246,14 @@ const PlanGraphView = memo(function PlanGraphView({
           node={popNode}
           canvasWidth={graph.width}
           entry={entry}
+          back={
+            backTo === undefined
+              ? undefined
+              : {
+                  to: nodesByRef.get(backTo),
+                  go: onBackPop,
+                }
+          }
           onClose={(focusNode) => {
             onClosePop();
             if (focusNode)
@@ -1188,7 +1266,7 @@ const PlanGraphView = memo(function PlanGraphView({
             <GateDetails
               gate={board.plan.gates.find((one) => one.ref === popNode.ref)}
               nodes={nodesByRef}
-              onMove={onPop}
+              onMove={follow}
               now={now}
             />
           ) : popTask === undefined ? null : popNode.state === "answer" &&
@@ -1196,7 +1274,7 @@ const PlanGraphView = memo(function PlanGraphView({
             <QuestionDetails
               task={popTask}
               nodes={nodesByRef}
-              onMove={onPop}
+              onMove={follow}
               now={now}
               places={taskPlaces(
                 popTask,
@@ -1214,7 +1292,7 @@ const PlanGraphView = memo(function PlanGraphView({
               task={popTask}
               node={popNode}
               nodes={nodesByRef}
-              onMove={onPop}
+              onMove={follow}
               now={now}
               onOpen={() => {
                 onOpen(popTask);
@@ -1332,11 +1410,17 @@ function GraphPopover({
   node,
   canvasWidth,
   entry,
+  back,
   onClose,
   children,
 }: {
   readonly node: GraphNode;
   readonly canvasWidth: number;
+  /** Where the popover was moved from, when it was: its Back. */
+  readonly back?: {
+    readonly to: GraphNode | undefined;
+    readonly go: () => void;
+  };
   /** The history entry it is open at: its scroll is put back per entry. */
   readonly entry: number | undefined;
   readonly onClose: (focusNode: boolean) => void;
@@ -1492,11 +1576,11 @@ function GraphPopover({
       if (target === null || box.current?.contains(target)) return;
       // A press in a picture opened large is the lightbox's own.
       if (withinLightbox(target)) return;
-      // The node itself toggles it: its own click closes it.
-      if (
-        target instanceof Element &&
-        target.closest(`[data-ref="${node.ref}"]`) !== null
-      )
+      // A node's own click decides: its own closes it, another's moves it
+      // there. A press closing it first would be a second word to the model
+      // for one gesture, whose answer comes back after the click and
+      // closes the popover the click opened.
+      if (target instanceof Element && target.closest("[data-ref]") !== null)
         return;
       onClose(false);
     };
@@ -1524,9 +1608,30 @@ function GraphPopover({
           event.preventDefault();
           event.stopPropagation();
           onClose(true);
+        } else if (
+          back !== undefined &&
+          ((event.key === "ArrowLeft" && event.altKey) ||
+            (event.key === "[" && event.metaKey))
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          back.go();
         }
       }}
     >
+      {back === undefined ? null : (
+        <div className="orchestrator-popover-nav">
+          <button
+            type="button"
+            className="orchestrator-popover-back"
+            onClick={back.go}
+            title="Back (Alt+Left)"
+          >
+            ‹ Back
+            {back.to === undefined ? "" : ` to ${back.to.label}`}
+          </button>
+        </div>
+      )}
       {children}
     </div>
   );
@@ -1821,6 +1926,10 @@ function TaskFacts({
             <dt>Pin</dt>
             <dd>
               <PinToggle task={task} className="orchestrator-popover-pin" />
+            </dd>
+            <dt>Instruct</dt>
+            <dd>
+              <InstructionButton taskId={task.id} />
             </dd>
           </>
         ) : null}
@@ -2809,6 +2918,12 @@ function linkLabel(link: string): string {
   }
 }
 
+/** The yes button's words: the recommendation itself, cut to a button's length. */
+function yesLabel(text: string): string {
+  const flat = text.replace(/\s+/gu, " ").trim();
+  return [...flat].length > 40 ? `${[...flat].slice(0, 39).join("")}…` : flat;
+}
+
 /**
  * The person's answer: free Markdown, with the question's options as quick
  * replies. ⌘Return sends, as in the conversation's composer. The field is
@@ -2836,10 +2951,14 @@ function AnswerComposer({
         const next = typeof value === "string" ? value : value(current);
         if (next === "") memory.drafts.delete(escalation.id);
         else memory.drafts.set(escalation.id, next);
+        // Main refuses to answer or close what the person is typing to.
+        void devhub()
+          .setEscalationDrafts([...memory.drafts.keys()])
+          .catch(reportFailure);
         return next;
       });
     },
-    [escalation.id],
+    [escalation.id, reportFailure],
   );
   const [sending, setSending] = useState(false);
   // Why the last send did not go; the draft stays, and so does the view.
@@ -2926,29 +3045,43 @@ function AnswerComposer({
         aria-label={options.length > 0 ? "Quick replies" : undefined}
         data-empty={options.length === 0 || undefined}
       >
-        {options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            className="orchestrator-option"
-            data-recommended={
-              option === YES_REPLY ||
-              option === recommended?.option ||
-              undefined
-            }
-            title={
-              option === YES_REPLY || option === recommended?.option
-                ? `Recommended: ${recommended?.text ?? ""}${recommended?.reversible === false ? " (irreversible)" : ""}`
-                : undefined
-            }
-            disabled={sending}
-            onClick={() => {
-              send(option);
-            }}
-          >
-            {option}
-          </button>
-        ))}
+        {options.map((option) => {
+          const isRecommended =
+            option === YES_REPLY || option === recommended?.option;
+          return (
+            <button
+              key={option}
+              type="button"
+              className="orchestrator-option"
+              data-recommended={isRecommended || undefined}
+              title={
+                isRecommended
+                  ? `推奨: ${recommended?.text ?? ""}${recommended?.reversible === false ? " (irreversible)" : ""}`
+                  : undefined
+              }
+              disabled={sending}
+              onClick={() => {
+                send(option);
+              }}
+            >
+              {/* "Yes" with no option of its own says what it does; the
+                  recommended option is itself, marked 推奨. */}
+              {option === YES_REPLY ? (
+                <>
+                  <span className="orchestrator-option-tag">推奨</span>
+                  {yesLabel(recommended?.text ?? "")}
+                </>
+              ) : (
+                <>
+                  {option}
+                  {isRecommended ? (
+                    <span className="orchestrator-option-tag">推奨</span>
+                  ) : null}
+                </>
+              )}
+            </button>
+          );
+        })}
       </div>
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">

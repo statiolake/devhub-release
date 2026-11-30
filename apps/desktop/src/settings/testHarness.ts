@@ -64,6 +64,8 @@ export function testConfig(
     terminal: { macOptionIsMeta: false, remoteClipboardRead: true },
     editor: { options: {} },
     voice: { enabled: false, model: "small" },
+    browser: { mode: "off" },
+    web: { enabled: false, host: "127.0.0.1", port: 8787 },
     claude: {
       api_switch: false,
       api_before_extra_usage: true,

@@ -92,7 +92,6 @@ describe("the orchestrator's timers", () => {
 				events: ["*"],
 			}),
 			deliver: (_agent, text) => sent.push(text),
-			busy: () => true,
 		});
 		const timers = new OrchestratorTimers({
 			defaults: () => [

@@ -38,7 +38,7 @@ import type { Runtime } from "../runtime/runtime.js";
 import { EditorFiles } from "./files.js";
 import { EditorOpens } from "./opens.js";
 import { EditorSearch } from "./search.js";
-import { EditorHotExit, hotExitBuffers } from "./hotExit.js";
+import { EditorHotExit, hotExitBackup } from "./hotExit.js";
 import { EditorSessions, sessionKey } from "./session.js";
 import { ShellJobs } from "./shell.js";
 
@@ -197,14 +197,25 @@ export class EditorHost {
 				throw new Error("the Editor's session is not text");
 			this.sessions.set(this.keyOf(event.sender), session);
 		});
-		listen(CHANNELS.saveEditorHotExit, (event, buffers: unknown) => {
-			this.hotExit.set(this.keyOf(event.sender), hotExitBuffers(buffers));
+		listen(CHANNELS.backupEditorBuffer, (event, backup: unknown) => {
+			this.hotExit.backup(this.keyOf(event.sender), hotExitBackup(backup));
+		});
+		listen(CHANNELS.discardEditorBackup, (event, number: unknown) => {
+			if (typeof number !== "number" || !Number.isInteger(number))
+				throw new Error("the Editor's buffer to discard is not a number");
+			this.hotExit.discard(this.keyOf(event.sender), number);
 		});
 		listen(CHANNELS.editorFlushed, (event) => {
 			this.flushing.get(event.sender.id)?.();
 		});
-		handle(CHANNELS.readEditorFile, (event, path: unknown) =>
-			this.filesOf(event.sender).read(absolute(path)),
+		handle(
+			CHANNELS.readEditorFile,
+			(event, path: unknown, large: unknown, atMost: unknown) =>
+				this.filesOf(event.sender).read(
+					absolute(path),
+					large === true,
+					typeof atMost === "number" ? atMost : undefined,
+				),
 		);
 		handle(CHANNELS.writeEditorFile, (event, request: unknown) =>
 			this.filesOf(event.sender).write(writeRequest(request)),
@@ -376,10 +387,9 @@ export class EditorHost {
 		this.hotExit.drop(key);
 	}
 
-	/** Write the sessions and hot exit's buffers now (quitting). */
+	/** Write the sessions now (quitting); hot exit's backups are written as they come. */
 	flush(): void {
 		this.sessions.flush();
-		this.hotExit.flush();
 	}
 
 	/** The asking page's Workspace's session key, kept for `workspaceClosed`. */

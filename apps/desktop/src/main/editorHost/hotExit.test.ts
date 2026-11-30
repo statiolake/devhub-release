@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -10,31 +11,45 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EditorHotExitBufferWire } from "../../ipc/contract.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type {
+	EditorBackupWire,
+	EditorHotExitBufferWire,
+} from "../../ipc/contract.js";
 import {
 	EditorHotExit,
 	HOT_EXIT_DIRECTORY,
+	hotExitBackup,
 	hotExitBuffers,
 } from "./hotExit.js";
 import { sessionKey } from "./session.js";
 
-describe("hot exit: the Editor's unsaved buffers", () => {
+describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 	let dir: string;
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), "devhub-editor-hot-exit-"));
-		vi.useFakeTimers();
 	});
 	afterEach(() => {
-		vi.useRealTimers();
 		rmSync(dir, { recursive: true, force: true });
 	});
 
 	const A = sessionKey("local", "/work/a");
 	const B = sessionKey("ssh:host", "/work/a");
+	const root = () => join(dir, HOT_EXIT_DIRECTORY);
+	const folderOf = (key: string) =>
+		join(
+			root(),
+			createHash("sha256").update(key, "utf8").digest("hex").slice(0, 32),
+		);
+	/** Every file under the directory, as `folder/name`. */
 	const files = () =>
-		existsSync(join(dir, HOT_EXIT_DIRECTORY))
-			? readdirSync(join(dir, HOT_EXIT_DIRECTORY))
+		existsSync(root())
+			? readdirSync(root(), { recursive: true, withFileTypes: true })
+					.filter((entry) => entry.isFile())
+					.map((entry) =>
+						join(entry.parentPath, entry.name).slice(root().length + 1),
+					)
+					.sort()
 			: [];
 	const notes: EditorHotExitBufferWire = {
 		number: 1,
@@ -53,17 +68,22 @@ describe("hot exit: the Editor's unsaved buffers", () => {
 		bom: false,
 		cursor: { lineNumber: 1, column: 7 },
 	};
+	/** A record as the page sends it: its text in chunks. */
+	const sent = (
+		record: EditorHotExitBufferWire,
+		chunks = [record.text.slice(0, 2), record.text.slice(2)],
+	): EditorBackupWire => {
+		const { text: _text, ...rest } = record;
+		return { ...rest, chunks };
+	};
 
-	it("keeps each Workspace's buffers across a restart, written once things settle", () => {
-		const kept = new EditorHotExit(dir, 100);
-		kept.set(A, [notes]);
-		kept.set(A, [notes, untitled]);
-		kept.set(B, [untitled]);
-		// A reloaded page is given the newest at once.
+	it("keeps each buffer in a file of its own, written at once, across a restart", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		kept.backup(A, sent(untitled));
+		kept.backup(B, sent(untitled));
 		expect(kept.get(A)).toEqual([notes, untitled]);
-		expect(files()).toEqual([]);
-		vi.advanceTimersByTime(100);
-		expect(files()).toHaveLength(2);
+		expect(files()).toHaveLength(3);
 		const again = new EditorHotExit(dir);
 		expect(again.refused).toBeUndefined();
 		expect(again.get(A)).toEqual([notes, untitled]);
@@ -71,81 +91,157 @@ describe("hot exit: the Editor's unsaved buffers", () => {
 		expect(again.get(sessionKey("local", "/work/b"))).toEqual([]);
 	});
 
-	it("writes only for its owner to read", () => {
-		const kept = new EditorHotExit(dir, 100);
-		kept.set(A, [notes]);
-		kept.flush();
+	it("writes a header of what the buffer is, then its text, for its owner only", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
 		const [name] = files();
-		expect(statSync(join(dir, HOT_EXIT_DIRECTORY, name)).mode & 0o777).toBe(
-			0o600,
-		);
+		const path = join(root(), name);
+		expect(name).toMatch(/^[0-9a-f]{32}\/1\.backup$/u);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(statSync(join(root(), name, "..")).mode & 0o777).toBe(0o700);
+		const raw = readFileSync(path, "utf8");
+		const header = JSON.parse(raw.slice(0, raw.indexOf("\n"))) as Record<
+			string,
+			unknown
+		>;
+		expect(header).toMatchObject({
+			version: 2,
+			key: A,
+			number: 1,
+			kind: "file",
+			path: notes.path,
+			base: "abc",
+			bom: false,
+			cursor: notes.cursor,
+			length: notes.text.length,
+		});
+		expect(typeof header.savedAt).toBe("number");
+		expect(raw.slice(raw.indexOf("\n") + 1)).toBe(notes.text);
 		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
 	});
 
-	it("leaves nothing behind once every buffer is written", () => {
-		const kept = new EditorHotExit(dir, 100);
-		kept.set(A, [notes]);
-		kept.flush();
-		expect(files()).toHaveLength(1);
-		kept.set(A, []);
-		expect(kept.get(A)).toEqual([]);
-		vi.advanceTimersByTime(100);
+	it("rewrites only the buffer that changed, and removes one discarded", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		kept.backup(A, sent(untitled));
+		const untitledFile = join(folderOf(A), "2.backup");
+		const before = statSync(untitledFile).mtimeMs;
+		kept.backup(A, sent({ ...notes, text: "changed\n" }));
+		expect(statSync(untitledFile).mtimeMs).toBe(before);
+		kept.discard(A, 1);
+		expect(files()).toEqual([
+			`${folderOf(A).slice(root().length + 1)}/2.backup`,
+		]);
+		kept.discard(A, 2);
 		expect(files()).toEqual([]);
+		expect(existsSync(folderOf(A))).toBe(false);
 		expect(new EditorHotExit(dir).get(A)).toEqual([]);
 	});
 
-	it("writes what is pending at once on flush", () => {
-		const kept = new EditorHotExit(dir, 10_000);
-		kept.set(A, [notes]);
-		kept.flush();
-		expect(new EditorHotExit(dir).get(A)).toEqual([notes]);
-	});
-
-	it("drops a Workspace closed with its changes discarded, pending write and all", () => {
-		const kept = new EditorHotExit(dir, 100);
-		kept.set(A, [notes]);
-		kept.set(B, [untitled]);
-		kept.flush();
-		kept.set(A, [notes, untitled]);
+	it("drops a Workspace closed with its changes discarded", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		kept.backup(B, sent(untitled));
 		kept.drop(A);
-		vi.advanceTimersByTime(100);
 		expect(kept.get(A)).toEqual([]);
 		const again = new EditorHotExit(dir);
 		expect(again.get(A)).toEqual([]);
 		expect(again.get(B)).toEqual([untitled]);
 	});
 
-	it("moves a file that is not its own aside, saying so without its text", () => {
-		mkdirSync(join(dir, HOT_EXIT_DIRECTORY));
-		writeFileSync(join(dir, HOT_EXIT_DIRECTORY, "0123.json"), "{ not json");
+	it("leaves a backup that was being written when DevHub went as it was before", () => {
 		const kept = new EditorHotExit(dir);
-		expect(kept.refused).toMatch(/could not be read \(it is not JSON\)/u);
-		expect(files().some((name) => name.includes(".unreadable-"))).toBe(true);
+		kept.backup(A, sent(notes));
+		writeFileSync(join(folderOf(A), "1.backup.part"), "half a wri");
+		const again = new EditorHotExit(dir);
+		expect(again.refused).toBeUndefined();
+		expect(again.get(A)).toEqual([notes]);
+		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
 	});
 
-	it("refuses a file named for another Workspace than the one it holds", () => {
-		const kept = new EditorHotExit(dir, 100);
-		kept.set(A, [notes]);
-		kept.flush();
-		const [name] = files();
-		const path = join(dir, HOT_EXIT_DIRECTORY, name);
-		const stored = JSON.parse(readFileSync(path, "utf8")) as { key: string };
-		writeFileSync(path, JSON.stringify({ ...stored, key: B }));
+	it("moves aside a backup cut short, or named for another buffer or Workspace, saying so without its text", () => {
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		kept.backup(A, sent(untitled));
+		kept.backup(B, sent(untitled));
+		const one = join(folderOf(A), "1.backup");
+		writeFileSync(one, readFileSync(one, "utf8").slice(0, -2));
+		const two = join(folderOf(A), "2.backup");
+		writeFileSync(join(folderOf(A), "3.backup"), readFileSync(two, "utf8"));
+		const b = join(folderOf(B), "2.backup");
+		const raw = readFileSync(b, "utf8");
+		const end = raw.indexOf("\n");
+		const header = JSON.parse(raw.slice(0, end)) as Record<string, unknown>;
+		writeFileSync(
+			b,
+			`${JSON.stringify({ ...header, key: A })}${raw.slice(end)}`,
+		);
 		const again = new EditorHotExit(dir);
-		expect(again.get(A)).toEqual([]);
+		expect(again.get(A)).toEqual([untitled]);
 		expect(again.get(B)).toEqual([]);
-		expect(again.refused).toMatch(/not the file of the Workspace/u);
+		expect(again.refused).toMatch(/not as long as its header says/u);
+		expect(again.refused).toMatch(/not the file of the buffer it names/u);
+		expect(again.refused).not.toMatch(/ne\\ntwo|scratch/u);
+		expect(files().filter((f) => f.includes(".unreadable-"))).toHaveLength(3);
+		// What was moved aside stays, whatever is discarded or dropped.
+		again.discard(A, 2);
+		again.drop(B);
+		expect(files().filter((f) => f.includes(".unreadable-"))).toHaveLength(3);
+		expect(files().filter((f) => f.endsWith(".backup"))).toEqual([]);
+	});
+
+	it("moves the first format's file into backups once, then deletes it", () => {
+		mkdirSync(root());
+		const name = createHash("sha256").update(A, "utf8").digest("hex");
+		const old = join(root(), `${name.slice(0, 32)}.json`);
+		writeFileSync(
+			old,
+			`${JSON.stringify({ version: 1, key: A, buffers: [notes, untitled] })}\n`,
+		);
+		const kept = new EditorHotExit(dir);
+		expect(kept.refused).toBeUndefined();
+		expect(kept.get(A)).toEqual([notes, untitled]);
+		expect(existsSync(old)).toBe(false);
+		expect(files()).toHaveLength(2);
+		expect(new EditorHotExit(dir).get(A)).toEqual([notes, untitled]);
+	});
+
+	it("keeps the first format's file when its backups cannot be written", () => {
+		mkdirSync(root());
+		const name = createHash("sha256").update(A, "utf8").digest("hex");
+		const old = join(root(), `${name.slice(0, 32)}.json`);
+		writeFileSync(
+			old,
+			`${JSON.stringify({ version: 1, key: A, buffers: [notes] })}\n`,
+		);
+		// Where its backups go is taken by a file.
+		writeFileSync(join(root(), name.slice(0, 32)), "");
+		const kept = new EditorHotExit(dir);
+		expect(kept.refused).toMatch(/could not be written as backups/u);
+		expect(existsSync(old)).toBe(true);
+	});
+
+	it("moves a first-format file that is not its own aside", () => {
+		mkdirSync(root());
+		writeFileSync(join(root(), "0123.json"), "{ not json");
+		const kept = new EditorHotExit(dir);
+		expect(kept.refused).toMatch(/could not be read \(it is not JSON\)/u);
+		expect(files().some((f) => f.includes(".unreadable-"))).toBe(true);
 	});
 
 	it("checks what the page sends, naming a bad record by its place, never its text", () => {
+		expect(hotExitBackup(sent(notes))).toEqual(sent(notes));
+		expect(() => hotExitBackup({ ...sent(notes), chunks: [1] })).toThrow(
+			/^the Editor's unsaved buffer is not one$/u,
+		);
+		expect(() =>
+			hotExitBackup({ ...sent(notes), path: "relative", secret: "s3cret" }),
+		).toThrow(/^the Editor's unsaved buffer 1 is not one$/u);
 		expect(hotExitBuffers([notes, untitled])).toEqual([notes, untitled]);
 		expect(() => hotExitBuffers("no")).toThrow(/not a list/u);
 		expect(() =>
 			hotExitBuffers([notes, { ...untitled, text: 3, secret: "s3cret" }]),
 		).toThrow(/^the Editor's unsaved buffer 2 is not one$/u);
-		expect(() => hotExitBuffers([{ ...notes, path: "relative" }])).toThrow(
-			/buffer 1/u,
-		);
 		expect(() => hotExitBuffers([{ ...untitled, path: "/work/a/x" }])).toThrow(
 			/buffer 1/u,
 		);

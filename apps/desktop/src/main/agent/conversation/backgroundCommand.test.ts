@@ -6,7 +6,7 @@
  * the real Claude adapter and conversation.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,14 +46,9 @@ const FIXTURE = fileURLToPath(
 );
 
 const scratch: string[] = [];
-const hosts: ChildProcess[] = [];
 
 afterEach(() => {
-	for (const host of hosts.splice(0)) {
-		if (host.exitCode === null && host.signalCode === null) {
-			process.kill(-(host.pid as number), "SIGKILL");
-		}
-	}
+	reapHostGroups();
 	for (const directory of scratch.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -101,12 +96,9 @@ describe("Run in Background through a real host", () => {
 			env: new Map<string, string>(),
 		} as const;
 		const command = hostSessionCommand(directory, guiAgentCli(profile));
-		const host = spawn(command.file, [...command.args], {
-			stdio: "ignore",
-			detached: true,
+		spawnHostGroup(command.file, command.args, {
 			env: { ...process.env, FAKE_AGENT_SCRIPT: FIXTURE },
 		});
-		hosts.push(host);
 
 		const conversation = new AgentConversation(
 			hostOn(new HostLink(new LocalRuntime(), directory), (session) =>

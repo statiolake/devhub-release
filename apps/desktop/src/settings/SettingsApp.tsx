@@ -69,6 +69,7 @@ import {
   type SettingsClient,
 } from "./client";
 import { errorMessage, fileDiagnosticMessage } from "./errorMessage";
+import { TrustSection } from "./TrustSection";
 import {
   AdvancedSection,
   ActionsSection,
@@ -97,6 +98,7 @@ const SECTIONS = [
   "Actions",
   "Keyboard",
   "Terminal",
+  "Trust",
   "Advanced",
 ] as const;
 
@@ -120,6 +122,8 @@ const SECTION_SCOPE: Readonly<
   Actions: ["agentActions"],
   Keyboard: ["keybindings"],
   Terminal: ["appearance", "terminal"],
+  // Not in the settings file: what is trusted is revoked one by one.
+  Trust: [],
   Advanced: ["runtimes"],
 };
 
@@ -185,6 +189,12 @@ const SECTION_GLYPHS: Readonly<Record<Section, ReactNode>> = {
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <rect x="2.6" y="4" width="14.8" height="12" rx="2" />
       <path d="M5.8 8.4 8.2 10.6l-2.4 2.2M10.4 13h4" />
+    </svg>
+  ),
+  Trust: (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d="M10 2.6 4 5v4.6c0 3.6 2.6 6.4 6 7.8 3.4-1.4 6-4.2 6-7.8V5z" />
+      <path d="m7.4 10 1.8 1.8 3.6-3.8" />
     </svg>
   ),
   Advanced: (
@@ -736,6 +746,7 @@ export function SettingsApp({
             {...(transport.voice === undefined
               ? {}
               : { voice: transport.voice })}
+            {...(transport.web === undefined ? {} : { web: transport.web })}
           />
         ) : null}
         {section === "Workspaces" ? (
@@ -777,6 +788,15 @@ export function SettingsApp({
             effectiveSocket={snapshot.config.runtimes.tmuxSocketName}
             busy={busy}
           />
+        ) : null}
+        {section === "Trust" ? (
+          transport.trust === undefined ? (
+            <div className="mac-empty">
+              <p className="mac-empty-title">Trust is not available here</p>
+            </div>
+          ) : (
+            <TrustSection trust={transport.trust} />
+          )
         ) : null}
         {section === "Advanced" ? (
           <AdvancedSection

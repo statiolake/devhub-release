@@ -38,7 +38,7 @@ export const BROWSER_USAGE = `browser (the workspace's browser, in the right are
   browser wait-for [--time S] [--text T] [--text-gone T] [--handed-back]
                                                the only waiting there is: no verb waits
                                                by itself
-  browser tabs [list | new [<url>] [--incognito] [--background] | select <index> | close [<index>]]
+  browser tabs [list | new [<url>] [--incognito | --container <n>] [--background] | select <index> | close [<index>]]
   browser take-screenshot [--type png|jpeg] [--filename F] [--ref e6 --element …] [--full-page]
   browser evaluate --function <js|-> [--ref e6 --element …]
   browser console-messages | network-requests
@@ -60,6 +60,18 @@ interface Flags {
 	readonly positional: string[];
 	readonly values: Map<string, string[]>;
 	readonly switches: Set<string>;
+}
+
+/** `--container N`: a container's number (0 the full session). */
+function containerOf(given: Flags): { container?: number } {
+	const word = given.values.get("--container")?.[0];
+	if (word === undefined) return {};
+	const container = Number(word);
+	if (!Number.isInteger(container) || container < 0)
+		throw new BrowserUsage(
+			"--container takes 0 (the full session) or 1, 2, 3 ….",
+		);
+	return { container };
 }
 
 function flags(
@@ -364,7 +376,11 @@ export function parseBrowserWords(
 		}
 		case "tabs": {
 			const [action = "list", ...more] = rest;
-			const given = flags(more, [], ["--incognito", "--background"]);
+			const given = flags(
+				more,
+				["--container"],
+				["--incognito", "--background"],
+			);
 			if (
 				action !== "list" &&
 				action !== "new" &&
@@ -380,6 +396,7 @@ export function parseBrowserWords(
 					action,
 					...(position === undefined ? {} : { url: position }),
 					incognito: given.switches.has("--incognito"),
+					...containerOf(given),
 					background: given.switches.has("--background"),
 					...tabOf(given),
 				};

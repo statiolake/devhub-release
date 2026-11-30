@@ -2916,6 +2916,7 @@ export class TmuxTerminalRuntime {
 	async injectAgentText(
 		record: OwnedSessionRecord,
 		text: string,
+		interrupts = false,
 		cancel = new CancellationToken(),
 	): Promise<void> {
 		if (record.kind !== "agent") throw portFailure("failed");
@@ -2940,6 +2941,22 @@ export class TmuxTerminalRuntime {
 			if (!identity.success) throw portFailure("conflict");
 			if (parseCapture(identity.stdout).split("\n")[0] !== record.agentId) {
 				throw portFailure("conflict");
+			}
+			if (interrupts) {
+				const stopped = await this.runTmux(
+					socket,
+					["send-keys", "-t", record.sessionName, "Escape"],
+					this.contextHome,
+					cancel,
+					deadline,
+				);
+				if (!stopped.success) throw stopped.refusal();
+				// The CLI takes a moment to leave the turn; text typed into it
+				// before then is read as part of the turn it was stopping.
+				await new Promise((resolve) =>
+					setTimeout(resolve, PASTE_SUBMIT_DELAY_MS),
+				);
+				cancel.check();
 			}
 			const body = text.replaceAll(/\r\n|\n/gu, "\r");
 			const paste = `\u001b[200~${body}\u001b[201~`;

@@ -380,7 +380,9 @@ F7 and F8. F10, F11 and F12 (after F10) come last.
   the change; a conflict flag; a deleted file.
 - **Depends**: F9.
 - **As built**: main: `main/editorHost/files.ts` (`EditorFiles`, one per
-  Editor page, closed with it): `read` (stat, `readTextFile` of 16 MiB + 1,
+  Editor page, closed with it): `read` (stat, `readTextFile` of 16 MiB + 1
+  (since raised to 256 MiB with a question past VS Code's limit: `editor.md`
+  "Large files"),
   refused on NUL or U+FFFD, the BOM taken off and said, sha256 of the text
   as UTF-8), `write` (the hash checked again, `changed` for E949 unless
   `force`; the text through `runtime.exec` of `sh -c 'cat > "$1"'`, which
@@ -810,3 +812,447 @@ LAST        ST1, QA1
 
 Wave 1 depends only on the pure core (F1–F6), not on Monaco or the page, so
 it can start while F7–F11 are still being built.
+
+## Phase 2: language servers, extensions, containers, Copilot
+
+The design is [`editor-extensions.md`](editor-extensions.md) and
+[`container-workspaces.md`](container-workspaces.md). The rules above
+still hold (`CLAUDE.md`, the frozen interfaces, one file per feature where
+a registry is involved, docs updated with behaviour). Phase 2 adds these:
+
+- **Model.** Opus takes the foundation and the hard parts: interfaces
+  frozen for others, concurrency, cross-process protocols, the engine. A
+  Sonnet agent can do every other task from its row, the design and the
+  files it names.
+- **Interfaces.** A foundation task's interfaces are frozen once it is
+  merged, as in phase 1. A later task that finds one short stops and says
+  so.
+- **Other repositories.** A task in another repository names it in **Repo**.
+  Its work and push rules are that repository's, and it starts from the
+  DevHub tag that has the API it needs.
+- **The master's decisions** are each design's "The master's decisions"
+  section. A question still open in a design's "Open questions" is taken
+  as its recommendation until answered, and a task built on one says so
+  in its report (`editor-extensions.md` has none left: where the Review
+  extension lives and its keys in the file are its decisions 11 and 12).
+- **Order.** The Review extension is the first extension carved out and
+  the API's proving ground: the XT tasks it needs come first, its RV tasks
+  directly after them. Docker and Pahcer need RV4 (their Needs say so);
+  the rest of the XT tasks and Copilot go by their Needs and are taken up
+  after RV when agents are scarce.
+
+### Summary
+
+| Id | Model | Needs | Repo |
+| --- | --- | --- | --- |
+| XN | Opus | — | |
+| XD | Opus | — | |
+| CW1 | Opus | — | |
+| CW2 | Opus | CW1, XD | |
+| X1 | Opus | XN, XD, CW1 | |
+| X2 | Opus | — | |
+| X3 | Opus | — | |
+| XM | Opus | — | |
+| X4 | Opus | X1, X3 | |
+| X5 | Sonnet | — | |
+| X6 | Sonnet | — | |
+| CW3 | Sonnet | CW2 | |
+| CW4 | Sonnet | CW2 | |
+| CW5 | Sonnet | CW2 | |
+| CW6 | Opus | CW2, X4 | |
+| CW7 | Opus | CW3 | |
+| CW8 | Sonnet | CW2 | |
+| LS1 | Opus | X1, X4, X5 | |
+| LS2 | Sonnet | LS1, XM | |
+| LS3 | Sonnet | LS1, X2 | |
+| LS4 | Sonnet | LS1, X2, X6 | |
+| LS5 | Sonnet | LS1, X2 | |
+| LS6 | Opus | LS1 | |
+| LS7 | Sonnet | LS6, X2 | |
+| LS8 | Sonnet | LS6, X2 | |
+| LS9 | Sonnet | LS6, X2 | |
+| LS10 | Opus | LS1, XM | |
+| LS11 | Sonnet | LS1, X6 | |
+| LS12 | Sonnet | LS1, XM | |
+| LS13 | Sonnet | X3 | |
+| XT1 | Opus | — | |
+| XS1 | Opus | XT1 | |
+| XS2 | Sonnet | XT1 | |
+| XT2 | Sonnet | XT1, X5, XN | |
+| XT3 | Opus | X1, XT1, XT2, XS1 | |
+| XT4 | Opus | XT3 | |
+| XT5 | Sonnet | XT3 | |
+| XT6 | Opus | XT3 | |
+| XT7 | Sonnet | XT6 | |
+| XT8 | Sonnet | XT6 | |
+| XT9 | Opus | XT6 | |
+| XV1 | Opus | XT9 | |
+| XT10 | Sonnet | XT3 | |
+| XT11 | Sonnet | XT3 | |
+| XT12 | Sonnet | XT3 | |
+| RR1 | Opus | XT1 | statiolake/review-relay |
+| RV1 | Opus | RR1, XT2, XT3, XT11, XS1 | statiolake/review-relay (`devhub/`) |
+| RV2 | Opus | RV1, XT4, XT6, XT7, XT8, XT9, XV1, XT10, XT12, XS2 | statiolake/review-relay (`devhub/`) |
+| RV3 | Sonnet | RV2, XT5, XT12 | statiolake/review-relay (`devhub/`) |
+| RV4 | Opus | RV3 | (this repository: the pin and the removal) |
+| XT13 | Sonnet | XT6 | |
+| XT14 | Opus | XT6 | |
+| XT15 | Opus | XT3, LS2 | |
+| XT16 | Sonnet | XT10, CW3 | |
+| XS3 | Sonnet | XS1, CW2 | |
+| XS4 | Sonnet | XS1, LS1 | |
+| LS14 | Opus | LS1, XT3 | |
+| CP1 | Opus | LS1, XM | |
+| CP2 | Sonnet | CP1, LS14, XT7, XT11, XS4 | statiolake/copilot.devhub (new) |
+| DK1 | Sonnet | RV4, XS3 | statiolake/docker.devhub (new) |
+| DK2 | Sonnet | DK1, XT7, XT10, XS2 | statiolake/docker.devhub |
+| DK3 | Sonnet | DK2, XT15, XT16 | statiolake/docker.devhub |
+| PH1 | Sonnet | RV4 | statiolake/pahcer-ui (renamed from vscode-pahcer-ui) |
+| PH2 | Sonnet | PH1, XT7, XT8, XT10, XT15, XS1, XS2 | statiolake/pahcer-ui |
+| PH3 | Sonnet | PH2, XT13 | statiolake/pahcer-ui |
+| PH4 | Sonnet | PH2, XT14 | statiolake/pahcer-ui |
+| ST2 | Sonnet | LS4, LS10, CP1, XT7, RV2 | |
+| QA2 | a person or an agent with a Mac | everything above | |
+
+```
+FOUNDATION   XN  XD  CW1 ─→ CW2        X2  X3  XM  X5  X6     (all start at once; CW2 after CW1+XD)
+             XN+XD+CW1 → X1 → X4
+CONTAINERS   CW2 → CW3 CW4 CW5 CW8;  CW3 → CW7;  CW2+X4 → CW6
+LSP          X1+X4+X5 → LS1 → LS2..LS5 LS10..LS12;  LS1 → LS6 → LS7 LS8 LS9;  X3 → LS13
+EXTENSIONS   XT1 → XS1 XS2 XT2;  XT2+XS1+X1 → XT3 → XT4 XT5 XT6 XT10 XT11 XT12;  XT6 → XT7 XT8 XT9 → XV1
+REVIEW       RR1 (from XT1) → RV1 → RV2 → RV3 → RV4, after the XT tasks above (the first extension, the API's proving ground)
+EXT (REST)   by their Needs, taken up after RV: XT13 XT14 (XT6), XT15 (LS2), XT16 (CW3), XS3 (CW2), XS4 LS14 (LS1)
+COPILOT      LS1+XM → CP1;  CP1+LS14+XS4 → CP2
+RE-MADE      after RV4: DK1 → DK2 → DK3;  PH1 (the rename, the core) → PH2 → PH3 PH4
+LAST         ST2, QA2
+```
+
+The container tasks come first among the runtimes because the toolchain
+host (X1), and so LS1 and every `toolchain` part, run on a
+`ToolchainRuntime`. X1 lands with the machine's identity toolchain (CW1),
+and CW2's container toolchain then needs no change above the seam.
+
+### Foundation
+
+#### XN — Node on every machine (Opus)
+
+- **Scope**: `Runtime.nodeProgram()` (`editor-extensions.md`, "Hosts and
+  the one RPC"):
+  - locally, Electron as Node (`ELECTRON_RUN_AS_NODE=1`);
+  - on a host and in a container, a delivered Node at
+    `~/.devhub-server/node/<v>`, the tools release carrying it as it
+    carries rg.
+
+  Find, and record in `bundled-binaries.md`, a Node build that starts on
+  the baseline CPU (`check_baseline_cpu.py`), on glibc and musl alike
+  (upstream's builds, unofficial-builds' musl, or one built in the tools
+  release). Spike Node's permission model (`--permission`,
+  `--allow-fs-read/-write`, `--allow-child-process`, `--allow-net`) under
+  Electron 43's Node and the delivered one, and write the results into
+  `editor-extensions.md` "Permissions".
+- **Files**: `main/runtime/{runtime,local,remoteShellRuntime,ssh,bundledTool,toolDelivery}.ts`, `product.json`, the tools workflow, `scripts/check_baseline_cpu.py`, `docs/{bundled-binaries,remote-ssh}.md`.
+- **Tests**: the delivery on the local runtime and a fake host (as
+  `bundledRg.test.ts`); `ci.yml`'s `baseline-cpu` starting the delivered
+  Node on both architectures; a permission-model probe script run under
+  both Nodes.
+- **Depends**: none.
+
+#### XD — A duplex stream on the Runtime (Opus)
+
+- **Scope**: `StreamRequest.from?: StreamSource`, a port written to the
+  program's stdin, its close closing stdin. The process host carries both
+  ways, and main never touches the bytes. A framing link (a 4-byte
+  length, then JSON, with a port number) turns one remote stdin and
+  stdout into several ports.
+- **Files**: `main/runtime/{runtime,byteStream,remoteShellRuntime,local}.ts`, `main/terminal/streamRun.ts`, `main/processHost/*`, `src/ipc/frames.ts` (the framing, pure).
+- **Tests**: the runtime contract suite gains a duplex echo (local, the
+  fake ssh); EOF reaching the far program when the source closes; frames
+  split and joined at every byte boundary.
+- **Depends**: none.
+
+#### CW1 — The toolchain seam and the container attachment (Opus)
+
+- **Scope**: `ToolchainRuntime` (the `Pick` of
+  `container-workspaces.md`, "The toolchain runtime") with `paths:
+  PathMap`. The machine's runtime is a toolchain with the identity map,
+  and the registry has `toolchainFor(workspace)`. `PathMap` comes from
+  `docker inspect` `Mounts`, pure, mapping by the longest prefix both ways
+  and refusing what maps nowhere. `Workspace.container?:
+  ContainerAttachment` goes in `model/domain.ts`, with the state-file
+  version bump and its decoder, and `FileRef` (`{ on: "machine" |
+  "toolchain", path }`) goes in the Editor bridge's wire types.
+- **Files**: `main/runtime/{runtime,registry,pathMap}.ts`, `model/{domain,persistence}.ts`, `ipc/contract.ts`.
+- **Tests**: `PathMap` tables (nested mounts, a file mount, no match);
+  persistence round trip and the older-version refusal; the registry
+  giving the machine's runtime when nothing is attached.
+- **Depends**: none.
+- **As built** (`container-workspaces.md`, each "as built"):
+  - `runtime.ts`: `ToolchainRuntime` (the `Pick`, with its own `id:
+    ToolchainId` and `reading(): ToolchainReading`), `ToolchainId` (`RuntimeId`
+    or `container:<docker id>@<machine id>`, made by
+    `containerToolchainId`), and `Runtime.paths` (always
+    `IDENTITY_PATH_MAP`), so a machine's runtime is a toolchain as it stands.
+    `nodeProgram` is not in the `Pick` yet: XN adds it to `Runtime` and to
+    the `Pick`.
+  - `registry.ts`: `toolchainFor({ location, container? }):
+    Promise<ToolchainRuntime>`, the machine's runtime itself when nothing is
+    attached, a rejection for a container until CW2 replaces that arm.
+  - `pathMap.ts`: `PathMap`, `IDENTITY_PATH_MAP`, `pathMapFromMounts`,
+    `mountsFromInspect`. A path maps only if it maps back; only binds map;
+    CW2 canonicalises `Source` on the machine first.
+  - `domain.ts`: `ContainerRef`, `ContainerAttachment`,
+    `containerAttachment()` (`INVALID_CONTAINER`), `Workspace.container` and
+    `setContainer`; the snapshot's `container`.
+  - `persistence.ts`: state version 14, `workspaces[].container` in snake
+    case.
+  - `contract.ts`: `FileRef`, a type only; no bridge method takes it yet
+    (CW6).
+
+#### CW2 — The container toolchain (Opus)
+
+- **Scope**: `ContainerToolchain`, composed on the machine runtime. Its
+  `exec`, `spawnStream` (XD's duplex), environment and home, files over
+  `exec`, `resolveProgram` and `nodeProgram` (XN's delivery into the
+  container) all go through `docker exec`. It finds the container by its
+  ref (two matches refused), resolves the user, is bound to one id
+  (another id refuses everything on the old one), runs `docker start`
+  when stopped, and says Docker's own words when the daemon is down.
+- **Files**: `main/runtime/container.ts`, `main/runtime/registry.ts`.
+- **Tests**: against a `docker` that is a script (as the old
+  `45714482`), on the local runtime and over the fake ssh: exec, a duplex
+  stream, a file written keeping its mode, a missing program, a rebuilt
+  container (new id), a stopped one started, two matches refused.
+- **Depends**: CW1, XD.
+
+#### X1 — The host program, its roles and the port mesh (Opus)
+
+- **Scope**: `apps/desktop/src/extensionHost/`, one build entry
+  (`out/extension-host/host.js`), run with its roles (`--ui`,
+  `--machine`, `--toolchain`). It is delivered to hosts and containers by
+  digest. Main starts the UI host (a utility process) and each Workspace's
+  machine host and toolchain host: one process for both when there is no
+  container, through `nodeProgram` and `spawnStream` on every place. Main
+  makes the port mesh of "Hosts and the one RPC", bridged by the process
+  host for remote ends. Also:
+  - JSON-RPC over `src/ipc/extensionHost.ts`;
+  - lifecycle (start on demand, end with the page, EOF on a drop, restart
+    on `resumed`, 5 restarts in 3 minutes, `:restart`);
+  - `host/*` status and logs;
+  - a purity test (no `electron`, no `main/`);
+  - `process-model.md`'s table.
+- **Files**: `src/extensionHost/*`, `src/ipc/extensionHost.ts`, `main/extensionHosts/*`, `scripts/build-extension-host.mjs`, `docs/process-model.md`.
+- **Tests**: a host per role on the local runtime and over the fake ssh;
+  a message through every pair of the mesh; a drop and the restart; the
+  restart limit; purity.
+- **Depends**: XN, XD, CW1 (CW2 adds the container case with no change
+  here).
+
+#### X2 — Async results in the engine (Opus)
+
+- **Scope**: `ChangeContext.awaitResult` and `MotionResult.defer` by the
+  rule of `editor-extensions.md` "Async results":
+  - held keys, and dropped ones said on a failure;
+  - `<C-c>`, deadlines and their messages, stale answers refused;
+  - the undo step joined;
+  - `.`, macros and fed keys suspending and resuming;
+  - the ex-line rule.
+
+  `Pending` and the busy message go to the status bar.
+- **Files**: `core/{context,execute,engine,change,repeat}.ts`, `core/testing/*` (a fake `Pending` the harness settles).
+- **Tests**: a waiting command with keys typed meanwhile; `<C-c>`; a
+  deadline; a stale answer; `qa=jq2@a` resuming twice; `.` of a waiting
+  `=`; `:g/x/normal …` refusing; a deferred motion's jump into another
+  buffer; no `defer` after an operator.
+- **Depends**: none.
+
+#### X3 — `LanguageFeatures`, language facts, the insert ports (Opus)
+
+- **Scope**: `core/languageFeatures.ts`: the port and its answer types,
+  with `FileRef` locations. `CommandContext.language`, from
+  `monaco/languageConfig.ts`, the one file of the internal language
+  configuration (`viewFolding.ts` moves its use there). `'filetype'`.
+  `InsertContext.inline` and `.menu` (the types and the page's empty
+  implementations), with `insert/basic.ts`'s `<Tab>` and A6's `<C-y>`
+  and `<C-e>` consulting them. Each LSP key gets an entry that says `E: no
+  language server …` until its task lands. Correct editor.md's claim.
+- **Files**: `core/{languageFeatures,context,execute}.ts`, `core/options/filetype.ts`, `insert/{basic,keys}.ts`, `monaco/{languageConfig,viewFolding}.ts`, `page/controller.ts`, `core/testing/*`.
+- **Tests**: `ctx.language` per language; `:set ft`; `<Tab>`, `<C-y>` and
+  `<C-e>` with the ports shown and hidden; the fake port in the harness.
+- **Depends**: none.
+
+#### XM — Monaco's features for phase 2, spiked (Opus)
+
+- **Scope**: load `features/suggest`, `features/inlineCompletions`, the
+  semantic tokens provider path and model markers in `monaco/load.ts`,
+  with options that bring no keys or widgets of their own. Measure
+  whether the suggest widget, driven only by `editor.trigger` commands,
+  causes trouble: the theme, the mouse, N cursors, IME, undo stops, and
+  insert-mode cursor authority. Write the verdict into
+  `editor-extensions.md` (decision 6: Monaco's widget, or E7's
+  `CompletionMenu`).
+- **Files**: `monaco/{load,options}.ts`, `test/editor/*`.
+- **Tests (Electron)**: F0's no-leak list with the features loaded; the
+  widget opened, moved and accepted by commands; ghost text shown and
+  accepted by commands; markers drawn in the theme's roles.
+- **Depends**: none.
+
+#### X4 — The page's client of the hosts (Opus)
+
+- **Scope**: the Editor page's half of the mesh. `doc/*` sync from each
+  buffer's `ContentChange`, versions kept, sent to the host whose servers
+  take the language: toolchain, machine for a `machine` part's server, or
+  the UI host for a `ui` part's (LS14).
+  Large-file and `list`/`page` buffers are left out. `LanguageFeatures`
+  over the hosts, merging both providers. The status bar's language item
+  shows the servers' state, and the page shows hosts disconnected.
+- **Files**: `page/hosts.ts`, `page/languageFeatures.ts`, `page/controller.ts`, `page/Chrome.tsx`.
+- **Tests**: vitest over a fake channel (open, incremental changes in
+  order, close, reopen after a host restart); Electron: a fake server
+  host answering `provides`.
+- **Depends**: X1, X3.
+
+#### X5 — Settings for servers and extensions (Sonnet)
+
+- **Scope**: `[editor.language_servers.<name>]` (`command`, `languages`,
+  `root_markers`, `settings`, `init_options`) and `[extensions."o/r"]`
+  (`version`, `enabled`, `settings`, `secrets`) in `model/config.ts`, with
+  diagnostics. Their rows in the settings window, as the file has them.
+- **Files**: `model/config.ts`, `model/config.test.ts`, the settings window's files.
+- **Tests**: valid tables; each error's diagnostic; round trip.
+- **Depends**: none.
+
+#### X6 — Floats (Sonnet)
+
+- **Scope**: `page/Float.tsx`, VS Code's hover look (`editor-extensions.md`
+  "Floats"): Markdown through the conversation renderer, code through
+  `monaco.editor.colorize`, anchored at a window position, with focus,
+  scroll, `y`, and close on `<Esc>`/`q`/edit/move. The keys go through
+  the page's routing, as the panel's do.
+- **Files**: `page/Float.tsx`, `page/float.ts` (pure keys), `page/editor.css`.
+- **Tests**: the key model; Electron: placed at a cursor near each edge.
+- **Depends**: none.
+
+### Containers (after CW2)
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| CW3 | Sonnet | `DevHub: Attach Container…` and Detach on a Workspace: `docker ps` on its machine, those that mount its folder (others disabled with the reason), ref by Compose labels else name, the row's facts (`container api`), `workspace.attachContainer` for XT16 | `main/shell/containers.ts`, the row menu, `model/commands.ts` | a fake docker: listing, the mount filter, attach and detach persisted | CW2 |
+| CW4 | Sonnet | `DevHub: Open Container Terminal` and the Editor's `:terminal`: a window in the Workspace's tmux session running `docker exec -it -u … -w … <id> <shell>` | `main/shell/containers.ts`, `core/ex/commands/terminal.ts` | the composed command for local and ssh; `:terminal` without a container is E | CW2 |
+| CW5 | Sonnet | `:!` and filters in the toolchain, in the mapped folder with `%` mapped (E6's `main/editorHost/shell.ts` through `ToolchainRuntime`); the `:machine {cmd}` modifier (decision 1 of `container-workspaces.md`) | `main/editorHost/shell.ts`, `core/ex/commands/shell.ts`, `core/ex/parse.ts` (the modifier) | toolchain and machine runs over a fake docker; `%` mapped | CW2 |
+| CW6 | Opus | Container files: `FileRef.on = "toolchain"` buffers read, written and polled through the toolchain runtime, `:e container:/…`, the marks (`[container]`, the breadcrumb, `:ls`'s `c`), hot exit keeping the `FileRef`; LSP answers outside every mount opening one | `main/editorHost/files.ts`, `page/files.ts`, `session/model.ts`, `page/hotExit.ts` | read, write, E949 and polling on a fake docker; a definition into `/usr/lib` opening a marked buffer | CW2, X4 |
+| CW7 | Opus | Reopen in Container from `devcontainer.json`: labels, start if stopped, `devcontainer up` only on asking, the person's CLI resolved on the machine, the build log, `shutdownAction` for a container DevHub started (`startedId`), the worktree `.git` mounts (restore `runtime/worktreeMount.ts` from `e9f5c8d6^`, adapted) | `main/runtime/devcontainer.ts`, `main/runtime/worktreeMount.ts`, `main/runtime/buildLog.ts` | a fake `devcontainer` and docker: found, started, built after the question, the log written, shutdown rules, the worktree plan's table | CW3 |
+| CW8 | Sonnet | `devhub toolchain -- <cmd>`: the Go CLI asks the app, which runs it through the Workspace's toolchain and streams stdout/stderr and the exit code back; refused outside a Workspace | `cli/*`, `main/cli/tell/*` | the CLI's tests; the app side over a fake toolchain | CW2 |
+
+### LSP (after LS1)
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| LS1 | Opus | The LSP client in the host (`editor-extensions.md` "What the client does"): servers per (name, root) from settings and part manifests, resolved in their place; initialize with the capabilities phase 2 uses (`utf-16`, `snippetSupport: false`); sync; `PathMap` both ways; cancellation; server → client requests; crash restarts; logs; `:lsp info/restart/stop/log` | `src/extensionHost/lsp/*`, `core/ex/commands/lsp.ts` | a fake server over stdio: initialize, sync in order, a request cancelled, a crash and restart, paths mapped through a container map | X1, X4, X5 |
+| LS2 | Sonnet | Diagnostics: markers in the theme's roles, `]d [d ]D [D` motions, `CTRL-W d` float, status counts, an extension's sources joined | `motions/diagnostic.ts`, `actions/diagnostic.ts`, `page/diagnostics.ts` | motions per cursor; counts; N-cursor case | LS1, XM |
+| LS3 | Sonnet | `gd gD` deferred (S2's `motions/searchWord.ts`), `CTRL-]`, `CTRL-W ]`, `grt`, `gri` (several answers to a result list) | `motions/searchWord.ts`, `actions/definition.ts` | provider present and absent; a server error not falling back; another buffer; `dgd` searching text | LS1, X2 |
+| LS4 | Sonnet | `K` hover in a float, `K` again focusing it | `actions/hover.ts` | through the fake port; no provider | LS1, X2, X6 |
+| LS5 | Sonnet | `grr` to a result list; `gO` to P1's picker, VS Code's symbol look | `actions/references.ts`, `page/picker/symbols.ts` | list contents; picker rows | LS1, X2 |
+| LS6 | Opus | The edit applier (`editor-extensions.md` "The edit applier"): loaded and unloaded files, versions, file operations, one undo step per buffer, `workspace/applyEdit` | `page/workspaceEdit.ts` | each case; a moved version refusing all | LS1 |
+| LS7 | Sonnet | `grn`: prepareRename, the command input with the name, the applier | `actions/rename.ts` | through the fake port and applier | LS6, X2 |
+| LS8 | Sonnet | `gra` in normal and visual mode: the quick pick, an edit or a server command | `actions/codeAction.ts` | through the fake port | LS6, X2 |
+| LS9 | Sonnet | `=` (O2's `operators/shift.ts`) and `gq` (O4's `operators/format.ts`) with range formatting; `:lsp format`; `gw` unchanged (check `:help gw`) | `operators/{shift,format}.ts`, `core/ex/commands/lsp.ts` | with and without a provider; `.` of `=`; N targets in one batch | LS6, X2 |
+| LS10 | Opus | Completion: XM's verdict (Monaco's widget or E7's menu), `InsertContext.menu`, insert `<C-x><C-o> <C-n> <C-p> <C-y> <C-e>`, `'autocomplete'`, trigger characters, the accepted text in the insert log, N cursors | `insert/completion.ts`, `page/completion.ts`, `core/options/ls10.ts` | `.` after an accepted item; `<C-y>`/`<C-e>` with the menu shown and hidden; N cursors; Electron: the menu in insert mode | LS1, XM |
+| LS11 | Sonnet | Signature help: insert `<C-s>` and trigger characters, a float above the cursor | `insert/signature.ts`, `page/signature.ts` | through the fake port | LS1, X6 |
+| LS12 | Sonnet | Semantic tokens: the full-document provider, `editorRoles`' semantic rules, off in large-file mode | `page/semanticTokens.ts`, `model/themes/monacoTheme.ts` | the legend mapped to roles; Electron: tokens drawn | LS1, XM |
+| LS13 | Sonnet | `gc gcc` commenting (Neovim's), and O4's leader from `ctx.language` | `operators/comment.ts`, `operators/format.ts` | per language; no comment string; N cursors; `.` | X3 |
+
+### Extensions: what the Review extension needs, first
+
+The Review extension is the first extension carved out and the API's
+proving ground (`editor-extensions.md`, "The Review extension"), so the
+XT tasks it needs come first, and its RV tasks follow them directly. The
+XT tasks only other extensions need come after RV.
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| XT1 | Opus | The API and the manifest: `@devhub/api`'s `devhub.d.ts` (every signature of `editor-extensions.md` "The API", including `agents`, `links`, `storage`, `ui.active`, `host.*`, the `Page` members), the manifest schema with parts by role, each part's `node` flags and `capabilities`, page placement (`editor`, `side` with its chord), servers per part, `hosts` grants in settings, its validation, `apiVersion` 1 | `packages/extension-api/*`, `src/ipc/extensionManifest.ts` | manifests valid and each refusal; the d.ts compiles in a sample extension | — |
+| XT2 | Sonnet | Install: `gh release download`, sha256 lock (with the capabilities approved), unpack, delivery of each part to its place, the update check in the settings window, `bundled-binaries.md` and `bundledBinaries.test.ts` naming the exception; **bundled extensions** (a pinned release named in `extensions/bundled.json` by repository, tag and sha256: fetched and checked by DevHub's build, shipped in the app, delivered by digest, loaded without `gh` or the person's lock; `--review <dir>` takes a local build instead, for work across both repositories) | `main/extensions/{install,lock,bundled}.ts`, the settings window, `scripts/build-extensions.mjs` | a fake `gh`: install, a moved tag refused, delivery to a fake host; a bundled extension fetched, its digest checked (a wrong one refused), found and delivered | XT1, X5, XN |
+| XT3 | Opus | Parts and **the broker**: one process per `machine`/`toolchain` part instance with its `node` flags, activation events, every `part/*` and `ext/*` through the broker in the UI host (no machine ↔ toolchain port), the caller known by its port, capability checks against the manifest, the lock and the per-host grants (`local` vs remote, containers remote), the approval question per version, `PermissionError` naming the grant, the call log per extension (`:ext log`, summarized arguments, redaction), `:ext info`, `deactivate` and kill, the hosts providing `@devhub/api` and `std` at run time; `process-model.md` | `src/extensionHost/parts/*`, `src/extensionHost/broker/*`, `main/extensions/approval.ts`, `docs/process-model.md` | a sample extension of three parts calling each other locally and over the fake ssh, every call seen by the broker; a host-sensitive call from a remote part refused and then granted per host; a forged caller on a host limited to that host's grants; a crash; the log has no secret or text body | X1, XT1, XT2, XS1 |
+| XT4 | Opus | The UI part runner: a hidden renderer with `sandbox: true`, no Node, the port bridge only, CSP `connect-src 'none'` with `'wasm-unsafe-eval'`; one Worker per `ui` part with its port to the broker; a Worker terminated alone, the runner restarted under the restart rule; `std` provided to Workers | `main/extensions/uiRunner.ts`, `src/extensionUiRunner/*` | Electron: a `ui` part answering a call; `fetch` and `require` failing in it; a hung Worker terminated; a `.wasm` module loaded | XT3 |
+| XT5 | Sonnet | Commands: one `defineEx` per extension from its manifest (`Registry.with`), subcommand completion, the command with no subcommand, palette entries | `page/extensionCommands.ts`, `model/commands.ts` | `:Name sub args`; `:Name` alone; completion; a part not activated yet being activated | XT3 |
+| XT6 | Opus | The page renderer and its placements: the pure key model, the tree diff, a `list` drawn; `editor` placement (`kind: "page"` in the session and its persistence, `:ext open`, routing before the engine, FT1's way) and `side` placement (a right-area tab of `model/sideArea.ts` from the manifest, its title, badge and `Cmd+Q` chord checked free, the keys of a page with no Editor around it); `onDidShow`/`onDidHide`, `reveal` | `session/*`, `page/extensionPage/{model,Page}.ts*`, `page/main.tsx`, `model/sideArea.ts`, `shell/side/*`, `main/shell/chords.ts` | keys on the model; persistence; Electron: a page in a split, `CTRL-W` out and back; a side tab by its chord, its badge | XT3 |
+| XT7 | Sonnet | `list` with sections and sticky headings, `toolbar`, `empty`, row `actions` and `menu` (the quick pick), `g?` | `page/extensionPage/{List,Toolbar}.tsx` | keys and rendering | XT6 |
+| XT8 | Sonnet | `form` fields (insert-like entry and `<Esc>`), `table`, `markdown`, `text`, `badge`, `progress`, `kbd`, `split` | `page/extensionPage/{Form,Table,Split,…}.tsx` | field entry and leave; table sort | XT6 |
+| XT9 | Opus | `codeView` and `diffView` (`editor-extensions.md` "Code in a page"): declared as data, rendered by DevHub with the Editor's Monaco bundle (`monaco/load.ts`), theme and fonts in both placements (the side area's renderer loads the Editor's bundle; no iframe, no extension Monaco); `codeView` one read-only model; `diffView` inline as a synthesized model of merged lines with both numbers, the diff grounds as decorations, a mark column, threads and a composer as view zones in the UI font; `diffView` side by side over Monaco's diff editor; mouse selection copying without numbers | `page/extensionPage/{CodeView,DiffView}.tsx`, `page/extensionPage/diffModel.ts`, `monaco/load.ts`, `shell/side/*` (loading the bundle) | the merged model's lines and numbers; Electron: both views drawn in the theme in an Editor page and a side tab, a thread and a composer placed, copy without numbers | XT6 |
+| XV1 | Opus | The engine's read-only view mode: `BufferEntry.kind: "view"`, the registry subset it keeps (motions and counts, `/ ? n N * #`, `gg G`, scrolling, visual and `y`, marks and the jump list), changing commands unbound and their keys E21 unless a page action takes them, page actions layered by `Registry.with` with the free-key check and declared overrides (`g?` lists them), the cursor and visual range handed to an action in the view's lines (a `diffView`'s with both numbers and side), `CTRL-W h/l` between side-by-side models | `core/view/*`, `page/extensionPage/viewKeys.ts`, `core/testing/*` (a view harness) | each kept command in a view; a changing key's E21; an action on a free key and an override; a visual range handed over; N cursors absent (one cursor in a view) | XT9 |
+| XT10 | Sonnet | UI services and UI state: `notify`, `ask`, `input`, `pick`, `clipboard.write`/`read`, `browser.open` (http and https), `terminal.run` (machine or toolchain), `ui.active`/`onDidChangeActive` (mapped into the part's place), `ui.theme`, `workspaces.list/get` | `page/extensionUi.ts`, `main/extensions/services.ts` | each through a fake part, a `toolchain` part's paths mapped; capabilities refused | XT3 |
+| XT11 | Sonnet | Secrets, settings and storage for parts: slots mapped in settings, the value main → the broker → the part's host, `secrets.set`, per-host `secrets` grants; `ctx.storage` and `workspace.storage` (per folder and machine) kept by main; `devhub --tell extensions list\|forget\|update` | `main/extensions/{secrets,storage}.ts`, `cli/*`, `main/cli/tell/*` | a value never on a page wire or in a log; an unmapped slot's message; storage round trip per Workspace | XT3 |
+| XT12 | Sonnet | Agents, links and the Editor's open: `agents.beside`, `agents.send` (`queueInjection`, confirmed, refused with no Agent beside), `links.handleFile` (one holder, before the Editor), `editor.open(…, { at, reveal })` showing the エディタ tab beside the same Agent | `main/extensions/agents.ts`, `main/shell/externalLinks.ts`, `page/extensionEditor.ts` | a send queued and refused; a link taken and passed on; open with reveal | XT3 |
+
+### Standard library
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| XS1 | Opus | `@devhub/api`'s `std` layout, versioned with the API; `std/exec` (the Runtime's semantics in the part's place: login environment, `resolveProgram`'s search and "unavailable", argv only, line streams, cancellation, non-zero exit as an error; over `host.exec` in a `ui` part), `std/watch` (`fs.watch` else the cadence poll, settled, `HEAD` and refs), `std/log` | `packages/extension-api/std/{exec,watch,log}/*` | on Node locally and over the fake ssh: a missing program's sentence, cancellation, a settled burst, a poll where watch gives nothing | XT1 |
+| XS2 | Sonnet | `std/pages`: `list` and `tree` models (sections, grouping, single-child folders as one row, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), producing XT1's component trees | `packages/extension-api/std/pages/*` | pure tests: folding, selection kept, sort, validation | XT1 |
+| XS3 | Sonnet | `std/docker`: `ps`, `inspect`, `logs -f`, start/stop/rm, `compose` by project and service, over `std/exec`, parsing `--format json` in the pure module CW2's `main/runtime/container.ts` also imports | `packages/extension-api/std/docker/*`, `main/runtime/container.ts` (the import) | against a `docker` that is a script: each call and parse; a missing daemon's sentence | XS1, CW2 |
+| XS4 | Sonnet | `std/lsp`: typed requests and notifications to a part's declared servers, `workspace/executeCommand`, a status tracker, position conversions | `packages/extension-api/std/lsp/*` | against a fake server | XS1, LS1 |
+
+### Review (after the XT tasks above)
+
+In `statiolake/review-relay` (`editor-extensions.md`, decision 11): RR1
+in its core, RV1–RV3 in its `devhub/`, from the DevHub tag that has the
+API they need; RV4 in this repository, pinning the release and removing
+the in-tree tab. Files of RR1–RV3 are that repository's paths.
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| RR1 | Opus | The core, in `statiolake/review-relay`: vscode-review-relay's comments-only core merged back in (its `attach` boundary, `session`, `host`); the stdio boundary carrying what `devhub/` needs: a scope as diff arguments (`--branch`, `HEAD`, `X`, `--merge-base X`; the right side the work tree, `X..Y` refused), the changed files with statuses, renames' old paths and untracked files, a file's view (every line, both numbers; an unchanged file as it is), marks per diff (set, clear, clear all, a mark kept for a file that leaves the diff, viewed again when the content comes back), the changed-since view and the lines changed since (`•`), and an import of a mark with its snapshot blob (for RV4); the core prebuilt for darwin and linux, amd64 and arm64; the release workflow building `devhub-extension.tgz` beside the VSIX from the one tag | the core (`internal/*`, `cmd/`), `.github/workflows/*` | `reviewHost.test.ts`'s and `model/review.test.ts`'s cases ported to Go (cases, not code) on a real git repository; the boundary's requests; a reproducible build of `bin/` | XT1 |
+| RV1 | Opus | The `machine` part: the core of the machine's platform run from the extension's directory over its boundary, the scope's files, views and marks from it, following the folder and `HEAD` with `std/watch` while the page is shown, asking the core again; state in `workspace.storage` | `devhub/{manifest.json,src/machine/*}` | through `@devhub/api`'s test host at the pinned DevHub tag, on a real git repository, locally and over the fake ssh; the purity test (`@devhub/api` only) | RR1, XT2, XT3, XT11, XS1 |
+| RV2 | Opus | The `ui` part: the page in the `side` placement (title, chord `R`, the badge of files still to view), toolbar (scope, revision with recent ones, counts, the base the core chose), the file list as tree or paths (`std/pages`), the file through `diffView` inline (the base or snapshot against the work tree, `•` marks, `s`; `codeView` for an unchanged file), comments pending and single on the line or a visual range, questions, submit, sending with `agents.send`; the keys of `review.md` "Keys" in the list, and in the file the map of `editor-extensions.md`'s decision 12 over read-only Vim | `devhub/src/ui/*` | `reviewTab.test.tsx`'s cases ported; Electron (DevHub's, at the pinned tag): the tab by `Cmd+Q Cmd+R`, a comment sent to a fake Agent | RV1, XT4, XT6, XT7, XT8, XT9, XV1, XT10, XT12, XS2 |
+| RV3 | Sonnet | Two-way navigation: `e`, and `<CR>`/`o` on a hunk or file row, open the Editor at the line beside the same Agent; `:Review` and `Cmd+Q Cmd+R` in the Editor open the review of the current file at the cursor's line; positions kept both ways; file links beside the Workspace's Agents into the review (`links.handleFile`); then a release of `statiolake/review-relay` | `devhub/src/ui/navigate.ts`, `devhub/manifest.json` | each direction through fakes; positions kept; Electron: Editor → review → Editor at the same lines | RV2, XT5, XT12 |
+| RV4 | Opus | The switch, in DevHub: pin that release in `extensions/bundled.json` (tag, sha256) and test it in DevHub's suite (an Electron test of the bundled extension: the tab, a comment sent); remove the in-tree tab (`shell/side/ReviewTab.tsx`, `main/review/*`, what is left of `model/review.ts`, the side IPC and preload pieces, `SideTab`'s `"review"`); convert `<userData>/review.json` into the extension's Workspace storage once and delete it, its marks and the snapshots under `refs/devhub-review/<id>` handed to the core's import (then `git update-ref -d`); move `review_comment`, `review_submitted`, `review_question` from `[orchestrator.texts]` to the extension's settings with a diagnostic for the old keys; rewrite `review.md` for the extension | the files named, `extensions/bundled.json`, `model/config.ts`, `model/injectedTexts.ts`, `main/orchestrator/workerMessages.ts`, `docs/review.md`, `docs/settings.md` | the conversion of a `review.json` and its marks; the old keys' diagnostic; no reference to the removed files left | RV3 |
+
+### Extensions: the rest (after RV)
+
+| Id | Model | Scope | Files | Tests | Needs |
+| --- | --- | --- | --- | --- | --- |
+| XT13 | Sonnet | `chart` (line and scatter, axes, legend) by the dataviz rules and DevHub's palette | `page/extensionPage/Chart.tsx` | rendering from series | XT6 |
+| XT14 | Opus | Web frames: `devhub-frame:` in main asking the page, the page asking the serving part over the mesh, the sandbox and CSP, the frame script (theme variables, `post`/`onMessage`, `<C-w>` and `<Esc><Esc>` back) | `main/shell/framesProtocol.ts`, `page/extensionPage/Frame.tsx`, `src/extensionHost/frames.ts` | Electron: a frame from a part's directory on a fake host, keys out of it, no network | XT6 |
+| XT15 | Opus | The rest of the Editor API: `documents`, `read`, `edit` (versions, one undo step, E21), `onDidChange`, `decorations` (roles), `diagnostics` (joined with LS2's), `listBuffer` with `append`/`follow`, files named in the part's place | `page/extensionEditor.ts`, `session/*` (list append) | each method through a fake part; a version refused; follow | XT3, LS2 |
+| XT16 | Sonnet | `workspaces.attach`: `attachContainer` (CW3) through the broker, granted at approval to a local part (the Docker extension's `ui` part), by a per-host grant to a remote one | `main/extensions/services.ts` | attach through a fake part; a remote part refused without the grant | XT10, CW3 |
+| LS14 | Opus | A `ui` part's server: the LSP client in the UI host on this Mac, started by DevHub from the manifest (approval as `host.exec`), `doc/*` from every Editor page over its port, URIs the machine's paths with no `PathMap`, merged by X4 | `src/extensionHost/lsp/*`, `page/hosts.ts` | a fake server in the UI host fed by two Editor pages; an SSH Workspace's paths passed unchanged | LS1, XT3 |
+
+### Copilot
+
+| Id | Model | Scope | Files | Tests | Needs | Repo |
+| --- | --- | --- | --- | --- | --- | --- |
+| CP1 | Opus | Ghost text in DevHub: `InsertContext.inline` over `inlineCompletion` providers, Monaco's inline completions driven by commands, one cursor only, the debounce, `<Tab> <D-Right> <M-]> <M-[> <D-]> <D-[> <C-]>`, `didShow`/`didPartiallyAccept`/accept command hooks for the provider, cancel on move and mode, `.` logging the text | `insert/inline.ts`, `page/inline.ts`, `monaco/load.ts` | `.` after accepting; partial accept length; cancel; Electron: ghost text drawn in the theme | LS1, XM | |
+| CP2 | Sonnet | The extension (`editor-extensions.md` "Copilot"): one `ui` part declaring the server (the pinned npm `dist/` vendored under `server/`, run on Electron as Node by LS14; the master's decision 2), initialize options, `didChangeConfiguration`, `didFocus`, status, sign-in and out on its page, `showMessageRequest`, `:Copilot`; check and record in `editor-extensions.md` whether the server reads `workspaceFolders` and that an absent folder (an SSH Workspace's) costs no error | the new repository | a fake server answering the README's messages; the real server with a folder absent on the Mac | CP1, LS14, XT7, XT11, XS4 | statiolake/copilot.devhub (new) |
+
+### Re-made extensions (after Review)
+
+Docker is one repository of its own, its logic written again on the
+standard library with `statiolake/vscode-docker-container` read as a
+reference only. Pahcer shares its logic core: `statiolake/pahcer-ui`, renamed
+from `statiolake/vscode-pahcer-ui`, holds `core/`, `vscode/` and `devhub/`.
+
+| Id | Model | Scope | Needs | Repo |
+| --- | --- | --- | --- | --- |
+| DK1 | Sonnet | The new repository: `@devhub/api` at a DevHub tag, the bundle with `@devhub/api` external, the release workflow building `devhub-extension.tgz`; a `machine` part listing and acting on the machine's Docker through `std/docker` (reimplementing what `vscode-docker-container`'s `dockerCli.ts`, `busy.ts`, `resources.ts`, `refreshScheduler.ts` and `tree.ts` do, read as a reference) | RV4, XS3 | statiolake/docker.devhub (new) |
+| DK2 | Sonnet | A `ui` part drawing the page of `editor-extensions.md` "Docker Containers" with `std/pages` (sections, rows, actions, menus, asks) | DK1, XT7, XT10, XS2 | statiolake/docker.devhub |
+| DK3 | Sonnet | Logs (`listBuffer` with follow), Execute Bash (`terminal.run`), Use as This Workspace's Container (`attachContainer`), copy name; a README in `docker-container.devhub` pointing here, for the master to archive it | DK2, XT15, XT16 | statiolake/docker.devhub |
+| PH1 | Sonnet | The master (or this task, given the rights) renames `statiolake/vscode-pahcer-ui` to `statiolake/pahcer-ui`. Then a pnpm workspace: ports for `pahcerAdapter.ts` (`TaskRunner`) and `gitAdapter.ts` (`UiPort`, `DiffPort`), `core/` without `vscode`, `vscode/` the VS Code extension through them, working, its tests unchanged, the VSIX released as before | RV4 | statiolake/pahcer-ui |
+| PH2 | Sonnet | `devhub/` on the standard library: the ports implemented with `std/exec` and `std/watch`, a `toolchain` part (`pahcer run` through `terminal.run`, results), a `ui` part with the page (init, run options form, results list by execution or seed, sort, comments, open files, diff as a `listBuffer`) with `std/pages`, the release workflow building `devhub-extension.tgz` beside the VSIX from one tag | PH1, XT7, XT8, XT10, XT15, XS1, XS2 | statiolake/pahcer-ui |
+| PH3 | Sonnet | The comparison as a `chart` in a `split`, from the core's aggregator and expressions | PH2, XT13 | statiolake/pahcer-ui |
+| PH4 | Sonnet | The visualizer as a `frame`: `frame.serve(".pahcer-ui/visualizer")`, seed and files by `frame.post` | PH2, XT14 | statiolake/pahcer-ui |
+
+### Last (phase 2)
+
+- **ST2** (Sonnet): a visual-stability scenario, `editor-lsp`. It covers a
+  float opening and closing, the completion menu, ghost text appearing and
+  accepted, and a page's list updating at its poll, with no intermediate
+  frame, and the Review tab's `diffView` refreshing as a file changes.
+  Needs LS4, LS10, CP1, XT7, RV2.
+- **QA2** (on a Mac): IME composition with the completion menu and ghost
+  text, `<D-]>` and `<D-Right>`, Copilot sign-in, a Workspace on an SSH
+  host with a container (servers in it, a container file, `:!` there and
+  `:machine !` on the host), Copilot's ghost text in that SSH Workspace
+  with no token on the host, and the Review extension on it (a comment
+  sent, `e` to the Editor and `:Review` back at the same lines). Needs
+  everything above.

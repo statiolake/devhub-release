@@ -16,6 +16,13 @@
  * the first.
  */
 
+import type { RuntimeId } from "../../model/domain.js";
+import {
+	TRUST_CHANNELS,
+	type TrustFolderListingWire,
+	type TrustGrantWire,
+	type TrustMachineWire,
+} from "../../ipc/trust.js";
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
 import { describeFailure } from "../../model/describeFailure.js";
@@ -82,8 +89,32 @@ interface SettingsHost {
 	readonly themes?: SettingsThemesHost;
 	/** The Projects' lanes, for the quiet-lane picker. */
 	quietLaneOptions?(): QuietLaneOptionsWire;
+	/** Workspace trust's remembered decisions (`agent/folderTrust.ts`). */
+	readonly trust?: SettingsTrustHost;
 	/** Whether Claude's API key is registered: yes or no, never the key; undefined: none named. */
 	claudeApiKeyRegistered?(): boolean | undefined;
+}
+
+export interface SettingsTrustHost {
+	grants(): readonly TrustGrantWire[];
+	/** Throws for an id that is not remembered. */
+	revoke(id: string): void;
+	onChanged(listener: () => void): () => void;
+	/** Where a parent grant can be added. */
+	machines(): readonly TrustMachineWire[];
+	/** A folder of a machine and its subfolders, for the folder picker. */
+	browse(
+		machine: RuntimeId,
+		path: string | undefined,
+	): Promise<TrustFolderListingWire>;
+	/** Trust everything under a folder of a machine. */
+	trustParent(machine: RuntimeId, path: string): Promise<void>;
+}
+
+function requireTrust(): SettingsTrustHost {
+	const trust = requireHost().trust;
+	if (!trust) throw new Error("workspace trust is not available here");
+	return trust;
 }
 
 export interface SettingsThemesHost {
@@ -107,6 +138,12 @@ const sessionId = randomUUID();
 export function installSettingsWindow(next: SettingsHost): void {
 	host = next;
 	registerIpc();
+	// What is trusted changes under the window (an Agent's question
+	// answered, a migration settled): an open Trust screen is told.
+	next.trust?.onChanged(() => {
+		if (!window || window.isDestroyed()) return;
+		window.webContents.send(TRUST_CHANNELS.changed, next.trust?.grants());
+	});
 }
 
 function requireHost(): SettingsHost {
@@ -255,6 +292,8 @@ function toWireConfig(config: Config): SettingsConfigWire {
 		},
 		editor: { options: { ...config.editor.options } },
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
+		browser: { mode: config.browser.mode },
+		web: { ...config.web },
 		claude: { ...config.claude },
 		keybindings: {
 			prefix: config.keybindings.prefix,
@@ -433,6 +472,8 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		},
 		editor: { options: { ...wire.editor.options } },
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
+		browser: { mode: wire.browser.mode },
+		web: { ...wire.web },
 		claude: { ...wire.claude },
 		keybindings: {
 			prefix: wire.keybindings.prefix,
@@ -745,6 +786,36 @@ function registerIpc(): void {
 				kind: "unavailable",
 				reason: "DevHub reads no Projects here.",
 			},
+	);
+	handle(TRUST_CHANNELS.list, () => requireTrust().grants());
+	handle(TRUST_CHANNELS.revoke, (_event, id: unknown) => {
+		if (typeof id !== "string") {
+			throw new Error("revoking trust takes the decision's id");
+		}
+		const trust = requireTrust();
+		trust.revoke(id);
+		return trust.grants();
+	});
+	handle(TRUST_CHANNELS.machines, () => requireTrust().machines());
+	handle(TRUST_CHANNELS.browse, (_event, machine: unknown, path: unknown) => {
+		if (
+			typeof machine !== "string" ||
+			!(path === undefined || typeof path === "string")
+		) {
+			throw new Error("browsing a machine takes the machine and a path");
+		}
+		return requireTrust().browse(machine as RuntimeId, path);
+	});
+	handle(
+		TRUST_CHANNELS.trustParent,
+		async (_event, machine: unknown, path: unknown) => {
+			if (typeof machine !== "string" || typeof path !== "string") {
+				throw new Error("trusting a folder takes the machine and its path");
+			}
+			const trust = requireTrust();
+			await trust.trustParent(machine as RuntimeId, path);
+			return trust.grants();
+		},
 	);
 	handle(SETTINGS_CHANNELS.previewThemes, () => {
 		requireThemes().preview();

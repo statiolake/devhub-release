@@ -41,6 +41,7 @@
  * content instead of echoing it.
  */
 
+import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
@@ -374,6 +375,8 @@ export abstract class RemoteShellRuntime {
 	abstract readonly id: RuntimeId;
 	abstract readonly where: string;
 	abstract readonly cadence: RuntimeCadence;
+	/** A machine is its own toolchain: the identity (`Runtime.paths`). */
+	readonly paths = IDENTITY_PATH_MAP;
 	abstract reading(): RuntimeReading;
 	abstract resumed(): void;
 	abstract spawnPty(request: PtyRequest): Pty;

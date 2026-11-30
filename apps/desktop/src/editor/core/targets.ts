@@ -18,7 +18,7 @@
 import type { Lines } from "./buffer";
 import type { MotionType, OperatorTarget, TypedRange } from "./context";
 import type { Forced } from "./parser";
-import { cellWidth, colOfVcol, graphemes, nextGrapheme, vcolOf } from "./text";
+import { cellWidth, colOfVcol, nextGrapheme, vcolOf } from "./text";
 import type { Pos, Range } from "./types";
 import { comparePos, rangeEnd, rangeStart } from "./types";
 
@@ -64,7 +64,10 @@ export function cellSpan(
 ): { start: number; end: number } {
   const text = lines.getLineContent(p.lineNumber);
   const start = vcolOf(text, p.column - 1, tabSize);
-  const g = graphemes(text.slice(p.column - 1))[0]?.text;
+  const g =
+    p.column - 1 < text.length
+      ? text.slice(p.column - 1, nextGrapheme(text, p.column - 1))
+      : undefined;
   const width =
     g === undefined
       ? 1

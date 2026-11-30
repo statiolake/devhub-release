@@ -125,6 +125,7 @@ export type DeliveryKind =
 	| "devhub.init"
 	| "human.answered"
 	| "human.new_request"
+	| "human.instruction"
 	| "human.manage_agent"
 	| "human.unmanage_agent"
 	| "timer.elapsed"
@@ -136,6 +137,7 @@ export type DeliveryKind =
 export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
 	"human.answered": "by_person",
 	"human.new_request": "by_person",
+	"human.instruction": "by_person",
 	"human.manage_agent": "by_person",
 	"human.unmanage_agent": "by_person",
 	"timer.elapsed": "on_time",
@@ -154,6 +156,7 @@ export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 		case "devhub.init":
 		case "human.answered":
 		case "human.new_request":
+		case "human.instruction":
 		case "human.manage_agent":
 		case "human.unmanage_agent":
 		case "task.needs_handling":

@@ -320,6 +320,54 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
+    header: "[browser]",
+    keys: [
+      {
+        key: "browser.mode",
+        type: "string",
+        default: '"off"',
+        means:
+          'What Agents may do with the built-in browser in new Workspaces: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only) or "off". You can always open any container yourself. Each Workspace may change its own from the browser\'s tab row.',
+        example: '"secret"',
+      },
+    ],
+  },
+  {
+    header: "[web]",
+    keys: [
+      {
+        key: "web.enabled",
+        type: "bool",
+        default: "false",
+        means:
+          "Serve DevHub's page for a phone (docs/web-ui.md). A phone signs in by reading the QR code Settings → Phone shows.",
+        example: "true",
+      },
+      {
+        key: "web.host",
+        type: "string",
+        default: '"127.0.0.1"',
+        means:
+          "The address it listens on. The loopback keeps it on this machine (put it on the tailnet with `tailscale serve`); a Tailscale address (100.x) listens on the tailnet directly. Anything wider is the person's own risk.",
+        example: '"127.0.0.1"',
+      },
+      {
+        key: "web.port",
+        type: "number",
+        default: "8787",
+        means: "The port it listens on, 1 to 65535.",
+        example: "8787",
+      },
+      {
+        key: "web.url",
+        type: "string",
+        means:
+          "The address the sign-in QR code opens on the phone, e.g. the `https://<machine>.<tailnet>.ts.net` of `tailscale serve`. None: `http://<host>:<port>`.",
+        example: '"https://devbox.example.ts.net"',
+      },
+    ],
+  },
+  {
     header: "[keybindings]",
     keys: [
       {

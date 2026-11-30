@@ -126,6 +126,18 @@ export const INJECTED_TEXTS = {
     placeholders: [],
     text: "— DevHub より: 上の各ゲートを憲章「ゲートの確認係」どおりに確かめて答える。",
   },
+  instruction: {
+    about:
+      "before the master's instruction about a task, sent from its popover on the board ({TASK}, {TITLE})",
+    placeholders: ["TASK", "TITLE"],
+    text: "%{TASK}「{TITLE}」へのマスターの指示 (マスターの決定。決定ログに記録済み。エスカレーションへの答えと同じに扱う: devhub --tell task show {TASK} で今の状態を読み、指示どおりにする — 担当に伝える (agent send)、要らなくなったなら担当を止めて閉じる (完了報告を上げさせる / task drop)、計画を直す、など):",
+  },
+  instruction_copy: {
+    about:
+      "to the main leader, the master's instruction about a task that a fork handles ({TASK}, {WORDS})",
+    placeholders: ["TASK", "WORDS"],
+    text: "マスターが %{TASK} に指示した (fork が処理する。中継は要らない): 「{WORDS}」",
+  },
   fork_summaries: {
     about: "before the forks' summaries the main leader is sent",
     placeholders: [],
@@ -136,6 +148,18 @@ export const INJECTED_TEXTS = {
       "to the main leader at its start, when DevHub's version changed since its last ({FROM}, {TO})",
     placeholders: ["FROM", "TO"],
     text: 'DevHub が {FROM} から {TO} に更新された。開いている「DevHub への要望:」を読み、この版で解決したものは escalation withdraw N --note "{TO} で解決" で閉じる。',
+  },
+  issues_split: {
+    about:
+      "to the main leader once, after the tasks that linked several Issues were split into one task per Issue ({LIST}: a line each)",
+    placeholders: ["LIST"],
+    text: "DevHub の更新で、タスクがリンクできる Issue は 1 つになった。複数の Issue をリンクしていたタスクを Issue ごとのタスクに分けた (分けた側は元の前後関係と期限を写し、優先度は元のすぐ下):\n{LIST}\nそれぞれ題名を Issue に合わせて直し、依存 (task deps set)・PR とエージェントの付け先・状態 (重複なら統合して task drop) を整える。",
+  },
+  dependency_sync: {
+    about:
+      "to the main leader, once each: what the sync of the plan's dependencies with GitHub's blocked-by did or could not do ({WHAT})",
+    placeholders: ["WHAT"],
+    text: "[依存の GitHub 同期] {WHAT}。必要なら依存 (task deps set) やタスクを直す。",
   },
   cards_closed: {
     about:

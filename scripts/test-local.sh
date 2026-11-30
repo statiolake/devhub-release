@@ -101,6 +101,7 @@ TEST_WRITABLE=(
 	apps/desktop/out/test-terminal
 	apps/desktop/out/test-browser
 	apps/desktop/out/test-editor
+	apps/desktop/out/test-settings
 )
 
 prepare_test_user() {
@@ -339,7 +340,8 @@ stage_pty() {
 	(cd apps/desktop && pnpm run build:binaries) || return 1
 	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh) || return 1
 	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/editor/run-under-electron.sh)
+	(cd apps/desktop && as_test_user test/editor/run-under-electron.sh) || return 1
+	(cd apps/desktop && as_test_user test/settings/run-under-electron.sh)
 }
 
 stage_scripts() {

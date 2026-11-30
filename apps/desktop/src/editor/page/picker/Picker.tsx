@@ -532,7 +532,7 @@ function PreviewPane({
         const buffer = bufferForPath(controller.session, path);
         return buffer === undefined ? undefined : controller.modelOf(buffer);
       },
-      readFile: (path) => ports.readFile(path),
+      readFile: (path, atMost) => ports.readFile(path, atMost),
       font: controller.editorFont,
     });
     made.show(pickers.previewTarget());

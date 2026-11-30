@@ -10,17 +10,22 @@
  * and `:noh`, and the hook that draws 'hlsearch' after every input the
  * engine handled (`inputDone`: after `/foo<CR>`, `n`, an edit, a mode
  * change, `:set hls`), only when what it would draw changed (the buffer's
- * version, the pattern, the case, on or off).
+ * version, the pattern, the case, on or off, the rows on screen).
+ *
+ * The matches drawn are those on screen and one window's height above and
+ * below it (`shownLines`), as VS Code's find draws what the view shows: an
+ * edit or a scroll costs the lines on screen, not the buffer. A scroll that
+ * leaves those lines draws again (`followScroll`, the page calls it).
  *
  * `:noh` and `CTRL-L` remember the last search they switched off
  * (`switchedOff`); a search that makes a new last search (`/foo<CR>`), and
  * `n` `N`, draw again.
  */
 
-import type { Lines } from "../buffer";
+import type { Lines, TextBuffer } from "../buffer";
+import type { View } from "../view";
 import type {
   HighlightKind,
-  HookContext,
   OptionRef,
   OptionValue,
   Pos,
@@ -33,6 +38,7 @@ import { defineAction, defineEx, defineHook, defineState } from "../registry";
 import {
   findMatch,
   lastSearch,
+  matchesIn,
   patternMatchCase,
   regexError,
   searchMatchCase,
@@ -43,8 +49,11 @@ import {
 
 /** What the highlights read and draw on: every command context has it. */
 export interface HighlightHost {
-  readonly buffer: Lines;
-  readonly view: {
+  readonly buffer: Lines & Pick<TextBuffer, "id" | "getVersionId">;
+  readonly view: Pick<
+    View,
+    "visibleViewLines" | "viewLineCount" | "viewLineRange"
+  > & {
     setHighlights(kind: HighlightKind, ranges: readonly Range[]): void;
   };
   option<T extends OptionValue>(ref: OptionRef<T>): T;
@@ -66,36 +75,37 @@ export function allMatches(
   pattern: string,
   matchCase: boolean,
 ): Match[] {
-  const starts: number[] = [];
-  const parts: string[] = [];
-  let at = 0;
-  for (let l = 1; l <= lines.getLineCount(); l++) {
-    const text = lines.getLineContent(l);
-    starts.push(at);
-    parts.push(text);
-    at += text.length + 1;
-  }
-  const value = parts.join("\n");
-  const pos = (offset: number): Pos => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return { lineNumber: lo + 1, column: offset - starts[lo] + 1 };
+  return matchesIn(lines, pattern, matchCase, 1, lines.getLineCount());
+}
+
+/** Model lines, 1-based and inclusive. */
+export interface LineSpan {
+  readonly first: number;
+  readonly last: number;
+}
+
+/** The model lines on screen in the window. */
+function visibleLines(view: HighlightHost["view"]): LineSpan {
+  const { first, last } = view.visibleViewLines();
+  return {
+    first: view.viewLineRange(first).startLineNumber,
+    last: view.viewLineRange(last).endLineNumber,
   };
-  const regex = new RegExp(pattern, matchCase ? "gmu" : "gimu");
-  const out: Match[] = [];
-  for (let m = regex.exec(value); m; m = regex.exec(value)) {
-    if (m[0] === "") {
-      regex.lastIndex++;
-      continue;
-    }
-    out.push({ start: pos(m.index), end: pos(m.index + m[0].length) });
-  }
-  return out;
+}
+
+/**
+ * The model lines the highlights cover: those on screen, and one window's
+ * height of rows above and below them, so a small scroll draws nothing new.
+ */
+export function shownLines(view: HighlightHost["view"]): LineSpan {
+  const { first, last } = view.visibleViewLines();
+  const rows = Math.max(1, last - first + 1);
+  const top = Math.max(1, first - rows);
+  const bottom = Math.min(view.viewLineCount(), last + rows);
+  return {
+    first: view.viewLineRange(top).startLineNumber,
+    last: view.viewLineRange(bottom).endLineNumber,
+  };
 }
 
 function matchCaseOf(host: HighlightHost, pattern: string): boolean {
@@ -116,31 +126,39 @@ function rangeOf(match: Match): Range {
 }
 
 /**
- * The ranges 'hlsearch' draws: every match of the last search, or none
- * when the option is off, there is no last search, it does not compile, or
- * `:noh` switched it off.
+ * The ranges 'hlsearch' draws: every match of the last search on `lines`
+ * (the lines shown, `shownLines`, by default), or none when the option is
+ * off, there is no last search, it does not compile, or `:noh` switched it
+ * off.
  */
-export function searchHighlights(host: HighlightHost): Range[] {
+export function searchHighlights(
+  host: HighlightHost,
+  lines: LineSpan = shownLines(host.view),
+): Range[] {
   const last = host.get(lastSearch);
   if (!host.option(hlsearch) || last === undefined) return [];
   if (host.get(switchedOff) === last) return [];
   if (last.pattern === "" || regexError(last.pattern) !== undefined) return [];
-  return allMatches(
+  return matchesIn(
     host.buffer,
     last.pattern,
     searchMatchCase(last, host.option(ignorecase), host.option(smartcase)),
+    lines.first,
+    lines.last,
   ).map(rangeOf);
 }
 
-/** What the `"search"` highlights were drawn for last (`drawnFor`), or `undefined` when unknown. */
-const drawn = defineState<string | undefined>({
+/** What the `"search"` highlights were drawn for last (`drawnFor`) and on which lines, or `undefined` when unknown. */
+const drawn = defineState<
+  { readonly key: string; readonly lines: LineSpan } | undefined
+>({
   id: "highlight.drawn",
   scope: "engine",
   init: () => undefined,
 });
 
-/** What 'hlsearch' would draw depends on, as one key. */
-function drawnFor(host: HookContext): string {
+/** What 'hlsearch' would draw depends on, as one key (the lines aside). */
+function drawnFor(host: HighlightHost): string {
   const last = host.get(lastSearch);
   const on =
     host.option(hlsearch) &&
@@ -161,17 +179,36 @@ export function refreshHighlights(host: HighlightHost): void {
   host.set?.(drawn, undefined);
 }
 
+/**
+ * Draw 'hlsearch' when what it shows changed: the key, or the lines on
+ * screen are no longer all among the lines drawn.
+ */
+function drawIfChanged(host: HighlightHost): void {
+  const key = drawnFor(host);
+  const was = host.get(drawn);
+  if (was?.key === key) {
+    if (key === "off") return;
+    const now = visibleLines(host.view);
+    if (now.first >= was.lines.first && now.last <= was.lines.last) return;
+  }
+  const lines = shownLines(host.view);
+  host.view.setHighlights("search", searchHighlights(host, lines));
+  host.set?.(drawn, { key, lines });
+}
+
 /** After every input the engine handled: draw 'hlsearch' when what it shows changed. */
 export const drawHighlights = defineHook({
   id: "drawHighlights",
   on: "inputDone",
   run(ctx) {
-    const key = drawnFor(ctx);
-    if (ctx.get(drawn) === key) return;
-    ctx.view.setHighlights("search", searchHighlights(ctx));
-    ctx.set(drawn, key);
+    drawIfChanged(ctx);
   },
 });
+
+/** The window scrolled (the wheel, a click): draw 'hlsearch' for the lines now on screen, if they were not drawn. */
+export function followScroll(host: HighlightHost): void {
+  drawIfChanged(host);
+}
 
 /**
  * What 'incsearch' shows for the command line `text` typed after `/`
@@ -198,9 +235,28 @@ export function incsearchPreview(
     host.option(wrapscan),
   );
   if (found === undefined) return undefined;
+  // The others where the view will be: around the match it scrolls to.
+  const at = found.match.start.lineNumber;
+  const shown = shownLines(host.view);
+  const lines =
+    at >= shown.first && at <= shown.last
+      ? shown
+      : {
+          first: Math.max(1, at - (shown.last - shown.first)),
+          last: Math.min(
+            host.buffer.getLineCount(),
+            at + (shown.last - shown.first),
+          ),
+        };
   return {
     current: rangeOf(found.match),
-    all: allMatches(host.buffer, pattern, matchCase).map(rangeOf),
+    all: matchesIn(
+      host.buffer,
+      pattern,
+      matchCase,
+      lines.first,
+      lines.last,
+    ).map(rangeOf),
   };
 }
 

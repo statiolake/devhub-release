@@ -84,7 +84,8 @@ interface Collecting {
 export interface PickerPorts {
   search(request: EditorSearchRequestWire): void;
   cancelSearch(id: number): void;
-  readFile(path: string): Promise<EditorFileReadWire>;
+  /** A file of more than `atMost` bytes is not read: it says it is large. */
+  readFile(path: string, atMost: number): Promise<EditorFileReadWire>;
 }
 
 /** Where `<CR>`, `<C-v>` and `<C-x>` open. */

@@ -87,6 +87,7 @@ export type BrowserCommand = { readonly tab?: number } & (
 			readonly index?: number;
 			readonly url?: string;
 			readonly incognito: boolean;
+			readonly container?: number;
 			readonly background: boolean;
 	  }
 	| {
@@ -670,6 +671,20 @@ export class BrowserDriver {
 		}
 		const tab = this.target(command.tab);
 		acting(tab);
+		if (tab.problem?.kind === "crashed") {
+			// No renderer to send a command to: one would wait for ever.
+			// Said, with the one verb that brings it back.
+			const reason = tab.problem.reason;
+			if (command.verb !== "reload")
+				throw new Error(
+					`the page in this tab crashed (${reason}) and shows nothing: 'reload' brings it back.`,
+				);
+			tab.contents.reload();
+			return {
+				message: `### Result\nReloading the tab's page, which had crashed (${reason}). Take a new snapshot once it has loaded ('wait-for').`,
+				data: { reloaded: true, crashed: reason },
+			};
+		}
 		const { client, dialog } = await this.log(tab).then((log) => ({
 			client: log.client,
 			dialog: log.dialog,
@@ -1027,6 +1042,7 @@ export class BrowserDriver {
 					command.background,
 					caller,
 					acting,
+					command.container,
 				);
 			case "select": {
 				const tab = this.target(command.index ?? command.tab);
@@ -1051,6 +1067,7 @@ export class BrowserDriver {
 		background: boolean,
 		caller: DriverCaller,
 		acting: (tab: BrowserTab) => void,
+		container?: number,
 	): Promise<DriverAnswer> {
 		if (!agentNavigable(url))
 			throw new Error(
@@ -1061,14 +1078,15 @@ export class BrowserDriver {
 		const tab = await this.browser.openTab(url, {
 			activate: !background,
 			incognito,
+			...(container === undefined ? {} : { container }),
 			actor: caller.agentName,
 		});
 		this.current = tab.id;
 		acting(tab);
 		return this.answer(
 			tab,
-			`Opened ${incognito ? "an incognito tab" : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
-			{ incognito },
+			`Opened ${tab.incognito ? `a tab in secret container ${String(tab.container)}` : "a tab"} (${String(this.browser.tabs().indexOf(tab))}) at ${url}.`,
+			{ incognito: tab.incognito, container: tab.container },
 		);
 	}
 
@@ -1081,6 +1099,7 @@ export class BrowserDriver {
 			current: tab.id === this.current,
 			inFront: tab === active,
 			incognito: tab.incognito,
+			container: tab.container,
 		}));
 		return {
 			message: `### Result\n${lead === undefined ? "" : `${lead}\n`}### Open tabs\n${
@@ -1089,7 +1108,7 @@ export class BrowserDriver {
 					: tabs
 							.map(
 								(one) =>
-									`- ${String(one.index)}:${one.current ? " (current)" : ""}${one.inFront ? " (in front)" : ""}${one.incognito ? " (incognito)" : ""} [${one.title}] (${one.url})`,
+									`- ${String(one.index)}:${one.current ? " (current)" : ""}${one.inFront ? " (in front)" : ""}${one.incognito ? ` (secret ${String(one.container)})` : ""} [${one.title}] (${one.url})`,
 							)
 							.join("\n")
 			}`,

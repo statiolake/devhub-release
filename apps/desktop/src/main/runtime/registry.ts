@@ -18,12 +18,13 @@
 import {
 	sshHost,
 	workspaceRoot,
+	type ContainerAttachment,
 	type RequestedLocation,
 	type WorkspaceLocation,
 	type WorkspaceRoot,
 } from "../../model/domain.js";
 import { LocalRuntime } from "./local.js";
-import type { Runtime, RuntimeId } from "./runtime.js";
+import type { Runtime, RuntimeId, ToolchainRuntime } from "./runtime.js";
 import { chooseControlDirectory, SshRuntime } from "./ssh.js";
 import type { ToolDelivery } from "./toolDelivery.js";
 
@@ -161,6 +162,33 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 			return runtime;
 		}
 	}
+}
+
+/**
+ * The runtime a Workspace's toolchain runs on: its language servers, `:!`,
+ * builds and `toolchain` extension parts (`docs/container-workspaces.md`,
+ * "The toolchain runtime").
+ *
+ * With no container attached it is the machine's runtime itself —
+ * `runtimeFor(location)`, the same object, whose `paths` is the identity.
+ * With one, it is that container's toolchain, composed on the machine's
+ * runtime; it is a promise because which container that is is a `docker ps`
+ * on the machine away, and a rebuilt container (a new id) is a new toolchain.
+ *
+ * Structural rather than a `Workspace`, so that a snapshot or a test can ask.
+ * A container is never answered with the machine: a build meant for the
+ * container must not quietly run beside it.
+ */
+export async function toolchainFor(workspace: {
+	readonly location: WorkspaceLocation;
+	readonly container?: ContainerAttachment | undefined;
+}): Promise<ToolchainRuntime> {
+	const machine = runtimeFor(workspace.location);
+	if (workspace.container === undefined) return machine;
+	// CW2's `ContainerToolchain` answers here.
+	throw new Error(
+		`this DevHub cannot run a toolchain in a container yet${machine.where}`,
+	);
 }
 
 /**

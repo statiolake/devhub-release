@@ -119,7 +119,8 @@ async function start(): Promise<void> {
       bridge.cancelShell(id);
     },
     listDirectory: (path) => bridge.listEditorDirectory(path),
-    readFile: (path) => bridge.readEditorFile(path),
+    readFile: (path, large) => bridge.readEditorFile(path, large),
+    ask: (request) => bridge.askEditor(request),
     writeFile: (request) => bridge.writeEditorFile(request),
     watchFiles: (paths) => {
       bridge.watchEditorFiles(paths);
@@ -127,8 +128,11 @@ async function start(): Promise<void> {
     tellModified: (names) => {
       bridge.tellEditorModified(names);
     },
-    saveHotExit: (buffers) => {
-      bridge.saveEditorHotExit(buffers);
+    backup: (backup) => {
+      bridge.backupEditorBuffer(backup);
+    },
+    discardBackup: (number) => {
+      bridge.discardEditorBackup(number);
     },
   });
   started = controller;
@@ -163,13 +167,20 @@ async function start(): Promise<void> {
     cancelSearch: (id) => {
       bridge.cancelEditorSearch(id);
     },
-    readFile: (path) => bridge.readEditorFile(path),
+    readFile: (path, atMost) => bridge.readEditorFile(path, false, atMost),
   };
   const pickers = new Pickers(controller, pickerPorts);
   bridge.onEditorSearch((event) => {
     pickers.searchEvent(event);
   });
   controller.keysElsewhere = () => tree.focused || pickers.open;
+  // Whoever has the keys draws the filled caret (`controller.syncActive`).
+  tree.subscribe(() => {
+    controller.syncActive();
+  });
+  pickers.subscribe(() => {
+    controller.syncActive();
+  });
   bridge.onEditorFileChanged((change) => {
     controller.fileChanged(change);
   });

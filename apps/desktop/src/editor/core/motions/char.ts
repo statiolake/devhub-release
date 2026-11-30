@@ -21,12 +21,20 @@ import { isVisual } from "../cursors";
 import { positionAtWantX } from "../change";
 import { defineMotion } from "../registry";
 import { whichwrap } from "../options/m1";
-import { graphemes, lastGraphemeStart } from "../text";
+import { graphemeStart, lastGraphemeStart, nextGrapheme } from "../text";
 import type { Cursor, Pos } from "../types";
 
-/** The start of each grapheme of the line, in order (UTF-16 columns, 1-based). */
-function columns(text: string): number[] {
-  return graphemes(text).map((g) => g.index + 1);
+/** The column of the grapheme before `column` on the line (1-based), or `undefined` at its start. */
+function columnBefore(text: string, column: number): number | undefined {
+  if (column <= 1 || text.length === 0) return undefined;
+  return graphemeStart(text, Math.min(column - 2, text.length - 1)) + 1;
+}
+
+/** The column of the grapheme after the one at `column` (1-based), or `undefined` past the last. */
+function columnAfter(text: string, column: number): number | undefined {
+  if (column - 1 >= text.length) return undefined;
+  const next = nextGrapheme(text, column - 1);
+  return next < text.length ? next + 1 : undefined;
 }
 
 /** Whether 'whichwrap' holds the flag. */
@@ -56,11 +64,9 @@ export function stepLeft(
   let moved = false;
   let noExclusiveAdjust = false;
   for (let n = 0; n < count; n++) {
-    const before = columns(ctx.buffer.getLineContent(lineNumber)).filter(
-      (c) => c < column,
-    );
-    if (before.length > 0) {
-      column = before[before.length - 1];
+    const before = columnBefore(ctx.buffer.getLineContent(lineNumber), column);
+    if (before !== undefined) {
+      column = before;
     } else if (wrap && lineNumber > 1) {
       lineNumber--;
       const text = ctx.buffer.getLineContent(lineNumber);
@@ -98,11 +104,9 @@ export function stepRight(
   let moved = false;
   for (let n = 0; n < count; n++) {
     const text = ctx.buffer.getLineContent(lineNumber);
-    const stops = [
-      ...columns(text),
-      ...(lineEndStops ? [text.length + 1] : []),
-    ];
-    const next = stops.find((c) => c > column);
+    const next =
+      columnAfter(text, column) ??
+      (lineEndStops && column < text.length + 1 ? text.length + 1 : undefined);
     if (next !== undefined) {
       column = next;
     } else if (wrap && lineNumber < ctx.buffer.getLineCount()) {
