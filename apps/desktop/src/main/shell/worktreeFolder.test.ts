@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NamedFailure } from "../../model/wire.js";
 import { localRuntime } from "../runtime/registry.js";
 import { runGit, type GitCommand } from "./git.js";
+import { skipUnlessHeld } from "../../model/testScratch.js";
 import {
 	disposeWorktreeFolder,
 	folderIsDirectory,
@@ -126,7 +127,8 @@ describe("what a folder says about itself", () => {
 });
 
 describe("a folder that cannot be read", () => {
-	it("is not reported as a folder that is gone", async () => {
+	it("is not reported as a folder that is gone", async (context) => {
+		skipUnlessHeld(context);
 		const path = await addWorktree("feature");
 		locked = parent;
 		await chmod(parent, 0o000);
@@ -140,7 +142,8 @@ describe("a folder that cannot be read", () => {
 		);
 	});
 
-	it("names the path it could not read", async () => {
+	it("names the path it could not read", async (context) => {
+		skipUnlessHeld(context);
 		const path = await addWorktree("feature");
 		locked = parent;
 		await chmod(parent, 0o000);
@@ -151,7 +154,8 @@ describe("a folder that cannot be read", () => {
 		);
 	});
 
-	it("is `root_inaccessible` to a workbench open, not `root_missing`", async () => {
+	it("is `root_inaccessible` to a workbench open, not `root_missing`", async (context) => {
+		skipUnlessHeld(context);
 		const path = await addWorktree("feature");
 		locked = parent;
 		await chmod(parent, 0o000);
@@ -202,7 +206,8 @@ describe("disposing of a worktree", () => {
 		expect(await listedWorktrees()).not.toContain(path);
 	});
 
-	it("fails, and deletes nothing, when the folder cannot be read", async () => {
+	it("fails, and deletes nothing, when the folder cannot be read", async (context) => {
+		skipUnlessHeld(context);
 		// The bug this exists for: `stat` failing with EACCES used to read as
 		// "the folder is already gone", so the disposal pruned git's record and
 		// reported success, leaving a folder full of work that nothing in git
@@ -248,7 +253,8 @@ describe("disposing of a worktree", () => {
 		expect(await readFile(join(stranger, "keep.txt"), "utf8")).toBe("mine\n");
 	});
 
-	it("still disposes of the worktree on a retry after a failure", async () => {
+	it("still disposes of the worktree on a retry after a failure", async (context) => {
+		skipUnlessHeld(context);
 		const path = await addWorktree("feature");
 		await writeFile(join(path, "scratch.txt"), "unsaved\n");
 		locked = parent;

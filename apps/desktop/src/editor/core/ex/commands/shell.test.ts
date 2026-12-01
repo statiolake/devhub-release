@@ -11,6 +11,7 @@ import { vim, type Vim } from "../../testing/vim";
 import {
   expandShellBang,
   expandShellPercent,
+  shell,
   readFromShell,
   readShellCommand,
   writeShellCommand,
@@ -58,6 +59,7 @@ const read = defineEx({
   range: true,
   zero: true,
   bang: true,
+  machine: true,
   args: "raw",
   run(ctx, command) {
     const cmd = readShellCommand(command);
@@ -70,6 +72,7 @@ const write = defineEx({
   abbrev: "w",
   range: true,
   bang: true,
+  machine: true,
   args: "raw",
   run(ctx, command) {
     const cmd = writeShellCommand(command);
@@ -79,7 +82,7 @@ const write = defineEx({
 });
 
 function shellVim(notation: string): { v: Vim; sh: FakeShell } {
-  const v = vim(notation, { entries: [read, write] });
+  const v = vim(notation, { entries: [shell, read, write] });
   const sh = new FakeShell();
   Object.assign(v.services as object, { shell: sh });
   return { v, sh };
@@ -104,14 +107,63 @@ describe("expansion", () => {
       expandShellPercent("wc -l % %:h %:t %:r %:e %:p %:p:h \\%", ctx),
     ).toEqual({
       cmd: "wc -l src/a.test.ts src a.test.ts src/a.test ts /ws/src/a.test.ts /ws/src %",
+      // the two absolute ones, for the toolchain to rename
+      paths: [
+        { start: 48, end: 65 },
+        { start: 66, end: 73 },
+      ],
     });
     expect(
       expandShellPercent("cat %", { cwd: "/ws", current: "/etc/hosts" }),
-    ).toEqual({ cmd: "cat /etc/hosts" });
+    ).toEqual({ cmd: "cat /etc/hosts", paths: [{ start: 4, end: 14 }] });
     expect(
       expandShellPercent("ls %:h", { cwd: "/ws", current: "/ws/a.ts" }),
     ).toEqual({ cmd: "ls ." });
     expect("error" in expandShellPercent("cat %", { cwd: "/ws" })).toBe(true);
+  });
+});
+
+describe(":machine", () => {
+  it("marks the requests of :!, a filter, :r ! and :w ! as the machine's", () => {
+    const { v, sh } = shellVim("|b\na");
+    v.keys(":machine !ls<CR>");
+    expect(sh.started[0].requests).toEqual([{ command: "ls", machine: true }]);
+    sh.answer("");
+    v.keys(":machine %!sort<CR>");
+    expect(sh.started[1].requests).toEqual([
+      { command: "sort", stdin: "b\na\n", machine: true },
+    ]);
+    sh.answer("a\nb\n");
+    v.keys(":machine r !date<CR>");
+    expect(sh.started[2].requests).toEqual([
+      { command: "date", machine: true },
+    ]);
+    sh.answer("");
+    v.keys(":machine w !wc<CR>");
+    expect(sh.started[3].requests[0]).toMatchObject({
+      command: "wc",
+      machine: true,
+    });
+    sh.answer("");
+  });
+
+  it("without it a request is the toolchain's, and `:machine` is refused before another command", () => {
+    const { v, sh } = shellVim("|a");
+    v.keys(":!ls<CR>");
+    expect(sh.started[0].requests).toEqual([{ command: "ls" }]);
+    sh.answer("");
+    v.keys(":machine d<CR>");
+    expect(said(v)).toBe("E: :machine takes only a shell command");
+    v.keys(":machine<CR>");
+    expect(said(v)).toBe("E471: Argument required");
+    expect(sh.started).toHaveLength(1);
+  });
+
+  it("refuses :machine r file and :machine w file", () => {
+    const { v, sh } = shellVim("|a");
+    // the stand-ins above throw on a file; E3's real ones say the error
+    expect(() => v.keys(":machine r file<CR>")).toThrow("a file read");
+    expect(sh.started).toHaveLength(0);
   });
 });
 

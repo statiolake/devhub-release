@@ -10,8 +10,9 @@ import { openByteStream, setStreamRunner } from "../runtime/byteStream.js";
 import { runChildHere, type ChildRun } from "../terminal/childRun.js";
 import {
 	runStreamHere,
+	type LinkPort,
+	type StreamEnds,
 	type StreamRun,
-	type StreamSink,
 } from "../terminal/streamRun.js";
 import {
 	OperationDeadline,
@@ -20,12 +21,13 @@ import {
 } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { ExecLimits } from "../runtime/runtime.js";
+import { testChannel } from "../runtime/testPorts.js";
 import {
 	processHostRunner,
 	type HostProcess,
 	type ProcessHostRunner,
 } from "./client.js";
-import type { FromHost, ToHost } from "./protocol.js";
+import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
 /** A host in this process, which can be made to exit. */
 function inProcessHost(): HostProcess & {
@@ -51,10 +53,13 @@ function inProcessHost(): HostProcess & {
 			}
 			if (message.type === "stream") {
 				const { id } = message;
-				const sink = transfer?.[0];
-				const stream = runStreamHere(message.spawn, sink);
+				const ends = streamEndsOf(
+					message.ports,
+					(transfer ?? []) as readonly LinkPort[],
+				);
+				const stream = runStreamHere(message.spawn, ends);
 				streams.set(id, stream);
-				if (sink === undefined) {
+				if (ends.sink === undefined && ends.link === undefined) {
 					void (async () => {
 						for await (const chunk of stream.stdout)
 							onMessage({ type: "stream-data", id, chunk });
@@ -192,7 +197,7 @@ describe("commands started by the process host", () => {
 function stream(
 	script: string,
 	cancel = new CancellationToken(),
-	sink?: StreamSink,
+	ends: StreamEnds = {},
 ) {
 	return openByteStream(
 		() =>
@@ -203,7 +208,7 @@ function stream(
 				env: process.env,
 			}),
 		cancel,
-		sink,
+		ends,
 	);
 }
 
@@ -246,12 +251,75 @@ describe("streams started by the process host", () => {
 		runner = processHostRunner(() => inProcessHost());
 		setStreamRunner(runner);
 		const sink = sinkKept();
-		const running = stream("printf abc", new CancellationToken(), sink);
+		const running = stream("printf abc", new CancellationToken(), { sink });
 		expect(await readAll(running.stdout)).toBe("");
 		expect(await running.ended).toMatchObject({ code: 0 });
 		expect(sink.posted.join("")).toBe("abc");
 		expect(sink.posted.at(-1)).toBeNull();
 		expect(sink.closed()).toBe(true);
+	});
+
+	it("given a source, transfer it to the host, which writes it to stdin", async () => {
+		const host = inProcessHost();
+		runner = processHostRunner(() => host);
+		setStreamRunner(runner);
+		const { near, far } = testChannel();
+		const running = stream("cat; echo eof", new CancellationToken(), {
+			source: far,
+		});
+		near.postMessage(new TextEncoder().encode("in"));
+		near.close();
+		expect(await readAll(running.stdout)).toBe("ineof\n");
+		expect(await running.ended).toMatchObject({ code: 0 });
+		expect(host.asked[0]).toMatchObject({
+			type: "stream",
+			ports: { source: 0 },
+		});
+	});
+
+	it("given a sink and a source, number each among the ports transferred", async () => {
+		const host = inProcessHost();
+		runner = processHostRunner(() => host);
+		setStreamRunner(runner);
+		const sink = sinkKept();
+		const { near, far } = testChannel();
+		const running = stream("cat", new CancellationToken(), {
+			sink,
+			source: far,
+		});
+		near.postMessage(new TextEncoder().encode("both ways"));
+		near.close();
+		expect(await running.ended).toMatchObject({ code: 0 });
+		expect(sink.posted.join("")).toBe("both ways");
+		expect(host.asked[0]).toMatchObject({ ports: { sink: 0, source: 1 } });
+	});
+
+	it("given a link, transfer its ports with the numbers the program knows them by", async () => {
+		const host = inProcessHost();
+		runner = processHostRunner(() => host);
+		setStreamRunner(runner);
+		const three = testChannel();
+		const five = testChannel();
+		// The program answers port 5 with an end-of-port frame, whatever it hears.
+		const running = stream(
+			String.raw`head -c 4 >/dev/null; printf '\000\000\000\025{"port":5,"end":true}'; cat >/dev/null`,
+			new CancellationToken(),
+			{
+				link: new Map([
+					[3, three.far],
+					[5, five.far],
+				]),
+			},
+		);
+		const fiveClosed = new Promise((resolve) =>
+			five.near.once("close", resolve),
+		);
+		five.near.postMessage("hello");
+		await fiveClosed;
+		three.near.close();
+		expect(await readAll(running.stdout)).toBe("");
+		expect(await running.ended).toMatchObject({ code: 0 });
+		expect(host.asked[0]).toMatchObject({ ports: { link: [3, 5] } });
 	});
 
 	it("are ended through the host when cancelled", async () => {
@@ -281,9 +349,57 @@ describe("streams started by the process host", () => {
 					env: {},
 				}),
 			new CancellationToken(),
+			{},
 		);
 		expect(await readAll(running.stdout)).toBe("");
 		await expect(running.ended).rejects.toMatchObject({ code: "unavailable" });
+	});
+});
+
+describe("a link's stream that ends inside a frame", () => {
+	/** A program that writes half a frame, then does `then`. */
+	function cutOff(
+		then: string,
+		cancel: CancellationToken,
+		refusal?: (end: { code: number | null }) => Error | undefined,
+	) {
+		const { far } = testChannel();
+		return openByteStream(
+			() =>
+				Promise.resolve({
+					file: "/bin/sh",
+					args: ["-c", `printf '\\000\\000\\000\\077{"po'; ${then}`],
+					cwd: undefined,
+					env: process.env,
+					...(refusal === undefined ? {} : { refusal }),
+				}),
+			cancel,
+			{ link: new Map([[1, far]]) },
+		);
+	}
+
+	it("fails for it when the program ended on its own", async () => {
+		const running = cutOff("exit 0", new CancellationToken());
+		await expect(running.ended).rejects.toThrow(/inside a link frame/u);
+	});
+
+	it("is the transport's refusal when the transport refused", async () => {
+		const running = cutOff("exit 255", new CancellationToken(), (end) =>
+			end.code === 255
+				? new Error("the host dropped the connection")
+				: undefined,
+		);
+		await expect(running.ended).rejects.toThrow(
+			"the host dropped the connection",
+		);
+	});
+
+	it("is the signal when the caller stopped it", async () => {
+		const cancel = new CancellationToken();
+		const running = cutOff("exec sleep 5", cancel);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		cancel.cancel();
+		expect(await running.ended).toMatchObject({ signal: "SIGTERM" });
 	});
 });
 

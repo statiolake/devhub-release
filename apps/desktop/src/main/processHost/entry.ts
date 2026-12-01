@@ -17,15 +17,17 @@
 import { runChildHere, type ChildRun } from "../terminal/childRun.js";
 import {
 	runStreamHere,
+	type LinkPort,
+	type StreamEnds,
 	type StreamRun,
-	type StreamSink,
 } from "../terminal/streamRun.js";
-import type { FromHost, ToHost } from "./protocol.js";
+import { streamEndsOf, type FromHost, type ToHost } from "./protocol.js";
 
 interface ParentPort {
 	on(
 		event: "message",
-		listener: (event: { data: unknown; ports?: readonly StreamSink[] }) => void,
+		/** Electron's `MessagePortMain`s: a sink, a source and a link port each. */
+		listener: (event: { data: unknown; ports?: readonly LinkPort[] }) => void,
 	): void;
 	postMessage(message: unknown): void;
 }
@@ -41,9 +43,9 @@ const say = (message: FromHost) => port.postMessage(message);
 const failureText = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);
 
-function stream(id: number, run: StreamRun, sink: StreamSink | undefined) {
+function stream(id: number, run: StreamRun, ends: StreamEnds) {
 	streams.set(id, run);
-	if (sink === undefined) {
+	if (ends.sink === undefined && ends.link === undefined) {
 		void (async () => {
 			for await (const chunk of run.stdout)
 				say({ type: "stream-data", id, chunk: new Uint8Array(chunk) });
@@ -66,12 +68,12 @@ port.on("message", ({ data, ports }) => {
 			streams.get(message.id)?.kill();
 			return;
 		case "stream": {
-			const sink = ports?.[0];
+			const given = ports ?? [];
 			try {
-				stream(message.id, runStreamHere(message.spawn, sink), sink);
+				const ends = streamEndsOf(message.ports, given);
+				stream(message.id, runStreamHere(message.spawn, ends), ends);
 			} catch (error: unknown) {
-				sink?.postMessage(null);
-				sink?.close();
+				for (const port of given) port.close();
 				say({
 					type: "stream-ended",
 					id: message.id,

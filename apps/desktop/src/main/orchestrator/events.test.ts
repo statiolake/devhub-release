@@ -500,6 +500,28 @@ describe("the dispatcher", () => {
 		expect(sent.every((one) => one.split("\n").length === 1)).toBe(true);
 	});
 
+	// A pending line past the cap was spliced out and marked `overflow`:
+	// lost for good (a worker's screening line among them, its escalation
+	// then never reached the leader).
+	it("keeps the pending lines past the cap, and sends them at the next look", () => {
+		const { dispatcher, sent, advance } = world({ mode: "off" });
+		for (let index = 0; index < MAX_DELIVERY_LINES + 3; index += 1)
+			dispatcher.dispatch({
+				type: "custom.escalation_screening",
+				text: `!${String(index + 1)} screen it`,
+			});
+		dispatcher.setMode("full");
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES);
+		expect(dispatcher.queued()).toHaveLength(3);
+		advance(0);
+		expect(sent).toHaveLength(MAX_DELIVERY_LINES + 3);
+		expect(sent.at(-1)).toContain(`!${String(MAX_DELIVERY_LINES + 3)} `);
+		expect(dispatcher.queued()).toHaveLength(0);
+		expect(
+			dispatcher.recent(200).filter((one) => one.fate === "overflow"),
+		).toHaveLength(0);
+	});
+
 	it("drops events with nobody to tell", () => {
 		const dispatcher = new EventDispatcher({
 			orchestrator: () => undefined,

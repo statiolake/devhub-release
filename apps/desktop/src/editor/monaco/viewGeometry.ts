@@ -20,6 +20,17 @@
  *
  * `positionAtX` measures the row's grapheme starts with the same call, so
  * `positionAtX(row, xOf(p))` is `p` for every grapheme start `p`.
+ *
+ * **The window is where a scroll lands, not where it is drawn.** An engine
+ * scroll animates (Monaco's smooth scroll, `MonacoView`), and the engine
+ * reads the window while it runs (a held `CTRL-D`, `H` right after `zt`).
+ * `visibleViewLines` is the rows at Monaco's *future* scroll top, the
+ * animation's target, so a command computes from where the last one put the
+ * window and two quick `CTRL-D` land exactly two half windows down. Monaco's
+ * own reveal reads the same future viewport. The measuring scroll above
+ * would end a running animation (an `Immediate` scroll cancels it): it is
+ * started again from where it was drawn to the same target, as Monaco itself
+ * does when an animation is given a new target.
  */
 
 import type { Pos, Range } from "../core/types";
@@ -36,9 +47,11 @@ interface ViewModelInternals {
   getLineCount(): number;
   getLineMinColumn(viewLine: number): number;
   getLineMaxColumn(viewLine: number): number;
-  getCompletelyVisibleViewRange(): monaco.Range;
+  getCompletelyVisibleViewRangeAtScrollTop(scrollTop: number): monaco.Range;
   readonly viewLayout: {
     getVerticalOffsetForLineNumber(viewLine: number): number;
+    /** Where the running smooth scroll ends (the current position when none runs). */
+    getFutureViewport(): { readonly top: number; readonly left: number };
   };
 }
 
@@ -47,6 +60,7 @@ interface EditorInternals {
 }
 
 const IMMEDIATE = monaco.editor.ScrollType.Immediate;
+const SMOOTH = monaco.editor.ScrollType.Smooth;
 
 export class ViewGeometry implements View {
   constructor(private readonly editor: monaco.editor.ICodeEditor) {}
@@ -123,8 +137,17 @@ export class ViewGeometry implements View {
     };
   }
 
+  /** The scroll top a running animation ends at (`getScrollTop` while none runs). */
+  targetScrollTop(): number {
+    return this.vm.viewLayout.getFutureViewport().top;
+  }
+
+  /** The rows fully visible once the window has scrolled where it is going (`targetScrollTop`). */
   visibleViewLines(): { first: number; last: number } {
-    const r = this.vm.getCompletelyVisibleViewRange();
+    const vm = this.vm;
+    const r = vm.getCompletelyVisibleViewRangeAtScrollTop(
+      vm.viewLayout.getFutureViewport().top,
+    );
     return { first: r.startLineNumber, last: r.endLineNumber };
   }
 
@@ -179,6 +202,7 @@ export class ViewGeometry implements View {
     if (xs.every((x) => x >= 0)) return xs;
     const scrollTop = this.editor.getScrollTop();
     const scrollLeft = this.editor.getScrollLeft();
+    const target = this.vm.viewLayout.getFutureViewport();
     this.editor.setScrollTop(
       this.vm.viewLayout.getVerticalOffsetForLineNumber(viewLine),
       IMMEDIATE,
@@ -188,6 +212,13 @@ export class ViewGeometry implements View {
     } finally {
       this.editor.setScrollTop(scrollTop, IMMEDIATE);
       this.editor.setScrollLeft(scrollLeft, IMMEDIATE);
+      // An animation was running: on to its target again.
+      if (target.top !== scrollTop || target.left !== scrollLeft) {
+        this.editor.setScrollPosition(
+          { scrollTop: target.top, scrollLeft: target.left },
+          SMOOTH,
+        );
+      }
     }
     if (xs.some((x) => x < 0)) {
       throw new Error(

@@ -1,0 +1,75 @@
+{
+  "name": "sample",
+  "title": "Sample",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "activation": ["page", "command", "language:rust"],
+  "command": {
+    "ex": "Sample",
+    "part": "ui",
+    "palette": [{ "id": "open", "title": "Sample: Show" }]
+  },
+  "page": {
+    "title": "Sample",
+    "icon": "beaker",
+    "placement": "side"
+  },
+  "parts": {
+    "ui": {
+      "main": "dist/ui.js",
+      "capabilities": [
+        "page",
+        "ui.read",
+        "ui.ask",
+        "clipboard.write",
+        "agents.send",
+        "editor.write",
+        "workspaces",
+        "secrets",
+        "host.exec"
+      ],
+      "host": { "exec": ["gh"] }
+    },
+    "machine": {
+      "main": "dist/machine.js",
+      "node": { "exec": ["git"], "fs": { "read": ["${root}"] } },
+      "capabilities": [
+        "ui.read",
+        "ui.notify",
+        "editor.read",
+        "editor.write",
+        "terminal"
+      ]
+    },
+    "toolchain": {
+      "main": "dist/toolchain.js",
+      "node": {
+        "exec": ["cargo", "git"],
+        "fs": { "read": ["${root}"], "write": ["${root}/target"] },
+        "worker": true
+      },
+      "capabilities": ["languages", "ui.notify"],
+      "servers": [
+        {
+          "id": "rust-analyzer",
+          "command": ["rust-analyzer"],
+          "languages": ["rust"]
+        }
+      ]
+    }
+  },
+  "secrets": [
+    {
+      "slot": "token",
+      "description": "A token the ui part reads",
+      "part": "ui"
+    }
+  ],
+  "settings": {
+    "interval": {
+      "type": "integer",
+      "default": 5000,
+      "description": "Poll while shown, ms"
+    }
+  }
+}

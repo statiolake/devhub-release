@@ -301,9 +301,13 @@ export function resolveCommand(
       };
     });
   }
+  if (parsed.machine && entry.machine !== true) {
+    return { error: "E: :machine takes only a shell command" };
+  }
   return {
     name: entry.name,
     bang: parsed.bang,
+    ...(parsed.machine ? { machine: true } : {}),
     args: parsed.args,
     spans: spans && mergeSpans(spans),
     ...(parsed.register !== undefined ? { register: parsed.register } : {}),

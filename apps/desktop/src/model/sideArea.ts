@@ -37,18 +37,41 @@ export const SIDE_MIN_SHARE = 0.15;
 export const SIDE_MAX_SHARE = 0.85;
 export const SIDE_DEFAULT_SHARE = 0.4;
 
-/** The right area's tabs. */
-export type SideTab = "terminal" | "browser" | "review" | "editor";
+/** The right area's own tabs, DevHub's. */
+export type BuiltinSideTab = "terminal" | "browser" | "review" | "editor";
 
-export const SIDE_TABS: readonly SideTab[] = [
+/**
+ * An extension's page placed in the right area (`page.placement: "side"`,
+ * `docs/editor-extensions.md` "The page"; XT6), by its repository: its
+ * title, badge and `Cmd+Q` chord are the manifest's. Drawn by the area's own
+ * page, as レビュー is. A tab whose extension is no longer installed is still
+ * a tab, and says so.
+ */
+export type PageSideTab = `page:${string}`;
+
+/** The right area's tabs. */
+export type SideTab = BuiltinSideTab | PageSideTab;
+
+export const SIDE_TABS: readonly BuiltinSideTab[] = [
   "terminal",
   "browser",
   "review",
   "editor",
 ];
 
+/** The tab of an extension's side page. */
+export function pageSideTab(repository: string): PageSideTab {
+  return `page:${repository}`;
+}
+
+/** The extension a tab is the page of, when it is one. */
+export function sidePageOf(tab: SideTab): string | undefined {
+  return tab.startsWith("page:") ? tab.slice("page:".length) : undefined;
+}
+
 export function isSideTab(value: unknown): value is SideTab {
-  return SIDE_TABS.includes(value as SideTab);
+  if (SIDE_TABS.includes(value as BuiltinSideTab)) return true;
+  return typeof value === "string" && /^page:[^/\s]+\/[^/\s]+$/.test(value);
 }
 
 export function clampSideShare(share: number): number {

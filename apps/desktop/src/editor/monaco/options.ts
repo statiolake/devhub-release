@@ -69,9 +69,27 @@ export function editorOptions(
     ...inputEditable(false),
     // Features with keys, widgets or menus.
     contextmenu: false,
+    // Suggest and inline completions (XM): loaded, and driven only by
+    // commands. Nothing opens, accepts or previews by itself: no quick or
+    // trigger-character suggestions, no accept on <CR>, <Tab> or a commit
+    // character (the engine types through `type` with the keyboard's
+    // source, which would fire one), no snippets, no status bar, no preview,
+    // ghost text only when asked (`enabled: false` still answers an explicit
+    // trigger) and with no toolbar.
     quickSuggestions: false,
     suggestOnTriggerCharacters: false,
     wordBasedSuggestions: "off",
+    acceptSuggestionOnEnter: "off",
+    acceptSuggestionOnCommitCharacter: false,
+    tabCompletion: "off",
+    snippetSuggestions: "none",
+    suggest: { showStatusBar: false, preview: false },
+    inlineSuggest: { enabled: false, showToolbar: "never" },
+    // Markers' squiggles in every mode: Monaco's default draws them only
+    // while the editor is editable, and outside insert mode it is readOnly.
+    renderValidationDecorations: "on",
+    // Semantic tokens from a provider, coloured by the theme's token rules.
+    "semanticHighlighting.enabled": true,
     parameterHints: { enabled: false },
     hover: { enabled: "off" },
     links: false,
@@ -109,6 +127,11 @@ export function editorOptions(
       useShadows: false,
     },
     renderLineHighlight: "none",
+    // Sticky scroll is not loaded, but its option, on by default, still has
+    // every reveal keep its five lines above the cursor (`ViewLines`'
+    // padding for them): 'scrolloff' 5 at the top, and a `CTRL-D` that
+    // scrolled 12 rows of 17 once the cursor was revealed.
+    stickyScroll: { enabled: false },
     // Geometry: wrap points measured in the DOM, so a proportional font wraps
     // where it is drawn (`View`, curswant as a pixel x). Vim's 'wrap' is on
     // and 'breakindent' off: a wrapped row starts at the window's left edge,
@@ -129,6 +152,8 @@ export interface WindowOptionValues {
   readonly list: boolean;
   readonly cursorline: boolean;
   readonly scrolloff: number;
+  /** `scrollanimation`, and not the OS's reduce-motion. */
+  readonly scrollanimation: boolean;
 }
 
 /**
@@ -136,7 +161,11 @@ export interface WindowOptionValues {
  * Monaco's options. `relativenumber` is Monaco's `relative`, which shows
  * the cursor line's own number (Vim's `nu rnu`; with `rnu` alone Vim shows
  * 0 there). `scrolloff` is `cursorSurroundingLines`, kept for every reveal
- * of the cursor ("all"), as Vim's is.
+ * of the cursor ("all"), as Vim's is. `scrollanimation` (already off
+ * under the OS's reduce-motion) is `smoothScrolling`: Monaco's smooth
+ * wheel (a physical wheel's notches; a trackpad scrolls as it is moved)
+ * and its `ScrollType.Smooth`, which every engine scroll asks for
+ * (`view.ts`); off, those are immediate.
  */
 export function windowOptions(
   o: WindowOptionValues,
@@ -149,5 +178,6 @@ export function windowOptions(
     renderLineHighlight: o.cursorline ? "line" : "none",
     cursorSurroundingLines: o.scrolloff,
     cursorSurroundingLinesStyle: "all",
+    smoothScrolling: o.scrollanimation,
   };
 }

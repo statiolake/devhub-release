@@ -18,12 +18,19 @@ import {
 	type EditorFileReadWire,
 	type EditorFileWrittenWire,
 	type EditorOpenWire,
+	type EditorTogglePageWire,
 	type EditorOpensWire,
 	type EditorSearchEventWire,
 	type EditorStartWire,
 	type EditorThemeWire,
+	type OpenTerminalOutcomeWire,
 	type ShellOutcomeWire,
 } from "../ipc/contract.js";
+import {
+	EXTENSION_HOST_PORT_MESSAGE,
+	type ExtensionHostEndWire,
+	type ExtensionHostStateWire,
+} from "../ipc/extensionHost.js";
 import { onCurrent, pageBridge } from "./bridge.js";
 
 const api: EditorBridge = {
@@ -56,6 +63,10 @@ const api: EditorBridge = {
 	cancelShell: (id) => {
 		ipcRenderer.send(CHANNELS.cancelShell, id);
 	},
+	openContainerTerminal: () =>
+		ipcRenderer.invoke(
+			CHANNELS.openContainerTerminal,
+		) as Promise<OpenTerminalOutcomeWire>,
 	readEditorFile: (path, large, atMost) =>
 		ipcRenderer.invoke(
 			CHANNELS.readEditorFile,
@@ -128,6 +139,14 @@ const api: EditorBridge = {
 			ipcRenderer.removeListener(CHANNELS.flushEditor, handler);
 		};
 	},
+	onEditorTogglePage: (listener) => {
+		ipcRenderer.on(
+			CHANNELS.editorTogglePage,
+			(_event, toggle: EditorTogglePageWire) => {
+				listener(toggle);
+			},
+		);
+	},
 	editorFlushed: () => {
 		ipcRenderer.send(CHANNELS.editorFlushed);
 	},
@@ -170,6 +189,33 @@ const api: EditorBridge = {
 	saveEditorTree: (tree) => {
 		ipcRenderer.send(CHANNELS.saveEditorTree, tree);
 	},
+	startExtensionHosts: () => {
+		ipcRenderer.send(CHANNELS.startExtensionHosts);
+	},
+	reconnectExtensionHosts: () => {
+		ipcRenderer.send(CHANNELS.reconnectExtensionHosts);
+	},
+	onExtensionHostState: (listener) => {
+		const handler = (_event: unknown, state: ExtensionHostStateWire) => {
+			listener(state);
+		};
+		ipcRenderer.on(CHANNELS.extensionHostState, handler);
+		return () => {
+			ipcRenderer.removeListener(CHANNELS.extensionHostState, handler);
+		};
+	},
 };
+
+// A port cannot cross the context bridge: each of the page's ends of the
+// extension hosts' mesh is posted into the page's own world as it comes,
+// with its `ExtensionHostEndWire`.
+ipcRenderer.on(
+	CHANNELS.extensionHostPort,
+	(event, end: ExtensionHostEndWire) => {
+		const port = event.ports[0];
+		if (port === undefined) return;
+		window.postMessage({ type: EXTENSION_HOST_PORT_MESSAGE, end }, "*", [port]);
+	},
+);
 
 contextBridge.exposeInMainWorld("devhub", api);

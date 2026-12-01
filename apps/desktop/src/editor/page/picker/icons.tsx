@@ -34,3 +34,13 @@ export function SearchGlyph() {
     </svg>
   );
 }
+
+/** A symbol: a cube, in the line of the codicon for a symbol. */
+export function SymbolGlyph() {
+  return (
+    <svg {...svg}>
+      <path d="M8 1.5 13.5 4.5v7L8 14.5l-5.5-3v-7z" />
+      <path d="M2.5 4.5 8 7.5l5.5-3M8 7.5v7" />
+    </svg>
+  );
+}

@@ -1,0 +1,1280 @@
+/**
+ * The LSP client against a fake server over stdio (`fixtures/fakeServer.mjs`):
+ * initialize, sync in order, a request cancelled, a crash and restart, the
+ * rule's limit, paths mapped through a container's mounts, the idle stop,
+ * server → client requests, `:lsp`'s requests, and a program not found.
+ */
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  RpcPeer,
+  type JsonValue,
+  type HostConfiguration,
+  type LspApplyEdit,
+  type LspServerConfigWire,
+  type RpcChannel,
+  type RpcMessage,
+  type RpcNotifications,
+} from "../../ipc/extensionHost.js";
+import { LspClient } from "./client.js";
+import { pathToUri } from "./convert.js";
+import { NEVER_CONGESTED, resolveProgram, type Outbound } from "./server.js";
+import { WriteGate } from "./writeGate.js";
+
+const FAKE = fileURLToPath(new URL("fixtures/fakeServer.mjs", import.meta.url));
+
+/** Two ends of a port, each message through JSON as on every port of the mesh. */
+function pair(): { a: RpcChannel; b: RpcChannel } {
+  interface End {
+    onMessage?: (message: unknown) => void;
+    onClose?: () => void;
+    open: boolean;
+  }
+  const ends: [End, End] = [{ open: true }, { open: true }];
+  const end = (one: End): void => {
+    if (!one.open) return;
+    one.open = false;
+    one.onClose?.();
+  };
+  const channel = (self: End, other: End): RpcChannel => ({
+    post: (message: RpcMessage) => {
+      const copy = JSON.parse(JSON.stringify(message)) as unknown;
+      queueMicrotask(() => {
+        if (other.open) other.onMessage?.(copy);
+      });
+    },
+    listen: (onMessage, onClose) => {
+      self.onMessage = onMessage;
+      self.onClose = onClose;
+    },
+    close: () => {
+      end(self);
+      end(other);
+    },
+  });
+  return { a: channel(ends[0], ends[1]), b: channel(ends[1], ends[0]) };
+}
+
+let dirs: string[] = [];
+let clients: LspClient[] = [];
+
+afterEach(() => {
+  for (const client of clients) client.dispose();
+  clients = [];
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  dirs = [];
+});
+
+function scratch(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "devhub-lsp-")));
+  dirs.push(dir);
+  return dir;
+}
+
+function fakeConfig(
+  record: string,
+  extra: Partial<LspServerConfigWire> = {},
+): LspServerConfigWire {
+  return {
+    name: "fake",
+    source: { kind: "settings" },
+    command: [process.execPath, FAKE, record],
+    languages: ["rust"],
+    rootMarkers: ["Cargo.toml"],
+    settings: { fake: { answer: 42 } },
+    initOptions: {},
+    ...extra,
+  };
+}
+
+interface Heard {
+  readonly method: keyof RpcNotifications;
+  readonly params: unknown;
+}
+
+function setup(
+  configuration: HostConfiguration,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    outbound?: Outbound;
+  } = {},
+) {
+  const logs: string[] = [];
+  const client = new LspClient({
+    configuration: Promise.resolve(configuration),
+    outbound: options.outbound ?? NEVER_CONGESTED,
+    now: () => 0,
+    env: options.env ?? process.env,
+    log: (level, text) => logs.push(`${level}: ${text}`),
+  });
+  clients.push(client);
+  const { a, b } = pair();
+  const anomalies: string[] = [];
+  const host = new RpcPeer(a, {
+    name: "host",
+    anomaly: (text) => anomalies.push(text),
+  });
+  client.attachPage(host);
+  const page = new RpcPeer(b, {
+    name: "page",
+    anomaly: (text) => anomalies.push(text),
+  });
+  const heard: Heard[] = [];
+  for (const method of [
+    "lsp/serversChanged",
+    "lsp/provides",
+    "lsp/diagnostics",
+    "lsp/message",
+    "lsp/progress",
+  ] as const) {
+    page.on(method, (params) => heard.push({ method, params }));
+  }
+  // The page's edit applier: each edit kept, applied.
+  const edits: LspApplyEdit[] = [];
+  page.handle("lsp/applyEdit", (edit) => {
+    edits.push(edit);
+    return { applied: true };
+  });
+  return { client, page, heard, logs, anomalies, edits };
+}
+
+/**
+ * A message the fake server recorded: JSON read back, its params walked by
+ * the assertions as the server sent them.
+ */
+interface Recorded {
+  readonly method?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON the assertions walk freely
+  readonly params?: any;
+}
+
+function recorded(file: string): Recorded[] {
+  try {
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Recorded);
+  } catch {
+    return [];
+  }
+}
+
+function project(): { dir: string; file: string; record: string } {
+  const dir = scratch();
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "Cargo.toml"), "");
+  return {
+    dir,
+    file: join(dir, "src", "main.rs"),
+    record: join(dir, "record.jsonl"),
+  };
+}
+
+/** A server starts and answers by the clock of a loaded machine (the full suite), not vitest's 1 s. */
+const SLOW = { timeout: 20_000 };
+
+describe("the LSP client", () => {
+  it("lists its servers idle, starts one at its first document, and syncs in order", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    expect((await page.request("lsp/servers", null)).servers).toEqual([
+      { name: "fake", languages: ["rust"], state: "idle" },
+    ]);
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "fn main() {}\n",
+      eol: "\n",
+    });
+    // Changes while it starts are in the text it is opened with; these
+    // come once it runs.
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    page.notify("doc/change", {
+      doc: 1,
+      version: 2,
+      changes: [
+        {
+          range: {
+            startLineNumber: 1,
+            startColumn: 4,
+            endLineNumber: 1,
+            endColumn: 8,
+          },
+          text: "start",
+        },
+      ],
+    });
+    page.notify("doc/change", {
+      doc: 1,
+      version: 3,
+      changes: [{ text: "fn other() {}\n" }],
+    });
+    page.notify("doc/save", { doc: 1 });
+    await expect
+      .poll(
+        () =>
+          recorded(record)
+            .map((m) => m.method)
+            .filter((m) => m !== undefined),
+        SLOW,
+      )
+      .toEqual([
+        "initialize",
+        "initialized",
+        "workspace/didChangeConfiguration",
+        "textDocument/didOpen",
+        "textDocument/didChange",
+        "textDocument/didChange",
+        "textDocument/didSave",
+      ]);
+    // The answer to its workspace/configuration, wherever it fell.
+    const messages = recorded(record).filter((m) => m.method !== undefined);
+    // (The answer is recorded when the server reads it, which need not be
+    // before its last notification above.)
+    await expect
+      .poll(() => recorded(record).find((m) => m.method === undefined), SLOW)
+      .toMatchObject({ result: [{ answer: 42 }] });
+    const init = messages[0]!.params;
+    expect(init.rootUri).toBe(pathToUri(dir));
+    expect(init.capabilities.general.positionEncodings).toEqual(["utf-16"]);
+    expect(
+      init.capabilities.textDocument.completion.completionItem.snippetSupport,
+    ).toBe(false);
+    expect(messages[3]!.params.textDocument).toMatchObject({
+      uri: pathToUri(file),
+      languageId: "rust",
+      version: 1,
+    });
+    expect(messages[4]!.params).toEqual({
+      textDocument: { uri: pathToUri(file), version: 2 },
+      contentChanges: [
+        {
+          range: {
+            start: { line: 0, character: 3 },
+            end: { line: 0, character: 7 },
+          },
+          text: "start",
+        },
+      ],
+    });
+    expect(messages[5]!.params.textDocument.version).toBe(3);
+    await expect
+      .poll(
+        () =>
+          heard.filter((h) => h.method === "lsp/message").map((h) => h.params),
+        SLOW,
+      )
+      .toEqual([
+        {
+          server: "fake",
+          severity: "info",
+          text: 'configured [{"answer":42}]',
+        },
+      ]);
+    await expect
+      .poll(
+        () => heard.filter((h) => h.method === "lsp/provides").at(-1)?.params,
+        SLOW,
+      )
+      .toEqual({
+        doc: 1,
+        servers: [
+          {
+            name: "fake",
+            features: expect.arrayContaining([
+              "diagnostics",
+              "hover",
+              "definition",
+              "rename",
+              "prepareRename",
+              "completion",
+            ]) as unknown,
+            triggers: { completion: ["."], signatureHelp: ["(", ","] },
+          },
+        ],
+      });
+    await expect
+      .poll(
+        () =>
+          heard.filter((h) => h.method === "lsp/diagnostics").at(-1)?.params,
+        SLOW,
+      )
+      .toEqual({
+        doc: 1,
+        server: "fake",
+        diagnostics: [
+          {
+            range: {
+              startLineNumber: 1,
+              startColumn: 1,
+              endLineNumber: 1,
+              endColumn: 2,
+            },
+            severity: "warning",
+            message: "version 3",
+            source: "fake",
+            code: "7",
+          },
+        ],
+      });
+    expect((await page.request("lsp/servers", null)).servers[0]!.state).toBe(
+      "running",
+    );
+    const hover = await page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "hover",
+      at: { pos: { lineNumber: 1, column: 4 } },
+      token: 1,
+    });
+    expect(hover).toEqual({ markdown: "hover at 0:3" });
+    // Semantic tokens (LS12): re-encoded in DevHub's legend, the type it
+    // lacks dropped (`function` is 12, `variable` 8, `readonly` bit 0).
+    expect(
+      await page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "semanticTokens",
+        at: {},
+        token: 21,
+      }),
+    ).toEqual({ data: [0, 0, 7, 12, 0, 0, 10, 1, 8, 1] });
+    // Signature help (LS11): the label, the active parameter, and the
+    // trigger characters (`,` is `retriggerCharacters`) in the provides.
+    expect(
+      (
+        heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
+          | { servers: { triggers?: { signatureHelp?: string[] } }[] }
+          | undefined
+      )?.servers[0]?.triggers?.signatureHelp,
+    ).toEqual(["(", ","]);
+    expect(
+      await page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "signatureHelp",
+        at: { pos: { lineNumber: 1, column: 6 }, trigger: "," },
+        token: 20,
+      }),
+    ).toEqual({
+      signatures: [
+        {
+          label: "fake(a: int, b: str)",
+          documentation: "The fake.",
+          parameters: [{ label: "a: int" }, { label: [10, 16] }],
+        },
+      ],
+      active: 0,
+      activeParameter: 1,
+    });
+    // Completion (LS10): the items, each replacing the word before the
+    // position, as the host read the opened text.
+    const completion = await page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "completion",
+      at: { pos: { lineNumber: 1, column: 6 }, trigger: "." },
+      token: 2,
+    });
+    expect(completion).toMatchObject({
+      incomplete: false,
+      items: [
+        {
+          label: "fakeOne",
+          kind: "function",
+          detail: "fakeOne()",
+          insertText: "fakeOne",
+          range: {
+            startLineNumber: 1,
+            startColumn: 4,
+            endLineNumber: 1,
+            endColumn: 6,
+          },
+        },
+        { label: "fakeTwo" },
+      ],
+    });
+    // prepareRename's placeholder, read from the host's copy of the text.
+    const info = await page.request("lsp/info", null);
+    expect(info.instances).toMatchObject([
+      {
+        name: "fake",
+        root: dir,
+        state: "running",
+        documents: [file],
+        restarts: 0,
+      },
+    ]);
+    expect((await page.request("lsp/log", { server: "fake" })).text).toContain(
+      "started:",
+    );
+  });
+
+  it("cancels a request the page let go of", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 7,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "SLOW\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    const answer = page.request("lsp/request", {
+      doc: 7,
+      server: "fake",
+      feature: "hover",
+      at: { pos: { lineNumber: 1, column: 1 } },
+      token: 9,
+    });
+    await expect
+      .poll(
+        () => recorded(record).some((m) => m.method === "textDocument/hover"),
+        SLOW,
+      )
+      .toBe(true);
+    page.notify("lsp/cancel", { token: 9 });
+    await expect(answer).rejects.toMatchObject({ code: -32800 });
+    const hoverId = (
+      recorded(record).find((m) => m.method === "textDocument/hover") as {
+        id: number;
+      }
+    ).id;
+    expect(
+      recorded(record).find((m) => m.method === "$/cancelRequest")?.params,
+    ).toEqual({
+      id: hoverId,
+    });
+  });
+
+  it("starts a server that crashed again, its documents reopened as they are now, then leaves it failed past the rule", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "one\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    let version = 1;
+    const opens = () =>
+      recorded(record).filter((m) => m.method === "textDocument/didOpen");
+    for (let crash = 1; crash <= 5; crash++) {
+      page.notify("doc/change", {
+        doc: 1,
+        version: ++version,
+        changes: [{ text: `CRASH ${crash}\n` }],
+      });
+      await expect.poll(() => opens().length, SLOW).toBe(crash + 1);
+      expect(opens().at(-1)!.params.textDocument).toMatchObject({
+        version,
+        text: `CRASH ${crash}\n`,
+      });
+    }
+    const info = await page.request("lsp/info", null);
+    expect(info.instances[0]).toMatchObject({ restarts: 5 });
+    // The sixth in the window is past the rule.
+    page.notify("doc/change", {
+      doc: 1,
+      version: ++version,
+      changes: [{ text: "CRASH 6\n" }],
+    });
+    await expect
+      .poll(
+        async () => (await page.request("lsp/servers", null)).servers[0],
+        SLOW,
+      )
+      .toMatchObject({
+        state: "failed",
+        message: expect.stringContaining("fake: crashing as asked") as unknown,
+      });
+    expect(
+      heard.filter((h) => h.method === "lsp/provides").at(-1)?.params,
+    ).toEqual({
+      doc: 1,
+      servers: [],
+    });
+    // `:lsp restart` tries it again.
+    await page.request("lsp/restart", { server: "fake" });
+    await expect
+      .poll(
+        async () => (await page.request("lsp/servers", null)).servers[0]?.state,
+        SLOW,
+      )
+      .toBe("running");
+  });
+
+  it("answers a rename with the page's version, and gives a server's applyEdit to the page in the core's shape", async () => {
+    const { dir, file, record } = project();
+    const { page, heard, edits } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 7,
+      text: "main x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    const line = (from: number, to: number) => ({
+      startLineNumber: 1,
+      startColumn: from,
+      endLineNumber: 1,
+      endColumn: to,
+    });
+    expect(
+      await page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "rename",
+        at: { pos: { lineNumber: 1, column: 1 }, newName: "start" },
+        token: 1,
+      }),
+    ).toEqual([
+      {
+        file: { on: "machine", path: file },
+        version: 7,
+        edits: [{ range: line(1, 5), text: "start" }],
+      },
+    ]);
+    page.notify("doc/change", {
+      doc: 1,
+      version: 8,
+      changes: [{ text: "APPLY\n" }],
+    });
+    await expect
+      .poll(
+        () =>
+          heard.find(
+            (h) =>
+              h.method === "lsp/message" &&
+              String((h.params as { text: string }).text).startsWith("applied"),
+          )?.params,
+        SLOW,
+      )
+      .toMatchObject({ text: 'applied {"applied":true}' });
+    expect(edits).toEqual([
+      {
+        server: "fake",
+        label: "fake",
+        edit: [
+          {
+            kind: "create",
+            file: { on: "machine", path: join(file, "..", "made.txt") },
+          },
+          {
+            file: { on: "machine", path: file },
+            version: 8,
+            edits: [
+              {
+                range: {
+                  startLineNumber: 1,
+                  startColumn: 1,
+                  endLineNumber: 2,
+                  endColumn: 1,
+                },
+                text: "applied\n",
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("answers references, symbols, formatting and code actions, and a command runs while the server's own edit is applied", async () => {
+    const { dir, file, record } = project();
+    const { page, heard, edits } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "main x\nfn run\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    const ask = (feature: string, at: unknown, token: number) =>
+      page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature,
+        at,
+        token,
+      } as never);
+    const references = (await ask(
+      "references",
+      { pos: { lineNumber: 1, column: 1 } },
+      1,
+    )) as { file: unknown; range: { startLineNumber: number } }[];
+    expect(references.map((one) => one.range.startLineNumber)).toEqual([1, 2]);
+    expect(references[0].file).toEqual({ on: "machine", path: file });
+    const symbols = (await ask("documentSymbol", {}, 2)) as {
+      name: string;
+      kind: string;
+      children: { name: string; kind: string }[];
+    }[];
+    expect(symbols[0].name).toBe("Fake");
+    expect(symbols[0].kind).toBe("struct");
+    expect(symbols[0].children[0]).toMatchObject({
+      name: "run",
+      kind: "method",
+    });
+    const range = {
+      startLineNumber: 1,
+      startColumn: 1,
+      endLineNumber: 1,
+      endColumn: 5,
+    };
+    const actions = (await ask("codeAction", { range }, 3)) as {
+      title: string;
+      preferred?: boolean;
+      edit: { edits: { text: string }[] }[];
+      command: { command: string; arguments: unknown[] };
+    }[];
+    expect(actions[0]).toMatchObject({ title: "Fix it", preferred: true });
+    expect(actions[0].edit[0].edits[0].text).toBe("fixed");
+    // Formatting is sent the page's indent options, as given.
+    const fmt = (await ask(
+      "rangeFormatting",
+      { range, tabSize: 2, insertSpaces: false },
+      5,
+    )) as { text: string }[];
+    expect(fmt[0].text).toBe("fmt tabSize=2 insertSpaces=false\n");
+    const whole = (await ask(
+      "formatting",
+      { tabSize: 8, insertSpaces: true },
+      6,
+    )) as { text: string }[];
+    expect(whole[0].text).toBe("fmt tabSize=8 insertSpaces=true\n");
+    await expect(ask("formatting", {}, 7)).rejects.toThrow(
+      "without its indent options",
+    );
+    // The command's result waits for the client's answer to the server's own edit.
+    expect(
+      await ask(
+        "executeCommand",
+        { server: "fake", command: actions[0].command },
+        4,
+      ),
+    ).toBeNull();
+    expect(edits).toHaveLength(1);
+    expect(edits[0].label).toBe("fake command");
+  });
+
+  it("maps paths through a container's mounts both ways", async () => {
+    const machine = scratch();
+    const container = project();
+    const file = join(machine, "src", "main.rs");
+    const outside = "/usr/lib/rustlib/src/lib.rs";
+    const { page, heard } = setup(
+      {
+        folder: machine,
+        servers: [fakeConfig(container.record)],
+        mounts: [{ type: "bind", source: machine, destination: container.dir }],
+      },
+      { env: { ...process.env, FAKE_DEFINITION_URI: pathToUri(outside) } },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    // Not in any mount: not sent, and said.
+    page.notify("doc/open", {
+      doc: 2,
+      file: { on: "machine", path: "/elsewhere/a.rs" },
+      language: "rust",
+      version: 1,
+      text: "y\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    // The server records the didOpen when it reads it, which may be after
+    // the page heard what it provides: poll.
+    await expect
+      .poll(
+        () =>
+          recorded(container.record).find(
+            (m) => m.method === "textDocument/didOpen",
+          )?.params.textDocument.uri as unknown,
+        SLOW,
+      )
+      .toBe(pathToUri(container.file));
+    // Its root is the marker's folder, inside the container.
+    expect(recorded(container.record)[0]!.params.rootUri).toBe(
+      pathToUri(container.dir),
+    );
+    await expect
+      .poll(() => heard.find((h) => h.method === "lsp/message")?.params, SLOW)
+      .toMatchObject({
+        severity: "warning",
+        text: expect.stringContaining(
+          "/elsewhere/a.rs is in no mount",
+        ) as unknown,
+      });
+    expect(
+      await page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "definition",
+        at: { pos: { lineNumber: 1, column: 1 } },
+        token: 1,
+      }),
+    ).toEqual([
+      {
+        file: { on: "toolchain", path: outside },
+        range: {
+          startLineNumber: 2,
+          startColumn: 3,
+          endLineNumber: 2,
+          endColumn: 6,
+        },
+      },
+    ]);
+  });
+
+  it("stops its servers when the Workspace is inactive, keeps the documents, and gives them again with diagnostics when it is active (decision 16)", async () => {
+    const { dir, file, record } = project();
+    const { client, page, heard } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    const diagnostics = () =>
+      heard.filter(
+        (h) =>
+          h.method === "lsp/diagnostics" &&
+          (h.params as { diagnostics: unknown[] }).diagnostics.length > 0,
+      ).length;
+    await expect.poll(diagnostics, SLOW).toBe(1);
+    // A document closed does not stop it: only inactivity does.
+    client.suspend();
+    await expect
+      .poll(
+        () =>
+          recorded(record)
+            .map((m) => m.method)
+            .filter((m) => m === "shutdown" || m === "exit"),
+        SLOW,
+      )
+      .toEqual(["shutdown", "exit"]);
+    await expect
+      .poll(
+        async () => (await page.request("lsp/servers", null)).servers[0]?.state,
+        SLOW,
+      )
+      .toBe("idle");
+    client.resume();
+    await expect
+      .poll(
+        () => recorded(record).filter((m) => m.method === "initialize").length,
+        SLOW,
+      )
+      .toBe(2);
+    await expect
+      .poll(
+        () =>
+          recorded(record)
+            .filter((m) => m.method === "textDocument/didOpen")
+            .map((m) => m.params.textDocument.text as string),
+        SLOW,
+      )
+      .toEqual(["x\n", "x\n"]);
+    await expect.poll(diagnostics, SLOW).toBe(2);
+  });
+
+  it("shows a server that does not come back as failed, with why", async () => {
+    const { dir, file, record } = project();
+    const node = join(dir, "node");
+    symlinkSync(process.execPath, node);
+    const { client, page } = setup({
+      folder: dir,
+      servers: [fakeConfig(record, { command: [node, FAKE, record] })],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    const state = async () =>
+      (await page.request("lsp/servers", null)).servers[0];
+    await expect.poll(async () => (await state())?.state, SLOW).toBe("running");
+    client.suspend();
+    await expect.poll(async () => (await state())?.state, SLOW).toBe("idle");
+    rmSync(node);
+    client.resume();
+    await expect.poll(async () => (await state())?.state, SLOW).toBe("failed");
+    expect((await state())?.message).toContain(node);
+  });
+
+  it("stops a server by name with :lsp stop, and refuses a name it does not have", async () => {
+    const { dir, file, record } = project();
+    const { page } = setup({
+      folder: dir,
+      servers: [fakeConfig(record)],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(
+        async () => (await page.request("lsp/servers", null)).servers[0]?.state,
+        SLOW,
+      )
+      .toBe("running");
+    expect(await page.request("lsp/stop", { server: null })).toEqual({
+      servers: ["fake"],
+    });
+    expect((await page.request("lsp/info", null)).instances).toEqual([]);
+    await expect(page.request("lsp/stop", { server: "nope" })).rejects.toThrow(
+      "no server is named nope here",
+    );
+    await expect(page.request("lsp/log", { server: "nope" })).rejects.toThrow(
+      "no server is named nope here",
+    );
+  });
+
+  it("fails a server whose program is not on PATH, naming the directories searched", async () => {
+    const { dir, file } = project();
+    const { page } = setup(
+      {
+        folder: dir,
+        servers: [fakeConfig("", { command: ["no-such-language-server"] })],
+        mounts: null,
+      },
+      { env: { PATH: "/nowhere/a:/nowhere/b" } },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(
+        async () => (await page.request("lsp/servers", null)).servers[0],
+        SLOW,
+      )
+      .toEqual({
+        name: "fake",
+        languages: ["rust"],
+        state: "failed",
+        message:
+          "fake: no-such-language-server was not found on PATH (searched /nowhere/a, /nowhere/b)",
+      });
+  });
+  it("stops reading a server while the host's way out is full, and reads on once it drains", async () => {
+    const { dir, file, record } = project();
+    const gate = new WriteGate();
+    const { page, heard } = setup(
+      { folder: dir, servers: [fakeConfig(record)], mounts: null },
+      { outbound: gate },
+    );
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    const last = () =>
+      (
+        heard.filter((h) => h.method === "lsp/diagnostics").at(-1)?.params as
+          | { diagnostics: { message: string }[] }
+          | undefined
+      )?.diagnostics[0]?.message;
+    await expect.poll(last, SLOW).toBe("version 1");
+    gate.full();
+    // The chunk in hand when it filled, or the first after, is read (the
+    // reader pauses after a chunk); a later one waits for the drain.
+    const change = async (version: number) => {
+      page.notify("doc/change", {
+        doc: 1,
+        version,
+        changes: [{ text: `${String(version)}\n` }],
+      });
+      await expect
+        .poll(
+          () =>
+            recorded(record).filter(
+              (m) => m.method === "textDocument/didChange",
+            ).length,
+          SLOW,
+        )
+        .toBe(version - 1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+    await change(2);
+    await change(3);
+    expect(["version 1", "version 2"]).toContain(last());
+    gate.drained();
+    await expect.poll(last, SLOW).toBe("version 3");
+  });
+
+  it("gives a part its own server: messages both ways, and its middleware on DevHub's traffic (decision 14)", async () => {
+    const { dir, file, record } = project();
+    const { client, page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          source: { kind: "part", extension: "o/ext" },
+          rootMarkers: [],
+        }),
+        fakeConfig(record, { name: "theirs", languages: ["python"] }),
+      ],
+      mounts: null,
+    });
+    const { a, b } = pair();
+    client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
+    const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
+    const message = (method: string, params: JsonValue) => ({
+      extension: "o/ext",
+      server: "fake",
+      method,
+      params,
+    });
+    // Not running yet: refused with its state.
+    await expect(
+      broker.request("lsp/part/request", message("fake/echo", { a: 1 })),
+    ).rejects.toThrow("fake is not running");
+    // Another extension's server, and the settings' one, are not reached.
+    await expect(
+      broker.request("lsp/part/request", {
+        ...message("fake/echo", {}),
+        extension: "o/other",
+      }),
+    ).rejects.toThrow("o/other declares no server fake here");
+    await expect(
+      broker.request("lsp/part/request", {
+        ...message("fake/echo", {}),
+        server: "theirs",
+      }),
+    ).rejects.toThrow("declares no server theirs");
+    const notified: unknown[] = [];
+    broker.on("lsp/part/notification", (one) => notified.push(one));
+    const hooked: string[] = [];
+    broker.handle("lsp/part/asked", ({ method, params }) => ({
+      asked: method,
+      with: params,
+    }));
+    broker.handle("lsp/part/hook", ({ hook, method, params }) => {
+      hooked.push(`${hook} ${method}`);
+      if (hook === "send" && method === "textDocument/didOpen")
+        return {
+          ...(params as { textDocument: object }),
+          textDocument: {
+            ...(params as { textDocument: object }).textDocument,
+            text: "hooked\n",
+          },
+        };
+      if (hook === "receive" && method === "textDocument/publishDiagnostics")
+        return { ...(params as object), diagnostics: [] };
+      return params;
+    });
+    broker.notify("lsp/part/hooks", {
+      extension: "o/ext",
+      server: "fake",
+      notifications: ["fake/pong", "fake/answered"],
+      requests: ["fake/ask"],
+      send: ["textDocument/didOpen", "initialize"],
+      receive: ["textDocument/publishDiagnostics", "textDocument/hover"],
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "x\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(() => heard.some((h) => h.method === "lsp/provides"), SLOW)
+      .toBe(true);
+    // `send`: the server was given the hooked text; `initialize` takes no hook.
+    await expect
+      .poll(
+        () =>
+          recorded(record).find((m) => m.method === "textDocument/didOpen")
+            ?.params.textDocument.text,
+        SLOW,
+      )
+      .toBe("hooked\n");
+    // `receive`: DevHub read the diagnostics the hook returned, none.
+    await expect
+      .poll(
+        () =>
+          (
+            heard.filter((h) => h.method === "lsp/diagnostics").at(-1)
+              ?.params as { diagnostics: unknown[] } | undefined
+          )?.diagnostics,
+        SLOW,
+      )
+      .toEqual([]);
+    expect(hooked).not.toContain("send initialize");
+    // A request to it as given, and its answer as it came.
+    expect(
+      await broker.request("lsp/part/request", message("fake/echo", { a: 1 })),
+    ).toEqual({ echo: { a: 1 } });
+    // A notification to it; its notification and its request come back.
+    broker.notify("lsp/part/notify", message("fake/ping", { n: 2 }));
+    await expect
+      .poll(() => notified, SLOW)
+      .toEqual([
+        message("fake/pong", { n: 2 }),
+        message("fake/answered", {
+          answer: { asked: "fake/ask", with: { n: 2 } },
+        }),
+      ]);
+    // A hooked request's result.
+    await page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "hover",
+      at: { pos: { lineNumber: 1, column: 1 } },
+      token: 1,
+    });
+    expect(hooked).toContain("receive textDocument/hover");
+    // The set taken away: the hooks are not asked any more.
+    broker.notify("lsp/part/hooks", {
+      extension: "o/ext",
+      server: "fake",
+      notifications: [],
+      requests: [],
+      send: [],
+      receive: [],
+    });
+    const before = hooked.length;
+    page.notify("doc/change", {
+      doc: 1,
+      version: 2,
+      changes: [{ text: "y\n" }],
+    });
+    await expect
+      .poll(
+        () =>
+          (
+            heard.filter((h) => h.method === "lsp/diagnostics").at(-1)
+              ?.params as { diagnostics: { message: string }[] } | undefined
+          )?.diagnostics[0]?.message,
+        SLOW,
+      )
+      .toBe("version 2");
+    expect(hooked.length).toBe(before);
+  });
+
+  // A real server where this machine has one (pyright here); the fake
+  // server above is what every machine runs.
+  it.runIf(resolveProgram("pyright-langserver", process.env).kind === "found")(
+    "drives a real server: pyright's diagnostics, hover, completion and rename",
+    async () => {
+      const dir = scratch();
+      writeFileSync(join(dir, "pyproject.toml"), "");
+      const file = join(dir, "main.py");
+      const text =
+        'def greet(name: str) -> str:\n    return name\n\nx: int = greet("a")\n';
+      writeFileSync(file, text);
+      const { page, heard } = setup({
+        folder: dir,
+        servers: [
+          {
+            name: "pyright",
+            source: { kind: "settings" },
+            command: ["pyright-langserver", "--stdio"],
+            languages: ["python"],
+            rootMarkers: ["pyproject.toml"],
+            settings: {},
+            initOptions: {},
+          },
+        ],
+        mounts: null,
+      });
+      page.notify("doc/open", {
+        doc: 1,
+        file: { on: "machine", path: file },
+        language: "python",
+        version: 1,
+        text,
+        eol: "\n",
+      });
+      await expect
+        .poll(
+          () =>
+            (
+              heard.filter((h) => h.method === "lsp/diagnostics").at(-1)
+                ?.params as
+                | {
+                    diagnostics: {
+                      severity: string;
+                      range: { startLineNumber: number };
+                    }[];
+                  }
+                | undefined
+            )?.diagnostics,
+          { timeout: 30_000, interval: 200 },
+        )
+        .toEqual([
+          expect.objectContaining({
+            severity: "error",
+            range: expect.objectContaining({ startLineNumber: 4 }) as unknown,
+          }),
+        ]);
+      const hover = (await page.request("lsp/request", {
+        doc: 1,
+        server: "pyright",
+        feature: "hover",
+        at: { pos: { lineNumber: 1, column: 6 } },
+        token: 1,
+      })) as { markdown: string };
+      expect(hover.markdown).toContain("greet");
+      // Completion (LS10): pyright's trigger characters, and `greet` among
+      // the items after `gr`. Pyright gives no range: the page replaces the
+      // word before the cursor (`page/completion.ts`).
+      expect(
+        (
+          heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
+            | { servers: { triggers?: { completion?: string[] } }[] }
+            | undefined
+        )?.servers[0]?.triggers?.completion,
+      ).toContain(".");
+      const completion = (await page.request("lsp/request", {
+        doc: 1,
+        server: "pyright",
+        feature: "completion",
+        at: { pos: { lineNumber: 4, column: 12 } },
+        token: 3,
+      })) as {
+        items: { label: string; insertText: string }[];
+      };
+      expect(completion.items).toContainEqual(
+        expect.objectContaining({ label: "greet", insertText: "greet" }),
+      );
+      // Signature help (LS11): just after `greet(`.
+      const help = (await page.request("lsp/request", {
+        doc: 1,
+        server: "pyright",
+        feature: "signatureHelp",
+        at: { pos: { lineNumber: 4, column: 16 }, trigger: "(" },
+        token: 4,
+      })) as { signatures: { label: string }[]; activeParameter?: number };
+      expect(help.signatures[0]?.label).toBe("(name: str) -> str");
+      expect(help.activeParameter).toBe(0);
+      // Semantic tokens (LS12): pyright has none, and says so.
+      expect(
+        (
+          heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
+            | { servers: { features: string[] }[] }
+            | undefined
+        )?.servers[0]?.features,
+      ).not.toContain("semanticTokens");
+      const definition = await page.request("lsp/request", {
+        doc: 1,
+        server: "pyright",
+        feature: "definition",
+        at: { pos: { lineNumber: 4, column: 10 } },
+        token: 2,
+      });
+      expect(definition).toEqual([
+        {
+          file: { on: "machine", path: file },
+          range: {
+            startLineNumber: 1,
+            startColumn: 5,
+            endLineNumber: 1,
+            endColumn: 10,
+          },
+        },
+      ]);
+      // A rename (LS6's applier takes it): every use of `greet` in this
+      // file, at the page's version.
+      const renamed = (await page.request("lsp/request", {
+        doc: 1,
+        server: "pyright",
+        feature: "rename",
+        at: { pos: { lineNumber: 1, column: 6 }, newName: "hello" },
+        token: 4,
+      })) as { file: unknown; version?: number; edits: { text: string }[] }[];
+      expect(renamed).toHaveLength(1);
+      expect(renamed[0]!.file).toEqual({ on: "machine", path: file });
+      expect(renamed[0]!.edits.length).toBeGreaterThanOrEqual(2);
+      expect(renamed[0]!.edits.every((e) => e.text === "hello")).toBe(true);
+    },
+    60_000,
+  );
+});

@@ -107,13 +107,6 @@ export interface EscalationAnswer {
   /** What DevHub carried out of it itself (its action), in words. */
   readonly executed?: string;
   /**
-   * Settled by the person directly, not in the window: they talked to an
-   * agent of the task (a direct conversation (a rule-based escalation)), or named the question to the
-   * orchestrator (`!N`), and DevHub closed it as stale. `markdown` is
-   * then what they wrote, as DevHub read it; `note` says how it was closed.
-   */
-  readonly direct?: EscalationDirect;
-  /**
    * Answered by DevHub's handler (or the router) on the person's behalf, not
    * by the person (`escalation answer`): who, why, and the decision or
    * earlier answer it rests on. Never an irreversible one, a review accepted
@@ -152,15 +145,6 @@ export interface ReleasedGate {
   readonly whole: boolean;
   /** Where its targets open (`conditionUrls`). */
   readonly urls?: readonly string[];
-}
-
-/** How a direct instruction settled a question (`resolveEscalation`). */
-export interface EscalationDirect {
-  /** The agent the person wrote to. */
-  readonly agentId: string;
-  /** When they wrote it (the first of a burst). */
-  readonly sentAt: number;
-  readonly note?: string;
 }
 
 export interface Escalation {
@@ -264,7 +248,7 @@ export interface EscalationCause {
 
 /** `起票のきっかけ: …`, as a view and `escalation show` say it. */
 export function causeWords(cause: EscalationCause): string {
-  return `${cause.followUp === true ? "追跡 (" : ""}${cause.words}${cause.followUp === true ? " のまま)" : ""}${cause.fork === undefined ? "" : ` — ${cause.fork}`}`;
+  return `${cause.followUp === true ? "追跡 (" : ""}${cause.words}${cause.followUp === true ? " のまま)" : ""}${cause.fork === undefined ? "" : ` — リーダー (${cause.fork})`}`;
 }
 
 /** The person's "yes": take the recommendation. */
@@ -670,49 +654,6 @@ export function answerEscalation(
   };
 }
 
-/**
- * The person settled it directly: what they told an agent of its task
- * (`words`, as DevHub read it off that agent's conversation) answers or
- * overrides the question. Closes it as answered — by the person, with their
- * own words — never as withdrawn. DevHub's own, when it sees the person
- * talk to an agent of the task (`OrchestratorService`); no command reaches
- * it.
- */
-export function resolveEscalation(
-  escalation: Escalation,
-  direct: {
-    readonly words: string;
-    readonly agentId: string;
-    readonly sentAt: number;
-    readonly note?: string;
-  },
-  now: number,
-): Escalation {
-  // A waiting one rested on what the person just talked past, too.
-  if (!isPending(escalation))
-    refuse(
-      `!${String(escalation.id)} is ${escalationState(escalation)} already.`,
-    );
-  const note = checkNote(direct.note);
-  return {
-    ...escalation,
-    answer: {
-      markdown: checkMarkdown(direct.words, "the person's instruction"),
-      at: now,
-      direct: {
-        agentId: direct.agentId,
-        sentAt: direct.sentAt,
-        ...(note === undefined ? {} : { note }),
-      },
-    },
-  };
-}
-
-/** Whether it was settled by the person directly (`resolveEscalation`). */
-export function settledDirectly(escalation: Escalation): boolean {
-  return escalation.answer?.direct !== undefined;
-}
-
 /** The orchestrator takes it back: the question no longer stands. */
 export function withdrawEscalation(
   escalation: Escalation,
@@ -821,7 +762,6 @@ export function escalationFrom(value: unknown, where: string): Escalation {
             ...(typeof answer["executed"] === "string"
               ? { executed: answer["executed"] }
               : {}),
-            ...directFrom(answer["direct"]),
             ...answeredByFrom(answer["by"]),
           },
         }),
@@ -1046,7 +986,7 @@ function releasedFrom(value: unknown): { gatesReleased?: ReleasedGate[] } {
   return out.length === 0 ? {} : { gatesReleased: out };
 }
 
-/** An answer's `direct`, read back; anything that does not read is left out. */
+/** An answer's `by`, read back; anything that does not read is left out. */
 function answeredByFrom(value: unknown): { by?: EscalationAnsweredBy } {
   if (!isRecord(value)) return {};
   const kind = value["kind"];
@@ -1130,22 +1070,6 @@ export function handlerAnswerRefusal(
   if (acceptsReview(escalation, markdown))
     return `${id} is a review of a deliverable: accepting it as complete (完了) is the person's call. Sending it back (--option ${REVIEW_REDO} with --reason) is yours.`;
   return undefined;
-}
-
-function directFrom(value: unknown): { direct?: EscalationDirect } {
-  if (!isRecord(value)) return {};
-  const agentId = value["agentId"];
-  const sentAt = value["sentAt"];
-  if (typeof agentId !== "string" || agentId === "") return {};
-  if (typeof sentAt !== "number" || !Number.isFinite(sentAt)) return {};
-  const note = value["note"];
-  return {
-    direct: {
-      agentId,
-      sentAt,
-      ...(typeof note === "string" && note !== "" ? { note } : {}),
-    },
-  };
 }
 
 /** `#12`, `12`, `E12` or `!12`: the id it names, or undefined. */

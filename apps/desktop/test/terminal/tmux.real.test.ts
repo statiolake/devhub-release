@@ -1255,6 +1255,49 @@ describe.skipIf(TMUX === undefined)(
     });
 
     /**
+     * Stop takes everything the Agent started with it. tmux's hang-up reaches
+     * the pane's process group; a background process that ignores it (as a
+     * tool's detached shell or an MCP server in a group of its own never even
+     * gets it) outlived the Agent, re-parented to init, holding its memory
+     * for as long as the machine stayed up.
+     */
+    it("stops what an Agent's command started along with its session, even what ignores the hang-up and SIGTERM", async () => {
+      const test = fixture("agent-tree");
+      const workspaceId = "00000000-0000-4000-8000-0000000000a6";
+      const agentId = "00000000-0000-4000-8000-0000000000b6";
+      const pidFile = join(test.home, "child");
+      await test.runtime.ensure(SCRATCH_TARGET);
+      await test.runtime.launchAgent(
+        {
+          machine: "local",
+          agentId,
+          workspaceId,
+          root: realpathSync(test.home),
+        },
+        {
+          file: "/bin/sh",
+          args: [
+            "-c",
+            `( trap '' HUP TERM; exec sleep 300 ) & echo $! >'${pidFile}.new'; mv '${pidFile}.new' '${pidFile}'; exec sleep 300`,
+          ],
+          env: {},
+        },
+      );
+      await expect.poll(() => existsSync(pidFile)).toBe(true);
+      const child = Number(readFileSync(pidFile, "utf8").trim());
+      expect(living(child)).toBe(true);
+
+      await test.runtime.closeAgent({
+        kind: "agent",
+        agentId,
+        workspaceId,
+        sessionName: agentSessionName(agentId),
+      });
+
+      expect(living(child)).toBe(false);
+    }, 20_000);
+
+    /**
      * Restart Session for a terminal Agent: the pane's process is replaced by
      * the command given, in the same session and pane, with the profile's
      * variables — and only for the session that is this Agent's.
@@ -1678,7 +1721,14 @@ describe.skipIf(TMUX === undefined)(
       expect(session?.agentId).toBe(agentId);
 
       // Kill the Agent's process, not its session. tmux takes the session
-      // with it, and the next list is the only signal the row needs.
+      // with it, and the next list is the only signal the row needs. C-c
+      // is a signal only once the command has the pane's terminal as its
+      // own (tmux names it then): typed before, on a loaded machine, it was
+      // input nobody read, and the command ran on.
+      await untilRunning(test.socket, agentSessionName(agentId), [
+        "sh",
+        "sleep",
+      ]);
       tmuxOutside(test.socket, [
         "send-keys",
         "-t",
@@ -2216,6 +2266,51 @@ function sessionStatus(socket: string, session: string): string {
 /** What the session ends up with, inherited values included. */
 function effectiveStatus(socket: string, session: string): string {
   return showOption(socket, session, ["-A", "-v"]);
+}
+
+/** Until the pane's foreground process is one of `names` (`pane_current_command`). */
+async function untilRunning(
+  socket: string,
+  target: string,
+  names: readonly string[],
+): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const running = execFileSync(
+      TMUX as string,
+      [
+        "-f",
+        "/dev/null",
+        "-L",
+        socket,
+        "display-message",
+        "-p",
+        "-t",
+        target,
+        "#{pane_current_command}",
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, TMUX: undefined, TMUX_PANE: undefined } as never,
+      },
+    ).trim();
+    if (names.includes(running)) return;
+    if (Date.now() > deadline)
+      throw new Error(`the pane runs ${running}, not ${names.join(" or ")}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Whether `pid` is a running process: not gone, and not a zombie. */
+function living(pid: number): boolean {
+  try {
+    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).trim();
+    return stat.length > 0 && !stat.startsWith("Z");
+  } catch {
+    return false;
+  }
 }
 
 async function untilGone(

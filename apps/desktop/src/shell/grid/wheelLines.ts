@@ -107,6 +107,10 @@ export class WheelLines {
       (this.carry + lead) / line + dir * (momentum ? MOMENTUM_NEAR : 1e-6),
     );
     if (tick && n === 0) n = dir;
+    // Never a line the other way within a movement: a lead the momentum
+    // fell short of stays owed (paid by the pixels after it), not taken
+    // back — a line back is the scroll's correction the person sees.
+    if (n * dir < 0) n = 0;
     this.carry -= n * line;
     // A momentum's line glides as long as the momentum takes to its next
     // one, or to its stop: one continuous slowing, line after line, onto

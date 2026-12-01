@@ -211,3 +211,65 @@ describe("a momentum's landing in a tmux pane", () => {
       expect(final - atLast).toBeLessThan(LINE);
     });
 });
+
+/**
+ * The person: a scroll moved, then a correction followed ("it lands
+ * slightly off and snaps"). A momentum's lead (`WheelMomentum.ahead`) gave
+ * lines ahead of its pixels, and when the prediction fell — right after
+ * the lift, its speed had been taken as the whole gap's pixels over one
+ * frame — the lines taken ahead were given back: lines the other way, each
+ * a tmux scroll back. On these flicks, 68 % of them moved the pane back.
+ */
+describe("a movement never scrolls back", () => {
+  const flicks: [string, WheelEvent[]][] = [];
+  for (const seed of [1, 2, 3, 4, 5])
+    for (const peak of [0.8, 1.4, 3, 6])
+      for (const tau of [120, 220, 320])
+        for (const lift of [16, 33, 60])
+          for (const dir of [1, -1])
+            flicks.push([
+              `peak ${String(peak)} τ ${String(tau)} lift ${String(lift)} seed ${String(seed)} dir ${String(dir)}`,
+              macFlick({ peak, tau, lift, seed, dir }),
+            ]);
+  for (const seed of [1, 2, 3])
+    for (const scale of [0.3, 0.7, 1, 1.5])
+      flicks.push([`the old swipe ${String(scale)}`, oldSwipe(scale, seed)]);
+
+  it("gives no line against the way it goes", () => {
+    for (const line of [13, 17, 20])
+      for (const [name, events] of flicks) {
+        const dir = Math.sign(events[0]![0]);
+        const w = new WheelLines();
+        for (const [d, at] of events) {
+          const n = w.lines(d, 0, line, 40, 1000 + at);
+          expect(
+            n * dir,
+            `${name}, ${String(line)} px a line`,
+          ).toBeGreaterThanOrEqual(0);
+        }
+      }
+  });
+
+  it("glides the pane one way only, frame by frame", () => {
+    for (const [name, events] of flicks) {
+      const dir = Math.sign(events[0]![0]);
+      const { frames } = paneFrames(events);
+      for (let i = 1; i < frames.length; i += 1)
+        expect(
+          dir * (frames[i]!.at - frames[i - 1]!.at),
+          `${name} at ${String(frames[i]!.t)} ms`,
+        ).toBeGreaterThanOrEqual(-0.01);
+    }
+  });
+
+  it("a gentle flick that went 14 lines up at the lift, then 7 back", () => {
+    // The momentum's first event carried 33 ms of pixels; read as one
+    // frame's, its lead was 146 px. Now its speed is the gap's.
+    const w = new WheelLines();
+    const out = macFlick({ peak: 0.8, tau: 220, lift: 33, seed: 1 }).map(
+      ([d, at]) => w.lines(d, 0, 13, 40, 1000 + at),
+    );
+    expect(out.every((n) => n >= 0)).toBe(true);
+    expect(Math.max(...out)).toBeLessThan(14);
+  });
+});

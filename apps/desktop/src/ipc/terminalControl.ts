@@ -431,7 +431,16 @@ export type ControlToPage =
 			/** The search's matches, as rows of this state's view. */
 			readonly matches: readonly CopySpan[];
 	  }
-	| { readonly kind: "copy-mode-closed"; readonly pane: number }
+	| {
+			readonly kind: "copy-mode-closed";
+			readonly pane: number;
+			/**
+			 * The pane's live history's size as the mode closed: its live screen
+			 * starts that many lines down, past what output added while the
+			 * mode's copy stood still.
+			 */
+			readonly history?: number;
+	  }
 	/**
 	 * The OSC 8 link under a pane's copy cursor, as tmux has it
 	 * (`copy_cursor_hyperlink`; `""` none): copy mode's rows are read with
@@ -511,6 +520,14 @@ export type PageToControl =
 			 * copy mode and the drag goes on as tmux's, from `from`.
 			 */
 			readonly enter?: boolean;
+			/**
+			 * The wheel's lines in this one event (`WheelLines`), run as one
+			 * turn of the binding (`scaledWheel`): one scroll, one picture, one
+			 * glide. Sent a message a line, a notch's first line was scrolled
+			 * on its own and the rest after it — the pane glided, all but
+			 * stopped, and glided again. 1 when absent.
+			 */
+			readonly lines?: number;
 	  }
 	/** Cmd+C in copy mode: tmux's selection to the system clipboard. */
 	| { readonly kind: "copy-selection"; readonly pane: number }
@@ -661,6 +678,7 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				) ||
 				(m.edge !== undefined && m.edge !== "up" && m.edge !== "down") ||
 				(m.enter !== undefined && m.enter !== true) ||
+				(m.lines !== undefined && !/^(M-)?Wheel(Up|Down)Pane$/.test(m.key)) ||
 				(m.pane === undefined) === (m.window === undefined)
 			)
 				throw new TerminalFailure("invalid_request");
@@ -681,6 +699,9 @@ export function validateControlRequest(value: unknown): ControlRequest {
 						}),
 				...(m.edge === undefined ? {} : { edge: m.edge }),
 				...(m.enter === true ? { enter: true } : {}),
+				...(m.lines === undefined
+					? {}
+					: { lines: Math.max(1, count(m.lines, 1000)) }),
 			};
 			break;
 		case "copy-selection":

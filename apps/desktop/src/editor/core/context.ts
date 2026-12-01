@@ -21,8 +21,20 @@
  */
 
 import type { Lines } from "./buffer";
+import type {
+  CompletionMenu,
+  SignaturePopup,
+  InlineSuggestions,
+  Language,
+  Floats,
+  SymbolPicker,
+  Prompts,
+  LanguageFeatures,
+  WorkspaceEdits,
+} from "./languageFeatures";
 import type { Gravity } from "./cursors";
 import type { Forced, ObjectKind } from "./parser";
+import type { JumpLocation, Pending } from "./pending";
 import type {
   BufferId,
   Cursor,
@@ -34,6 +46,7 @@ import type {
   RegisterValue,
 } from "./types";
 import type { Registers } from "./registers";
+import type { InsertLogItem } from "./repeat";
 import type { Table } from "./table";
 import type { HighlightKind, InsertPrimitives, WindowView } from "./view";
 import type { WindowGeometry } from "../session/host";
@@ -157,6 +170,17 @@ export interface MotionResult {
    * a motion answers E20 there itself, as Vim does.
    */
   readonly buffer?: BufferId;
+  /**
+   * The motion's answer comes later (`gd` with a language server, X2): the
+   * executor waits for it as `ChangeContext.awaitResult` does (keys held,
+   * `<C-c>`, the deadline `DEADLINE_MS.short`), then jumps there with one
+   * cursor: the jump list, and the session's `jumpToBuffer` for another
+   * buffer or file. `pos` and the other fields are not read. Only with no
+   * operator and outside visual mode (the executor throws otherwise: the
+   * motion answers there itself, as `gd` searches text); when several
+   * cursors defer, the primary's is waited for and the rest cancelled.
+   */
+  readonly defer?: Pending<JumpLocation>;
 }
 
 /**
@@ -232,6 +256,21 @@ export interface CommandContext {
   error(text: string): void;
   /** Fail the command with no message (Vim's beep): a macro stops, `.` records nothing. */
   fail(): void;
+
+  // ---- the buffer's language (X3, `languageFeatures.ts`) ----
+  /**
+   * The buffer's language: `'filetype'` and its comment strings, from
+   * Monaco's language configuration (`monaco/languageConfig.ts`).
+   */
+  readonly language: Language;
+  /** What the buffer's language servers offer; none without a server. */
+  readonly features: LanguageFeatures;
+  /** The page's float (`K`'s hover, diagnostics, signature help). */
+  readonly floats: Floats;
+  /** The page's picker of symbols (`gO`). */
+  readonly symbols: SymbolPicker;
+  /** DevHub's quick pick (`grn`'s name, `gra`'s actions). */
+  readonly prompts: Prompts;
 }
 
 export interface MotionContext extends CommandContext {
@@ -328,8 +367,49 @@ export interface ChangeContext extends MotionContext {
    * back with an error.
    */
   ask(question: Question, answer: (ctx: ExContext, key: Key) => void): boolean;
+  /**
+   * Wait for `pending` (`docs/editor-extensions.md` "Async results"): `then`
+   * runs with its answer as a command of its own (on the text and cursors
+   * as they are then: `ctx` is its context), its edits in this command's
+   * undo step; it may wait again. Meanwhile keys typed are held and given
+   * after `then`, `<C-c>` cancels ("Interrupted"), and missing `deadlineMs`
+   * (`DEADLINE_MS`) fails it, saying who did not answer what. `"person"`:
+   * the wait is for the person's choice (a quick pick, a name typed): no
+   * deadline and no busy status. `ignoreChanges`: the answer does not
+   * depend on the text (`workspace/executeCommand`'s, during which the
+   * server's own edits arrive), so the buffer changing meanwhile does not
+   * fail the command. The command
+   * fails, `then` is not called and what was typed is dropped (said) on
+   * any failure: an error of the server's (in its words), the buffer's text
+   * moving meanwhile (a reload), a cancel. Fed keys and `.` wait too, and go
+   * on after `then` (a macro's rest). False, with `CANNOT_WAIT` and
+   * `pending` cancelled, in an ex line's middle: under `:g` or `:normal`, or
+   * from a command that already waits; an ex command with more commands
+   * after it on its line has its wait taken back with the same error.
+   */
+  awaitResult<T>(
+    pending: Pending<T>,
+    then: (ctx: ExContext, value: T) => void,
+    options: {
+      readonly deadlineMs: number | "person";
+      readonly ignoreChanges?: boolean;
+    },
+  ): boolean;
+  /**
+   * The page's edit applier (LS6): a language server's `WorkspaceEdit`
+   * applied with this command's buffer as `here`
+   * (`ctx.edits.apply(edit, ctx)`); default: refused.
+   */
+  readonly edits: WorkspaceEdits;
   /** The command is a jump: the jump hooks hear where the primary was (`''`, the jump list). */
   markJump(): void;
+  /**
+   * Jump to `to` as a deferred motion does (`MotionResult.defer`): one
+   * cursor there, in this buffer or in the buffer of its file (opened when
+   * the session has none), the jump list told. A container file is refused
+   * (`E: cannot open a container file yet`).
+   */
+  jumpTo(to: JumpLocation): void;
   /**
    * The buffer may be changed: false for a read-only one (the session's
    * `readOnly`: a file that could not be read, a result list). Its edits,
@@ -432,6 +512,23 @@ export interface InsertContext extends CommandContext {
   redo(count: number): number;
   /** What the last insert typed (`i_CTRL-A`, `".`), or `undefined` before any. */
   readonly lastInserted: string | undefined;
+
+  // ---- what is shown over the text (X3, `languageFeatures.ts`) ----
+  /**
+   * The ghost text (`<Tab>` accepts it when shown). Never shown while keys
+   * are fed or `.` replays: a macro and `.` type what they recorded.
+   */
+  readonly inline: InlineSuggestions;
+  /** The completion menu (`<C-y>`, `<C-e>`); never visible while keys are fed, as `inline`. */
+  readonly menu: CompletionMenu;
+  /** The signature help (`<C-s>`); never shown while keys are fed, as `inline`. */
+  readonly signature: SignaturePopup;
+  /**
+   * This command's keys go into the insert log as `items` instead (`.` and
+   * `".` replay those): an accepted item as the text it typed, a key that
+   * only moved the menu as nothing.
+   */
+  logAs(items: readonly InsertLogItem[]): void;
 }
 
 /** Vim's error for a change to a buffer that is not modifiable (`ChangeContext.modifiable`). */
@@ -465,6 +562,11 @@ export interface ExCommand {
   readonly name: string;
   readonly bang: boolean;
   /**
+   * `:machine` came before it (`ExSpec.machine`): a shell command runs on
+   * the Workspace's machine, not in its toolchain.
+   */
+  readonly machine?: boolean;
+  /**
    * The argument as typed, after the name, `!`, the register and the count
    * and the blanks before it (to the `|` that ends the command, with `\|`
    * as `|`, for a command that `|` ends).
@@ -491,12 +593,24 @@ export interface ExCommand {
 }
 
 /**
- * One command for the shell (E6): `sh -c command` on the Workspace's
- * machine, in its folder, with `stdin` (a filter's lines, `:w !`'s text).
+ * One command for the shell (E6, CW5): `sh -c command` in the Workspace's
+ * toolchain (its container, else its machine), in its folder, with `stdin` (a filter's lines, `:w !`'s text).
  */
 export interface ShellRequest {
   readonly command: string;
   readonly stdin?: string;
+  /** `:machine`: run on the Workspace's machine; otherwise in its toolchain. */
+  readonly machine?: true;
+  /**
+   * Where `%` put an absolute path of the machine into `command` (`start`
+   * and `end` its offsets), for the toolchain to name in its own words.
+   */
+  readonly paths?: readonly ShellPath[];
+}
+
+export interface ShellPath {
+  readonly start: number;
+  readonly end: number;
 }
 
 /** What a command printed (stdout and stderr, as written) and how it ended. */
@@ -530,6 +644,47 @@ export interface ShellHost {
   ): { cancel(): void };
 }
 
+/**
+ * The Workspace's terminal as the editor's host gives it (`CreateEngine.terminal`;
+ * the page's is main's `openContainerTerminal`, the tests' a fake).
+ */
+export interface TerminalHost {
+  /**
+   * `:terminal`: open a window of the Workspace's terminal running a shell
+   * in its container. Rejects, in words, when it cannot (no container).
+   */
+  openInContainer(): Promise<void>;
+}
+
+/** One language server as `:lsp info` lists it: one per (name, root), or one not running. */
+export interface LspServerRow {
+  readonly name: string;
+  /** Which host runs it (`machine+toolchain`, `toolchain`, `ui`). */
+  readonly host: string;
+  /** `idle` when none of its documents is open (no root yet). */
+  readonly state: "idle" | "starting" | "running" | "stopping" | "failed";
+  readonly root?: string;
+  readonly pid?: number;
+  readonly documents: number;
+  readonly restarts: number;
+  readonly message?: string;
+}
+
+/**
+ * The Workspace's language servers as the editor's host gives them
+ * (`CreateEngine.lsp`; the page's is its hosts', `page/hosts.ts`): `:lsp`.
+ * Each rejects, in words, when it cannot.
+ */
+export interface LspHost {
+  info(): Promise<readonly LspServerRow[]>;
+  /** The names restarted; `undefined`: every server. */
+  restart(name: string | undefined): Promise<readonly string[]>;
+  /** The names stopped; `undefined`: every server. */
+  stop(name: string | undefined): Promise<readonly string[]>;
+  /** Show the server's log (its stderr and log messages) as a list buffer. */
+  log(name: string): Promise<void>;
+}
+
 /** What an ex command sees of the shell (`ExContext.shell`). */
 export interface ExShell {
   readonly cwd: string;
@@ -553,6 +708,10 @@ export interface ExShell {
 export interface ExContext extends ChangeContext {
   readonly command: ExCommand;
   readonly shell: ExShell;
+  /** The Workspace's terminal; reading it throws when the engine has no host. */
+  readonly terminal: TerminalHost;
+  /** The Workspace's language servers (`:lsp`); reading it throws when the engine has none. */
+  readonly lsp: LspHost;
 }
 
 export interface HookContext {
@@ -564,6 +723,12 @@ export interface HookContext {
   option<T extends OptionValue>(ref: OptionRef<T>): T;
   get<T>(ref: StateRef<T>): T;
   set<T>(ref: StateRef<T>, value: T): void;
+  /** The buffer's language servers (`CommandContext.features`). */
+  readonly features: LanguageFeatures;
+  /** The window's completion menu as shown, even while keys are fed (`InsertContext.menu` reads hidden then). */
+  readonly menu: CompletionMenu;
+  /** The window's signature help as shown, even while keys are fed. */
+  readonly signature: SignaturePopup;
 }
 
 /** What a hook hears (`defineHook`). */
@@ -596,7 +761,15 @@ export type HookEvent =
    * none: a hook that draws from the state draws now (the search
    * highlights after `/foo<CR>`, `n`, an edit, `:set hls`).
    */
-  | { readonly type: "inputDone" };
+  | {
+      readonly type: "inputDone";
+      /**
+       * What the input typed in insert mode, when it was a person's
+       * character key or IME commit (not fed, not a special key): what
+       * `'autocomplete'` opens the menu on.
+       */
+      readonly typed?: string;
+    };
 
 // re-exported for feature files, so they import from one place
 export type {

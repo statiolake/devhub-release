@@ -1,0 +1,811 @@
+/**
+ * The host's LSP client (`docs/editor-extensions.md`, "What the client
+ * does"): the page's `doc/*` and `lsp/*` on one side, its servers on the
+ * other.
+ *
+ * - **Its servers** are the ones main names in `host/configuration`: the
+ *   settings' (`[editor.language_servers]`), and with XT3 a part's, each
+ *   with its `source`. Until main has answered, every page message waits
+ *   for it, in order.
+ * - **One server per (name, root).** A document of one of its languages
+ *   starts it under the root its markers find (the nearest ancestor of the
+ *   file holding one; else the Workspace's folder, as the server names it).
+ *   It stops 1 minute after its last document closes.
+ * - **Documents** are named by the page's id, per page port; the host keeps
+ *   each one's text (`DocText`) so a server started again is given it whole.
+ *   A file no mount holds is not sent to a server in a container: said.
+ * - **Server → client**: `showMessage`, progress, a question, a document to
+ *   show and an edit to apply go to the page (`lsp/message`,
+ *   `lsp/progress`, `lsp/ask`, `lsp/showDocument`, `lsp/applyEdit`); log
+ *   messages and stderr to the server's log, the last 2 MiB of it, for
+ *   `:lsp log`.
+ */
+
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import {
+  RpcError,
+  RPC_ERRORS,
+  type DocFile,
+  type HostConfiguration,
+  type HostLogLevel,
+  type JsonValue,
+  type LspInfo,
+  type LspRequestFeature,
+  type LspServerConfigWire,
+  type LspServerInfo,
+  type RpcPeer,
+} from "../../ipc/extensionHost.js";
+import { LSPErrorCodes } from "vscode-languageserver-protocol/node";
+
+import { CancellationTokenSource, ResponseError } from "./connection.js";
+import {
+  AnswerError,
+  diagnosticsOf,
+  fromLspRange,
+  pathsOf,
+  pathToUri,
+  toLspRange,
+  uriToPath,
+  workspaceEditOf,
+  type Paths,
+} from "./convert.js";
+import { DocText } from "./docText.js";
+import type { LspPartHooks } from "../../ipc/extensionBroker.js";
+import {
+  LanguageServer,
+  type PartHookSet,
+  type PartLink,
+  type Outbound,
+  type ServedDoc,
+  type ServerEvents,
+} from "./server.js";
+
+/** Each server's log: the last 2 MiB (as UTF-16 code units, near enough). */
+export const LOG_BYTES = 2 * 1024 * 1024;
+
+/** How long a server's question waits for the person. */
+const ASK_TIMEOUT_MS = 30 * 60_000;
+
+export interface LspClientOptions {
+  /** Main's answer to `host/configuration`. */
+  readonly configuration: Promise<HostConfiguration>;
+  readonly outbound: Outbound;
+  readonly now: () => number;
+  readonly env: NodeJS.ProcessEnv;
+  /** To main's log. */
+  readonly log: (level: HostLogLevel, text: string) => void;
+}
+
+interface Page {
+  readonly rpc: RpcPeer;
+  readonly docs: Map<number, OpenDoc>;
+  /** `lsp/request` tokens: each one's cancellation (`$/cancelRequest`). */
+  readonly tokens: Map<number, { readonly cancel: CancellationTokenSource }>;
+}
+
+interface OpenDoc extends ServedDoc {
+  readonly page: Page;
+  readonly id: number;
+  readonly servers: LanguageServer[];
+}
+
+interface Ready {
+  readonly configuration: HostConfiguration;
+  readonly paths: Paths;
+}
+
+export class LspClient {
+  readonly #options: LspClientOptions;
+  readonly #ready: Promise<Ready>;
+  #known: Ready | undefined;
+  readonly #pages = new Set<Page>();
+  readonly #servers = new Map<string, LanguageServer>();
+  /**
+   * Its Workspace is inactive (decision 16, `host/suspend`): every server
+   * is stopped, its documents kept, and a new one is not started.
+   */
+  #suspended = false;
+  /** The stops `suspend` began, awaited before `resume` starts them again. */
+  #suspending: Promise<unknown> = Promise.resolve();
+  readonly #logs = new Map<string, { lines: string[]; size: number }>();
+  /** Files said not to be in the container, once each. */
+  readonly #unmapped = new Set<string>();
+  #disposed = false;
+  /** The UI host's port, the broker's: a part's servers' way to their parts. */
+  #broker: RpcPeer | undefined;
+  /** What the parts hear, answer and hook, by server name (the broker's set). */
+  readonly #partHooks = new Map<string, PartHookSet>();
+
+  constructor(options: LspClientOptions) {
+    this.#options = options;
+    this.#ready = options.configuration.then((configuration) => {
+      const ready = { configuration, paths: pathsOf(configuration.mounts) };
+      this.#known = ready;
+      return ready;
+    });
+    this.#ready.catch((failure: unknown) =>
+      options.log(
+        "error",
+        `the host's configuration could not be had: ${text(failure)}`,
+      ),
+    );
+  }
+
+  /** A page's port: its documents and its requests. */
+  attachPage(rpc: RpcPeer): void {
+    const page: Page = { rpc, docs: new Map(), tokens: new Map() };
+    this.#pages.add(page);
+    rpc.onClose(() => {
+      this.#pages.delete(page);
+      for (const doc of [...page.docs.values()]) this.#close(doc);
+      page.docs.clear();
+    });
+    const after = (f: (ready: Ready) => void): void => {
+      void this.#ready.then(
+        (ready) => {
+          if (!rpc.closed && !this.#disposed) f(ready);
+        },
+        () => undefined,
+      );
+    };
+    rpc.handle("lsp/servers", async () => {
+      await this.#ready;
+      return { servers: this.#serverInfos() };
+    });
+    rpc.on("doc/open", (params) =>
+      after((ready) => this.#open(page, ready, params)),
+    );
+    rpc.on("doc/change", (params) =>
+      after(() => {
+        const doc = this.#doc(page, params.doc, "doc/change");
+        if (doc === undefined) return;
+        doc.version = params.version;
+        doc.text.apply(params.changes);
+        const changes = params.changes.map((change) =>
+          change.range === undefined
+            ? { text: change.text }
+            : { range: toLspRange(change.range), text: change.text },
+        );
+        for (const server of doc.servers) server.change(doc, changes);
+      }),
+    );
+    rpc.on("doc/save", (params) =>
+      after(() => {
+        const doc = this.#doc(page, params.doc, "doc/save");
+        if (doc !== undefined)
+          for (const server of doc.servers) server.save(doc);
+      }),
+    );
+    rpc.on("doc/close", (params) =>
+      after(() => {
+        const doc = this.#doc(page, params.doc, "doc/close");
+        if (doc === undefined) return;
+        page.docs.delete(params.doc);
+        this.#close(doc);
+      }),
+    );
+    rpc.handle("lsp/request", async (params) => {
+      await this.#ready;
+      const doc = page.docs.get(params.doc);
+      if (doc === undefined)
+        throw new RpcError({
+          code: RPC_ERRORS.invalidParams,
+          message: `document ${String(params.doc)} is not open here`,
+        });
+      const server = doc.servers.find((one) => one.name === params.server);
+      if (server === undefined)
+        throw new RpcError({
+          code: RPC_ERRORS.invalidParams,
+          message: `${params.server} does not serve ${doc.file.path}`,
+        });
+      const call = { cancel: new CancellationTokenSource() };
+      page.tokens.set(params.token, call);
+      try {
+        return await server.request(
+          params.feature as LspRequestFeature,
+          doc,
+          params.at,
+          call.cancel.token,
+        );
+      } catch (failure: unknown) {
+        throw rpcErrorOf(failure);
+      } finally {
+        page.tokens.delete(params.token);
+        call.cancel.dispose();
+      }
+    });
+    rpc.on("lsp/cancel", ({ token }) => {
+      const call = page.tokens.get(token);
+      // A token already answered crossed the cancel: nothing to do. The
+      // library sends `$/cancelRequest` (once, however often it is asked).
+      call?.cancel.cancel();
+    });
+    rpc.handle("lsp/info", async (): Promise<LspInfo> => {
+      await this.#ready;
+      return {
+        servers: this.#serverInfos(),
+        instances: [...this.#servers.values()].map((server) => server.info()),
+      };
+    });
+    rpc.handle("lsp/restart", async ({ server }) => {
+      const ready = await this.#ready;
+      const chosen = this.#chosen(ready, server);
+      await Promise.all(
+        chosen.map(async (one) => {
+          await one.stop();
+          if (!this.#disposed) one.start();
+        }),
+      );
+      return { servers: unique(chosen.map((one) => one.name)) };
+    });
+    rpc.handle("lsp/stop", async ({ server }) => {
+      const ready = await this.#ready;
+      const chosen = this.#chosen(ready, server);
+      await Promise.all(chosen.map((one) => this.#retire(one)));
+      return { servers: unique(chosen.map((one) => one.name)) };
+    });
+    rpc.handle("lsp/log", async ({ server }) => {
+      const ready = await this.#ready;
+      if (!ready.configuration.servers.some((one) => one.name === server))
+        throw new RpcError({
+          code: RPC_ERRORS.invalidParams,
+          message: `no server is named ${server} here`,
+        });
+      return { text: (this.#logs.get(server)?.lines ?? []).join("\n") };
+    });
+  }
+
+  /**
+   * The Workspace is inactive (`host/suspend`): every server stops
+   * (`shutdown`, `exit`), each keeping its documents for `resume`.
+   */
+  suspend(): void {
+    if (this.#suspended || this.#disposed) return;
+    this.#suspended = true;
+    const servers = [...this.#servers.values()];
+    this.#suspending = Promise.all(servers.map((one) => one.stop())).then(
+      () => this.#serversChanged(),
+    );
+  }
+
+  /**
+   * Active again (`host/resume`): every server starts again, initialized
+   * afresh, and is given its documents again (`didOpen`, then its
+   * diagnostics). One that does not come back is `failed`, shown by the
+   * page's status bar like any.
+   */
+  resume(): void {
+    if (!this.#suspended) return;
+    this.#suspended = false;
+    void this.#suspending.then(() => {
+      if (this.#suspended || this.#disposed) return;
+      for (const server of this.#servers.values()) server.start();
+    });
+  }
+
+  /** The host is ending: every server is killed now. */
+  /**
+   * The broker's port (decision 14): a part's messages to its own servers
+   * here, and what they hear, answer and hook of them.
+   */
+  attachBroker(rpc: RpcPeer): void {
+    this.#broker = rpc;
+    rpc.onClose(() => {
+      if (this.#broker !== rpc) return;
+      this.#broker = undefined;
+      this.#partHooks.clear();
+    });
+    rpc.handle("lsp/part/request", async (message) => {
+      const server = this.#partServer(
+        await this.#ready,
+        message.extension,
+        message.server,
+      );
+      try {
+        return (await server.partRequest(
+          message.method,
+          message.params,
+        )) as JsonValue;
+      } catch (failure: unknown) {
+        throw rpcErrorOf(failure);
+      }
+    });
+    rpc.on("lsp/part/notify", (message) => {
+      void this.#ready.then((ready) => {
+        try {
+          this.#partServer(ready, message.extension, message.server).partNotify(
+            message.method,
+            message.params,
+          );
+        } catch (failure: unknown) {
+          this.#options.log(
+            "warn",
+            `${message.extension}'s ${message.method} to ${message.server} was not sent: ${text(failure)}`,
+          );
+        }
+      });
+    });
+    rpc.on("lsp/part/hooks", (hooks) => {
+      void this.#ready.then((ready) => {
+        if (!this.#declares(ready, hooks.extension, hooks.server)) {
+          this.#options.log(
+            "warn",
+            `the broker hooked ${hooks.server} for ${hooks.extension}, which declares no such server here`,
+          );
+          return;
+        }
+        const set = hookSetOf(hooks);
+        if (set === undefined) this.#partHooks.delete(hooks.server);
+        else this.#partHooks.set(hooks.server, set);
+      });
+    });
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    for (const server of this.#servers.values()) server.kill();
+    this.#servers.clear();
+  }
+
+  // ---- documents ------------------------------------------------------------------
+
+  #doc(page: Page, id: number, method: string): OpenDoc | undefined {
+    const doc = page.docs.get(id);
+    if (doc === undefined)
+      this.#options.log(
+        "warn",
+        `the page sent ${method} for document ${String(id)}, which is not open`,
+      );
+    return doc;
+  }
+
+  #open(
+    page: Page,
+    ready: Ready,
+    params: {
+      doc: number;
+      file: DocFile;
+      language: string;
+      version: number;
+      text: string;
+    },
+  ): void {
+    if (page.docs.has(params.doc)) {
+      this.#options.log(
+        "warn",
+        `the page opened document ${String(params.doc)} twice`,
+      );
+      return;
+    }
+    const configs = ready.configuration.servers.filter(
+      (one) =>
+        one.languages.includes(params.language) || one.languages.includes("*"),
+    );
+    const path = ready.paths.toServer(params.file);
+    if (path === undefined) {
+      if (configs.length > 0 && !this.#unmapped.has(params.file.path)) {
+        this.#unmapped.add(params.file.path);
+        const line = `${params.file.path} is in no mount of the container: ${configs.map((one) => one.name).join(", ")} cannot be given it`;
+        this.#options.log("warn", line);
+        page.rpc.notify("lsp/message", {
+          server: configs[0]!.name,
+          severity: "warning",
+          text: line,
+        });
+      }
+      return;
+    }
+    const doc: OpenDoc = {
+      page,
+      id: params.doc,
+      file: params.file,
+      path,
+      uri: pathToUri(path),
+      language: params.language,
+      version: params.version,
+      text: new DocText(params.text),
+      servers: [],
+    };
+    page.docs.set(params.doc, doc);
+    for (const config of configs) {
+      const server = this.#serverFor(ready, config, path);
+      doc.servers.push(server);
+      server.open(doc);
+      if (server.state === "running") {
+        this.#sendProvides(doc);
+        this.#sendDiagnostics(server, doc);
+      }
+    }
+  }
+
+  #close(doc: OpenDoc): void {
+    // A server stays while its Workspace is active, documents or none: it
+    // stops when the Workspace is inactive (decision 16, `suspend`).
+    for (const server of doc.servers) server.close(doc);
+    doc.servers.length = 0;
+  }
+
+  // ---- servers ---------------------------------------------------------------------
+
+  #serverFor(
+    ready: Ready,
+    config: LspServerConfigWire,
+    path: string,
+  ): LanguageServer {
+    const root =
+      rootOf(path, config.rootMarkers) ?? this.#folder(ready) ?? dirname(path);
+    const id = `${config.name}\0${root}`;
+    const known = this.#servers.get(id);
+    if (known !== undefined) {
+      // A failed one is tried again for a new document only by `:lsp restart`.
+      return known;
+    }
+    const link = this.#link(config);
+    const server = new LanguageServer({
+      config,
+      root,
+      paths: ready.paths,
+      events: this.#events,
+      outbound: this.#options.outbound,
+      now: this.#options.now,
+      env: this.#options.env,
+      ...(link === undefined ? {} : { link }),
+    });
+    this.#servers.set(id, server);
+    if (!this.#suspended) server.start();
+    return server;
+  }
+
+  /** Whether `name` is a server of `extension`'s parts here (not the settings', not another's). */
+  #declares(ready: Ready, extension: string, name: string): boolean {
+    const config = ready.configuration.servers.find((one) => one.name === name);
+    return (
+      config?.source.kind === "part" && config.source.extension === extension
+    );
+  }
+
+  /** `extension`'s running server `name`, for its parts; refused otherwise. */
+  #partServer(ready: Ready, extension: string, name: string): LanguageServer {
+    if (!this.#declares(ready, extension, name))
+      throw new RpcError({
+        code: RPC_ERRORS.invalidParams,
+        message: `${extension} declares no server ${name} here`,
+      });
+    const instances = [...this.#servers.values()].filter(
+      (one) => one.name === name,
+    );
+    const running = instances.filter((one) => one.state === "running");
+    if (running.length === 1) return running[0]!;
+    if (running.length > 1)
+      throw new RpcError({
+        code: RPC_ERRORS.invalidParams,
+        message: `${name} runs at ${running.map((one) => one.root).join(", ")}: which one is not known`,
+      });
+    const one = instances[0];
+    throw new RpcError({
+      code: LSPErrorCodes.RequestFailed,
+      message:
+        one === undefined
+          ? `${name} is not running: it starts with a document of its languages`
+          : `${name} is ${one.state}${one.message === undefined ? "" : `: ${one.message}`}`,
+    });
+  }
+
+  /** A part's server's way to its parts, through the broker. */
+  #link(config: LspServerConfigWire): PartLink | undefined {
+    if (config.source.kind !== "part") return undefined;
+    const extension = config.source.extension;
+    const server = config.name;
+    const broker = (): RpcPeer => {
+      const rpc = this.#broker;
+      if (rpc === undefined || rpc.closed)
+        throw new Error("the broker is not reachable");
+      return rpc;
+    };
+    return {
+      hooks: () => this.#partHooks.get(server),
+      notification: (method, params) => {
+        this.#broker?.notify("lsp/part/notification", {
+          extension,
+          server,
+          method,
+          params: params as JsonValue,
+        });
+      },
+      request: async (method, params) =>
+        broker().request("lsp/part/asked", {
+          extension,
+          server,
+          method,
+          params: params as JsonValue,
+        }),
+      hook: async (hook, method, value) =>
+        broker().request("lsp/part/hook", {
+          extension,
+          server,
+          method,
+          params: value as JsonValue,
+          hook,
+        }),
+    };
+  }
+
+  #folder(ready: Ready): string | undefined {
+    const folder = ready.configuration.folder;
+    return folder === null ? undefined : ready.paths.machineToServer(folder);
+  }
+
+  /** The running servers `name` picks (every one when `null`); an unknown name is an error. */
+  #chosen(ready: Ready, name: string | null): LanguageServer[] {
+    if (
+      name !== null &&
+      !ready.configuration.servers.some((one) => one.name === name)
+    )
+      throw new RpcError({
+        code: RPC_ERRORS.invalidParams,
+        message: `no server is named ${name} here`,
+      });
+    return [...this.#servers.values()].filter(
+      (one) => name === null || one.name === name,
+    );
+  }
+
+  /** Stop it and forget it: a document opened later starts it again. */
+  async #retire(server: LanguageServer): Promise<void> {
+    if (this.#servers.get(key(server)) === server)
+      this.#servers.delete(key(server));
+    const docs = [...server.docs] as OpenDoc[];
+    for (const doc of docs) {
+      const at = doc.servers.indexOf(server);
+      if (at >= 0) doc.servers.splice(at, 1);
+    }
+    await server.stop();
+    for (const doc of docs) {
+      this.#sendProvides(doc);
+      doc.page.rpc.notify("lsp/diagnostics", {
+        doc: doc.id,
+        server: server.name,
+        diagnostics: [],
+      });
+    }
+    this.#serversChanged();
+  }
+
+  #serverInfos(): LspServerInfo[] {
+    const servers = this.#known?.configuration.servers ?? [];
+    return servers.map((config) => {
+      const running = [...this.#servers.values()].filter(
+        (one) => one.name === config.name,
+      );
+      const failed = running.find((one) => one.state === "failed");
+      const state: LspServerInfo["state"] =
+        failed !== undefined
+          ? "failed"
+          : running.some((one) => one.state === "starting")
+            ? "starting"
+            : running.some((one) => one.state === "running")
+              ? "running"
+              : "idle";
+      const message = failed?.message;
+      return {
+        name: config.name,
+        languages: config.languages,
+        state,
+        ...(message === undefined ? {} : { message }),
+      };
+    });
+  }
+
+  #serversChanged(): void {
+    const servers = this.#serverInfos();
+    for (const page of this.#pages)
+      page.rpc.notify("lsp/serversChanged", { servers });
+  }
+
+  #sendProvides(doc: OpenDoc): void {
+    doc.page.rpc.notify("lsp/provides", {
+      doc: doc.id,
+      servers: doc.servers
+        .map((server) => {
+          const triggers = server.triggers();
+          return {
+            name: server.name,
+            features: server.features(),
+            ...(Object.keys(triggers).length > 0 ? { triggers } : {}),
+          };
+        })
+        .filter((one) => one.features.length > 0),
+    });
+  }
+
+  #sendDiagnostics(server: LanguageServer, doc: OpenDoc): void {
+    const raw = server.diagnostics.get(doc.path);
+    let diagnostics;
+    try {
+      diagnostics = diagnosticsOf(raw ?? []);
+    } catch (failure: unknown) {
+      this.#log(
+        server,
+        `[anomaly] diagnostics that cannot be read: ${text(failure)}`,
+      );
+      return;
+    }
+    doc.page.rpc.notify("lsp/diagnostics", {
+      doc: doc.id,
+      server: server.name,
+      diagnostics,
+    });
+  }
+
+  #log(server: LanguageServer, line: string): void {
+    let log = this.#logs.get(server.name);
+    if (log === undefined) {
+      log = { lines: [], size: 0 };
+      this.#logs.set(server.name, log);
+    }
+    const stamped = `[${server.root}] ${line}`;
+    log.lines.push(stamped);
+    log.size += stamped.length + 1;
+    while (log.size > LOG_BYTES && log.lines.length > 1)
+      log.size -= log.lines.shift()!.length + 1;
+  }
+
+  /** The first page holding one of the server's documents, else any. */
+  #pageOf(server: LanguageServer): Page | undefined {
+    for (const doc of server.docs) return (doc as OpenDoc).page;
+    return this.#pages.values().next().value;
+  }
+
+  readonly #events: ServerEvents = {
+    changed: () => this.#serversChanged(),
+    provides: (server) => {
+      for (const doc of server.docs) this.#sendProvides(doc as OpenDoc);
+    },
+    diagnostics: (server, path) => {
+      for (const doc of server.docs)
+        if (doc.path === path) this.#sendDiagnostics(server, doc as OpenDoc);
+    },
+    log: (server, line) => this.#log(server, line),
+    message: (server, severity, message) => {
+      this.#log(server, `[${severity}] ${message}`);
+      for (const page of this.#pages)
+        page.rpc.notify("lsp/message", {
+          server: server.name,
+          severity,
+          text: message,
+        });
+    },
+    progress: (server, progress) => {
+      for (const page of this.#pages)
+        page.rpc.notify("lsp/progress", { server: server.name, ...progress });
+    },
+    ask: async (server, severity, message, actions) => {
+      const page = this.#pageOf(server);
+      if (page === undefined) return null;
+      const { choice } = await page.rpc.request(
+        "lsp/ask",
+        { server: server.name, severity, text: message, actions },
+        ASK_TIMEOUT_MS,
+      );
+      return choice;
+    },
+    showDocument: async (server, params) => {
+      const page = this.#pageOf(server);
+      const ready = this.#known;
+      if (page === undefined || ready === undefined || !isRecord(params))
+        return false;
+      const uri = params["uri"];
+      if (typeof uri !== "string") return false;
+      const path =
+        uri.startsWith("file:") && params["external"] !== true
+          ? uriToPath(uri)
+          : undefined;
+      const selection = params["selection"];
+      const { success } = await page.rpc.request(
+        "lsp/showDocument",
+        {
+          server: server.name,
+          target:
+            path === undefined
+              ? { kind: "external", uri }
+              : { kind: "file", file: ready.paths.fromServer(path) },
+          ...(isRecord(selection)
+            ? { selection: fromLspRange(selection) }
+            : {}),
+          takeFocus: params["takeFocus"] === true,
+        },
+        ASK_TIMEOUT_MS,
+      );
+      return success;
+    },
+    applyEdit: async (server, params) => {
+      const page = this.#pageOf(server);
+      const ready = this.#known;
+      if (page === undefined || ready === undefined || !isRecord(params))
+        return {
+          applied: false,
+          failureReason: "no Editor page is there to apply it",
+        };
+      let edit: JsonValue;
+      try {
+        edit = workspaceEditOf(params["edit"], ready.paths) as JsonValue;
+      } catch (failure: unknown) {
+        return { applied: false, failureReason: text(failure) };
+      }
+      return page.rpc.request(
+        "lsp/applyEdit",
+        {
+          server: server.name,
+          ...(typeof params["label"] === "string"
+            ? { label: params["label"] }
+            : {}),
+          edit,
+        },
+        ASK_TIMEOUT_MS,
+      );
+    },
+  };
+}
+
+/** The nearest ancestor of `path` holding one of `markers`, or `undefined`. */
+export function rootOf(
+  path: string,
+  markers: readonly string[],
+): string | undefined {
+  if (markers.length === 0) return undefined;
+  let dir = dirname(path);
+  for (;;) {
+    if (markers.some((marker) => existsSync(join(dir, marker)))) return dir;
+    const up = dirname(dir);
+    if (up === dir) return undefined;
+    dir = up;
+  }
+}
+
+function key(server: LanguageServer): string {
+  return `${server.name}\0${server.root}`;
+}
+
+/** The broker's set for a server, none when it holds nothing. */
+function hookSetOf(hooks: LspPartHooks): PartHookSet | undefined {
+  if (
+    hooks.notifications.length +
+      hooks.requests.length +
+      hooks.send.length +
+      hooks.receive.length ===
+    0
+  )
+    return undefined;
+  return {
+    notifications: new Set(hooks.notifications),
+    requests: new Set(hooks.requests),
+    send: new Set(hooks.send),
+    receive: new Set(hooks.receive),
+  };
+}
+
+function unique(names: readonly string[]): string[] {
+  return [...new Set(names)];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function rpcErrorOf(failure: unknown): RpcError {
+  if (failure instanceof RpcError) return failure;
+  if (failure instanceof ResponseError)
+    return new RpcError({ code: failure.code, message: failure.message });
+  if (failure instanceof AnswerError)
+    return new RpcError({
+      code: RPC_ERRORS.internal,
+      message: `the server's answer cannot be read: ${failure.message}`,
+    });
+  return new RpcError({ code: RPC_ERRORS.internal, message: text(failure) });
+}
+
+function text(failure: unknown): string {
+  return failure instanceof Error ? failure.message : String(failure);
+}

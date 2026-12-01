@@ -210,6 +210,7 @@ function answerTheEditorPage() {
     root: WORK,
     home: scratch,
     options: {},
+    commands: [],
   }));
   ipcMain.handle(CHANNELS.getEditorTheme, () => ({
     theme: editorTheme(DEVHUB_THEMES.find((t) => t.name === "DevHub Light")),

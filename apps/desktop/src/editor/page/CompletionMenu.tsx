@@ -37,6 +37,13 @@ function KindGlyph({ kind }: { readonly kind: CompletionKind }): ReactNode {
           <path d="m3.5 4.5 4 3.5-4 3.5M8.5 12h4" />
         </svg>
       );
+    case "extension":
+      // a puzzle piece's two lobes
+      return (
+        <svg {...glyph}>
+          <path d="M3 6h3a1.5 1.5 0 1 1 3 0h4v7H3z" />
+        </svg>
+      );
     case "option":
       // two sliders
       return (

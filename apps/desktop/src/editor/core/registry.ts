@@ -217,6 +217,11 @@ export interface ExSpec {
   /** It takes `!`. */
   readonly bang?: boolean;
   /**
+   * `:machine` may come before it (a command that runs a shell command; the
+   * command itself refuses the modifier when it runs a file instead).
+   */
+  readonly machine?: boolean;
+  /**
    * `|` ends it and starts another command (otherwise `|` is part of its
    * argument; `\|` is a `|` in it either way). A command with no argument
    * (`args: "none"`) always ends at `|`.
@@ -237,7 +242,11 @@ export interface ExSpec {
    * from the range's last line (`ExCommand.count`, and the spans).
    */
   readonly count?: boolean;
-  readonly complete?: "file" | "option" | "buffer";
+  /**
+   * What its argument's word completes as. `"extension"` is an extension's
+   * subcommand and what its part completes after it (`CompletionSource.extension`).
+   */
+  readonly complete?: "file" | "option" | "buffer" | "extension";
   run(ctx: ExContext, command: ExCommand): void;
 }
 

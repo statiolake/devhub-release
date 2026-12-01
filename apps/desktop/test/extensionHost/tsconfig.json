@@ -1,0 +1,24 @@
+{
+  // The extension hosts' Electron test's own build: the modules under test,
+  // compiled as they ship, run in DevHub's own Electron (a real utility
+  // process, real `MessageChannelMain`s). Laid out as an app of its own
+  // (`app/out/main/...`), so that `APP_ROOT` is `app` and the host bundle
+  // the UI host is forked from (`app/out/extension-host`) is in a directory
+  // the test owns.
+  "extends": "../../tsconfig.main.json",
+  "compilerOptions": {
+    "outDir": "../../out/test-extension-host/app/out",
+    "rootDir": "../../src"
+  },
+  "include": [
+    "../../src/main/extensionHosts/hosts.ts",
+    "../../src/main/extensionHosts/electron.ts",
+    "../../src/main/extensions/uiRunner.ts",
+    "../../src/main/runtime/local.ts",
+    "../../src/ipc/extensionHost.ts",
+    "../../src/main/shell/shellPageProtocol.ts",
+    "../../src/ipc/contract.ts",
+    "../../src/model/themes/monacoTheme.ts",
+    "../../src/model/themes/devhubThemes.ts"
+  ]
+}

@@ -12,6 +12,10 @@
  *   (`scripts/build_bash.py`, `agentShell.ts`).
  * - **rg**, ripgrep, which the Editor's search runs on the Workspace's
  *   machine (`editorHost/search.ts`): ripgrep's own static musl release.
+ * - **node**, the Node the extension host runs on there
+ *   (`Runtime.nodeProgram`): Node.js's Linux builds, one per C library,
+ *   keyed in the manifest by Node's own name (`linux-x64-musl`); the host is
+ *   given the one its C library runs (`nodeBuild.ts`).
  * - **devhub**, the `devhub` command (`cli/`, Go, `docs/devhub-cli.md`),
  *   built with the app (`bundledTool.ts`).
  *
@@ -20,8 +24,8 @@
  * architecture, checks its sha256 against `product.json`, and leaves each
  * tool's tarball, still compressed, in `out/host-tools/<os>-<arch>/`, with
  * `out/host-tools/manifest.json` naming them. tmux and bash come from
- * DevHub's own tools release (`scripts/build_tools.py`) and rg from
- * ripgrep's. On a host, the tarball is sent as bytes over the connection
+ * DevHub's own tools release (`scripts/build_tools.py`), rg from
+ * ripgrep's and node from nodejs.org and unofficial-builds.nodejs.org. On a host, the tarball is sent as bytes over the connection
  * that is already open, to the stdin of a `tar`. Neither this Mac nor the host
  * reaches the internet for it. A NAS behind a firewall has no route to
  * github.com, and DevHub on a laptop with no network still connects to the
@@ -34,7 +38,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** What DevHub delivers. The name is the binary's. */
-export type HostTool = "tmux" | "bash" | "devhub" | "rg";
+export type HostTool = "tmux" | "bash" | "devhub" | "rg" | "node";
 
 /** Where one tool comes from, as far as a `Runtime` is concerned. */
 export interface ToolDelivery {

@@ -35,7 +35,11 @@ vi.mock("../electron.js", () => ({
 	},
 }));
 
-import { AgentBrowser, WorkspaceBrowserImpl } from "./workspaceBrowser.js";
+import {
+	AgentBrowser,
+	linkMenuTemplate,
+	WorkspaceBrowserImpl,
+} from "./workspaceBrowser.js";
 
 function browser() {
 	const state = { full: false };
@@ -157,5 +161,31 @@ describe("containers", () => {
 			state.full = false;
 			expect(view.tabs()).toHaveLength(0);
 		});
+	});
+});
+
+describe("a right click on a link", () => {
+	it("offers Open in System Browser for an http or https link, and opens exactly it", () => {
+		const opened: string[] = [];
+		const items = linkMenuTemplate("https://example.com/a?b=1", (url) =>
+			opened.push(url),
+		);
+		expect(items).toHaveLength(1);
+		(items[0]!.click as () => void)();
+		expect(opened).toEqual(["https://example.com/a?b=1"]);
+		expect(
+			linkMenuTemplate("http://example.com", () => undefined),
+		).toHaveLength(1);
+	});
+
+	it("offers nothing for any other scheme, or no link", () => {
+		for (const url of [
+			"",
+			"mailto:a@b.c",
+			"file:///etc/passwd",
+			"javascript:alert(1)",
+			"not a url",
+		])
+			expect(linkMenuTemplate(url, () => undefined)).toEqual([]);
 	});
 });

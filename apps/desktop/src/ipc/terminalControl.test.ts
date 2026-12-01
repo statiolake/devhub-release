@@ -95,6 +95,26 @@ describe("control-mode requests", () => {
 		).toThrow();
 	});
 
+	it("takes a wheel event's lines as one message, on the wheel only", () => {
+		const wheel = (message: Record<string, unknown>) =>
+			validateControlRequest({
+				...identity,
+				message: { kind: "mouse", pane: 3, x: 1, y: 2, ...message },
+			}).message;
+		expect(wheel({ key: "WheelUpPane", lines: 8 })).toEqual({
+			kind: "mouse",
+			key: "WheelUpPane",
+			pane: 3,
+			x: 1,
+			y: 2,
+			lines: 8,
+		});
+		expect(wheel({ key: "WheelDownPane" })).not.toHaveProperty("lines");
+		expect(() => wheel({ key: "MouseDown3Pane", lines: 2 })).toThrow();
+		expect(() => wheel({ key: "WheelUpPane", lines: 1.5 })).toThrow();
+		expect(() => wheel({ key: "WheelUpPane", lines: 5000 })).toThrow();
+	});
+
 	it("runs the same attach as a control client", () => {
 		expect(
 			controlArgv([

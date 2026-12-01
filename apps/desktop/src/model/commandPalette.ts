@@ -16,7 +16,9 @@ import { describeChordKey, type ChordKey } from "./chordKeys.js";
 import {
   COMMANDS,
   keysForCommand,
+  type BoundCommandId,
   type CommandId,
+  pageCommandId,
   type KeyBinding,
 } from "./commands.js";
 import { score } from "./fuzzy.js";
@@ -37,7 +39,7 @@ const NOT_IN_PALETTE: ReadonlySet<CommandId> = new Set<CommandId>([
 ]);
 
 export interface CommandPaletteRow {
-  readonly commandId: CommandId;
+  readonly commandId: BoundCommandId;
   /** `Category: Label`, the way VS Code writes a palette row. */
   readonly title: string;
   /** Every chord that reaches it, written out: `Cmd+Q Shift+N`. */
@@ -51,10 +53,10 @@ export interface CommandPaletteRow {
  * limit.
  */
 export function rememberRecentCommand(
-  recent: readonly CommandId[],
-  commandId: CommandId,
+  recent: readonly BoundCommandId[],
+  commandId: BoundCommandId,
   limit: number = RECENT_COMMAND_LIMIT,
-): readonly CommandId[] {
+): readonly BoundCommandId[] {
   return [commandId, ...recent.filter((id) => id !== commandId)].slice(
     0,
     limit,
@@ -76,8 +78,13 @@ export function rememberRecentCommand(
 export function commandPaletteRows(input: {
   readonly prefix: ChordKey;
   readonly bindings: readonly KeyBinding[];
-  readonly recent: readonly CommandId[];
+  readonly recent: readonly BoundCommandId[];
   readonly available: (commandId: CommandId) => boolean;
+  /** The enabled extensions' pages, each a `toggle_page` row (decision 13). */
+  readonly pages?: readonly {
+    readonly repository: string;
+    readonly title: string;
+  }[];
 }): readonly CommandPaletteRow[] {
   const armed = describeChordKey(input.prefix);
   const rows = COMMANDS.filter(
@@ -92,6 +99,17 @@ export function commandPaletteRows(input: {
       recent: input.recent.includes(command.id),
     }),
   );
+  for (const page of input.pages ?? []) {
+    const commandId = pageCommandId(page.repository);
+    rows.push({
+      commandId,
+      title: `Page: ${page.title}`,
+      chords: keysForCommand(input.bindings, commandId).map(
+        (key) => `${armed} ${describeChordKey(key)}`,
+      ),
+      recent: input.recent.includes(commandId),
+    });
+  }
   const rank = (row: CommandPaletteRow): number => {
     const index = input.recent.indexOf(row.commandId);
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;

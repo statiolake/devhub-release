@@ -1,0 +1,311 @@
+/**
+ * The broker's pages (`docs/editor-extensions.md`, "The page"; XT6): an
+ * extension's page drawn on a surface — the Editor page of a Workspace (a
+ * `page` buffer) or a Workspace's right area (a `side` tab) — from the
+ * trees its `ui` part renders.
+ *
+ * - **Open.** A surface asks `page/open` with its own page id. The broker
+ *   keys the page by the surface's port and that id, gives the part an id
+ *   of its own (`p<n>`), starts the part (the approval may wait on the
+ *   person) and sends `pages.open` to its `pages.onOpen`.
+ * - **Told once per registration.** Each open page is sent to every
+ *   `pages.onOpen` registration of its extension once. A part that starts
+ *   again (a crash, a new version) registers again and is told every page
+ *   still open: a page drawn before a restart is drawn again.
+ * - **Its members.** `page.render`, `page.setBadge` and `page.reveal` go to
+ *   the page's surface; a part may touch only its own extension's pages.
+ *   `page.onAction`, `onDidShow`, `onDidHide`, `onDidClose` are
+ *   subscriptions of one page: the surface's `page/event` is sent to them
+ *   alone. A page on screen when `onDidShow` is subscribed is said shown
+ *   at once.
+ * - **Close.** A surface's `page/event` `close`, or its port closing,
+ *   closes its pages: `page.close` to the part, and the page is forgotten.
+ */
+
+import type {
+  BrokerExtension,
+  PageEventParams,
+  PageOpenParams,
+  PagePlacementWire,
+  WorkspaceInfoWire,
+} from "../../ipc/extensionBroker.js";
+import {
+  RPC_ERRORS,
+  RpcError,
+  type JsonValue,
+  type RpcPeer,
+} from "../../ipc/extensionHost.js";
+import type { ApiMemberName, PartRole } from "../../ipc/extensionManifest.js";
+import type { Caller, Service } from "./broker.js";
+
+/** What the pages need of the broker. */
+export interface PagesBroker {
+  serve(member: ApiMemberName, service: Service): void;
+  publish(
+    member: ApiMemberName,
+    args: readonly JsonValue[],
+    filter: (subscription: {
+      repository: string;
+      role: PartRole;
+      id: string;
+    }) => boolean,
+  ): void;
+  /** The extension, configured and enabled (refused otherwise). */
+  extension(repository: string): BrokerExtension;
+  /** Its `ui` part running for `workspace`'s page (started, approved, if need be). */
+  openUi(repository: string, workspace: string): Promise<void>;
+  /** A Workspace's facts, from main. */
+  workspace(workspace: string): Promise<WorkspaceInfoWire>;
+}
+
+interface Surface {
+  readonly rpc: RpcPeer;
+  readonly workspace: string;
+  readonly placement: PagePlacementWire;
+}
+
+interface OpenPage {
+  /** The part's id for it. */
+  readonly id: string;
+  /** The surface's id for it. */
+  readonly surfaceId: string;
+  readonly surface: Surface;
+  readonly repository: string;
+  readonly info: WorkspaceInfoWire;
+  shown: boolean;
+  /** The `pages.onOpen` registrations told of it. */
+  readonly told: Set<string>;
+}
+
+function refused(message: string): RpcError {
+  return new RpcError({ code: RPC_ERRORS.refused, message });
+}
+
+const PAGE_EVENTS = {
+  action: "page.onAction",
+  show: "page.onDidShow",
+  hide: "page.onDidHide",
+  close: "page.onDidClose",
+} as const satisfies Record<PageEventParams["event"], ApiMemberName>;
+
+export class BrokerPages {
+  /** The Workspaces `repository` has a page open in. */
+  workspacesOf(repository: string): readonly string[] {
+    return [
+      ...new Set(
+        [...this.#pages.values()]
+          .filter((page) => page.repository === repository)
+          .map((page) => page.info.id),
+      ),
+    ];
+  }
+
+  readonly #broker: PagesBroker;
+  readonly #pages = new Map<string, OpenPage>();
+  /** `repository\0subscription` → the part's page id. */
+  readonly #subscriptions = new Map<string, string>();
+  #next = 1;
+
+  constructor(broker: PagesBroker) {
+    this.#broker = broker;
+    broker.serve("pages.onOpen", (caller, _args, subscription) => {
+      if (subscription !== undefined) {
+        // After the answer: the part has its registration by then.
+        setTimeout(() => {
+          for (const page of this.#pages.values()) {
+            if (page.repository === caller.extension.repository) {
+              this.#tell(page);
+            }
+          }
+        }, 0);
+      }
+      return null;
+    });
+    for (const member of Object.values(PAGE_EVENTS)) {
+      broker.serve(member, (caller, args, subscription) => {
+        const page = this.#own(caller, args[0]);
+        if (subscription === undefined) return null;
+        this.#subscriptions.set(
+          `${page.repository}\u0000${subscription}`,
+          page.id,
+        );
+        if (member === "page.onDidShow" && page.shown) {
+          setTimeout(() => {
+            this.#broker.publish(
+              member,
+              [],
+              (s) =>
+                s.repository === page.repository &&
+                s.role === "ui" &&
+                s.id === subscription,
+            );
+          }, 0);
+        }
+        return null;
+      });
+    }
+    broker.serve("page.render", (caller, args) => {
+      const page = this.#own(caller, args[0]);
+      const regions = args[1];
+      if (!Array.isArray(regions)) {
+        throw refused("page.render takes the page's regions, a list of nodes");
+      }
+      page.surface.rpc.notify("page/render", {
+        pageId: page.surfaceId,
+        regions,
+      });
+      return null;
+    });
+    broker.serve("page.setBadge", (caller, args) => {
+      const page = this.#own(caller, args[0]);
+      const badge = args[1] ?? null;
+      if (
+        badge !== null &&
+        typeof badge !== "number" &&
+        typeof badge !== "string"
+      ) {
+        throw refused("page.setBadge takes a number, a string or nothing");
+      }
+      page.surface.rpc.notify("page/badge", { pageId: page.surfaceId, badge });
+      return null;
+    });
+    broker.serve("page.reveal", (caller, args) => {
+      const page = this.#own(caller, args[0]);
+      page.surface.rpc.notify("page/reveal", {
+        pageId: page.surfaceId,
+        target: args[1] ?? null,
+      });
+      return null;
+    });
+  }
+
+  /** A surface's port: the Editor page (`editor`) or a right area (`side`). */
+  attach(rpc: RpcPeer, workspace: string, placement: PagePlacementWire): void {
+    const surface: Surface = { rpc, workspace, placement };
+    rpc.handle("page/open", (params) => this.#open(surface, params));
+    rpc.on("page/event", (params) => {
+      this.#event(surface, params);
+    });
+    rpc.onClose(() => {
+      for (const page of [...this.#pages.values()]) {
+        if (page.surface === surface) this.#close(page);
+      }
+    });
+  }
+
+  async #open(surface: Surface, params: PageOpenParams): Promise<null> {
+    const extension = this.#broker.extension(params.extension);
+    const declared = extension.manifest.page;
+    if (declared === undefined) {
+      throw refused(`${extension.manifest.name} has no page`);
+    }
+    if (declared.placement !== params.placement) {
+      throw refused(
+        `${extension.manifest.name}'s page is placed in the ${declared.placement === "side" ? "right area" : "Editor"}, not the ${params.placement === "side" ? "right area" : "Editor"}`,
+      );
+    }
+    if (params.placement !== surface.placement) {
+      throw refused(
+        `a ${params.placement} page cannot be opened on this surface (${surface.placement})`,
+      );
+    }
+    if (this.#find(surface, params.pageId) !== undefined) {
+      throw refused(`page ${params.pageId} is open already`);
+    }
+    const info = await this.#broker.workspace(surface.workspace);
+    const page: OpenPage = {
+      id: `p${String(this.#next++)}`,
+      surfaceId: params.pageId,
+      surface,
+      repository: extension.repository,
+      info,
+      shown: false,
+      told: new Set(),
+    };
+    this.#pages.set(page.id, page);
+    try {
+      await this.#broker.openUi(extension.repository, surface.workspace);
+    } catch (failure: unknown) {
+      this.#pages.delete(page.id);
+      throw failure;
+    }
+    // Closed while it started: nothing to tell.
+    if (this.#pages.get(page.id) === page) this.#tell(page);
+    return null;
+  }
+
+  #event(surface: Surface, params: PageEventParams): void {
+    const page = this.#find(surface, params.pageId);
+    if (page === undefined) return;
+    if (params.event === "close") {
+      this.#close(page);
+      return;
+    }
+    if (params.event === "show") page.shown = true;
+    if (params.event === "hide") page.shown = false;
+    this.#publish(
+      page,
+      PAGE_EVENTS[params.event],
+      params.event === "action" ? [params.name, params.item] : [],
+    );
+  }
+
+  #close(page: OpenPage): void {
+    this.#publish(page, "page.onDidClose", []);
+    this.#pages.delete(page.id);
+    for (const [key, id] of [...this.#subscriptions]) {
+      if (id === page.id) this.#subscriptions.delete(key);
+    }
+  }
+
+  /** `pages.open` to each registration of its extension not told of it yet. */
+  #tell(page: OpenPage): void {
+    this.#broker.publish(
+      "pages.onOpen",
+      [page.id, page.surface.placement, page.info],
+      (s) => {
+        if (s.repository !== page.repository || s.role !== "ui") return false;
+        if (page.told.has(s.id)) return false;
+        page.told.add(s.id);
+        return true;
+      },
+    );
+  }
+
+  #publish(
+    page: OpenPage,
+    member: ApiMemberName,
+    args: readonly JsonValue[],
+  ): void {
+    this.#broker.publish(
+      member,
+      args,
+      (s) =>
+        s.repository === page.repository &&
+        s.role === "ui" &&
+        this.#subscriptions.get(`${s.repository}\u0000${s.id}`) === page.id,
+    );
+  }
+
+  #find(surface: Surface, surfaceId: string): OpenPage | undefined {
+    for (const page of this.#pages.values()) {
+      if (page.surface === surface && page.surfaceId === surfaceId) {
+        return page;
+      }
+    }
+    return undefined;
+  }
+
+  /** The caller's own page, by the part's id. */
+  #own(caller: Caller, id: JsonValue | undefined): OpenPage {
+    const page = typeof id === "string" ? this.#pages.get(id) : undefined;
+    if (
+      page === undefined ||
+      page.repository !== caller.extension.repository ||
+      caller.role !== "ui"
+    ) {
+      throw refused(`${String(id)} is not a page of ${caller.label}`);
+    }
+    return page;
+  }
+}

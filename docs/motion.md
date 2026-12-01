@@ -118,7 +118,15 @@ speed where its events stop), and so where it will stop. In whole lines: a line 
 reached), a stop nearer the line already shown moves nothing more, and a
 momentum's line glides as long as the momentum takes to its next line or
 its stop (`WheelLines.glideMs`), so the pane slows continuously onto its
-last line as the momentum ends.
+last line as the momentum ends. **A movement never gives a line back**: a
+lead the momentum falls short of stays owed to its later pixels. Before,
+when the prediction fell, the lines taken ahead were given back the other
+way — tmux scrolled back, and the person saw a scroll and then a
+correction — on 68% of the Mac flick fixtures (`wheelLines.test.ts`, "a
+movement never scrolls back"). The momentum's first speed is its first
+event's pixels over the gap since the finger's last event (`LIFT_GAP_MS`
+or more), not over one frame, which had read a 33 ms lift as twice the
+speed: a gentle flick went 14 lines up and then 7 back.
 
 **Per surface.**
 
@@ -128,10 +136,15 @@ last line as the momentum ends.
   `copy-mode -e` alone only enters). Lines that come while the last ones
   are being scrolled are merged into one `send-keys -X -N n` when the
   binding is a plain scroll (`scaledWheel`), so a flick does not queue a
-  round trip per line. The page knows how far the mode scrolled from its
+  round trip per line. One wheel event's lines are one message
+  (`lines`) and one turn: sent a message a line, a notch's first line was
+  scrolled on its own and the rest a round trip later, and the pane glided,
+  all but stopped, and glided again. The page knows how far the mode scrolled from its
   state (`history - scroll`, `copyScrolled`) and slides the next picture in
   from there (`copyShift`); leaving copy mode by scrolling to the end
-  slides down to the live screen.
+  slides down to the live screen — by the live history less the mode's top
+  line (`copy-mode-closed`'s `history`), so output that came while the
+  mode's copy stood still is slid past, not snapped in after the glide.
 - **tmux, a program that takes the mouse** (less `--mouse`, htop, vim or
   Neovim): a wheel report per line, by the same rule, so a tick is at least
   one. It is not smooth, and cannot be: DevHub only forwards the wheel;
@@ -150,6 +163,14 @@ all before (the wheel's binding never reached the pane: its
 `if-shell` arm aimed at `=` was run outside a mouse event); after, a 4 px
 tick is one line, gliding 8, 27, 30, 32, 33 px (dpr 2) and
 resting; a 120 px notch is 7 lines in one glide, never back.
+
+Checked end to end by `apps/desktop/test/app/terminal-scroll.mjs` (the
+`app` stage of `scripts/test-local.sh`): the harness's DevHub, a pane of
+colour-coded lines, notches, three Mac flicks replayed at their own times
+and leaving copy mode after output; per frame the content's place from
+the canvas and ghost the page placed. Each moves one way, a notch is one
+glide, the old and new pictures meet on consecutive lines, and the rest is
+tmux's view to the pixel.
 
 ## Start and end equal the layout
 

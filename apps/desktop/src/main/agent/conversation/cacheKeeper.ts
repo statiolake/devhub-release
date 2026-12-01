@@ -31,12 +31,19 @@ export interface CacheKeepSettings {
 	readonly leadSeconds: number;
 	/** `[agents] auto_compact_min_tokens`: smaller conversations are left alone. */
 	readonly minTokens: number;
+	/**
+	 * `[agents] sleep_idle_after_seconds`: how long a GUI Agent's CLI may sit
+	 * with nothing going on before it is stopped to free its memory, compacted
+	 * or not (`AgentConversation`, "Asleep"); 0, never.
+	 */
+	readonly sleepIdleAfterSeconds: number;
 }
 
 export const CACHE_KEEP_OFF: CacheKeepSettings = {
 	enabled: false,
 	leadSeconds: 60,
 	minTokens: 20_000,
+	sleepIdleAfterSeconds: 0,
 };
 
 /** With less than this left, a compaction would not start in time to read the cache. */

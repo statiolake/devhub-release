@@ -3,6 +3,7 @@
  * the digests the build wrote, and never from the network.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -119,6 +120,7 @@ describe("how a tool is installed and asked", () => {
 		expect(toolVersionArgument("tmux")).toBe("-V");
 		expect(toolVersionArgument("bash")).toBe("--version");
 		expect(toolVersionArgument("rg")).toBe("--version");
+		expect(toolVersionArgument("node")).toBe("--version");
 		expect(toolVersionArgument("devhub")).toBe("--help");
 	});
 });
@@ -137,16 +139,17 @@ describe("this build's out/host-tools", () => {
 			const manifest = JSON.parse(
 				readFileSync(manifestPath, "utf8"),
 			) as HostToolsManifest;
-			const tools: HostTool[] = ["tmux", "bash", "rg"];
+			const tools: HostTool[] = ["tmux", "bash", "rg", "node"];
 			expect(Object.keys(manifest.tools).sort()).toEqual([...tools].sort());
 			for (const tool of tools) {
 				const entry = manifest.tools[tool];
 				expect(entry?.version).toBe(product[`${tool}Version`]);
 				expect(entry?.binary).toBe(toolBinaryPath(tool));
-				expect(Object.keys(entry?.platforms ?? {}).sort()).toEqual([
-					"linux-arm64",
-					"linux-x64",
-				]);
+				expect(Object.keys(entry?.platforms ?? {}).sort()).toEqual(
+					tool === "node"
+						? Object.keys(product["nodeDownloadUrls"] as object).sort()
+						: ["linux-arm64", "linux-x64"],
+				);
 				for (const bundled of Object.values(entry?.platforms ?? {})) {
 					expect(
 						sha(readFileSync(join(directory, bundled.file))),
@@ -155,5 +158,42 @@ describe("this build's out/host-tools", () => {
 				}
 			}
 		},
+	);
+
+	// A musl Node starts on a bare Alpine only with the C++ runtime it links
+	// beside it, in `lib/`, where `nodeBuild.ts` points LD_LIBRARY_PATH.
+	it.skipIf(!existsSync(manifestPath) && process.env.CI !== "true")(
+		"gives each musl Node its pinned libraries in lib/, and every other build as published",
+		() => {
+			const manifest = JSON.parse(
+				readFileSync(manifestPath, "utf8"),
+			) as HostToolsManifest;
+			const libraries = product["nodeMuslLibraries"] as Record<
+				string,
+				{ readonly file: string }[]
+			>;
+			const pins = product["nodeDownloadSha256"] as Record<string, string>;
+			for (const [build, bundled] of Object.entries(
+				manifest.tools.node?.platforms ?? {},
+			)) {
+				const wanted = (libraries[build] ?? []).map(
+					({ file }) =>
+						`${bundled.topLevelDirectory}/lib/${file.slice(file.lastIndexOf("/") + 1)}`,
+				);
+				if (build.endsWith("-musl")) {
+					const listed = execFileSync(
+						"tar",
+						["-tzf", join(directory, bundled.file)],
+						{ encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+					).split("\n");
+					expect(wanted.length, build).toBeGreaterThan(0);
+					for (const name of wanted) expect(listed, build).toContain(name);
+				} else {
+					expect(wanted, build).toEqual([]);
+					expect(bundled.sha256, build).toBe(pins[build]);
+				}
+			}
+		},
+		60_000,
 	);
 });

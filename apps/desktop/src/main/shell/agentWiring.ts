@@ -1476,12 +1476,13 @@ export function limitResumeSettingsOf(config: Config): LimitResumeSettings {
 	};
 }
 
-/** `[agents] auto_compact_*`. */
+/** `[agents] auto_compact_*` and `sleep_idle_after_seconds`. */
 export function cacheKeepSettingsOf(config: Config): CacheKeepSettings {
 	return {
 		enabled: config.agents.auto_compact_before_cache_expiry,
 		leadSeconds: config.agents.auto_compact_lead_seconds,
 		minTokens: config.agents.auto_compact_min_tokens,
+		sleepIdleAfterSeconds: config.agents.sleep_idle_after_seconds,
 	};
 }
 

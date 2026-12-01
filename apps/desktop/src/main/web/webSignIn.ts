@@ -9,7 +9,8 @@
  * the page reads it and redeems it once.
  */
 
-import type { IpcMain, IpcMainInvokeEvent, WebContents } from "electron";
+import type { IpcMainInvokeEvent, WebContents } from "electron";
+import type { PageIpc } from "../pageIpc.js";
 import qrcode from "qrcode-generator";
 import type { WebConfig } from "../../model/config.js";
 import {
@@ -143,7 +144,7 @@ function failed(error: unknown): { ok: false; reason: string } {
 }
 
 export function registerWebSignInIpc(options: {
-	readonly ipcMain: IpcMain;
+	readonly ipcMain: Pick<PageIpc, "handle">;
 	readonly settingsPage: () => WebContents | undefined;
 	readonly state: () => WebSignInState;
 }): void {

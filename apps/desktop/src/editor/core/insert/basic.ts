@@ -44,11 +44,13 @@ export const deleteRight = defineInsertAction({
   },
 });
 
+/** `<Tab>` accepts the ghost text when it is shown (`InsertContext.inline`), else types a tab. */
 export const tab = defineInsertAction({
   id: "tab",
   keys: ["<Tab>"],
   modes: ["insert"],
   run(ctx) {
+    if (ctx.inline.shown() && ctx.inline.accept("all")) return;
     ctx.insert.tab();
   },
 });

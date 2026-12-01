@@ -16,6 +16,13 @@
  *   command, then insert or replace mode, then the visual mode, then the
  *   extra cursors. Pressed again it does nothing.
  *
+ * A command may wait for an answer (`ExShell.run`, `ChangeContext.awaitResult`,
+ * `docs/editor-extensions.md` "Async results"): one `Wait` at a time,
+ * editor-wide (`EngineShared.wait`). Keys typed meanwhile are dropped (the
+ * shell) or held and given after the answer (a result); `<C-c>` cancels;
+ * fed keys after the waiting command (a macro's rest) are kept and go on
+ * after it, ahead of the held ones.
+ *
  * A command that throws leaves the engine in normal mode with nothing
  * pending and the undo group closed, and the error goes on up (the page
  * reports it; a test fails), after it is shown as the message: it is a bug,
@@ -59,6 +66,7 @@ import {
   type ChangeRecord,
   type InsertLogItem,
 } from "./repeat";
+import { BUSY_AFTER_MS, NO_CLOCK, type Clock, type Pending } from "./pending";
 import type { Table } from "./table";
 import type { CursorPlaces, CursorSet, Key, Mode } from "./types";
 import type { WindowView } from "./view";
@@ -123,6 +131,8 @@ export interface EngineCore {
   ): void;
   /** `i_CTRL-O`: normal mode for the next command, then back to insert mode; `then` is fed there at once. */
   oneNormalCommand(then?: readonly Key[]): void;
+  /** The running command's keys go into the insert log as `items` (`InsertContext.logAs`). */
+  logAs(items: readonly InsertLogItem[]): void;
   /** Close the undo step (none while `feedKeys` keeps one step). */
   undoStop(): void;
   /** Everything `f` changes is one undo step (an ex line); nested, the outermost one. */
@@ -149,6 +159,32 @@ export interface EngineCore {
     start: (done: (outcome: ShellOutcome) => void) => { cancel(): void },
     resume: (outcome: ShellOutcome) => boolean,
   ): boolean;
+  /**
+   * A command waits for `pending` (`ChangeContext.awaitResult`): keys typed
+   * meanwhile are held, `<C-c>` cancels, `deadlineMs` fails it (`"person"`:
+   * a choice only the person makes, so no deadline and no busy status;
+   * `ignoreChanges`: the answer does not depend on the text, so the buffer
+   * changing meanwhile does not fail it). `resume`
+   * then runs with the answer, in the waiting command's undo step, and says
+   * whether it went well; fed keys after the command go on after it. Fed
+   * keys and `.` may wait; the caller refuses an ex line's middle. Throws
+   * when a command waits already (`suspended`).
+   */
+  suspendForResult<T>(
+    pending: Pending<T>,
+    deadlineMs: number | "person",
+    resume: (value: T) => boolean,
+    ignoreChanges?: boolean,
+  ): void;
+  /** A command waits for an answer (`suspendForShell`, `suspendForResult`), in any of the editor's engines. */
+  readonly suspended: boolean;
+  /** Stop the wait just begun and drop what it held (a line it cannot wait in). */
+  withdrawWait(): void;
+  /**
+   * Take the next input typed while a command waited, as if typed now: the
+   * waiting engine gives them, each to the current window's engine.
+   */
+  takeHeld(): void;
   /**
    * A command asks for one key (`ChangeContext.ask`, `:s///c`): `question`
    * is shown until one of its answers is typed (other keys are dropped);
@@ -196,7 +232,53 @@ export class EngineShared {
   lastChange: ChangeRecord | undefined;
   lastInserted: string | undefined;
   macro: { readonly register: string; readonly keys: Key[] } | undefined;
+  /** The command waiting for an answer, in whichever engine (one at a time, as the page has one keyboard). */
+  wait: Wait | undefined;
+  /** The inputs typed while it waits for a result, in order (`Wait.kind` `"result"`). */
+  held: InsertLogItem[] = [];
 }
+
+/** A command waiting for an answer (`suspendForShell`, `suspendForResult`). */
+export interface Wait {
+  readonly engine: Engine;
+  /**
+   * `"shell"`: typed keys are dropped (Vim reads none before the command
+   * ends) and the answer is an undo step of its own. `"result"`: they are
+   * held, and the answer joins the waiting command's undo step.
+   */
+  readonly kind: "shell" | "result";
+  /** Who answers and what is asked (a result's), for the status bar. */
+  readonly about:
+    | { readonly server: string; readonly what: string }
+    | undefined;
+  /** Stop the work (CTRL-C, the deadline, a withdrawal). */
+  readonly cancel: () => void;
+  /** The error when the buffer's text moved meanwhile. */
+  readonly stale: string;
+  /** The answer is not for a text: it is taken whatever the buffer did meanwhile. */
+  readonly ignoreChanges: boolean;
+  /** The buffer's version once the command that waits has ended: the answer is for that text. */
+  version: number | undefined;
+  /** It has lasted `BUSY_AFTER_MS`: the status bar shows it. */
+  busy: boolean;
+  /** Stop its timers (the deadline, the busy status). */
+  readonly timers: (() => void)[];
+  /** What `.` repeats once it went well (the waiting command, when repeatable). */
+  record: ChangeRecord | undefined;
+  /** Keys fed after the waiting command (a macro's rest, `2@a`'s second): given after the answer. */
+  readonly rest: Key[];
+}
+
+/** What `Engine.waitingFor` says: the wait the status bar shows. */
+export interface WaitingFor {
+  readonly server: string;
+  readonly what: string;
+  /** It has lasted `BUSY_AFTER_MS`. */
+  readonly busy: boolean;
+}
+
+/** Why a command cannot wait where it is (an ex line's middle, `:g`, `:normal`, a second wait). */
+export const CANNOT_WAIT = "E: cannot wait for a language server here";
 
 export interface EngineOptions {
   readonly buffer: TextBuffer;
@@ -220,18 +302,14 @@ export interface EngineOptions {
    * Default: they stay here.
    */
   readonly elsewhere?: () => Handoff;
-}
-
-/** An ex command waiting for the shell (`suspendForShell`). */
-interface ShellWait {
-  readonly answer: (outcome: ShellOutcome) => void;
-  readonly cancel: () => void;
-  readonly resume: (outcome: ShellOutcome) => boolean;
+  /** The deadlines' and the busy status's timers (`pending.ts`); default: none fires. */
+  readonly clock?: Clock;
   /**
-   * The buffer's version once the command that started it has ended: the
-   * answer is for that text.
+   * How an answer, a deadline or the busy status that comes later enters
+   * the engine (the page: as one of its engine calls, so what follows a
+   * command follows it); default: at once.
    */
-  version: number | undefined;
+  readonly wake?: (f: () => void) => void;
 }
 
 export class Engine implements EngineCore {
@@ -266,6 +344,10 @@ export class Engine implements EngineCore {
   /** `i_CTRL-O`: the insert or replace mode its one command returns to. */
   private oneCommand: Mode | undefined;
   private oneCommandAsked = false;
+  /** What the running command's keys are logged as instead (`logAs`). */
+  private loggedAs: readonly InsertLogItem[] | undefined;
+  /** What the input being handled typed in insert mode, for `inputDone` (`HookEvent`). */
+  private typedNow: string | undefined;
   /** Keys fed at once in `i_CTRL-O`'s normal mode (`oneNormalCommand`'s `then`). */
   private oneCommandThen: readonly Key[] = [];
   /** The operator changing the mode now (`setMode`), for the mode hook. */
@@ -274,8 +356,10 @@ export class Engine implements EngineCore {
   private oneCommandAtEol: readonly (number | undefined)[] = [];
   /** The keys of the command being run (`stopRecording` leaves them out). */
   private runningKeys: readonly Key[] = [];
-  /** An ex command waiting for the shell (`suspendForShell`). */
-  private shellWait: ShellWait | undefined;
+  private readonly clock: Clock;
+  private readonly wake: (f: () => void) => void;
+  /** The command line typed by held keys so far (`takeHeld`): the page's line starts with it. */
+  private heldLine: CmdlineState | undefined;
   /** A command's question waiting for its key (`suspendForKey`). */
   private asked:
     | {
@@ -285,10 +369,8 @@ export class Engine implements EngineCore {
         version: number | undefined;
       }
     | undefined;
-  /** The undo step a command that asks holds open until it is done. */
-  private questionHold = false;
-  /** `start` of `suspendForShell` has returned. */
-  private shellStarted = true;
+  /** The undo step a command that asks or waits for a result holds open until it is done. */
+  private holdingUndo = false;
 
   constructor(options: EngineOptions) {
     this.buffer = options.buffer;
@@ -303,6 +385,8 @@ export class Engine implements EngineCore {
     };
     this.shared = options.shared ?? new EngineShared();
     this.elsewhere = options.elsewhere ?? (() => undefined);
+    this.clock = options.clock ?? NO_CLOCK;
+    this.wake = options.wake ?? ((f) => f());
     this.mode_ = options.mode ?? "normal";
     const places = options.cursors ?? {
       cursors: [
@@ -364,6 +448,12 @@ export class Engine implements EngineCore {
    * mode, `.,.+{count-1}` for `{count}:` (`ex/parse.ts` `lineStart`).
    */
   get lineStart(): string {
+    // Keys typed while a command waited began the line (`takeHeld`).
+    if (this.heldLine !== undefined) return this.heldLine.text;
+    return this.lineStartOf();
+  }
+
+  private lineStartOf(): string {
     const unfinished = this.parser.unfinished;
     if (unfinished?.kind !== "line") return "";
     return lineStart(
@@ -389,54 +479,306 @@ export class Engine implements EngineCore {
 
   // ---- input -----------------------------------------------------------------
 
-  /** Whether an ex command waits for the shell: input is dropped, CTRL-C cancels. */
+  /**
+   * Whether a command of this engine waits for an answer: the shell's
+   * (input is dropped) or a result's (input is held); CTRL-C cancels.
+   */
   get waiting(): boolean {
-    return this.shellWait !== undefined;
+    return this.shared.wait?.engine === this;
+  }
+
+  /** The result this engine's command waits for, for the status bar; `undefined` for none or the shell. */
+  get waitingFor(): WaitingFor | undefined {
+    const wait = this.shared.wait;
+    if (wait?.engine !== this || wait.about === undefined) return undefined;
+    return { ...wait.about, busy: wait.busy };
+  }
+
+  get suspended(): boolean {
+    return this.shared.wait !== undefined;
   }
 
   /**
-   * CTRL-C while `waiting`: stop the shell; the command ends with
-   * "Interrupted" and changes nothing. (Keys typed meanwhile are dropped:
-   * Vim does not read them before the command ends either, and a queue
-   * of them would run against text the answer changes.)
+   * CTRL-C while a command waits: stop the work; the command ends with
+   * "Interrupted", changes nothing more, and what was typed meanwhile is
+   * dropped (a shell's was dropped as typed: Vim does not read it before
+   * the command ends, and a queue of it would run against text the answer
+   * changes).
    */
   interrupt(): void {
-    const wait = this.shellWait;
-    if (!wait)
-      throw new Error("engine: interrupt with no shell command running");
+    const wait = this.shared.wait;
+    if (!wait) throw new Error("engine: interrupt with no command waiting");
     wait.cancel();
-    this.finishShell(wait, { error: "Interrupted" });
+    wait.engine.answerWait(wait, () => {
+      wait.engine.messageNow = { text: "Interrupted", error: true };
+      return false;
+    });
+  }
+
+  /** This engine goes (its window's editor is disposed): a wait of its own ends unanswered. */
+  abandon(): void {
+    if (this.shared.wait?.engine === this) this.withdrawWait();
   }
 
   suspendForShell(
     start: (done: (outcome: ShellOutcome) => void) => { cancel(): void },
     resume: (outcome: ShellOutcome) => boolean,
   ): boolean {
-    if (this.feeding > 0 || this.replaying) return false;
-    if (this.shellWait) throw new Error("engine: a shell command is running");
-    const answer = (outcome: ShellOutcome) => {
-      const wait = this.shellWait;
-      if (wait === undefined || wait.answer !== answer) {
-        // After an interrupt the answer of the stopped command comes late.
-        if (!this.shellStarted) {
-          throw new Error("engine: the shell answered before it had started");
-        }
-        return;
-      }
-      this.finishShell(wait, outcome);
-    };
-    this.shellStarted = false;
-    const job = start(answer);
-    this.shellStarted = true;
-    this.shellWait = {
-      answer,
+    if (this.fed) return false;
+    if (this.shared.wait)
+      throw new Error("engine: a command is waiting already");
+    let started = false;
+    const wait: Wait = {
+      engine: this,
+      kind: "shell",
+      about: undefined,
       cancel: () => {
         job.cancel();
       },
-      resume,
+      stale: "E: the text changed while the shell command ran",
+      ignoreChanges: false,
       version: undefined,
+      busy: false,
+      timers: [],
+      record: undefined,
+      rest: [],
     };
+    const job = start((outcome) => {
+      if (!started) {
+        throw new Error("engine: the shell answered before it had started");
+      }
+      // After an interrupt the answer of the stopped command comes late: ignored.
+      this.answerWait(wait, () => resume(outcome));
+    });
+    started = true;
+    this.shared.wait = wait;
     return true;
+  }
+
+  suspendForResult<T>(
+    pending: Pending<T>,
+    deadlineMs: number | "person",
+    resume: (value: T) => boolean,
+    ignoreChanges = false,
+  ): void {
+    if (this.shared.wait)
+      throw new Error("engine: a command is waiting already");
+    this.holdUndo();
+    const wait: Wait = {
+      engine: this,
+      kind: "result",
+      about: { server: pending.server, what: pending.what },
+      cancel: () => {
+        pending.cancel();
+      },
+      stale: `E: buffer changed while waiting for ${pending.server}`,
+      ignoreChanges,
+      version: undefined,
+      busy: false,
+      timers: [],
+      record: undefined,
+      rest: [],
+    };
+    this.shared.wait = wait;
+    const failing = (text: string) => () => {
+      this.messageNow = { text, error: true };
+      return false;
+    };
+    // A late answer (after a cancel, the deadline, a withdrawal) is ignored.
+    void pending.settled.then(
+      (value) => {
+        this.wake(() => {
+          this.answerWait(wait, () => resume(value));
+        });
+      },
+      (error: unknown) => {
+        const words = error instanceof Error ? error.message : String(error);
+        this.wake(() => {
+          this.answerWait(wait, failing(`E: ${pending.server}: ${words}`));
+        });
+      },
+    );
+    // A person's choice has no deadline and is not a wait to show.
+    if (deadlineMs === "person") return;
+    const seconds = deadlineMs / 1000;
+    wait.timers.push(
+      this.clock.after(BUSY_AFTER_MS, () => {
+        this.wake(() => {
+          if (this.shared.wait === wait) wait.busy = true;
+        });
+      }),
+      this.clock.after(deadlineMs, () => {
+        this.wake(() => {
+          if (this.shared.wait !== wait) return;
+          wait.cancel();
+          this.answerWait(
+            wait,
+            failing(
+              `E: ${pending.server} did not answer ${pending.what} in ${String(seconds)} s`,
+            ),
+          );
+        });
+      }),
+    );
+  }
+
+  withdrawWait(): void {
+    const wait = this.shared.wait;
+    if (!wait) return;
+    wait.cancel();
+    this.endWait(wait);
+    this.shared.held = [];
+    wait.engine.releaseHold();
+  }
+
+  /** The wait is over: its timers stop, and nothing waits. */
+  private endWait(wait: Wait): void {
+    for (const stop of wait.timers.splice(0)) stop();
+    if (this.shared.wait === wait) this.shared.wait = undefined;
+  }
+
+  /**
+   * The answer (or the failure `go` says): the command goes on, unless the
+   * text moved on; then the fed keys after it, then what was typed
+   * meanwhile. On a failure both are dropped, and the message says how many
+   * typed inputs were.
+   */
+  private answerWait(wait: Wait, go: () => boolean): void {
+    if (this.shared.wait !== wait) return;
+    if (wait.engine !== this) {
+      wait.engine.answerWait(wait, go);
+      return;
+    }
+    this.endWait(wait);
+    this.guard(() => {
+      if (!wait.ignoreChanges && this.buffer.getVersionId() !== wait.version) {
+        // The text changed meanwhile (a reload): the answer is for the old one.
+        this.releaseHold();
+        this.messageNow = { text: wait.stale, error: true };
+        this.failedNow = true;
+        this.dropHeld();
+        return;
+      }
+      this.failedNow = false;
+      let ok = false;
+      try {
+        ok = wait.kind === "shell" ? this.oneUndoStep(go) : go();
+      } finally {
+        this.releaseHold();
+      }
+      this.failedNow = !ok;
+      if (!ok) {
+        this.dropHeld();
+        return;
+      }
+      if (wait.record) this.shared.lastChange = wait.record;
+      this.goOn(wait.rest);
+    });
+  }
+
+  /** After an answer: the fed keys left (they may wait again, keeping the rest), then the held inputs. */
+  private goOn(rest: readonly Key[]): void {
+    if (rest.length > 0) {
+      const there = this.elsewhere();
+      if (there !== undefined && "error" in there) {
+        this.messageNow = { text: there.error, error: true };
+        this.failedNow = true;
+        this.dropHeld();
+        return;
+      }
+      // A failure stops the replay, and what was typed goes with it.
+      if ((there ?? this).feedKeys(rest).failed) {
+        this.failedNow = true;
+        this.dropHeld();
+        return;
+      }
+    }
+    while (this.shared.wait === undefined && this.shared.held.length > 0) {
+      // The current window cannot take keys now (its file is being read,
+      // after `gd` into it): the page takes the rest (`leftHeld`).
+      const there = this.elsewhere();
+      if (there !== undefined && "error" in there) return;
+      (there ?? this).takeHeld();
+    }
+  }
+
+  /**
+   * The inputs typed while a command waited that no engine could take
+   * after it (the current window's file was being read): the page gives
+   * them as typed, where F10 holds them until the read is done. Empty
+   * while a command waits.
+   */
+  leftHeld(): readonly InsertLogItem[] {
+    if (this.shared.wait !== undefined) return [];
+    const left = this.shared.held;
+    this.shared.held = [];
+    return left;
+  }
+
+  /** What was typed while the command waited is dropped, said in the message. */
+  private dropHeld(): void {
+    const n = this.shared.held.length;
+    this.shared.held = [];
+    if (n === 0) return;
+    const said = `${String(n)} ${n === 1 ? "key" : "keys"} typed meanwhile dropped`;
+    const m = this.messageNow;
+    this.messageNow =
+      m === undefined
+        ? { text: said, error: true }
+        : { ...m, text: `${m.text} (${said})` };
+  }
+
+  takeHeld(): void {
+    const item = this.shared.held.shift();
+    if (item === undefined) return;
+    if ("commit" in item) {
+      this.recordKeys(graphemes(item.commit).map((g) => g.text));
+      // Monaco types a commit in insert mode before the engine hears it.
+      const inserting = this.modeNow === "insert" || this.modeNow === "replace";
+      if (inserting && !this.awaitsChar) this.view.insert.type(item.commit);
+      this.processCommit(item.commit);
+      return;
+    }
+    const key = item.key;
+    this.recordKeys([key]);
+    const kind = this.awaitedLine;
+    if (kind === undefined) {
+      this.processKey(key);
+      return;
+    }
+    // A command line a held key opened: the page's input is not open yet.
+    const result = cmdlineKey(
+      this.heldLine ?? openCmdline(kind, this.lineStartOf()),
+      key,
+      this.cmdlineEnv,
+    );
+    this.heldLine = result.state;
+    if (result.done === "submit") {
+      this.heldLine = undefined;
+      const submitted = submitLine(this.parser, result.state.text);
+      this.parser = submitted.state;
+      if (submitted.command) this.run(submitted.command);
+    } else if (result.done === "cancel") {
+      this.leaveLine();
+    }
+  }
+
+  /** Hold the undo step open: a command that asks or waits for a result is one step with what follows. */
+  private holdUndo(): void {
+    if (this.holdingUndo) return;
+    this.undoStop();
+    this.noUndoStops++;
+    this.holdingUndo = true;
+  }
+
+  /** The command asks no more and waits for no result: its undo step closes. */
+  private releaseHold(): void {
+    const wait = this.shared.wait;
+    if (this.asked || (wait?.engine === this && wait.kind === "result")) return;
+    if (!this.holdingUndo) return;
+    this.holdingUndo = false;
+    this.noUndoStops--;
+    this.undoStop();
   }
 
   get question(): Question | undefined {
@@ -444,20 +786,16 @@ export class Engine implements EngineCore {
   }
 
   suspendForKey(question: Question, answer: (key: Key) => boolean): boolean {
-    if (this.feeding > 0 || this.replaying) return false;
+    if (this.fed) return false;
     if (this.asked) throw new Error("engine: a question is asked already");
-    if (!this.questionHold) {
-      this.undoStop();
-      this.noUndoStops++;
-      this.questionHold = true;
-    }
+    this.holdUndo();
     this.asked = { question, answer, version: undefined };
     return true;
   }
 
   withdrawQuestion(): void {
     this.asked = undefined;
-    this.releaseQuestion();
+    this.releaseHold();
   }
 
   /** A key while a question waits: one of its answers runs, any other is dropped. */
@@ -468,7 +806,7 @@ export class Engine implements EngineCore {
     this.guard(() => {
       if (this.buffer.getVersionId() !== asked.version) {
         // The text changed meanwhile (a reload): what it asks about moved.
-        this.releaseQuestion();
+        this.releaseHold();
         this.messageNow = {
           text: "E: the text changed while the question waited",
           error: true,
@@ -481,40 +819,16 @@ export class Engine implements EngineCore {
       try {
         this.failedNow = !asked.answer(key);
       } finally {
-        this.releaseQuestion();
+        this.releaseHold();
       }
-    });
-  }
-
-  /** The command asks no more: its undo step closes. */
-  private releaseQuestion(): void {
-    if (this.asked || !this.questionHold) return;
-    this.questionHold = false;
-    this.noUndoStops--;
-    this.undoStop();
-  }
-
-  /** The answer: the command goes on in one undo step, unless the text moved on. */
-  private finishShell(wait: ShellWait, outcome: ShellOutcome): void {
-    this.shellWait = undefined;
-    this.guard(() => {
-      if (this.buffer.getVersionId() !== wait.version) {
-        this.messageNow = {
-          text: "E: the text changed while the shell command ran",
-          error: true,
-        };
-        this.failedNow = true;
-        return;
-      }
-      this.failedNow = false;
-      const ok = this.oneUndoStep(() => wait.resume(outcome));
-      this.failedNow = !ok;
     });
   }
 
   handleKey(key: Key): void {
-    if (this.shellWait) {
+    const wait = this.shared.wait;
+    if (wait) {
       if (key === "<C-c>") this.interrupt();
+      else if (wait.kind === "result") this.shared.held.push({ key });
       return;
     }
     if (this.asked) {
@@ -529,6 +843,8 @@ export class Engine implements EngineCore {
         `engine: ${key} while the command line is open; the command line takes its keys`,
       );
     }
+    if (this.modeNow === "insert" && (!key.startsWith("<") || key === "<"))
+      this.typedNow = key;
     this.guard(() => {
       this.recordKeys([key]);
       this.processKey(key);
@@ -573,8 +889,15 @@ export class Engine implements EngineCore {
   }
 
   handleCommit(text: string): void {
-    // While the shell runs, input is dropped (`interrupt`); a question takes keys.
-    if (this.shellWait || this.asked) return;
+    // While the shell runs, input is dropped (`interrupt`); while a result
+    // is awaited it is held; a question takes keys.
+    const wait = this.shared.wait;
+    if (wait?.kind === "result") {
+      this.shared.held.push({ commit: text });
+      return;
+    }
+    if (wait || this.asked) return;
+    if (this.modeNow === "insert") this.typedNow = text;
     this.guard(() => {
       this.recordKeys(graphemes(text).map((g) => g.text));
       this.processCommit(text);
@@ -638,6 +961,7 @@ export class Engine implements EngineCore {
         ? graphemes(line.slice(start.length)).map((g) => g.text)
         : ["<C-u>", ...graphemes(line).map((g) => g.text)];
       this.recordKeys([...typed, "<CR>"]);
+      this.heldLine = undefined;
       const result = submitLine(this.parser, line);
       this.parser = result.state;
       if (result.command) this.run(result.command);
@@ -659,12 +983,14 @@ export class Engine implements EngineCore {
   private leaveLine(): void {
     const kind = this.awaitedLine;
     this.parser = INITIAL;
+    this.heldLine = undefined;
     if (kind === ":" && isVisual(this.modeNow)) this.setMode("escape");
   }
 
   handleViewCursors(places: CursorPlaces): void {
-    // A click while a question waits moves nothing: the view shows ours again.
-    if (this.asked) {
+    // A click while a question or a command waits moves nothing: the view
+    // shows ours again.
+    if (this.asked || this.shared.wait) {
       this.guard(() => undefined);
       return;
     }
@@ -746,6 +1072,7 @@ export class Engine implements EngineCore {
     const before = this.session;
     const outer = this.runningKeys;
     const interrupted = this.oneCommand !== undefined;
+    const waitBefore = this.shared.wait;
     this.runningKeys = command.keys;
     let outcome: Outcome;
     try {
@@ -754,7 +1081,21 @@ export class Engine implements EngineCore {
       this.runningKeys = outer;
     }
     this.failedNow = outcome.failed;
+    // The wait this command began (in this engine or, after a window
+    // change, another): a command that failed goes no further.
+    const began =
+      this.shared.wait !== waitBefore ? this.shared.wait : undefined;
+    if (began && outcome.failed) this.withdrawWait();
     this.syncInsertCursors();
+    const loggedAs = this.loggedAs;
+    this.loggedAs = undefined;
+    if (loggedAs && this.session && !this.replaying) {
+      this.session.log.splice(
+        -command.keys.length,
+        command.keys.length,
+        ...loggedAs,
+      );
+    }
     if (this.oneCommandAsked) {
       // i_CTRL-O: normal mode, the insert kept, until one command is done.
       this.oneCommandAsked = false;
@@ -776,7 +1117,14 @@ export class Engine implements EngineCore {
         // Fed: a macro being recorded has the key that asked for them.
         this.feeding++;
         try {
-          for (const key of then) this.processKey(key);
+          for (const [index, key] of then.entries()) {
+            this.processKey(key);
+            const wait = this.shared.wait;
+            if (wait) {
+              wait.rest.push(...then.slice(index + 1));
+              break;
+            }
+          }
         } finally {
           this.feeding--;
         }
@@ -793,6 +1141,9 @@ export class Engine implements EngineCore {
     if (this.replaying || outcome.failed || !outcome.repeatable) return;
     const record = outcome.record ?? command;
     if (this.session && this.session !== before) this.session.command = record;
+    // A waiting command is the last change once its answer went well.
+    else if (began && this.shared.wait === began)
+      began.record = { command: record };
     else this.shared.lastChange = { command: record };
   }
 
@@ -847,6 +1198,16 @@ export class Engine implements EngineCore {
     if (!beforeEach) return;
     beforeEach(repetition);
     this.view.showCursors(this.cursorSet, this.modeNow);
+  }
+
+  logAs(items: readonly InsertLogItem[]): void {
+    if (
+      !this.session ||
+      (this.modeNow !== "insert" && this.modeNow !== "replace")
+    ) {
+      throw new Error("engine: logAs outside insert mode");
+    }
+    this.loggedAs = items;
   }
 
   oneNormalCommand(then: readonly Key[] = []): void {
@@ -972,6 +1333,12 @@ export class Engine implements EngineCore {
     keys: readonly Key[],
     options: { readonly oneUndoStep?: boolean } = {},
   ): Outcome {
+    // A command waits (`2@a` after the first waited): these keys go on after it.
+    const waiting = this.shared.wait;
+    if (waiting) {
+      waiting.rest.push(...keys);
+      return { failed: false };
+    }
     if (this.feeding >= MAX_FEED_DEPTH) {
       this.messageNow = { text: "E223: recursive mapping", error: true };
       return { failed: true };
@@ -1012,6 +1379,7 @@ export class Engine implements EngineCore {
             this.failedNow = false;
             if (submitted.command) this.run(submitted.command);
             if (this.failedNow) return { failed: true };
+            if (this.suspendAt(keys, index)) return { failed: false };
           } else if (result.done === "cancel") {
             line = undefined;
             this.leaveLine();
@@ -1021,6 +1389,7 @@ export class Engine implements EngineCore {
         this.failedNow = false;
         this.processKey(key);
         if (this.failedNow) return { failed: true };
+        if (this.suspendAt(keys, index)) return { failed: false };
       }
       return { failed: false };
     } finally {
@@ -1030,6 +1399,14 @@ export class Engine implements EngineCore {
         this.undoStop();
       }
     }
+  }
+
+  /** A command among fed `keys` began to wait at `index`: the keys after it wait with it. */
+  private suspendAt(keys: readonly Key[], index: number): boolean {
+    const wait = this.shared.wait;
+    if (!wait) return false;
+    wait.rest.push(...keys.slice(index + 1));
+    return true;
   }
 
   /** Type an insert log again, through the same insert-mode entries. */
@@ -1115,16 +1492,24 @@ export class Engine implements EngineCore {
    * selection), say so, and rethrow: with every cleanup that threw too.
    */
   private guard(work: () => void): void {
+    const typed = this.typedNow;
+    this.typedNow = undefined;
     try {
       work();
-      if (this.shellWait && this.shellWait.version === undefined) {
-        this.shellWait.version = this.buffer.getVersionId();
+      // The answer is for the text as the command that waits left it.
+      const wait = this.shared.wait;
+      if (wait && wait.version === undefined) {
+        wait.version = wait.engine.buffer.getVersionId();
       }
       if (this.asked && this.asked.version === undefined) {
         this.asked.version = this.buffer.getVersionId();
       }
       this.show();
-      this.listener({ type: "inputDone" });
+      this.listener(
+        typed !== undefined && this.modeNow === "insert"
+          ? { type: "inputDone", typed }
+          : { type: "inputDone" },
+      );
     } catch (error) {
       const failures: unknown[] = [error];
       const attempt = (cleanup: () => void) => {
@@ -1138,8 +1523,19 @@ export class Engine implements EngineCore {
       this.session = undefined;
       this.replaying = false;
       this.asked = undefined;
-      if (this.questionHold) {
-        this.questionHold = false;
+      const wait = this.shared.wait;
+      if (wait?.engine === this) {
+        attempt(() => {
+          wait.cancel();
+        });
+        this.endWait(wait);
+      }
+      // What was typed meanwhile goes with the command (it may have thrown
+      // in its answer, the wait already over), unless another engine waits.
+      if (this.shared.wait === undefined) this.shared.held = [];
+      this.heldLine = undefined;
+      if (this.holdingUndo) {
+        this.holdingUndo = false;
         this.noUndoStops--;
       }
       this.oneCommand = undefined;

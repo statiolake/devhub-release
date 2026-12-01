@@ -24,16 +24,25 @@ import {
 } from "../../shell/failure";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
-import { monaco } from "../monaco/load";
 import { Chrome, COMMAND_LINE_INPUT } from "./Chrome";
+import { FLOAT_INPUT } from "./Float";
 import { devhub } from "./client";
-import { EditorController, THEME_NAME } from "./controller";
+import { EditorController } from "./controller";
+import { wearEditorTheme } from "../monaco/theme";
 import { followOpens } from "./opens";
+import { togglePage } from "../session/open";
 import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
+import { PAGE_INPUT } from "./extensionPage/List";
+import { PageWindows } from "./extensionPage/PageWindows";
 import { FileTree } from "./fileTree/tree";
 import { PickerLayer } from "./picker/Picker";
 import { Pickers, type PickerPorts } from "./picker/pickers";
 import { installProbe } from "./probe";
+import { channelOfMessagePort } from "./hosts";
+import {
+  EXTENSION_HOST_PORT_MESSAGE,
+  type ExtensionHostEndWire,
+} from "../../ipc/extensionHost";
 import "../../shell/styles/tokens.css";
 import "./editor.css";
 
@@ -78,16 +87,7 @@ let theme: EditorThemeWire | undefined;
 let started: EditorController | undefined;
 function wear(next: EditorThemeWire): void {
   theme = next;
-  monaco.editor.defineTheme(
-    THEME_NAME,
-    next.theme.monaco as monaco.editor.IStandaloneThemeData,
-  );
-  monaco.editor.setTheme(THEME_NAME);
-  const root = document.documentElement;
-  for (const [name, value] of Object.entries(next.theme.properties)) {
-    root.style.setProperty(name, value);
-  }
-  root.style.setProperty("--devhub-editor-font", next.fontFamily);
+  wearEditorTheme(next, document);
 }
 
 const firstTheme = new Promise<EditorThemeWire>((resolve) => {
@@ -118,6 +118,7 @@ async function start(): Promise<void> {
     cancelShell: (id) => {
       bridge.cancelShell(id);
     },
+    openContainerTerminal: () => bridge.openContainerTerminal(),
     listDirectory: (path) => bridge.listEditorDirectory(path),
     readFile: (path, large) => bridge.readEditorFile(path, large),
     ask: (request) => bridge.askEditor(request),
@@ -134,8 +135,36 @@ async function start(): Promise<void> {
     discardBackup: (number) => {
       bridge.discardEditorBackup(number);
     },
+    reconnectHosts: () => {
+      bridge.reconnectExtensionHosts();
+    },
+    createPath: (path, directory) => bridge.createEditorPath(path, directory),
+    renamePath: (from, to) => bridge.renameEditorPath(from, to),
+    removePath: (path) => bridge.deleteEditorPath(path),
   });
   started = controller;
+  // The extension hosts (X4): the page's ends come as window messages from
+  // its preload, the port transferred with each; then the page asks for
+  // its Workspace's hosts, which ends any it had and starts new ones.
+  window.addEventListener("message", (event) => {
+    const data = event.data as {
+      readonly type?: unknown;
+      readonly end?: ExtensionHostEndWire;
+    } | null;
+    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
+      return;
+    const port = event.ports[0];
+    if (port === undefined || data.end === undefined) {
+      throw new Error(
+        "editor page: an extension host's end came without its port",
+      );
+    }
+    controller.hosts.connect(data.end, channelOfMessagePort(port));
+  });
+  bridge.onExtensionHostState((state) => {
+    controller.hosts.state(state);
+  });
+  bridge.startExtensionHosts();
   // The file tree (FT1): a left pane; the windows are laid right of it.
   const tree = new FileTree(
     where.root,
@@ -174,6 +203,11 @@ async function start(): Promise<void> {
     pickers.searchEvent(event);
   });
   controller.keysElsewhere = () => tree.focused || pickers.open;
+  controller.symbolPicker = {
+    open: (symbols) => {
+      pickers.showSymbols(symbols);
+    },
+  };
   // Whoever has the keys draws the filled caret (`controller.syncActive`).
   tree.subscribe(() => {
     controller.syncActive();
@@ -190,6 +224,16 @@ async function start(): Promise<void> {
     closed: (path) => {
       bridge.tellEditorClosed(path);
     },
+  });
+  // `toggle_page` of an Editor extension's page (decision 13).
+  bridge.onEditorTogglePage((toggle) => {
+    controller.apply(
+      togglePage(
+        controller.session,
+        { extension: toggle.extension, title: toggle.title },
+        toggle.mode,
+      ),
+    );
   });
   // Quitting: what is not sent yet goes now (the page gets no pagehide).
   bridge.onEditorFlush(() => {
@@ -278,6 +322,17 @@ async function start(): Promise<void> {
         tree.fromEditor();
         return;
       }
+      // An extension's page in the current window (XT6): its keys, before
+      // the engine's, as the tree's are; `CTRL-W` and `:` come back
+      // for the engine, and the key after `CTRL-W` is the engine's (it is
+      // pending then).
+      const extensionPage = controller.currentPage();
+      if (extensionPage !== undefined && editorIdle()) {
+        for (const back of extensionPage.key(key).engine) {
+          controller.target.handleKey(back);
+        }
+        return;
+      }
       if (pickers.fromEditor(key) || pickers.resultKey(key)) return;
       controller.target.handleKey(key);
     },
@@ -297,7 +352,9 @@ async function start(): Promise<void> {
       passThrough: (event) =>
         event.target instanceof HTMLElement &&
         (event.target.classList.contains(COMMAND_LINE_INPUT) ||
-          event.target.classList.contains(TREE_FILTER_INPUT)),
+          event.target.classList.contains(FLOAT_INPUT) ||
+          event.target.classList.contains(TREE_FILTER_INPUT) ||
+          event.target.classList.contains(PAGE_INPUT)),
       onPasteText: (text) => {
         controller.pasted(text);
       },
@@ -324,6 +381,7 @@ async function start(): Promise<void> {
   createRoot(chromeLayer).render(
     <StrictMode>
       <FileTreePane tree={tree} />
+      <PageWindows controller={controller} tree={tree} />
       <Chrome controller={controller} />
       <PickerLayer
         pickers={pickers}

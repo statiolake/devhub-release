@@ -1,0 +1,23 @@
+{
+  // The extension host (`src/extensionHost/`): one bundle, made by
+  // scripts/build-extension-host.mjs; this config only type-checks it. The
+  // ES library and Node's types alone: no DOM, and no Electron
+  // (`purity.test.ts` checks the imports).
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "legacy",
+    "esModuleInterop": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src/extensionHost"]
+}

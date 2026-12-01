@@ -1,0 +1,24 @@
+{
+  // The UI part runner (`src/extensionUiRunner/`): its page, its Workers'
+  // bootstrap and its preload, bundled by scripts/build-ui-runner.mjs; this
+  // config only type-checks them. The DOM's types and no Node's: the page
+  // and its Workers have none (the preload's `electron` import is typed by
+  // Electron's own declarations).
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "legacy",
+    "esModuleInterop": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src/extensionUiRunner"]
+}

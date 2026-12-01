@@ -137,6 +137,23 @@ describe("ex names", () => {
   });
 });
 
+describe("the :machine modifier", () => {
+  it("comes before the range and the name, and is not a name", () => {
+    const p = one(":machine 1,3!sort");
+    expect(p.machine).toBe(true);
+    expect(brief(p)).toMatchObject({ name: "!", args: "sort" });
+    expect(one("machine !ls").machine).toBe(true);
+    expect(one("machine machine !ls").machine).toBe(true);
+    expect(one("!ls").machine).toBe(false);
+  });
+
+  it("alone is E471, and a longer name is a name", () => {
+    expect(one("machine").error).toBe("E471: Argument required");
+    expect(one("machinery").error).toMatch(/^E492/u);
+    expect(one("machinery").machine).toBe(false);
+  });
+});
+
 describe("ex ranges", () => {
   it("numbers, . $ % and offsets", () => {
     expect(brief(one("%s/a/b/g")).range).toEqual([line(1), LAST]);

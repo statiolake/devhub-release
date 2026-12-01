@@ -1,0 +1,29 @@
+/* DevHub's carets and highlights (`monaco/view.ts`): in the Editor's windows
+   and in a page's code and diff views (XV1), wherever they are drawn. */
+
+/* Outside insert mode the carets are DevHub's: Monaco's own is hidden. */
+.devhub-own-carets .cursors-layer {
+  display: none;
+}
+
+.devhub-caret {
+  background: var(--devhub-editor-caret);
+}
+
+/* A caret past a line's end: a block one character wide, after it. */
+.devhub-caret-eol {
+  transform: translateX(50%);
+}
+
+.devhub-highlight-search,
+.devhub-highlight-substitute {
+  background: var(--devhub-editor-highlight);
+}
+
+.devhub-highlight-incsearch {
+  background: var(--devhub-editor-incsearch);
+}
+
+.devhub-highlight-yank {
+  background: var(--devhub-editor-yank);
+}

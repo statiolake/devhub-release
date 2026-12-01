@@ -1,0 +1,328 @@
+/** The edit applier (LS6) over a fake controller: buffers as `StringBuffer`s, files as a map. */
+
+import { describe, expect, it } from "vitest";
+import type { EditorListingWire } from "../../ipc/contract";
+import type { WorkspaceEdit } from "../core/languageFeatures";
+import { StringBuffer } from "../core/stringBuffer";
+import type { Range, TextEdit } from "../core/types";
+import { addBuffer } from "../session/buffers";
+import {
+  bufferOf,
+  emptySession,
+  withBuffer,
+  type BufferNumber,
+  type Session,
+} from "../session/model";
+import { movedBuffers } from "./fileTree/model";
+import { EditApplier, type EditTarget } from "./workspaceEdit";
+
+const at = (line: number, from: number, to = from): Range => ({
+  startLineNumber: line,
+  startColumn: from,
+  endLineNumber: line,
+  endColumn: to,
+});
+const machine = (path: string) => ({ on: "machine" as const, path });
+
+/** A fake page: `disk` the Workspace's files, `open` the loaded buffers' texts. */
+function page(disk: Record<string, string>, loaded: readonly string[] = []) {
+  let session = emptySession("/w").session;
+  const buffers = new Map<BufferNumber, StringBuffer>();
+  const versions = new Map<BufferNumber, number>();
+  const files = new Map(Object.entries(disk));
+  const log: string[] = [];
+  const load = (path: string): BufferNumber => {
+    const added = addBuffer(session, path);
+    session = withBuffer(added.session, {
+      ...bufferOf(added.session, added.buffer),
+      loaded: true,
+    });
+    if (!buffers.has(added.buffer)) {
+      const text = files.get(path);
+      buffers.set(added.buffer, new StringBuffer(text ?? ""));
+    }
+    return added.buffer;
+  };
+  for (const path of loaded) {
+    const n = load(path);
+    versions.set(n, 1);
+  }
+  const listing = (dir: string): EditorListingWire => {
+    const names = new Map<string, boolean>();
+    for (const path of files.keys()) {
+      if (!path.startsWith(`${dir}/`)) continue;
+      const [name, ...rest] = path.slice(dir.length + 1).split("/");
+      names.set(name, rest.length > 0 || (names.get(name) ?? false));
+    }
+    return {
+      kind: "entries",
+      entries: [...names].map(([name, directory]) => ({ name, directory })),
+    };
+  };
+  const target: EditTarget = {
+    get session(): Session {
+      return session;
+    },
+    text: (buffer) => {
+      const lines = buffers.get(buffer);
+      return lines && { lines };
+    },
+    load: (path) => {
+      log.push(`load ${path}`);
+      if (path.endsWith(".bin")) return Promise.reject(new Error("not UTF-8"));
+      return Promise.resolve(load(path));
+    },
+    edit: (buffer, batches) => {
+      const lines = buffers.get(buffer) as StringBuffer;
+      const origin = { lineNumber: 1, column: 1 };
+      const places = {
+        cursors: [{ head: origin, anchor: origin }],
+        primary: 0,
+      };
+      lines.pushStackElement();
+      for (const edits of batches)
+        lines.pushEditOperations(places, edits, () => places);
+      lines.pushStackElement();
+      versions.set(buffer, (versions.get(buffer) ?? 0) + 1);
+      log.push(`edit ${String(buffer)}`);
+    },
+    version: (buffer) => versions.get(buffer),
+    list: (path) => Promise.resolve(listing(path)),
+    create: (path) => {
+      log.push(`create ${path}`);
+      if (files.has(path))
+        return Promise.resolve({ kind: "failed", reason: "it is there" });
+      files.set(path, "");
+      return Promise.resolve({ kind: "done" });
+    },
+    rename: (from, to) => {
+      log.push(`rename ${from} ${to}`);
+      const text = files.get(from);
+      if (text === undefined)
+        return Promise.resolve({ kind: "failed", reason: "no file" });
+      files.delete(from);
+      files.set(to, text);
+      return Promise.resolve({ kind: "done" });
+    },
+    remove: (path) => {
+      log.push(`remove ${path}`);
+      for (const one of [...files.keys()])
+        if (one === path || one.startsWith(`${path}/`)) files.delete(one);
+      return Promise.resolve({ kind: "done" });
+    },
+    moved: (from, to) => {
+      session = movedBuffers(session, from, to);
+    },
+  };
+  const textOf = (path: string): string | undefined => {
+    for (const [n, b] of buffers)
+      if (bufferOf(session, n).path === path) return b.getValue();
+    return undefined;
+  };
+  const bufferAt = (path: string): BufferNumber | undefined => {
+    for (const n of buffers.keys())
+      if (bufferOf(session, n).path === path) return n;
+    return undefined;
+  };
+  return {
+    applier: new EditApplier(target),
+    target,
+    files,
+    log,
+    textOf,
+    bufferAt,
+    buffers,
+    versions,
+  };
+}
+
+const edit = (range: Range, text: string): TextEdit => ({ range, text });
+
+describe("the edit applier", () => {
+  it("edits a loaded buffer as one undo step, and a file not loaded as a hidden buffer left modified", async () => {
+    const p = page({ "/w/a.ts": "let a = 1;", "/w/b.ts": "a();\na();" }, [
+      "/w/a.ts",
+    ]);
+    const failure = await p.applier.apply([
+      {
+        file: machine("/w/a.ts"),
+        version: 1,
+        edits: [edit(at(1, 5, 6), "x")],
+      },
+      {
+        file: machine("/w/b.ts"),
+        edits: [edit({ ...at(2, 1, 2) }, "x"), edit(at(1, 1, 2), "x")],
+      },
+    ]);
+    expect(failure).toBeUndefined();
+    expect(p.textOf("/w/a.ts")).toBe("let x = 1;");
+    expect(p.textOf("/w/b.ts")).toBe("x();\nx();");
+    expect(p.files.get("/w/b.ts")).toBe("a();\na();");
+    expect(p.log).toEqual([
+      "load /w/b.ts",
+      `edit ${String(p.bufferAt("/w/a.ts"))}`,
+      `edit ${String(p.bufferAt("/w/b.ts"))}`,
+    ]);
+    const a = p.buffers.get(p.bufferAt("/w/a.ts") as number) as StringBuffer;
+    a.undo();
+    expect(a.getValue()).toBe("let a = 1;");
+  });
+
+  it("refuses the whole edit when a version moved, changing nothing", async () => {
+    const p = page({ "/w/a.ts": "a", "/w/b.ts": "b" }, ["/w/a.ts", "/w/b.ts"]);
+    p.versions.set(p.bufferAt("/w/b.ts") as number, 5);
+    expect(
+      await p.applier.apply([
+        {
+          file: machine("/w/a.ts"),
+          version: 1,
+          edits: [edit(at(1, 1, 2), "x")],
+        },
+        {
+          file: machine("/w/b.ts"),
+          version: 4,
+          edits: [edit(at(1, 1, 2), "y")],
+        },
+      ]),
+    ).toBe(
+      "E: /w/b.ts changed since the edit was made (version 4, now 5): nothing was changed",
+    );
+    expect(p.textOf("/w/a.ts")).toBe("a");
+    expect(p.textOf("/w/b.ts")).toBe("b");
+  });
+
+  it("refuses overlapping edits, a range not in the text, a container file and a file that cannot be opened", async () => {
+    const p = page({ "/w/a.ts": "abc", "/w/x.bin": "" }, ["/w/a.ts"]);
+    const on = (edits: TextEdit[]): WorkspaceEdit => [
+      { file: machine("/w/a.ts"), edits },
+    ];
+    expect(
+      await p.applier.apply(
+        on([edit(at(1, 1, 3), "x"), edit(at(1, 2, 4), "y")]),
+      ),
+    ).toBe("E: the edit to /w/a.ts has overlapping changes");
+    expect(await p.applier.apply(on([edit(at(3, 1), "x")]))).toMatch(
+      /^E: the edit to \/w\/a\.ts is not in its text: /u,
+    );
+    expect(
+      await p.applier.apply([
+        { file: { on: "toolchain", path: "/usr/lib/x.ts" }, edits: [] },
+      ]),
+    ).toBe(
+      "E: the edit changes /usr/lib/x.ts in the container, which the Editor cannot edit yet",
+    );
+    expect(
+      await p.applier.apply([
+        ...on([edit(at(1, 1, 2), "z")]),
+        { file: machine("/w/x.bin"), edits: [] },
+      ]),
+    ).toBe("E: cannot open /w/x.bin to edit it: not UTF-8");
+    expect(p.textOf("/w/a.ts")).toBe("abc");
+    // Two inserts at one place keep their order.
+    expect(
+      await p.applier.apply(on([edit(at(1, 2), "1"), edit(at(1, 2), "2")])),
+    ).toBeUndefined();
+    expect(p.textOf("/w/a.ts")).toBe("a12bc");
+  });
+
+  it("carries out file operations in order, editing the files they make and move", async () => {
+    const p = page({ "/w/a.ts": "old", "/w/d/x": "x" }, ["/w/a.ts"]);
+    expect(
+      await p.applier.apply([
+        { kind: "create", file: machine("/w/n.ts") },
+        { file: machine("/w/n.ts"), edits: [edit(at(1, 1), "made")] },
+        { kind: "rename", from: machine("/w/a.ts"), to: machine("/w/b.ts") },
+        { file: machine("/w/b.ts"), edits: [edit(at(1, 1, 4), "new")] },
+        { kind: "delete", file: machine("/w/d"), recursive: true },
+      ]),
+    ).toBeUndefined();
+    expect(p.textOf("/w/n.ts")).toBe("made");
+    expect(p.textOf("/w/b.ts")).toBe("new");
+    expect(p.textOf("/w/a.ts")).toBeUndefined();
+    expect([...p.files.keys()].sort()).toEqual(["/w/b.ts", "/w/n.ts"]);
+  });
+
+  it("honours a file operation's options, and stops at the first that fails, saying how far it got", async () => {
+    const p = page({ "/w/a.ts": "a", "/w/d/x": "x" });
+    expect(
+      await p.applier.apply([
+        { kind: "create", file: machine("/w/a.ts"), ignoreIfExists: true },
+        { kind: "delete", file: machine("/w/none"), ignoreIfNotExists: true },
+        { kind: "create", file: machine("/w/a.ts"), overwrite: true },
+      ]),
+    ).toBeUndefined();
+    expect(p.files.get("/w/a.ts")).toBe("");
+    expect(
+      await p.applier.apply([
+        { kind: "create", file: machine("/w/c.ts") },
+        { kind: "delete", file: machine("/w/d") },
+        { kind: "create", file: machine("/w/e.ts") },
+      ]),
+    ).toBe(
+      "E: cannot delete /w/d: the folder is not empty and the edit does not delete what is in it (the edit stopped there: 1 of its 3 steps were carried out)",
+    );
+    expect(p.files.has("/w/c.ts")).toBe(true);
+    expect(p.files.has("/w/e.ts")).toBe(false);
+    expect(
+      await p.applier.apply([{ kind: "create", file: machine("/w/c.ts") }]),
+    ).toBe("E: cannot create /w/c.ts: it exists");
+  });
+
+  it("makes a command's own buffer's edits through its context, the others' on the page's path", async () => {
+    const p = page({ "/w/a.ts": "a a", "/w/b.ts": "a", "/w/c.ts": "a" }, [
+      "/w/a.ts",
+      "/w/b.ts",
+    ]);
+    const here = p.bufferAt("/w/a.ts") as number;
+    const made: string[] = [];
+    const rests: WorkspaceEdit[] = [];
+    const rest = (left: WorkspaceEdit) => {
+      rests.push(left);
+    };
+    const ctx = {
+      buffer: Object.assign(p.buffers.get(here) as StringBuffer, { id: here }),
+      edit: (range: Range, text: string) => {
+        made.push(`${String(range.startColumn)}:${text}`);
+      },
+    };
+    const rename = (file: string, version?: number): WorkspaceEdit[number] => ({
+      file: machine(file),
+      ...(version === undefined ? {} : { version }),
+      edits: [edit(at(1, 1, 2), "b")],
+    });
+    // Every file loaded: all now.
+    expect(
+      p.applier.applyHere(
+        [
+          {
+            file: machine("/w/a.ts"),
+            version: 1,
+            edits: [edit(at(1, 3, 4), "b"), edit(at(1, 1, 2), "b")],
+          },
+          rename("/w/b.ts", 1),
+        ],
+        ctx,
+        rest,
+      ),
+    ).toBeUndefined();
+    expect(made).toEqual(["1:b", "3:b"]);
+    expect(rests).toEqual([]);
+    expect(p.textOf("/w/b.ts")).toBe("b");
+    // A version that moved refuses all, here's too.
+    made.length = 0;
+    expect(
+      p.applier.applyHere([rename("/w/a.ts"), rename("/w/b.ts", 1)], ctx, rest),
+    ).toMatch(/^E: \/w\/b\.ts changed since the edit was made/u);
+    expect(made).toEqual([]);
+    // A file not loaded: here's now, the rest after.
+    expect(
+      p.applier.applyHere([rename("/w/a.ts"), rename("/w/c.ts")], ctx, rest),
+    ).toBeUndefined();
+    expect(made).toEqual(["1:b"]);
+    // Nothing loaded inside the command: the rest is handed over.
+    expect(p.log.some((line) => line.startsWith("load"))).toBe(false);
+    expect(rests).toEqual([[rename("/w/c.ts")]]);
+    expect(await p.applier.apply(rests[0])).toBeUndefined();
+    expect(p.textOf("/w/c.ts")).toBe("b");
+  });
+});

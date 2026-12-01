@@ -19,6 +19,20 @@
  *   the input's state: the engine replays an insert (`.`, a count) before it
  *   makes the input editable, so `readOnly` is lifted around each one.
  * - **Folding** is Monaco's indentation folding, driven by `viewFolding.ts`.
+ * - **Scrolls animate**, as VS Code's do: every scroll the engine asks for
+ *   (`scrollToViewLine`, `scrollByViewLines`, `reveal`) is Monaco's smooth
+ *   scroll (`ScrollType.Smooth`, 125 ms, ease-out). Whether it animates is
+ *   the editor's `smoothScrolling` (the `scrollanimation` option and the
+ *   OS's reduce-motion, `options.ts` `windowOptions`); off, a smooth scroll
+ *   is immediate. A scroll asked for while one runs retargets it from where
+ *   it is drawn (Monaco's `Scrollable`), so a held `CTRL-D` never queues;
+ *   the engine reads the window at the animation's target
+ *   (`viewGeometry.ts`), so the next command computes from where the last
+ *   one put it. A reveal of one row is immediate (Monaco's rule), and a
+ *   jump of more than 2.5 windows animates only its first and last three
+ *   quarters of a window, skipping the middle (Monaco's, as in VS Code). The
+ *   carets are decorations on the text, so they move with it in every
+ *   frame.
  * - **The IME switch** is `options.ts`' `inputEditable`.
  *
  * Whether a caret is the filled block or a hollow one is the window host's
@@ -48,6 +62,7 @@ import { placesToSelections, selectionsToPlaces } from "./buffer";
 import { monaco } from "./load";
 import { inputEditable } from "./options";
 import { MonacoFolding } from "./viewFolding";
+import "./view.css";
 import { ViewGeometry } from "./viewGeometry";
 
 /**
@@ -58,6 +73,8 @@ import { ViewGeometry } from "./viewGeometry";
  */
 export const OWN_CARETS = "devhub-own-carets";
 
+/** An engine scroll: animated while the editor's `smoothScrolling` is on. */
+const SMOOTH = monaco.editor.ScrollType.Smooth;
 const IMMEDIATE = monaco.editor.ScrollType.Immediate;
 
 function selection(anchor: Pos, head: Pos): monaco.Selection {
@@ -241,12 +258,10 @@ export class MonacoView implements WindowView {
   // ---- scrolling ---------------------------------------------------------------
 
   scrollToViewLine(viewLine: number, at: "top" | "center" | "bottom"): void {
-    this.editor.setScrollTop(
-      this.geometry.scrollTopFor(viewLine, at),
-      IMMEDIATE,
-    );
+    this.editor.setScrollTop(this.geometry.scrollTopFor(viewLine, at), SMOOTH);
   }
 
+  /** From the rows the window is scrolling to (`visibleViewLines`), not those drawn mid-animation. */
   scrollByViewLines(n: number): void {
     const first = this.geometry.visibleViewLines().first;
     const target = Math.max(
@@ -256,9 +271,63 @@ export class MonacoView implements WindowView {
     this.scrollToViewLine(target, "top");
   }
 
+  /**
+   * `"minimal"` is the window's own: Monaco's `revealPosition` keeps one
+   * more row below the position than it needs (room for a horizontal
+   * scrollbar this window has not got), so `L`, `j` onto the last row or a
+   * `CTRL-D` that ends there scrolled a row. Here the window scrolls only
+   * when the position's row is not on it with 'scrolloff' rows
+   * (`cursorSurroundingLines`) on each side, by as little as that takes,
+   * from where it is going (`visibleViewLines`); and sideways only when
+   * lines do not wrap.
+   */
   reveal(pos: Pos, how: "minimal" | "centerIfOutside"): void {
-    if (how === "minimal") this.editor.revealPosition(pos, IMMEDIATE);
-    else this.editor.revealPositionInCenterIfOutsideViewport(pos, IMMEDIATE);
+    if (how === "centerIfOutside") {
+      this.editor.revealPositionInCenterIfOutsideViewport(pos, SMOOTH);
+      return;
+    }
+    const row = this.geometry.modelToView(pos).viewLine;
+    const { first, last } = this.geometry.visibleViewLines();
+    const so = this.editor.getOption(
+      monaco.editor.EditorOption.cursorSurroundingLines,
+    );
+    const context = Math.max(0, Math.min(so, Math.floor((last - first) / 2)));
+    let top: number | undefined;
+    if (row - context < first) {
+      top = this.geometry.scrollTopFor(Math.max(1, row - context), "top");
+    } else if (row + context > last) {
+      const count = this.geometry.viewLineCount();
+      top = this.geometry.scrollTopFor(
+        Math.min(count, row + context),
+        "bottom",
+      );
+    }
+    if (top !== undefined) {
+      // A row's scroll is immediate (Monaco's rule for its reveals): `j`
+      // held on the last row never trails the cursor.
+      const lineHeight = this.editor.getOption(
+        monaco.editor.EditorOption.lineHeight,
+      );
+      const near = Math.abs(this.editor.getScrollTop() - top) <= lineHeight;
+      this.editor.setScrollTop(top, near ? IMMEDIATE : SMOOTH);
+    }
+    if (
+      !this.editor.getOption(monaco.editor.EditorOption.wrappingInfo)
+        .isViewportWrapping
+    ) {
+      this.revealX(pos);
+    }
+  }
+
+  /** Scroll sideways, as little as it takes, to show the grapheme at `pos`. */
+  private revealX(pos: Pos): void {
+    const x = this.geometry.xOf(pos);
+    const cell = this.geometry.cellWidth();
+    const width = this.geometry.textAreaWidth();
+    const left = this.editor.getScrollLeft();
+    if (x < left) this.editor.setScrollLeft(x, IMMEDIATE);
+    else if (x + cell > left + width)
+      this.editor.setScrollLeft(x + cell - width, IMMEDIATE);
   }
 
   // ---- input ---------------------------------------------------------------------

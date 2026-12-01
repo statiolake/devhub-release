@@ -28,6 +28,12 @@
  * the old socket and the commit of the new effective name.
  */
 
+import {
+	REAP_GRACE_TENTHS,
+	REAP_SCRIPT,
+	TREE_SCRIPT,
+	treePids,
+} from "./processTree.js";
 import { shellQuote } from "../runtime/quote.js";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { localRuntime } from "../runtime/registry.js";
@@ -2418,6 +2424,81 @@ export class TmuxTerminalRuntime {
 	}
 
 	/**
+	 * Open a window in a Workspace's own session, running `argv` in `cwd` (the
+	 * root when absent): the session is made first when it is not there, as
+	 * the editor would on attach. `argv` is one program and its words, never a
+	 * shell string; the window is closed when the program ends. The new window
+	 * is the session's current one, so a client attached to it shows it.
+	 * Answers the window's id.
+	 */
+	async openWorkspaceWindow(
+		target: WorkspaceTerminalTarget,
+		window: {
+			readonly name: string;
+			readonly argv: readonly string[];
+			readonly cwd?: string;
+			/** Variables for the window (`new-window -e`); never logged. */
+			readonly env?: Readonly<Record<string, string>>;
+		},
+		cancel = new CancellationToken(),
+	): Promise<string> {
+		// tmux reads a word that ends in `;` as its command separator (the `;`
+		// is dropped and the words after it are another command), and a NUL
+		// cannot be passed at all: refused, as `typeIntoTerminal` refuses a
+		// lone `;`.
+		const env = Object.entries(window.env ?? {}).map(
+			([name, value]) => `${name}=${value}`,
+		);
+		if (
+			window.argv.length === 0 ||
+			[...window.argv, ...env].some(
+				(word) => word.includes("\0") || word.endsWith(";"),
+			)
+		) {
+			throw portFailure("failed", {
+				detail: "tmux cannot be given a window command word that ends in ';'",
+			});
+		}
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			const socket = this.socket();
+			const workspace = workspaceTarget(
+				target.machine,
+				target.workspaceId,
+				target.root,
+			);
+			const sessions = await this.ensureSyncOnSocket(socket, workspace, cancel);
+			const deadline = OperationDeadline.in(this.timeoutMs);
+			const session = this.targetIdentity(workspace, sessions).sessionName;
+			const output = await this.runTmux(
+				socket,
+				[
+					"new-window",
+					"-P",
+					"-F",
+					"#{window_id}",
+					"-t",
+					`${session}:`,
+					"-n",
+					window.name,
+					"-c",
+					window.cwd ?? target.root,
+					...env.flatMap((pair) => ["-e", pair]),
+					"--",
+					...window.argv,
+				],
+				this.contextHome,
+				cancel,
+				deadline,
+			);
+			if (!output.success) throw output.refusal();
+			return output.stdout.toString("utf8").trim();
+		} finally {
+			release();
+		}
+	}
+
+	/**
 	 * What each pane's terminal runs in front, by the pane's pid: the leader
 	 * of its foreground process group (`ssh prod`, not the shell under it).
 	 * Best effort: a `ps` that does not answer says nothing.
@@ -3106,12 +3187,22 @@ export class TmuxTerminalRuntime {
 		}
 	}
 
-	/** Kill one Agent's session, by the same exact-record rule as any other. */
+	/**
+	 * Kill one Agent's session, by the same exact-record rule as any other,
+	 * and everything its processes started with it (`processTree.ts`): a
+	 * tool's background shell or an MCP server in a group of its own does not
+	 * get tmux's hang-up, and outlived the Agent.
+	 */
 	async closeAgent(
 		record: OwnedSessionRecord,
 		cancel = new CancellationToken(),
 	): Promise<void> {
-		await this.closeMarkedSession(record, cancel);
+		const release = await this.gate.acquireOperation(cancel);
+		try {
+			await this.closeOwnedSessionSync(this.socket(), record, cancel, true);
+		} finally {
+			release();
+		}
 	}
 
 	/**
@@ -3223,6 +3314,8 @@ export class TmuxTerminalRuntime {
 		socket: SocketName,
 		expected: OwnedSessionRecord,
 		cancel: CancellationToken,
+		/** Stop what its processes started too (`closeAgent`). */
+		withTree = false,
 	): Promise<void> {
 		const deadline = OperationDeadline.in(this.timeoutMs);
 		await this.ensureVersion(socket, cancel, deadline);
@@ -3243,6 +3336,11 @@ export class TmuxTerminalRuntime {
 		if (!current) return;
 
 		const root = current.root ?? this.contextHome;
+		// Read before the kill: once its processes are gone, what they
+		// started belongs to init and nothing names it as theirs.
+		const tree = withTree
+			? await this.sessionTree(socket, expected.sessionName, cancel, deadline)
+			: [];
 		const output = await this.runTmux(
 			socket,
 			["kill-session", "-t", expected.sessionName],
@@ -3251,6 +3349,7 @@ export class TmuxTerminalRuntime {
 			deadline,
 		);
 		if (!output.success) throw output.refusal();
+		await this.reapTree(tree, cancel);
 		// Confirm the destructive operation's result: completion stays
 		// idempotent across a crash, and a replacement is never mistaken for
 		// the session that was meant to be removed.
@@ -3375,6 +3474,67 @@ export class TmuxTerminalRuntime {
 		} catch (failure: unknown) {
 			return inspectionFailure(failure, this.where);
 		}
+	}
+
+	/** Every process of a session's panes and everything descended from them (`TREE_SCRIPT`). */
+	private async sessionTree(
+		socket: SocketName,
+		sessionName: string,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<readonly number[]> {
+		const panes = await this.runTmux(
+			socket,
+			["list-panes", "-s", "-t", sessionName, "-F", "#{pane_pid}"],
+			this.contextHome,
+			cancel,
+			deadline,
+		);
+		if (!panes.success) throw panes.refusal();
+		const roots = treePids(panes.stdout.toString("utf8"));
+		if (roots.length === 0) return [];
+		const answer = await this.host.exec({
+			argv: ["/bin/sh", "-c", TREE_SCRIPT, "devhub-tree", ...roots.map(String)],
+			cwd: this.contextHome,
+			env: this.tmuxEnvironment(),
+			// Its own: `ps` on a remote machine is a round trip beyond tmux's.
+			deadline: OperationDeadline.in(this.timeoutMs),
+			cancel,
+			limits: TMUX_LIMITS,
+		});
+		const tree = treePids(answer.stdout.toString("utf8"));
+		// A `ps` that could not be read lists nothing, which would read as a
+		// session that started nothing: the panes' own processes are there.
+		if (answer.code !== 0 || tree.length === 0) {
+			throw portFailure("failed", {
+				detail: `DevHub could not read which processes ${sessionName} started: ${answer.stderr.toString("utf8").trim() || `ps listed none of its panes' processes (exit ${String(answer.code ?? answer.signal)})`}`,
+			});
+		}
+		return tree;
+	}
+
+	/**
+	 * Stop what is still running of `pids` (`REAP_SCRIPT`), with a deadline of
+	 * its own: the grace before SIGKILL is longer than a tmux command's. What
+	 * survives is a failure that names it, never let go.
+	 */
+	private async reapTree(
+		pids: readonly number[],
+		cancel: CancellationToken,
+	): Promise<void> {
+		if (pids.length === 0) return;
+		const answer = await this.host.exec({
+			argv: ["/bin/sh", "-c", REAP_SCRIPT, "devhub-reap", ...pids.map(String)],
+			cwd: this.contextHome,
+			env: this.tmuxEnvironment(),
+			deadline: OperationDeadline.in(REAP_GRACE_TENTHS * 100 + 5_000),
+			cancel,
+			limits: TMUX_LIMITS,
+		});
+		if (answer.code === 0) return;
+		throw portFailure("failed", {
+			detail: `The Agent's session was closed, but not everything it started could be stopped: ${answer.stderr.toString("utf8").trim() || `exit ${String(answer.code ?? answer.signal)}`}`,
+		});
 	}
 
 	private async closeSync(

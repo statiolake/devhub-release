@@ -1,0 +1,407 @@
+/**
+ * What main answers the broker (`ext/service`; `docs/editor-extensions.md`,
+ * "The API"; XT10): the members that are the Mac's, not a part's or the
+ * Editor page's. The broker has checked the capability; this checks what
+ * the argument says (an `http`/`https` URL, a Workspace that is open).
+ * Each member is one case of `call`; XT11's secrets and storage and XT12's
+ * Agents are added to it by their rows.
+ */
+
+import type {
+	ActiveEditorWire,
+	MainServiceParams,
+	WorkspaceInfoWire,
+} from "../../ipc/extensionBroker.js";
+import type { QuickPickRequestWire } from "../../ipc/contract.js";
+import type { JsonValue } from "../../ipc/extensionHost.js";
+import type { PublishedTheme } from "../../model/publishedTheme.js";
+import { extensionRoles } from "../../model/themes/extensionRoles.js";
+import type { ExtensionSecrets } from "./secrets.js";
+import { workspaceKey, type ExtensionStorage } from "./storage.js";
+import { themeOfPublished } from "../editorHost/editorHost.js";
+import type { ToolchainRuntime } from "../runtime/runtime.js";
+
+/** A Workspace's places, as `ExtensionHosts` has them (`WorkspacePlaces`). */
+export interface ServicePlaces {
+	readonly info: WorkspaceInfoWire;
+	readonly toolchain: ToolchainRuntime;
+}
+
+export interface ExtensionServicesPorts {
+	readonly secrets: ExtensionSecrets;
+	readonly storage: ExtensionStorage;
+	/** Every open Workspace's facts (the folder the machine's). */
+	workspaces(): readonly WorkspaceInfoWire[];
+	places(workspace: string): Promise<ServicePlaces>;
+	theme(): PublishedTheme | undefined;
+	/** The extension's name, for a title. */
+	nameOf(repository: string): string;
+	/** A quiet notice (`publishCondition`), one slot per extension. */
+	notify(
+		repository: string,
+		name: string,
+		kind: "info" | "warning" | "error",
+		text: string,
+	): void;
+	ask(request: QuickPickRequestWire): Promise<number | string>;
+	/** The Agent beside the Workspace's current view, if one is. */
+	agentBeside(
+		workspace: string,
+	): { readonly id: string; readonly name: string } | undefined;
+	/** The Workspace an Agent belongs to; `undefined` for none (or the Orchestrator). */
+	workspaceOfAgent(agent: string): string | undefined;
+	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
+	sendToAgent(agent: string, text: string): void;
+	/** Hand `path` (the machine's) to the Workspace's Editor, showing its tab when `reveal`. */
+	openInEditor(
+		workspace: string,
+		path: string,
+		at: { readonly line: number; readonly column: number } | undefined,
+		reveal: boolean,
+	): Promise<void>;
+	writeClipboard(text: string): void;
+	readClipboard(): string;
+	openExternal(url: string): Promise<void>;
+	/** A window of the Workspace's terminal running `argv` on its machine or in its toolchain. */
+	runTerminal(
+		workspace: string,
+		argv: readonly string[],
+		options: { readonly title?: string; readonly in: "machine" | "toolchain" },
+	): Promise<void>;
+}
+
+function text(value: JsonValue | undefined, what: string): string {
+	if (typeof value !== "string") throw new Error(`${what} must be text`);
+	return value;
+}
+
+function items(value: JsonValue | undefined, what: string): JsonValue[] {
+	if (!Array.isArray(value)) throw new Error(`${what} must be a list`);
+	return value;
+}
+
+function record(
+	value: JsonValue | undefined,
+	what: string,
+): Record<string, JsonValue> {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw new Error(`${what} must be an object`);
+	}
+	return value as Record<string, JsonValue>;
+}
+
+export class ExtensionServices {
+	readonly #ports: ExtensionServicesPorts;
+
+	constructor(ports: ExtensionServicesPorts) {
+		this.#ports = ports;
+	}
+
+	async call(params: MainServiceParams): Promise<JsonValue> {
+		const { args } = params;
+		const ports = this.#ports;
+		const title = ports.nameOf(params.repository);
+		switch (params.member) {
+			case "workspaces.list": {
+				const out: JsonValue[] = [];
+				for (const info of ports.workspaces()) {
+					const there = await this.#inPlace(params, info);
+					if (there !== undefined) out.push(there);
+				}
+				return out;
+			}
+			case "workspaces.get": {
+				const id = text(args[0], "the Workspace's id");
+				const found = ports.workspaces().find((one) => one.id === id);
+				if (found === undefined)
+					throw new Error(`${id} is not an open Workspace`);
+				const there = await this.#inPlace(params, found);
+				if (there === undefined) {
+					throw new Error(
+						`${found.folder} is not mounted in the toolchain, so ${id} has no folder there`,
+					);
+				}
+				return there;
+			}
+			case "ui.notify": {
+				const kind = text(args[0], "the kind");
+				if (kind !== "info" && kind !== "warning" && kind !== "error") {
+					throw new Error(`${kind} is not a kind of notification`);
+				}
+				ports.notify(params.repository, title, kind, text(args[1], "the text"));
+				return null;
+			}
+			case "ui.ask": {
+				const answers = items(args[1], "the answers").map((one) =>
+					record(one, "an answer"),
+				);
+				const chosen = await ports.ask({
+					title,
+					question: text(args[0], "the question"),
+					rows: answers.map((one) => ({
+						label: text(one["label"], "a label"),
+					})),
+				});
+				return typeof chosen === "number" &&
+					chosen >= 0 &&
+					chosen < answers.length
+					? (answers[chosen]?.["id"] ?? null)
+					: null;
+			}
+			case "ui.input": {
+				const chosen = await ports.ask({
+					title,
+					question: text(args[0], "the prompt"),
+					rows: [],
+					input: { default: typeof args[1] === "string" ? args[1] : "" },
+				});
+				return typeof chosen === "string" ? chosen : null;
+			}
+			case "ui.pick": {
+				const rows = items(args[0], "the items").map((one) =>
+					record(one, "an item"),
+				);
+				const chosen = await ports.ask({
+					title,
+					question: "",
+					rows: rows.map((one) => ({
+						label: text(one["label"], "a label"),
+						...(typeof one["description"] === "string"
+							? { detail: one["description"] }
+							: {}),
+					})),
+				});
+				return typeof chosen === "number" && chosen >= 0 && chosen < rows.length
+					? (rows[chosen]?.["value"] ?? null)
+					: null;
+			}
+			case "ui.theme": {
+				const published = ports.theme();
+				if (published === undefined) throw new Error("DevHub has no theme yet");
+				return {
+					kind: published.kind,
+					roles: extensionRoles(themeOfPublished(published)),
+				};
+			}
+			case "ui.active":
+				return this.#active(
+					params,
+					record(args[0], "the active editor") as unknown as ActiveEditorWire,
+				);
+			case "clipboard.write":
+				ports.writeClipboard(text(args[0], "the text"));
+				return null;
+			case "clipboard.read":
+				return ports.readClipboard();
+			case "browser.open": {
+				const url = text(args[0], "the URL");
+				let parsed: URL;
+				try {
+					parsed = new URL(url);
+				} catch {
+					throw new Error(`${url} is not a URL`);
+				}
+				if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+					throw new Error(
+						`browser.open takes http and https URLs, not ${parsed.protocol}`,
+					);
+				}
+				await ports.openExternal(parsed.href);
+				return null;
+			}
+			case "workspace.terminal.run": {
+				const id = text(args[0], "the Workspace's id");
+				const argv = items(args[1], "the argv").map((one) =>
+					text(one, "an argument"),
+				);
+				if (argv.length === 0)
+					throw new Error("terminal.run needs a program to run");
+				const options =
+					args[2] === undefined || args[2] === null
+						? {}
+						: record(args[2], "the options");
+				const where = options["in"] ?? "machine";
+				if (where !== "machine" && where !== "toolchain") {
+					throw new Error(
+						`${String(where)} is not a place to run in (machine or toolchain)`,
+					);
+				}
+				await ports.runTerminal(id, argv, {
+					in: where,
+					...(typeof options["title"] === "string"
+						? { title: options["title"] }
+						: {}),
+				});
+				return null;
+			}
+			case "agents.beside": {
+				const id = this.#reachable(params, args[0], "its Agents");
+				return ports.agentBeside(id) ?? null;
+			}
+			case "agents.send": {
+				const agent = text(args[0], "the Agent's id");
+				const home = ports.workspaceOfAgent(agent);
+				if (home === undefined || !params.reach.includes(home)) {
+					throw new Error(
+						`${agent} is not an Agent of a Workspace this part serves`,
+					);
+				}
+				ports.sendToAgent(agent, text(args[1], "the text"));
+				return null;
+			}
+			case "workspace.editor.open": {
+				const id = text(args[0], "the Workspace's id");
+				const options =
+					args[2] === undefined || args[2] === null
+						? {}
+						: record(args[2], "the options");
+				if (options["split"] !== undefined) {
+					throw new Error(
+						"editor.open's split is not built yet (XT15): open without it",
+					);
+				}
+				const info = (await ports.places(id)).info;
+				const file = await this.#machinePath(
+					params,
+					info,
+					text(args[1], "the file"),
+				);
+				const at =
+					options["at"] === undefined || options["at"] === null
+						? undefined
+						: record(options["at"], "at");
+				await ports.openInEditor(
+					id,
+					file,
+					at === undefined
+						? undefined
+						: {
+								line: Number(at["lineNumber"]),
+								column: Number(at["column"]),
+							},
+					options["reveal"] === true,
+				);
+				return null;
+			}
+			case "secrets.get":
+				return (await ports.secrets.get(args[0])) ?? null;
+			case "secrets.set":
+				await ports.secrets.set(args[0], args[1]);
+				return null;
+			case "storage.get":
+				return (
+					(await ports.storage.get(params.repository, undefined, args[0])) ??
+					null
+				);
+			case "storage.set":
+				await ports.storage.set(
+					params.repository,
+					undefined,
+					args[0],
+					args[1] ?? undefined,
+				);
+				return null;
+			case "workspace.storage.get":
+				return (
+					(await ports.storage.get(
+						params.repository,
+						this.#folderKey(args[0]),
+						args[1],
+					)) ?? null
+				);
+			case "workspace.storage.set":
+				await ports.storage.set(
+					params.repository,
+					this.#folderKey(args[0]),
+					args[1],
+					args[2] ?? undefined,
+				);
+				return null;
+			default:
+				throw new Error(`${params.member} is not answered by main yet`);
+		}
+	}
+
+	/** A Workspace id the caller may reach with `what`. */
+	#reachable(
+		params: MainServiceParams,
+		id: JsonValue | undefined,
+		what: string,
+	): string {
+		const workspace = text(id, "the Workspace's id");
+		if (!params.reach.includes(workspace)) {
+			throw new Error(
+				`${workspace} is not a Workspace this part serves, so it cannot reach ${what}`,
+			);
+		}
+		return workspace;
+	}
+
+	/** `path` as the machine names it, from the caller's place. */
+	async #machinePath(
+		params: MainServiceParams,
+		info: WorkspaceInfoWire,
+		path: string,
+	): Promise<string> {
+		if (params.role !== "toolchain") return path;
+		const { toolchain } = await this.#ports.places(info.id);
+		const mapped = toolchain.paths.toMachine(path);
+		if (mapped === undefined) {
+			throw new Error(
+				`${path} is not under a mount of the toolchain, so the Editor cannot name it`,
+			);
+		}
+		return mapped;
+	}
+
+	/** The storage key of the Workspace `id`: its folder on its machine. */
+	#folderKey(id: unknown): string {
+		const found = this.#ports.workspaces().find((one) => one.id === id);
+		if (found === undefined)
+			throw new Error(`${String(id)} is not an open Workspace`);
+		return workspaceKey(found.machine, found.folder);
+	}
+
+	/** A Workspace's facts with its folder named in the caller's place; none when unmounted there. */
+	async #inPlace(
+		params: MainServiceParams,
+		info: WorkspaceInfoWire,
+	): Promise<JsonValue | undefined> {
+		const folder = await this.#named(params.role, info, info.folder);
+		return folder === undefined ? undefined : { ...info, folder };
+	}
+
+	/** `path` (the machine's) as `role`'s place names it; `undefined` when not there. */
+	async #named(
+		role: MainServiceParams["role"],
+		info: WorkspaceInfoWire,
+		path: string,
+	): Promise<string | undefined> {
+		if (role !== "toolchain") return path;
+		const { toolchain } = await this.#ports.places(info.id);
+		return toolchain.paths.toToolchain(path);
+	}
+
+	async #active(
+		params: MainServiceParams,
+		active: ActiveEditorWire,
+	): Promise<JsonValue> {
+		const workspace = params.workspace;
+		if (workspace === null) return null;
+		const { info } = await this.#ports.places(workspace);
+		const file = await this.#named(params.role, info, active.file);
+		if (file === undefined) return null;
+		return {
+			workspace: {
+				...info,
+				folder:
+					(await this.#named(params.role, info, info.folder)) ?? info.folder,
+			},
+			file,
+			languageId: active.languageId,
+			version: active.version,
+			selections: active.selections,
+			mode: active.mode,
+		} as unknown as JsonValue;
+	}
+}

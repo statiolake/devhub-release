@@ -36,6 +36,7 @@ function everythingSaysOk(): ControlHandlers {
 		metrics: () => Promise.resolve("ok"),
 		tell: () => Promise.resolve({ message: "ok", data: {} }),
 		version: () => Promise.resolve("ok"),
+		toolchain: () => Promise.resolve(0),
 		clipboardWrite: () => Promise.resolve(),
 		clipboardRead: () => Promise.resolve("from the Mac"),
 		personStarted: () => undefined,
@@ -136,6 +137,24 @@ describe("the DevHub control socket", () => {
 				return Promise.resolve(`agent ${profileId} started`);
 			},
 			version: () => Promise.resolve("DevHub 0.1.0\nabc123"),
+			toolchain: (request, connection) => {
+				calls.push(`toolchain ${request.argv.join(" ")} ${request.cwd}`);
+				return new Promise((resolve) => {
+					connection.onClose(() => calls.push("toolchain closed"));
+					connection.onInput((bytes) => {
+						if (bytes === null) {
+							connection.send({ stderr: Buffer.from("e").toString("base64") });
+							resolve(5);
+							return;
+						}
+						connection.send({
+							stdout: Buffer.from(
+								`got ${Buffer.from(bytes).toString()}`,
+							).toString("base64"),
+						});
+					});
+				});
+			},
 			tell: (command, origin) => {
 				calls.push(`tell ${command.verb}${origin ? ` from=${origin}` : ""}`);
 				if (command.verb === "agent-answer")
@@ -702,5 +721,103 @@ describe("a refusal the devhub command prints", () => {
 
 	it("prints a failure nobody worded as its own message", async () => {
 		expect(await printed(new Error("boom"))).toBe("boom");
+	});
+});
+
+describe("a toolchain request on the socket", () => {
+	let scratch: string;
+	let socketPath: string;
+	let server: ControlServer | undefined;
+	let closedCount = 0;
+
+	beforeEach(async () => {
+		scratch = makeSocketDir("cli-toolchain");
+		socketPath = join(scratch, "c.sock");
+		closedCount = 0;
+		server = await startControlServer(socketPath, {
+			...everythingSaysOk(),
+			toolchain: (_request, connection) =>
+				new Promise((resolve) => {
+					connection.onClose(() => {
+						closedCount += 1;
+					});
+					connection.onInput((bytes) => {
+						if (bytes === null) {
+							connection.send({ stderr: Buffer.from("e").toString("base64") });
+							resolve(5);
+						} else {
+							connection.send({
+								stdout: Buffer.from(
+									`got ${Buffer.from(bytes).toString()}`,
+								).toString("base64"),
+							});
+						}
+					});
+				}),
+		});
+	});
+
+	afterEach(async () => {
+		await server?.close();
+		removeScratchDir(scratch);
+	});
+
+	const request = `${JSON.stringify({ kind: "toolchain", argv: ["ls", "-l"], cwd: "/w" })}\n`;
+
+	it("streams frames both ways and ends with the status", async () => {
+		const frames = await new Promise<string[]>((resolve, reject) => {
+			const socket = connect(socketPath);
+			let buffer = "";
+			socket.setEncoding("utf8");
+			socket.on("connect", () => {
+				// The input follows in the same write as the request, and then apart.
+				socket.write(
+					`${request}${JSON.stringify({ stdin: Buffer.from("a").toString("base64") })}\n`,
+				);
+				setTimeout(() => {
+					socket.write(
+						`${JSON.stringify({ stdin: Buffer.from("b").toString("base64") })}\n{"stdinEnd":true}\n`,
+					);
+				}, 20);
+			});
+			socket.on("data", (chunk: string) => {
+				buffer += chunk;
+			});
+			socket.on("error", reject);
+			socket.on("close", () => {
+				resolve(buffer.split("\n").filter(Boolean));
+			});
+		});
+		const b64 = (text: string) => Buffer.from(text).toString("base64");
+		expect(frames.map((line) => JSON.parse(line))).toEqual([
+			{ stdout: b64("got a") },
+			{ stdout: b64("got b") },
+			{ stderr: b64("e") },
+			{ ok: true, code: 5 },
+		]);
+	});
+
+	it("tells the handler when the command goes away mid-run", async () => {
+		await new Promise<void>((resolve) => {
+			const socket = connect(socketPath);
+			socket.on("connect", () => {
+				socket.write(request);
+				setTimeout(() => {
+					socket.destroy();
+					resolve();
+				}, 20);
+			});
+		});
+		await vi.waitFor(() => {
+			expect(closedCount).toBe(1);
+		});
+	});
+
+	it("refuses a request without a program", async () => {
+		const answer = await ask(
+			socketPath,
+			`${JSON.stringify({ kind: "toolchain", argv: [], cwd: "/w" })}\n`,
+		);
+		expect(answer).toMatchObject({ ok: false });
 	});
 });

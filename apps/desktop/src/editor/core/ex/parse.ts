@@ -68,6 +68,8 @@ export interface ParsedCommand {
   /** The entry the name is (`""`'s for a line that is only a range). */
   readonly entry: ExEntry | undefined;
   readonly bang: boolean;
+  /** `:machine` came before it: a shell command runs on the machine, not in the toolchain. */
+  readonly machine: boolean;
   readonly register: string | undefined;
   readonly count: number | undefined;
   /** Where the argument starts, and the argument (`\|` read as `|` where `|` ends the command). */
@@ -78,6 +80,8 @@ export interface ParsedCommand {
 }
 
 const DIGIT = /[0-9]/u;
+/** `machine`, whole: a name followed by a blank, a colon, a range's start or the line's end. */
+const MACHINE = /^machine(?=[\s:!.$%'/?\\*,;+\-0-9]|$)/u;
 const BLANK = /[ \t]/u;
 
 /** A command ends at `|` unless its argument is the rest of the line. */
@@ -275,6 +279,15 @@ export function parseExCommand(
   while (r.i < line.length && (BLANK.test(line[r.i]) || line[r.i] === ":")) {
     r.i++;
   }
+  // The command modifier `:machine` (`container-workspaces.md`, decision 1).
+  let machine = false;
+  while (MACHINE.test(line.slice(r.i))) {
+    machine = true;
+    r.i += "machine".length;
+    while (r.i < line.length && (BLANK.test(line[r.i]) || line[r.i] === ":")) {
+      r.i++;
+    }
+  }
   const failed = (error: string, end = line.length): ParsedCommand => ({
     start: from,
     end,
@@ -283,6 +296,7 @@ export function parseExCommand(
     name: "",
     entry: undefined,
     bang: false,
+    machine,
     register: undefined,
     count: undefined,
     argStart: r.i,
@@ -305,6 +319,9 @@ export function parseExCommand(
       .replace(/^[\s:]+/u, "")
       .trimEnd();
 
+  if (name === "" && machine && range === undefined) {
+    return failed("E471: Argument required");
+  }
   if (name === "") {
     // A line that is only a range (or empty): `:3`, `:3|…`.
     const rest = readArgs(r, true);
@@ -322,6 +339,7 @@ export function parseExCommand(
       name: "",
       entry: range ? registry.ex("") : undefined,
       bang: false,
+      machine,
       register: undefined,
       count: undefined,
       argStart: nameStart,
@@ -387,6 +405,7 @@ export function parseExCommand(
     name,
     entry,
     bang,
+    machine,
     register,
     count,
     argStart,

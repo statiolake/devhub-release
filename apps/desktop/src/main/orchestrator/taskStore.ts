@@ -46,7 +46,6 @@ import {
 	acceptsReview,
 	EscalationError,
 	isPending,
-	resolveEscalation,
 	returnEscalation,
 	withdrawEscalation,
 	type Escalation,
@@ -1473,31 +1472,6 @@ export class TaskStore {
 		const result = withdrawMoved(this.#file, now, heads);
 		if (result.withdrawn.length > 0) this.#commit(result.file);
 		return result.withdrawn;
-	}
-
-	/**
-	 * Settled by the person directly (`resolveEscalation`): closed as
-	 * answered, with their words to the agent. The service checks the
-	 * instruction was theirs.
-	 */
-	resolve(
-		id: number,
-		direct: Parameters<typeof resolveEscalation>[1],
-		now: number,
-	): Escalation {
-		const answered = resolveEscalation(this.requireEscalation(id), direct, now);
-		this.#commit(
-			activateWaiting(
-				{
-					...this.#file,
-					escalations: this.#file.escalations.map((one) =>
-						one.id === id ? answered : one,
-					),
-				},
-				now,
-			),
-		);
-		return answered;
 	}
 
 	/** `escalation edit --agent`: the question's contact agent, replaced. */

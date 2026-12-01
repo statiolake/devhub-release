@@ -17,15 +17,16 @@
 import { Buffer } from "node:buffer";
 
 import {
+	dropStreamEnds,
 	RUN_STREAM_HERE,
+	type StreamEnds,
 	type StreamExit,
 	type StreamRun,
 	type StreamRunner,
-	type StreamSink,
 	type StreamSpawn,
 } from "../terminal/streamRun.js";
 import { portFailure, type CancellationToken } from "../terminal/ports.js";
-import type { ByteStream, StreamEnd } from "./runtime.js";
+import type { ByteStream, StreamEnd, StreamRequest } from "./runtime.js";
 
 /** What one runtime says a stream is, once it knows. */
 export interface StreamLaunch extends StreamSpawn {
@@ -57,21 +58,22 @@ export function setStreamRunner(runner: StreamRunner | undefined): void {
  * A stream whose launch may have to wait for the machine first.
  *
  * `prepare` is where a far machine's login environment or container is waited
- * for; its failure is the stream's failure and arrives through `ended`. With
- * a `sink`, the bytes go there and `stdout` yields none (`StreamRequest.to`).
+ * for; its failure is the stream's failure and arrives through `ended`.
+ * `ends` is where the bytes go past `stdout` (`streamEnds(request)`): with a
+ * sink or a link, `stdout` yields none.
  */
 export function openByteStream(
 	prepare: () => Promise<StreamLaunch>,
 	cancel: CancellationToken,
-	sink?: StreamSink,
+	ends: StreamEnds,
 ): ByteStream {
 	let run: StreamRun | undefined;
 	let stopped = false;
-	/** A sink nobody was handed is ended here, so its reader is not left waiting. */
-	const dropSink = (): void => {
-		sink?.postMessage(null);
-		sink?.close();
-	};
+	/**
+	 * Ends nobody was handed are let go of here, so that the process at their
+	 * other end is not left waiting.
+	 */
+	const dropEnds = (): void => dropStreamEnds(ends);
 	const kill = (): void => {
 		stopped = true;
 		run?.kill();
@@ -83,12 +85,12 @@ export function openByteStream(
 			try {
 				launch = await prepare();
 			} catch (failure: unknown) {
-				dropSink();
+				dropEnds();
 				throw failure;
 			}
 			if (stopped) {
 				launch.release?.();
-				dropSink();
+				dropEnds();
 				throw portFailure("cancelled", {
 					detail: `${launch.file} was stopped before it started`,
 				});
@@ -102,10 +104,11 @@ export function openByteStream(
 						env: launch.env,
 						...(launch.hub === undefined ? {} : { hub: launch.hub }),
 					},
-					sink,
+					ends,
 				);
 			} catch (failure: unknown) {
 				launch.release?.();
+				dropEnds();
 				throw failure;
 			}
 			return { run, launch };
@@ -137,8 +140,17 @@ export function openByteStream(
 				exit.stderr.byteLength,
 			),
 		};
+		const fault = exit.fault;
+		const faultFailure = () =>
+			portFailure("failed", {
+				detail: `${launch.file} was ended: ${fault?.reason ?? ""}`,
+			});
+		// Ended for a rule broken: that is why, whatever the signal says.
+		if (fault?.kind === "broken") throw faultFailure();
 		const refused = launch.refusal?.(end);
 		if (refused !== undefined) throw refused;
+		// Cut off mid-frame, by nothing the transport or the caller did.
+		if (fault?.kind === "cut-off" && !stopped) throw faultFailure();
 		return end;
 	});
 
@@ -170,4 +182,14 @@ export function openByteStream(
 	}
 
 	return { stdout: read(), ended, kill };
+}
+
+/** A request's `to`, `from` and `link`, as the runner takes them. */
+export function streamEnds(request: StreamRequest): StreamEnds {
+	if (request.link !== undefined) return { link: request.link };
+	return {
+		...(request.to === undefined ? {} : { sink: request.to }),
+		...(request.from === undefined ? {} : { source: request.from }),
+		...(request.errTo === undefined ? {} : { errSink: request.errTo }),
+	};
 }

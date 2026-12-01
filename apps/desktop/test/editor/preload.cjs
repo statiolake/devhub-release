@@ -46,7 +46,8 @@ contextBridge.exposeInMainWorld("devhub", {
   onEditorFileChanged: (listener) => {
     const handler = (_event, change) => listener(change);
     ipcRenderer.on(channels.editorFileChanged, handler);
-    return () => ipcRenderer.removeListener(channels.editorFileChanged, handler);
+    return () =>
+      ipcRenderer.removeListener(channels.editorFileChanged, handler);
   },
   tellEditorModified: (names) => {
     ipcRenderer.send(channels.editorModified, names);
@@ -62,6 +63,8 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.on(channels.flushEditor, handler);
     return () => ipcRenderer.removeListener(channels.flushEditor, handler);
   },
+  // No main-process chord path here: nothing toggles a page from outside.
+  onEditorTogglePage: () => undefined,
   editorFlushed: () => {
     ipcRenderer.send(channels.editorFlushed);
   },
@@ -77,7 +80,8 @@ contextBridge.exposeInMainWorld("devhub", {
   onEditorSearch: (listener) => {
     const handler = (_event, event) => listener(event);
     ipcRenderer.on(channels.editorSearchEvent, handler);
-    return () => ipcRenderer.removeListener(channels.editorSearchEvent, handler);
+    return () =>
+      ipcRenderer.removeListener(channels.editorSearchEvent, handler);
   },
   listEditorDirectory: (path) =>
     ipcRenderer.invoke(channels.listEditorDirectory, path),
@@ -85,7 +89,8 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.invoke(channels.createEditorPath, path, directory),
   renameEditorPath: (from, to) =>
     ipcRenderer.invoke(channels.renameEditorPath, from, to),
-  deleteEditorPath: (path) => ipcRenderer.invoke(channels.deleteEditorPath, path),
+  deleteEditorPath: (path) =>
+    ipcRenderer.invoke(channels.deleteEditorPath, path),
   watchEditorDirectories: (paths) => {
     ipcRenderer.send(channels.watchEditorDirectories, paths);
   },
@@ -99,4 +104,26 @@ contextBridge.exposeInMainWorld("devhub", {
   saveEditorTree: (tree) => {
     ipcRenderer.send(channels.saveEditorTree, tree);
   },
+  startExtensionHosts: () => {
+    ipcRenderer.send(channels.startExtensionHosts);
+  },
+  reconnectExtensionHosts: () => {
+    ipcRenderer.send(channels.reconnectExtensionHosts);
+  },
+  onExtensionHostState: (listener) => {
+    const handler = (_event, state) => listener(state);
+    ipcRenderer.on(channels.extensionHostState, handler);
+    return () =>
+      ipcRenderer.removeListener(channels.extensionHostState, handler);
+  },
+});
+
+// The page's ends of the extension hosts, posted into its world as
+// `src/preload/editor.ts` posts them (`EXTENSION_HOST_PORT_MESSAGE`).
+ipcRenderer.on(channels.extensionHostPort, (event, end) => {
+  const port = event.ports[0];
+  if (port === undefined) return;
+  globalThis.postMessage({ type: "devhub:extension-host-port", end }, "*", [
+    port,
+  ]);
 });

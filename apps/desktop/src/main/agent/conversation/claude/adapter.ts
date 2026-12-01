@@ -2390,6 +2390,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 					},
 				});
 			}
+			// A result is no block of its own: it ends the call it answers.
+			case "tool_result":
+				message.slots.set(index, { kind: "ignored" });
+				return this.takeToolResult(
+					block,
+					NO_TOOL_RESULT,
+					`block ${String(index)} of message ${message.id}`,
+					// Says only how a background command stands, and this is none.
+					"live",
+				);
 			case "unused":
 				message.slots.set(index, { kind: "ignored" });
 				return;

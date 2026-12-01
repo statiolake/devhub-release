@@ -1,0 +1,744 @@
+/*
+ * An extension's page (`Page.tsx`, XT6), in VS Code's look and DevHub's UI
+ * font: a list as Explorer's tree view (22 px rows, a chevron twisty, the
+ * description dimmed, a badge pill), the focused row a fill (the accent's
+ * while the page has the keys), never a side bar or a ring outside it.
+ * The surface sets the five colours: the Editor's from its theme, the
+ * right area's from the tokens.
+ */
+
+.devhub-extension-page {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--devhub-page-bg);
+  color: var(--devhub-page-fg);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 13px;
+}
+
+.devhub-extension-page-status {
+  padding: 12px 16px;
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-status[data-kind="failed"] {
+  color: var(--devhub-page-danger);
+  white-space: pre-wrap;
+}
+
+.devhub-extension-page-region {
+  min-height: 0;
+}
+
+.devhub-extension-page-region[data-type="list"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.devhub-extension-page-later {
+  padding: 6px 16px;
+  color: var(--devhub-page-dim);
+  font-style: italic;
+}
+
+.devhub-extension-page-filter {
+  padding: 4px 8px;
+}
+
+.devhub-extension-page-filter input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
+  border-radius: 2px;
+  background: var(--devhub-page-bg);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.devhub-extension-page-filter input:focus {
+  border-color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-rows {
+  flex: 1 1 auto;
+  overflow: auto;
+  outline: none;
+}
+
+.devhub-extension-page-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding-right: 8px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.devhub-extension-page-row:hover {
+  background: color-mix(in srgb, var(--devhub-page-fg) 6%, transparent);
+}
+
+.devhub-extension-page-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+}
+
+.devhub-extension-page[data-keys]
+  .devhub-extension-page-region[data-current]
+  .devhub-extension-page-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+}
+
+.devhub-extension-page-twistie {
+  display: inline-flex;
+  width: 16px;
+  flex: none;
+  justify-content: center;
+}
+
+.devhub-extension-page-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.devhub-extension-page-row[data-tone="error"] .devhub-extension-page-label {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-row[data-tone="removed"] .devhub-extension-page-label {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-row[data-tone="warning"] .devhub-extension-page-label,
+.devhub-extension-page-row[data-tone="changed"] .devhub-extension-page-label {
+  color: var(--devhub-page-warning);
+}
+
+.devhub-extension-page-row[data-tone="added"] .devhub-extension-page-label,
+.devhub-extension-page-row[data-tone="accent"] .devhub-extension-page-label {
+  color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-description {
+  overflow: hidden;
+  color: var(--devhub-page-dim);
+  text-overflow: ellipsis;
+}
+
+.devhub-extension-page-badge {
+  min-width: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.devhub-extension-page-detail {
+  padding: 4px 16px;
+  color: var(--devhub-page-dim);
+}
+
+/* A section's heading: sticky over its rows, VS Code's view header. */
+.devhub-extension-page-row[data-heading] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--devhub-page-bg);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.devhub-extension-page-row[data-heading]:hover {
+  background: color-mix(
+    in srgb,
+    var(--devhub-page-fg) 6%,
+    var(--devhub-page-bg)
+  );
+}
+
+.devhub-extension-page-row[data-heading][aria-selected="true"] {
+  background: color-mix(
+    in srgb,
+    var(--devhub-page-fg) 10%,
+    var(--devhub-page-bg)
+  );
+}
+
+.devhub-extension-page[data-keys]
+  .devhub-extension-page-region[data-current]
+  .devhub-extension-page-row[data-heading][aria-selected="true"] {
+  background: color-mix(
+    in srgb,
+    var(--devhub-page-accent) 24%,
+    var(--devhub-page-bg)
+  );
+}
+
+/* A toolbar and an `empty`'s buttons: a view's title actions. */
+.devhub-extension-page-region[data-type="toolbar"],
+.devhub-extension-page-region[data-type="empty"] {
+  flex: none;
+}
+
+.devhub-extension-page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+}
+
+.devhub-extension-page-text {
+  padding: 0 4px;
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-text[data-tone="error"] {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-text[data-tone="warning"],
+.devhub-extension-page-text[data-tone="changed"] {
+  color: var(--devhub-page-warning);
+}
+
+.devhub-extension-page-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.devhub-extension-page-button:hover {
+  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+}
+
+.devhub-extension-page-button[aria-disabled] {
+  color: var(--devhub-page-dim);
+  opacity: 0.6;
+}
+
+.devhub-extension-page[data-keys]
+  .devhub-extension-page-region[data-current]
+  .devhub-extension-page-button[data-focused] {
+  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+}
+
+.devhub-extension-page-dim {
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-kbd {
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 25%, transparent);
+  border-radius: 3px;
+  color: var(--devhub-page-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.devhub-extension-page-empty {
+  padding: 12px 16px;
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-empty p {
+  margin: 0 0 8px;
+}
+
+.devhub-extension-page-empty .devhub-extension-page-toolbar {
+  padding: 0;
+}
+
+/* Display components. */
+.devhub-extension-page-region[data-type="markdown"],
+.devhub-extension-page-region[data-type="text"],
+.devhub-extension-page-region[data-type="badge"],
+.devhub-extension-page-region[data-type="progress"],
+.devhub-extension-page-region[data-type="kbd"],
+.devhub-extension-page-region[data-type="form"] {
+  flex: none;
+}
+
+.devhub-extension-page-markdown {
+  padding: 4px 16px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.devhub-extension-page-markdown > :first-child {
+  margin-top: 0;
+}
+
+.devhub-extension-page-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.devhub-extension-page-markdown code,
+.devhub-extension-page-markdown pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.devhub-extension-page-markdown pre {
+  overflow: auto;
+  padding: 8px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--devhub-page-fg) 8%, transparent);
+}
+
+.devhub-extension-page-markdown th,
+.devhub-extension-page-markdown td {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
+}
+
+.devhub-extension-page-link {
+  color: var(--devhub-page-accent);
+  text-decoration: underline;
+}
+
+.devhub-extension-page-paragraph {
+  margin: 0;
+  padding: 4px 16px;
+}
+
+.devhub-extension-page-paragraph[data-tone="error"] {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-paragraph[data-tone="warning"],
+.devhub-extension-page-paragraph[data-tone="changed"] {
+  color: var(--devhub-page-warning);
+}
+
+.devhub-extension-page-paragraph[data-tone="added"],
+.devhub-extension-page-paragraph[data-tone="accent"] {
+  color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 16px;
+}
+
+.devhub-extension-page-pill {
+  padding: 0 8px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.devhub-extension-page-pill[data-tone="error"],
+.devhub-extension-page-pill[data-tone="removed"] {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-pill[data-tone="warning"],
+.devhub-extension-page-pill[data-tone="changed"] {
+  color: var(--devhub-page-warning);
+}
+
+.devhub-extension-page-pill[data-tone="added"],
+.devhub-extension-page-pill[data-tone="accent"] {
+  color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-progress {
+  padding: 4px 16px;
+}
+
+.devhub-extension-page-track {
+  overflow: hidden;
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--devhub-page-fg) 16%, transparent);
+}
+
+.devhub-extension-page-bar {
+  height: 100%;
+  background: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-bar[data-indeterminate] {
+  width: 30%;
+  animation: devhub-extension-page-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes devhub-extension-page-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(333%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .devhub-extension-page-bar[data-indeterminate] {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+/* A split: two panes sized by the part. */
+.devhub-extension-page-split {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.devhub-extension-page-split[data-direction="vertical"] {
+  flex-direction: column;
+}
+
+.devhub-extension-page-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.devhub-extension-page-pane > .devhub-extension-page-region[data-type="list"],
+.devhub-extension-page-pane > .devhub-extension-page-region[data-type="table"] {
+  flex: 1 1 auto;
+}
+
+/* A form. */
+.devhub-extension-page-form {
+  padding: 4px 8px;
+}
+
+.devhub-extension-page-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 8px;
+}
+
+.devhub-extension-page[data-keys]
+  .devhub-extension-page-region[data-current]
+  .devhub-extension-page-field[data-focused] {
+  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+}
+
+.devhub-extension-page-field-label {
+  flex: 0 0 140px;
+  padding-top: 4px;
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-field-control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.devhub-extension-page-box,
+.devhub-extension-page-field-control input,
+.devhub-extension-page-textarea {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 20%, transparent);
+  border-radius: 2px;
+  background: var(--devhub-page-bg);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.devhub-extension-page-box[data-multiline] {
+  align-items: flex-start;
+  min-height: 48px;
+  white-space: pre-wrap;
+}
+
+.devhub-extension-page-field-control input:focus,
+.devhub-extension-page-textarea:focus {
+  border-color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-textarea {
+  resize: vertical;
+}
+
+.devhub-extension-page-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  border: 1px solid color-mix(in srgb, var(--devhub-page-fg) 40%, transparent);
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.devhub-extension-page-error {
+  margin-top: 2px;
+  color: var(--devhub-page-danger);
+  font-size: 12px;
+}
+
+/* A table. */
+.devhub-extension-page-region[data-type="table"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.devhub-extension-page-tablewrap {
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.devhub-extension-page-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.devhub-extension-page-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 22px;
+  padding: 0 8px;
+  background: var(--devhub-page-bg);
+  color: var(--devhub-page-dim);
+  font-weight: 600;
+  text-align: start;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.devhub-extension-page-table th[data-cursor] {
+  color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-table th[data-sortable]:hover {
+  color: var(--devhub-page-fg);
+}
+
+.devhub-extension-page-sort {
+  display: inline-flex;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.devhub-extension-page-table td {
+  height: 22px;
+  padding: 0 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.devhub-extension-page-table [data-align="end"] {
+  text-align: end;
+}
+
+.devhub-extension-page-table tbody tr:hover {
+  background: color-mix(in srgb, var(--devhub-page-fg) 6%, transparent);
+}
+
+.devhub-extension-page-table tbody tr[aria-selected="true"] {
+  background: color-mix(in srgb, var(--devhub-page-fg) 10%, transparent);
+}
+
+.devhub-extension-page[data-keys]
+  .devhub-extension-page-region[data-current]
+  tr[aria-selected="true"] {
+  background: color-mix(in srgb, var(--devhub-page-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--devhub-page-accent);
+}
+
+.devhub-extension-page-table tr[data-tone="error"],
+.devhub-extension-page-table tr[data-tone="removed"] {
+  color: var(--devhub-page-danger);
+}
+
+.devhub-extension-page-table tr[data-tone="warning"],
+.devhub-extension-page-table tr[data-tone="changed"] {
+  color: var(--devhub-page-warning);
+}
+
+.devhub-extension-page-table tr[data-tone="added"],
+.devhub-extension-page-table tr[data-tone="accent"] {
+  color: var(--devhub-page-accent);
+}
+
+/*
+ * A `codeView` and a `diffView` (XT9): the Editor's Monaco filling its
+ * region; a diff's grounds in the theme's diff roles; the mark column's
+ * glyphs (`viewParts.tsx` makes a class per glyph and tone); the threads
+ * and the composer in the UI font, in view zones under their line.
+ */
+
+/* Sized by the page, never by Monaco's own size (which follows the
+   region's: sized by content, the two would chase each other). */
+.devhub-extension-page-region[data-type="codeView"],
+.devhub-extension-page-region[data-type="diffView"] {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.devhub-view-editor {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.devhub-view-added {
+  background: var(--devhub-editor-diff-inserted);
+}
+
+.devhub-view-removed {
+  background: var(--devhub-editor-diff-removed);
+}
+
+.devhub-view-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.devhub-view-zone {
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--devhub-editor-foreground);
+}
+
+.devhub-view-zone-content {
+  box-sizing: border-box;
+  max-width: 720px;
+  padding: 6px 12px 8px;
+}
+
+.devhub-view-thread,
+.devhub-view-composer {
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: color-mix(
+    in srgb,
+    var(--devhub-editor-foreground) 6%,
+    var(--devhub-editor-background)
+  );
+}
+
+.devhub-view-comment + .devhub-view-comment {
+  margin-top: 8px;
+}
+
+.devhub-view-comment-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.devhub-view-author {
+  font-weight: 600;
+}
+
+.devhub-view-time {
+  opacity: 0.7;
+}
+
+.devhub-view-comment .devhub-extension-page-markdown {
+  padding: 0;
+}
+
+.devhub-view-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.devhub-view-button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.devhub-view-button:focus-visible {
+  outline: 1px solid var(--devhub-editor-accent);
+  outline-offset: 0;
+}
+
+.devhub-view-key {
+  opacity: 0.7;
+}
+
+.devhub-view-composer-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 2px;
+  background: var(--devhub-editor-background);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.devhub-view-composer-input:focus {
+  border-color: var(--devhub-editor-accent);
+}
+
+/* A view's last word (XV1): under it, in the UI font, an error in the
+   theme's error colour. */
+.devhub-view-message {
+  flex: none;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--devhub-editor-foreground);
+}
+
+.devhub-view-message[data-error] {
+  color: var(--devhub-editor-error);
+}

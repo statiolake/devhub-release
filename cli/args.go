@@ -43,6 +43,13 @@ usage:
                                    workspace, start an agent, hand it an
                                    Issue, read, message and answer agents.
                                    'devhub --tell help' lists them all
+  devhub toolchain -- <cmd> [args...]
+                                   run the command in the toolchain of the
+                                   workspace containing the current directory:
+                                   its container when one is attached, else
+                                   this machine. stdin, stdout, stderr and the
+                                   exit status pass through; the words are the
+                                   command's argv, not a shell string
   devhub clipboard copy            put what is piped in on DevHub's Mac's
                                    clipboard, from a host's pane as from one
                                    on the Mac
@@ -71,6 +78,7 @@ const (
 	KindVersion
 	KindMetrics
 	KindTell
+	KindToolchain
 )
 
 // Position is where --goto puts the cursor, one-based.
@@ -87,7 +95,7 @@ type Command struct {
 	Position *Position // KindOpen
 	Wait     bool      // KindOpen, KindOpenStdin
 	Profile  string    // KindAddAgent
-	Args     []string  // KindAddAgent: the agent's; KindTell: everything after --tell
+	Args     []string  // KindAddAgent: the agent's; KindTell: everything after --tell; KindToolchain: the command's words
 }
 
 func invalid(message string) Command { return Command{Kind: KindInvalid, Message: message} }
@@ -98,6 +106,9 @@ func invalid(message string) Command { return Command{Kind: KindInvalid, Message
 func ParseArguments(argv []string) Command {
 	if len(argv) > 0 && argv[0] == "--tell" {
 		return Command{Kind: KindTell, Args: append([]string{}, argv[1:]...)}
+	}
+	if len(argv) > 0 && argv[0] == "toolchain" {
+		return parseToolchain(argv[1:])
 	}
 	args := splitAssignments(argv)
 	if len(args) == 0 {

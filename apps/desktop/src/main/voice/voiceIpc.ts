@@ -31,12 +31,8 @@
  * VS Code's session handlers would refuse: see `microphonePermission.ts`.
  */
 
-import type {
-	IpcMain,
-	IpcMainEvent,
-	IpcMainInvokeEvent,
-	WebContents,
-} from "electron";
+import type { PageIpc } from "../pageIpc.js";
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron";
 
 import {
 	DEFAULT_VOICE_LANGUAGE,
@@ -106,7 +102,7 @@ export function chunkRefusal(pcm: unknown): string | undefined {
 }
 
 export function registerVoiceIpc(options: {
-	readonly ipcMain: Pick<IpcMain, "handle" | "on">;
+	readonly ipcMain: Pick<PageIpc, "handle" | "on">;
 	/**
 	 * The pages that dictate: the Conversations page (a GUI Agent's composer)
 	 * and the Agents page (the Orchestrator's). A dictation's words go back

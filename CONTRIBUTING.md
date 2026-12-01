@@ -51,6 +51,22 @@ checks above, split across Linux and macOS jobs, plus a test build of the app
 and the tests that start it) and `.github/workflows/nightly.yml` (the product
 build and its releases); [docs/ci.md](docs/ci.md) describes both.
 
+### Case-insensitive filesystems
+
+macOS is case-insensitive and CI is off, so a case mistake that Linux
+tolerates breaks the Mac build. `apps/desktop/src/caseSensitivePaths.test.ts`
+(part of `vitest`) fails on Linux for:
+
+- two tracked paths that differ only in case (`Foo.ts` and `foo.ts`);
+- module files that differ only in case and extension (`Float.tsx` next to
+  `float.ts`: on macOS `import "./Float"` finds `float.ts`);
+- a relative import, export, `require`, `import()`, `new URL()`, `?worker`,
+  CSS `@import`/`url()` or HTML `src`/`href` whose case differs from the file.
+
+Spell every specifier exactly as the file is named. Rename a file with a
+case-only change in two steps, since a one-step `git mv` is a no-op on macOS:
+`git mv -f Foo.ts foo.tmp && git mv -f foo.tmp foo.ts`.
+
 ## Change boundaries
 
 Keep one coherent change per local commit and include its tests and design

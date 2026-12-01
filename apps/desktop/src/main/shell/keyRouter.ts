@@ -32,7 +32,10 @@ import {
 	sameChordKey,
 	type ChordKey,
 } from "../../model/chordKeys.js";
-import { DEFAULT_CHORD_PREFIX, type CommandId } from "../../model/commands.js";
+import {
+	DEFAULT_CHORD_PREFIX,
+	type BoundCommandId,
+} from "../../model/commands.js";
 import type { ArmingListener } from "./chordInputSource.js";
 import {
 	defaultChordTable,
@@ -52,7 +55,7 @@ export type RouteDecision =
 	/** Let it through as an ordinary prefix keystroke. */
 	| { readonly kind: "forward" }
 	/** Swallow it, and run this command. */
-	| { readonly kind: "run"; readonly commandId: CommandId }
+	| { readonly kind: "run"; readonly commandId: BoundCommandId }
 	/** Swallow it: it completed no chord, so the chord is abandoned. */
 	| { readonly kind: "cancelled" }
 	/** Leave it entirely alone. */

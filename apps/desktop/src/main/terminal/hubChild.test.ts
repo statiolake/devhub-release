@@ -15,6 +15,7 @@ import {
 	type HubRoute,
 } from "./hubChild.js";
 import { runStreamHere } from "./streamRun.js";
+import { testChannel } from "../runtime/testPorts.js";
 
 const CLI = fileURLToPath(new URL("../../../../../cli", import.meta.url));
 
@@ -126,13 +127,16 @@ describe.runIf(haveGo())("children through a real hub", () => {
 	});
 
 	it("streams until killed, and the kill ends it over there", async () => {
-		const run = runStreamHere({
-			file: "unused",
-			args: [],
-			cwd: undefined,
-			env: {},
-			hub: route("while :; do echo tick; sleep 0.05; done"),
-		});
+		const run = runStreamHere(
+			{
+				file: "unused",
+				args: [],
+				cwd: undefined,
+				env: {},
+				hub: route("while :; do echo tick; sleep 0.05; done"),
+			},
+			{},
+		);
 		const reader = run.stdout[Symbol.asyncIterator]();
 		const first = await reader.next();
 		expect(Buffer.from(first.value as Uint8Array).toString()).toContain("tick");
@@ -144,6 +148,27 @@ describe.runIf(haveGo())("children through a real hub", () => {
 		const exit = await run.exit;
 		expect(exit.kind).toBe("closed");
 		if (exit.kind === "closed") expect(exit.signal ?? exit.code).not.toBe(0);
+	});
+
+	it("writes a stream's source to its stdin over there, and the source's close is EOF", async () => {
+		const { near, far } = testChannel();
+		const run = runStreamHere(
+			{
+				file: "unused",
+				args: [],
+				cwd: undefined,
+				env: {},
+				hub: route("cat; echo eof"),
+			},
+			{ source: far },
+		);
+		near.postMessage(new TextEncoder().encode("through the hub\n"));
+		near.close();
+		const chunks: Uint8Array[] = [];
+		for await (const chunk of run.stdout) chunks.push(chunk);
+		expect(Buffer.concat(chunks).toString()).toBe("through the hub\neof\n");
+		const exit = await run.exit;
+		expect(exit).toMatchObject({ kind: "closed", code: 0 });
 	});
 
 	it("fails a child with HUB_UNAVAILABLE when the hub cannot be started", async () => {

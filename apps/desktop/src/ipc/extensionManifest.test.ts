@@ -1,0 +1,596 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+	API_MEMBERS,
+	BROKER_MESSAGES,
+	CAPABILITIES,
+	checkHostGrants,
+	describeProblems,
+	effectiveCapabilities,
+	type ExtensionManifest,
+	grantedAt,
+	HOST_SENSITIVE,
+	parseHostGrants,
+	parseManifest,
+	partPlace,
+	partsForEvent,
+	validateManifest,
+} from "./extensionManifest.js";
+
+const SAMPLE = new URL(
+	"../../../../packages/extension-api/test/sample/manifest.json",
+	import.meta.url,
+);
+
+/** The design's own example (`docs/editor-extensions.md`, "What an extension is"), in the chord grammar. */
+function docker(): Record<string, unknown> {
+	return {
+		name: "docker",
+		title: "Docker",
+		version: "1.2.0",
+		apiVersion: 1,
+		activation: ["page", "command", "startup", "language:rust"],
+		command: {
+			ex: "Docker",
+			palette: [{ id: "open", title: "Docker: Show Containers" }],
+		},
+		page: { title: "Docker", icon: "container" },
+		parts: {
+			ui: {
+				main: "dist/ui.js",
+				capabilities: [
+					"page",
+					"ui.ask",
+					"clipboard.write",
+					"workspaces.attach",
+					"secrets",
+				],
+			},
+			machine: {
+				main: "dist/machine.js",
+				node: { exec: ["docker"], fs: { read: ["${root}"] } },
+				capabilities: ["ui.read", "ui.notify", "terminal", "editor.write"],
+			},
+		},
+		secrets: [{ slot: "token", description: "…", part: "ui" }],
+		settings: {
+			interval: {
+				type: "integer",
+				default: 5000,
+				description: "Poll while shown, ms",
+			},
+		},
+	};
+}
+
+function valid(value: unknown): ExtensionManifest {
+	const result = validateManifest(value);
+	if (!result.ok) throw new Error(describeProblems(result.problems));
+	return result.manifest;
+}
+
+/**
+ * A manifest being broken on purpose: any key, any shape, which is what
+ * the validator is for.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Draft = Record<string, any>;
+
+/** The problems of a manifest changed by `change`, as `path: message` lines. */
+function refusals(change: (m: Draft) => void): string[] {
+	const manifest = structuredClone(docker()) as Draft;
+	change(manifest);
+	const result = validateManifest(manifest);
+	if (result.ok) throw new Error("accepted");
+	return result.problems.map((p) => `${p.path}: ${p.message}`);
+}
+
+describe("validateManifest", () => {
+	it("takes the design's example, with the defaults filled in", () => {
+		const manifest = valid(docker());
+		expect(manifest.page).toEqual({
+			title: "Docker",
+			icon: "container",
+			placement: "side",
+		});
+		expect(manifest.command).toEqual({
+			ex: "Docker",
+			part: "ui",
+			palette: [{ id: "open", title: "Docker: Show Containers" }],
+		});
+		expect(manifest.parts.machine?.node).toEqual({
+			fs: { read: ["${root}"], write: [] },
+			exec: ["docker"],
+			worker: false,
+			net: false,
+		});
+		expect(manifest.parts.ui?.servers).toEqual([]);
+		expect(manifest.settings.interval).toEqual({
+			type: "integer",
+			default: 5000,
+			description: "Poll while shown, ms",
+		});
+	});
+
+	it("takes the sample extension's manifest, all three roles", () => {
+		const result = parseManifest(readFileSync(SAMPLE, "utf8"));
+		if (!result.ok) throw new Error(describeProblems(result.problems));
+		const { manifest } = result;
+		expect(Object.keys(manifest.parts)).toEqual(["ui", "machine", "toolchain"]);
+		expect(manifest.page).toEqual({
+			title: "Sample",
+			icon: "beaker",
+			placement: "side",
+		});
+		expect(manifest.parts.toolchain?.servers).toEqual([
+			{ id: "rust-analyzer", command: ["rust-analyzer"], languages: ["rust"] },
+		]);
+		expect(manifest.parts.toolchain?.node?.worker).toBe(true);
+	});
+
+	it("takes a ui part's host declarations", () => {
+		const manifest = valid({
+			...docker(),
+			parts: {
+				ui: {
+					main: "dist/ui.js",
+					capabilities: ["page", "host.fs", "host.exec", "host.net", "secrets"],
+					host: {
+						fs: { read: ["~/.config/github-copilot"] },
+						exec: ["gh"],
+						net: ["https://api.github.com"],
+					},
+				},
+			},
+		});
+		expect(manifest.parts.ui?.host).toEqual({
+			fs: { read: ["~/.config/github-copilot"], write: [] },
+			exec: ["gh"],
+			net: ["https://api.github.com"],
+		});
+	});
+
+	it("refuses another API version with the design's sentence", () => {
+		expect(refusals((m) => (m.apiVersion = 2))).toEqual([
+			`apiVersion: "docker" needs DevHub's extension API 2; this DevHub has 1`,
+		]);
+	});
+
+	it("refuses text that is not JSON", () => {
+		const result = parseManifest("{");
+		expect(result.ok).toBe(false);
+		expect(!result.ok && describeProblems(result.problems)).toMatch(
+			/^manifest is not JSON: /u,
+		);
+	});
+
+	it.each<[string, (m: Draft) => void, string]>([
+		[
+			"an unknown top-level key",
+			(m) => (m.contributes = {}),
+			"contributes: is not a key here",
+		],
+		["a bad name", (m) => (m.name = "Docker"), "name: must be lower case"],
+		["a bad version", (m) => (m.version = "v1"), "version: must be a version"],
+		["no parts", (m) => (m.parts = {}), "parts: must have at least one part"],
+		[
+			"an unknown role",
+			(m) => (m.parts.wasm = { main: "a.wasm" }),
+			"parts.wasm: is not a key here",
+		],
+		[
+			"an unknown part key",
+			(m) => (m.parts.machine.kind = "wasm"),
+			"parts.machine.kind: is not a key here",
+		],
+		[
+			"node on a ui part",
+			(m) => (m.parts.ui.node = { worker: true }),
+			"parts.ui.node: a ui part has no Node",
+		],
+		[
+			"an unknown node key",
+			(m) => (m.parts.machine.node.network = true),
+			"parts.machine.node.network: is not a key here",
+		],
+		[
+			"a node flag that is not a boolean",
+			(m) => (m.parts.machine.node.worker = "yes"),
+			"parts.machine.node.worker: must be true or false",
+		],
+		[
+			"an unknown capability",
+			(m) => m.parts.machine.capabilities.push("fs"),
+			`parts.machine.capabilities[4]: "fs" is not a capability`,
+		],
+		[
+			"page on a machine part",
+			(m) => m.parts.machine.capabilities.push("page"),
+			`parts.machine.capabilities[4]: "page" is a ui part's only`,
+		],
+		[
+			"a repeated capability",
+			(m) => m.parts.machine.capabilities.push("terminal"),
+			`parts.machine.capabilities[4]: repeats "terminal"`,
+		],
+		[
+			"an absolute main",
+			(m) => (m.parts.ui.main = "/etc/x.js"),
+			"parts.ui.main: must be a path inside the extension",
+		],
+		[
+			"a main with ..",
+			(m) => (m.parts.ui.main = "dist/../../x.js"),
+			"parts.ui.main: must be a path inside the extension",
+		],
+		[
+			"an unknown variable",
+			(m) => (m.parts.machine.node.fs.read = ["${home}/x"]),
+			"parts.machine.node.fs.read[0]: names ${home}",
+		],
+		[
+			"${git} inside a path",
+			(m) => (m.parts.machine.node.fs.read = ["${git}/refs"]),
+			"parts.machine.node.fs.read[0]: ${git} is only a whole entry of node.fs.read",
+		],
+		[
+			"${git} to write",
+			(m) => (m.parts.machine.node.fs.write = ["${git}"]),
+			"parts.machine.node.fs.write[0]: ${git} is only a whole entry of node.fs.read",
+		],
+		[
+			"a relative place path",
+			(m) => (m.parts.machine.node.fs.write = ["target"]),
+			"parts.machine.node.fs.write[0]: must be absolute",
+		],
+		[
+			"a program by a relative path",
+			(m) => (m.parts.machine.node.exec = ["bin/core"]),
+			"parts.machine.node.exec[0]: must be absolute",
+		],
+		[
+			"an unknown placement",
+			(m) => (m.page.placement = "panel"),
+			"page.placement: must be editor or side",
+		],
+		[
+			"an editor page of an extension that is not an Editor extension",
+			(m) => (m.page.placement = "editor"),
+			"page.placement: only an Editor extension",
+		],
+		[
+			"a chord in the manifest (keys are the person's, decision 13)",
+			(m) => (m.page.chord = "Cmd+r"),
+			"page.chord: is not a key here",
+		],
+		[
+			"an editor marker that is not a boolean",
+			(m) => (m.editor = "yes"),
+			"editor: must be true or false",
+		],
+		[
+			"a page with no ui part",
+			(m) => delete m.parts.ui,
+			"page: a page is drawn by a ui part",
+		],
+		[
+			"a page without the page capability",
+			(m) => m.parts.ui.capabilities.shift(),
+			`parts.ui.capabilities: the page needs the ui part's "page" capability`,
+		],
+		[
+			"page declared with no page",
+			(m) => delete m.page,
+			`parts.ui.capabilities: "page" is declared, and the manifest has no page`,
+		],
+		[
+			"a page event with no page",
+			(m) => {
+				delete m.page;
+				m.parts.ui.capabilities.shift();
+			},
+			"activation[0]: the manifest has no page",
+		],
+		[
+			"a command event with no command",
+			(m) => delete m.command,
+			"activation[1]: the manifest has no command",
+		],
+		[
+			"an unknown event",
+			(m) => m.activation.push("onStartupFinished"),
+			`activation[4]: "onStartupFinished" is not an activation event`,
+		],
+		[
+			"a lower-case ex command",
+			(m) => (m.command.ex = "docker"),
+			"command.ex: must be an ex command's name",
+		],
+		[
+			"a command part that is absent",
+			(m) => (m.command.part = "toolchain"),
+			"command.part: names the toolchain part, and there is none",
+		],
+		[
+			"a secret for an absent part",
+			(m) => (m.secrets[0].part = "toolchain"),
+			"secrets[0].part: must name one of the extension's parts",
+		],
+		[
+			"a secret for a part without secrets",
+			(m) => (m.secrets[0].part = "machine"),
+			`secrets[0].part: the machine part does not declare "secrets"`,
+		],
+		[
+			"secrets with no slot",
+			(m) => (m.secrets = []),
+			`parts.ui.capabilities: "secrets" is declared, and no slot names the ui part`,
+		],
+		[
+			"a repeated slot",
+			(m) => m.secrets.push({ ...m.secrets[0] }),
+			`secrets[1].slot: repeats "token"`,
+		],
+		[
+			"a setting's default of another type",
+			(m) => (m.settings.interval.default = 1.5),
+			"settings.interval.default: must be a integer",
+		],
+		[
+			"a setting of an unknown type",
+			(m) => (m.settings.interval.type = "array"),
+			"settings.interval.type: must be string, integer, number or boolean",
+		],
+		[
+			"languages with no server",
+			(m) => m.parts.machine.capabilities.push("languages"),
+			`parts.machine.capabilities: "languages" reaches the part's own servers, and it declares none`,
+		],
+		[
+			"a server with no languages",
+			(m) =>
+				(m.parts.machine.servers = [
+					{ id: "ra", command: ["ra"], languages: [] },
+				]),
+			"parts.machine.servers[0].languages: must name at least one language",
+		],
+		[
+			"a server id twice",
+			(m) => {
+				m.parts.machine.servers = [
+					{ id: "ra", command: ["ra"], languages: ["rust"] },
+				];
+				m.parts.ui.servers = [
+					{ id: "ra", command: ["ra"], languages: ["rust"] },
+				];
+			},
+			`parts.machine.servers: server "ra" is declared by the ui part too`,
+		],
+		[
+			"host.fs with nothing declared",
+			(m) => m.parts.ui.capabilities.push("host.fs"),
+			`parts.ui.host.fs: "host.fs" reaches only what is declared here, and nothing is`,
+		],
+		[
+			"host paths without host.fs",
+			(m) => (m.parts.ui.host = { fs: { read: ["~/x"] } }),
+			`parts.ui.host.fs: declares what "host.fs" reaches, and the part does not declare "host.fs"`,
+		],
+		[
+			"a host path that is relative",
+			(m) => {
+				m.parts.ui.capabilities.push("host.fs");
+				m.parts.ui.host = { fs: { read: ["x"] } };
+			},
+			"parts.ui.host.fs.read[0]: must be a path on this Mac",
+		],
+		[
+			"a host origin with a path",
+			(m) => {
+				m.parts.ui.capabilities.push("host.net");
+				m.parts.ui.host = { net: ["https://a.example/x"] };
+			},
+			"parts.ui.host.net[0]: must be an origin",
+		],
+	])("refuses %s", (_what, change, expected) => {
+		expect(refusals(change).join("\n")).toContain(expected);
+	});
+
+	it("takes ${git} as a whole fs.read entry", () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.parts.machine.node.fs.read = ["${root}", "${git}"];
+		expect(valid(draft).parts.machine?.node?.fs.read).toEqual([
+			"${root}",
+			"${git}",
+		]);
+	});
+
+	it("reports every problem, not only the first", () => {
+		expect(
+			refusals((m) => {
+				m.name = "";
+				m.parts.ui.main = "/x";
+				m.page.placement = "panel";
+			}),
+		).toHaveLength(3);
+	});
+});
+
+describe("what a manifest means", () => {
+	it("counts a ui part's server as host.exec", () => {
+		const manifest = valid({
+			...docker(),
+			parts: {
+				...(docker().parts as object),
+				ui: {
+					main: "dist/ui.js",
+					capabilities: ["page", "languages", "secrets"],
+					servers: [
+						{
+							id: "copilot",
+							command: ["node", "server/main.js"],
+							languages: ["typescript"],
+						},
+					],
+				},
+			},
+		});
+		expect(effectiveCapabilities("ui", manifest.parts.ui!)).toContain(
+			"host.exec",
+		);
+		expect(
+			effectiveCapabilities("machine", manifest.parts.machine!),
+		).not.toContain("host.exec");
+	});
+
+	it("activates the part that handles each event", () => {
+		const sample = parseManifest(readFileSync(SAMPLE, "utf8"));
+		if (!sample.ok) throw new Error("sample");
+		expect(partsForEvent(sample.manifest, "page")).toEqual(["ui"]);
+		expect(partsForEvent(sample.manifest, "command")).toEqual(["ui"]);
+		expect(partsForEvent(sample.manifest, "language:rust")).toEqual([
+			"toolchain",
+		]);
+		// Not among its events.
+		expect(partsForEvent(sample.manifest, "startup")).toEqual([]);
+		const manifest = valid(docker());
+		expect(partsForEvent(manifest, "startup")).toEqual(["ui", "machine"]);
+		// No server takes rust: every part.
+		expect(partsForEvent(manifest, "language:rust")).toEqual(["ui", "machine"]);
+	});
+});
+
+describe("per-host grants", () => {
+	const manifest = valid({
+		...docker(),
+		parts: {
+			...(docker().parts as object),
+			machine: {
+				main: "dist/machine.js",
+				capabilities: ["clipboard.read", "ui.read"],
+			},
+			toolchain: { main: "dist/toolchain.js", capabilities: ["agents.send"] },
+		},
+	});
+
+	it("places each part", () => {
+		const ssh = { kind: "ssh", host: "build-box" } as const;
+		const local = { kind: "local" } as const;
+		expect(partPlace("ui", ssh, true)).toEqual({ kind: "local" });
+		expect(partPlace("machine", local, true)).toEqual({ kind: "local" });
+		expect(partPlace("toolchain", local, false)).toEqual({ kind: "local" });
+		expect(partPlace("toolchain", local, true)).toEqual({
+			kind: "remote",
+			hostKey: "local/toolchain",
+		});
+		expect(partPlace("machine", ssh, true)).toEqual({
+			kind: "remote",
+			hostKey: "build-box",
+		});
+		expect(partPlace("toolchain", ssh, false)).toEqual({
+			kind: "remote",
+			hostKey: "build-box",
+		});
+		expect(partPlace("toolchain", ssh, true)).toEqual({
+			kind: "remote",
+			hostKey: "build-box/toolchain",
+		});
+	});
+
+	it("reads the table and checks it against the manifest", () => {
+		const { grants, problems } = parseHostGrants({
+			"build-box": ["clipboard.read", "ui.read"],
+			"build-box/toolchain": ["agents.send", "secrets"],
+			"local/toolchain": [],
+		});
+		expect(problems).toEqual([]);
+		expect(
+			checkHostGrants(manifest, grants).map((p) => `${p.path}: ${p.message}`),
+		).toEqual([
+			`hosts."build-box"[1]: "ui.read" is granted at approval; a host grants only host-sensitive capabilities`,
+			`hosts."build-box/toolchain"[1]: no toolchain part of "docker" declares "secrets"; it grants nothing`,
+		]);
+	});
+
+	it("refuses keys and names that are not grants", () => {
+		const { problems } = parseHostGrants({
+			local: ["clipboard.read"],
+			"a/b": [],
+			"build-box": ["fs"],
+			x: "clipboard.read",
+		});
+		expect(problems.map((p) => p.path)).toEqual([
+			`hosts."local"`,
+			`hosts."a/b"`,
+			`hosts."build-box"[0]`,
+			`hosts."x"`,
+		]);
+	});
+
+	it("grants a host-sensitive capability to a remote part only by its host's line", () => {
+		const machine = manifest.parts.machine!;
+		const { grants } = parseHostGrants({ "build-box": ["clipboard.read"] });
+		const remote = { kind: "remote", hostKey: "other" } as const;
+		expect(
+			grantedAt(
+				"machine",
+				machine,
+				"clipboard.read",
+				{ kind: "local" },
+				new Map(),
+			),
+		).toEqual({ granted: true });
+		expect(grantedAt("machine", machine, "ui.read", remote, new Map())).toEqual(
+			{ granted: true },
+		);
+		expect(
+			grantedAt("machine", machine, "clipboard.read", remote, grants),
+		).toEqual({
+			granted: false,
+			hostsLine: `"other" = ["clipboard.read"]`,
+		});
+		expect(
+			grantedAt(
+				"machine",
+				machine,
+				"clipboard.read",
+				{ kind: "remote", hostKey: "build-box" },
+				grants,
+			),
+		).toEqual({ granted: true });
+		// Not declared: nothing grants it.
+		expect(
+			grantedAt("machine", machine, "terminal", { kind: "local" }, grants),
+		).toEqual({ granted: false });
+	});
+});
+
+describe("the API as messages", () => {
+	it("gates every capability by some member, and host-sensitive ones are capabilities", () => {
+		const gated = new Set(
+			Object.values(API_MEMBERS).map((member) => member.capability),
+		);
+		for (const capability of CAPABILITIES)
+			expect(gated.has(capability), capability).toBe(true);
+		for (const capability of HOST_SENSITIVE)
+			expect(CAPABILITIES).toContain(capability);
+	});
+
+	it("answers every broker message to a member that registers or subscribes", () => {
+		for (const [name, message] of Object.entries(BROKER_MESSAGES)) {
+			if (message.for === null) continue;
+			const member = API_MEMBERS[message.for];
+			expect(["register", "subscribe", "local", "call"], name).toContain(
+				member.kind,
+			);
+		}
+		const answered = new Set(
+			Object.values(BROKER_MESSAGES).map((message) => message.for),
+		);
+		for (const [name, member] of Object.entries(API_MEMBERS)) {
+			if (member.kind === "subscribe" || member.kind === "register") {
+				expect(answered.has(name as never), name).toBe(true);
+			}
+		}
+	});
+});

@@ -5,9 +5,10 @@
  */
 
 import type { CursorPlaces, Pos } from "../core/types";
-import { addBuffer, bufferForPath, editBuffer } from "./buffers";
+import { addBuffer, addPage, bufferForPath, editBuffer } from "./buffers";
 import {
   bufferOf,
+  currentTabPage,
   currentWindow,
   currentWindowId,
   normalisePath,
@@ -17,13 +18,21 @@ import {
   windowsShowing,
   withBuffer,
   withWindow,
+  tabWindows,
   type Effect,
+  type PageContent,
   type Session,
   type Step,
   type WindowId,
 } from "./model";
 import { tabNew } from "./tabs";
-import { splitWindow, type Side } from "./windows";
+import {
+  closeWindow,
+  goToWindow,
+  moveWindowToEdge,
+  splitWindow,
+  type Side,
+} from "./windows";
 
 /**
  * Open the file `path` (Wave P's pickers, `:e`, `:sp {file}`, `:tabe
@@ -104,4 +113,44 @@ export function openPath(
       [{ type: "placeCursor", window: win.id, at }],
     );
   });
+}
+
+/**
+ * `toggle_page` of an Editor extension (decision 13): with `show` false and
+ * its page on screen in this tab page, hide it (its window closes, its
+ * buffer and the part stay); else show it as `openPage` does.
+ */
+export function togglePage(
+  session: Session,
+  page: PageContent,
+  mode: "show" | "toggle",
+): Step {
+  if (mode === "toggle") {
+    const s = session;
+    const shown = tabWindows(currentTabPage(s)).find(
+      (window) =>
+        bufferOf(s, windowOf(s, window).buffer).page?.extension ===
+        page.extension,
+    );
+    if (shown !== undefined) return closeWindow(s, { window: shown });
+  }
+  return openPage(session, page);
+}
+
+/**
+ * Open an extension's page (`:ext open`, its `:{Ex}`, its palette entry;
+ * XT6): its buffer (one per extension) in a vertical split at the far left,
+ * as FT1's tree is placed; a window of this tab page already showing it is
+ * gone to instead.
+ */
+export function openPage(session: Session, page: PageContent): Step {
+  const added = addPage(session, page);
+  const s = added.session;
+  const shown = tabWindows(currentTabPage(s)).find(
+    (window) => windowOf(s, window).buffer === added.buffer,
+  );
+  if (shown !== undefined) return goToWindow(s, shown);
+  return andThen(splitWindow(s, { side: "left", buffer: added.buffer }), (t) =>
+    moveWindowToEdge(t, "left"),
+  );
 }

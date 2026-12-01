@@ -27,17 +27,8 @@
   outline: none;
 }
 
-/* ---- DevHub's carets and highlights (`monaco/view.ts`) -------------------- */
-
-/* Outside insert mode the carets are DevHub's: Monaco's own is hidden. */
-.devhub-own-carets .cursors-layer {
-  display: none;
-}
-
-.devhub-caret {
-  background: var(--devhub-editor-caret);
-}
-
+/* The carets and highlights are `monaco/view.css`'s; here, a window's
+   caret without the keys. */
 /* A window without the keys (another window is current, or the page itself
    has no focus: the file tree, a picker, another pane): a hollow block, a 1px
    line in the cursor colour on the same cell, the text on the plain ground.
@@ -48,24 +39,6 @@
   box-shadow: inset 0 0 0 1px var(--devhub-editor-caret-line);
 }
 
-/* A caret past a line's end: a block one character wide, after it. */
-.devhub-caret-eol {
-  transform: translateX(50%);
-}
-
-.devhub-highlight-search,
-.devhub-highlight-substitute {
-  background: var(--devhub-editor-highlight);
-}
-
-.devhub-highlight-incsearch {
-  background: var(--devhub-editor-incsearch);
-}
-
-.devhub-highlight-yank {
-  background: var(--devhub-editor-yank);
-}
-
 /* ---- the chrome: VS Code's look, DevHub's UI font (decision 9) ------------ */
 
 /* Only the buffer text, quoted buffer text and terminal output are
@@ -73,12 +46,10 @@
    (tokens.css). The surfaces are the editor's ground mixed toward its ink,
    as the file tree's and the picker's are. No ring outside anything, no
    coloured side bar. */
+/* The widgets' surface (`--devhub-editor-widget`) and its selected row
+   (`--devhub-editor-widget-selected`) are the theme's (`monacoTheme.ts`),
+   the numbers Monaco's suggest widget is drawn in too: one fact. */
 .devhub-editor-page {
-  --devhub-editor-widget: color-mix(
-    in srgb,
-    var(--devhub-editor-background) 94%,
-    var(--devhub-editor-foreground)
-  );
   --devhub-editor-dim: var(--devhub-editor-status-ink-inactive);
 }
 
@@ -297,6 +268,29 @@
   color: var(--devhub-editor-warn);
 }
 
+/* A command waiting for a language server (X2): VS Code's spinning item. */
+.devhub-editor-statusbar-waiting::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: devhub-editor-spin 1s linear infinite;
+}
+
+@keyframes devhub-editor-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .devhub-editor-statusbar-waiting::before {
+    animation: none;
+  }
+}
+
 .devhub-editor-statusbar-name {
   flex: 0 1 auto;
   min-width: 0;
@@ -310,6 +304,25 @@
 }
 
 .devhub-editor-statusbar-flag[data-warn] {
+  color: var(--devhub-editor-warn);
+}
+
+/* The buffer's diagnostics (LS2): the warning's role, the error's when there is an error. */
+.devhub-editor-statusbar-diagnostics {
+  color: var(--devhub-editor-warn);
+}
+
+.devhub-editor-statusbar-diagnostics[data-error] {
+  color: var(--devhub-editor-error);
+}
+
+/* The language item's servers (X4), and a host that dropped. */
+.devhub-editor-statusbar-servers {
+  opacity: 0.75;
+}
+
+.devhub-editor-statusbar-servers[data-warn],
+.devhub-editor-statusbar-hosts {
   color: var(--devhub-editor-warn);
 }
 
@@ -1115,11 +1128,7 @@
   padding: 2px 0;
   font-size: 13px;
   color: var(--devhub-editor-foreground);
-  background: color-mix(
-    in srgb,
-    var(--devhub-editor-background) 94%,
-    var(--devhub-editor-foreground)
-  );
+  background: var(--devhub-editor-widget);
   border: 1px solid var(--devhub-editor-border);
   border-radius: 4px;
   box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
@@ -1136,7 +1145,16 @@
 }
 
 .devhub-editor-suggest-row[aria-selected="true"] {
-  background: color-mix(in srgb, var(--devhub-editor-accent) 28%, transparent);
+  background: var(--devhub-editor-widget-selected);
+}
+
+/* Monaco's suggest widget (LS10) is drawn in the theme's colours
+   (`monacoTheme.ts`); its labels are not the buffer's text, so they are the
+   UI's type as this menu's are (decision 9). Monaco sets the editor's
+   monospace on each label inline: only `!important` overrides it, and the
+   widget, sized for monospace, has room for them. */
+.devhub-editor-page .suggest-widget .monaco-list-row > .contents > .main {
+  font-family: var(--font-ui) !important;
 }
 
 .devhub-editor-suggest-icon {
@@ -1165,4 +1183,75 @@
   margin-left: 12px;
   font-size: 12px;
   color: var(--devhub-editor-status-ink-inactive);
+}
+
+/* ---- floats: VS Code's hover (`page/Float.tsx`) ------------------------------ */
+
+/* The UI's type, the suggest widget's surface. Its edges are the placement's
+   (`floatParts.ts`): the size is the content's up to 500 by 250, then it scrolls. */
+.devhub-editor-float {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+  color: var(--devhub-editor-foreground);
+  background: var(--devhub-editor-widget);
+  border: 1px solid var(--devhub-editor-border);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
+  z-index: 10;
+}
+
+/* Focused: the border is the accent, flush, as the focused widgets' are. */
+.devhub-editor-float[data-focused] {
+  border-color: var(--devhub-editor-accent);
+}
+
+.devhub-editor-float-content {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 500px;
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.devhub-editor-float .conversation-markdown {
+  font-size: 13px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.devhub-editor-float .conversation-markdown > :first-child {
+  margin-top: 0;
+}
+
+.devhub-editor-float .conversation-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+/* Code: the editor's font, the model's token colours (Monaco's classes). */
+.devhub-editor-float-code {
+  margin: 0;
+  font-family: var(--devhub-editor-font);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  text-autospace: no-autospace;
+  user-select: text;
+}
+
+/* An extension's page in a `page` window (XT6, `extensionPage/page.css`):
+   the Editor's colours, over the window's Monaco, which draws nothing of
+   its own there. */
+.devhub-editor-window .devhub-extension-page {
+  --devhub-page-bg: var(--devhub-editor-background);
+  --devhub-page-fg: var(--devhub-editor-foreground);
+  --devhub-page-dim: var(--devhub-editor-dim);
+  --devhub-page-accent: var(--devhub-editor-accent);
+  --devhub-page-danger: var(--devhub-editor-error);
+  --devhub-page-warning: var(--devhub-editor-warn);
 }

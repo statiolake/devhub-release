@@ -114,12 +114,12 @@ export const INJECTED_TEXTS = {
     about:
       "after the delivery a leader fork handles ({LEADER}: the main leader's id)",
     placeholders: ["LEADER"],
-    text: "— DevHub より: fork です。上のメッセージを憲章 4「あなたが DevHub の fork のとき」どおりに処理する。メインリーダーは {LEADER}。",
+    text: "— DevHub より: あなたはこの配信を処理するリーダー (fork) です。上のメッセージを憲章 4「あなたが配信を処理するリーダーのとき」どおりに処理する。メインリーダーは {LEADER}。",
   },
   fork_pending: {
     about: "before the earlier forks' summaries a fork is given",
     placeholders: [],
-    text: "メインリーダーにまだ届いていない、ほかの fork の要約 (同じタスクの続きなら踏まえる):",
+    text: "メインリーダーにまだ届いていない、ほかのリーダーの要約 (同じタスクの続きなら踏まえる):",
   },
   gate_check_note: {
     about: "after the gates the gate checker is given",
@@ -136,12 +136,12 @@ export const INJECTED_TEXTS = {
     about:
       "to the main leader, the master's instruction about a task that a fork handles ({TASK}, {WORDS})",
     placeholders: ["TASK", "WORDS"],
-    text: "マスターが %{TASK} に指示した (fork が処理する。中継は要らない): 「{WORDS}」",
+    text: "マスターが %{TASK} に指示した (別のリーダーが処理する。中継は要らない): 「{WORDS}」",
   },
   fork_summaries: {
     about: "before the forks' summaries the main leader is sent",
     placeholders: [],
-    text: "[fork] DevHub が fork で処理した結果の要約です (処理済み: 憲章 4)。問題がなければ「了解」とだけ返す。",
+    text: "[リーダー] DevHub が配信ごとのリーダーで処理した結果の要約です (処理済み: 憲章 4)。問題がなければ「了解」とだけ返す。",
   },
   upgraded: {
     about:

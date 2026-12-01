@@ -85,15 +85,28 @@
  *
  * # Asleep
  *
- * Once DevHub's own compaction before the cache expires (`CacheKeeper`) has
- * ended and nothing at all is going on, the CLI is stopped to free its
- * memory: the host runs `sleep` in its place (`ConversationHost.sleep`),
- * with `SLEEP_MARK` in the journal, which is how a replay knows. The
- * conversation, its session and its row stay. Whatever needs the CLI next
- * starts it again on its session as Restart session does (`#wake`); the
- * person's message is held until it is ready. Little cache is lost: the
- * compacted conversation was never cached, and a new CLI rebuilds its
- * system prompt (date, git status) anyway.
+ * A CLI left with nothing at all going on (`#restful`) is stopped to free its
+ * memory: the host stops it and everything it started, and runs `sleep` in
+ * its place (`ConversationHost.sleep`), with `SLEEP_MARK` in the journal,
+ * which is how a replay knows. The conversation, its session and its row
+ * stay. Whatever needs the CLI next starts it again on its session as
+ * Restart session does (`#wake`); the person's message is held until it is
+ * ready. It falls asleep at the first of:
+ *
+ * - DevHub's own compaction before the cache expires (`CacheKeeper`) has
+ *   ended: little cache is lost, the compacted conversation was never
+ *   cached, and a new CLI rebuilds its system prompt (date, git status)
+ *   anyway.
+ * - It has been restful for `sleepIdleAfterSeconds` (`[agents]
+ *   sleep_idle_after_seconds`), whatever the CLI, the context's size or the
+ *   cache: the rule that bounds how long an idle CLI holds its memory. Idle
+ *   since is the moment it became restful, and for a DevHub attaching again,
+ *   the journal's last change (`journalAge`), so a restart of DevHub does
+ *   not start the hour again. A timer that comes late (the Mac slept) acts
+ *   when it comes.
+ *
+ * A sleep that could not be done is said on the Agent (`releaseFailure`),
+ * never let go: the CLI it meant to stop is still there.
  */
 
 import {
@@ -165,6 +178,13 @@ export interface ConversationHost {
 	sentLog(): Promise<readonly SentRecord[]>;
 	/** The journal's length now, in bytes; absent: not known (a replay is not told apart). */
 	journalSize?(): Promise<number>;
+	/** Seconds since the journal last changed, by the host's clock (`HostLink.journalAge`). */
+	journalAge?(): Promise<number | undefined>;
+}
+
+/** What a stop of the CLI that left something running says on the Agent. */
+function leftRunning(failure: HostLinkFailure): string {
+	return `DevHub stopped this Agent's CLI, but not everything it started: ${failure.message}`;
 }
 
 /** The line the host puts in the journal where it stopped the CLI to sleep. */
@@ -183,6 +203,7 @@ export interface HostOnLink {
 	restart(cli: RestartedCli, mark: readonly string[]): Promise<void>;
 	sentLog(): Promise<readonly SentRecord[]>;
 	journalSize(): Promise<number>;
+	journalAge(): Promise<number | undefined>;
 }
 
 /**
@@ -201,6 +222,7 @@ export function hostOn(
 		sleep: (mark) => link.restart(SLEEPER, mark),
 		sentLog: () => link.sentLog(),
 		journalSize: () => link.journalSize(),
+		journalAge: () => link.journalAge(),
 	};
 }
 
@@ -225,6 +247,7 @@ export function openedLater(
 		sleep: async (mark) => (await host()).sleep(mark),
 		sentLog: async () => (await host()).sentLog(),
 		journalSize: async () => (await host()).journalSize?.() ?? 0,
+		journalAge: async () => (await host()).journalAge?.(),
 	};
 }
 
@@ -254,6 +277,11 @@ export interface ConversationReading {
 	 * restart of DevHub): what it shows is the past, not work happening now.
 	 */
 	readonly restoring?: boolean;
+	/**
+	 * Why the idle CLI could not be put to sleep, or not everything it started
+	 * stopped: what is still running that should not be (see "Asleep").
+	 */
+	readonly releaseFailure?: string;
 }
 
 /** An event as the page receives it: numbered, so a gap is visible. */
@@ -327,6 +355,21 @@ export class AgentConversation {
 	#compacted: "written" | "ended" | undefined;
 	readonly #limits: LimitResumer;
 	readonly #cacheKeeper: CacheKeeper;
+	readonly #cacheKeeping: () => CacheKeepSettings;
+	readonly #clock: LimitResumeClock;
+	/** Since when nothing at all has gone on (`#restful`), while that holds. */
+	#idleSince: number | undefined;
+	/** The sleep due once it has been restful long enough. */
+	#idleTimer: { readonly at: number; readonly disarm: () => void } | undefined;
+	/** Attaching again: when, and how long the journal had sat unchanged then (ms). */
+	#foundIdle: { readonly at: number; readonly age: number } | undefined;
+	/** This idle period's sleep could not be done (`releaseFailure`); it is not tried again until the next. */
+	#sleepFailure: string | undefined;
+	/**
+	 * What a stop of the CLI left running of what it started (`releaseFailure`),
+	 * until a later sleep stops everything.
+	 */
+	#leftRunning: string | undefined;
 
 	constructor(
 		host: ConversationHost,
@@ -346,9 +389,11 @@ export class AgentConversation {
 			(resume) => this.#apply({ type: "limit-resume", resume }),
 			() => this.#resumeAfterLimit(),
 		);
+		this.#cacheKeeping = cacheKeeping.settings;
+		this.#clock = cacheKeeping.clock ?? REAL_CLOCK;
 		this.#cacheKeeper = new CacheKeeper(
 			cacheKeeping.settings,
-			cacheKeeping.clock ?? REAL_CLOCK,
+			this.#clock,
 			() => this.#compactBeforeCacheExpires(),
 		);
 	}
@@ -387,7 +432,20 @@ export class AgentConversation {
 			crashed: this.#crashed,
 			autoCompactAt: this.#cacheKeeper.dueAt(),
 			...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
+			...this.#releaseReading(),
 		};
+	}
+
+	#releaseReading(): { readonly releaseFailure?: string } {
+		const said = [this.#sleepFailure, this.#leftRunning].filter(
+			(each) => each !== undefined,
+		);
+		return said.length === 0 ? {} : { releaseFailure: said.join(" ") };
+	}
+
+	/** When the idle CLI is due to be put to sleep, if it is (see "Asleep"). */
+	sleepDueAt(): number | undefined {
+		return this.#idleTimer?.at;
 	}
 
 	/** What main reads of the conversation now (`ConversationFacts`); nothing of it is kept here. */
@@ -400,6 +458,7 @@ export class AgentConversation {
 				crashed: this.#crashed,
 				autoCompactAt: this.#cacheKeeper.dueAt(),
 				...(this.#offset < this.#restoringUntil ? { restoring: true } : {}),
+				...this.#releaseReading(),
 			}),
 			sessionId: transcript.session.sessionId,
 			mcpServers: transcript.mcp.servers,
@@ -586,9 +645,11 @@ export class AgentConversation {
 		}).catch((error: unknown) => this.#crash(error));
 	}
 
-	/** The cache-keeping settings may have changed (`CacheKeeper.reconsider`). */
+	/** The cache-keeping and sleep settings may have changed (`CacheKeeper.reconsider`). */
 	reconsiderCacheKeeping(): void {
 		this.#cacheKeeper.reconsider();
+		this.#idleTimerDisarm();
+		this.#watchIdle();
 	}
 
 	/**
@@ -620,39 +681,143 @@ export class AgentConversation {
 
 	/**
 	 * DevHub's compaction ended: the CLI is put to sleep if nothing at all is
-	 * going on — no turn, request, message held or on its way, background
-	 * task, subagent, MCP sign-in or usage-limit resume. Else it stays up.
+	 * going on (`#restful`). Else it stays up.
 	 */
 	#sleepIfRestful(): void {
 		if (this.#compacted !== "ended") return;
 		this.#compacted = undefined;
+		this.#fallAsleep();
+	}
+
+	/**
+	 * Nothing at all is going on: no turn, request, message held or on its
+	 * way, background task, subagent or teammate, MCP sign-in or usage-limit
+	 * resume due, and the CLI is up and followed. A request (a permission or
+	 * a question) is the person's to answer and a background task is work,
+	 * so either keeps the CLI up however long it waits: the Agent reads as
+	 * waiting or in the background meanwhile, never as idle.
+	 */
+	#restful(): boolean {
+		const t = this.#transcript;
+		return (
+			this.#idleNow() &&
+			this.#waking === undefined &&
+			this.#crashed === undefined &&
+			!this.#cancel.isCancelled &&
+			this.#lost === undefined &&
+			t.pending.length === 0 &&
+			t.sending.length === 0 &&
+			t.backgroundTasks.length === 0 &&
+			!t.compacting &&
+			t.limitResume?.kind !== "scheduled" &&
+			t.mcpSignIn?.phase !== "running" &&
+			t.entries.every((entry) => withProcessEnded(entry) === entry)
+		);
+	}
+
+	/** In the turnstile: stop the CLI and what it started, if it is still restful. */
+	#fallAsleep(): void {
 		void this.#serial(async () => {
-			const t = this.#transcript;
-			if (
-				!this.#idleNow() ||
-				this.#cancel.isCancelled ||
-				this.#lost !== undefined ||
-				t.pending.length > 0 ||
-				t.sending.length > 0 ||
-				t.backgroundTasks.length > 0 ||
-				t.compacting ||
-				t.limitResume !== undefined ||
-				t.mcpSignIn?.phase === "running" ||
-				!t.entries.every((entry) => withProcessEnded(entry) === entry)
-			)
-				return;
+			if (!this.#restful()) return;
 			this.#sleep = "falling";
+			this.#idleSince = undefined;
+			this.#idleTimerDisarm();
 			let resolve = () => {};
 			const promise = new Promise<void>((done) => (resolve = done));
 			this.#fell = { promise, resolve };
 			try {
 				await this.#host.sleep([SLEEP_MARK]);
+				if (this.#leftRunning !== undefined) {
+					this.#leftRunning = undefined;
+					this.#releaseChanged();
+				}
 			} catch (error: unknown) {
+				if (!(error instanceof HostLinkFailure)) throw error;
+				if (error.code === "left_running") {
+					// The CLI is stopped and the sleeper on its way: asleep, but
+					// something it started is still running.
+					this.#leftRunning = leftRunning(error);
+					this.#releaseChanged();
+					return;
+				}
 				this.#sleep = undefined;
 				this.#fell.resolve();
-				if (!(error instanceof HostLinkFailure)) throw error;
+				this.#sleepFailure = `DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: ${error.message}`;
+				this.#releaseChanged();
 			}
 		}).catch((error: unknown) => this.#crash(error));
+	}
+
+	/**
+	 * `releaseFailure` changed. It is DevHub's, not the transcript's, and what
+	 * reads it (the round's facts, the page) is told of a change by an event:
+	 * the held messages, as they are, are that event, and change nothing.
+	 */
+	#releaseChanged(): void {
+		const said = this.#releaseReading().releaseFailure;
+		if (said !== undefined)
+			console.warn(`[devhub] a GUI Agent's idle CLI: ${said}`);
+		this.#apply({ type: "pending", pending: this.#transcript.pending });
+	}
+
+	/**
+	 * After every event and settings change: the idle CLI's sleep is armed for
+	 * `sleepIdleAfterSeconds` after it became restful, or disarmed.
+	 */
+	#watchIdle(): void {
+		if (!this.#restful() || this.#sleep !== undefined) {
+			this.#idleSince = undefined;
+			this.#idleTimerDisarm();
+			// At work as it was found, or since, or asleep: its idle time is
+			// not the journal's. (A protocol's own lines on attaching — a
+			// handshake answered, a status asked — are not work.)
+			if (
+				this.#sleep !== undefined ||
+				(this.#offset >= this.#restoringUntil && this.#atWork())
+			)
+				this.#foundIdle = undefined;
+			return;
+		}
+		if (this.#idleSince === undefined) {
+			// Idle as an earlier DevHub left it: since the journal last
+			// changed, not since now.
+			const found = this.#foundIdle;
+			this.#idleSince =
+				found !== undefined ? found.at - found.age : this.#clock.now();
+		}
+		const seconds = this.#cacheKeeping().sleepIdleAfterSeconds;
+		if (seconds <= 0 || this.#sleepFailure !== undefined) {
+			this.#idleTimerDisarm();
+			return;
+		}
+		const at = this.#idleSince + seconds * 1000;
+		if (this.#idleTimer?.at === at) return;
+		this.#idleTimerDisarm();
+		this.#idleTimer = {
+			at,
+			disarm: this.#clock.after(Math.max(0, at - this.#clock.now()), () => {
+				this.#idleTimer = undefined;
+				if (this.#clock.now() < at) this.#watchIdle();
+				else this.#fallAsleep();
+			}),
+		};
+	}
+
+	/** A turn, a request, or the person's message on its way: work, not upkeep. */
+	#atWork(): boolean {
+		const t = this.#transcript;
+		return (
+			(t.state.phase === "ready" && t.state.turn !== "none") ||
+			t.requests.length > 0 ||
+			t.pending.length > 0 ||
+			t.sending.length > 0 ||
+			t.backgroundTasks.length > 0
+		);
+	}
+
+	#idleTimerDisarm(): void {
+		this.#idleTimer?.disarm();
+		this.#idleTimer = undefined;
 	}
 
 	/** A sleeping CLI is started again, and is ready, before anything else is written to it. */
@@ -678,6 +843,8 @@ export class AgentConversation {
 			);
 			this.#waking = over.finally(() => {
 				this.#waking = undefined;
+				// Woken for something that started no turn: idle from now.
+				this.#watchIdle();
 			});
 			this.#waking.catch(() => undefined);
 		}
@@ -892,6 +1059,13 @@ export class AgentConversation {
 			if (plan.kind === "write") await this.#write(plan.lines);
 			else await this.#host.restart(plan.session, plan.mark);
 		} catch (error: unknown) {
+			if (error instanceof HostLinkFailure && error.code === "left_running") {
+				// The CLI was stopped and the next one is on its way; what is
+				// still running of the old one's is said on the Agent.
+				this.#leftRunning = leftRunning(error);
+				this.#releaseChanged();
+				return { over: settled };
+			}
 			this.#rewind = undefined;
 			throw error;
 		}
@@ -972,6 +1146,7 @@ export class AgentConversation {
 		this.#cancel.cancel();
 		this.#limits.stop();
 		this.#cacheKeeper.stop();
+		this.#idleTimerDisarm();
 		await this.#following;
 	}
 
@@ -1004,7 +1179,12 @@ export class AgentConversation {
 					);
 					if (this.#replay.length === 0)
 						await this.#write(this.#adapter.opening());
-					else this.#restoringUntil = (await this.#host.journalSize?.()) ?? 0;
+					else {
+						this.#restoringUntil = (await this.#host.journalSize?.()) ?? 0;
+						const age = await this.#host.journalAge?.();
+						if (age !== undefined)
+							this.#foundIdle = { at: this.#clock.now(), age: age * 1000 };
+					}
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
 				});
@@ -1024,6 +1204,8 @@ export class AgentConversation {
 					this.#feedSentUpTo(offset);
 					if (asleep) {
 						this.#fell?.resolve();
+						this.#idleSince = undefined;
+						this.#idleTimerDisarm();
 						// A message held while it fell asleep.
 						if (this.#transcript.pending.length > 0) await this.#wakeNow();
 					}
@@ -1063,6 +1245,7 @@ export class AgentConversation {
 		this.#cancel.cancel();
 		this.#limits.stop();
 		this.#cacheKeeper.stop();
+		this.#idleTimerDisarm();
 		this.#crashed = error instanceof Error ? error : new Error(String(error));
 		console.error(
 			"[devhub] a GUI Agent's conversation stopped on a failure DevHub did not expect:",
@@ -1121,6 +1304,10 @@ export class AgentConversation {
 		if (event.type !== "limit-resume")
 			this.#limits.observe(this.#transcript, this.#offset);
 		this.#cacheKeeper.observe(this.#transcript);
+		// Anything going on again is a new idle period, with its own try.
+		if (this.#sleepFailure !== undefined && !this.#restful())
+			this.#sleepFailure = undefined;
+		this.#watchIdle();
 	}
 
 	/** An edit's rewind is over once the turn has been `rewinding` and is not any more. */

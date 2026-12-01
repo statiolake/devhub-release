@@ -9,7 +9,13 @@
 
 import { contextBridge, ipcRenderer } from "electron";
 import {
+	EXTENSION_HOST_PORT_MESSAGE,
+	type ExtensionHostEndWire,
+} from "../ipc/extensionHost.js";
+import {
 	CHANNELS,
+	type ContextMenuRequestWire,
+	type EditorThemeWire,
 	type ReviewAction,
 	type ReviewFileWire,
 	type ReviewWire,
@@ -17,7 +23,7 @@ import {
 	type SideBridge,
 	type SideWire,
 } from "../ipc/contract.js";
-import { on, pageBridge } from "./bridge.js";
+import { on, onCurrent, pageBridge, writeClipboard } from "./bridge.js";
 
 const api: SideBridge = {
 	...pageBridge(),
@@ -30,6 +36,10 @@ const api: SideBridge = {
 	},
 	onFocusAddress: (listener) =>
 		on<undefined>(CHANNELS.sideFocusAddress, () => listener()),
+	showContextMenu: (request: ContextMenuRequestWire) =>
+		ipcRenderer.invoke(CHANNELS.showContextMenu, request) as Promise<
+			string | undefined
+		>,
 	getReview: () =>
 		ipcRenderer.invoke(CHANNELS.getReview) as Promise<ReviewWire>,
 	onReview: (listener) => on<ReviewWire>(CHANNELS.reviewChanged, listener),
@@ -41,6 +51,34 @@ const api: SideBridge = {
 		) as Promise<ReviewFileWire>,
 	reviewAct: (action: ReviewAction) =>
 		ipcRenderer.invoke(CHANNELS.reviewAct, action) as Promise<void>,
+	askPage: (request) =>
+		ipcRenderer.invoke(CHANNELS.askSidePage, request) as Promise<
+			number | string
+		>,
+	startSidePages: () => {
+		ipcRenderer.send(CHANNELS.startSidePages);
+	},
+	// As the Editor page's: no theme before main's first publication.
+	onEditorTheme: (listener) =>
+		onCurrent<EditorThemeWire | null>(
+			CHANNELS.getEditorTheme,
+			CHANNELS.editorThemeChanged,
+			(theme) => {
+				if (theme !== null) listener(theme);
+			},
+		),
+	writeClipboard,
 };
+
+// A port cannot cross the context bridge: the area's end to the UI host is
+// posted into the page's own world as it comes (XT6).
+ipcRenderer.on(
+	CHANNELS.extensionHostPort,
+	(event, end: ExtensionHostEndWire) => {
+		const port = event.ports[0];
+		if (port === undefined) return;
+		window.postMessage({ type: EXTENSION_HOST_PORT_MESSAGE, end }, "*", [port]);
+	},
+);
 
 contextBridge.exposeInMainWorld("devhub", api);

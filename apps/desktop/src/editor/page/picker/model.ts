@@ -18,7 +18,7 @@
 import { fuzzyFilter, type Ranked } from "../../core/fuzzy";
 import type { BufferNumber } from "../../session/model";
 
-export type PickerSource = "files" | "buffers" | "grep";
+export type PickerSource = "files" | "buffers" | "grep" | "symbols";
 
 export type PickerItem =
   /** A file of the Workspace's folder, `path` relative to it. */
@@ -36,6 +36,21 @@ export type PickerItem =
    * match as UTF-16 columns of `text` (1-based; `length` 0 when its end is
    * not known).
    */
+  /**
+   * A symbol of the buffer (`gO`, `symbols.ts`): LSP's kind by name, the
+   * containers' names, the position of its name (UTF-16 column, 1-based) and
+   * the buffer's absolute path.
+   */
+  | {
+      readonly kind: "symbol";
+      readonly name: string;
+      readonly symbolKind: string;
+      readonly detail?: string;
+      readonly container?: string;
+      readonly line: number;
+      readonly column: number;
+      readonly path: string;
+    }
   | {
       readonly kind: "match";
       readonly path: string;
@@ -79,6 +94,8 @@ export function itemKey(item: PickerItem): string {
       return `b:${String(item.number)}`;
     case "match":
       return `m:${item.path}:${String(item.line)}:${String(item.column)}`;
+    case "symbol":
+      return `s:${String(item.line)}:${String(item.column)}:${item.name}`;
   }
 }
 
@@ -91,6 +108,8 @@ export function itemText(item: PickerItem): string {
       return item.name;
     case "match":
       return item.text;
+    case "symbol":
+      return item.name;
   }
 }
 

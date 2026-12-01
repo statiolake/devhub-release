@@ -23,6 +23,7 @@ import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
   type TaskAgentWire,
+  type TaskWire,
 } from "../../ipc/contract";
 import { installHistoryButtons } from "../historyButtons";
 import { AgentsValueProvider, type AgentsValue } from "./AgentsContext";
@@ -34,6 +35,7 @@ import {
   NAV_MS,
   OrchestratorBoard,
   span,
+  taskLinkAgent,
 } from "./OrchestratorScreen";
 import { popupOpen } from "../popups";
 
@@ -2517,11 +2519,34 @@ describe("the グラフ tab", () => {
       ...document.querySelectorAll(".orchestrator-summary-group"),
     ].map((one) => one.textContent);
     expect(groups).toEqual([
-      "マスターNeeds answer1",
-      "メンバーRunning0/5Queued0",
-      "リーダーChecking0Pending check1",
-      "待機Waiting1Gates1",
+      "Needs answer 1",
+      "Member: 0/5 of 0",
+      "Leader: 0 of 1",
+      "Waiting 1 Gates 1",
     ]);
+  });
+
+  it("counts the leader's check queue: handlers of their cap, deliveries waiting", () => {
+    mount({
+      ...PLAN,
+      plan: {
+        ...PLAN.plan,
+        run: {
+          running: [2],
+          queue: [],
+          limit: 5,
+          order: [1, 2, 3],
+          checks: { running: 1, limit: 3, waiting: 4 },
+        },
+      },
+    });
+    toGraph();
+    expect(
+      screen.getByRole("button", { name: "Checking 1/3" }),
+    ).not.toHaveAttribute("aria-disabled");
+    expect(
+      screen.getByRole("button", { name: "Pending check 4" }),
+    ).toHaveTextContent("of 5");
   });
 
   it("draws the plan: the roots on top, lines to what waits on them, each node's state and flags", () => {
@@ -2670,8 +2695,10 @@ describe("the グラフ tab", () => {
       "acme/app#5リトライを指数バックオフにOpenほぼ完了@me",
     );
     fireEvent.click(within(lists[0]!).getByRole("button"));
+    // No agent of the task is open: nothing to open beside, today's fallback.
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/acme/app/issues/5",
+      undefined,
     );
     // What is after it: a way there, which moves the popover.
     dispatch.mockClear();
@@ -2923,6 +2950,21 @@ describe("the グラフ tab", () => {
     };
   }
 
+  it("picks the link's agent: the question's, else the one %N names, else the latest open", () => {
+    const agent = (agentId: string, live: boolean) =>
+      ({ agentId, live }) as TaskAgentWire;
+    const task = (over: Partial<TaskWire>) =>
+      ({ agents: [], ...over }) as unknown as TaskWire;
+    const agents = [agent("a", true), agent("b", true), agent("c", false)];
+    expect(taskLinkAgent(task({ agents }), "a")).toBe("a");
+    expect(taskLinkAgent(task({ agents, pickedAgentId: "a" }), "c")).toBe("a");
+    expect(taskLinkAgent(task({ agents }))).toBe("b");
+    expect(taskLinkAgent(task({ agents: [agent("c", false)] }))).toBe(
+      undefined,
+    );
+    expect(taskLinkAgent(task({ agents: [] }), "x")).toBe(undefined);
+  });
+
   it("opens the popover's pills as everywhere: the contact agent jumps, a link opens in its Workspace's browser, and the popover stays its entry's", () => {
     motion(true);
     const dispatch = mount(contactPlan({ live: true }));
@@ -3111,13 +3153,13 @@ describe("the グラフ tab", () => {
       }),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Filed because: gate.check (gate 5 「Bob の承認」) — fork-12",
+      "Filed because: gate.check (gate 5 「Bob の承認」) — リーダー (fork-12)",
     );
     fireEvent.click(screen.getByRole("button", { name: /^Open/u }));
     expect(
       document.querySelector(".orchestrator-reading .orchestrator-cause"),
     ).toHaveTextContent(
-      "Filed because: gate.check (gate 5 「Bob の承認」) — fork-12",
+      "Filed because: gate.check (gate 5 「Bob の承認」) — リーダー (fork-12)",
     );
   });
 

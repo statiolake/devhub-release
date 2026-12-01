@@ -137,6 +137,12 @@ export class EditorFiles {
 	private readonly known = new Map<string, string | null>();
 	private watched = new Set<string>();
 	private readonly writing = new Set<string>();
+	/**
+	 * How many writes of DevHub's own each path has had begun: a look that
+	 * began before one (a poll's hash taken just before the write's `cat`)
+	 * saw the file as it was before it, and is not a change.
+	 */
+	private readonly writes = new Map<string, number>();
 	private readonly directories = new Map<string, FSWatcher>();
 	private readonly due = new Map<string, ReturnType<typeof setTimeout>>();
 	private poll: ReturnType<typeof setInterval> | undefined;
@@ -169,6 +175,7 @@ export class EditorFiles {
 	async write(request: FileWriteRequest): Promise<FileWritten> {
 		const { path } = request;
 		this.writing.add(path);
+		this.writes.set(path, (this.writes.get(path) ?? 0) + 1);
 		try {
 			const kind = await this.runtime.stat(path);
 			if (kind === "directory")
@@ -219,6 +226,9 @@ export class EditorFiles {
 		this.watched = new Set(paths);
 		for (const path of [...this.known.keys()])
 			if (!this.watched.has(path)) this.known.delete(path);
+		for (const path of [...this.writes.keys()])
+			if (!this.watched.has(path) && !this.writing.has(path))
+				this.writes.delete(path);
 		if (this.options.local) {
 			const wanted = new Set(paths.map((path) => posix.dirname(path)));
 			for (const [directory, watcher] of this.directories)
@@ -422,13 +432,19 @@ export class EditorFiles {
 
 	/** Look at `path` now, and say it if it is not what was known. */
 	async check(path: string): Promise<void> {
-		if (this.closed || !this.watched.has(path) || this.writing.has(path))
-			return;
+		const writes = this.writes.get(path) ?? 0;
+		// Not while DevHub writes it, nor once a write has begun since this
+		// look did: the next look sees the file as written.
+		const away = () =>
+			this.closed ||
+			!this.watched.has(path) ||
+			this.writing.has(path) ||
+			(this.writes.get(path) ?? 0) !== writes;
+		if (away()) return;
 		// Its hash first, taken where the file is: only a file that changed
 		// is read (on another machine, the whole file over the link).
 		const now = await this.fingerprint(path);
-		if (this.closed || !this.watched.has(path) || this.writing.has(path))
-			return;
+		if (away()) return;
 		const was = this.known.get(path);
 		if (was === undefined) {
 			this.known.set(path, now);
@@ -437,8 +453,7 @@ export class EditorFiles {
 		if (was === now) return;
 		// A watched path is a loaded buffer: it was opened, large or not.
 		const read = await this.look(path, true);
-		if (this.closed || !this.watched.has(path) || this.writing.has(path))
-			return;
+		if (away()) return;
 		await this.know(path, read);
 		this.options.onChange({ path, read });
 	}

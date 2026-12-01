@@ -412,6 +412,13 @@ export function continueAgent(agentId: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.continueAgent, agentId) as Promise<void>;
 }
 
+export function attachContainer(workspaceId: string): Promise<void> {
+	return ipcRenderer.invoke(
+		CHANNELS.attachContainer,
+		workspaceId,
+	) as Promise<void>;
+}
+
 export function openLink(url: string, agentId?: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.openLink, url, agentId) as Promise<void>;
 }

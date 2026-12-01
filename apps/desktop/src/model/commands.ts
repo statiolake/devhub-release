@@ -445,6 +445,10 @@ export type CommandId =
   | "toggle_workspace_managed"
   | "reopen_closed"
   | "open_recently_closed"
+  | "attach_container"
+  | "detach_container"
+  | "reopen_in_container"
+  | "open_container_terminal"
   | "open_issue_picker"
   | "send_agent_action"
   | "swap_split_focus"
@@ -920,6 +924,47 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The Workspace's toolchain in a running container on its machine
+    // (`docs/container-workspaces.md`): the containers that mount its
+    // folder, to choose from. The row menu's Attach Container…. Palette
+    // only: see `PALETTE_ONLY_COMMANDS`.
+    id: "attach_container",
+    label: "Attach Container…",
+    needs: "workspace",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The row menu's Detach Container: the toolchain is the machine again.
+    // Offered only on a Workspace that has one. Palette only.
+    id: "detach_container",
+    label: "Detach Container",
+    needs: "workspace",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The Workspace's dev container from its `devcontainer.json`
+    // (`docs/container-workspaces.md`, "Attaching and creating"): found by
+    // its labels and started, or built after asking. Palette only: the row
+    // cannot tell whether the folder has a definition.
+    id: "reopen_in_container",
+    label: "Reopen in Container",
+    needs: "workspace",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // A window in the Workspace's terminal running the attached
+    // container's shell (`docs/container-workspaces.md`, "Both shells").
+    // Offered only on a Workspace that has a container. Palette only.
+    id: "open_container_terminal",
+    label: "Open Container Terminal",
+    needs: "workspace",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
     // Every colour theme, worn while the cursor is on it; the one chosen is
     // kept for the session only. Palette only: see `PALETTE_ONLY_COMMANDS`.
     id: "preview_color_theme",
@@ -1097,6 +1142,10 @@ export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_restart",
   "orchestrator_clean_restart",
   "toggle_browser_agents",
+  "attach_container",
+  "detach_container",
+  "reopen_in_container",
+  "open_container_terminal",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(
@@ -1111,6 +1160,41 @@ export function commandById(id: string): CommandDefinition | undefined {
 /** Whether a string is an id DevHub owns. The config's whole check. */
 export function isCommandId(id: string): id is CommandId {
   return BY_ID.has(id);
+}
+
+/**
+ * An extension's page as a command (decision 13): `toggle_page:` and the
+ * extension's `owner/repo`. Not in `COMMANDS` (a person's installs make
+ * them), so a chord is bound to one in `[keybindings.chords]` by its text:
+ * the table can say it before the extension is there, and a chord whose
+ * extension has no page does nothing and says so when it is pressed.
+ */
+export type PageCommandId = `toggle_page:${string}`;
+
+const PAGE_COMMAND = /^toggle_page:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/;
+
+export function isPageCommandId(id: string): id is PageCommandId {
+  return PAGE_COMMAND.test(id);
+}
+
+/** The command that shows or hides `repository`'s page. */
+export function pageCommandId(repository: string): PageCommandId {
+  return `toggle_page:${repository}`;
+}
+
+/** The extension a page command is about. */
+export function pageCommandRepository(id: PageCommandId): string {
+  const match = PAGE_COMMAND.exec(id);
+  if (match === null) throw new Error(`${id} is not a page command`);
+  return match[1];
+}
+
+/** What a chord can reach: DevHub's commands and the extensions' pages. */
+export type BoundCommandId = CommandId | PageCommandId;
+
+/** Whether a string is a command a chord can be bound to. */
+export function isBoundCommandId(id: string): id is BoundCommandId {
+  return isCommandId(id) || isPageCommandId(id);
 }
 
 /**
@@ -1129,7 +1213,7 @@ export function isSelectEntryCommand(
 /** One binding, flattened: a key, and the command it reaches. */
 export interface KeyBinding {
   readonly key: ChordKey;
-  readonly commandId: CommandId;
+  readonly commandId: BoundCommandId;
 }
 
 /**
@@ -1224,7 +1308,7 @@ export function checkKeybindings(
     // The empty string is how a key is taken away, so it is not an id and is
     // not checked against the registry.
     if (commandId.length === 0) continue;
-    if (!isCommandId(commandId)) {
+    if (!isBoundCommandId(commandId)) {
       problems.push({ code: "unknown_command", path });
     }
   }
@@ -1266,7 +1350,7 @@ export function resolveBindings(spec: KeybindingsSpec): {
       table.delete(id);
       continue;
     }
-    if (!isCommandId(commandId)) continue;
+    if (!isBoundCommandId(commandId)) continue;
     table.set(id, { key, commandId });
   }
   let prefix: ChordKey;
@@ -1288,7 +1372,7 @@ export function resolveBindings(spec: KeybindingsSpec): {
  */
 export function keysForCommand(
   bindings: readonly KeyBinding[],
-  commandId: CommandId,
+  commandId: BoundCommandId,
 ): readonly ChordKey[] {
   return bindings
     .filter((binding) => binding.commandId === commandId)

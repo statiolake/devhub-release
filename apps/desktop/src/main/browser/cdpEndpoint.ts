@@ -284,9 +284,17 @@ class CdpSession {
 		params: Record<string, unknown>,
 	): Promise<unknown> {
 		const length = typedLength(method, params);
-		const result = await this.browser.control.held(method, () =>
-			session.client.send(method, params, session.child),
-		);
+		const result = await this.browser.control.held(method, async () => {
+			// Playwright's `page.bringToFront()`: the tab in front of DevHub's
+			// browser, as `Target.activateTarget` — never Chromium's own, which
+			// focuses the web contents and so takes the person's keyboard
+			// (`policy.ts`). A frame's session has no front to come to.
+			if (method === "Page.bringToFront" && session.child === undefined) {
+				this.browser.activate(session.tab.id);
+				return {};
+			}
+			return session.client.send(method, params, session.child);
+		});
 		this.browser.audit.record({
 			agentId: this.agentId,
 			road: "cdp",

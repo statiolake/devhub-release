@@ -36,7 +36,7 @@ about and Node's own resolver finds every dependency in every process.
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
 `out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
 in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
-DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs)
+DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs), `out/extensions/` (the pinned bundled extensions)
 travel inside `out/`. `build:binaries`
 (`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, ripgrep, tmux and
 host tools there, from the pinned tools release and ripgrep's own.
@@ -124,7 +124,10 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "rg" / "rg",
 		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
 		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
+		DESKTOP_DIR / "out" / "extension-host" / "host.js",
+		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
 		DESKTOP_DIR / "out" / "host-tools" / "manifest.json",
+		DESKTOP_DIR / "out" / "extensions" / "manifest.json",
 		DESKTOP_DIR / "dist" / "shell" / "index.html",
 	):
 		if not required.exists():
@@ -519,6 +522,12 @@ def main() -> int:
 		fail(
 			f"out/host-tools holds a local tools build ({manifest['localTools']}), not the pinned release\n"
 			"       rebuild without DEVHUB_TOOLS_DIR: pnpm run build:packages"
+		)
+	bundled = json.loads((DESKTOP_DIR / "out" / "extensions" / "manifest.json").read_text())
+	if "localReview" in bundled:
+		fail(
+			f"out/extensions holds a local Review build ({bundled['localReview']}), not the pinned release\n"
+			"       rebuild without --review: pnpm run build:extensions"
 		)
 	version = devhub_version()
 	print(f"    DevHub {version}")

@@ -1177,6 +1177,46 @@ interface WindowView extends View {
 }
 ```
 
+**Scrolling animates** (decision 9, as VS Code's `editor.smoothScrolling`).
+Every scroll the engine asks for (`scrollToViewLine`, `scrollByViewLines`,
+`reveal`: `CTRL-D CTRL-U CTRL-Y <PageUp> <PageDown>`, `zt zz zb z<CR> z. z-`,
+and `gg G` `:{n}` a search `n` or a jump that reveals a line off the window)
+is Monaco's smooth scroll (`ScrollType.Smooth`: 125 ms, ease-out cubic);
+the mouse wheel is Monaco's smooth wheel (a physical wheel's notches,
+`mouseWheelScrollSensitivity` at its default), and a trackpad scrolls as it
+is moved. `H M L` move the cursor and never scroll. Whether anything
+animates is the editor's `smoothScrolling`: the global option
+`scrollanimation` (a DevHub option, default on; Vim's 'smoothscroll' is
+something else), and off whatever it says while the OS asks for reduced
+motion (`prefers-reduced-motion`, followed as it changes); off, every
+scroll lands in the frame it is asked for. The rules:
+
+- **The engine reads the window where it is going.** `visibleViewLines` is
+  the rows at Monaco's *future* scroll top (the animation's target,
+  `viewLayout.getFutureViewport()`), so a key pressed mid-animation computes
+  from where the last command put the window: `CTRL-D CTRL-D` typed quickly
+  lands exactly two half windows down, `H` right after `zt` is the new top.
+  The page's own reads (`<Esc>` after an incsearch going back) use the target
+  too (`ViewGeometry.targetScrollTop`).
+- **A scroll asked for while one runs retargets it** (Monaco's `Scrollable`:
+  a new animation from where the window is drawn to the new target), so a
+  held `CTRL-D` never queues lag behind the keys. The measuring scroll of an
+  off-screen row (above) ends a running animation; it is started again to
+  the same target.
+- **The carets move with the text.** They are decorations on it, drawn in
+  every frame where the text is (the Electron test samples each frame of a
+  `CTRL-D`).
+- **A reveal scrolls as little as it takes**, the window's own rather than
+  Monaco's `revealPosition` (which keeps one row more below, so `L` or `j`
+  onto the last row scrolled a row): only when the row is not on the window
+  with 'scrolloff' rows each side; a reveal of one row is immediate (Monaco's
+  own rule, so `j` held on the last row never trails). Monaco's sticky-scroll
+  option is off: not loaded, it still padded every reveal by five rows.
+- **A big jump** (more than 2.5 windows: `G`, `gg`, `:{n}`, a search far
+  away) animates only its first and last three quarters of a window, the
+  middle skipped, in the same 125 ms (Monaco's, as in VS Code), so a jump of
+  many screens costs a few frames, in a large file too.
+
 **Folding.** The folds are Monaco's indentation folding (`foldingStrategy:
 "indentation"`, `features/folding/register.js` loaded in `monaco/load.ts`,
 no gutter controls: Vim's `foldcolumn=0`). `View` has one addition for it,
@@ -1218,8 +1258,9 @@ a grammar or a language server is added. It also needs
 `self.MonacoEnvironment = { getWorker: () => new EditorWorker() }`. No
 language service workers (ts, json, css, html) are loaded, since language
 features come later through LSP. The page's CSP is
-`default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'`.
-Monaco injects style elements, hence `'unsafe-inline'` for styles only. The
+`default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'`.
+Monaco injects style elements, hence `'unsafe-inline'` for styles only. `data:` fonts are allowed for KaTeX's fonts, which the conversation renderer's
+stylesheet inlines (floats draw hover Markdown with it). The
 CSP goes on `editor.html` as a meta tag, which `served()` already preserves.
 There is no CDN, AMD loader or `@monaco-editor/loader`.
 
@@ -1295,7 +1336,9 @@ host:
 | Either     | Deleted      | `E211: File "name" no longer available`. The buffer is kept and marked modified. `:w` writes it back                                                                                                                                                                                                         |
 | Untitled   | —            | Not watched                                                                                                                                                                                                                                                                                                  |
 
-- **Shell commands** (devhubVim's "Shell commands", on the same machine). The
+- **Shell commands** (devhubVim's "Shell commands"; in the Workspace's
+  toolchain, its container else its machine, and `:machine {cmd}` runs one on
+  the machine instead: `container-workspaces.md`). The
   command runs as `runtime.exec({ argv: [$SHELL, "-c", cmd], cwd: root,
 stdin })`. `ExecRequest` already carries `stdin` and `cancel`:
   - `:{range}!cmd` filters the lines.
@@ -1463,7 +1506,9 @@ and an external change of 50 MB is read, hashed and diffed whole.
 defaults. It also has `ts sw et` (buffer: the model's indent options), `ff`
 and `bomb`, and the window options `wrap`, `number`, `relativenumber`,
 `list`, `cursorline` and `scrolloff`, which map to Monaco options of that
-window's editor. Startup values come from DevHub's config, as an
+window's editor, and the global `scrollanimation` (DevHub's: whether scrolls
+animate, [The view: Monaco](#the-view-monaco)), given to every editor as
+`smoothScrolling`. Startup values come from DevHub's config, as an
 `[editor.options]` table (`model/config.ts`). `[editor] autopairs` (Monaco's
 autoclosing brackets) is off by default, to match Vim (decision 4).
 
@@ -1484,6 +1529,17 @@ line ends) and `bomb` (the file's BOM as it was read, which the page
 provides) are information options (`info`): `:set ff?` shows them, and
 setting them, by `:set` or `[editor.options]`, is refused: the file is
 written back with the line ends and BOM it was read with.
+
+`filetype` (`ft`, buffer, `core/options/filetype.ts`) is the text model's
+language id (`rust`, `plaintext`): the page binds it to the model
+(`OptionStore.bind`, `monaco/languageConfig.ts`), so `:set ft?` reads the
+model's and `:set ft=rust` calls `setModelLanguage`. A file starts with the
+language its name says. An alias names its language (`ft=sh` is `shell`),
+an empty value is plain text, and a name Monaco does not know is refused
+with E474 (Monaco itself would quietly take plain text). It is no
+`[editor.options]` value, and a reload of the file keeps it. Its facts
+(the comment strings) are `CommandContext.language`
+([`editor-extensions.md`](editor-extensions.md) "Language facts").
 
 `:set` (`ex/commands/set.ts`) works over every option the registry defines,
 by name or short name, through `ctx.options` (`OptionsPort`): `name`,
@@ -1593,7 +1649,9 @@ The design's open questions, as the master answered them:
 4. **Auto-pairs** are off by default.
 5. **Encodings**: UTF-8 only in phase 1.
 6. **The LSP completion menu** is decided later; Monaco's suggest widget is
-   fine if it causes no trouble.
+   fine if it causes no trouble. XM's spike found none: it is Monaco's
+   widget, driven by commands (`editor-extensions.md`, "Completion:
+   Monaco's widget, spiked").
 7. **Multi-cursor keys**: `gb` / `gB`, `Cmd+D`, `Cmd+Shift+L`,
    `Cmd+Option+Up/Down` and `Option+click`, as proposed.
 8. **Hot exit**: unsaved buffers survive a restart, with their cursors, and

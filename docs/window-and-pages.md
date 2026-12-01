@@ -140,6 +140,21 @@ listener on a channel nobody was ever going to write to: spellable, silent, and
 indistinguishable from a bug in the modal layer. Now it is unspellable
 anywhere else, and confirmed so on a running instance.
 
+**And main answers DevHub's pages only.** A preload decides what a page can
+spell; it cannot decide who else calls. Electron's `ipcMain` is global, and
+any renderer with `ipcRenderer` reaches every handler on it by name — a
+browser tab's zoom preload has one (measured: code run in that preload's
+world invoked a handler on `ipcMain` and was answered). So no main-process
+file registers on `ipcMain`: every handler goes through `pageIpc()`
+(`main/pageIpc.ts`), one guard that runs before the handler and answers only
+the main frame of a web contents in the default session showing
+`devhub-app://shell/…`. Anything else — a browser tab in its profile's
+session, a frame inside a page, a document of another scheme — is refused: an
+`invoke` rejects, a `send` is dropped, a `sendSync` answers `null`.
+`main/pageIpc.test.ts` reads every main-process source and fails on one that
+reaches `ipcMain` (or Electron's whole module) any other way, or that answers
+a web contents' own `ipc` other than a browser tab's zoom.
+
 **Every page in the window runs after the runtimes, what is on screen
 first.** The window and its child views are built early — the controller is
 built around the window, and it paints while startup goes on — but no page is
@@ -709,7 +724,7 @@ picker. Every command there has an id, a label, a category (`Navigate`, `View`,
 `Category: Label` with the chords actually in effect at its right end, so a
 rebound key reads as the person's own. A command may be palette only — no
 default key — when it already has a gesture elsewhere or is rare:
-`focus_sidebar`, `open_log`, `open_recently_closed`, `preview_color_theme`,
+`focus_sidebar`, `open_log`, `open_recently_closed`, `attach_container`, `detach_container`, `open_container_terminal`, `preview_color_theme`,
 `open_task_manager`, `open_token_manager` and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
 has) are today (`PALETTE_ONLY_COMMANDS`).

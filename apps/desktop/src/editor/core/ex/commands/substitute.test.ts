@@ -15,6 +15,12 @@ import {
   substituteLinePreview,
 } from "./substitute";
 import type { CommandContext } from "../../context";
+import {
+  noFloats,
+  noLanguageFeatures,
+  noPrompts,
+  noSymbolPicker,
+} from "../../languageFeatures";
 import { lastSearch } from "../../search";
 
 function sub(text: string, ex: string, expected: string, options = {}): void {
@@ -232,6 +238,11 @@ describe("'inccommand' preview", () => {
       output: () => undefined,
       error: () => undefined,
       fail: () => undefined,
+      language: { id: "plaintext" },
+      features: noLanguageFeatures,
+      floats: noFloats,
+      symbols: noSymbolPicker,
+      prompts: noPrompts,
     };
     const registry = services.registry;
     const of = (line: string) => substituteLinePreview(ctx, line, registry);

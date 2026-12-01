@@ -1,11 +1,11 @@
 /**
  * DevHub's `quick_text` steps: one short natural-language question to the
  * `quick_text` purpose's profile, as a one-shot CLI run with no session and
- * no tools to speak of — Claude Code's `-p`, Codex's `exec`. Today's one
- * use: which open escalations a person's worded answer touches
- * (`relatedPrompt`), so the `standard` handler is told of those only
- * (`OrchestratorService.answer`). Only an optimisation: any failure, or no
- * `quick_text` profile usable, and every open escalation goes instead.
+ * no tools to speak of — Claude Code's `-p`, Codex's `exec`. Two uses:
+ * summarising a decision for the log, and picking which of many open
+ * escalations a person's worded answer touches (`relatedPrompt`), after the
+ * answer has gone (`OrchestratorService.answer`). Only optimisations: with
+ * no usable `quick_text` profile the step is skipped.
  */
 
 import { execFile } from "node:child_process";

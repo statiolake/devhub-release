@@ -14,7 +14,8 @@
 import type { EditorFileReadWire } from "../../../ipc/contract";
 import { monaco } from "../../monaco/load";
 import { editorOptions, wrappingFor } from "../../monaco/options";
-import { languageForPath, THEME_NAME } from "../controller";
+import { languageForPath } from "../../monaco/languageConfig";
+import { THEME_NAME } from "../../monaco/theme";
 
 /** What the preview shows: a file (absolute), and where in it. */
 export interface PreviewTarget {

@@ -1824,7 +1824,7 @@ export function Sidebar({ snapshot }: SidebarProps) {
     void devhub().openModal({ kind: "agent-rename", agentId: agent.id });
   }, []);
 
-  const { continueAgent, reportFailure } = useSidebar();
+  const { continueAgent, attachContainer, reportFailure } = useSidebar();
   const copyRowLink = useCallback(
     (link: string, markdown: boolean) => {
       void devhub().copyDevhubLink(link, markdown).catch(reportFailure);
@@ -1878,12 +1878,15 @@ export function Sidebar({ snapshot }: SidebarProps) {
           close: closeWorkspaceRow,
           dispatch: dispatchIntent,
           copyLink: copyRowLink,
+          attachContainer: (row) => {
+            attachContainer(row.id);
+          },
           ...menu,
         }),
         at,
       );
     },
-    [closeWorkspaceRow, copyRowLink, dispatchIntent],
+    [attachContainer, closeWorkspaceRow, copyRowLink, dispatchIntent],
   );
 
   const resize = useCallback(

@@ -110,6 +110,7 @@ export function workspaceHolding(
 function useThreadActions(
   places: ThreadPlaces,
   reportFailure: (error: unknown) => void,
+  linkAgentId: string | undefined,
 ): ConversationActions {
   return useMemo(() => {
     const bridge = devhub();
@@ -122,7 +123,7 @@ function useThreadActions(
       saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
       saveSlideImages: (request) => bridge.saveSlideImages(request),
       showContextMenu: (request) => bridge.showContextMenu(request),
-      openLink: (url) => bridge.openLink(url),
+      openLink: (url) => bridge.openLink(url, linkAgentId),
       send: none,
       startEditingPending: none,
       editPending: none,
@@ -167,7 +168,7 @@ function useThreadActions(
       copyText: (text) => bridge.copyText(text),
       reportFailure,
     } satisfies ConversationActions;
-  }, [places, reportFailure]);
+  }, [places, reportFailure, linkAgentId]);
 }
 
 interface RichTextProps {
@@ -178,6 +179,8 @@ interface RichTextProps {
   readonly places?: ThreadPlaces;
   /** Pictures attached to it (`model/escalationAttachments.ts`). */
   readonly attachments?: readonly EscalationAttachment[];
+  /** The Agent its links open beside, in its Workspace's browser. */
+  readonly linkAgentId?: string;
 }
 
 /**
@@ -194,10 +197,11 @@ export const RichText = memo(function RichText({
   cwd,
   places = NO_PLACES,
   attachments = NO_ATTACHMENTS,
+  linkAgentId,
 }: RichTextProps) {
   const reportFailure = useAgentsPart("reportFailure");
   const same = useSamePlaces(places);
-  const actions = useThreadActions(same, reportFailure);
+  const actions = useThreadActions(same, reportFailure, linkAgentId);
   const issueRepository = useMemo(
     () => issueRepositoryOf(same.repository),
     [same.repository],

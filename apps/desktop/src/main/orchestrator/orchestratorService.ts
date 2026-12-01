@@ -160,7 +160,6 @@ import {
 	EventDispatcher,
 	breachWords,
 	shortId,
-	type EventEscalation,
 	eventJson,
 	type EventLogEntry,
 	type OrchestratorEvent,
@@ -169,10 +168,13 @@ import {
 	isHumanInput,
 	needsActionWords,
 	subjectOf,
+	SCREENING_EVENT,
+	screeningIdOf,
 	directAnswerMessage,
 	workerAnswerMessage,
 	releasedWords,
 	type OtherEscalation,
+	relatedMessage,
 	upgradedWords,
 } from "./events.js";
 import {
@@ -417,9 +419,10 @@ export interface OrchestratorServicePorts {
 	 */
 	readonly startQueued?: (task: number, start: QueuedStart) => Promise<string>;
 	/**
-	 * The `quick_text` pre-step of a worded answer: which of `candidates`
-	 * the person's words touch, by id; undefined when it could not tell
-	 * (then every one goes). Absent: never asked.
+	 * The `quick_text` step after a worded answer has gone, when many
+	 * escalations are open: which of `candidates` the person's words touch,
+	 * by id; undefined when it could not tell (then every one goes). Absent:
+	 * never asked.
 	 */
 	readonly relatedEscalations?: (
 		answer: {
@@ -503,18 +506,11 @@ export const SWEEP_INTERVAL_MS = 30_000;
 export const DIRECT_BURST_MS = 30_000;
 
 /**
- * The escalations the person's words to the orchestrator itself name
- * explicitly: `!12`, `devhub:escalation/12`. Nothing else is taken as a
- * reference (a bare `#12` is as likely an Issue).
+ * The most times a worker's escalation is sent to a leader to screen
+ * (`#chaseScreening`) before DevHub passes it to the person itself: a
+ * leader that ended its pass three times with no verdict will not decide.
  */
-export function escalationsNamed(text: string): number[] {
-	const ids = new Set<number>();
-	for (const match of text.matchAll(
-		/(?:(?<![\p{L}\p{N}_!])!|devhub:escalation\/)(\d{1,9})(?!\d)/gu,
-	))
-		ids.add(Number(match[1]));
-	return [...ids];
-}
+export const SCREENING_TRIES = 3;
 
 /** An item, as `status` gives it. */
 export interface StatusItem {
@@ -659,6 +655,13 @@ export const SYNC_WRITES = 10;
 export const SYNC_RETRY_MS = 60 * 60_000;
 /** The longest the readings of an Issue we wrote are set aside, waiting for the write to show. */
 export const SETTLE_MS = 30 * 60_000;
+
+/**
+ * Up to this many other open escalations are listed with an answer as they
+ * are: past it, listing them all costs the handler more than a `quick_text`
+ * run to pick from them (project-items#113).
+ */
+export const LISTED_WITHOUT_NARROWING = 5;
 
 export class OrchestratorService {
 	readonly events: EventDispatcher;
@@ -857,8 +860,7 @@ export class OrchestratorService {
 									: { agentId: failure.agentId }),
 							});
 						},
-						cap: () =>
-							this.#mode.mode === "saving" ? SAVING_FORK_CAP : FORK_CAP,
+						cap: (events) => this.#forkCap(events),
 						pinned: (events) => this.#pinnedEvents(events),
 						// 処理中 holds its deliveries until its agents stop; the
 						// person talking with its agent (direct mode), until
@@ -919,7 +921,7 @@ export class OrchestratorService {
 								event.escalationId,
 								event.contact,
 								(event.answers ?? []).map((one) => one.text).join(" / "),
-								"fork が処理する",
+								"別のリーダーが処理する",
 							);
 						// An instruction too: the main leader acknowledges it 「了解」.
 						else if (event.type === "human.instruction") {
@@ -1920,6 +1922,40 @@ export class OrchestratorService {
 		});
 	}
 
+	/**
+	 * How many handlers may run at once now (saving runs fewer). Saving cuts
+	 * work, never what the master waits on: the person's own words and a
+	 * worker's escalation to screen (on no board until a leader passes it)
+	 * get full's cap in saving too.
+	 */
+	#forkCap(events: readonly OrchestratorEvent[] = []): number {
+		if (this.#mode.mode !== "saving") return FORK_CAP;
+		return events.some(
+			(event) => isHumanInput(event) || screeningIdOf(event) !== undefined,
+		)
+			? FORK_CAP
+			: SAVING_FORK_CAP;
+	}
+
+	/**
+	 * The check queue as the グラフ header counts it: the handlers running of
+	 * their cap, and the deliveries waiting (what 確認待ち N numbers) —
+	 * deliveries, not tasks: one may be about several tasks, or none.
+	 * Absent with no handlers (`fork_deliveries` off): nothing is capped.
+	 */
+	#checkQueue():
+		| { running: number; limit: number; waiting: number }
+		| undefined {
+		if (this.#forks === undefined || !this.ports.settings().fork_deliveries)
+			return undefined;
+		const deliveries = this.#forks.deliveries();
+		return {
+			running: deliveries.running.length,
+			limit: this.#forkCap(),
+			waiting: deliveries.waiting.length + this.events.queued().length,
+		};
+	}
+
 	/** The slot limit now: `max_running`, at most `SAVING_MAX_RUNNING` unless full. */
 	#slotLimit(): number {
 		const max = this.ports.settings().max_running;
@@ -2052,7 +2088,14 @@ export class OrchestratorService {
 			)
 		)
 			return true;
-		return eventTasks(events).some((id) => this.#pinned(id));
+		// A worker's escalation to screen is about its escalation's task.
+		const screened = events.flatMap((event) => {
+			const id = screeningIdOf(event);
+			const task =
+				id === undefined ? undefined : this.#store().escalation(id)?.taskId;
+			return task === undefined ? [] : [task];
+		});
+		return [...eventTasks(events), ...screened].some((id) => this.#pinned(id));
 	}
 
 	/** Tasks whose queued start is being carried out now. */
@@ -2074,13 +2117,10 @@ export class OrchestratorService {
 		// whatever kind of start it is (a new agent, a resume, a send).
 		for (const id of run.startQueue) {
 			if (this.#starting.has(id)) continue;
-			// Off holds every start but a pinned task's.
-			if (this.#mode.mode === "off" && !this.#pinned(id)) continue;
 			const task = this.#store().task(id);
 			const queued = task?.queuedStart;
 			if (task === undefined || queued === undefined) continue;
-			// Not runnable now (a question open, a gate): it waits, 処理待ち.
-			if (this.#factStatus(task, plan) !== "in_progress") continue;
+			if (this.#startHeld(task, plan, run) !== undefined) continue;
 			if (!this.#admit(id, `処理待ちの ${queued.verb}`, run)) continue;
 			this.#starting.add(id);
 			// Admitted: it holds a slot now, so the next reads a new book.
@@ -2126,6 +2166,23 @@ export class OrchestratorService {
 					this.observe();
 				});
 		}
+	}
+
+	/**
+	 * Why task's queued start is not carried out now, in words (the board
+	 * shows it on the task, `queuedStart.held`); undefined: its turn has
+	 * come. The one test `#startQueued` reads: off holds every start but a
+	 * pinned task's; a task not runnable now (a question open, a gate) waits;
+	 * the rest is the one admission (`admitOf`), which names what holds it.
+	 */
+	#startHeld(task: Task, plan: Plan, run: QueueBook): string | undefined {
+		const pinned = this.#pinned(task.id);
+		if (this.#mode.mode === "off" && !pinned)
+			return "the mode is off: only a pinned task's start goes";
+		if (this.#factStatus(task, plan) !== "in_progress")
+			return "not runnable now (a question open, a gate or a task before it)";
+		const admitted = admitOf(run, task.id, pinned);
+		return admitted.ok ? undefined : admitted.why;
 	}
 
 	/**
@@ -3167,17 +3224,119 @@ export class OrchestratorService {
 			{ ...options, ...(replaces === undefined ? {} : { replaces }) },
 		);
 		// A worker's question goes to the router first, never to the board.
-		if (raised.screening !== undefined)
-			this.events.dispatch({
-				type: "custom.escalation_screening",
-				text: injected("screening", {
-					ID: String(raised.id),
-					TITLE: raised.title,
-					TASK: String(raised.taskId),
-					BY: raised.screening.by,
-				}),
-			});
+		if (raised.screening !== undefined) this.#sendScreening(raised);
 		return raised;
+	}
+
+	/** How many times each worker's escalation went to a leader to screen. */
+	readonly #screeningTries = new Map<number, number>();
+	/** Screening lines the router has itself, its turn on them not yet over. */
+	readonly #routedScreening = new Set<number>();
+
+	/** A worker's escalation, sent to the leader to screen (one more try). */
+	#sendScreening(one: Escalation): void {
+		if (one.screening === undefined) return;
+		this.#screeningTries.set(
+			one.id,
+			(this.#screeningTries.get(one.id) ?? 0) + 1,
+		);
+		this.events.dispatch({
+			type: SCREENING_EVENT,
+			text: injected("screening", {
+				ID: String(one.id),
+				TITLE: one.title,
+				TASK: String(one.taskId),
+				BY: one.screening.by,
+			}),
+		});
+	}
+
+	/**
+	 * Every worker's escalation still screening has its line somewhere — the
+	 * dispatcher's queue, a handler's (waiting, running, or failed and held),
+	 * or the router's turn — or it never reaches anyone: its line is lost
+	 * (DevHub restarted: the queues are not kept; it was dropped; a leader
+	 * ended its pass with no verdict) while the escalation stays
+	 * `screening`, off the person's board. Such a one is sent again, logged;
+	 * after `SCREENING_TRIES` sends DevHub passes it to the person itself
+	 * (`#screeningGivenUp`). With no orchestrator it waits for one.
+	 */
+	#chaseScreening(): void {
+		const screening = this.#store()
+			.escalations()
+			.filter((one) => one.screening !== undefined);
+		for (const id of [...this.#screeningTries.keys()])
+			if (!screening.some((one) => one.id === id))
+				this.#screeningTries.delete(id);
+		if (screening.length === 0 || this.orchestratorAgentId === undefined)
+			return;
+		const forks = this.#forks?.deliveries();
+		const live = new Set<number>(this.#routedScreening);
+		for (const event of [
+			...(forks?.running ?? []).flat(),
+			...(forks?.waiting ?? []).flat(),
+			...(forks?.held ?? []).flat(),
+			...this.events.queued(),
+		]) {
+			const id = screeningIdOf(event);
+			if (id !== undefined) live.add(id);
+		}
+		for (const one of screening) {
+			if (live.has(one.id)) continue;
+			const tries = this.#screeningTries.get(one.id) ?? 0;
+			if (tries >= SCREENING_TRIES) {
+				this.#screeningGivenUp(one, tries);
+				continue;
+			}
+			this.ports.log?.(
+				tries === 0
+					? `[devhub] !${String(one.id)} is screening and its line is in no queue (DevHub restarted, or it was dropped): sent to the leader again`
+					: `[devhub] !${String(one.id)} went to the leader ${String(tries)} time(s) and no verdict came (return, answer or release): sent again`,
+			);
+			this.#sendScreening(one);
+		}
+	}
+
+	/**
+	 * A worker's escalation no leader decided in `SCREENING_TRIES` sends:
+	 * DevHub passes it to the person itself, saying why — never left
+	 * screening off the board — and it is a DevHub bug (a board note: a
+	 * bug escalation on its task would take its place).
+	 */
+	#screeningGivenUp(one: Escalation, tries: number): void {
+		const why = `リーダーに ${String(tries)} 回送ったが判断がなかった (return / answer / release のどれもない): DevHub がマスターに直接渡した`;
+		try {
+			this.#store().release(one.id, "devhub", why, this.#now());
+		} catch (error: unknown) {
+			this.ports.log?.(
+				`[devhub] DevHub bug (screening_stalled) !${String(one.id)} could not be passed to the person: ${describeFailure(error)}`,
+			);
+			if (this.#bugNoted.has(`screening_stalled !${String(one.id)}`)) return;
+			this.#bugNoted.add(`screening_stalled !${String(one.id)}`);
+			this.#note({
+				type: "devhub.bug",
+				line: `[devhub.bug] DevHub の不具合: !${String(one.id)} はリーダーの確認で ${String(tries)} 回止まり、マスターにも渡せなかった: ${describeFailure(error)}`,
+				event: {
+					type: "devhub.bug",
+					kind: "screening_stalled",
+					subject: `!${String(one.id)}`,
+				},
+			});
+			return;
+		}
+		this.#screeningTries.delete(one.id);
+		this.ports.log?.(
+			`[devhub] DevHub bug (screening_stalled) !${String(one.id)}: ${String(tries)} sends to the leader and no verdict: passed to the person`,
+		);
+		this.#note({
+			type: "devhub.bug",
+			line: `[devhub.bug] DevHub の不具合: !${String(one.id)} 「${one.title}」 はリーダーが ${String(tries)} 回判断しなかったので、マスターに直接渡した`,
+			event: {
+				type: "devhub.bug",
+				kind: "screening_stalled",
+				subject: `!${String(one.id)}`,
+			},
+		});
 	}
 
 	/** `orchestrator forks stop`: a running handler stopped. */
@@ -3341,6 +3500,10 @@ export class OrchestratorService {
 	 */
 	#routed(events: readonly OrchestratorEvent[]): void {
 		this.#routerEvents = events;
+		for (const event of events) {
+			const id = screeningIdOf(event);
+			if (id !== undefined) this.#routedScreening.add(id);
+		}
 		for (const id of eventTasks(events))
 			this.#routerHandles.set(id, {
 				events: events.filter((event) => eventTasks([event]).includes(id)),
@@ -3417,8 +3580,11 @@ export class OrchestratorService {
 		const turn = this.#routerTurn;
 		if (turn !== undefined) {
 			if (working) turn.sawWorking = true;
-			else if (turn.sawWorking || router === undefined)
+			else if (turn.sawWorking || router === undefined) {
 				this.#routerTurn = undefined;
+				// Its turn on them is over: decided, or `#chaseScreening` sends them again.
+				this.#routedScreening.clear();
+			}
 		}
 		if (this.#routerHandles.size === 0) return;
 		const ended: OrchestratorEvent[] = [];
@@ -3570,11 +3736,42 @@ export class OrchestratorService {
 	 * `human.answered`, with what moved when it had. An answer to one
 	 * already closed changes nothing and tells nothing
 	 * (`escalationRules.ts`).
+	 *
+	 * Closing it, recording the decision and telling who acts on it are one
+	 * synchronous step: nothing is awaited once it is closed, so a restart
+	 * cannot lose the answer, and one `transaction`, so the store's listeners
+	 * (the invariant's `task.needs_handling`) first look once the answer is
+	 * recorded and on its way — never at a question closed with no answer.
 	 */
 	async answer(id: number, markdown: string): Promise<Escalation> {
-		const { escalation: answered, outcome } = await this.#answerIn(
+		const heads = await this.#premiseHeads(id);
+		const { escalation, told, narrow } = this.#store().transaction(() =>
+			this.#answerNow(id, markdown, heads),
+		);
+		if (told) this.observe();
+		// Not awaited: the answer is closed, recorded and sent already.
+		if (narrow !== undefined) void this.#sendRelated(escalation, narrow);
+		return escalation;
+	}
+
+	/** `answer` once the premise is read. `told`: somebody was sent it. */
+	#answerNow(
+		id: number,
+		markdown: string,
+		heads: Readonly<Record<string, string>>,
+	): {
+		readonly escalation: Escalation;
+		readonly told: boolean;
+		/** The related ones are to be picked and sent after it. */
+		readonly narrow?: {
+			readonly text: string;
+			readonly candidates: readonly OtherEscalation[];
+		};
+	} {
+		const { escalation: answered, outcome } = this.#answerIn(
 			id,
 			markdown,
+			heads,
 		);
 		// DevHub withdrew it a moment before (the window had not caught up):
 		// the person's words still go, once, with what moved.
@@ -3582,7 +3779,8 @@ export class OrchestratorService {
 			outcome.kind === "unchanged" &&
 			withdrawnMoved(answered) &&
 			!this.#answeredLate.has(id);
-		if (outcome.kind === "unchanged" && !late) return answered;
+		if (outcome.kind === "unchanged" && !late)
+			return { escalation: answered, told: false };
 		if (late) this.#answeredLate.add(id);
 		const task = this.#store().task(answered.taskId);
 		const moved =
@@ -3618,7 +3816,7 @@ export class OrchestratorService {
 				answered.answer?.markdown ?? markdown,
 				"DevHub が失敗したことをやり直す",
 			);
-			return answered;
+			return { escalation: answered, told: false };
 		}
 		const direct =
 			!leftDirect &&
@@ -3640,10 +3838,16 @@ export class OrchestratorService {
 			answered.review !== true &&
 			answered.agentId !== undefined &&
 			names.has(answered.agentId);
-		const others =
-			direct || toWorker
-				? undefined
-				: await this.#otherEscalations(answered, markdown);
+		const open =
+			direct || toWorker ? undefined : this.#otherEscalations(answered);
+		const narrow =
+			open !== undefined && this.#narrows(open)
+				? {
+						text: answered.answer?.markdown ?? markdown,
+						candidates: open,
+					}
+				: undefined;
+		const others = narrow === undefined ? open : undefined;
 		const event: Extract<OrchestratorEvent, { type: "human.answered" }> = {
 			type: "human.answered",
 			task: {
@@ -3689,11 +3893,12 @@ export class OrchestratorService {
 					}
 				: {}),
 			...(others === undefined ? {} : { others }),
+			...(narrow === undefined ? {} : { othersFollow: true as const }),
 		};
 		if (toWorker) {
 			// The person and the worker talk directly: the words go to the worker
 			// as typed. The router is only told, as it is of a fork's work
-			// (`[fork] …`): a record, it answers 「了解」. The decision log keeps it.
+			// (`[リーダー] …`): a record, it answers 「了解」. The decision log keeps it.
 			this.#decideFrom(event);
 			this.#deliver(answered.agentId!, workerAnswerMessage(event));
 			this.#copyAnswer(
@@ -3732,14 +3937,17 @@ export class OrchestratorService {
 				`[devhub] !${String(answered.id)} answered with its recommendation: sent to ${answered.agentId!} directly, no handler; the router told`,
 			);
 		} else this.events.dispatch(event);
-		this.observe();
-		return answered;
+		return {
+			escalation: answered,
+			told: true,
+			...(narrow === undefined ? {} : { narrow }),
+		};
 	}
 
 	/**
 	 * The main leader is told every answer of the person's, whoever it went
 	 * to (`where`: to whom, and who acts on it), as a fork's work is
-	 * (`[fork] !N: …` under `fork_summaries`): a record, answered 「了解」.
+	 * (`[リーダー] !N: …` under `fork_summaries`): a record, answered 「了解」.
 	 * Not when it is the answer's addressee itself (its own 「DevHub への要望:」),
 	 * nor when the answer went to it as the delivery (no fork took it).
 	 * Nothing of it goes to the decision log beyond what the answer does.
@@ -3768,34 +3976,40 @@ export class OrchestratorService {
 	 * gone (only ids below the counter were ever given), refused as closed —
 	 * a duplicate or late answer changes nothing.
 	 */
-	async #answerIn(
+	#answerIn(
 		id: number,
 		markdown: string,
-	): Promise<{
+		heads: Readonly<Record<string, string>>,
+	): {
 		readonly escalation: Escalation;
 		readonly outcome: AnswerOutcome;
-	}> {
-		const asked = this.#store().escalation(id);
-		if (asked === undefined) {
+	} {
+		if (this.#store().escalation(id) === undefined) {
 			const closed = this.#store().requireEscalation(id);
 			return {
 				escalation: closed,
 				outcome: { kind: "unchanged", state: escalationState(closed) },
 			};
 		}
-		const branches = Object.keys(asked.premise?.branches ?? {});
-		const heads: Readonly<Record<string, string>> =
-			branches.length === 0 || this.ports.branchHeads === undefined
-				? {}
-				: await this.ports
-						.branchHeads(asked.taskId, branches)
-						.catch(() => ({}));
 		return this.#store().answer(
 			id,
 			markdown,
 			this.#now(),
 			(name) => heads[name],
 		);
+	}
+
+	/** The branch heads `id`'s premise names, read now; none for a closed one. */
+	async #premiseHeads(id: number): Promise<Readonly<Record<string, string>>> {
+		const asked = this.#store().escalation(id);
+		const branches = Object.keys(asked?.premise?.branches ?? {});
+		if (
+			asked === undefined ||
+			branches.length === 0 ||
+			this.ports.branchHeads === undefined
+		)
+			return {};
+		return this.ports.branchHeads(asked.taskId, branches).catch(() => ({}));
 	}
 
 	/**
@@ -3839,13 +4053,7 @@ export class OrchestratorService {
 			throw new EscalationError(
 				"--reason is required: why, citing the person's answer or the decision it rests on (decisions search).",
 			);
-		const branches = Object.keys(asked.premise?.branches ?? {});
-		const heads: Readonly<Record<string, string>> =
-			branches.length === 0 || this.ports.branchHeads === undefined
-				? {}
-				: await this.ports
-						.branchHeads(asked.taskId, branches)
-						.catch(() => ({}));
+		const heads = await this.#premiseHeads(id);
 		const kind = by.agentId === this.orchestratorAgentId ? "router" : "handler";
 		const undo = asked.recommendation?.undo;
 		const { escalation: answered, outcome } = this.#store().answer(
@@ -3898,33 +4106,66 @@ export class OrchestratorService {
 	readonly #releasedForReview: string[] = [];
 
 	/**
-	 * The open escalations other than `answered` an answer's handler is told
-	 * of: those a `quick_text` pass (`relatedEscalations`) picks as touched
-	 * by the person's words, or every one without it — the pass is only an
-	 * optimisation, so it is skipped when `quick_text` is unset (never on its
-	 * fallbacks) or fails.
+	 * The open escalations other than `answered`: what an answer's handler is
+	 * told of, to apply the same decision to.
 	 */
-	async #otherEscalations(
+	#otherEscalations(
 		answered: Escalation,
-		markdown: string,
-	): Promise<readonly OtherEscalation[] | undefined> {
+	): readonly OtherEscalation[] | undefined {
 		const all = this.#store()
 			.escalations()
 			.filter((one) => one.id !== answered.id && isOpen(one))
 			.map((one) => ({ id: one.id, taskId: one.taskId, title: one.title }));
-		if (all.length === 0) return undefined;
-		const ask = this.ports.relatedEscalations;
-		if (
-			ask === undefined ||
-			(this.ports.settings().purposes.quick_text ?? []).length === 0
-		)
-			return all;
-		const picked = await ask(
-			{ id: answered.id, title: answered.title, text: markdown },
-			all,
+		return all.length === 0 ? undefined : all;
+	}
+
+	/**
+	 * Whether `open` is too many to list as it is, and a `quick_text` profile
+	 * can pick from them. Never on its fallbacks.
+	 */
+	#narrows(open: readonly OtherEscalation[]): boolean {
+		return (
+			open.length > LISTED_WITHOUT_NARROWING &&
+			this.orchestratorAgentId !== undefined &&
+			this.ports.relatedEscalations !== undefined &&
+			(this.ports.settings().purposes.quick_text ?? []).length > 0
+		);
+	}
+
+	/**
+	 * Pick the open escalations the answer to `answered` touches and send
+	 * them after it: to its handler, else the router. None: nothing is sent.
+	 * The pick failing: every one.
+	 */
+	async #sendRelated(
+		answered: Escalation,
+		{
+			text,
+			candidates,
+		}: {
+			readonly text: string;
+			readonly candidates: readonly OtherEscalation[];
+		},
+	): Promise<void> {
+		const picked = await this.ports.relatedEscalations!(
+			{ id: answered.id, title: answered.title, text },
+			candidates,
 		).catch(() => undefined);
-		if (picked === undefined) return all;
-		return all.filter((one) => picked.includes(one.id));
+		// Closed while it was being picked: nothing to say of it.
+		const open = new Set(
+			this.#store()
+				.escalations()
+				.filter(isOpen)
+				.map((one) => one.id),
+		);
+		const related = candidates.filter(
+			(one) => open.has(one.id) && (picked?.includes(one.id) ?? true),
+		);
+		const router = this.orchestratorAgentId;
+		if (related.length === 0) return;
+		const message = relatedMessage(answered.id, related);
+		if (this.#forks?.followUp(answered.id, message) === true) return;
+		if (router !== undefined) this.#deliver(router, message);
 	}
 
 	/**
@@ -4180,8 +4421,7 @@ export class OrchestratorService {
 	}
 
 	#startedWorking(agent: LiveAgent, byPerson: boolean, now: number): void {
-		// The person's words to the orchestrator: only the questions they
-		// name are closed (`escalationsNamed`); nothing is told.
+		// The person's words to the orchestrator: logged, nothing closed or told.
 		if (agent.id === this.#store().orchestratorAgentId) {
 			if (byPerson) this.#gatherDirect(agent.id, now);
 			return;
@@ -4210,7 +4450,7 @@ export class OrchestratorService {
 	#gatherDirect(agentId: string, now: number): void {
 		const setTimer = this.ports.setTimer;
 		if (setTimer === undefined) {
-			void this.#tellDirect(agentId, now, undefined);
+			void this.#tellDirect(agentId, undefined);
 			return;
 		}
 		const burst = this.#bursts.get(agentId) ?? {
@@ -4229,7 +4469,7 @@ export class OrchestratorService {
 		burst.timer = setTimer(wait, () => {
 			if (this.#bursts.get(agentId) !== burst) return;
 			this.#bursts.delete(agentId);
-			void this.#tellDirect(agentId, burst.firstAt, burst.first);
+			void this.#tellDirect(agentId, burst.first);
 		});
 	}
 
@@ -4240,7 +4480,6 @@ export class OrchestratorService {
 	 */
 	async #tellDirect(
 		agentId: string,
-		sentAt: number,
 		first: Promise<string | undefined> | undefined,
 	): Promise<void> {
 		const from = await first;
@@ -4263,8 +4502,8 @@ export class OrchestratorService {
 			.filter((text) => text.trim().length > 0);
 		const since = messages.find((one) => one.since !== undefined)?.since;
 		if (agentId === this.#store().orchestratorAgentId) {
-			const named = new Set(texts.flatMap(escalationsNamed));
-			// The master's words to the leader: an instruction.
+			// The master's words to the leader: an instruction. Naming `!N` in
+			// them closes nothing: a question ends by an answer or a withdrawal.
 			if (texts.length > 0)
 				this.#decide(
 					{
@@ -4274,11 +4513,6 @@ export class OrchestratorService {
 					},
 					{},
 				);
-			const ids = this.#store()
-				.escalations()
-				.filter((one) => named.has(one.id) && isOpen(one))
-				.map((one) => one.id);
-			this.#closeDirectly(ids, agentId, sentAt, texts, since);
 			return;
 		}
 		const live = this.ports.agents().find((one) => one.id === agentId);
@@ -4311,53 +4545,6 @@ export class OrchestratorService {
 			this.ports.log?.(
 				`[devhub] the person talked to agent=${short} outside direct mode${since === undefined ? "" : ` (since ${since})`}`,
 			);
-	}
-
-	/**
-	 * Close escalations `ids` as settled by the person directly
-	 * (`resolveEscalation`: answered, with their words to `agentId`, never
-	 * withdrawn); each's task goes 処理中, as an answer leaves it. Their
-	 * words unread, the answer says where to read them. The ones closed.
-	 */
-	#closeDirectly(
-		ids: readonly number[],
-		agentId: string,
-		sentAt: number,
-		texts: readonly string[],
-		since: string | undefined,
-	): EventEscalation[] {
-		const agent = shortId(agentId);
-		const words =
-			texts.length > 0
-				? texts.join("\n\n")
-				: `(マスターが agent=${agent} に直接話しかけました。言葉は devhub --tell agent read ${agent}${since === undefined ? "" : ` --since ${since}`} で読む)`;
-		const closed: EventEscalation[] = [];
-		for (const id of ids) {
-			try {
-				const one = this.#store().resolve(
-					id,
-					{
-						words,
-						agentId,
-						sentAt,
-						note: "マスターの直接の会話で閉じた (古くなった前提)",
-					},
-					this.#now(),
-				);
-				closed.push({ id: one.id, title: one.title });
-			} catch {
-				// Closed meanwhile (answered in the window, withdrawn): as it is.
-			}
-		}
-		if (closed.length > 0) {
-			const orchestrator = this.orchestratorAgentId;
-			// Told in the message itself: not owed to `agent wait --any`.
-			if (orchestrator !== undefined)
-				for (const one of closed)
-					this.ports.acknowledged?.(orchestrator, one.id);
-			this.publish();
-		}
-		return closed;
 	}
 
 	// --- live state ------------------------------------------------------------
@@ -4403,6 +4590,8 @@ export class OrchestratorService {
 		this.#startQueued();
 		this.#watchOverrun();
 		this.#schedule(now);
+		// A worker's escalation never sits screening with its line lost.
+		this.#chaseScreening();
 		// The orchestrator's status may have moved: what waits for it may go.
 		this.events.flush();
 		this.#watchRouterHandles(this.#agents());
@@ -5098,9 +5287,8 @@ export class OrchestratorService {
 		// A worker's escalation held for the router: its line is about its task.
 		const screened = (events: readonly OrchestratorEvent[]) =>
 			events.flatMap((event) => {
-				if (event.type !== "custom.escalation_screening") return [];
-				const id = /(?<![\p{L}\p{N}_])!(\d+)/u.exec(event.text)?.[1];
-				const task = id === undefined ? undefined : screening.get(Number(id));
+				const id = screeningIdOf(event);
+				const task = id === undefined ? undefined : screening.get(id);
 				return task === undefined ? [] : [task];
 			});
 		const about = (events: readonly OrchestratorEvent[]) => [
@@ -5128,8 +5316,9 @@ export class OrchestratorService {
 		waiting.forEach((events, at) => {
 			for (const id of about(events)) if (!order.has(id)) order.set(id, at + 1);
 		});
-		// Held for the router and no longer a line in the queue (its handler
-		// has read it and not decided): still waiting for it, at the back.
+		// Held for the router and its line in no queue for a moment (its
+		// handler ended with no verdict, or no orchestrator runs): at the
+		// back until `#chaseScreening` sends it again.
 		for (const task of screening.values())
 			if (!handling.has(task) && !order.has(task))
 				order.set(task, waiting.length + 1 + order.size);
@@ -6533,6 +6722,11 @@ export class OrchestratorService {
 							...(task.queuedStart.prompt === undefined
 								? {}
 								: { prompt: task.queuedStart.prompt }),
+							...(() => {
+								if (task.done !== undefined) return {};
+								const held = this.#startHeld(task, moment.plan, moment.book);
+								return held === undefined ? {} : { held };
+							})(),
 						},
 					}),
 			...(task.pinned === true ? { pinned: true as const } : {}),
@@ -6939,7 +7133,9 @@ export class OrchestratorService {
 				run: (() => {
 					// The header's counts: the book's lists, nothing counted here.
 					const run = moment.book;
+					const checks = this.#checkQueue();
 					return {
+						...(checks === undefined ? {} : { checks }),
 						running: run.running,
 						queue: run.queue,
 						limit: run.limit,

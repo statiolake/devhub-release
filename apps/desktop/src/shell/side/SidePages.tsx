@@ -1,0 +1,143 @@
+/**
+ * A right area's extension tabs (`page.placement: "side"`, XT6): each side
+ * page of the configured extensions (`SideWire.pages`) is a tab after
+ * DevHub's, with its title, its badge (`page.setBadge`) and its `Cmd+Q`
+ * chord (main binds it, `main/shell/chords.ts`). The pages are drawn here,
+ * by the Editor's renderer (`editor/page/extensionPage`), on this area's own
+ * port to the UI host's broker (`startSidePages`): every side page is open
+ * while the area is (its badge is seen on the strip), shown while its tab is
+ * in front.
+ *
+ * Keys: the page's, all of them but `Cmd+Q` chords (main's) — there is no
+ * Editor around it, so `CTRL-W`, `:` and `q` are free for its actions.
+ * They are taken in the capture phase, so a view's Monaco (XT9), which a
+ * click focuses, never hears one; a `PAGE_INPUT` field keeps its own.
+ */
+
+import { useEffect, useReducer, useRef, useSyncExternalStore } from "react";
+import type { SidePageWire } from "../../ipc/contract";
+import {
+  EXTENSION_HOST_PORT_MESSAGE,
+  RpcPeer,
+  type ExtensionHostEndWire,
+} from "../../ipc/extensionHost";
+import { channelOfMessagePort } from "../../editor/page/hosts";
+import { readKey } from "../../editor/monaco/keys";
+import { PAGE_INPUT } from "../../editor/page/extensionPage/List";
+import { ExtensionPageView } from "../../editor/page/extensionPage/Page";
+import {
+  PageSurface,
+  type ExtensionPage,
+} from "../../editor/page/extensionPage/surface";
+import { devhub } from "./client";
+
+let surface: PageSurface | undefined;
+
+/** The area's surface: made, and its port asked for, on first use. */
+export function sideSurface(): PageSurface {
+  if (surface !== undefined) return surface;
+  const made = new PageSurface({ placement: "side" });
+  made.ask = (request) => devhub().askPage(request);
+  made.writeClipboard = (text) => devhub().writeClipboard(text);
+  // The Editor's theme and font, which a page's `codeView` and `diffView`
+  // wear (XT9): Monaco is loaded with it, only once an area has a side page.
+  devhub().onEditorTheme((wire) => {
+    void import("../../editor/monaco/theme").then(({ wearEditorTheme }) => {
+      wearEditorTheme(wire, document);
+    });
+  });
+  surface = made;
+  let newest = 0;
+  window.addEventListener("message", (event: MessageEvent) => {
+    const data = event.data as {
+      readonly type?: unknown;
+      readonly end?: ExtensionHostEndWire;
+    } | null;
+    if (event.source !== window || data?.type !== EXTENSION_HOST_PORT_MESSAGE)
+      return;
+    const port = event.ports[0];
+    if (port === undefined || data.end === undefined) {
+      throw new Error("side page: the UI host's end came without its port");
+    }
+    // Crossed a newer end on the way: never used.
+    if (data.end.generation <= newest) {
+      port.close();
+      return;
+    }
+    newest = data.end.generation;
+    made.connect(
+      new RpcPeer(channelOfMessagePort(port), {
+        name: "the UI host",
+        anomaly: (text) => {
+          console.error(`[devhub] the right area's pages: ${text}`);
+        },
+      }),
+    );
+  });
+  devhub().startSidePages();
+  return made;
+}
+
+/** Every side page open, as the area's configuration says; drawn again once they are. */
+export function useSidePages(pages: readonly SidePageWire[]): void {
+  const wanted = pages.map((one) => one.repository).join("\n");
+  const [, opened] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    // No side page, no port: the UI host is not started for an area alone.
+    if (wanted === "" && surface === undefined) return;
+    const s = sideSurface();
+    const keep = new Set(wanted === "" ? [] : wanted.split("\n"));
+    for (const repository of keep) s.open(repository, repository);
+    for (const id of [...s.pages.keys()]) {
+      if (!keep.has(id)) s.close(id);
+    }
+    opened();
+  }, [wanted]);
+}
+
+/** A side page's badge, as its part last set it. */
+export function useBadge(repository: string): number | string | undefined {
+  const page = sideSurface().pages.get(repository);
+  return useSyncExternalStore(
+    (listener) => page?.subscribe(listener) ?? (() => undefined),
+    () => page?.badge,
+  );
+}
+
+/** The page in front: drawn, shown, and given the keys. */
+export function SidePage({ wire }: { readonly wire: SidePageWire }) {
+  const page: ExtensionPage | undefined = sideSurface().pages.get(
+    wire.repository,
+  );
+  const host = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (page === undefined) return;
+    page.setShown(true);
+    host.current?.focus();
+    return () => {
+      page.setShown(false);
+    };
+  }, [page]);
+  if (page === undefined) return null;
+  return (
+    <div
+      ref={host}
+      className="side-page"
+      tabIndex={0}
+      onKeyDownCapture={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.classList.contains(PAGE_INPUT)
+        )
+          return;
+        const read = readKey(event.nativeEvent, false);
+        if (read.kind !== "key") return;
+        event.preventDefault();
+        event.stopPropagation();
+        page.key(read.key);
+      }}
+    >
+      <ExtensionPageView page={page} title={wire.title} keys />
+    </div>
+  );
+}

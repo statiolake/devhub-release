@@ -24,11 +24,15 @@ function contextFor(key: string): {
       path.push(
         parts[0] === "themes"
           ? "T"
-          : parts[0] === "agent_actions"
-            ? index === 1
-              ? "always"
-              : "send_ok"
-            : "timer.review_plan",
+          : parts[0] === "editor"
+            ? "ls"
+            : parts[0] === "extensions"
+              ? "o/r"
+              : parts[0] === "agent_actions"
+                ? index === 1
+                  ? "always"
+                  : "send_ok"
+                : "timer.review_plan",
       );
       continue;
     }
@@ -45,6 +49,9 @@ function contextFor(key: string): {
       foreground: "#ffffff",
       palette: Array.from({ length: 16 }, () => "#808080"),
     };
+  else if (key.startsWith("editor.language_servers."))
+    base = { command: ["ls"], languages: ["rust"] };
+  else if (key.startsWith("extensions.")) base = { version: "v1" };
   else if (key.startsWith("agent_profiles[]."))
     base = { id: "p", kind: "claude", display_name: "P" };
   else if (key.startsWith("workspace_sources[]."))
@@ -88,6 +95,9 @@ function documentWith(key: string, example: string): Record<string, unknown> {
 function normalized(prefix: string): string {
   const plain = prefix.replace(/\[\d+\]/gu, "[]");
   if (plain.startsWith("themes.")) return "themes.*";
+  if (plain.startsWith("editor.language_servers."))
+    return "editor.language_servers.*";
+  if (plain.startsWith("extensions.")) return "extensions.*";
   if (plain.startsWith("agent_actions.") && plain.split(".").length === 3)
     return "agent_actions.*.*";
   return plain;

@@ -19,6 +19,7 @@
  */
 
 import { electron } from "../electron.js";
+import { pageIpc } from "../pageIpc.js";
 import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./shellWindow.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
@@ -175,7 +176,7 @@ export async function killFromTaskManager(pid: number): Promise<boolean> {
 }
 
 function registerIpc(): void {
-	const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+	const handle = pageIpc().handle;
 	handle(TASK_MANAGER_CHANNELS.snapshot, async () => {
 		last = await requireHost().snapshot();
 		return last;

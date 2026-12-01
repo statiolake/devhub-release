@@ -49,11 +49,22 @@ export interface ListContent {
   readonly from?: WindowId;
 }
 
+/**
+ * An extension's page shown as a buffer (`kind: "page"`, XT6): the extension
+ * by its repository and the page's title (the manifest's, kept so `:ls` and
+ * a restart name it before the part answers). Its `ui` part draws it.
+ */
+export interface PageContent {
+  readonly extension: string;
+  readonly title: string;
+}
+
 export interface BufferEntry {
   readonly number: BufferNumber;
   /**
    * `list`: a buffer of no file whose text is made with it (`ListContent`),
-   * read-only, shown by its title.
+   * read-only, shown by its title. `page`: an extension's page
+   * (`PageContent`), read-only, drawn by its `ui` part, not by Monaco.
    */
   readonly kind: "file" | "untitled" | "page" | "list";
   /** A file's absolute path on the Workspace's machine, normalised (`normalisePath`). */
@@ -76,6 +87,8 @@ export interface BufferEntry {
   readonly lastCursor?: Pos;
   /** A list's title, text and window (`kind: "list"` alone). */
   readonly list?: ListContent;
+  /** The extension and title of a page (`kind: "page"` alone). */
+  readonly page?: PageContent;
 }
 
 export interface TabPage {
@@ -360,6 +373,7 @@ export function normalisePath(root: string, path: string): string {
 /** The name `:ls` shows and `:b {name}` matches: a file relative to the root when it is under it. */
 export function bufferName(session: Session, entry: BufferEntry): string {
   if (entry.list !== undefined) return entry.list.title;
+  if (entry.page !== undefined) return entry.page.title;
   if (entry.path === undefined) return NO_NAME;
   const root = normalisePath("/", session.root);
   const prefix = root === "/" ? "/" : `${root}/`;

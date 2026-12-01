@@ -15,7 +15,9 @@
  * It is also a `StreamRunner` (`terminal/streamRun.ts`): the long-lived
  * streams `openByteStream` starts — a remote Agent's journal over `ssh -T`
  * — are its children too. A stream handed a sink (a port to the process that
- * reads it) never sends main a byte; one without sends its chunks here.
+ * reads it), a source (one that writes its stdin) or a link (numbered ports
+ * framed over both) has those ports transferred with it and never sends main
+ * a byte of them; one without a sink or a link sends its chunks here.
  *
  * **When the host is gone.** A host that exits fails the runs it held, the
  * way a child that died would (a `spawn-error`, so `runBounded` reports a
@@ -30,10 +32,10 @@ import { electron } from "../electron.js";
 import { APP_ROOT } from "../shell/appRoot.js";
 import {
 	RUN_STREAM_HERE,
+	type StreamEnds,
 	type StreamExit,
 	type StreamRun,
 	type StreamRunner,
-	type StreamSink,
 	type StreamSpawn,
 } from "../terminal/streamRun.js";
 import {
@@ -43,15 +45,20 @@ import {
 	type ChildRun,
 	type ChildRunner,
 } from "../terminal/childRun.js";
-import type { FromHost, ToHost } from "./protocol.js";
+import {
+	streamTransferOf,
+	type FromHost,
+	type ToHost,
+	type TransferredPort,
+} from "./protocol.js";
 
 const MAX_RESTARTS = 3;
 const RESTART_WINDOW_MS = 60_000;
 
 /** What the client needs of a utility process; Electron's, in DevHub. */
 export interface HostProcess {
-	/** `transfer`: a stream's sink, which goes to the host with it. */
-	postMessage(message: ToHost, transfer?: readonly StreamSink[]): void;
+	/** `transfer`: a stream's ports, which go to the host with it. */
+	postMessage(message: ToHost, transfer?: readonly TransferredPort[]): void;
 	onMessage(listener: (message: FromHost) => void): void;
 	onExit(listener: (code: number) => void): void;
 	kill(): void;
@@ -226,8 +233,9 @@ export function processHostRunner(
 				},
 			};
 		},
-		open(spawn: StreamSpawn, sink?: StreamSink): StreamRun {
-			if (disposed || gaveUp) return RUN_STREAM_HERE.open(spawn, sink);
+		open(spawn: StreamSpawn, ends: StreamEnds): StreamRun {
+			if (disposed || gaveUp) return RUN_STREAM_HERE.open(spawn, ends);
+			const reading = ends.sink === undefined && ends.link === undefined;
 			const id = nextId++;
 			let settle: (exit: StreamExit) => void = () => undefined;
 			const exit = new Promise<StreamExit>((resolve) => {
@@ -249,21 +257,32 @@ export function processHostRunner(
 					ping();
 					settle(ending);
 				},
-				chunk:
-					sink === undefined
-						? (chunk) => {
-								queued.push(chunk);
-								ping();
-							}
-						: undefined,
+				chunk: reading
+					? (chunk) => {
+							queued.push(chunk);
+							ping();
+						}
+					: undefined,
 			});
 			const target = hostNow();
-			target.postMessage(
-				{ type: "stream", id, spawn: { ...spawn, env: plainEnv(spawn.env) } },
-				sink === undefined ? undefined : [sink],
-			);
+			const { ports, transfer } = streamTransferOf(ends);
+			try {
+				target.postMessage(
+					{
+						type: "stream",
+						id,
+						spawn: { ...spawn, env: plainEnv(spawn.env) },
+						ports,
+					},
+					transfer.length === 0 ? undefined : transfer,
+				);
+			} catch (failure: unknown) {
+				// Never sent (a port that cannot be transferred): nothing to wait for.
+				streams.delete(id);
+				throw failure;
+			}
 			async function* read(): AsyncGenerator<Uint8Array> {
-				if (sink !== undefined) return;
+				if (!reading) return;
 				for (;;) {
 					const chunk = queued.shift();
 					if (chunk !== undefined) {

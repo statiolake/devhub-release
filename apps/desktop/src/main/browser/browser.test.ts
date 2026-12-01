@@ -61,6 +61,11 @@ describe("what an Agent may send a page", () => {
 		}
 	});
 
+	it("never lets Chromium bring a page to the front: it focuses the web contents, taking the person's keyboard", () => {
+		// The CDP endpoint answers it as DevHub's tab in front; nothing sends it on.
+		expect(pageMethodAllowed("Page.bringToFront")).toBe(false);
+	});
+
 	it("allows what acts inside the page, and the auto-attach that follows its own frames", () => {
 		for (const method of [
 			"Runtime.evaluate",
@@ -132,6 +137,42 @@ describe("what an Agent may send a page", () => {
 			gated.send("Runtime.evaluate", { expression: "2" }),
 		).rejects.toBeInstanceOf(GateClosed);
 		expect(sent).toEqual(["Runtime.evaluate", "Runtime.evaluate"]);
+	});
+
+	it("turns focus emulation on with every attachment, whichever road attached it", async () => {
+		const sent: { method: string; params: unknown }[] = [];
+		let attached = false;
+		const mux = new DebuggerMux({
+			debugger: {
+				attach: () => {
+					attached = true;
+				},
+				detach: () => {
+					attached = false;
+				},
+				isAttached: () => attached,
+				sendCommand: async (method: string, params?: unknown) => {
+					sent.push({ method, params });
+					return {};
+				},
+				on: () => undefined,
+			},
+			isDestroyed: () => false,
+		});
+		const client = mux.open(() => undefined);
+		await client.send("Runtime.evaluate", { expression: "1" });
+		expect(sent[0]).toEqual({
+			method: "Emulation.setFocusEmulationEnabled",
+			params: { enabled: true },
+		});
+		// Chromium let go (a crash, DevTools): the next attachment has it again.
+		attached = false;
+		sent.length = 0;
+		await client.send("Runtime.evaluate", { expression: "2" });
+		expect(sent.map((one) => one.method)).toEqual([
+			"Emulation.setFocusEmulationEnabled",
+			"Runtime.evaluate",
+		]);
 	});
 
 	it("tells a client that enables Runtime late the contexts the first one heard, and keeps Runtime on for the others", async () => {
@@ -711,6 +752,7 @@ function hostFor(
 			layout: () => undefined,
 		}),
 		sideTab: () => "terminal",
+		sidePages: () => [],
 		showSide: () => undefined,
 		keysTo: () => undefined,
 		chromeMeasured: () => undefined,

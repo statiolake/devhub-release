@@ -8,21 +8,36 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type {
   BrowserChromeWire,
+  ContextMenuRequestWire,
   SideAction,
   SideWire,
 } from "../../ipc/contract";
 import { SideArea } from "./SideApp";
 
+/** The native menus the page asked for, and what the person chooses next. */
+const menus: ContextMenuRequestWire[] = [];
+let choose: string | undefined;
+
 beforeAll(() => {
   // The toolbar listens for Cmd+L on the page's bridge, the tab row for
-  // the review's count.
+  // the review's count; the new-tab split button puts a native menu up.
   (window as unknown as { devhub: unknown }).devhub = {
     onFocusAddress: () => () => undefined,
     onReview: () => () => undefined,
+    showContextMenu: (request: ContextMenuRequestWire) => {
+      menus.push(request);
+      return Promise.resolve(choose);
+    },
   };
   globalThis.ResizeObserver ??= class {
     observe(): void {}
@@ -57,7 +72,13 @@ const browser = (tabs: number): BrowserChromeWire => ({
 const side = (
   tab: "terminal" | "browser",
   wire: BrowserChromeWire,
-): SideWire => ({ workspaceId: "w1", tab, terminal: true, browser: wire });
+): SideWire => ({
+  workspaceId: "w1",
+  tab,
+  pages: [],
+  terminal: true,
+  browser: wire,
+});
 
 describe("what Agents may do: the mode dropdown", () => {
   const wire = (mode: "full" | "secret" | "off"): SideWire =>
@@ -99,11 +120,16 @@ describe("what Agents may do: the mode dropdown", () => {
   });
 
   for (const mode of ["full", "secret", "off"] as const) {
-    it(`leaves the person every container in ${mode}`, () => {
+    it(`leaves the person every container in ${mode}`, async () => {
       const acts: SideAction[] = [];
       draw(wire(mode), acts);
-      fireEvent.click(screen.getByLabelText("New full-session tab"));
-      fireEvent.click(screen.getByLabelText("New secret container"));
+      const more = screen.getByLabelText("More new tab options");
+      choose = "full-session";
+      fireEvent.click(more);
+      await waitFor(() => expect(acts).toHaveLength(1));
+      choose = "incognito";
+      fireEvent.click(more);
+      await waitFor(() => expect(acts).toHaveLength(2));
       fireEvent.click(screen.getByLabelText("New tab"));
       expect(acts).toEqual([
         { kind: "new-tab", incognito: false, container: 0 },
@@ -112,6 +138,57 @@ describe("what Agents may do: the mode dropdown", () => {
       ]);
     });
   }
+});
+
+describe("the new-tab split button", () => {
+  const draw = (acts: SideAction[]) =>
+    render(
+      <SideArea
+        side={side("browser", browser(1))}
+        act={(action) => acts.push(action)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+
+  it("is [+] and a chevron whose native menu has the other two kinds, under the chevron", async () => {
+    menus.length = 0;
+    choose = undefined;
+    const acts: SideAction[] = [];
+    draw(acts);
+    expect(screen.queryByText("+ Full")).toBeNull();
+    const more = screen.getByLabelText("More new tab options");
+    expect(more).toHaveAttribute("aria-haspopup", "menu");
+    fireEvent.click(more);
+    await waitFor(() => expect(menus).toHaveLength(1));
+    expect(menus[0]!.items).toEqual([
+      { id: "full-session", label: "New Full Session Tab" },
+      {
+        id: "incognito",
+        label: "New Incognito Tab",
+        accelerator: "CommandOrControl+Shift+N",
+      },
+    ]);
+    // Dismissed: nothing is opened.
+    await Promise.resolve();
+    expect(acts).toEqual([]);
+  });
+
+  it("opens from the keys: ↓ on the chevron, and Return as any button", async () => {
+    menus.length = 0;
+    choose = "incognito";
+    const acts: SideAction[] = [];
+    draw(acts);
+    const more = screen.getByLabelText("More new tab options");
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(acts).toEqual([{ kind: "new-tab", incognito: true }]),
+    );
+    expect(menus).toHaveLength(1);
+    // The row's own keys are the tabs': ← → on a button move nothing.
+    fireEvent.keyDown(more, { key: "ArrowRight" });
+    expect(acts).toHaveLength(1);
+  });
 });
 
 describe("the browser's tab row: walked, moved and dragged", () => {

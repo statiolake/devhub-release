@@ -10,6 +10,17 @@
  * - `rg`: ripgrep's own release (the static musl builds for the Linux
  *   hosts, the Apple Silicon build for this Mac), which the Editor's search
  *   runs (`src/main/editorHost/search.ts`).
+ * - `node`: Node.js's Linux builds, for the hosts only (`Runtime.nodeProgram`,
+ *   the extension host on an SSH host or in a container), several per
+ *   architecture, each keyed by Node's own name for it: `linux-arm64` from
+ *   nodejs.org (glibc 2.28 and later), and from unofficial-builds.nodejs.org
+ *   `linux-x64-glibc-217` (every x64 glibc host from 2.17: nodejs.org's
+ *   `linux-x64` is not carried) and `linux-<arch>-musl` (Alpine). A host is given the one its C library
+ *   runs (`src/main/runtime/nodeBuild.ts`). A musl build needs the C++
+ *   runtime Alpine does not install by default, so its tarball is composed
+ *   here: Node.js's, with `nodeMuslLibraries` (Alpine's own packages,
+ *   pinned by URL and sha256) added under `lib/`. Nothing is unpacked for
+ *   this machine: here DevHub's Node is Electron's, run as Node.
  *
  * What it writes:
  *
@@ -19,8 +30,9 @@
  *                                     sent over SSH as they are
  *                                     (`src/main/runtime/toolDelivery.ts`)
  *     out/host-tools/manifest.json    what is there: per tool its version, and
- *                                     per platform the file, its sha256, its one
- *                                     directory and where the binary is in it
+ *                                     per platform (for node, per build) the
+ *                                     file, its sha256, its one directory and
+ *                                     where the binary is in it
  *
  * Nothing is downloaded at runtime. An SSH host gets what this step put in
  * the app.
@@ -52,8 +64,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { download } from "./download.mjs";
 
 const LABEL = "fetch-binaries";
@@ -64,7 +77,7 @@ const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 /** The Linux machines DevHub reaches over SSH. */
 const HOSTS = ["linux-x64", "linux-arm64"];
 /** The tools a host is given from the bundle, beside the `devhub` command. */
-const HOST_TOOLS = ["tmux", "bash", "rg"];
+const HOST_TOOLS = ["tmux", "bash", "rg", "node"];
 /** The tools inside DevHub's own tools release. */
 const RELEASE_TOOLS = ["tmux", "bash"];
 
@@ -89,8 +102,21 @@ function fail(message) {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** The tools upstream releases, which are not DevHub's own. */
-const UPSTREAM_TOOLS = ["rg"];
+/**
+ * The tools upstream releases, which are not DevHub's own. Node is for the
+ * hosts alone (pinned for Linux only): this Mac's is Electron's, run as Node.
+ */
+const UPSTREAM_TOOLS = ["rg", "node"];
+
+/**
+ * Node's builds for one Linux host (`linux-x64`): the keys of
+ * `nodeDownloadUrls` that are the host's own or the host's with Node's
+ * suffix (`linux-x64-glibc-217`, `linux-x64-musl`; `linux-arm64` itself).
+ */
+const nodeBuilds = (platform) =>
+  Object.keys(product.nodeDownloadUrls ?? {})
+    .filter((key) => key === platform || key.startsWith(`${platform}-`))
+    .sort();
 
 /** The tools release's asset for `platform`, verified, from the cache or downloaded. */
 function toolsAsset(platform) {
@@ -122,7 +148,10 @@ function toolsAsset(platform) {
   return path;
 }
 
-/** One upstream asset (`rg`) for `platform`, verified, from the cache or downloaded. */
+/**
+ * One upstream asset (`rg`, `node`) for `platform` (for node, one build's
+ * key), verified, from the cache or downloaded.
+ */
 async function upstreamAsset(tool, platform) {
   const url = product[`${tool}DownloadUrls`]?.[platform];
   const pin = product[`${tool}DownloadSha256`]?.[platform];
@@ -145,6 +174,195 @@ async function upstreamAsset(tool, platform) {
   }
   mkdirSync(cache, { recursive: true });
   writeFileSync(`${path}.part`, bytes);
+  renameSync(`${path}.part`, path);
+  return path;
+}
+
+/** One pinned file that is not a tool's own asset (an Alpine package), verified. */
+async function pinnedFile(url, pin) {
+  if (!/^[0-9a-f]{64}$/u.test(pin ?? "")) {
+    fail(`product.json pins no sha256 for ${url}`);
+  }
+  const path = join(cache, `${pin.slice(0, 16)}-${basename(url)}`);
+  if (existsSync(path) && sha256(readFileSync(path)) === pin) return path;
+  console.log(`${LABEL}: ${url}`);
+  const bytes = await download(LABEL, url);
+  if (sha256(bytes) !== pin) {
+    fail(`${url} hashes to ${sha256(bytes)}; product.json pins ${pin}`);
+  }
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(`${path}.part`, bytes);
+  renameSync(`${path}.part`, path);
+  return path;
+}
+
+// --- a musl Node's tarball ---------------------------------------------------
+//
+// Node.js's musl build links Alpine's libstdc++ and libgcc_s, which a bare
+// Alpine does not have. The tarball a musl host is given is Node.js's, with
+// those added under `<top>/lib/`, where the runtime points LD_LIBRARY_PATH
+// (`runtime/nodeBuild.ts`). They are taken from Alpine's own packages,
+// pinned in `nodeMuslLibraries`. Both are tar, read and written here in a
+// few lines rather than by the build machine's `tar`, whose flags differ
+// between GNU and BSD: the new entries are appended where Node.js's archive
+// ends, and nothing of Node.js's is rewritten.
+
+const BLOCK = 512;
+
+/** A NUL-terminated string field of a tar header. */
+const tarString = (bytes) => {
+  const end = bytes.indexOf(0);
+  return bytes.subarray(0, end === -1 ? bytes.length : end).toString("utf8");
+};
+
+/** A numeric field of a tar header: octal, or base-256 when its top bit is set. */
+function tarNumber(bytes) {
+  if (bytes[0] & 0x80) {
+    let value = bytes[0] & 0x7f;
+    for (const byte of bytes.subarray(1)) value = value * 256 + byte;
+    return value;
+  }
+  const text = tarString(bytes).trim();
+  return text.length === 0 ? 0 : Number.parseInt(text, 8);
+}
+
+/** A pax extended header's records (`<length> <key>=<value>\n`). */
+function paxRecords(data) {
+  const records = {};
+  let at = 0;
+  while (at < data.length) {
+    const space = data.indexOf(0x20, at);
+    if (space === -1) break;
+    const length = Number.parseInt(data.subarray(at, space).toString(), 10);
+    if (!(length > 0)) break;
+    const record = data.subarray(space + 1, at + length - 1).toString("utf8");
+    const equals = record.indexOf("=");
+    records[record.slice(0, equals)] = record.slice(equals + 1);
+    at += length;
+  }
+  return records;
+}
+
+/**
+ * The entries of an uncompressed tar, long names (pax, GNU) applied, and
+ * where its end-of-archive blocks start (its length when it has none, as an
+ * Alpine package's segments have none).
+ */
+function tarEntries(tar) {
+  const entries = [];
+  let at = 0;
+  let pax = {};
+  let longName;
+  let longLink;
+  while (at + BLOCK <= tar.length) {
+    const header = tar.subarray(at, at + BLOCK);
+    if (header.every((byte) => byte === 0)) return { entries, end: at };
+    const size = tarNumber(header.subarray(124, 136));
+    const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
+    const data = tar.subarray(at + BLOCK, at + BLOCK + size);
+    at += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
+    if (type === "x") pax = paxRecords(data);
+    else if (type === "L") longName = tarString(data);
+    else if (type === "K") longLink = tarString(data);
+    else if (type !== "g") {
+      const ustar = tarString(header.subarray(257, 263)) === "ustar";
+      const prefix = ustar ? tarString(header.subarray(345, 500)) : "";
+      const short = tarString(header.subarray(0, 100));
+      entries.push({
+        name: pax.path ?? longName ?? (prefix ? `${prefix}/${short}` : short),
+        type,
+        linkname:
+          pax.linkpath ?? longLink ?? tarString(header.subarray(157, 257)),
+        mode: tarNumber(header.subarray(100, 108)),
+        mtime: tarNumber(header.subarray(136, 148)),
+        data,
+      });
+      pax = {};
+      longName = undefined;
+      longLink = undefined;
+    }
+  }
+  return { entries, end: at };
+}
+
+/** A ustar header for one regular file. */
+function tarFileHeader(name, size, mode, mtime) {
+  if (Buffer.byteLength(name) > 100)
+    fail(`${name} is too long for a tar header`);
+  const header = Buffer.alloc(BLOCK);
+  const octal = (value, offset, length) =>
+    header.write(
+      `${value.toString(8).padStart(length - 1, "0")}\0`,
+      offset,
+      "latin1",
+    );
+  header.write(name, 0, "utf8");
+  octal(mode & 0o7777, 100, 8);
+  octal(0, 108, 8);
+  octal(0, 116, 8);
+  octal(size, 124, 12);
+  octal(mtime, 136, 12);
+  header.fill(0x20, 148, 156);
+  header[156] = 0x30;
+  header.write("ustar\0" + "00", 257, "latin1");
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+  return header;
+}
+
+/** One file out of an Alpine package (`.apk`: gzip members of tar), symlinks followed. */
+function packageFile(apk, wanted) {
+  const { entries } = tarEntries(gunzipSync(readFileSync(apk)));
+  let name = wanted;
+  for (let hops = 0; hops < 8; hops += 1) {
+    const entry = entries.find((candidate) => candidate.name === name);
+    if (entry === undefined) fail(`${apk} has no ${name}`);
+    if (entry.type === "0") return entry;
+    if (entry.type !== "2") fail(`${apk}: ${name} is not a file or a symlink`);
+    name = posix.normalize(
+      entry.linkname.startsWith("/")
+        ? entry.linkname.slice(1)
+        : posix.join(posix.dirname(name), entry.linkname),
+    );
+  }
+  return fail(`${apk}: ${wanted} is a chain of symlinks`);
+}
+
+/**
+ * The tarball a musl host is given: Node.js's (`upstream`), with each of
+ * `nodeMuslLibraries[build]` appended as `<top>/lib/<its name>`. Kept in
+ * the download cache under the digest of everything it is made of.
+ */
+async function muslNodeTarball(build, upstream) {
+  const libraries = product.nodeMuslLibraries?.[build];
+  if (!Array.isArray(libraries) || libraries.length === 0) {
+    fail(`product.json states no nodeMuslLibraries for ${build}`);
+  }
+  const inputs = sha256(
+    JSON.stringify([1, product.nodeDownloadSha256[build], libraries]),
+  ).slice(0, 16);
+  const path = join(
+    cache,
+    `node-${product.nodeVersion}-${build}-devhub-${inputs}.tar.gz`,
+  );
+  if (existsSync(path)) return path;
+  const top = topLevel(upstream, binaryPath("node"));
+  const tar = gunzipSync(readFileSync(upstream));
+  const { end } = tarEntries(tar);
+  const added = [];
+  for (const { url, sha256: pin, file } of libraries) {
+    const entry = packageFile(await pinnedFile(url, pin), file);
+    const name = `${top}/lib/${posix.basename(file)}`;
+    added.push(tarFileHeader(name, entry.data.length, entry.mode, entry.mtime));
+    added.push(entry.data);
+    const padding = (BLOCK - (entry.data.length % BLOCK)) % BLOCK;
+    added.push(Buffer.alloc(padding));
+  }
+  added.push(Buffer.alloc(2 * BLOCK));
+  const composed = Buffer.concat([tar.subarray(0, end), ...added]);
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(`${path}.part`, gzipSync(composed, { level: 9 }));
   renameSync(`${path}.part`, path);
   return path;
 }
@@ -312,20 +530,42 @@ function openTools(archive, platform) {
   return tools;
 }
 
-/** This platform's tarball of each host tool, and its digest. */
-async function toolArchives(platform, tools) {
-  const archives = {};
-  for (const tool of HOST_TOOLS) {
-    if (UPSTREAM_TOOLS.includes(tool)) {
-      archives[tool] = {
+/**
+ * One host's tarballs of one tool, keyed as the manifest keys them: the
+ * platform itself, or for node each of its builds. Each with its digest and
+ * the file it is in `out/host-tools`.
+ */
+async function toolArchives(tool, platform, tools) {
+  const file = (key) =>
+    `${platform}/${tool}-${product[`${tool}Version`]}${key.slice(platform.length)}.tar.gz`;
+  if (tool === "node") {
+    const builds = nodeBuilds(platform);
+    if (builds.length === 0)
+      fail(`product.json states no node for ${platform}`);
+    const archives = {};
+    for (const build of builds) {
+      const upstream = await upstreamAsset(tool, build);
+      const path = build.endsWith("-musl")
+        ? await muslNodeTarball(build, upstream)
+        : upstream;
+      archives[build] = {
+        path,
+        sha256: sha256(readFileSync(path)),
+        file: file(build),
+      };
+    }
+    return archives;
+  }
+  if (UPSTREAM_TOOLS.includes(tool)) {
+    return {
+      [platform]: {
         path: await upstreamAsset(tool, platform),
         sha256: product[`${tool}DownloadSha256`][platform],
-      };
-    } else {
-      archives[tool] = tools[tool];
-    }
+        file: file(platform),
+      },
+    };
   }
-  return archives;
+  return { [platform]: { ...tools[tool], file: file(platform) } };
 }
 
 // --- this machine's ---------------------------------------------------------
@@ -365,26 +605,28 @@ for (const tool of HOST_TOOLS) {
 }
 let copied = 0;
 for (const platform of HOSTS) {
-  const archives = await toolArchives(platform, release[platform]);
   for (const tool of HOST_TOOLS) {
-    const { path, sha256: digest } = archives[tool];
-    const file = `${platform}/${tool}-${product[`${tool}Version`]}.tar.gz`;
-    const target = join(hostTools, file);
-    if (
-      !existsSync(target) ||
-      statSync(target).size !== statSync(path).size ||
-      sha256(readFileSync(target)) !== digest
-    ) {
-      mkdirSync(join(hostTools, platform), { recursive: true });
-      copyFileSync(path, `${target}.part`);
-      renameSync(`${target}.part`, target);
-      copied += 1;
+    const archives = await toolArchives(tool, platform, release[platform]);
+    for (const [key, { path, sha256: digest, file }] of Object.entries(
+      archives,
+    )) {
+      const target = join(hostTools, file);
+      if (
+        !existsSync(target) ||
+        statSync(target).size !== statSync(path).size ||
+        sha256(readFileSync(target)) !== digest
+      ) {
+        mkdirSync(join(hostTools, platform), { recursive: true });
+        copyFileSync(path, `${target}.part`);
+        renameSync(`${target}.part`, target);
+        copied += 1;
+      }
+      manifest.tools[tool].platforms[key] = {
+        file,
+        sha256: digest,
+        topLevelDirectory: topLevel(path, binaryPath(tool)),
+      };
     }
-    manifest.tools[tool].platforms[platform] = {
-      file,
-      sha256: digest,
-      topLevelDirectory: topLevel(path, binaryPath(tool)),
-    };
   }
 }
 if (localTools !== undefined) manifest.localTools = localTools;

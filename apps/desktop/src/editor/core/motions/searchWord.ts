@@ -15,9 +15,15 @@
  *   (`actions/visualMisc.ts`, Neovim's v_star); `g*` `g#` stay this word's.
  * - `gD` goes to the first match in the file, `gd` to the first from the
  *   start of the current function (`[[`, or the empty line above it).
+ * - With a language server providing the declaration (`gD`) or the
+ *   definition (`gd`) for the buffer, in normal mode and after no operator,
+ *   they ask it instead: a deferred jump to the first answer, a server's
+ *   error the motion's error (no fallback to the search). After an operator
+ *   or in visual mode they search text still (`dgd`).
  */
 
 import type { CommandContext, MotionContext, MotionResult } from "../context";
+import { firstLocation } from "../locations";
 import { ignorecase, wrapscan } from "../options/s1";
 import { defineMotion } from "../registry";
 import { findMatch, lastSearch, pushHistory, searchHistory } from "../search";
@@ -249,6 +255,24 @@ function defineDeclaration(id: string, keys: string, local: boolean) {
     type: "exclusive",
     jump: true,
     run(ctx, cursor): MotionResult | undefined {
+      // With a server that answers: a deferred jump (not after an operator
+      // or in visual mode, where the text search is the answer, as `dgd`).
+      const feature = local ? "definition" : "declaration";
+      if (
+        ctx.operator === undefined &&
+        ctx.mode === "normal" &&
+        ctx.features.provides(feature)
+      ) {
+        const head = ctx.cursors.cursors[ctx.cursors.primary].head;
+        return {
+          pos: cursor.head,
+          type: "exclusive",
+          defer: firstLocation(
+            ctx.features.request(feature, { pos: head }),
+            `no ${feature} found`,
+          ),
+        };
+      }
       const word = wordUnder(
         ctx,
         ctx.cursors.cursors[ctx.cursors.primary].head,

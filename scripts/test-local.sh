@@ -34,6 +34,8 @@
 #               against dist/DevHub.app when one is built; on Linux against
 #               the packaged layout (package-nightly.py --layout-only) under
 #               xvfb-run, which also loads its node-pty and its wasm.  test-app
+#               Then, but against a bundle, a Workspace terminal's scroll
+#               frame by frame on the source build (test/app/).
 #
 # The test stages run on one worker (vitest's --maxWorkers=1, go's -p 1):
 # other agents run their own suites on the same machine at the same time, so
@@ -102,6 +104,7 @@ TEST_WRITABLE=(
 	apps/desktop/out/test-browser
 	apps/desktop/out/test-editor
 	apps/desktop/out/test-settings
+	apps/desktop/out/test-extension-host
 )
 
 prepare_test_user() {
@@ -319,7 +322,7 @@ provision() {
 # --- the stages -------------------------------------------------------------
 stage_vitest() {
 	prepare_test_user || return 1
-	(cd apps/desktop && pnpm run build:devhub-cli && pnpm run build:binaries) || return 1
+	(cd apps/desktop && pnpm run build:devhub-cli && pnpm run build:binaries && pnpm run build:extensions) || return 1
 	# Two runs side by side, each on one worker: the files that mostly wait on
 	# a real tmux, ssh or git (the `waiting` project,
 	# apps/desktop/vite.config.ts) beside everything else, which computes.
@@ -337,11 +340,12 @@ stage_vitest() {
 
 stage_pty() {
 	prepare_test_user || return 1
-	(cd apps/desktop && pnpm run build:binaries) || return 1
+	(cd apps/desktop && pnpm run build:binaries && pnpm run build:extensions) || return 1
 	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh) || return 1
 	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh) || return 1
 	(cd apps/desktop && as_test_user test/editor/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/settings/run-under-electron.sh)
+	(cd apps/desktop && as_test_user test/settings/run-under-electron.sh) || return 1
+	(cd apps/desktop && as_test_user test/extensionHost/run-under-electron.sh)
 }
 
 stage_scripts() {
@@ -371,9 +375,12 @@ stage_app() {
 		local args=()
 		# Chromium refuses to run as root with its sandbox on.
 		[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
-		xvfb-run -a -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}"
+		xvfb-run -a -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || return 1
+		# A Workspace terminal's scroll, frame by frame, on the build just made.
+		(cd apps/desktop && xvfb-run -a -s "-screen 0 1280x1024x24" node test/app/terminal-scroll.mjs)
 	else
-		scripts/smoke_packaged_app.py --source
+		scripts/smoke_packaged_app.py --source || return 1
+		(cd apps/desktop && node test/app/terminal-scroll.mjs)
 	fi
 }
 

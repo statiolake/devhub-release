@@ -206,7 +206,9 @@ export function ConversationPane({
           title="Claude's subscription window is full: this Agent runs on its Agent SDK backend with the API key until it resets, on the same session."
         >
           <span className="billing-tag">API</span>
-          <span>On the API key until Claude's subscription resets</span>
+          <span className="billing-note">
+            On the API key until Claude's subscription resets
+          </span>
         </div>
       ) : null}
       {surface}

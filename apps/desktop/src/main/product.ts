@@ -34,6 +34,8 @@ export interface DevhubProduct {
 	readonly bashVersion?: string;
 	/** The ripgrep the Editor's search runs: in the app here (`out/rg`), delivered to hosts. */
 	readonly rgVersion?: string;
+	/** The Node delivered to hosts and containers (`Runtime.nodeProgram`); here it is Electron's. */
+	readonly nodeVersion?: string;
 	/** Where `docker` and `devcontainer` are, when they are not on `PATH`. */
 	readonly dockerPath?: string;
 	readonly devcontainerPath?: string;

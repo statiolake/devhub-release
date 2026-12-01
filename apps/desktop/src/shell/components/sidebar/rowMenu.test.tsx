@@ -323,9 +323,11 @@ describe("Copy Link", () => {
       deletesWorktree: false,
       fixed: false,
       copyLink,
+      attachContainer: vi.fn(),
     });
     expect(labels(items)).toEqual([
       "Manage with Orchestrator",
+      "Attach Container…",
       "Copy Link",
       "Copy Markdown Link",
       "Close Workspace…",
@@ -339,6 +341,7 @@ describe("Copy Link", () => {
         deletesWorktree: false,
         fixed: true,
         copyLink,
+        attachContainer: vi.fn(),
       }),
     ).toEqual([]);
   });
@@ -350,6 +353,7 @@ describe("what a right-click on a Workspace offers", () => {
     dispatch: vi.fn(),
     deletesWorktree: false,
     fixed: false,
+    attachContainer: vi.fn(),
     ...over,
   });
 
@@ -357,11 +361,41 @@ describe("what a right-click on a Workspace offers", () => {
     const local = workspace();
     expect(labels(workspaceMenuItems(local, actions()))).toEqual([
       "Manage with Orchestrator",
+      "Attach Container…",
       "Close Workspace…",
     ]);
     expect(
       labels(workspaceMenuItems(local, actions({ deletesWorktree: true }))),
-    ).toEqual(["Manage with Orchestrator", "Close Worktree…"]);
+    ).toEqual([
+      "Manage with Orchestrator",
+      "Attach Container…",
+      "Close Worktree…",
+    ]);
+  });
+
+  it("asks main which container on Attach Container…, and detaches one that is attached", () => {
+    const given = actions();
+    const local = workspace();
+    workspaceMenuItems(local, given)
+      .find((item) => item.id === "attach-container")
+      ?.run();
+    expect(given.attachContainer).toHaveBeenCalledWith(local);
+    expect(
+      workspaceMenuItems(local, given).some(
+        (item) => item.id === "detach-container",
+      ),
+    ).toBe(false);
+    const attached = {
+      ...local,
+      container: { ref: { by: "name" as const, name: "app" } },
+    };
+    workspaceMenuItems(attached, given)
+      .find((item) => item.id === "detach-container")
+      ?.run();
+    expect(given.dispatch).toHaveBeenCalledWith({
+      type: "set_workspace_container",
+      workspaceId: local.id,
+    });
   });
 
   it("sets the managed flag from the menu, and clears it on a managed Workspace", () => {

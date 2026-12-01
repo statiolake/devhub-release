@@ -64,6 +64,8 @@ export interface SidebarValue {
   readonly openLink: (url: string) => void;
   /** Carry an Agent on in its other presentation (the row menu's Continue in …). */
   readonly continueAgent: (agentId: string) => void;
+  /** Row menu's Attach Container…: main asks which, on the machine. */
+  readonly attachContainer: (workspaceId: string) => void;
   /** Hand a failure to main. What arrived is never raised again. */
   readonly reportFailure: (error: unknown) => void;
 }
@@ -161,6 +163,13 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     [bridge, reportFailure],
   );
 
+  const attachContainer = useCallback(
+    (workspaceId: string) => {
+      void bridge.attachContainer(workspaceId).catch(reportFailure);
+    },
+    [bridge, reportFailure],
+  );
+
   const value = useMemo<SidebarValue>(
     () => ({
       state,
@@ -174,6 +183,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       closeWorkspace,
       openLink,
       continueAgent,
+      attachContainer,
       reportFailure,
     }),
     [
@@ -184,6 +194,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       dispatch,
       openLink,
       continueAgent,
+      attachContainer,
       reportFailure,
       repositoryStatus,
       retry,

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OperationDeadline,
   MAX_OUTPUT_BYTES,
@@ -431,21 +431,31 @@ describe("the bounded runner", () => {
     // ran hundreds, every one of them answering in milliseconds, and the
     // operation still failed as "the terminal runtime did not answer in
     // time".
-    const deadline = OperationDeadline.in(300);
-    for (let round = 0; round < 6; round += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      const output = await runBounded(
-        {
-          file: "/bin/echo",
-          args: [String(round)],
-          cwd: SCRATCH_ROOT,
-          env: { PATH: "/usr/bin:/bin" },
-        },
-        deadline,
-        new CancellationToken(),
-        limits,
-      );
-      expect(output.success).toBe(true);
+    //
+    // The clock is the test's: each command starts with 6 s of a 10 s
+    // budget gone, three of them 18 s in all, so only a budget given back
+    // by each answer lets the last one run. The 4 s left to each is real
+    // time, for a loaded machine to spawn `echo` in.
+    const deadline = OperationDeadline.in(10_000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let round = 0; round < 3; round += 1) {
+        vi.setSystemTime(Date.now() + 6_000);
+        const output = await runBounded(
+          {
+            file: "/bin/echo",
+            args: [String(round)],
+            cwd: SCRATCH_ROOT,
+            env: { PATH: "/usr/bin:/bin" },
+          },
+          deadline,
+          new CancellationToken(),
+          limits,
+        );
+        expect(output.success).toBe(true);
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

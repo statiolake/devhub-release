@@ -6,7 +6,7 @@
  * after an edit, but the engine is synchronous and a macro may edit and fold
  * in one go. So every read first brings the controller's `FoldingModel` up to
  * date the way the controller itself does (`computeRanges` of the model with
- * the language's folding rules, then `FoldingModel.update`), which keeps the
+ * the language's folding rules from `languageConfig.ts`, then `FoldingModel.update`), which keeps the
  * collapsed state of regions that are still there. Folds close and open
  * through `FoldingModel.toggleCollapseState`, so Monaco's hidden areas, its
  * decorations and the view lines follow at once.
@@ -19,6 +19,7 @@
  */
 
 import type { FoldRegion, Folding } from "../core/view";
+import { foldingRules } from "./languageConfig";
 import { foldingInternals, monaco } from "./load";
 
 interface RegionsInternals {
@@ -39,17 +40,6 @@ interface FoldingControllerInternals {
   readonly foldingModel: FoldingModelInternals | null;
 }
 
-interface FoldingRules {
-  readonly offSide?: boolean;
-  readonly markers?: unknown;
-}
-
-interface LanguageConfigurationService {
-  getLanguageConfiguration(languageId: string): {
-    readonly foldingRules?: FoldingRules;
-  };
-}
-
 export class MonacoFolding implements Folding {
   /** The model version the folding model was last brought up to (`current`). */
   private upTo:
@@ -64,7 +54,8 @@ export class MonacoFolding implements Folding {
    * command reads the regions several times, and the computation is over the
    * whole model). `undefined` when Monaco has no folding for the model: a
    * large file (`isTooLargeForTokenization`, `docs/editor.md` "Large
-   * files"), which then has no folds.
+   * files"), or an editor with folding off (a page's view), which then has
+   * no folds.
    */
   private current(): FoldingModelInternals | undefined {
     const controller = this.editor.getContribution(
@@ -76,6 +67,9 @@ export class MonacoFolding implements Folding {
     }
     const folding = controller.foldingModel;
     if (!folding) {
+      // A page's code or diff view has folding off (`viewParts.tsx`): no folds.
+      if (!this.editor.getOption(monaco.editor.EditorOption.folding))
+        return undefined;
       if (
         (
           model as unknown as { isTooLargeForTokenization(): boolean }
@@ -87,9 +81,7 @@ export class MonacoFolding implements Folding {
     const version = model.getVersionId();
     if (this.upTo?.model === model && this.upTo.version === version)
       return folding;
-    const rules = (
-      foldingInternals.languageConfiguration() as LanguageConfigurationService
-    ).getLanguageConfiguration(model.getLanguageId()).foldingRules;
+    const rules = foldingRules(model.getLanguageId());
     folding.update(
       foldingInternals.computeRanges(model, !!rules?.offSide, rules?.markers),
     );

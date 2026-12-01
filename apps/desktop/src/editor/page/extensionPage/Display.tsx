@@ -1,0 +1,109 @@
+/**
+ * A page's display components (XT8): `markdown`, `text`, `badge`,
+ * `progress` and `kbd`, in the UI font and the page's colours. Nothing here
+ * takes the keys. A `markdown` is GitHub-flavoured and its raw HTML is
+ * dropped (`skipHtml`: the text is the part's); a link is drawn, not
+ * followed (a click would navigate the renderer), and an image is its alt
+ * text; only code is monospace.
+ */
+
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type {
+  BadgeNode,
+  KbdNode,
+  MarkdownNode,
+  ProgressNode,
+  TextNode,
+} from "../../../../../../packages/extension-api/devhub";
+import { keyLabels } from "./keyLabel";
+
+const REMARK_PLUGINS = [remarkGfm];
+
+const COMPONENTS = {
+  a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
+    <span className="devhub-extension-page-link" title={href}>
+      {children}
+    </span>
+  ),
+  img: ({ alt }: { alt?: string }) => <span>{alt}</span>,
+};
+
+export function MarkdownView({ node }: { readonly node: MarkdownNode }) {
+  return (
+    <div className="devhub-extension-page-markdown">
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        skipHtml
+        components={COMPONENTS}
+      >
+        {node.text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+export function TextView({ node }: { readonly node: TextNode }) {
+  return (
+    <p className="devhub-extension-page-paragraph" data-tone={node.tone}>
+      {node.text}
+    </p>
+  );
+}
+
+export function BadgeView({ node }: { readonly node: BadgeNode }) {
+  return (
+    <div className="devhub-extension-page-flow">
+      <span className="devhub-extension-page-pill" data-tone={node.tone}>
+        {node.text}
+      </span>
+    </div>
+  );
+}
+
+export function ProgressView({ node }: { readonly node: ProgressNode }) {
+  const value =
+    node.value === undefined ? undefined : Math.max(0, Math.min(1, node.value));
+  return (
+    <div className="devhub-extension-page-progress">
+      {node.label === undefined ? null : (
+        <div className="devhub-extension-page-dim">{node.label}</div>
+      )}
+      <div
+        className="devhub-extension-page-track"
+        role="progressbar"
+        aria-label={node.label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={
+          value === undefined ? undefined : Math.round(value * 100)
+        }
+      >
+        <div
+          className="devhub-extension-page-bar"
+          data-indeterminate={value === undefined ? "" : undefined}
+          style={
+            value === undefined
+              ? undefined
+              : { width: `${String(value * 100)}%` }
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
+export function KbdView({ node }: { readonly node: KbdNode }) {
+  return (
+    <div className="devhub-extension-page-flow">
+      {keyLabels(node.keys).map((label, index) => (
+        <kbd
+          key={`${label}-${String(index)}`}
+          className="devhub-extension-page-kbd"
+        >
+          {label}
+        </kbd>
+      ))}
+    </div>
+  );
+}

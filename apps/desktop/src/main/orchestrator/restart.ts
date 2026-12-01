@@ -1,6 +1,6 @@
 /**
- * The Orchestrator row's オーケストレーターを再起動 and
- * オーケストレーターをクリーン再起動, and the palette's commands of the same
+ * The Orchestrator row's メインリーダーを再起動 and
+ * メインリーダーをクリーン再起動, and the palette's commands of the same
  * names (`orchestrator_restart`, `orchestrator_clean_restart`).
  *
  * Both first stop the handlers at work and put their deliveries back in the

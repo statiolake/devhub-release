@@ -108,6 +108,7 @@ import {
   isVoiceModelId,
   type VoiceModelId,
 } from "../ipc/voice.js";
+import { parseHostGrants } from "../ipc/extensionManifest.js";
 import {
   CUSTOM_THEME_KEYS,
   DEFAULT_THEME_SELECTION,
@@ -404,6 +405,14 @@ export interface AgentsConfig {
   readonly auto_compact_lead_seconds: number;
   /** The least context, in tokens, a conversation needs to be worth compacting (>= 0). */
   readonly auto_compact_min_tokens: number;
+  /**
+   * How long, in seconds, a GUI Agent's CLI may sit with nothing going on
+   * before DevHub stops it, and everything it started, to free its memory —
+   * whatever the CLI, the context's size or the cache (`docs/agent-gui.md`,
+   * "Asleep"). The conversation stays; the next message starts the CLI again
+   * on its session. 0 never does (>= 0).
+   */
+  readonly sleep_idle_after_seconds: number;
   /**
    * `[agents.claude]` / `[agents.codex]`: the model and effort every new
    * session of that CLI starts on, unless the Agent's command line names
@@ -778,7 +787,58 @@ export interface ProjectsConfig {
  */
 export interface EditorConfig {
   readonly options: Readonly<Record<string, boolean | number | string>>;
+  /**
+   * `[editor.language_servers.<name>]`: the person's language servers
+   * (`docs/editor-extensions.md` "Configuration"), by name, in file order.
+   * There are no built-in definitions.
+   */
+  readonly languageServers: Readonly<Record<string, LanguageServerConfig>>;
 }
+
+/** A value of a table the file hands on unread: TOML's own, without dates. */
+export type SettingValue =
+  | boolean
+  | number
+  | string
+  | readonly SettingValue[]
+  | { readonly [key: string]: SettingValue };
+
+export type SettingTable = { readonly [key: string]: SettingValue };
+
+/** `[editor.language_servers.<name>]`. */
+export interface LanguageServerConfig {
+  /** The argv; the program is resolved in the toolchain. */
+  readonly command: readonly string[];
+  /** Monaco language ids it serves. */
+  readonly languages: readonly string[];
+  /** The nearest ancestor holding one is the root; none: the Workspace's folder. */
+  readonly rootMarkers: readonly string[];
+  /** Answers `workspace/configuration`. */
+  readonly settings: SettingTable;
+  /** `initializationOptions`. */
+  readonly initOptions: SettingTable;
+}
+
+/**
+ * `[extensions."owner/repo"]` (`docs/editor-extensions.md` "Settings"). Main
+ * checks `settings`, `secrets` and `hosts` against the installed manifest;
+ * the shape is checked here.
+ */
+export interface ExtensionConfig {
+  /** A release tag; required, there is no "latest". */
+  readonly version: string;
+  readonly enabled: boolean;
+  readonly settings: SettingTable;
+  /** Slot → a name in DevHub's secret store. */
+  readonly secrets: Readonly<Record<string, string>>;
+  /** `[extensions."o/r".hosts]`: host → the host-sensitive capabilities granted a remote part there. */
+  readonly hosts: Readonly<Record<string, readonly string[]>>;
+}
+
+/** A language server's name: what `:lsp info <name>` is typed with. */
+export const LANGUAGE_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+/** An extension's repository: `owner/repo`. */
+export const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/u;
 
 export interface Config {
   readonly version: number;
@@ -789,8 +849,10 @@ export interface Config {
   readonly themes: readonly CustomThemeConfig[];
   /** `[terminal]`: how DevHub's own terminals read the keyboard. */
   readonly terminal: TerminalConfig;
-  /** `[editor]`: the Editor's startup options. */
+  /** `[editor]`: the Editor's startup options and language servers. */
   readonly editor: EditorConfig;
+  /** `[extensions."owner/repo"]`, in file order. */
+  readonly extensions: Readonly<Record<string, ExtensionConfig>>;
   /** `[voice]`: whether voice input is on, and with which model. */
   readonly voice: VoiceConfig;
   /** `[browser]`: which containers the built-in browser offers. */
@@ -1016,6 +1078,9 @@ export function defaultAgentActions(): ConfiguredAgentAction[] {
   });
 }
 
+/** See `AgentsConfig.sleep_idle_after_seconds`: an hour. */
+export const DEFAULT_SLEEP_IDLE_AFTER_SECONDS = 3600;
+
 /** See `GeneralConfig.terminal_idle_seconds`. */
 export const DEFAULT_TERMINAL_IDLE_SECONDS = 5;
 
@@ -1036,7 +1101,8 @@ export function defaultConfig(): Config {
       macOptionIsMeta: DEFAULT_MAC_OPTION_IS_META,
       remoteClipboardRead: true,
     },
-    editor: { options: {} },
+    editor: { options: {}, languageServers: {} },
+    extensions: {},
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
     browser: { mode: "off" },
     web: { enabled: false, host: "127.0.0.1", port: 8787 },
@@ -1052,6 +1118,7 @@ export function defaultConfig(): Config {
       auto_compact_before_cache_expiry: true,
       auto_compact_lead_seconds: 60,
       auto_compact_min_tokens: 100_000,
+      sleep_idle_after_seconds: DEFAULT_SLEEP_IDLE_AFTER_SECONDS,
       claude: BUILT_IN_CLI_DEFAULTS.claude,
       codex: BUILT_IN_CLI_DEFAULTS.codex,
     },
@@ -1079,6 +1146,8 @@ export type ValidationCode =
   | "invalid_appearance"
   | "invalid_theme"
   | "invalid_mac_option_is_meta"
+  | "invalid_language_server"
+  | "invalid_extension"
   | "invalid_voice_model"
   | "invalid_claude"
   | "invalid_cli_default"
@@ -1490,6 +1559,152 @@ function optionalStringArray(
   return value as string[];
 }
 
+/** A TOML value DevHub hands on unread: no dates, no `undefined`. */
+function settingValue(value: unknown, path: string): SettingValue {
+  if (
+    typeof value === "boolean" ||
+    typeof value === "string" ||
+    (typeof value === "number" && Number.isFinite(value))
+  )
+    return value;
+  if (Array.isArray(value))
+    return value.map((item: unknown, at) =>
+      settingValue(item, `${path}[${String(at)}]`),
+    );
+  if (isPlainObject(value) && !(value instanceof Date))
+    return settingTable(value, path);
+  return fail("invalid_type", path);
+}
+
+function settingTable(
+  value: Record<string, unknown>,
+  path: string,
+): SettingTable {
+  const table: Record<string, SettingValue> = {};
+  for (const [key, item] of Object.entries(value))
+    table[key] = settingValue(item, `${path}.${key}`);
+  return table;
+}
+
+function optionalSettingTable(
+  table: Record<string, unknown>,
+  key: string,
+  path: string,
+): SettingTable {
+  return settingTable(
+    requireTable(table[key] ?? {}, `${path}.${key}`),
+    `${path}.${key}`,
+  );
+}
+
+const LANGUAGE_SERVER_KEYS = [
+  "command",
+  "languages",
+  "root_markers",
+  "settings",
+  "init_options",
+] as const;
+
+function languageServersFromValue(
+  value: unknown,
+): Record<string, LanguageServerConfig> {
+  const servers: Record<string, LanguageServerConfig> = {};
+  for (const [name, entry] of Object.entries(
+    requireTable(value ?? {}, "editor.language_servers"),
+  )) {
+    const path = `editor.language_servers.${name}`;
+    const table = requireTable(entry, path);
+    checkKeys(table, LANGUAGE_SERVER_KEYS, path);
+    const list = (key: string, required: boolean): string[] => {
+      if (required && table[key] === undefined)
+        fail("missing_required_field", `${path}.${key}`);
+      return optionalStringArray(table, key, path, []);
+    };
+    servers[name] = {
+      command: list("command", true),
+      languages: list("languages", true),
+      rootMarkers: list("root_markers", false),
+      settings: optionalSettingTable(table, "settings", path),
+      initOptions: optionalSettingTable(table, "init_options", path),
+    };
+  }
+  return servers;
+}
+
+const EXTENSION_KEYS = [
+  "version",
+  "enabled",
+  "settings",
+  "secrets",
+  "hosts",
+] as const;
+
+function extensionsFromValue(value: unknown): Record<string, ExtensionConfig> {
+  const extensions: Record<string, ExtensionConfig> = {};
+  for (const [name, entry] of Object.entries(
+    requireTable(value ?? {}, "extensions"),
+  )) {
+    const path = `extensions.${name}`;
+    const table = requireTable(entry, path);
+    checkKeys(table, EXTENSION_KEYS, path);
+    const secrets: Record<string, string> = {};
+    for (const [slot, secret] of Object.entries(
+      requireTable(table["secrets"] ?? {}, `${path}.secrets`),
+    )) {
+      if (typeof secret !== "string")
+        fail("invalid_type", `${path}.secrets.${slot}`);
+      secrets[slot] = secret;
+    }
+    const hosts: Record<string, string[]> = {};
+    const hostsTable = requireTable(table["hosts"] ?? {}, `${path}.hosts`);
+    for (const host of Object.keys(hostsTable))
+      hosts[host] = optionalStringArray(hostsTable, host, `${path}.hosts`, []);
+    extensions[name] = {
+      version: requiredString(table, "version", path),
+      enabled: optionalBoolean(table, "enabled", path, true),
+      settings: optionalSettingTable(table, "settings", path),
+      secrets,
+      hosts,
+    };
+  }
+  return extensions;
+}
+
+function validateLanguageServers(
+  servers: Readonly<Record<string, LanguageServerConfig>>,
+): void {
+  for (const [name, server] of Object.entries(servers)) {
+    const path = `editor.language_servers.${name}`;
+    if (!LANGUAGE_SERVER_NAME.test(name)) fail("invalid_language_server", path);
+    if (server.command.length === 0 || server.command[0] === "")
+      fail("invalid_language_server", `${path}.command`);
+    if (server.command.some((word) => word.includes("\0")))
+      fail("invalid_string", `${path}.command`);
+    if (server.languages.length === 0 || server.languages.includes(""))
+      fail("invalid_language_server", `${path}.languages`);
+    if (server.rootMarkers.includes(""))
+      fail("invalid_language_server", `${path}.root_markers`);
+  }
+}
+
+function validateExtensions(
+  extensions: Readonly<Record<string, ExtensionConfig>>,
+): void {
+  for (const [name, extension] of Object.entries(extensions)) {
+    const path = `extensions.${name}`;
+    if (!EXTENSION_NAME.test(name)) fail("invalid_extension", path);
+    if (extension.version === "" || /\s/u.test(extension.version))
+      fail("invalid_extension", `${path}.version`);
+    for (const [slot, secret] of Object.entries(extension.secrets))
+      if (slot === "" || !isSecretName(secret))
+        fail("invalid_extension", `${path}.secrets.${slot}`);
+    // The keys and capability names (`ipc/extensionManifest.ts`, XT1);
+    // against the installed manifest, main's `checkHostGrants`.
+    const [hostProblem] = parseHostGrants(extension.hosts).problems;
+    if (hostProblem) fail("invalid_extension", `${path}.${hostProblem.path}`);
+  }
+}
+
 /**
  * `[themes.<name>]`: every colour `#rrggbb` (or `#rgb`), `palette` exactly
  * sixteen of them. Each problem names the field it is in.
@@ -1866,6 +2081,8 @@ export function validateConfig(config: Config): void {
   if (!isVoiceModelId(config.voice.model)) {
     fail("invalid_voice_model", "voice.model");
   }
+  validateLanguageServers(config.editor.languageServers);
+  validateExtensions(config.extensions);
   validateWeb(config.web);
   validateKeybindings(config.keybindings);
   validateWorkspaceSources(config.workspaceSources);
@@ -1945,6 +2162,7 @@ const TOP_LEVEL_KEYS = [
   "themes",
   "terminal",
   "editor",
+  "extensions",
   "voice",
   "browser",
   "web",
@@ -2648,6 +2866,7 @@ export function interpretConfig(document: unknown): Config {
       "auto_compact_before_cache_expiry",
       "auto_compact_lead_seconds",
       "auto_compact_min_tokens",
+      "sleep_idle_after_seconds",
       ...CLI_NAMES,
     ],
     "agents",
@@ -2718,7 +2937,7 @@ export function interpretConfig(document: unknown): Config {
   }
 
   const editorTable = requireTable(table["editor"] ?? {}, "editor");
-  checkKeys(editorTable, ["options"], "editor");
+  checkKeys(editorTable, ["options", "language_servers"], "editor");
   const editorOptions: Record<string, boolean | number | string> = {};
   for (const [name, value] of Object.entries(
     requireTable(editorTable["options"] ?? {}, "editor.options"),
@@ -2950,7 +3169,13 @@ export function interpretConfig(document: unknown): Config {
       ),
     },
     web,
-    editor: { options: editorOptions },
+    editor: {
+      options: editorOptions,
+      languageServers: languageServersFromValue(
+        editorTable["language_servers"],
+      ),
+    },
+    extensions: extensionsFromValue(table["extensions"]),
     voice: {
       enabled: optionalBoolean(voiceTable, "enabled", "voice", false),
       model: voiceModel as VoiceModelId,
@@ -3126,6 +3351,12 @@ export function interpretConfig(document: unknown): Config {
         defaults.agents.auto_compact_min_tokens,
         true,
       ),
+      sleep_idle_after_seconds: positiveNumber(
+        agentsTable,
+        "sleep_idle_after_seconds",
+        defaults.agents.sleep_idle_after_seconds,
+        true,
+      ),
       claude: cliStart("claude"),
       codex: cliStart("codex"),
     },
@@ -3238,7 +3469,51 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       mac_option_is_meta: config.terminal.macOptionIsMeta,
       remote_clipboard_read: config.terminal.remoteClipboardRead,
     },
-    editor: { options: { ...config.editor.options } },
+    editor: {
+      options: { ...config.editor.options },
+      ...(Object.keys(config.editor.languageServers).length === 0
+        ? {}
+        : {
+            language_servers: Object.fromEntries(
+              Object.entries(config.editor.languageServers).map(
+                ([name, server]) => [
+                  name,
+                  {
+                    command: [...server.command],
+                    languages: [...server.languages],
+                    root_markers: [...server.rootMarkers],
+                    settings: server.settings as Record<string, TomlValue>,
+                    init_options: server.initOptions as Record<
+                      string,
+                      TomlValue
+                    >,
+                  },
+                ],
+              ),
+            ),
+          }),
+    },
+    ...(Object.keys(config.extensions).length === 0
+      ? {}
+      : {
+          extensions: Object.fromEntries(
+            Object.entries(config.extensions).map(([name, extension]) => [
+              name,
+              {
+                version: extension.version,
+                enabled: extension.enabled,
+                settings: extension.settings as Record<string, TomlValue>,
+                secrets: { ...extension.secrets },
+                hosts: Object.fromEntries(
+                  Object.entries(extension.hosts).map(([host, grants]) => [
+                    host,
+                    [...grants],
+                  ]),
+                ),
+              },
+            ]),
+          ),
+        }),
     voice: {
       enabled: config.voice.enabled,
       model: config.voice.model,
@@ -3274,6 +3549,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
         config.agents.auto_compact_before_cache_expiry,
       auto_compact_lead_seconds: config.agents.auto_compact_lead_seconds,
       auto_compact_min_tokens: config.agents.auto_compact_min_tokens,
+      sleep_idle_after_seconds: config.agents.sleep_idle_after_seconds,
       claude: { ...config.agents.claude },
       codex: { ...config.agents.codex },
     },
@@ -3381,7 +3657,9 @@ export type ConfigScopeKey =
   | "orchestrator"
   | "agents"
   | "agentProfiles"
-  | "agentActions";
+  | "agentActions"
+  | "editor"
+  | "extensions";
 
 export class ConfigStore {
   private active: LoadedConfig | undefined;

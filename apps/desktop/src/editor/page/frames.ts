@@ -208,6 +208,23 @@ export interface StatusBar extends StatusLine {
   readonly eol: string;
   /** `Recording @q` while a macro is recorded. */
   readonly recording?: string;
+  /** `rust-analyzer: textDocument/definition` while a command has waited for it 300 ms (X2). */
+  readonly waiting?: string;
   /** A large file (Monaco's large-file mode): what is turned off for it, as VS Code says. */
   readonly largeFile?: { readonly label: string; readonly detail: string };
+  /** The language servers that take the buffer's language, and their states (X4). */
+  readonly servers?: {
+    readonly label: string;
+    readonly detail: string;
+    readonly failed: boolean;
+  };
+  /** The buffer's errors and warnings from its servers and extensions (LS2), as VS Code counts them. */
+  readonly diagnostics?: {
+    readonly label: string;
+    readonly detail: string;
+    /** There is an error: drawn in the error role, else the warning's. */
+    readonly errors: boolean;
+  };
+  /** A Workspace's extension host, or the UI host, disconnected or down (X4). */
+  readonly hosts?: { readonly label: string; readonly detail: string };
 }

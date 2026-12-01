@@ -2226,22 +2226,61 @@ is reconnected from the [MCP panel](#mcp-servers-mcp) without a restart.)
     reading the journal there, and would stop at the same line again. Continue
     it in a terminal.
 
-### Asleep after the compaction before the cache expires
+### Asleep when idle
 
-A Claude GUI Agent left idle is compacted by DevHub just before its prompt
-cache goes cold (`[agents] auto_compact_before_cache_expiry`, on by default:
-`auto_compact_lead_seconds` before the last response's time plus the TTL of
-its last cache write, for a context of at least `auto_compact_min_tokens`). When that `/compact` turn ends and nothing
-is going on — no turn, question, held or unsent message, background task or
-shell, subagent or teammate, MCP sign-in or usage-limit resume — the host
-stops the CLI to free its memory and runs `sleep` in its place, with
+A GUI Agent's CLI that has nothing at all going on — no turn, question or
+permission prompt, held or unsent message, background task or shell,
+subagent or teammate, MCP sign-in, or usage-limit resume due — is stopped to
+free its memory, and so is everything it started: the host reads the CLI's
+process tree (by parent pid, `processTree.ts`) before it sends the SIGTERM,
+and once the CLI has ended, stops what is still running of the tree
+(SIGTERM, 3 s, SIGKILL) — MCP servers, a tool's background shell, a dev
+server it set going detached. A CLI that ignores SIGTERM is killed the same
+way. The host then runs `sleep` in the CLI's place, with
 `{"type":"devhub_sleep"}` in the journal. The row, transcript and session
 stay. Whatever needs the CLI next (a message, a command, Restart Session)
 starts it again on the session as Restart Session does, and a message waits
-until it is ready. Little cache is lost: the compacted conversation was never
-cached, and a new CLI rebuilds its system prompt (today's date, the git status
-snapshot) anyway. Codex reports no cache expiry, so it is never compacted or
-put to sleep this way; terminal Agents are untouched.
+until it is ready. It happens at the first of:
+
+- **The limit.** `[agents] sleep_idle_after_seconds` (default 3600, an hour;
+  0 never) after the Agent last became idle, whatever the CLI (Claude, Codex,
+  OpenCode), however small the context, whatever the cache, whether its last
+  turn succeeded or failed, managed or not, focused or never. A DevHub
+  attaching again (after a restart of DevHub) counts from the journal's last
+  change, by the host's own clock (`HostLink.journalAge`), so a restart does
+  not start the hour again; one past the limit falls asleep at once. A timer
+  that comes late (the Mac slept) acts when it comes. An Agent started again
+  for something that took no turn falls asleep again an hour later.
+- **DevHub's compaction before the cache expires.** A Claude GUI Agent left
+  idle is compacted by DevHub just before its prompt cache goes cold
+  (`[agents] auto_compact_before_cache_expiry`, on by default:
+  `auto_compact_lead_seconds` before the last response's time plus the TTL of
+  its last cache write, for a context of at least `auto_compact_min_tokens`,
+  default 100,000). When that `/compact` turn ends and nothing is going on, it
+  falls asleep at once. Little cache is lost: the compacted conversation was
+  never cached, and a new CLI rebuilds its system prompt (today's date, the
+  git status snapshot) anyway. A compaction is only ever this: a
+  conversation under `auto_compact_min_tokens`, one that was busy when the
+  cache went cold, one whose cache was already cold (a DevHub that was not
+  running, a Mac that slept through it), one whose last turn read or wrote no
+  cache (an error), and every Codex conversation (Codex reports no cache
+  expiry) is never compacted — the limit above is what puts those to sleep.
+
+An Agent waiting on the person (a question, a permission prompt) or running
+something in the background is not idle: stopping it would lose the prompt or
+the work. It stays up, and reads as waiting or in the background, never as
+idle; its hour starts once that is over.
+
+A sleep that could not be done is never let go: the Agent shows _Idle CLI
+still running_ (`conversation_release_failed`) with why — the host could not
+stop the CLI (tried again the next time it sits idle), or a stop left
+processes it started running even after SIGKILL, by pid. Stop (closing an
+Agent, or its Workspace) takes the same tree with the session, terminal
+Agents' too: what survives it fails the Stop with the pids.
+
+Terminal Agents are not put to sleep: their CLI is the pane the person
+works in. A process that left the CLI's tree before it was read (double-
+forked, re-parented to init while the CLI ran) is out of reach.
 
 The cache is on the Agent's Sidebar row, on hover: under the row's leading
 text, a line that counts down as the box is up — _Cache: warm · 4m left (5m

@@ -1,10 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import {
-  chmodSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,6 +104,9 @@ function page() {
   let menu: Extract<ControlToPage, { kind: "menu" }> | undefined;
   let chooser: Extract<ControlToPage, { kind: "chooser" }> | undefined;
   let copy: Extract<ControlToPage, { kind: "copy-mode" }> | undefined;
+  let closed: Extract<ControlToPage, { kind: "copy-mode-closed" }> | undefined;
+  /** Every copy-mode state's `scroll`, in order. */
+  const scrolls: number[] = [];
   const clipboard: string[] = [];
   /** Pane frames since the last copy-mode state: its rows come in the next. */
   let framesSinceCopy = 0;
@@ -122,9 +120,12 @@ function page() {
     else if (message.kind === "chooser") chooser = message;
     else if (message.kind === "copy-mode") {
       copy = message;
+      scrolls.push(message.scroll);
       framesSinceCopy = 0;
-    } else if (message.kind === "copy-mode-closed") copy = undefined;
-    else if (message.kind === "clipboard") clipboard.push(message.text);
+    } else if (message.kind === "copy-mode-closed") {
+      copy = undefined;
+      closed = message;
+    } else if (message.kind === "clipboard") clipboard.push(message.text);
     else if (message.kind === "chooser-closed") chooser = undefined;
     else if (message.kind === "display-panes") numbers = message;
     else if (message.kind === "display-panes-closed") numbers = undefined;
@@ -171,6 +172,10 @@ function page() {
       return framesSinceCopy;
     },
     clipboard,
+    scrolls,
+    get closed() {
+      return closed;
+    },
     get numbers() {
       return numbers;
     },
@@ -278,6 +283,146 @@ describe.skipIf(TMUX === undefined)(
       client.stop();
       await until("the end", () => view.ended);
     });
+    // A picture taller than its rectangle is drawn over the boundary and the
+    // pane under it (project-items#51).
+    it("keeps each pane's picture at its rectangle while the layout changes", async () => {
+      const socket = `devhub-control-sizes-${String(process.pid)}`;
+      sockets.push(socket);
+      tmux(socket, "new-session", "-d", "-s", "s1", "sh");
+      tmux(socket, "split-window", "-v", "-t", "s1", "sh");
+      const view = page();
+      const drawn = newControlView({
+        foreground: 0,
+        background: 0xffffff,
+        selection: 0,
+      } as Parameters<typeof newControlView>[0]);
+      const client = new ControlClient({
+        process: controlProcess(socket, "s1"),
+        vt: lib,
+        cols: 80,
+        rows: 30,
+        post: (message) => {
+          applyControl(drawn, message);
+          view.post(message);
+        },
+        ended: () => undefined,
+      });
+      view.paints(client);
+      await until("two panes", () => view.layout?.panes.length === 2);
+      const sizes = () =>
+        view.layout?.panes.map((p) => {
+          const grid = drawn.state.grids.get(gridOf(p.pane));
+          return `${String(grid?.width)}x${String(grid?.height)}`;
+        });
+      const rectangles = () =>
+        view.layout?.panes.map((p) => `${String(p.width)}x${String(p.height)}`);
+      // tmux's own panes, as shown: only the zoomed one while zoomed.
+      const tmuxPanes = () =>
+        tmux(
+          socket,
+          "list-panes",
+          "-t",
+          "s1",
+          "-F",
+          "#{?#{||:#{!=:#{window_zoomed_flag},1},#{pane_active}},#{pane_width}x#{pane_height},}",
+        )
+          .split("\n")
+          .filter((line) => line !== "");
+      // Settled is the page's layout at tmux's panes and each picture at
+      // its rectangle, however long a loaded machine takes to get there. A
+      // layout that stops short of tmux's (a listing read before tmux's
+      // last notice, taken over it) never gets there.
+      const settled = async (what: string) => {
+        try {
+          await until(what, () => {
+            const shown = JSON.stringify(rectangles());
+            return (
+              JSON.stringify(sizes()) === shown &&
+              JSON.stringify(tmuxPanes()) === shown
+            );
+          });
+        } catch {
+          expect({ pictures: sizes(), tmux: tmuxPanes() }, what).toEqual({
+            pictures: rectangles(),
+            tmux: rectangles(),
+          });
+        }
+      };
+
+      // Resizes arriving while the panes are still being read again.
+      for (let round = 0; round < 5; round += 1) {
+        for (let rows = 30; rows > 18; rows -= 1) {
+          client.receive({ kind: "resize", cols: 80, rows });
+          await new Promise((resolve) => setTimeout(resolve, round));
+        }
+        await settled(`shrunk, round ${String(round)}`);
+        client.receive({ kind: "resize", cols: 80, rows: 30 });
+        await settled(`grown, round ${String(round)}`);
+      }
+
+      tmux(socket, "resize-pane", "-Z", "-t", "s1");
+      await until("the zoom", () => view.layout?.panes.length === 1);
+      await settled("zoomed");
+      client.stop();
+      await until("the end", () => view.ended);
+    });
+
+    it("reads a pane again when its size changes while it is being read", async () => {
+      const socket = `devhub-control-reread-${String(process.pid)}`;
+      sockets.push(socket);
+      tmux(socket, "new-session", "-d", "-s", "s1", "sh");
+      tmux(socket, "split-window", "-v", "-t", "s1", "sh");
+      const view = page();
+      const drawn = newControlView({
+        foreground: 0,
+        background: 0xffffff,
+        selection: 0,
+      } as Parameters<typeof newControlView>[0]);
+      const child = controlProcess(socket, "s1");
+      // The top pane shrinks between its size being read and its capture.
+      let shrink = false;
+      const client = new ControlClient({
+        process: {
+          ...child,
+          write: (text) => {
+            if (shrink && text.startsWith("capture-pane")) {
+              shrink = false;
+              tmux(socket, "resize-pane", "-t", "s1:0.0", "-y", "5");
+            }
+            child.write(text);
+          },
+        },
+        vt: lib,
+        cols: 80,
+        rows: 30,
+        post: (message) => {
+          applyControl(drawn, message);
+          view.post(message);
+        },
+        ended: () => undefined,
+      });
+      view.paints(client);
+      await until("two panes", () => view.layout?.panes.length === 2);
+      // Both panes read and drawn: the capture the shrink lands in is the
+      // resize's own, not the attach's.
+      await until("both panes drawn", () =>
+        view.layout?.panes.every(
+          (p) => drawn.state.grids.get(gridOf(p.pane))?.height === p.height,
+        ),
+      );
+
+      shrink = true;
+      tmux(socket, "resize-pane", "-t", "s1:0.0", "-y", "10");
+      await until("the shrink", () => view.layout?.panes[0]?.height === 5);
+      const top = view.layout?.panes[0]?.pane ?? -1;
+      await until(
+        "the pane read again at its new height",
+        () => drawn.state.grids.get(gridOf(top))?.height === 5,
+      );
+      client.stop();
+      await until("the end", () => view.ended);
+    });
+
     it("sends on to a page that stopped acknowledging, after ACK_STALL_MS", async () => {
       // A page that lost count of the frames (a reattach that kept the last
       // client's count) acknowledges none: the client must not wait on it
@@ -300,15 +445,29 @@ describe.skipIf(TMUX === undefined)(
       tmux(socket, "send-keys", "-t", "s1", "PS1='$ '; clear", "Enter");
       await new Promise((resolve) => setTimeout(resolve, 200));
       const view = page();
-      let frames = 0;
+      const since = Date.now();
+      const stalled = () =>
+        hostKeyTrace
+          .entries()
+          .some(
+            (e) => e.t >= since && e.text.includes("acknowledged no frame"),
+          );
+      // What reached the page before the client gave up waiting: however
+      // slowly a loaded machine runs the echoes, that is the frames in
+      // flight and no more.
+      let held = 0;
+      let shownWhileHeld = false;
       const client = new ControlClient({
         process: controlProcess(socket, "s1"),
         vt: lib,
         cols: 80,
         rows: 24,
         post: (message) => {
-          if (message.kind === "pane") frames += 1;
           view.post(message);
+          if (message.kind !== "pane" || stalled()) return;
+          held += 1;
+          if (view.screens.get(message.pane)?.includes("stall-8"))
+            shownWhileHeld = true;
         },
         ended: () => undefined,
       });
@@ -324,20 +483,15 @@ describe.skipIf(TMUX === undefined)(
         });
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      // Held at the frames in flight: the last echo is not shown yet.
-      expect(frames).toBeLessThanOrEqual(4);
-      expect(view.screens.get(first)?.includes("stall-8")).toBe(false);
       await until(
         "the rows after the stall",
         () => view.screens.get(first)?.includes("stall-8"),
-        ACK_STALL_MS + 2000,
+        ACK_STALL_MS + 5000,
       );
-      expect(
-        hostKeyTrace
-          .entries()
-          .some((e) => e.text.includes("acknowledged no frame")),
-      ).toBe(true);
+      // Held at the frames in flight until the stall was said; then sent on.
+      expect(stalled()).toBe(true);
+      expect(held).toBeLessThanOrEqual(4);
+      expect(shownWhileHeld).toBe(false);
       client.stop();
     });
 
@@ -902,6 +1056,131 @@ describe.skipIf(TMUX === undefined)(
       await until("the end", () => view.ended);
     });
 
+    /**
+     * One wheel event's lines are one scroll: tmux is asked once for all
+     * of them, so the page is told of one view and glides once. Sent a
+     * message a line, the first line was scrolled on its own turn and the
+     * rest merged after it; when the mode was read between the two, the
+     * pane glided a line, all but stopped, and glided again.
+     */
+    it("scrolls a wheel event's lines in one turn, from the live screen and in the mode", async () => {
+      const socket = `devhub-wheel-lines-${String(process.pid)}`;
+      sockets.push(socket);
+      tmux(
+        socket,
+        "new-session",
+        "-d",
+        "-s",
+        "w",
+        "-x",
+        "80",
+        "-y",
+        "24",
+        "sh",
+      );
+      tmux(
+        socket,
+        "bind-key",
+        "-T",
+        "root",
+        "WheelUpPane",
+        "if",
+        "-F",
+        "-t",
+        "=",
+        "#{?pane_in_mode,1,#{alternate_on}}",
+        "send-keys -M",
+        "copy-mode -et=",
+      );
+      for (const [key, way] of [
+        ["WheelUpPane", "scroll-up"],
+        ["WheelDownPane", "scroll-down"],
+      ])
+        tmux(
+          socket,
+          "bind-key",
+          "-T",
+          "copy-mode-vi",
+          key,
+          "send-keys",
+          "-X",
+          "-N",
+          "1",
+          way,
+        );
+      tmux(
+        socket,
+        "send-keys",
+        "-t",
+        "w",
+        "PS1='$ '; clear; seq 1 100",
+        "Enter",
+      );
+      const view = page();
+      const client = new ControlClient({
+        process: controlProcess(socket, "w"),
+        vt: lib,
+        cols: 80,
+        rows: 24,
+        post: view.post,
+        ended: () => undefined,
+      });
+      view.paints(client);
+      const pane = await until("the pane", () => view.layout?.panes[0]?.pane);
+      await until("the output", () =>
+        view.screens.get(pane)?.some((row) => row === "100"),
+      );
+      await until("the bindings", () => view.layout?.prefixes.includes("C-q"));
+      const wheel = (key: string, lines: number) =>
+        client.receive({ kind: "mouse", key, pane, x: 5, y: 5, lines });
+      // From the live screen: into copy mode (read at its foot, 0) and
+      // eight lines up, never a view between.
+      wheel("WheelUpPane", 8);
+      await until("eight lines up", () =>
+        view.copy?.scroll === 8 ? true : undefined,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(view.scrolls.filter((s) => s !== 0 && s !== 8)).toEqual([]);
+      // In the mode: one event of five lines down, one of seven up.
+      const before = view.scrolls.length;
+      wheel("WheelDownPane", 5);
+      await until("three", () => (view.copy?.scroll === 3 ? true : undefined));
+      wheel("WheelUpPane", 7);
+      await until("ten", () => (view.copy?.scroll === 10 ? true : undefined));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        view.scrolls.slice(before).filter((s) => s !== 3 && s !== 10),
+      ).toEqual([]);
+      // Output while the mode is open grows the live history, not the
+      // mode's; leaving it says the live one, which the screen is at the
+      // foot of.
+      const frozen = view.copy?.history ?? -1;
+      const tty = tmux(
+        socket,
+        "display",
+        "-p",
+        "-t",
+        "w",
+        "#{pane_tty}",
+      ).trim();
+      writeFileSync(tty, "a\nb\nc\nd\ne\n");
+      const liveHistory = () =>
+        Number(
+          tmux(socket, "display", "-p", "-t", "w", "#{history_size}").trim(),
+        );
+      // tmux has taken the five lines into the live history.
+      await until(
+        "the output under the mode",
+        () => liveHistory() === frozen + 5,
+      );
+      wheel("WheelDownPane", 12);
+      const closed = await until("the mode closed", () => view.closed);
+      expect(closed.history).toBe(liveHistory());
+      expect(liveHistory()).toBe(frozen + 5);
+      client.stop();
+      await until("the end", () => view.ended);
+    });
+
     it("scrolls copy mode by tmux's own wheel binding, `select-pane \\;` and all", async () => {
       const socket = `devhub-wheel-default-${String(process.pid)}`;
       sockets.push(socket);
@@ -1414,8 +1693,20 @@ describe.skipIf(TMUX === undefined)(
         });
         view.paints(client);
         await until("the pane", () => view.layout?.panes[0]?.pane);
-        // The program has asked for bracketed paste (or not) before the paste.
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        // The program has asked for bracketed paste (or not) before the
+        // paste: it is `cat` once it has.
+        await until(
+          "the program",
+          () =>
+            tmux(
+              socket,
+              "display-message",
+              "-p",
+              "-t",
+              "p",
+              "#{pane_current_command}",
+            ) === "cat\n",
+        );
         const got = () => readFileSync(file, "latin1");
         return { socket, client, view, got };
       }
@@ -1539,6 +1830,20 @@ describe.skipIf(TMUX === undefined)(
         );
         tmux(socket, "set", "-w", "-t", "p", "synchronize-panes", "on");
         await until("two panes", () => view.layout?.panes.length === 2);
+        // The new pane is raw once it runs `cat`: pasted into while still
+        // cooked, its CR came out a line feed.
+        await until(
+          "both programs",
+          () =>
+            tmux(
+              socket,
+              "list-panes",
+              "-t",
+              "p",
+              "-F",
+              "#{pane_current_command}",
+            ) === "cat\ncat\n",
+        );
         await until("both synchronized", () =>
           view.layout?.panes.every((pane) => pane.synchronized),
         );

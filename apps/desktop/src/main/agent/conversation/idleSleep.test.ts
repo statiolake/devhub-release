@@ -1,0 +1,270 @@
+/**
+ * An idle GUI Agent's CLI put to sleep after the limit, end to end on this
+ * machine: the real host and its link, the real Codex adapter and
+ * conversation, and a fake app-server (`fake-codex-app-server.sh`) that sets
+ * going a child of its own which ignores SIGTERM and the hang-up, as a tool's
+ * shell or an MCP server can.
+ *
+ * The report this pins: "too many Agents were left running and the Mac ran out
+ * of memory — are Agents idle for an hour really being ended?". They were
+ * not: only a Claude Agent DevHub had itself compacted before its cache
+ * expired was ever put to sleep, never a Codex one, and a stop took the CLI's
+ * pid alone, so what it had started stayed.
+ */
+
+import type { ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Transcript } from "../../../model/conversation.js";
+import { LocalRuntime } from "../../runtime/local.js";
+import { CACHE_KEEP_OFF, type CacheKeepSettings } from "./cacheKeeper.js";
+import { CodexAdapter } from "./codex/adapter.js";
+import { AgentConversation, SLEEP_MARK, hostOn } from "./conversation.js";
+import { reapHostGroups, spawnHostGroup } from "./hostGroups.testKit.js";
+import {
+	agentStateDirectory,
+	guiAgentCli,
+	hostSessionCommand,
+} from "./hostCommand.js";
+import { HostLink } from "./hostLink.js";
+import { HandClock, resumeOff } from "./limitResumeTestKit.js";
+
+const SCRATCH_ROOT = fileURLToPath(
+	new URL("../../../../../../.spike/", import.meta.url),
+);
+const FAKE_APP_SERVER = fileURLToPath(
+	new URL(
+		"../../../../test/fixtures/agent-conversation/fake-codex-app-server.sh",
+		import.meta.url,
+	),
+);
+const HANDSHAKE = fileURLToPath(
+	new URL("./codex/fixtures/handshake.handwritten.ndjson", import.meta.url),
+);
+const THREAD = "00000000-0000-7000-8000-0000000000d1";
+const HOUR = 3_600_000;
+const IDLE: CacheKeepSettings = {
+	...CACHE_KEEP_OFF,
+	sleepIdleAfterSeconds: 3600,
+};
+
+const scratch: string[] = [];
+const conversations: AgentConversation[] = [];
+const started: number[] = [];
+
+afterEach(async () => {
+	for (const conversation of conversations.splice(0)) await conversation.stop();
+	reapHostGroups();
+	for (const pid of started.splice(0)) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// Gone, as it should be.
+		}
+	}
+	for (const directory of scratch.splice(0)) {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+/** Whether `pid` is running: not gone, and not a zombie. */
+function running(pid: number): boolean {
+	try {
+		const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+			encoding: "utf8",
+		}).trim();
+		return stat.length > 0 && !stat.startsWith("Z");
+	} catch {
+		return false;
+	}
+}
+
+async function until(what: string, done: () => boolean): Promise<void> {
+	for (let tries = 0; tries < 400; tries += 1) {
+		if (done()) return;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	throw new Error(`never: ${what}`);
+}
+
+/** Wait until `file` has not grown for half a second. */
+async function quiet(file: string): Promise<void> {
+	let size = -1;
+	for (let tries = 0; tries < 40; tries += 1) {
+		const now = statSync(file).size;
+		if (now === size) return;
+		size = now;
+		await new Promise((resolve) => setTimeout(resolve, 500));
+	}
+	throw new Error(`${file} never stopped growing`);
+}
+
+const settled = (transcript: Transcript) =>
+	transcript.state.phase === "ready" && transcript.state.turn === "none";
+
+/**
+ * The app-server, wrapped: before it starts, it sets going a child deaf to
+ * SIGTERM and SIGHUP, and writes the child's pid down.
+ */
+function profile(children: string) {
+	return {
+		kind: "codex",
+		command: "/bin/sh",
+		args: [
+			"-c",
+			`( trap '' TERM HUP; exec sleep 300 ) & echo $! >>"$0"; exec /bin/sh "$1"`,
+			children,
+			FAKE_APP_SERVER,
+		],
+		env: new Map<string, string>(),
+	} as const;
+}
+
+/** A Codex GUI Agent's host, started as tmux would start it. */
+function host(): {
+	readonly home: string;
+	readonly directory: string;
+	readonly children: string;
+	readonly process: ChildProcess;
+} {
+	mkdirSync(SCRATCH_ROOT, { recursive: true });
+	const home = mkdtempSync(join(SCRATCH_ROOT, "devhub-idle-sleep-"));
+	scratch.push(home);
+	const directory = agentStateDirectory(
+		home,
+		"0123456789ab",
+		"00000000-0000-4000-8000-0000000000f9",
+	);
+	mkdirSync(directory, { recursive: true });
+	const children = join(home, "children");
+	const command = hostSessionCommand(directory, guiAgentCli(profile(children)));
+	const process = spawnHostGroup(command.file, command.args, {
+		env: {
+			...globalThis.process.env,
+			FAKE_CODEX_LOCKS: join(home, "locks"),
+			FAKE_CODEX_HANDSHAKE: HANDSHAKE,
+		},
+	});
+	return { home, directory, children, process };
+}
+
+/** DevHub following the host, on `clock`. */
+function follow(
+	at: ReturnType<typeof host>,
+	clock: HandClock,
+	settings: CacheKeepSettings,
+): AgentConversation {
+	const conversation = new AgentConversation(
+		hostOn(new HostLink(new LocalRuntime(), at.directory), (session) =>
+			guiAgentCli(profile(at.children), session),
+		),
+		new CodexAdapter({
+			clientVersion: "0.1.0",
+			cwd: "/home/testuser/project",
+			resumeThreadId: THREAD,
+		}),
+		() => undefined,
+		resumeOff(),
+		{ settings: () => settings, clock },
+	);
+	conversations.push(conversation);
+	conversation.start();
+	return conversation;
+}
+
+function childrenOf(at: ReturnType<typeof host>): number[] {
+	const pids = readFileSync(at.children, "utf8")
+		.split("\n")
+		.filter((line) => line.length > 0)
+		.map(Number);
+	started.push(...pids.filter((pid) => !started.includes(pid)));
+	return pids;
+}
+
+const journal = (at: ReturnType<typeof host>) =>
+	readFileSync(join(at.directory, "out"), "utf8").split("\n");
+
+describe("a Codex GUI Agent left idle past the limit", () => {
+	it("is put to sleep, its CLI and what the CLI started gone, and started again on its thread when needed", async () => {
+		const at = host();
+		const clock = new HandClock(Date.now());
+		const conversation = follow(at, clock, IDLE);
+		await until("the handshake is done", () =>
+			settled(conversation.reading().transcript),
+		);
+		const cli = Number(readFileSync(join(at.directory, "cli"), "utf8"));
+		const [child] = childrenOf(at);
+		expect(running(cli)).toBe(true);
+		expect(running(child!)).toBe(true);
+
+		clock.advance(HOUR - 1000);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(journal(at)).not.toContain(SLEEP_MARK);
+
+		clock.advance(1000);
+		await until("the sleep mark is in the journal", () =>
+			journal(at).includes(SLEEP_MARK),
+		);
+		await until("the CLI and its child are gone", () =>
+			[cli, child!].every((pid) => !running(pid)),
+		);
+		expect(conversation.reading().releaseFailure).toBeUndefined();
+
+		// Restart Session (as a message would): the app-server again, on the
+		// same thread, and asleep again an hour after.
+		await conversation.restart();
+		await until("it is ready again", () =>
+			settled(conversation.reading().transcript),
+		);
+		const [, second] = childrenOf(at);
+		expect(running(second!)).toBe(true);
+		clock.advance(HOUR);
+		await until(
+			"asleep again",
+			() => journal(at).filter((line) => line === SLEEP_MARK).length === 2,
+		);
+		await until("the second child is gone", () => !running(second!));
+	}, 30_000);
+
+	it("is put to sleep at once by a DevHub that attaches again after it sat for two hours", async () => {
+		const at = host();
+		const first = follow(at, new HandClock(Date.now()), CACHE_KEEP_OFF);
+		await until("the handshake is done", () =>
+			settled(first.reading().transcript),
+		);
+		await first.stop();
+		// The app-server's last answers land in the journal: then nothing
+		// changes it for two hours.
+		await quiet(join(at.directory, "out"));
+		const [child] = childrenOf(at);
+		const twoHoursAgo = Date.now() / 1000 - 7200;
+		for (const file of ["out", "in.log"])
+			utimesSync(join(at.directory, file), twoHoursAgo, twoHoursAgo);
+
+		const clock = new HandClock(Date.now());
+		const again = follow(at, clock, IDLE);
+		await until(
+			"it is read again",
+			() =>
+				settled(again.reading().transcript) &&
+				again.reading().restoring !== true &&
+				again.sleepDueAt() !== undefined,
+		);
+		expect(again.sleepDueAt()).toBeLessThanOrEqual(clock.now() - HOUR + 60_000);
+		clock.advance(0);
+		await until("the sleep mark is in the journal", () =>
+			journal(at).includes(SLEEP_MARK),
+		);
+		await until("its child is gone", () => !running(child!));
+	}, 30_000);
+});

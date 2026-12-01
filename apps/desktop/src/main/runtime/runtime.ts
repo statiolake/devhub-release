@@ -28,7 +28,11 @@ import { createHash } from "node:crypto";
 import type { OperationDeadline } from "../terminal/command.js";
 import type { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch, PtyPlan } from "../terminal/pty.js";
-import type { StreamSink } from "../terminal/streamRun.js";
+import type {
+	StreamLinkPorts,
+	StreamSink,
+	StreamSource,
+} from "../terminal/streamRun.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import type { RuntimeId } from "../../model/domain.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
@@ -117,8 +121,15 @@ export type PtyRequest = PtyLaunch;
  * those breaks a stream of JSON. So this is the third shape — the same argv,
  * cwd and environment an `exec` takes, and no deadline, because the program is
  * expected to outlive every deadline DevHub has.
+ *
+ * Past its reader, a stream's bytes can go two ways without passing through
+ * the process that asked for it: `to` and `from`, one port each way, or a
+ * `link` of numbered ports framed over both (`ipc/frames.ts`). The type has
+ * one or the other, never both.
  */
-export interface StreamRequest {
+export type StreamRequest = StreamRequestBase & StreamRequestEnds;
+
+interface StreamRequestBase {
 	/** The program and its arguments — never a shell string. See `ExecRequest`. */
 	readonly argv: readonly string[];
 	/** Absolute, on the runtime's machine. */
@@ -126,15 +137,48 @@ export interface StreamRequest {
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** Cancelling it is `kill()`. */
 	readonly cancel: CancellationToken;
-	/**
-	 * Where the bytes go instead of `stdout`, which then yields none: one end
-	 * of a port whose other end is the process that reads them, so that the
-	 * process that asked for the stream never touches them (a remote Agent's
-	 * journal, read by the conversation engine). `ended` still says how the
-	 * program ended, here.
-	 */
-	readonly to?: StreamSink;
 }
+
+type StreamRequestEnds =
+	| {
+			/**
+			 * Where the bytes go instead of `stdout`, which then yields none:
+			 * one end of a port whose other end is the process that reads them,
+			 * so that the process that asked for the stream never touches them
+			 * (a remote Agent's journal, read by the conversation engine).
+			 * `ended` still says how the program ended, here.
+			 */
+			readonly to?: StreamSink;
+			/**
+			 * Where the program's stdin comes from instead of a pipe held open:
+			 * one end of a port whose messages (`Uint8Array`s) are written to
+			 * it as they come; `null` or the port's close closes it. The process
+			 * that asked never touches these bytes either: the port is started
+			 * where the child runs (the process host, in main).
+			 */
+			readonly from?: StreamSource;
+			/**
+			 * Where the program's stderr goes, whole and in order, besides the
+			 * last bytes `ended` keeps: a sink as `to` is, ended with `null`
+			 * once stderr is over. For a caller that passes a command's two
+			 * outputs on as two (`devhub toolchain`).
+			 */
+			readonly errTo?: StreamSink;
+			readonly link?: undefined;
+	  }
+	| {
+			/**
+			 * Several ports over the program's stdin and stdout, each by the
+			 * number the program knows it by (`terminal/streamLink.ts`): its
+			 * stdout is frames for them, so `stdout` yields none, and its stdin
+			 * ends once every port is closed. A frame that breaks the rules
+			 * ends the stream, and `ended` rejects with why.
+			 */
+			readonly link: StreamLinkPorts;
+			readonly to?: undefined;
+			readonly from?: undefined;
+			readonly errTo?: undefined;
+	  };
 
 /** How a stream's program ended, and the end of what it said on stderr. */
 export interface StreamEnd {
@@ -160,10 +204,11 @@ export interface StreamEnd {
  * ssh that could not reach its host, a container that is no longer running),
  * in the same words `exec` uses for that machine.
  *
- * The program's stdin is a pipe DevHub holds open and never writes to, for
- * the program's sake rather than DevHub's: EOF on it is how a program on a
- * far machine learns that DevHub let go of it. Killing a local `ssh` or
- * `docker exec` client sends no signal across; closing its stdin does.
+ * Without `from` or `link`, the program's stdin is a pipe DevHub holds open
+ * and never writes to, for the program's sake rather than DevHub's: EOF on it
+ * is how a program on a far machine learns that DevHub let go of it. Killing
+ * a local `ssh` or `docker exec` client sends no signal across; closing its
+ * stdin does — and with `from`, closing the source is what closes it.
  */
 export interface ByteStream {
 	readonly stdout: AsyncIterable<Buffer>;
@@ -355,6 +400,25 @@ export type ToolProgram =
 	| { readonly kind: "unavailable"; readonly reason: string };
 
 /**
+ * The Node one machine runs DevHub's own JavaScript on (the extension host,
+ * `docs/editor-extensions.md`, "Hosts and the one RPC"), and the environment
+ * it needs to be Node — `TmuxProgram`'s shape, so every host is started one
+ * way, with `path` as the program and `environment` added to its own.
+ *
+ * Here it is DevHub's Electron as Node (`process.execPath`,
+ * `ELECTRON_RUN_AS_NODE=1`); on a host the delivered
+ * `~/.devhub-server/node/<version>/bin/node`, with nothing to add. Never a
+ * node found on the PATH (`docs/bundled-binaries.md`).
+ */
+export type NodeProgram =
+	| {
+			readonly kind: "resolved";
+			readonly path: string;
+			readonly environment: Readonly<Record<string, string>>;
+	  }
+	| { readonly kind: "unavailable"; readonly reason: string };
+
+/**
  * The user tmux config as it is on one machine *now*, and which one it is.
  *
  * The digest is here rather than derived by the caller because a tmux server
@@ -540,6 +604,15 @@ export interface Runtime {
 	rgProgram(): Promise<ToolProgram>;
 
 	/**
+	 * DevHub's Node on this machine (`NodeProgram`), which runs the extension
+	 * host there: Electron as Node here, the delivered Node on a host
+	 * (`~/.devhub-server/node/<version>`), never the PATH's or the host's.
+	 * Idempotent like `rgProgram`; an unavailable answer is asked again next
+	 * time.
+	 */
+	nodeProgram(): Promise<NodeProgram>;
+
+	/**
 	 * What a Claude Agent started on this machine adds to its environment for
 	 * the shell Claude Code runs its Bash tool in: DevHub's own bash as
 	 * `CLAUDE_CODE_SHELL`, for that Agent's process alone — the
@@ -721,8 +794,8 @@ export type ToolchainReading = Omit<RuntimeReading, "id"> & {
  * git watch) cannot be asked of a toolchain, because nothing should.
  *
  * Its `id` and `reading` are a `ToolchainId`'s, so a container can name
- * itself; every other member is `Runtime`'s own. `nodeProgram` joins the
- * `Pick` with task XN, which adds it to `Runtime`.
+ * itself; every other member is `Runtime`'s own, `nodeProgram` (XN) among
+ * them: a container's is the delivered Node written into it.
  */
 export interface ToolchainRuntime
 	extends Pick<
@@ -733,6 +806,7 @@ export interface ToolchainRuntime
 		| "exec"
 		| "spawnStream"
 		| "resolveProgram"
+		| "nodeProgram"
 		| "stat"
 		| "readTextFile"
 		| "writeTextFile"

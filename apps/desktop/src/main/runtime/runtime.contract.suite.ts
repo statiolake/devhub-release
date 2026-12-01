@@ -24,6 +24,7 @@ import { canonicalise } from "../cli/canonical.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken, PortFailure } from "../terminal/ports.js";
 import { RuntimeFileError, type ExecLimits, type Runtime } from "./runtime.js";
+import { closed, nextMessage, testChannel } from "./testPorts.js";
 
 const TRUNCATING: ExecLimits = {
 	stdoutBytes: 64 * 1024,
@@ -52,6 +53,34 @@ function run(
 		limits: extra.limits ?? TRUNCATING,
 	});
 }
+
+/**
+ * A far program that speaks the link's framing (`ipc/frames.ts`), written
+ * here from the bytes up rather than with that file, so that the two are
+ * checked against each other. It answers each message with `{ echo }` on the
+ * same port, an `"end"` message with that port's end, and stops at EOF.
+ */
+const LINK_ECHO = `
+let pending = Buffer.alloc(0);
+const send = (body) => {
+	const bytes = Buffer.from(JSON.stringify(body), "utf8");
+	const header = Buffer.alloc(4);
+	header.writeUInt32BE(bytes.length, 0);
+	process.stdout.write(Buffer.concat([header, bytes]));
+};
+process.stdin.on("data", (chunk) => {
+	pending = Buffer.concat([pending, chunk]);
+	while (pending.length >= 4 && pending.length >= 4 + pending.readUInt32BE(0)) {
+		const size = pending.readUInt32BE(0);
+		const frame = JSON.parse(pending.subarray(4, 4 + size).toString("utf8"));
+		pending = pending.subarray(4 + size);
+		if (frame.end) continue;
+		if (frame.message === "end") send({ port: frame.port, end: true });
+		else send({ port: frame.port, message: { echo: frame.message } });
+	}
+});
+process.stdin.on("end", () => process.stdout.end(() => process.exit(0)));
+`;
 
 /** Every case any runtime has to pass. */
 export function describeRuntimeContract(
@@ -257,6 +286,102 @@ export function describeRuntimeContract(
 				// signal. Either way it is over, and it says so.
 				if (end instanceof PortFailure) expect(end.code).toBe("cancelled");
 				else expect((end as { signal: string | null }).signal).not.toBeNull();
+			});
+
+			it("writes what its source sends to stdin while the program runs, and closing the source is EOF", async () => {
+				const { near, far } = testChannel();
+				const running = runtime.spawnStream({
+					argv: ["/bin/sh", "-c", "cat; echo eof"],
+					env: { PATH: process.env["PATH"] },
+					cancel: new CancellationToken(),
+					from: far,
+				});
+				const iterator = running.stdout[Symbol.asyncIterator]();
+				near.postMessage(new TextEncoder().encode("ping\n"));
+				let echoed = "";
+				while (!echoed.includes("ping\n")) {
+					const next = await iterator.next();
+					expect(next.done).toBe(false);
+					echoed += Buffer.from(next.value as Buffer).toString("utf8");
+				}
+				expect(echoed).toBe("ping\n");
+				// Still running: the program has seen no EOF yet.
+				near.postMessage(new TextEncoder().encode("pong\n"));
+				near.close();
+				let rest = "";
+				for (;;) {
+					const next = await iterator.next();
+					if (next.done === true) break;
+					rest += Buffer.from(next.value as Buffer).toString("utf8");
+				}
+				expect(rest).toBe("pong\neof\n");
+				expect((await running.ended).code).toBe(0);
+			});
+
+			it("takes a null from its source as EOF too", async () => {
+				const { near, far } = testChannel();
+				const running = runtime.spawnStream({
+					argv: ["/bin/sh", "-c", "cat; echo eof"],
+					env: { PATH: process.env["PATH"] },
+					cancel: new CancellationToken(),
+					from: far,
+				});
+				near.postMessage(new TextEncoder().encode("a"));
+				near.postMessage(null);
+				expect(await everything(running.stdout)).toBe("aeof\n");
+				expect((await running.ended).code).toBe(0);
+				near.close();
+			});
+
+			it("carries several ports over one stdin and stdout as a link", async () => {
+				const one = testChannel();
+				const seven = testChannel();
+				const running = runtime.spawnStream({
+					argv: [process.execPath, "-e", LINK_ECHO],
+					env: { PATH: process.env["PATH"] },
+					cancel: new CancellationToken(),
+					link: new Map([
+						[1, one.far],
+						[7, seven.far],
+					]),
+				});
+				const reading = everything(running.stdout);
+				one.near.postMessage({ jsonrpc: "2.0", id: 1, method: "a" });
+				seven.near.postMessage(["seven", null, 7]);
+				expect(await nextMessage(one.near)).toEqual({
+					echo: { jsonrpc: "2.0", id: 1, method: "a" },
+				});
+				expect(await nextMessage(seven.near)).toEqual({
+					echo: ["seven", null, 7],
+				});
+				// The program ends port 1: it is closed here.
+				const oneClosed = closed(one.near);
+				one.near.postMessage("end");
+				await oneClosed;
+				// Every port closed, so its stdin is over, and so is it.
+				seven.near.close();
+				expect(await reading).toBe("");
+				expect((await running.ended).code).toBe(0);
+			});
+
+			it("ends a link whose program breaks the framing, and says why", async () => {
+				const { near, far } = testChannel();
+				const shut = closed(near);
+				const running = runtime.spawnStream({
+					argv: ["/bin/sh", "-c", "printf 'garbage!'; exec cat"],
+					env: { PATH: process.env["PATH"] },
+					cancel: new CancellationToken(),
+					link: new Map([[0, far]]),
+				});
+				expect(await everything(running.stdout)).toBe("");
+				const failure = await running.ended.then(
+					() => undefined,
+					(caught: unknown) => caught,
+				);
+				expect(failure).toBeInstanceOf(PortFailure);
+				expect((failure as PortFailure).code).toBe("failed");
+				expect(String(failure)).toMatch(/framing/u);
+				await shut;
 			});
 
 			it("says a program is unavailable rather than streaming nothing", async () => {

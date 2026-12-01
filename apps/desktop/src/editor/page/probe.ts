@@ -9,6 +9,7 @@ import { positionAtWantX } from "../core/change";
 import type { CursorPlaces, Pos } from "../core/types";
 import { comparePos } from "../core/types";
 import { selectionsToPlaces } from "../monaco/buffer";
+import { languageFacts } from "../monaco/languageConfig";
 import { editorWorkersStarted, monaco } from "../monaco/load";
 import { OWN_CARETS } from "../monaco/view";
 import { bufferName, currentWindowId, ok } from "../session/model";
@@ -16,9 +17,11 @@ import { openPath } from "../session/open";
 import { nextTab, tabNew } from "../session/tabs";
 import { closeWindow, splitWindow, type Side } from "../session/windows";
 import type { EditorController } from "./controller";
+import { floatParts } from "./floatParts";
 import type { FileTree } from "./fileTree/tree";
 import { itemKey } from "./picker/model";
 import type { Pickers } from "./picker/pickers";
+import { featuresProbe } from "./probeFeatures";
 
 export interface ProbeOptions {
   readonly controller: EditorController;
@@ -51,6 +54,8 @@ export function installProbe(options: ProbeOptions): void {
   const { controller: c, page } = options;
   const m = () => c.current();
   const probe = {
+    // XM: Monaco's features, fed by fakes and driven by commands.
+    ...featuresProbe(c),
     value: () => m().model.getValue(),
     versionId: () => m().model.getVersionId(),
     /** The current model's size, without reading its text (the large-files bench). */
@@ -204,6 +209,8 @@ export function installProbe(options: ProbeOptions): void {
     visibleViewLines: () => m().view.visibleViewLines(),
     /** The folds, as the engine sees them. */
     folds: () => m().view.folding.regions(),
+    /** The current buffer's language facts (`CommandContext.language`, `languageConfig.ts`). */
+    language: () => languageFacts(m().model.getLanguageId()),
     xOf: (l: number, col: number) =>
       m().view.xOf({ lineNumber: l, column: col }),
     positionAtX: (v: number, x: number) => m().view.positionAtX(v, x),
@@ -251,6 +258,61 @@ export function installProbe(options: ProbeOptions): void {
     key: (k: string) => {
       c.target.handleKey(k);
     },
+    /**
+     * `keys` given one by one, `gap` ms apart (the first at once), and every
+     * frame for `ms` sampled: the scroll top as drawn and where it is going,
+     * and the primary's caret block as drawn: the text of the row it sits on
+     * (the `.view-line` its middle is in), with the text it should be on.
+     */
+    scrollFrames: (keys: readonly string[], gap: number, ms: number) =>
+      new Promise<unknown[]>((resolve) => {
+        const frames: unknown[] = [];
+        const start = performance.now();
+        keys.forEach((k, i) => {
+          if (i === 0) c.target.handleKey(k);
+          else
+            setTimeout(() => {
+              c.target.handleKey(k);
+            }, i * gap);
+        });
+        const text = (s: string | null) => (s ?? "").replaceAll(" ", " ");
+        const sample = () => {
+          const { editor, engine, host, view } = m();
+          const head = engine.cursors.cursors[engine.cursors.primary].head;
+          const box = editor.getDomNode()?.getBoundingClientRect();
+          const caret = host
+            .querySelector(".devhub-caret")
+            ?.getBoundingClientRect();
+          let on: string | undefined;
+          if (caret && caret.height > 0) {
+            const middle = caret.top + caret.height / 2;
+            for (const row of host.querySelectorAll(".view-line")) {
+              const r = row.getBoundingClientRect();
+              if (middle >= r.top && middle < r.bottom)
+                on = text(row.textContent);
+            }
+          }
+          frames.push({
+            t: Math.round(performance.now() - start),
+            scrollTop: editor.getScrollTop(),
+            target: view.geometry.targetScrollTop(),
+            line: head.lineNumber,
+            want: m().model.getLineContent(head.lineNumber),
+            // the caret drawn inside the editor's box, on the text of `on`
+            shown:
+              caret !== undefined &&
+              box !== undefined &&
+              caret.height > 0 &&
+              caret.bottom > box.top &&
+              caret.top < box.bottom,
+            on,
+          });
+          if (performance.now() - start < ms) requestAnimationFrame(sample);
+          else resolve(frames);
+        };
+        requestAnimationFrame(sample);
+      }),
+    targetScrollTop: () => m().view.geometry.targetScrollTop(),
     /** Whether the current window's editor has the keys. */
     currentFocused: () => m().editor.hasTextFocus(),
     /** `:sp` (`above`) / `:vs` (`left`) of the current window. */
@@ -369,6 +431,59 @@ export function installProbe(options: ProbeOptions): void {
         ),
         prompt: el.querySelector(".devhub-editor-pager-prompt")?.textContent,
         focused: document.activeElement === el,
+      };
+    },
+    /** Open a float at a position of the current window (`K`'s seam), unfocused. */
+    openFloat: (
+      lineNumber: number,
+      column: number,
+      markdown: string,
+      prefer?: "above" | "below",
+    ) => {
+      c.openFloat({
+        at: { lineNumber, column },
+        parts: floatParts(markdown),
+        ...(prefer === undefined ? {} : { prefer }),
+      });
+    },
+    focusFloat: () => c.focusFloat(),
+    closeFloat: () => {
+      c.closeFloat();
+    },
+    /** The float as drawn: its box, side, whether it has the keys, its scroll, and its anchor and area. */
+    float: () => {
+      const el = page.querySelector<HTMLElement>(".devhub-editor-float");
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const p = page.getBoundingClientRect();
+      const shown = c.chrome().float;
+      return {
+        rect: {
+          x: r.left - p.left,
+          y: r.top - p.top,
+          width: r.width,
+          height: r.height,
+        },
+        side: el.dataset.side,
+        visible: getComputedStyle(el).visibility !== "hidden",
+        active: document.activeElement === el,
+        focusedState: shown?.focused,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        text: el.textContent,
+        coloured: el.querySelectorAll(".devhub-editor-float-code span").length,
+        fonts: {
+          prose: getComputedStyle(el).fontFamily,
+          code:
+            el.querySelector(".devhub-editor-float-code") === null
+              ? null
+              : getComputedStyle(
+                  el.querySelector(".devhub-editor-float-code") as Element,
+                ).fontFamily,
+        },
+        anchor: shown?.anchor,
+        area: c.chrome().frames.windowArea,
       };
     },
     /** Each window's frames against what Monaco and the DOM drew. */

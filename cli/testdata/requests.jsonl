@@ -12,3 +12,4 @@
 {"kind":"ping"}
 {"kind":"clipboard","machine":"ssh:box","op":"copy","text":"yanked\n"}
 {"kind":"clipboard","op":"paste"}
+{"kind":"toolchain","cwd":"/srv/app","machine":"ssh:box","origin":"ssh:box\tw1\tA1","argv":["cargo","test","--","-q"]}

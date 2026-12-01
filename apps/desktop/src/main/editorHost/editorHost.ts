@@ -21,26 +21,30 @@
 import type {
 	EditorFileWriteWire,
 	EditorOpenWire,
+	EditorTogglePageWire,
 	EditorOpensWire,
 	EditorSearchRequestWire,
 	EditorTreeWire,
 	QuickPickRequestWire,
 	EditorStartWire,
 	EditorThemeWire,
+	OpenTerminalOutcomeWire,
 	ShellOutcomeWire,
 	ShellRequestWire,
 } from "../../ipc/contract.js";
+import type { ExtensionCommandWire } from "../../ipc/extensionBroker.js";
 import { CHANNELS } from "../../ipc/contract.js";
 import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { editorTheme } from "../../model/themes/monacoTheme.js";
 import type { Theme } from "../../model/themes/theme.js";
-import type { Runtime } from "../runtime/runtime.js";
+import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { EditorFiles } from "./files.js";
 import { EditorOpens } from "./opens.js";
 import { EditorSearch } from "./search.js";
 import { EditorHotExit, hotExitBackup } from "./hotExit.js";
 import { EditorSessions, sessionKey } from "./session.js";
 import { ShellJobs } from "./shell.js";
+import { PortFailure } from "../terminal/ports.js";
 
 export interface EditorWorkspace {
 	readonly root: string;
@@ -53,20 +57,35 @@ export interface EditorWorkspace {
 export interface EditorHostPorts {
 	readonly userData: string;
 	workspace(workspaceId: string): EditorWorkspace | undefined;
-	/** The Workspace's machine, where its commands run (`:!`). */
+	/** The Workspace's machine, where `:machine` commands run. */
 	runtime(workspaceId: string): Runtime | undefined;
+	/**
+	 * The Workspace's toolchain, where `:!` and its kin run: its container,
+	 * else its machine (`toolchainFor`); refused when the container is not
+	 * there.
+	 */
+	toolchain(workspaceId: string): Promise<ToolchainRuntime> | undefined;
 	/** Which Workspace's Editor page this is, if it is one. */
 	editorOf(contents: Electron.WebContents): string | undefined;
 	/** Every Editor page there is, to tell the theme. */
 	editorPages(): readonly Electron.WebContents[];
+	/** Every right area's page (`side.html`): their extension pages' views wear the Editor's theme. */
+	sidePages(): readonly Electron.WebContents[];
 	theme(): PublishedTheme | undefined;
 	/** DevHub's monospace font (`[appearance] terminal_font_*`). */
 	font(): { readonly family: string; readonly size: number };
 	readClipboard(): string;
 	/** `[editor.options]`, as the settings have it now. */
 	options(): Readonly<Record<string, boolean | number | string>>;
+	/** The enabled extensions' ex commands (XT5): a page defines one `:Name` each. */
+	extensionCommands(): readonly ExtensionCommandWire[];
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
 	ask(request: QuickPickRequestWire): Promise<number | string>;
+	/**
+	 * `:terminal`: a window of the Workspace's terminal in its container.
+	 * Rejects, in the error's own words, when it cannot (no container).
+	 */
+	openContainerTerminal(workspaceId: string): Promise<void>;
 }
 
 /** The theme DevHub publishes, as the `Theme` the role builders take. */
@@ -146,6 +165,7 @@ export class EditorHost {
 				root: workspace.root,
 				home: await workspace.runtime.home(),
 				options: this.ports.options(),
+				commands: this.ports.extensionCommands(),
 				...(session === undefined ? {} : { session }),
 				...(hotExit.length === 0 ? {} : { hotExit }),
 				...(tree === undefined ? {} : { tree }),
@@ -166,17 +186,36 @@ export class EditorHost {
 				for (const r of wire) {
 					if (
 						typeof r?.command !== "string" ||
-						(r.stdin !== undefined && typeof r.stdin !== "string")
+						(r.stdin !== undefined && typeof r.stdin !== "string") ||
+						(r.machine !== undefined && r.machine !== true) ||
+						(r.paths !== undefined &&
+							!(
+								Array.isArray(r.paths) &&
+								r.paths.every(
+									(p) =>
+										Number.isInteger(p?.start) &&
+										Number.isInteger(p?.end) &&
+										p.start >= 0 &&
+										p.start <= p.end &&
+										p.end <= r.command.length,
+								)
+							))
 					)
 						throw new Error("the Editor's shell request is malformed");
 				}
 				const workspace = this.workspaceOf(event.sender);
 				const workspaceId = this.ports.editorOf(event.sender);
-				const runtime =
+				const machine =
 					workspaceId === undefined
 						? undefined
 						: this.ports.runtime(workspaceId);
-				if (runtime === undefined)
+				const toolchain =
+					workspaceId === undefined
+						? undefined
+						: () =>
+								this.ports.toolchain(workspaceId) ??
+								Promise.reject(new Error("the Workspace is gone"));
+				if (machine === undefined || toolchain === undefined)
 					return { error: "E: the Workspace's machine is not available" };
 				const page = event.sender.id;
 				if (!this.watched.has(page)) {
@@ -186,7 +225,34 @@ export class EditorHost {
 						this.shells.cancelPage(page);
 					});
 				}
-				return this.shells.run(page, id, runtime, workspace.root, wire);
+				return this.shells.run(
+					page,
+					id,
+					{ machine, toolchain },
+					workspace.root,
+					wire,
+				);
+			},
+		);
+		handle(
+			CHANNELS.openContainerTerminal,
+			async (event): Promise<OpenTerminalOutcomeWire> => {
+				const workspaceId = this.ports.editorOf(event.sender);
+				if (workspaceId === undefined)
+					return { error: "the Workspace is gone" };
+				try {
+					await this.ports.openContainerTerminal(workspaceId);
+					return { opened: true };
+				} catch (failure: unknown) {
+					return {
+						error:
+							failure instanceof PortFailure && failure.detail !== undefined
+								? failure.detail
+								: failure instanceof Error
+									? failure.message
+									: String(failure),
+					};
+				}
 			},
 		);
 		listen(CHANNELS.cancelShell, (event, id: unknown) => {
@@ -316,6 +382,31 @@ export class EditorHost {
 		}
 	}
 
+	/**
+	 * `toggle_page` of an Editor extension (decision 13) to `workspaceId`'s
+	 * Editor pages, once ready. A page not loaded yet is said: the tab was
+	 * just shown, and the chord can be pressed again.
+	 */
+	togglePage(
+		workspaceId: string,
+		extension: string,
+		title: string,
+		mode: EditorTogglePageWire["mode"],
+	): void {
+		let sent = false;
+		for (const contents of this.ports.editorPages()) {
+			if (contents.isDestroyed()) continue;
+			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			contents.send(CHANNELS.editorTogglePage, { extension, title, mode });
+			sent = true;
+		}
+		if (!sent) {
+			throw new Error(
+				`the Editor of this Workspace is not ready to show ${extension}'s page; try again`,
+			);
+		}
+	}
+
 	private removeMarkers(markers: readonly string[]): void {
 		for (const marker of markers) {
 			const runtime = this.markerRuntimes.get(marker);
@@ -329,11 +420,17 @@ export class EditorHost {
 		}
 	}
 
-	/** The theme or the font changed: tell every Editor page. */
+	/**
+	 * The theme or the font changed: tell every Editor page, and every right
+	 * area (an extension page's views wear the Editor's, XT9).
+	 */
 	publishTheme(): void {
 		const wire = this.themeWire();
 		if (wire === undefined) return;
-		for (const contents of this.ports.editorPages()) {
+		for (const contents of [
+			...this.ports.editorPages(),
+			...this.ports.sidePages(),
+		]) {
 			if (!contents.isDestroyed())
 				contents.send(CHANNELS.editorThemeChanged, wire);
 		}
@@ -532,7 +629,7 @@ function writeRequest(request: unknown): EditorFileWriteWire {
 }
 
 /** The file tree's question, as the quick pick takes it; anything else is refused. */
-function askRequest(request: unknown): QuickPickRequestWire {
+export function askRequest(request: unknown): QuickPickRequestWire {
 	const r = request as Partial<QuickPickRequestWire> | null;
 	const text = (value: unknown): value is string => typeof value === "string";
 	if (
@@ -546,7 +643,8 @@ function askRequest(request: unknown): QuickPickRequestWire {
 				typeof row !== "object" ||
 				row === null ||
 				!text(row.label) ||
-				(row.detail !== undefined && !text(row.detail)),
+				(row.detail !== undefined && !text(row.detail)) ||
+				(row.unavailable !== undefined && !text(row.unavailable)),
 		) ||
 		(r.input !== undefined &&
 			(typeof r.input !== "object" ||
@@ -557,11 +655,13 @@ function askRequest(request: unknown): QuickPickRequestWire {
 	return {
 		title: r.title,
 		question: r.question,
-		rows: r.rows.map((row) =>
-			row.detail === undefined
-				? { label: row.label }
-				: { label: row.label, detail: row.detail },
-		),
+		rows: r.rows.map((row) => ({
+			label: row.label,
+			...(row.detail === undefined ? {} : { detail: row.detail }),
+			...(row.unavailable === undefined
+				? {}
+				: { unavailable: row.unavailable }),
+		})),
 		...(r.input === undefined ? {} : { input: { default: r.input.default } }),
 	};
 }

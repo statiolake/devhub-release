@@ -60,9 +60,14 @@ const PAGE_DOMAINS: ReadonlySet<string> = new Set([
  * The methods of a page domain that are not the page's all the same: a
  * download behaviour and a window are the browser's, `Page.close` is the
  * person's tab (`close` closes it through DevHub), and a crash is DevHub's
- * renderer.
+ * renderer. `Page.bringToFront` is Chromium's activate-and-focus of the
+ * web contents, which moves the keyboard into the page inside DevHub's
+ * window, whatever the person was typing in: the CDP endpoint answers it
+ * itself, as DevHub's tab in front (`cdpEndpoint.ts`), and it never reaches
+ * Chromium.
  */
 const PAGE_REFUSED: ReadonlySet<string> = new Set([
+	"Page.bringToFront",
 	"Page.close",
 	"Page.crash",
 	"Page.setDownloadBehavior",
@@ -102,8 +107,8 @@ export function refusedMethodMessage(method: string): string {
 /** A command an Agent named that the policy refuses. */
 export class PolicyRefusal extends Error {
 	readonly method: string;
-	constructor(method: string) {
-		super(refusedMethodMessage(method));
+	constructor(method: string, why = refusedMethodMessage(method)) {
+		super(why);
 		this.method = method;
 	}
 }

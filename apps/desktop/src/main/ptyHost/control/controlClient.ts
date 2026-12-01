@@ -197,7 +197,11 @@ const NODE_TIMERS = {
 const FIELD = "\u001f";
 /** The subscription that says a pane's mode changed. */
 const PANE_FACTS = "devhub-pane";
-const PANE_FACTS_FORMAT = `#{pane_in_mode}${FIELD}#{pane_mode}${FIELD}#{pane_synchronized}`;
+/**
+ * A pane's mode, `synchronize-panes`, and its live history's size: what a
+ * copy mode leaving it slides down by (`copy-mode-closed`).
+ */
+const PANE_FACTS_FORMAT = `#{pane_in_mode}${FIELD}#{pane_mode}${FIELD}#{pane_synchronized}${FIELD}#{history_size}`;
 /** The modes DevHub draws on the pane (`copyMode.ts`): window-copy's two. */
 const COPY_MODES = new Set(["copy-mode", "view-mode"]);
 
@@ -307,6 +311,12 @@ interface Window {
 	zoomed: boolean;
 	/** Its tab as the status line formats it (`statusLine.ts`). */
 	tab: WindowTab | undefined;
+	/**
+	 * `#structureChanges` as of the last notice that changed it in place
+	 * (its layout, zoom, name or active pane): a listing asked for before
+	 * then is older than those, and leaves them as the notice said.
+	 */
+	noticed: number;
 }
 
 export class ControlClient {
@@ -341,6 +351,8 @@ export class ControlClient {
 	#structureChanges = 0;
 	/** Listings in a row found older than a notice, and read again. */
 	#staleListings = 0;
+	/** `#structureChanges` as of the last notice of which window is current. */
+	#activeNoticed = 0;
 	#ended = false;
 	#colors:
 		| { foreground: number; background: number; palette?: readonly number[] }
@@ -670,7 +682,7 @@ export class ControlClient {
 					window.layout = event.layout;
 					window.visible = event.visible;
 					window.zoomed = event.flags.includes("Z");
-					this.#structureChanges += 1;
+					window.noticed = ++this.#structureChanges;
 					this.#sizePanes(window);
 					this.#postLayout();
 					this.#schedule();
@@ -683,6 +695,7 @@ export class ControlClient {
 				const window = this.#windows.get(event.window);
 				if (window !== undefined) window.activePane = event.pane;
 				this.#structureChanges += 1;
+				if (window !== undefined) window.noticed = this.#structureChanges;
 				this.#postLayout();
 				return;
 			}
@@ -697,7 +710,7 @@ export class ControlClient {
 					return;
 				}
 				this.#activeWindow = event.window;
-				this.#structureChanges += 1;
+				this.#activeNoticed = ++this.#structureChanges;
 				for (const pane of this.#panes.values())
 					if (pane.window === event.window) pane.all = true;
 				this.#postLayout();
@@ -707,6 +720,7 @@ export class ControlClient {
 				const window = this.#windows.get(event.window);
 				if (window !== undefined) window.name = event.name;
 				this.#structureChanges += 1;
+				if (window !== undefined) window.noticed = this.#structureChanges;
 				this.#postLayout();
 				return;
 			}
@@ -1826,6 +1840,7 @@ export class ControlClient {
 		from?: { readonly x: number; readonly y: number };
 		edge?: "up" | "down";
 		enter?: boolean;
+		lines?: number;
 	}): void {
 		if (
 			this.#menu !== undefined ||
@@ -1835,7 +1850,8 @@ export class ControlClient {
 		)
 			return;
 		// The wheel over a pane: queued, a flick's lines merged while the
-		// last ones are scrolled (`#wheelTurn`).
+		// last ones are scrolled (`#wheelTurn`). An event's lines are one
+		// turn (`lines`), never its first line alone and the rest after.
 		if (
 			(at.key === "WheelUpPane" || at.key === "WheelDownPane") &&
 			at.pane !== undefined &&
@@ -1848,12 +1864,14 @@ export class ControlClient {
 				last.key === at.key &&
 				last.pane === at.pane
 			)
-				last.count += 1;
+				last.count += at.lines ?? 1;
 			else
 				this.#wheelQueue.push({
-					...at,
+					key: at.key,
 					pane: at.pane,
-					count: 1,
+					x: at.x,
+					y: at.y,
+					count: at.lines ?? 1,
 					started: false,
 				});
 			if (!this.#wheelRunning) void this.#wheelTurns();
@@ -2482,7 +2500,10 @@ export class ControlClient {
 		// after it (a zoom's layout, a rename) was applied at once and is
 		// newer than the listing, which would undo it until something else had
 		// the windows read again. Such a listing is read again instead, a few
-		// times at most before it is taken anyway.
+		// times at most before it is taken anyway: then for what no notice
+		// has said since, as a stream of resizes outlasts the re-reads, and a
+		// layout taken from the listing stood as the panes' size after tmux's
+		// last notice had said another (one row short, for good).
 		if (changes !== this.#structureChanges && this.#staleListings < 5) {
 			this.#staleListings += 1;
 			this.#refreshAgain = true;
@@ -2508,40 +2529,45 @@ export class ControlClient {
 				activePane: undefined,
 				zoomed: false,
 				tab: undefined,
+				noticed: 0,
 			};
 			window.index = Number(index);
-			window.name = name.join(FIELD);
-			window.zoomed = zoomed === "1";
 			window.tab = parseTab(tab);
-			try {
-				window.layout = parseLayout(layout);
-				window.visible =
-					visible !== undefined ? parseLayout(visible) : window.layout;
-			} catch {
-				continue;
+			if (window.noticed <= changes) {
+				window.name = name.join(FIELD);
+				window.zoomed = zoomed === "1";
+				try {
+					window.layout = parseLayout(layout);
+					window.visible =
+						visible !== undefined ? parseLayout(visible) : window.layout;
+				} catch {
+					continue;
+				}
 			}
 			this.#windows.set(id, window);
-			if (active === "1") this.#activeWindow = id;
+			if (active === "1" && this.#activeNoticed <= changes)
+				this.#activeWindow = id;
 		}
 		for (const id of [...this.#windows.keys()])
 			if (!seenWindows.has(id)) this.#windows.delete(id);
 		const seenPanes = new Set<TmuxId>();
 		const fresh: Pane[] = [];
 		for (const line of panes.lines) {
-			const [paneText, windowText, active, inMode, mode, sync] =
+			const [paneText, windowText, active, inMode, mode, sync, history] =
 				line.split(FIELD);
 			const id = parseId(paneText);
 			const windowId = parseId(windowText);
 			if (id === undefined || windowId === undefined) continue;
 			seenPanes.add(id);
 			const window = this.#windows.get(windowId);
-			if (window !== undefined && active === "1") window.activePane = id;
+			if (window !== undefined && active === "1" && window.noticed <= changes)
+				window.activePane = id;
 			const known = this.#panes.get(id);
 			if (known !== undefined) {
 				known.window = windowId;
 				known.inMode = inMode === "1";
 				known.synchronized = sync === "1";
-				this.#modeOf(known, mode ?? "");
+				this.#modeOf(known, mode ?? "", history);
 				continue;
 			}
 			const box =
@@ -2654,7 +2680,7 @@ export class ControlClient {
 	}
 
 	/** A pane entered or left copy mode: DevHub draws it, or stops. */
-	#modeOf(pane: Pane, mode: string): void {
+	#modeOf(pane: Pane, mode: string, history?: string): void {
 		if (pane.mode === mode) return;
 		pane.mode = mode;
 		if (COPY_MODES.has(mode)) {
@@ -2671,7 +2697,14 @@ export class ControlClient {
 			pane.copy = undefined;
 			pane.all = true;
 			pane.dirty = true;
-			this.#o.post({ kind: "copy-mode-closed", pane: pane.id });
+			// The live screen is the foot of the live history, which output
+			// may have grown while the mode's copy stood still.
+			const live = history === undefined ? NaN : Number.parseInt(history, 10);
+			this.#o.post({
+				kind: "copy-mode-closed",
+				pane: pane.id,
+				...(Number.isInteger(live) && live >= 0 ? { history: live } : {}),
+			});
 			this.#schedule();
 		}
 	}
@@ -2745,8 +2778,8 @@ export class ControlClient {
 	#facts(paneId: TmuxId, value: string): void {
 		const pane = this.#panes.get(paneId);
 		if (pane === undefined) return;
-		const [inMode, mode, sync] = value.split(FIELD);
-		this.#modeOf(pane, mode ?? "");
+		const [inMode, mode, sync, history] = value.split(FIELD);
+		this.#modeOf(pane, mode ?? "", history);
 		const next = {
 			inMode: inMode === "1",
 			synchronized: sync === "1",
@@ -2792,10 +2825,22 @@ export class ControlClient {
 		]);
 	}
 
-	/** Each pane's engine at its rectangle's size. */
+	/**
+	 * Each pane's engine at its rectangle's size: the one it is shown at
+	 * (`visible`, where a zoomed pane has the whole window), else the
+	 * layout's. A reading under way read the old size, so a new one
+	 * supersedes it. A picture of another size than its rectangle is drawn
+	 * over the boundary and the pane under it, or past the last row.
+	 */
 	#sizePanes(window: Window): void {
 		if (window.layout === undefined) return;
-		for (const box of layoutPanes(window.layout)) {
+		const boxes = new Map(
+			[
+				...layoutPanes(window.layout),
+				...(window.visible === undefined ? [] : layoutPanes(window.visible)),
+			].map((box) => [box.pane, box]),
+		);
+		for (const box of boxes.values()) {
 			const pane = this.#panes.get(box.pane);
 			if (pane === undefined) continue;
 			if (pane.vt.cols !== box.width || pane.vt.rows !== box.height) {
@@ -2804,7 +2849,7 @@ export class ControlClient {
 				pane.vt.resize(box.width, box.height);
 				pane.all = true;
 				pane.dirty = true;
-				if (!pane.syncing) void this.#sync(pane).then(() => this.#schedule());
+				void this.#sync(pane).then(() => this.#schedule());
 			}
 		}
 	}

@@ -29,16 +29,20 @@ export type CompletionKind =
   | "option"
   | "file"
   | "directory"
-  | "buffer";
+  | "buffer"
+  | "extension";
 
 /** What the line's word is completed as. */
-export type SiteKind = "command" | "option" | "file" | "buffer";
+export type SiteKind = "command" | "option" | "file" | "buffer" | "extension";
 
 /** The word under completion: where it starts in the line, and what is typed of it (up to the caret). */
 export interface CompletionSite {
   readonly kind: SiteKind;
   readonly from: number;
   readonly typed: string;
+  /** `extension`: the command's name, and the words typed before this one. */
+  readonly command?: string;
+  readonly before?: readonly string[];
 }
 
 /** One match. */
@@ -68,6 +72,22 @@ export interface CompletionSource {
   readonly names: NameEnv;
   /** A directory's entries, or `undefined` when they are not known (yet). */
   listing(directory: string): readonly DirectoryEntry[] | undefined;
+  /**
+   * What an extension's command completes its word as, after `before`: its
+   * subcommands, then its part's own; `undefined` when not known (yet).
+   */
+  extension(
+    command: string,
+    before: readonly string[],
+  ): readonly string[] | undefined;
+}
+
+/** The key an extension's answers are kept by (`CompletionSource.extension`). */
+export function extensionKey(
+  command: string,
+  before: readonly string[],
+): string {
+  return JSON.stringify([command, before]);
 }
 
 /** The most matches kept (a directory of thousands is not a menu). */
@@ -104,6 +124,18 @@ export function completionSite(
   if (complete === undefined || prefix.length < last.argStart) return undefined;
   const arg = prefix.slice(last.argStart);
   const from = last.argStart + wordStart(arg);
+  if (complete === "extension") {
+    return {
+      kind: complete,
+      from,
+      typed: prefix.slice(from),
+      command: last.entry?.name ?? last.name,
+      before: arg
+        .slice(0, wordStart(arg))
+        .split(BLANK)
+        .filter((w) => w !== ""),
+    };
+  }
   return { kind: complete, from, typed: prefix.slice(from) };
 }
 
@@ -176,6 +208,16 @@ function optionCandidates(
   return out.sort(byText);
 }
 
+/** The extension question the word at `site` needs answered, or `undefined`. */
+export function extensionNeeded(
+  site: CompletionSite | undefined,
+):
+  | { readonly command: string; readonly before: readonly string[] }
+  | undefined {
+  if (site?.kind !== "extension") return undefined;
+  return { command: site.command ?? "", before: site.before ?? [] };
+}
+
 /** The directory whose listing the file word `typed` needs, or `undefined`. */
 export function listingNeeded(
   site: CompletionSite | undefined,
@@ -204,6 +246,22 @@ function fileCandidates(
       match: matchOf(label, target.prefix),
     };
   });
+}
+
+function extensionCandidates(
+  site: CompletionSite,
+  source: CompletionSource,
+): readonly Candidate[] {
+  const words = source.extension(site.command ?? "", site.before ?? []);
+  if (words === undefined) return [];
+  return words
+    .filter((word) => word.startsWith(site.typed))
+    .map((word) => ({
+      text: word,
+      label: word,
+      kind: "extension" as const,
+      match: matchOf(word, site.typed),
+    }));
 }
 
 function bufferCandidates(
@@ -256,6 +314,9 @@ export function candidatesAt(
       break;
     case "buffer":
       all = bufferCandidates(site.typed, source);
+      break;
+    case "extension":
+      all = extensionCandidates(site, source);
       break;
   }
   return all.slice(0, MAX_CANDIDATES);

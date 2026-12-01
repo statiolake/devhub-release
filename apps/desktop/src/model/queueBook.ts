@@ -177,7 +177,14 @@ export function admitOf(
   if (pinned) return { ok: true, why: `pinned: past the slots (${words})` };
   if (book.free <= 0) return { ok: false, why: `no slot free (${words})` };
   const at = book.queue.indexOf(id);
-  if (at >= 0 && !book.scheduled.has(id))
-    return { ok: false, why: `not its turn in the run queue (${words})` };
+  if (at >= 0 && !book.scheduled.has(id)) {
+    // Name who holds the turn: a turn held by a task nobody starts is
+    // otherwise invisible (the free slots show, and nothing runs).
+    const ahead = [...book.scheduled].filter((one) => one !== id);
+    return {
+      ok: false,
+      why: `not its turn in the run queue: the free slots are ${ahead.length === 0 ? "held" : `for ${ahead.map((one) => `%${String(one)}`).join(", ")}`} (${words})`,
+    };
+  }
   return { ok: true, why: `a slot is free (${words})` };
 }

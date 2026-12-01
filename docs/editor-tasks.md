@@ -815,6 +815,13 @@ it can start while F7–F11 are still being built.
 
 ## Phase 2: language servers, extensions, containers, Copilot
 
+**Order now (the master, to save effort):** two lines first — LSP (X1 → X4
+→ LS1 → LS3/LS4/LS2/LS10 …) and extensions (X1 → XT3 → XT4–XT12 → the
+Review extension RV1–RV4). Deferred until those land: CW6, CW7, CW8,
+CP1–CP2, DK*, PH*, ST2. XS3/XS4 are re-checked against the std rule in
+editor-extensions.md before starting. Gaps found along the way are
+recorded in the rows' "As built" notes, not elsewhere.
+
 The design is [`editor-extensions.md`](editor-extensions.md) and
 [`container-workspaces.md`](container-workspaces.md). The rules above
 still hold (`CLAUDE.md`, the frozen interfaces, one file per feature where
@@ -862,6 +869,28 @@ a registry is involved, docs updated with behaviour). Phase 2 adds these:
 | CW6 | Opus | CW2, X4 | |
 | CW7 | Opus | CW3 | |
 | CW8 | Sonnet | CW2 | |
+
+**CW5 as built** (`container-workspaces.md`, "Where things run"):
+
+- The page's `ShellRequest` (and `ShellRequestWire`) gained `machine?: true`
+  (`:machine`) and `paths?` (offsets in `command` of the machine's absolute
+  paths `%` inserted: `expandShellPercent` returns them, only when there
+  are any). A path relative to the folder stays relative, which is right in
+  the container since the folder is mapped.
+- `:machine` is a parse-level modifier (`ParsedCommand.machine`,
+  `ExCommand.machine`): `machine` written whole before the range and name,
+  repeatable, and alone E471. An entry takes it only with
+  `ExSpec.machine: true` (`!`, `:r`, `:w`; others get `E: :machine takes
+  only a shell command`, as do `:machine r file` and `:machine w file`,
+  through `refuseMachine`).
+- Main: `runShellRequests(targets, root, requests, cancel)` takes
+  `ShellTargets { machine: Runtime; toolchain(): Promise<ToolchainRuntime> }`.
+  The toolchain is asked only when a request is not `:machine`'s, so
+  `:machine` works with Docker down. In the toolchain the cwd is
+  `paths.toToolchain(root)` and each `paths` entry is renamed the same way
+  (only when the map has mounts); a folder or path not in the container is
+  an `E:` error, never the machine's spelling. `EditorHostPorts` gained
+  `toolchain(workspaceId)`, `runtime` stays the machine's.
 | LS1 | Opus | X1, X4, X5 | |
 | LS2 | Sonnet | LS1, XM | |
 | LS3 | Sonnet | LS1, X2 | |
@@ -956,6 +985,56 @@ and CW2's container toolchain then needs no change above the seam.
   Node on both architectures; a permission-model probe script run under
   both Nodes.
 - **Depends**: none.
+- **Decision 13** (`editor-extensions.md`, "As built (decision 13)") replaced the `side` chord (`pageChords`/`pageChordProblem`, `ChordLayout.pages`, `InstallEnvironment.chords`, the router's `page` decision) by the command `toggle_page:<owner/repo>` the person binds, made `editor` placement an Editor extension's only (`"editor": true`), and gave `q` to the page. **As built**: `Runtime.nodeProgram(): Promise<NodeProgram>` (`runtime.ts`,
+  `TmuxProgram`'s shape: `{ kind: "resolved", path, environment }` or
+  `{ kind: "unavailable", reason }`). `LocalRuntime` answers
+  `process.execPath` with `{ ELECTRON_RUN_AS_NODE: "1" }` (Electron 43.7.7's
+  Node 24.21.0; packaging flips no fuse, so RunAsNode is on);
+  `RemoteShellRuntime` installs the delivered Node as it installs rg
+  (`~/.devhub-server/node/<version>/bin/node`, environment `{}`), cached,
+  asked again after an unavailable answer. `HostTool` gains `"node"`;
+  `SshRuntimeOptions.node` and `RuntimeProfile.node` carry the delivery
+  (`appController`: `hostToolDelivery("node")`), so every `Runtime` fake
+  gains `nodeProgram`. The unpack of any host tool now has the install's
+  10-minute deadline (Node's tarball is ~58 MB). Node 24.22.3 is pinned from
+  nodejs.org for linux-x64 and linux-arm64 only (`nodeVersion`,
+  `nodeDownloadUrls`, `nodeDownloadSha256`), fetched by `build:binaries` as an
+  upstream tool beside rg into `out/host-tools` (nothing unpacked here; the
+  app grows by ~116 MB); the smoke test requires it. That build needs
+  glibc ≥ 2.28 and libstdc++. **Extended (XN2)**: the host is asked its C
+  library (`runtime/nodeBuild.ts`, `HOST_LIBC_PROBE`: `getconf
+  GNU_LIBC_VERSION`, `ldd --version`, the musl loader) and given
+  nodejs.org's build from glibc 2.28, unofficial-builds'
+  `linux-x64-glibc-217` from glibc 2.17 (none exists for arm64: unavailable,
+  saying so), or unofficial-builds' `linux-<arch>-musl` from musl 1.2.3,
+  composed by `fetch-binaries.mjs` with Alpine 3.21's `libstdc++`/`libgcc_s`
+  in its `lib/` (`nodeMuslLibraries`, sha256-pinned) and run with
+  `LD_LIBRARY_PATH` there (`NodeProgram.environment`; the interface is
+  unchanged). Each installs into `node/<version><suffix>`
+  (`-glibc-217`, `-musl`). The manifest keys node by build; the smoke test
+  requires all five; the app grows by ~305 MB in all. **Revised**: on x64
+  glibc every host from 2.17 is given the glibc-217 build and nodejs.org's
+  `linux-x64` is dropped (it ran on every x64 glibc host tested, links
+  libstdc++ in, and saves ~58 MB: four builds, ~247 MB); arm64 glibc keeps
+  nodejs.org's `linux-arm64`. Checked on Debian
+  10/12, Ubuntu 18.04, CentOS 7 and Alpine 3.12–3.22 (table in
+  `bundled-binaries.md`). `--disasm` cannot
+  hold Node (138,429 runtime-dispatched AVX instructions in upstream's x64
+  build); it is held to the start check. The permission spike
+  (`apps/desktop/scripts/node-permission-probe.mjs`; `runtime/nodeProgram.test.ts`
+  holds its answers under Electron's Node and, on linux-x64, the delivered
+  one; `ci.yml`'s `baseline-cpu` prints them on both architectures but
+  asserts nothing; the arm64 Node was only started, on `cortex-a53`, and
+  the probe under Electron on macOS has not run: CI's workflow is disabled
+  on the repository): both Nodes agree;
+  there is no `--allow-net` (fatal, exit 9) and the network is open under
+  `--permission`; Workers are denied without `--allow-worker`; a symlink
+  out of a granted directory is followed; a Node started under
+  `--allow-child-process` inherits the model, other programs do not.
+  `editor-extensions.md` "Permissions" and the manifest notes are updated
+  (`node.worker`, `net` shown not enforced). For X1 and CW2: start a host
+  as `nodeProgram().path` with its `environment` added; never pass
+  `--allow-net`.
 
 #### XD — A duplex stream on the Runtime (Opus)
 
@@ -969,6 +1048,30 @@ and CW2's container toolchain then needs no change above the seam.
   fake ssh); EOF reaching the far program when the source closes; frames
   split and joined at every byte boundary.
 - **Depends**: none.
+- **As built** (`editor-extensions.md`, "The duplex stream", as built):
+  - `runtime.ts`: `StreamRequest` is the base and one of two ends: `to?`
+    and `from?: StreamSource`, or `link: StreamLinkPorts` (numbered
+    `LinkPort`s, both ways). `ToolchainRuntime` needed no change:
+    `spawnStream` was already in its `Pick`.
+  - `byteStream.ts`: `openByteStream(prepare, cancel, ends: StreamEnds)`
+    and `streamEnds(request)`; ends never handed to a child are closed.
+    A `broken` fault is `PortFailure("failed")`; a `cut-off` one yields to
+    the refusal and to the caller's stop.
+  - `terminal/streamRun.ts`: `StreamSource`, `StreamEnds`,
+    `StreamRunner.open(spawn, ends)`, `StreamExit` `closed`'s `fault?:
+    StreamFault` (`broken` | `cut-off`); stdin written
+    only through a guard (no write after its end; EPIPE is the program's
+    and its ending says it). `terminal/streamLink.ts`: the link.
+  - `processHost/protocol.ts`: the `stream` message's `ports:
+    StreamPorts` (a sink's and a source's index, or a link's numbers in
+    transfer order), with `streamTransferOf`/`streamEndsOf`.
+  - `src/ipc/frames.ts`: `encodeLinkFrame`, `LinkFrameReader`,
+    `LINK_FRAME_MAX_BYTES`.
+  - `agentEngine/brokeredRuntime.ts` refuses `from` and `link`.
+  - Through a host's hub, stdin and its end ride the hub's own `stdin`
+    and `stdinEnd` frames (tested against a real hub).
+  - X1: a remote host is `spawnStream({ argv: [node, host.js, …], link })`;
+    the host program reads `ipc/frames.ts` on its own stdin and stdout.
 
 #### CW1 — The toolchain seam and the container attachment (Opus)
 
@@ -1023,6 +1126,167 @@ and CW2's container toolchain then needs no change above the seam.
   stream, a file written keeping its mode, a missing program, a rebuilt
   container (new id), a stopped one started, two matches refused.
 - **Depends**: CW1, XD.
+- **As built** (`container-workspaces.md`, "The toolchain runtime", as
+  built by CW2):
+  - `container.ts`: `ContainerToolchain` (a `RemoteShellRuntime` composed on
+    a `ContainerMachine`), `ContainerToolchains` (the cache by machine,
+    folder, ref and user), and the pure readers `containerFilters`,
+    `parseContainerList`, `parseInspectedContainer`, `dockerRefusal`,
+    `devContainerMetadata`, `withRemoteEnv`, `nodeLibcRefusal` (XS3 moves the
+    `docker` parsing into `std/docker` and imports it back).
+  - `registry.ts`: `toolchainFor` with a container answers
+    `ContainerToolchains.toolchainFor`; `disposeRuntime` and
+    `forgetRuntimeProfile` let go of them.
+  - Interface changes: `LocalRuntime.commandLaunch(argv)`;
+    `RemoteShellRuntime.id`/`reading()` are `ToolchainId`/`ToolchainReading`
+    (`SshRuntime` unchanged). The fake ssh moved to `runtime/fakeSsh.fixture.ts`.
+  - The prompt asked for rg, tmux and bash delivered into the container as
+    onto a host: they come with the base class and were checked live, but
+    are not on `ToolchainRuntime` (no caller yet).
+  - For CW3–CW8: `ContainerToolchain.containerId`, `containerName`, `user`,
+    `started`; `resumed()` and `reconnect()`; `superseded`. A gone container
+    is a `PortFailure("unavailable")` whose detail says "gone".
+
+#### CW3 — Attach and detach a container (Sonnet)
+
+- **Scope**: `DevHub: Attach Container…` and `DevHub: Detach Container`
+  (palette only), and the row menu's Attach Container… / Detach Container.
+- **Files**: `main/shell/containers.ts` (listing, mount filter, ref,
+  `verifiedAttachment`), `main/shell/appController.ts`, `model/commands.ts`,
+  `main/shell/chords.ts`, `main/shell/keyboard.ts`,
+  `shell/components/sidebar/rowMenu.ts`.
+- **Tests**: `main/shell/containers.test.ts` over a `docker` that is a
+  script: the mount filter (exact, ancestor, symlinked, none), the marked
+  attached one, the ref (Compose only when sole), a daemon down and a
+  container gone between `ps` and `inspect` said, never an empty pick;
+  chords, row menu, wire and model tests.
+- **Depends**: CW2.
+- **As built** (`container-workspaces.md`, "Attaching and creating"):
+  - Model: intent `set_workspace_container { workspaceId, container? }`
+    (absent detaches), `AppModel.setWorkspaceContainer`; the wire is read
+    through `containerAttachment` (a non-string field is refused, since
+    its patterns would take `undefined` as a name). `WorkspaceWire.container`
+    carries the attachment.
+  - `DevHub: Attach Container…` lists `docker ps` (running ones) on the
+    Workspace's machine in the quick pick: one `ps`, one `inspect` of all.
+    Attachable is `pathMapFromMounts(canonicalMounts).toToolchain(folder)`:
+    the folder or an ancestor bind-mounted. Others are listed disabled with
+    `mounts nothing of ~/src/app`. Docker failures are published as
+    `container_unavailable` with the machine named.
+  - The ref is the Compose service when the container is the only one with
+    those labels (`ps --all`), else its name; a dev container is not offered
+    as `devcontainer` (CW7 makes those).
+  - Interface changes: `QuickPickRowWire.unavailable`;
+    `ContainerToolchains.docker(machine)` and `registry.dockerFor(location)`;
+    IPC `attachContainer(workspaceId)` (row menu); `AppController.chooseWorkspaceContainer`
+    and `attachContainerRef(workspaceId, ref)`.
+  - For XT16: `attachContainerRef` runs the same `verifiedAttachment` as
+    the pick (found, and refused when it mounts nothing of the folder), then
+    raises the intent. The optional `folder` argument of
+    `workspace.attachContainer` is not supported yet: it always attaches the
+    Workspace's own folder.
+  - For CW4-CW8 and XT16: changing the attachment does not tear down a
+    toolchain already open on the old one (a language server, an extension
+    host part); `toolchainFor` answers the new container from its next call.
+  - The Sidebar row draws no container fact yet; the attached one is marked
+    in the pick (`attached`).
+
+#### CW4 — Container terminal (Sonnet)
+
+- **Scope**: `DevHub: Open Container Terminal` (palette only, offered on a
+  Workspace with a container) and the Editor's `:terminal`.
+- **Files**: `main/shell/containers.ts` (`containerTerminalArgv`,
+  `containerTerminalWindow`), `main/terminal/tmux.ts`
+  (`openWorkspaceWindow`), `main/shell/appController.ts`
+  (`openContainerTerminal`), `model/commands.ts`, `main/shell/chords.ts`,
+  `main/shell/keyboard.ts`, `main/editorHost/editorHost.ts`,
+  `core/ex/commands/terminal.ts`.
+- **Tests**: `containers.test.ts` (the argv for this Mac and a host, no user,
+  the shell script over a fake `getent`, the window of an attached container
+  over a fake docker, refused for a non-container); `terminal.test.ts` (the
+  host asked once and waited for, no container is `E: DevHub: …`, no
+  argument is E488); the chord. The tmux `new-window` form was run against a
+  real tmux by hand; there is no harness that builds a `TmuxTerminalRuntime`.
+- **Depends**: CW2.
+- **As built** (`container-workspaces.md`, "Both shells"):
+  - Interface changes: `TmuxTerminalRuntime.openWorkspaceWindow(target,
+    { name, argv, cwd? })`; `TerminalHost` and `ExContext.terminal`
+    (`openInContainer(): Promise<void>`, `CreateEngine.terminal`); the
+    editor bridge `openContainerTerminal(): Promise<OpenTerminalOutcomeWire>`
+    (`CHANNELS.openContainerTerminal`, `EditorHostPorts.openContainerTerminal`);
+    command `open_container_terminal`, chord effect `open-container-terminal`,
+    `KeyboardHost.openContainerTerminal`.
+  - `TmuxTerminalRuntime.openWorkspaceWindow` takes `env` (`new-window -e`);
+    `containerTerminalWindow` takes the machine's `environment` and returns
+    the `DOCKER_*` ones as `env`.
+  - For CW5-CW8: the container's `ToolchainRuntime` is a
+    `ContainerToolchain` (`instanceof`) when one is attached; the window
+    needs `containerId`, `user` and `paths`, nothing else.
+
+#### CW8 — `devhub toolchain -- <cmd>` (Sonnet)
+
+- **Scope**: the Go command and the app's side of the socket run a command in
+  a Workspace's toolchain for an Agent that stays on the machine.
+- **Files**: `cli/toolchain.go`, `cli/args.go`, `cli/devhub.go`,
+  `main/cli/protocol.ts`, `main/cli/controlServer.ts`,
+  `main/cli/toolchainRun.ts`, `main/shell/appController.ts`
+  (`toolchainFromCli`), the process host's stream ports, the `devhub-terminal`
+  skill text.
+- **Depends**: CW2.
+- **As built** (`devhub-cli.md`, "Streaming: `devhub toolchain`"):
+  - Request `{"kind":"toolchain","argv":[…],"cwd","machine","origin"}`; the
+    connection then carries frames both ways (stdout and stderr as two,
+    stdin to its end, a final `{"ok":true,"code"}` or `{"ok":false,"message"}`).
+  - The Workspace is the one containing `cwd` on `machine` (the ancestor walk
+    a file uses); outside every Workspace is refused. `cwd` is mapped by
+    `toolchain.paths.toToolchain`; a directory the container does not see is
+    refused. With no container the toolchain is the machine.
+  - argv is run unchanged by `spawnStream`: no shell, nothing joined. The
+    caller's environment is not sent; the command runs in
+    `toolchain.environment()`.
+  - **Interface change (core)**: `StreamRequest.errTo` / `StreamEnds.errSink`,
+    a sink for every chunk of stderr, then `null` (the 16 KiB tail in `ended`
+    is unchanged). It rides the process host's ports as a third index
+    (`StreamPorts.errSink`). Every machine builds its ends through
+    `streamEnds(request)`, so one change reaches local, ssh and container.
+  - `ControlHandlers.toolchain(request, connection)` and `ToolchainConnection`
+    (`send`, `onInput`, `onClose`); `runToolchain` and `toolchainTargetFor`
+    in `main/cli/toolchainRun.ts`, with `MessageChannelMain` injected for tests.
+  - A command that goes away (connection closed) kills the program.
+  - Exit: the code; a signal is 128+n; a program that cannot start, a
+    gone container and a refusal are `{"ok":false}` and exit 1. A user program
+    exiting 127 is its own 127.
+  - For the next rows: no back-pressure on output frames (a command that
+    outruns the socket is buffered in main); `:!` (CW5) on a local machine
+    passes no `env` to `exec`, where this passes `toolchain.environment()`.
+
+#### CW7 — Reopen in Container from `devcontainer.json` (Opus)
+
+- **Scope, files, tests**: the Containers table's row.
+- **As built** (`container-workspaces.md`, "Attaching and creating", "As
+  built (CW7)"):
+  - `main/runtime/devcontainer.ts`: `devContainerConfigsIn`,
+    `reopenInContainer(request)` (found / started / built after
+    `confirmBuild`, or `declined`), `applyShutdownAction`,
+    `shutdownActionOf`, `parseUpOutcome`, `parseReadConfiguration`.
+    `main/runtime/worktreeMount.ts` (restored; `writeWorktreeFiles` replaces
+    the shell-command writers) and `main/runtime/buildLog.ts`
+    (`containerBuildLogPath(userData, { machine, folder, configFile })`).
+  - Command `reopen_in_container` (`Reopen in Container`, palette only),
+    chord effect `reopen-in-container`, `KeyboardHost.reopenInContainer`,
+    `AppController.reopenWorkspaceInContainer`.
+  - Interface changes: `findContainer` (none is `undefined`) beside
+    `locateContainer`; `DevContainerMetadata.shutdownAction`;
+    `ContainerToolchains.onStarted` and `registry.onContainerStarted`
+    (`ContainerStarted`), with which the app writes `startedId` when opening
+    a toolchain started its container; `verifiedAttachment`'s `startedId`
+    (kept only for the container found); `ContainerChoice.devcontainer` and
+    `refFor`'s dev container ref; `sameContainerRef` exported from
+    `model/domain.ts`.
+  - For the next rows: `shutdownAction` runs at the end of a Workspace's
+    close (never for a container another open Workspace uses), not at
+    detach or quit. No Docker daemon or CLI was reachable here, so the
+    bring-up is tested over scripts only.
 
 #### X1 — The host program, its roles and the port mesh (Opus)
 
@@ -1046,6 +1310,54 @@ and CW2's container toolchain then needs no change above the seam.
   restart limit; purity.
 - **Depends**: XN, XD, CW1 (CW2 adds the container case with no change
   here).
+- **As built** (`editor-extensions.md`, "Hosts and the one RPC", as built
+  (X1)):
+  - `src/extensionHost/{entry,args,host,stdioLink}.ts`, bundled to
+    `out/extension-host/host.js` as CommonJS with a `"commonjs"`
+    `package.json` beside it (`scripts/build-extension-host.mjs`,
+    `build:extension-host` in `build`; `package-nightly.py` requires it);
+    typechecked by `tsconfig.extensionHost.json` (in `typecheck`);
+    `purity.test.ts`.
+  - `src/ipc/extensionHost.ts`: `HostRole`, `HostPeer`, `HOST_LINK_PORTS`
+    (0 main, 1 page, 2 ui), `UiHostConnect`, JSON-RPC 2.0's types,
+    `RpcMethods`/`RpcNotifications` (later rows add their methods there),
+    `RpcChannel`, `channelOfPort`, `RpcPeer`, `RpcError`, the `host/*`
+    methods (`hello`, `log`, `ping`, `status`), `ExtensionHostEndWire`,
+    `ExtensionHostStateWire`, `EXTENSION_HOST_PORT_MESSAGE`.
+  - `main/extensionHosts/{hosts,restarts,delivery,electron}.ts`:
+    `ExtensionHosts` (`attachPage`, `detachPage`, `reconnect`,
+    `resumed`, `readings`, `uiStatus`, `workspaceStatus`, `dispose`),
+    wired in `appController` (constructed beside `EditorHost`, its two
+    requests installed with the Editor's, `resumed()` on wake, `dispose()`
+    on shutdown).
+  - **For X4** (`contract.ts`, `preload/editor.ts`): `EditorBridge` gains
+    `startExtensionHosts()` (the page started: its hosts end and new ones
+    start), `reconnectExtensionHosts()` (the next request after a drop) and
+    `onExtensionHostState(listener)`; each end of the page's arrives as a
+    window message `{ type: EXTENSION_HOST_PORT_MESSAGE, end }` with the
+    port in `event.ports[0]`, a newer `generation` replacing the page's end
+    for that peer. Nothing calls `startExtensionHosts` yet: the hosts start
+    once X4's page asks.
+  - Departures from the design, both from a link's ports being fixed when
+    it starts: the UI host starts with the first Workspace's hosts (not
+    the first part), and a UI host started again starts every Workspace's
+    hosts again (not charged to their rule). A host that could not be
+    started (Node unavailable, the write refused, `toolchainFor` refusing a
+    container until CW2) is `disconnected`, retried as a drop is.
+  - Tests: `rpc.test.ts` (a direct port and a link), `stdioLink.test.ts`,
+    `hosts.test.ts` (the lifecycle on fakes: roles and places, a death
+    restarted then down, an old death forgotten, a drop and the wake, page
+    gone or restarted, the UI host restarted and down),
+    `hosts.real.test.ts` (`waiting`: the bundle on `LocalRuntime`, over the
+    fake ssh with Node and the program delivered, and a machine here with
+    its toolchain over ssh; every pair of the mesh; a killed host restarted
+    with a new page end; EOF ending it with the page), and
+    `test/extensionHost/` under Electron (`test:pty`): XD's close ordering
+    (recorded under "The duplex stream"), and the mesh with the real
+    utility-process UI host, killed and made again.
+  - Left: no stdout backpressure in the host (`process.stdout.write` is not
+    awaited; fine for `host/*`, to revisit with LS1's volumes); the
+    container case is CW2's `toolchainFor` arm, nothing here changes.
 
 #### X2 — Async results in the engine (Opus)
 
@@ -1064,6 +1376,41 @@ and CW2's container toolchain then needs no change above the seam.
   `=`; `:g/x/normal …` refusing; a deferred motion's jump into another
   buffer; no `defer` after an operator.
 - **Depends**: none.
+- **As built** (`editor-extensions.md` "Async results"):
+  - `core/pending.ts` is new and X2's: `Pending<T>` with `server` beside
+    `what` (the messages name both; X3's `languageFeatures.ts` imports it
+    rather than declaring its own), `DEADLINE_MS`, `BUSY_AFTER_MS`,
+    `allPending`, `JumpLocation` (what `MotionResult.defer` resolves to;
+    `file` is `FileRef` structurally, as the core cannot import the wire
+    types) and `Clock`.
+  - `ChangeContext.awaitResult(pending, then, { deadlineMs }): boolean`,
+    `then: (ctx: ExContext, value) => void`, as `ask`'s answer is.
+    `MotionResult.defer?: Pending<JumpLocation>`.
+  - The engine has one `Wait` (`EngineShared.wait`, one at a time,
+    editor-wide) for the shell's (`suspendForShell`, unchanged behaviour)
+    and a result's (`EngineCore.suspendForResult`), and one undo hold for
+    a question and a result. `EngineCore` gains `suspendForResult`,
+    `suspended`, `withdrawWait`, `takeHeld`; `Engine` gains `waitingFor`
+    (the status bar), `abandon()` (the page calls it when it disposes an
+    engine) and `interrupt()` for either wait. `EngineOptions` and
+    `CreateEngine` take `clock` and `wake` (how a later answer enters the
+    engine: the page wraps it in `controller.run`). `CANNOT_WAIT` is
+    exported from `engine.ts`.
+  - Fed keys after a waiting command (a macro's rest, `2@a`'s second
+    feed, the `i_CTRL-O` keys) go into the wait's `rest` and are fed after
+    `then`, ahead of the held keys; `ctx.runEx` while a command waits is
+    fed as typed keys alike, and `ctx.repeatLast` refuses.
+  - The page: keys and commits go to the waiting engine page-wide (it
+    drops or holds them itself); `StatusBar.waiting` and its spinning
+    item; `PAGE_CLOCK`. Held keys the current window cannot take after
+    the answer (`gd` into a file still being read) come back through
+    `Engine.leftHeld()`, and the page's `wake` gives them as typed, where
+    F10 holds them until the read is done.
+  - Gaps: `takeHeld` replays a held command line through the reducer, so
+    held keys that leave the line open lose the caret position (it opens
+    at the end). Container files (`on: "toolchain"`) are refused until
+    their buffers exist (CW). `MotionResult.defer` from a motion in
+    insert mode's `i_CTRL-O` is not special-cased.
 
 #### X3 — `LanguageFeatures`, language facts, the insert ports (Opus)
 
@@ -1079,6 +1426,41 @@ and CW2's container toolchain then needs no change above the seam.
 - **Tests**: `ctx.language` per language; `:set ft`; `<Tab>`, `<C-y>` and
   `<C-e>` with the ports shown and hidden; the fake port in the harness.
 - **Depends**: none.
+- **As built** (`editor-extensions.md` "Into the core", each "As built"):
+  - `CommandContext` gains `language` (`Language`) and `features`
+    (`LanguageFeatures`); `InsertContext` gains `inline` and `menu`. All
+    four come from one `createEngine` field, `language: LanguagePorts`
+    (`{ languages?, features?, inline?, menu? }`, `execute.ts`), each with
+    an empty default (`noLanguageFeatures`, `noInlineSuggestions`,
+    `noCompletionMenu`, the id alone). `inline` and `menu` read as hidden
+    while keys are fed or `.` replays.
+  - `core/languageFeatures.ts` holds the port, the answers (one
+    `Requests` map gives `RequestAt` and `Answer`), `FileRef`, `Location`,
+    `WorkspaceEdit`, `Pending` (re-exported from X2's `core/pending.ts`
+    at the merge: one type, with `server` beside `what`; the fake port
+    answers `what` as the feature's name), the two insert ports, and
+    `notYet` / `noLanguageServer` for the keys' messages.
+  - `'filetype'` (`core/options/filetype.ts`, default `plaintext`) is
+    bound to the model by a new `OptionStore.bind` (not in the Files list:
+    the minimal change for a settable option the page owns). Unknown names
+    are refused (Monaco would take `plaintext`), aliases resolve, a reload
+    keeps it.
+  - `monaco/languageConfig.ts` is the one reader of Monaco's language
+    configuration (`foldingRules`, `languageFacts`, `filetypeBinding`);
+    `load.ts`'s `foldingInternals` keeps only `computeRanges`, and
+    `languageInternals` is the service. The facts of a language whose
+    configuration has not loaded yet (lazy, per language) are its id alone.
+  - O4's `gq` leader is `ctx.language.lineComment` when there is one, else
+    the old list (done here, not in LS13).
+  - The LSP keys are stub entries in their tasks' files under the ids
+    those tasks keep (listed in `editor-extensions.md`, "`LanguageFeatures`"):
+    a task replaces the entry's body.
+  - The page passes the languages, the hidden ghost text and the hidden
+    menu; no `features` until X4. `page/probe.ts` gains `language()`.
+  - editor.md's "Later" section was already corrected before this task.
+  - Gaps: accepted text in the insert log (a replayed `<Tab>` is a tab)
+    is LS10's and CP1's; `workspace/executeCommand` is not on the port
+    (LS8 adds it).
 
 #### XM — Monaco's features for phase 2, spiked (Opus)
 
@@ -1095,6 +1477,40 @@ and CW2's container toolchain then needs no change above the seam.
   widget opened, moved and accepted by commands; ghost text shown and
   accepted by commands; markers drawn in the theme's roles.
 - **Depends**: none.
+- **As built** (`editor-extensions.md`, "Completion: Monaco's widget,
+  spiked", which has the measurements):
+  - **Verdict: Monaco's suggest widget**, driven by commands. LS10 builds
+    `CompletionMenu` over it; what LS10 must add is listed there (the
+    accepted text in the insert log, the mouse routed through the engine,
+    a cancel on leaving insert mode).
+  - `load.ts` imports `suggestController.js` and `documentSemanticTokens.js`
+    directly (0.58's `features/suggest` has no widget and
+    `features/semanticTokens` no full-document path), and
+    `features/inlineCompletions` and `features/semanticTokens`.
+    `options.ts` turns off every way they start by themselves, and turns on
+    `renderValidationDecorations` (squiggles while `readOnly`) and semantic
+    highlighting.
+  - Outside the Files list, minimal: `model/themes/monacoTheme.ts` gives
+    Monaco `editorError`/`editorWarning.foreground`, `editorSuggestWidget.*`,
+    `editorWidget.*`, `list.hoverBackground` and `editorGhostText.foreground`
+    (the widget in the command-line menu's colours). `page/probeFeatures.ts`
+    (spread into `page/probe.ts`) has the fake providers (completion, inline,
+    semantic tokens, markers), `command(id)` run inside an engine call, and
+    readers of what is drawn; LS2, LS10, LS12 and CP1 can drive their
+    Electron tests with it.
+  - Inside an insert, undo stays Monaco's typing stops (editor.md "Undo"):
+    an item followed by typing is two `u`, as `x<CR>y` is. A prefix typed
+    and then an item is two `u` by `acceptSelectedSuggestion` and one
+    without its stops, so LS10 accepts through `_insertSuggestion`.
+  - The labels are in the editor's monospace as Monaco draws them; one
+    rule puts them in the UI font without clipping (LS10 adds it).
+  - `monaco/jsdom.testing.ts` (`monacoUnderJsdom`): the first model now
+    starts the theme service, which reads `CSS.escape` and `matchMedia`,
+    so every jsdom test that makes a Monaco model calls it.
+    `buffer.test.ts` does, and `view.test.ts` (another row's) uses it
+    instead of its own copy.
+  - The click test asserts today's hazard (a click on a row accepts it
+    outside the engine). LS10 flips it.
 
 #### X4 — The page's client of the hosts (Opus)
 
@@ -1110,6 +1526,21 @@ and CW2's container toolchain then needs no change above the seam.
   order, close, reopen after a host restart); Electron: a fake server
   host answering `provides`.
 - **Depends**: X1, X3.
+- **As built**: `editor-extensions.md`, "As built (X4)". The page asks
+  for its hosts when it loads and feeds `doc/*` (a new id per open, its
+  own growing version, Monaco's positions) to every host with a server for the buffer's
+  language; `lsp/servers`/`serversChanged`, `lsp/provides`,
+  `lsp/diagnostics`, `lsp/request`/`cancel` are the host's side to fill
+  (LS1: until then the host answers `lsp/servers` with none). Requests are
+  merged by `hosts.ts`'s `MERGE`. Files beyond the row: `ipc/extensionHost.ts`
+  (the rows), `extensionHost/host.ts` (`lsp/servers`), `page/main.tsx`,
+  `page/frames.ts`, `page/editor.css`, and the Editor test's preload and
+  fake host. Tests: `page/hosts.test.ts` (real models' batches, undo, redo
+  and line ends against a fake host that applies them; close, reopen,
+  retext; a dropped host asked for again and its documents reopened;
+  merging, failing, cancelling; diagnostics; the status), and the Electron
+  case "X4: …" (a fake host's server taking Rust, `K` changing its error,
+  the status bar, an edit and a write reaching it, a drop and the reopen).
 
 #### X5 — Settings for servers and extensions (Sonnet)
 
@@ -1119,6 +1550,28 @@ and CW2's container toolchain then needs no change above the seam.
   diagnostics. Their rows in the settings window, as the file has them.
 - **Files**: `model/config.ts`, `model/config.test.ts`, the settings window's files.
 - **Tests**: valid tables; each error's diagnostic; round trip.
+- **As built** (`editor-extensions.md` "Configuration", "Settings"):
+  `Config.editor.languageServers` (name → `LanguageServerConfig`:
+  `command`, `languages`, `rootMarkers`, `settings`, `initOptions`) and
+  `Config.extensions` (`"owner/repo"` → `ExtensionConfig`: `version`,
+  `enabled` default true, `settings`, `secrets`, `hosts`) in
+  `model/config.ts`; both are in file order and absent from the file when
+  empty. `settings`, `init_options` and an extension's `settings` are
+  `SettingTable`s (TOML values without dates), handed on unread: main
+  checks them against the manifest. `hosts` is in the shape too, since the
+  design puts it in the same table (host → capability names; main checks
+  each against the manifest). Diagnostics: `missing_required_field`
+  (`command`, `languages`, `version`), `invalid_type`, `unknown_key`, and
+  the new `invalid_language_server` (a name outside letters, digits,
+  `.` `_` `-`; empty `command`, program or `languages`; an empty root
+  marker) and `invalid_extension` (a name that is not `owner/repo`; an
+  empty or spaced `version`; a `secrets` value that is not a secret name;
+  an empty host or capability), each with the field's path. Wire:
+  `SettingsConfigWire.editor.languageServers` and `.extensions`, carried
+  whole; the settings window has an **Editor** screen listing the servers
+  and the extensions, with an extension's switch (`ConfigScopeKey`
+  `editor` and `extensions` reset it). `/devhub-config` reference
+  entries: `editor.language_servers.*.*` and `extensions.*.*`.
 - **Depends**: none.
 
 #### X6 — Floats (Sonnet)
@@ -1128,9 +1581,13 @@ and CW2's container toolchain then needs no change above the seam.
   `monaco.editor.colorize`, anchored at a window position, with focus,
   scroll, `y`, and close on `<Esc>`/`q`/edit/move. The keys go through
   the page's routing, as the panel's do.
-- **Files**: `page/Float.tsx`, `page/float.ts` (pure keys), `page/editor.css`.
+- **Files**: `page/Float.tsx`, `page/floatParts.ts` (pure keys), `page/editor.css`.
 - **Tests**: the key model; Electron: placed at a cursor near each edge.
 - **Depends**: none.
+- **As built**: `editor-extensions.md` "Floats". Also touched, as the seam
+  needed: `page/controller.ts` (`openFloat` `focusFloat` `closeFloat`,
+  `Chrome.float`), `page/Chrome.tsx`, `page/main.tsx` (`passThrough`),
+  `page/probe.ts`, `editor.html` (`font-src … data:` for KaTeX's fonts).
 
 ### Containers (after CW2)
 
@@ -1147,19 +1604,19 @@ and CW2's container toolchain then needs no change above the seam.
 
 | Id | Model | Scope | Files | Tests | Needs |
 | --- | --- | --- | --- | --- | --- |
-| LS1 | Opus | The LSP client in the host (`editor-extensions.md` "What the client does"): servers per (name, root) from settings and part manifests, resolved in their place; initialize with the capabilities phase 2 uses (`utf-16`, `snippetSupport: false`); sync; `PathMap` both ways; cancellation; server → client requests; crash restarts; logs; `:lsp info/restart/stop/log` | `src/extensionHost/lsp/*`, `core/ex/commands/lsp.ts` | a fake server over stdio: initialize, sync in order, a request cancelled, a crash and restart, paths mapped through a container map | X1, X4, X5 |
-| LS2 | Sonnet | Diagnostics: markers in the theme's roles, `]d [d ]D [D` motions, `CTRL-W d` float, status counts, an extension's sources joined | `motions/diagnostic.ts`, `actions/diagnostic.ts`, `page/diagnostics.ts` | motions per cursor; counts; N-cursor case | LS1, XM |
-| LS3 | Sonnet | `gd gD` deferred (S2's `motions/searchWord.ts`), `CTRL-]`, `CTRL-W ]`, `grt`, `gri` (several answers to a result list) | `motions/searchWord.ts`, `actions/definition.ts` | provider present and absent; a server error not falling back; another buffer; `dgd` searching text | LS1, X2 |
-| LS4 | Sonnet | `K` hover in a float, `K` again focusing it | `actions/hover.ts` | through the fake port; no provider | LS1, X2, X6 |
-| LS5 | Sonnet | `grr` to a result list; `gO` to P1's picker, VS Code's symbol look | `actions/references.ts`, `page/picker/symbols.ts` | list contents; picker rows | LS1, X2 |
-| LS6 | Opus | The edit applier (`editor-extensions.md` "The edit applier"): loaded and unloaded files, versions, file operations, one undo step per buffer, `workspace/applyEdit` | `page/workspaceEdit.ts` | each case; a moved version refusing all | LS1 |
-| LS7 | Sonnet | `grn`: prepareRename, the command input with the name, the applier | `actions/rename.ts` | through the fake port and applier | LS6, X2 |
-| LS8 | Sonnet | `gra` in normal and visual mode: the quick pick, an edit or a server command | `actions/codeAction.ts` | through the fake port | LS6, X2 |
-| LS9 | Sonnet | `=` (O2's `operators/shift.ts`) and `gq` (O4's `operators/format.ts`) with range formatting; `:lsp format`; `gw` unchanged (check `:help gw`) | `operators/{shift,format}.ts`, `core/ex/commands/lsp.ts` | with and without a provider; `.` of `=`; N targets in one batch | LS6, X2 |
-| LS10 | Opus | Completion: XM's verdict (Monaco's widget or E7's menu), `InsertContext.menu`, insert `<C-x><C-o> <C-n> <C-p> <C-y> <C-e>`, `'autocomplete'`, trigger characters, the accepted text in the insert log, N cursors | `insert/completion.ts`, `page/completion.ts`, `core/options/ls10.ts` | `.` after an accepted item; `<C-y>`/`<C-e>` with the menu shown and hidden; N cursors; Electron: the menu in insert mode | LS1, XM |
-| LS11 | Sonnet | Signature help: insert `<C-s>` and trigger characters, a float above the cursor | `insert/signature.ts`, `page/signature.ts` | through the fake port | LS1, X6 |
-| LS12 | Sonnet | Semantic tokens: the full-document provider, `editorRoles`' semantic rules, off in large-file mode | `page/semanticTokens.ts`, `model/themes/monacoTheme.ts` | the legend mapped to roles; Electron: tokens drawn | LS1, XM |
-| LS13 | Sonnet | `gc gcc` commenting (Neovim's), and O4's leader from `ctx.language` | `operators/comment.ts`, `operators/format.ts` | per language; no comment string; N cursors; `.` | X3 |
+| LS1 | Opus | The LSP client in the host (`editor-extensions.md` "What the client does"): servers per (name, root) from settings and part manifests, resolved in their place; initialize with the capabilities phase 2 uses (`utf-16`, `snippetSupport: false`); sync; `PathMap` both ways; cancellation; server → client requests; crash restarts; logs; `:lsp info/restart/stop/log` **As built** (`editor-extensions.md` "As built (LS1)"): `src/extensionHost/lsp/*` (client, server, connection, convert, docText, writeGate); the host asks main `host/configuration` (servers with their `source`, the folder, the mounts; main's async `languageServers(workspace, roles, place)` gives the settings' to a toolchain host, and `partServersWire` joins XT3's manifest `servers` of approved `machine`/`toolchain` parts by role, `${extension}`/`${root}` resolved, a taken name or failed delivery said); every page message waits for it; `lsp/info/restart/stop/log`, `lsp/ask/showDocument/applyEdit`, `lsp/message/progress` new; `page/languageServers.ts` (messages, quick pick, `showDocument` for machine files, `applyEdit` refused until LS6) and progress in the status item; `ExContext.lsp` (`LspHost`) and `core/ex/commands/lsp.ts`; stdout back-pressure (`WriteGate`). The host imports `main/runtime/pathMap.ts` (the purity test allows it alone). Gaps: file operations in an edit refused (LS6 built them), a container file or URL from `showDocument` refused, the page not yet saying a settings change waits for the next host start, Lifecycle's "Start" rule not built (hosts from the page's start). Tests: `lsp/client.test.ts` (fake server: initialize, ordered sync, cancel, crash and restart then failed, container paths, idle stop, `:lsp stop`, a program not on PATH, back-pressure; pyright where present), `lsp/convert.test.ts`, `ex/commands/lsp.test.ts`, `page/hosts.test.ts`, `page/languageServers.test.ts`, `main/extensionHosts/servers.test.ts` | `src/extensionHost/lsp/*`, `core/ex/commands/lsp.ts` | a fake server over stdio: initialize, sync in order, a request cancelled, a crash and restart, paths mapped through a container map | X1, X4, X5 |
+| LS2 | Sonnet | Diagnostics: markers in the theme's roles, `]d [d ]D [D` motions, `CTRL-W d` float, status counts, an extension's sources joined **As built** (`editor-extensions.md` "As built (LS2)"): `motions/diagnostic.ts`, `actions/diagnostic.ts`, `page/diagnostics.ts` (`ExtensionDiagnostics`, `statusCounts`), `page/markers.ts` (`MarkerSync`), the theme roles `editorInfo.foreground` `editorHint.foreground`, `sortDiagnostics` in `core/languageFeatures.ts`; tests `core/diagnostic.test.ts`, `page/diagnostics.test.ts`, the X4 case of `editor-under-electron.mjs` | `motions/diagnostic.ts`, `actions/diagnostic.ts`, `page/diagnostics.ts` | motions per cursor; counts; N-cursor case | LS1, XM |
+| LS3 | Sonnet | `gd gD` deferred (S2's `motions/searchWord.ts`), `CTRL-]`, `CTRL-W ]`, `grt`, `gri` (several answers to a result list) **As built** (`editor-extensions.md` "As built (LS3)"): `actions/definition.ts`, `gd`/`gD` deferred in `motions/searchWord.ts`, `core/locations.ts`, `ChangeContext.jumpTo`; tests `actions/definition.test.ts` | `motions/searchWord.ts`, `actions/definition.ts` | provider present and absent; a server error not falling back; another buffer; `dgd` searching text | LS1, X2 |
+| LS4 | Sonnet | `K` hover in a float, `K` again focusing it **As built** (`editor-extensions.md` "As built (LS4)"): `actions/hover.ts`; the `Floats` port (`CommandContext.floats`, `LanguagePorts.floats`, `noFloats`, `FakeFloats`) over the controller's float; tests `actions/hover.test.ts` | `actions/hover.ts` | through the fake port; no provider | LS1, X2, X6 |
+| LS5 | Sonnet | `grr` to a result list; `gO` to P1's picker, VS Code's symbol look | **As built** (`editor-extensions.md` "As built (LS5)"): `actions/references.ts`, `showLocationList` in `core/locations.ts`, the `SymbolPicker` port (`CommandContext.symbols`, `FakeSymbols`), the picker's `symbols` source (`page/picker/symbols.ts`); tests `actions/references.test.ts`, `picker/symbols.test.ts` | `actions/references.ts`, `page/picker/symbols.ts` | list contents; picker rows | LS1, X2 |
+| LS6 | Opus | The edit applier (`editor-extensions.md` "The edit applier"): loaded and unloaded files, versions, file operations, one undo step per buffer, `workspace/applyEdit` **As built** (`editor-extensions.md` "As built (LS6)"): `WorkspaceEdit` is ordered steps, text edits or file operations (`FileOperation`, `isFileOperation`); the host converts LSP's and advertises `resourceOperations` and `textOnlyTransactional`; `page/workspaceEdit.ts` `EditApplier` (all or nothing for text only; in order, stopping at a failure, with file operations; hidden buffers left modified; versions against `PageHosts.version`; container files refused); the controller's `EditTarget` (`editBuffer`: one undo step, cursors carried; `load` waits for the read); `EditorPagePorts.createPath`/`renamePath`/`removePath`; `movedBuffers` lifted into `fileTree/model.ts`; `workspace/applyEdit` applied (`NO_EDIT_APPLIER` gone); the seam for LS7/LS8 `ChangeContext.edits.apply(edit, ctx)` with `FakeWorkspaceEdits` for the harness. Tests: `page/workspaceEdit.test.ts`, `core/languageFeatures.test.ts` (the seam: one undo step with the command), `convert.test.ts`, `languageServers.test.ts`, `client.test.ts` (the fake server's rename and `workspace/applyEdit` round trip; pyright's rename). Left: an Electron test of a server's edit; LS8 must turn the stale-buffer check off for `executeCommand`'s wait (a server's edit lands during it) | `page/workspaceEdit.ts` | each case; a moved version refusing all | LS1 |
+| LS7 | Sonnet | `grn`: prepareRename, the command input with the name, the applier | **As built** (`editor-extensions.md` "As built (LS7)"): `actions/rename.ts`; `awaitResult`'s `deadlineMs: "person"` and `ignoreChanges`; the `Prompts` port (`CommandContext.prompts`, `FakePrompts`) over `ports.ask`; tests `actions/rename.test.ts`, `awaitResult.test.ts` | `actions/rename.ts` | through the fake port and applier | LS6, X2 |
+| LS8 | Sonnet | `gra` in normal and visual mode: the quick pick, an edit or a server command | **As built** (`editor-extensions.md` "As built (LS8)"): `actions/codeAction.ts`; the `executeCommand` request and `CodeAction.server`; tests `actions/codeAction.test.ts`, `hosts.test.ts`, `client.test.ts` | `actions/codeAction.ts` | through the fake port | LS6, X2 |
+| LS9 | Sonnet | `=` (O2's `operators/shift.ts`) and `gq` (O4's `operators/format.ts`) with range formatting; `:lsp format`; `gw` unchanged (check `:help gw`) | **As built** (`editor-extensions.md` "As built (LS9)"): `core/formatting.ts`, `=`/`gq` over `rangeFormatting` with `tabSize`/`insertSpaces` in `at` (the host's 4-space fallback gone), `:lsp format`, `gw` unchanged (checked); tests `core/formatting.test.ts`, `client.test.ts` | `operators/{shift,format}.ts`, `core/ex/commands/lsp.ts` | with and without a provider; `.` of `=`; N targets in one batch | LS6, X2 |
+| LS10 | Opus | Completion: XM's verdict (Monaco's widget or E7's menu), `InsertContext.menu`, insert `<C-x><C-o> <C-n> <C-p> <C-y> <C-e>`, `'autocomplete'`, trigger characters, the accepted text in the insert log, N cursors **As built** (`editor-extensions.md` "As built (LS10)"): `insert/completion.ts`, `options/ls10.ts`, `page/completion.ts` (the provider and `windowMenu`), `suggestInternals` in `monaco/load.ts`; the port's `open(how)`, `accept(): AcceptedItem`, `LanguageFeatures.triggerCharacters`, `InsertContext.logAs`, `HookContext.features`/`menu`, `inputDone.typed`; `lsp/provides`' `triggers`; a click on a row is `<C-y>`; tests `insert/completion.test.ts`, the LS10 and click cases of `editor-under-electron.mjs`, pyright's completion in `client.test.ts` | `insert/completion.ts`, `page/completion.ts`, `core/options/ls10.ts` | `.` after an accepted item; `<C-y>`/`<C-e>` with the menu shown and hidden; N cursors; Electron: the menu in insert mode | LS1, XM |
+| LS11 | Sonnet | Signature help: insert `<C-s>` and trigger characters, a float above the cursor **As built** (`editor-extensions.md` "As built (LS11)"): the `SignaturePopup` port (`InsertContext.signature`, `HookContext.signature`, `FakeSignature`), `page/signature.ts` `windowSignature`, `Floats.open`'s `follows`, `retriggerCharacters` joined into the triggers; tests `insert/signature.test.ts`, `convert.test.ts`, `client.test.ts` (fake server and pyright) | `insert/signature.ts`, `page/signature.ts` | through the fake port | LS1, X6 |
+| LS12 | Sonnet | Semantic tokens: the full-document provider, `editorRoles`' semantic rules, off in large-file mode **As built** (`editor-extensions.md` "As built (LS12)"): `page/semanticTokens.ts` (`registerSemanticTokens`), DevHub's one legend (`SEMANTIC_TOKEN_TYPES`/`_MODIFIERS`) with the host re-encoding each server's tokens (`semanticTokensOf`), `SEMANTIC_SCOPES` in `monacoTheme.ts`, `semanticTokens` a request feature; tests `convert.test.ts`, `client.test.ts`, `monacoTheme.test.ts`, the LS12 Electron case | `page/semanticTokens.ts`, `model/themes/monacoTheme.ts` | the legend mapped to roles; Electron: tokens drawn | LS1, XM |
+| LS13 | Sonnet | `gc gcc` commenting (Neovim's), from `ctx.language` (O4's `gq` leader already takes it: X3). **As built**: `operators/comment.ts`, operator `gc` (`gcc`, `gcgc`, `{count}gcc`, visual `gc`, `.`, N cursors with a shared line toggled once). Neovim 0.10's toggle: all lines with text commented → uncomment (the string and one space after it, a closing string with the space before it), else comment at the smallest indent with `left ` (and ` right`); blank lines untouched and no reason to comment; a line left empty by uncommenting is emptied. Comment strings: the line comment, else the block comment around each line (`/* a */`, `<!-- a -->`), else `E: no comment string for '<ft>'` (fails). Cursor: first line of the target, linewise keeps its screen column, else the first non-blank. Gap: Neovim's `gc` text object (`dgc`; `gcgc` uncommenting the comment block, vim-commentary's `gcu`) is not built: a bare `gc` object would collide with the visual operator and the doubled key, so `gcgc` is `gcc` | `operators/comment.ts` | per language; no comment string; N cursors; `.` | X3 |
 
 ### Extensions: what the Review extension needs, first
 
@@ -1170,26 +1627,26 @@ XT tasks only other extensions need come after RV.
 
 | Id | Model | Scope | Files | Tests | Needs |
 | --- | --- | --- | --- | --- | --- |
-| XT1 | Opus | The API and the manifest: `@devhub/api`'s `devhub.d.ts` (every signature of `editor-extensions.md` "The API", including `agents`, `links`, `storage`, `ui.active`, `host.*`, the `Page` members), the manifest schema with parts by role, each part's `node` flags and `capabilities`, page placement (`editor`, `side` with its chord), servers per part, `hosts` grants in settings, its validation, `apiVersion` 1 | `packages/extension-api/*`, `src/ipc/extensionManifest.ts` | manifests valid and each refusal; the d.ts compiles in a sample extension | — |
-| XT2 | Sonnet | Install: `gh release download`, sha256 lock (with the capabilities approved), unpack, delivery of each part to its place, the update check in the settings window, `bundled-binaries.md` and `bundledBinaries.test.ts` naming the exception; **bundled extensions** (a pinned release named in `extensions/bundled.json` by repository, tag and sha256: fetched and checked by DevHub's build, shipped in the app, delivered by digest, loaded without `gh` or the person's lock; `--review <dir>` takes a local build instead, for work across both repositories) | `main/extensions/{install,lock,bundled}.ts`, the settings window, `scripts/build-extensions.mjs` | a fake `gh`: install, a moved tag refused, delivery to a fake host; a bundled extension fetched, its digest checked (a wrong one refused), found and delivered | XT1, X5, XN |
-| XT3 | Opus | Parts and **the broker**: one process per `machine`/`toolchain` part instance with its `node` flags, activation events, every `part/*` and `ext/*` through the broker in the UI host (no machine ↔ toolchain port), the caller known by its port, capability checks against the manifest, the lock and the per-host grants (`local` vs remote, containers remote), the approval question per version, `PermissionError` naming the grant, the call log per extension (`:ext log`, summarized arguments, redaction), `:ext info`, `deactivate` and kill, the hosts providing `@devhub/api` and `std` at run time; `process-model.md` | `src/extensionHost/parts/*`, `src/extensionHost/broker/*`, `main/extensions/approval.ts`, `docs/process-model.md` | a sample extension of three parts calling each other locally and over the fake ssh, every call seen by the broker; a host-sensitive call from a remote part refused and then granted per host; a forged caller on a host limited to that host's grants; a crash; the log has no secret or text body | X1, XT1, XT2, XS1 |
-| XT4 | Opus | The UI part runner: a hidden renderer with `sandbox: true`, no Node, the port bridge only, CSP `connect-src 'none'` with `'wasm-unsafe-eval'`; one Worker per `ui` part with its port to the broker; a Worker terminated alone, the runner restarted under the restart rule; `std` provided to Workers | `main/extensions/uiRunner.ts`, `src/extensionUiRunner/*` | Electron: a `ui` part answering a call; `fetch` and `require` failing in it; a hung Worker terminated; a `.wasm` module loaded | XT3 |
-| XT5 | Sonnet | Commands: one `defineEx` per extension from its manifest (`Registry.with`), subcommand completion, the command with no subcommand, palette entries | `page/extensionCommands.ts`, `model/commands.ts` | `:Name sub args`; `:Name` alone; completion; a part not activated yet being activated | XT3 |
-| XT6 | Opus | The page renderer and its placements: the pure key model, the tree diff, a `list` drawn; `editor` placement (`kind: "page"` in the session and its persistence, `:ext open`, routing before the engine, FT1's way) and `side` placement (a right-area tab of `model/sideArea.ts` from the manifest, its title, badge and `Cmd+Q` chord checked free, the keys of a page with no Editor around it); `onDidShow`/`onDidHide`, `reveal` | `session/*`, `page/extensionPage/{model,Page}.ts*`, `page/main.tsx`, `model/sideArea.ts`, `shell/side/*`, `main/shell/chords.ts` | keys on the model; persistence; Electron: a page in a split, `CTRL-W` out and back; a side tab by its chord, its badge | XT3 |
-| XT7 | Sonnet | `list` with sections and sticky headings, `toolbar`, `empty`, row `actions` and `menu` (the quick pick), `g?` | `page/extensionPage/{List,Toolbar}.tsx` | keys and rendering | XT6 |
-| XT8 | Sonnet | `form` fields (insert-like entry and `<Esc>`), `table`, `markdown`, `text`, `badge`, `progress`, `kbd`, `split` | `page/extensionPage/{Form,Table,Split,…}.tsx` | field entry and leave; table sort | XT6 |
-| XT9 | Opus | `codeView` and `diffView` (`editor-extensions.md` "Code in a page"): declared as data, rendered by DevHub with the Editor's Monaco bundle (`monaco/load.ts`), theme and fonts in both placements (the side area's renderer loads the Editor's bundle; no iframe, no extension Monaco); `codeView` one read-only model; `diffView` inline as a synthesized model of merged lines with both numbers, the diff grounds as decorations, a mark column, threads and a composer as view zones in the UI font; `diffView` side by side over Monaco's diff editor; mouse selection copying without numbers | `page/extensionPage/{CodeView,DiffView}.tsx`, `page/extensionPage/diffModel.ts`, `monaco/load.ts`, `shell/side/*` (loading the bundle) | the merged model's lines and numbers; Electron: both views drawn in the theme in an Editor page and a side tab, a thread and a composer placed, copy without numbers | XT6 |
-| XV1 | Opus | The engine's read-only view mode: `BufferEntry.kind: "view"`, the registry subset it keeps (motions and counts, `/ ? n N * #`, `gg G`, scrolling, visual and `y`, marks and the jump list), changing commands unbound and their keys E21 unless a page action takes them, page actions layered by `Registry.with` with the free-key check and declared overrides (`g?` lists them), the cursor and visual range handed to an action in the view's lines (a `diffView`'s with both numbers and side), `CTRL-W h/l` between side-by-side models | `core/view/*`, `page/extensionPage/viewKeys.ts`, `core/testing/*` (a view harness) | each kept command in a view; a changing key's E21; an action on a free key and an override; a visual range handed over; N cursors absent (one cursor in a view) | XT9 |
-| XT10 | Sonnet | UI services and UI state: `notify`, `ask`, `input`, `pick`, `clipboard.write`/`read`, `browser.open` (http and https), `terminal.run` (machine or toolchain), `ui.active`/`onDidChangeActive` (mapped into the part's place), `ui.theme`, `workspaces.list/get` | `page/extensionUi.ts`, `main/extensions/services.ts` | each through a fake part, a `toolchain` part's paths mapped; capabilities refused | XT3 |
-| XT11 | Sonnet | Secrets, settings and storage for parts: slots mapped in settings, the value main → the broker → the part's host, `secrets.set`, per-host `secrets` grants; `ctx.storage` and `workspace.storage` (per folder and machine) kept by main; `devhub --tell extensions list\|forget\|update` | `main/extensions/{secrets,storage}.ts`, `cli/*`, `main/cli/tell/*` | a value never on a page wire or in a log; an unmapped slot's message; storage round trip per Workspace | XT3 |
-| XT12 | Sonnet | Agents, links and the Editor's open: `agents.beside`, `agents.send` (`queueInjection`, confirmed, refused with no Agent beside), `links.handleFile` (one holder, before the Editor), `editor.open(…, { at, reveal })` showing the エディタ tab beside the same Agent | `main/extensions/agents.ts`, `main/shell/externalLinks.ts`, `page/extensionEditor.ts` | a send queued and refused; a link taken and passed on; open with reveal | XT3 |
+| XT1 | Opus | The API and the manifest: `@devhub/api`'s `devhub.d.ts` (every signature of `editor-extensions.md` "The API", including `agents`, `links`, `storage`, `ui.active`, `host.*`, the `Page` members), the manifest schema with parts by role, each part's `node` flags and `capabilities`, page placement (`editor` for an Editor extension, `side`; no chord, decision 13), servers per part, `hosts` grants in settings, its validation, `apiVersion` 1. **As built** (`editor-extensions.md`, each "As built (XT1)"): `packages/extension-api/` (`@devhub/api`: `package.json` with `exports` `.` and `./std/*` → `std/<module>/index.ts` for XS1, `devhub.d.ts`, `test/sample/` an extension of three parts), not a pnpm workspace member (no lockfile change), formatted by the desktop's `fmt` (its path added), compiled by `test/extensionApi/devhubApi.test.ts` (the d.ts alone on ES2022 with no Node or DOM types; the sample resolved through `node_modules/@devhub/api` as `bundler` and `nodenext`; misuse refused; its members held equal to `API_MEMBERS`). The outline's synchronous `workspaces.list/get`, `storage.get` and `editor.documents` are async (messages); `settings.get` stays synchronous over a host-held copy. Added: `frames.serve`, the `Page` members (`placement`, `onDidClose`, `reveal(target)`, `frame(id)`), every component's node, `ActionItem`/`ViewSelection`, `Json`. `src/ipc/extensionManifest.ts`: `validateManifest`/`parseManifest`, `CAPABILITIES`, `HOST_SENSITIVE`, `UI_ONLY`, `API_MEMBERS` and `BROKER_MESSAGES` (the API as messages, each with its capability: XT3's broker checks these, X1's `extensionHost.ts` carries them as `ext/*` and `part/*`), `effectiveCapabilities` (a `ui` part's server is `host.exec`), `partsForEvent`, and the `hosts` grants (`parseHostGrants`, which X5's `validateExtensions` in `model/config.ts` now calls for the keys and names, `checkHostGrants` for main against the installed manifest, `partPlace`, `grantedAt` with the `hostsLine`). The manifest gains `command.part` and a part's `host` declarations (what `host.fs`/`exec`/`net` reach); (the `side` chord of the first build is gone, decision 13). Left: `settings` values against the manifest are X5's/XT2's to check; one `links` holder per DevHub is XT2's install check | `packages/extension-api/*`, `src/ipc/extensionManifest.ts` | manifests valid and each refusal; the d.ts compiles in a sample extension | — |
+| XT2 | Sonnet | Install: `gh release download`, sha256 lock (with the capabilities approved), unpack, delivery of each part to its place, the update check in the settings window, `bundled-binaries.md` and `bundledBinaries.test.ts` naming the exception; **bundled extensions** (a pinned release named in `extensions/bundled.json` by repository, tag and sha256: fetched and checked by DevHub's build, shipped in the app, delivered by digest, loaded without `gh` or the person's lock; `--review <dir>` takes a local build instead, for work across both repositories) **As built** (`editor-extensions.md`, "As built (XT2)"): `main/extensions/{install,tgz,lock,checks,deliver,bundled,updates,service}.ts`, `ipc/extensions.ts`, the settings window's Extensions group, `scripts/build-extensions.mjs` (`build:extensions`), `apps/desktop/extensions/bundled.json` (empty until Review's first release), `bundledBinaries.test.ts` naming the one place that fetches a release. Left to others: the approval question writes `approved` (XT3, `ExtensionLock.recordApproval`); `devhub --tell extensions forget` calls `ExtensionLock.forget` (CLI); starting parts from what is installed (XT3/X1); XT6's chord-is-free check at install | `main/extensions/{install,lock,bundled}.ts`, the settings window, `scripts/build-extensions.mjs` | a fake `gh`: install, a moved tag refused, delivery to a fake host; a bundled extension fetched, its digest checked (a wrong one refused), found and delivered | XT1, X5, XN |
+| XT3 | Opus | Parts and **the broker**: one process per `machine`/`toolchain` part instance with its `node` flags, activation events, every `part/*` and `ext/*` through the broker in the UI host (no machine ↔ toolchain port), the caller known by its port, capability checks against the manifest, the lock and the per-host grants (`local` vs remote, containers remote), the approval question per version, `PermissionError` naming the grant, the call log per extension (`:ext log`, summarized arguments, redaction), `:ext info`, `deactivate` and kill, the hosts providing `@devhub/api` and `std` at run time; `process-model.md` | `src/extensionHost/parts/*`, `src/extensionHost/broker/*`, `main/extensions/approval.ts`, `docs/process-model.md` **As built** (`editor-extensions.md`, "As built (XT3)"): `src/ipc/extensionBroker.ts` (the messages; `UiHostConnect.place`, `HostPeer` `uiPart`, `RPC_ERRORS.permission`/`refused`, protocol 2), `src/extensionHost/parts/{processes,runner,context,api,flags}.ts` (a part is the host program with `--part`, forked under `--permission` in the login environment; `@devhub/api` and `std/{exec,log,pages,watch}` by `module.registerHooks`), `src/extensionHost/broker/{broker,callLog}.ts` (`serve`/`publish` for later rows; unbuilt members refused naming their row), `main/extensions/{approval,running}.ts` (the question, the lock, the configuration, delivery, install at start), `ExtensionHostsPorts.extensions`; the real-hosts harness shared (`main/extensionHosts/realHosts.fixture.ts`); tests `main/extensions/parts.real.test.ts` (three parts on this machine, the fake ssh and a toolchain over it), `extensionHost/broker/broker.test.ts` (a forged caller, the approval once), Electron's part check in `test/extensionHost/`. Left: `:ext info`/`:ext log` as ex commands are the page's (X4, XT5/XT6) over `ext/info`/`ext/log`; `part/runUi` is XT4's | a sample extension of three parts calling each other locally and over the fake ssh, every call seen by the broker; a host-sensitive call from a remote part refused and then granted per host; a forged caller on a host limited to that host's grants; a crash; the log has no secret or text body | X1, XT1, XT2, XS1 |
+| XT4 | Opus | The UI part runner: a hidden renderer with `sandbox: true`, no Node, the port bridge only, CSP `connect-src 'none'` with `'wasm-unsafe-eval'`; one Worker per `ui` part with its port to the broker; a Worker terminated alone, the runner restarted under the restart rule; `std` provided to Workers  **As built** (`editor-extensions.md`, "As built (XT4)"): `main/extensions/uiRunner.ts` (`UiRunner`, `uiPartStart`, `electronRunnerPage`: an unattached `WebContentsView` in a session of its own serving `out/ui-runner/` with `UI_RUNNER_CSP` as a header, no permission, no network), `src/extensionUiRunner/{protocol,preload,runner,worker,moduleSource}.ts`, `scripts/build-ui-runner.mjs` (`build:ui-runner`, in `build`; `tsconfig.uiRunner.json` in `typecheck`); `HostsExtensions.runUi(repository, port)` and `uiHostGone(reason)`; the page relays each part's port to its Worker and says `part/exited` before closing it (throw, unhandled rejection, 10 s without a pong); the broker takes a `uiPart` port closing while it runs as a crash under the rule; the format rule moved to `extensionHost/parts/format.ts` and the provided-module shim to `provided.ts`, shared. A `ui` part's bundle is imported from `blob:` with its `@devhub/api` specifiers rewritten (ESM) or wrapped (CommonJS); `std/watch` refused. Left: WASM only from bytes in the bundle (no member reads `dist/*.wasm`) | `main/extensions/uiRunner.ts`, `src/extensionUiRunner/*` | Electron: a `ui` part answering a call; `fetch` and `require` failing in it; a hung Worker terminated; a `.wasm` module loaded | XT3 |
+| XT5 | Sonnet | Commands: one `defineEx` per extension from its manifest (`Registry.with`), subcommand completion, the command with no subcommand, palette entries; `:ext info`, `:ext log` **As built** (`editor-extensions.md`, "As built (XT5)"): `EditorStartWire.commands`, `ext/commands`/`ext/run`/`ext/complete`, `Broker.ask`, `ExSpec.complete: "extension"`, `editor/page/extensionPage/editorPages.ts`. Left: palette entries (the shell palette is static) | `page/extensionPage/editorPages.ts`, `core/cmdlineComplete.ts`, `broker/broker.ts` | `:Name sub args`; `:Name` alone; completion; a part not activated yet being activated | XT3 |
+| XT6 | Opus | The page renderer and its placements: the pure key model, the tree diff, a `list` drawn; `editor` placement (`kind: "page"` in the session and its persistence, `:ext open`, routing before the engine, FT1's way) and `side` placement (a right-area tab of `model/sideArea.ts` from the manifest, its title, badge and `Cmd+Q` chord checked free, the keys of a page with no Editor around it); `onDidShow`/`onDidHide`, `reveal`  **As built** (`editor-extensions.md`, "As built (XT6)"): the surfaces' messages `page/open`, `page/event`, `page/render`, `page/badge`, `page/reveal`, `ext/workspace`, the `side` peer and its port (`startSidePages`, `ExtensionHosts.attachSide`), `ext/info`'s `page`; `extensionHost/broker/pages.ts` (`publish`'s filter gets the subscription `id`); `editor/page/extensionPage/{model,surface,Page,PageWindows,editorPages}`, `page.css`; `BufferEntry.page` and `openPage`, `:ext open`; `PageHosts`' `ui`; `SideTab` `page:<repo>`, `SideWire.pages`, `shell/side/SidePages.tsx`; `pageChords`/`pageChordProblem`, `ChordLayout.pages`, the router's `page` decision, `InstallEnvironment.chords`. Tests: `model.test.ts`, `persist.test.ts`, `broker.test.ts` (pages through a fake `ui` part), `keyRouter.test.ts`, `sidePages.test.tsx`, Electron (`test/editor`): `:ext open` in a split at the left, its keys, `CTRL-W` out and back, `:q`. Left: Electron with a real `ui` part and the badge (XT4), the side tab by its chord in the app (a side-page extension in `test/app`'s fixture); `:ext info`/`log` (XT5); a `down` part's message on its page | `session/*`, `page/extensionPage/{model,Page}.ts*`, `page/main.tsx`, `model/sideArea.ts`, `shell/side/*`, `main/shell/chords.ts` | keys on the model; persistence; Electron: a page in a split, `CTRL-W` out and back; a side tab by its chord, its badge | XT3 |
+| XT7 | Sonnet | `list` with sections and sticky headings, `toolbar`, `empty`, row `actions` and `menu` (the quick pick), `g?`  **As built** (`editor-extensions.md`, "As built (XT7)"): sections as heading rows in `model.ts`, the `ask` effect and `ExtensionPage#ask` (Editor's `askEditor`; the right area's new `askPage`/`askSidePage`), `m`/`<S-F10>`, toolbar/`empty` strips (`stripKey`, page-wide button keys), `g?`; `PAGE_FILTER_INPUT` now exported from `List.tsx`. Tests: `model.test.ts`, `sidePages.test.tsx`. Left: icons | `page/extensionPage/{List,Toolbar}.tsx` | keys and rendering | XT6 |
+| XT8 | Sonnet | `form` fields (insert-like entry and `<Esc>`), `table`, `markdown`, `text`, `badge`, `progress`, `kbd`, `split`  **As built** (`editor-extensions.md`, "As built (XT8)"): `leaves`/`childKey` (a split's panes keyed under it), `formModel.ts`/`Form.tsx` (change reported on leaving a field, `PAGE_INPUT`), `tableModel.ts`/`Table.tsx` (the person's local sort), `Display.tsx`, `keyLabel.ts`; `PAGE_FILTER_INPUT` is `PAGE_INPUT`. Tests: `model.test.ts`, `keyLabel.test.ts`, `sidePages.test.tsx`. Left: `chart`, icons, a table's filter | `page/extensionPage/{Form,Table,Display,…}.tsx` | field entry and leave; table sort | XT6 |
+| XT9 | Opus | `codeView` and `diffView` (`editor-extensions.md` "Code in a page"): declared as data, rendered by DevHub with the Editor's Monaco bundle (`monaco/load.ts`), theme and fonts in both placements (the side area's renderer loads the Editor's bundle; no iframe, no extension Monaco); `codeView` one read-only model; `diffView` inline as a synthesized model of merged lines with both numbers, the diff grounds as decorations, a mark column, threads and a composer as view zones in the UI font; `diffView` side by side over Monaco's diff editor; mouse selection copying without numbers  **As built** (`editor-extensions.md`, "As built (XT9)"): `CodeView.tsx`, `DiffView.tsx`, `viewParts.tsx` (lazy in `Page.tsx`), `diffModel.ts` (Myers, `MergedLine` with both numbers, `viewLineOf`, `bothNumbers`, `codeText`); `monaco/theme.ts` (`THEME_NAME`, `wearEditorTheme`, moved), `languageForPath` moved to `monaco/languageConfig.ts`; the diff roles in `editorRoles.ts`/`monacoTheme.ts`; `PageEffect` `copy`/`compose`, `ExtensionPage.attachView`, `PageSurface.writeClipboard`; `SideBridge.onEditorTheme`/`writeClipboard`, `EditorHostPorts.sidePages`; `SidePage` keys in the capture phase. `createDiffEditor` needs nothing more in `load.ts`. Tests: `diffModel.test.ts`, `model.test.ts`, Electron in an Editor page (`test/editor`) and, through XT4's runner and the real UI host, in `side.html` (`test/extensionHost`). Left: `{ file }` sources (said in the region), thread `fromLine` ranges, read-only Vim and view actions (XV1) | `page/extensionPage/{CodeView,DiffView}.tsx`, `page/extensionPage/diffModel.ts`, `monaco/load.ts`, `shell/side/*` (loading the bundle) | the merged model's lines and numbers; Electron: both views drawn in the theme in an Editor page and a side tab, a thread and a composer placed, copy without numbers | XT6 |
+| XV1 | Opus | The engine's read-only view mode: `BufferEntry.kind: "view"`, the registry subset it keeps (motions and counts, `/ ? n N * #`, `gg G`, scrolling, visual and `y`, marks and the jump list), changing commands unbound and their keys E21 unless a page action takes them, page actions layered by `Registry.with` with the free-key check and declared overrides (`g?` lists them), the cursor and visual range handed to an action in the view's lines (a `diffView`'s with both numbers and side), `CTRL-W h/l` between side-by-side models  **As built** (`editor-extensions.md`, "As built (XV1)"): `core/view/mode.ts` (`viewRegistry`, `checkViewActions`, `viewPort`; every built-in classified kept, changing or dropped), `CreateEngine.readOnly` (no `BufferEntry` kind: a view is no session buffer), `core/testing/viewVim.ts`, `viewKeys.ts` (`ViewKeys`, one engine per side, both numbers and the side, the composer by `i a I A`, mouse, the `/` line and messages under the view), `PageEffect` `view` replacing `compose`, `PageView.key`, `ExtensionPage.viewHelp`/`writeClipboard`, `helpQuestion` with a view's keys, the carets in `monaco/view.css` | `core/view/*`, `page/extensionPage/viewKeys.ts`, `core/testing/*` (a view harness) | each kept command in a view; a changing key's E21; an action on a free key and an override; a visual range handed over; N cursors absent (one cursor in a view) | XT9 |
+| XT10 | Sonnet | UI services and UI state: `notify`, `ask`, `input`, `pick`, `clipboard.write`/`read`, `browser.open` (http and https), `terminal.run` (machine or toolchain), `ui.active`/`onDidChangeActive` (mapped into the part's place), `ui.theme`, `workspaces.list/get` **As built** (`editor-extensions.md`, "As built (XT10)"): `ext/service`, `ui/active`, `broker/themeChanged`; `extensionHost/broker/services.ts`, `main/extensions/services.ts`, `model/themes/extensionRoles.ts`, `containerRunWindow`. Left: `workspaces.onDidOpen` fires when an Editor page of a Workspace first connects | `page/extensionUi.ts`, `main/extensions/services.ts` | each through a fake part, a `toolchain` part's paths mapped; capabilities refused | XT3 |
+| XT11 | Sonnet | Secrets, settings and storage for parts: slots mapped in settings, the value main → the broker → the part's host, `secrets.set`, per-host `secrets` grants; `ctx.storage` and `workspace.storage` (per folder and machine) kept by main; `devhub --tell extensions list\|forget\|update` **As built** (`editor-extensions.md`, "As built (XT11)"): `BrokerExtension.secrets`, the broker's `secrets.*`/`storage.*` services, `main/extensions/{secrets,storage}.ts`, the `extensions-*` tell verbs | `main/extensions/{secrets,storage}.ts`, `cli/*`, `main/cli/tell/*` | a value never on a page wire or in a log; an unmapped slot's message; storage round trip per Workspace | XT3 |
+| XT12 | Sonnet | Agents, links and the Editor's open: `agents.beside`, `agents.send` (`queueInjection`, confirmed, refused with no Agent beside), `links.handleFile` (one holder, before the Editor), `editor.open(…, { at, reveal })` showing the エディタ tab beside the same Agent **As built** (`editor-extensions.md`, "As built (XT12)"): `MainServiceParams.reach`, `link/file`, `BrokerServices.offerFile`, `ExtensionHosts.offerFile`, `openForExtension`/`agentBesideIn` in `appController.ts`; the services are in `main/extensions/services.ts` (there is no `agents.ts`). Left: `split`, and `links.handleFile`'s second holder is refused at registration, not at install | `main/extensions/agents.ts`, `main/shell/externalLinks.ts`, `page/extensionEditor.ts` | a send queued and refused; a link taken and passed on; open with reveal | XT3 |
 
 ### Standard library
 
 | Id | Model | Scope | Files | Tests | Needs |
 | --- | --- | --- | --- | --- | --- |
-| XS1 | Opus | `@devhub/api`'s `std` layout, versioned with the API; `std/exec` (the Runtime's semantics in the part's place: login environment, `resolveProgram`'s search and "unavailable", argv only, line streams, cancellation, non-zero exit as an error; over `host.exec` in a `ui` part), `std/watch` (`fs.watch` else the cadence poll, settled, `HEAD` and refs), `std/log` | `packages/extension-api/std/{exec,watch,log}/*` | on Node locally and over the fake ssh: a missing program's sentence, cancellation, a settled burst, a poll where watch gives nothing | XT1 |
-| XS2 | Sonnet | `std/pages`: `list` and `tree` models (sections, grouping, single-child folders as one row, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), producing XT1's component trees | `packages/extension-api/std/pages/*` | pure tests: folding, selection kept, sort, validation | XT1 |
+| XS1 | Opus | `@devhub/api`'s `std` layout, versioned with the API; `std/exec` (the Runtime's semantics in the part's place: login environment, `resolveProgram`'s search and "unavailable", argv only, line streams, cancellation, non-zero exit as an error; over `host.exec` in a `ui` part), `std/watch` (`fs.watch` else the cadence poll, settled, `HEAD` and refs), `std/log` **As built** (`editor-extensions.md`, "As built (XS1)"): `std/<module>/index.ts` with no Node or DOM types (Node through an unresolved `import()`), every function taking `ctx` first. `std/exec`: `exec`, `lines` (an `AsyncIterable` with `ended`, which alone carries failure, and `cancel()`), `resolveProgram`; `ProgramUnavailable` (`runtimeUnavailableMessage`'s sentence, a copy held equal by a test: main's `rootDir: src` cannot import `packages/` until CW2 opens it), `ExecError`, `ExecCancelled`; the part's own environment is the login one (XT3 must start parts in it); the search is `spawn`'s, since the permission model refuses reading `PATH` directories, with `command -v` telling a missing program from a missing `cwd` or interpreter; process group, no stdin unless given, SIGKILL on cancel; in a `ui` part over `host.exec`, with `cwd`/`env`/`stdin`/`signal`, `lines` and `resolveProgram` refused. `std/watch`: `watchFolder`, `watchGit` (`HEAD`, packed and loose refs, a linked worktree's common directory; not the index) → `Watch { mode, reason, close }`; settled 500 ms and serialized; poll every 2 s (`ctx` has no cadence) when the watch cannot arm, fails, or gives nothing (a minute's snapshot check); an ungranted path refused by name. `std/log`: `logger(ctx, { level, scope })`, `debug`/`info` → `log.info`, `warn`/`error` → `log.error`. Left: XT3 provides the modules at run time and starts parts in the login environment; RV1's `fs.read` must grant a linked worktree's `.git` | `packages/extension-api/std/{exec,watch,log}/*` | on Node locally and over the fake ssh: a missing program's sentence, cancellation, a settled burst, a poll where watch gives nothing | XT1 |
+| XS2 | Sonnet | `std/pages`: `list` and `tree` models (sections, grouping, single-child folders as one row, selection kept across renders), `table` (columns, sort), `form` (fields, validation, dirty state), producing XT1's component trees. **As built** (`editor-extensions.md`, "As built (XS2)" in "The standard library"): `listModel`, `treeModel`, `tableModel`, `formModel`, each a stateful object with `set`/`apply`/`render`; focus and collapse kept by row id | `packages/extension-api/std/pages/*` | pure tests: folding, selection kept, sort, validation | XT1 |
 | XS3 | Sonnet | `std/docker`: `ps`, `inspect`, `logs -f`, start/stop/rm, `compose` by project and service, over `std/exec`, parsing `--format json` in the pure module CW2's `main/runtime/container.ts` also imports | `packages/extension-api/std/docker/*`, `main/runtime/container.ts` (the import) | against a `docker` that is a script: each call and parse; a missing daemon's sentence | XS1, CW2 |
 | XS4 | Sonnet | `std/lsp`: typed requests and notifications to a part's declared servers, `workspace/executeCommand`, a status tracker, position conversions | `packages/extension-api/std/lsp/*` | against a fake server | XS1, LS1 |
 
@@ -1203,9 +1660,9 @@ the in-tree tab. Files of RR1–RV3 are that repository's paths.
 | Id | Model | Scope | Files | Tests | Needs |
 | --- | --- | --- | --- | --- | --- |
 | RR1 | Opus | The core, in `statiolake/review-relay`: vscode-review-relay's comments-only core merged back in (its `attach` boundary, `session`, `host`); the stdio boundary carrying what `devhub/` needs: a scope as diff arguments (`--branch`, `HEAD`, `X`, `--merge-base X`; the right side the work tree, `X..Y` refused), the changed files with statuses, renames' old paths and untracked files, a file's view (every line, both numbers; an unchanged file as it is), marks per diff (set, clear, clear all, a mark kept for a file that leaves the diff, viewed again when the content comes back), the changed-since view and the lines changed since (`•`), and an import of a mark with its snapshot blob (for RV4); the core prebuilt for darwin and linux, amd64 and arm64; the release workflow building `devhub-extension.tgz` beside the VSIX from the one tag | the core (`internal/*`, `cmd/`), `.github/workflows/*` | `reviewHost.test.ts`'s and `model/review.test.ts`'s cases ported to Go (cases, not code) on a real git repository; the boundary's requests; a reproducible build of `bin/` | XT1 |
-| RV1 | Opus | The `machine` part: the core of the machine's platform run from the extension's directory over its boundary, the scope's files, views and marks from it, following the folder and `HEAD` with `std/watch` while the page is shown, asking the core again; state in `workspace.storage` | `devhub/{manifest.json,src/machine/*}` | through `@devhub/api`'s test host at the pinned DevHub tag, on a real git repository, locally and over the fake ssh; the purity test (`@devhub/api` only) | RR1, XT2, XT3, XT11, XS1 |
-| RV2 | Opus | The `ui` part: the page in the `side` placement (title, chord `R`, the badge of files still to view), toolbar (scope, revision with recent ones, counts, the base the core chose), the file list as tree or paths (`std/pages`), the file through `diffView` inline (the base or snapshot against the work tree, `•` marks, `s`; `codeView` for an unchanged file), comments pending and single on the line or a visual range, questions, submit, sending with `agents.send`; the keys of `review.md` "Keys" in the list, and in the file the map of `editor-extensions.md`'s decision 12 over read-only Vim | `devhub/src/ui/*` | `reviewTab.test.tsx`'s cases ported; Electron (DevHub's, at the pinned tag): the tab by `Cmd+Q Cmd+R`, a comment sent to a fake Agent | RV1, XT4, XT6, XT7, XT8, XT9, XV1, XT10, XT12, XS2 |
-| RV3 | Sonnet | Two-way navigation: `e`, and `<CR>`/`o` on a hunk or file row, open the Editor at the line beside the same Agent; `:Review` and `Cmd+Q Cmd+R` in the Editor open the review of the current file at the cursor's line; positions kept both ways; file links beside the Workspace's Agents into the review (`links.handleFile`); then a release of `statiolake/review-relay` | `devhub/src/ui/navigate.ts`, `devhub/manifest.json` | each direction through fakes; positions kept; Electron: Editor → review → Editor at the same lines | RV2, XT5, XT12 |
+| RV1 | Opus | The `machine` part: the core of the machine's platform run from the extension's directory over its boundary, the scope's files, views and marks from it, following the folder and `HEAD` with `std/watch` while the page is shown, asking the core again; state in `workspace.storage` **As built** (statiolake/review-relay `devhub-core`, `devhub/`; here: `${git}`): `devhub/` is a pnpm package (`@devhub/api` as `github:statiolake/devhub#4212772…&path:/packages/extension-api`, a commit since no DevHub tag carries the API yet; npm cannot take a git dependency with a path, so `scripts/devhub-extension.sh` and the workflows use pnpm; statiolake/devhub being private, review-relay's CI and release need a `DEVHUB_API_TOKEN` secret, not set yet); esbuild bundles `src/machine/index.ts` to CommonJS `dist/machine.js`, `@devhub/api*` external. Manifest: `name` `review`, `version` the tag's (`0.5.0` now, checked by the release), `activation` `[]` (the ui part's calls start the machine part; RV2 adds `page` and the `ui` part), the machine part with no capabilities, `node.exec` the four `${extension}/bin/{darwin,linux}-{amd64,arm64}/review-relay` (the asset's layout, not the design's single path), `fs.read: ["${root}", "${git}"]`. `core.ts`: `review-relay attach --workspace <folder>` as a Node child (`std/exec` cannot carry it: its stdin is written once and closed), started on the first request, requests sent after `attached`, answers by id, a non-2xx rejects with the core's sentence (`CoreError`); its end (an `error` line, an exit) rejects what waits, is logged with stderr's tail, and the next request starts it again; `deactivate` closes its stdin. `protocol.ts` is RV2's contract: handlers `session`, `files(scope)`, `view(scope, path, full?)`, `mark(scope, [{path, hash}])` (`hash: ""` clears), `clearMarks(scope)`, `importMarks(scope, {path: blob})` (RV4), `follow(scope)`/`unfollow()`, `state.get`/`state.set`; `Scope` is `{kind: branch | uncommitted | revision, revision}` (`X...` sent as `--merge-base X`; every other rule is the core's, its sentence passed on); the answers are the core's shapes as they are. Following: `follow` arms `watchFolder(folder)` and `watchGit(the core's root)` once (each mode logged), reads the scope now and after each settled change, core `state` event or mark, one read at a time, and calls the ui part's `review.changed` with `{workspace, scope, files}` or `{workspace, scope, error}` only when it differs from what was last told (the broker does not say which Workspace a call to the ui part comes from, so it is in the payload); a failed call is logged. `navigate` events are not drawn (DevHub's comments are not the core's threads). State: `workspace.storage` key `review`, `ReviewState` v1 (scope, recent ≤ 10, list tree/paths, sinceViewed, onlyUnviewed, mode, nextId, comments as `review.json`'s), checked whole on read and write, an invalid value an error naming the field. **Here**: the manifest's `${git}` (`editor-extensions.md`, XT1's As built); `flags.ts` `gitReadPaths` and `outermost` (Node 22.23 denies a directory granted after a path inside it, which a linked worktree's `.git/worktrees/<name>` granted before `.git` hit); `parts.real.test.ts`'s folder is now a linked worktree and its machine part runs `watchGit` under the seat belt. Tests: in `devhub/`, vitest through a context doing what DevHub's does for the members used, with the real core and the real `std/watch` on real repositories (scopes, renames, untracked, a range refused, views, marks changed since and viewed again, import, following a write, a commit, a linked worktree's HEAD and common refs, a refusal told, the core killed and started again, state), and the purity test (`@devhub/api`, its `std`, `node:*`, its own files); run once, not committed, through DevHub's real hosts and broker as `parts.real.test.ts` does, with the packaged extension, on this machine and over the fake ssh: the core attached under the seat belt, following in `events` mode in a linked worktree, `review.changed` on a write and on `main` moved in the common directory, a mark, a view, `workspace.storage`. **For RV2**: handle `review.changed`; call `follow` in `onDidShow` and `unfollow` in `onDidHide`; keep the state through `state.get`/`state.set` (the ui part has no `workspaces`); add the ui part, `page` and its activation to the manifest, with no chord (decision 13). Left: the CI secret; a DevHub tag to replace the commit pin. | `devhub/{manifest.json,src/machine/*}` | through `@devhub/api`'s test host at the pinned DevHub tag, on a real git repository, locally and over the fake ssh; the purity test (`@devhub/api` only) | RR1, XT2, XT3, XT11, XS1 |
+| RV2 | Opus | The `ui` part: the page in the `side` placement (title, chord `Cmd+r`, the badge of files still to view), toolbar (scope, revision with recent ones, counts, the base the core chose), the file list as tree or paths (`std/pages`), the file through `diffView` inline (the base or snapshot against the work tree, `•` marks, `s`; `codeView` for an unchanged file), comments pending and single on the line or a visual range, questions, submit, sending with `agents.send`; the keys of `review.md` "Keys" in the list, and in the file the map of `editor-extensions.md`'s decision 12 over read-only Vim **As built** (statiolake/review-relay `devhub-core`, `devhub/src/ui/`; here: `part(role, { workspace })`, action keys, a view's folds): `devhub/` builds `dist/ui.js` as one CommonJS file (`platform: neutral`, `@devhub/api*` external) and pins `@devhub/api` at `41990d0c`. Manifest: `activation: ["page"]`, `page: { title: "レビュー", icon: "diff", placement: "side" }` (no chord: `toggle_page:statiolake/review-relay`, decision 13), the `ui` part with exactly the design's capabilities, and settings `review_comment`, `review_submitted`, `review_question` whose defaults are DevHub's texts **with `マスターより: ` in them** (`agents.send` sends the text as given; DevHub's `master_prefix` is not applied). `index.ts`: `review.changed` handled at activation, dispatched by its `workspace`; one `ReviewPage` per `pages.onOpen` (`review.ts`), its machine part reached by `part("machine", { workspace })`; a close ends the page's following only if it is still that Workspace's page. `ReviewPage`: nothing at open (no core is started for a page never shown, so the badge, the number still to view, comes at the first show); `onDidShow` reads the state once (`state.get`), asks `agents.beside` and calls `follow(scope)`; `onDidHide` `unfollow`; a `review.changed` for another scope than the one shown is dropped; a scope or revision change saves the state and follows again (or reads at once when hidden). The person's actions run one at a time (`queue`), each on the state the last left; `show`/`changed` are outside that queue (`follow` waits on `review.changed`). `render.ts`: regions top to bottom — toolbar `bar` (scope select, the core's base, `確認済み n/m`, `t` `u` `s` `X` buttons, the sending mode select, `S`, `r`), the revision form (text field, recent select, 履歴から消す) under 指定, error and notice texts, the submit markdown and form (overall comment, レビューを送信, やめる) while submitting, the file's toolbar (path, rename, 変更なし, changed since, 確認済み, 確認して次へ, the core's notice), and a vertical split of the list (`std/pages` `treeModel`, tree or paths; row actions `<Space>` viewed — a folder's files: marked when any is to view, else cleared — and `x`) and the file: an inline `diffView` whose old side is the core's ` `/`-` lines and new side ` `/`+` (DevHub diffs them again: marks, threads and the composer are placed by side and number, never by view line), `sinceLines` as `•` marks, comments as threads (`comment-<id>`, 編集 for a pending one, 削除), the composer; a `codeView` for a file with no change; `empty` for none, loading, binary. View actions: decision 12's map without `e` (RV3's). A view action's position goes back to the core's line by its new number, else its old (`lineIndex`), and the range is `rangeOf`/`rangeLabel`/`commentText` ported from `model/review.ts`. `X` asks with `ui.ask`. **Here**: `part(role, { workspace })` (`devhub.d.ts`, `PartCallParams.workspace`, `context.ts`, both runners, the broker: a `ui` part names a Workspace with one of the extension's pages open, else refused; a host part only its own) — a `ui` part's `part(role)` went to the Workspace whose page last activated it, so with two Workspaces' areas open one page reached the other's core; `extensionPage/model.ts` `actionKeys` reads an action's key with `parseKeys` (`<Space>` is the space typed: a row's `<Space>` was never taken; a key that does not parse is refused and said), and a toolbar's button and a form's checkbox take the space typed (they compared `"<Space>"`); `monaco/viewFolding.ts`: an editor with folding off (a page's view) has no folds (at `41990d0c` itself `j`/`G` in a view threw "folding is off"; renderer-side, so no re-pin, but RV4's DevHub commit must have it). Tests: `devhub/test/ui.test.ts` (`reviewTab.test.tsx`'s cases ported to actions: a range comment pending, single sent, `?`, no Agent refused and nothing recorded, `Space`/`x`, changed since opened with only those changes and `s`, `t` `u` `X`; and following, submit, edit/delete, the old side, next change/file, the revision and recent ones, a refusal told, the actions queued, `codeView`), the purity test (the ui part: no `node:*`, no `std/watch`, of the machine part only `protocol.ts`); here `broker.test.ts` (two Workspaces' pages each reaching its own machine part, a third refused), `model.test.ts`, `viewKeys.test.ts`. Run once, not committed: the rendered trees through `renderPage`/`refusedActions`/`checkViewActions` (nothing refused; the list's and toolbar's keys land), and in DevHub's Electron the packaged extension with the real runner, UI host, machine host and core in `side.html`: the inline diff drawn, `<Tab>`×3 `j` `c`, text, `<C-CR>`: the comment sent to a fake Agent in the settings' words, its thread drawn, `workspace.storage` saved; `<S-Tab>` `<Space>`: the core's mark, `確認済み 1/1`. **Left**: a Workspace's hosts start only with its Editor page (`hosts.ts` `attachPage`; the page exists once the エディタ tab was shown, `syncEditorViews`), so until then the page says "no machine host of w1 is running…" (the Electron check stood in an Editor page): RV4 (and DK1, PH1: any side page with a machine part) needs it fixed before the in-tree tab goes; `Cmd+Shift+Enter` (the other way) cannot be said: a composer has one submit (the toolbar's mode chooses); `e` and `<CR>`/`o` into the Editor are RV3's; the toggle by a chord in Electron (decision 13 removed the chord; the harness has no main-process chord path); the ui part over the fake ssh (the machine part's ssh path is RV1's). | `devhub/src/ui/*` | `reviewTab.test.tsx`'s cases ported; Electron (DevHub's, at the pinned tag): the tab by `Cmd+Q Cmd+R`, a comment sent to a fake Agent | RV1, XT4, XT6, XT7, XT8, XT9, XV1, XT10, XT12, XS2 |
+| RV3 | Sonnet | Two-way navigation: `e`, and `<CR>`/`o` on a hunk or file row, open the Editor at the line beside the same Agent; `:Review` and `Cmd+Q Cmd+R` in the Editor open the review of the current file at the cursor's line; positions kept both ways; file links beside the Workspace's Agents into the review (`links.handleFile`); then a release of `statiolake/review-relay` **As built** (statiolake/review-relay `devhub-core`, `devhub/src/ui/{navigate,index,review,render}.ts`, `manifest.json`; no DevHub change): `e` is a view action (`overrides: ["e"]`) and a file row's action: in the file the cursor's new-side number (a deleted line: the next line that exists), on a row the first change, then `workspace.editor.open(file, { at, reveal: true })`. **Editor → review**: the manifest gains `command.ex` `Review`, and the `ui` part registers `:Review file` (the Editor's current file at its cursor, always). A bare `:Review` and the person's `toggle_page` binding only *show* the page (XT5: `:Name` alone opens its page, no hook runs), so the page, on `onDidShow`, takes `ui.active()`'s file and line when they differ from the place last taken or given (`#editorSeen`, set too when `e` opens the Editor): a heuristic, since a page cannot tell which surface the person came from; the same place leaves the review where it is (positions kept both ways), a file outside the folder or an unsaved buffer (`editor.documents()`' `modified`) is said. A file link (`links.handleFile`) opens the file in the review at its line and shows the page, for a Workspace with a page open; the ui part registers it when it activates, so a link before the first page opens falls to the Editor. Manifest capabilities added: `workspaces` (the ui part's only way to a Workspace's `editor`, XT12) and `editor.read` (`documents`). **Left**: `<CR>`/`o` on a file row stay `activate` (the file into the review, review.md "Enter into the file"; a tree row's keys are the model's), not the Editor: `e` is the row's key; a bare `:Review` running the cursor path needs DevHub to run a default registration (a broker/`extensionCommandEntries` change, the master's call); the Electron round trip (the known gap: hosts start only with the Editor page) and the release tag (CI secret) are not done | `devhub/src/ui/navigate.ts`, `devhub/manifest.json` | each direction through fakes; positions kept; Electron: Editor → review → Editor at the same lines | RV2, XT5, XT12 |
 | RV4 | Opus | The switch, in DevHub: pin that release in `extensions/bundled.json` (tag, sha256) and test it in DevHub's suite (an Electron test of the bundled extension: the tab, a comment sent); remove the in-tree tab (`shell/side/ReviewTab.tsx`, `main/review/*`, what is left of `model/review.ts`, the side IPC and preload pieces, `SideTab`'s `"review"`); convert `<userData>/review.json` into the extension's Workspace storage once and delete it, its marks and the snapshots under `refs/devhub-review/<id>` handed to the core's import (then `git update-ref -d`); move `review_comment`, `review_submitted`, `review_question` from `[orchestrator.texts]` to the extension's settings with a diagnostic for the old keys; rewrite `review.md` for the extension | the files named, `extensions/bundled.json`, `model/config.ts`, `model/injectedTexts.ts`, `main/orchestrator/workerMessages.ts`, `docs/review.md`, `docs/settings.md` | the conversion of a `review.json` and its marks; the old keys' diagnostic; no reference to the removed files left | RV3 |
 
 ### Extensions: the rest (after RV)

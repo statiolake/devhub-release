@@ -16,6 +16,7 @@ import {
 	setRuntimeProfile,
 	toolchainFor,
 } from "./registry.js";
+import { PortFailure } from "../terminal/ports.js";
 import { IDENTITY_PATH_MAP } from "./pathMap.js";
 import { containerToolchainId } from "./runtime.js";
 import { toolInstallDirectory, type ToolDelivery } from "./toolDelivery.js";
@@ -46,6 +47,12 @@ const NO_RG: ToolDelivery = {
 	directory: toolInstallDirectory(".devhub-server", "rg"),
 };
 
+const NO_NODE: ToolDelivery = {
+	...NO_TMUX,
+	tool: "node",
+	directory: toolInstallDirectory(".devhub-server", "node"),
+};
+
 const NO_DEVHUB: ToolDelivery = {
 	...NO_TMUX,
 	tool: "devhub",
@@ -68,6 +75,7 @@ beforeAll(async () => {
 		bash: NO_BASH,
 		devhub: NO_DEVHUB,
 		rg: NO_RG,
+		node: NO_NODE,
 	});
 });
 afterAll(async () => {
@@ -121,6 +129,7 @@ describe("runtimeFor", () => {
 			bash: NO_BASH,
 			devhub: NO_DEVHUB,
 			rg: NO_RG,
+			node: NO_NODE,
 		});
 	});
 
@@ -133,6 +142,7 @@ describe("runtimeFor", () => {
 				bash: NO_BASH,
 				devhub: NO_DEVHUB,
 				rg: NO_RG,
+				node: NO_NODE,
 			}),
 		).toThrow(/already been set/u);
 	});
@@ -184,12 +194,16 @@ describe("toolchainFor", () => {
 	});
 
 	it("never answers a container with its machine", async () => {
+		// No such container (or no docker at all) on this machine: refused,
+		// never the machine's runtime instead (container.test.ts has the rest).
 		await expect(
 			toolchainFor({
 				location: workspaceLocation({ kind: "local", path: "/projects/api" }),
-				container: containerAttachment({ ref: { by: "name", name: "api" } }),
+				container: containerAttachment({
+					ref: { by: "name", name: "devhub-registry-test-no-such-container" },
+				}),
 			}),
-		).rejects.toThrow(/container/u);
+		).rejects.toBeInstanceOf(PortFailure);
 	});
 
 	it("spells a container's id with its Docker id and its machine", () => {

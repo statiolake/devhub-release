@@ -58,7 +58,12 @@
  */
 
 import { builtinRegistry } from "../core/builtins";
-import type { CompletionSource, DirectoryEntry } from "../core/cmdlineComplete";
+import {
+  extensionKey,
+  type CompletionSource,
+  type DirectoryEntry,
+} from "../core/cmdlineComplete";
+import type { Registry } from "../core/registry";
 import {
   appendText,
   fileLines,
@@ -68,7 +73,7 @@ import {
   relativeTo,
 } from "../core/fileNames";
 import { cursorsThrough, reload } from "../core/reload";
-import { clampPos } from "../core/cursors";
+import { clampPos, mapPos } from "../core/cursors";
 import type { Engine, Message } from "../core/engine";
 import {
   cmdlineEnv,
@@ -87,9 +92,16 @@ import {
   type HighlightHost,
 } from "../core/actions/highlight";
 import { OptionStore } from "../core/optionStore";
+import type { Clock } from "../core/pending";
 import { RegisterStore, type ClipboardPort } from "../core/registers";
 import { lastSearch } from "../core/search";
-import type { CursorPlaces, Key, TextEdit } from "../core/types";
+import {
+  comparePos,
+  type CursorPlaces,
+  type Key,
+  type Pos,
+  type TextEdit,
+} from "../core/types";
 import type { Disposable, ContentChange } from "../core/buffer";
 import type {
   CommandContext,
@@ -99,6 +111,25 @@ import type {
   ShellRequest,
 } from "../core/context";
 import {
+  noInlineSuggestions,
+  noFloats,
+  type Floats,
+  noSymbolPicker,
+  noPrompts,
+  type Pending,
+  type Prompts,
+  type SymbolPicker,
+  noLanguageFeatures,
+  type Diagnostic,
+  type WorkspaceEdit,
+} from "../core/languageFeatures";
+import {
+  filetypeBinding,
+  languageFacts,
+  languageForPath,
+  monacoLanguages,
+} from "../monaco/languageConfig";
+import {
   endSubstitutePreview,
   showSubstitutePreview,
   substituteLinePreview,
@@ -106,10 +137,12 @@ import {
 import { MonacoBuffer } from "../monaco/buffer";
 import type { InputTarget } from "../monaco/input";
 import { monaco } from "../monaco/load";
+import { THEME_NAME } from "../monaco/theme";
 import { listenMouse } from "../monaco/mouse";
 import { editorOptions, sizeClass, windowOptions } from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
+  addBuffer,
   listBuffers,
   setModified,
   noteCursors,
@@ -133,6 +166,7 @@ import {
   type Step,
   type WindowId,
   withBuffer,
+  ensureLoaded,
 } from "../session/model";
 import { parseSession, serializeSession } from "../session/persist";
 import { quitAll } from "../session/quit";
@@ -142,6 +176,7 @@ import type {
   EditorFileChangeWire,
   EditorFileReadWire,
   EditorListingWire,
+  EditorPathDoneWire,
   EditorFileWriteWire,
   EditorFileWrittenWire,
   EditorBackupWire,
@@ -149,6 +184,7 @@ import type {
   QuickPickRequestWire,
   EditorStartWire,
   EditorThemeWire,
+  OpenTerminalOutcomeWire,
 } from "../../ipc/contract";
 import {
   conflictMessage,
@@ -180,9 +216,34 @@ import {
 } from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { MessageCenter } from "./messages";
+import { PageHosts, type HostDocument } from "./hosts";
+import { EditApplier, type EditTarget } from "./workspaceEdit";
+import { movedBuffers } from "./fileTree/model";
+import {
+  lspHost,
+  pageServerPorts,
+  type ServersTarget,
+} from "./languageServers";
+import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
+import { MarkerSync } from "./markers";
+import { hostLanguageFeatures } from "./languageFeatures";
+import { registerCompletion, windowMenu } from "./completion";
+import { windowSignature } from "./signature";
+import {
+  registerSemanticTokens,
+  type SemanticTokensProvider,
+} from "./semanticTokens";
 import type { PageFrames, StatusBar, StatusLine, TabLineItem } from "./frames";
-
-export const THEME_NAME = "devhub-editor";
+import type { FloatPorts } from "./Float";
+import { floatParts, type FloatPart } from "./floatParts";
+import {
+  EditorPages,
+  extCommand,
+  extensionCommandEntries,
+} from "./extensionPage/editorPages";
+import type { ExtensionPage } from "./extensionPage/surface";
+import type { ActiveEditorWire } from "../../ipc/extensionBroker";
+import type { RpcPeer } from "../../ipc/extensionHost";
 
 /** What the controller needs of the bridge. */
 export interface EditorPagePorts {
@@ -195,6 +256,8 @@ export interface EditorPagePorts {
     requests: readonly ShellRequest[],
   ): Promise<ShellOutcome>;
   cancelShell(id: number): void;
+  /** `:terminal`: a window of the Workspace's terminal in its container (main's `openContainerTerminal`). */
+  openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
   /** `large`: even past the large-file confirmation limit (the person said yes). */
   readFile(path: string, large?: boolean): Promise<EditorFileReadWire>;
   /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
@@ -208,6 +271,13 @@ export interface EditorPagePorts {
   discardBackup(number: BufferNumber): void;
   /** A directory's entries on the Workspace's machine (`<Tab>` completion of file names). */
   listDirectory(path: string): Promise<EditorListingWire>;
+  /** The extension hosts' next request after a drop (`reconnectExtensionHosts`). */
+  reconnectHosts(): void;
+  /** Make an empty file or a folder (`EditorFiles.create`): the edit applier's file operations. */
+  createPath(path: string, directory: boolean): Promise<EditorPathDoneWire>;
+  renamePath(from: string, to: string): Promise<EditorPathDoneWire>;
+  /** Delete a file or a folder and everything in it. */
+  removePath(path: string): Promise<EditorPathDoneWire>;
 }
 
 /** A buffer's text model. */
@@ -230,6 +300,16 @@ interface Loaded {
  * modified until written.
  */
 const DELETED = -1;
+
+/** The engines' clock (`CreateEngine.clock`, X2): a wait's deadline and busy status. */
+const PAGE_CLOCK: Clock = {
+  after: (ms, f) => {
+    const id = setTimeout(f, ms);
+    return () => {
+      clearTimeout(id);
+    };
+  },
+};
 
 /** A window of the current tab page, on screen. */
 export interface Mounted {
@@ -292,26 +372,44 @@ export interface Chrome {
   readonly pager: Message | undefined;
   /** What the current engine asks (`:s///c`), shown as a notification while it waits. */
   readonly question: Question | undefined;
+  /** The float, while one is open (`openFloat`). */
+  readonly float: FloatShown | undefined;
+}
+
+/** What opens a float (`EditorController.openFloat`). */
+export interface FloatRequest {
+  /** The text it is about: it sits at this position of the current window. */
+  readonly at: Pos;
+  readonly parts: readonly FloatPart[];
+  /** Above the position (a hover, the default) or below it. */
+  readonly prefer?: "above" | "below";
+  /** It stays while the text and the cursor change (signature help while typing). */
+  readonly follows?: boolean;
+}
+
+/** An open float as the page draws it. */
+export interface FloatShown {
+  readonly parts: readonly FloatPart[];
+  /** The text cell it is about, in the page's pixels. */
+  readonly anchor: Rect;
+  readonly prefer: "above" | "below";
+  readonly focused: boolean;
+}
+
+/** The open float: where it was opened and what closes it. */
+interface OpenFloat {
+  readonly request: FloatRequest;
+  readonly m: Mounted;
+  /** What the window was when it opened: an edit or a move of the cursor closes it. */
+  readonly version: number;
+  readonly head: Pos;
+  focused: boolean;
+  readonly scroll: monaco.IDisposable;
 }
 
 /** The language of a file, by its name; plain text without one. */
 function languageFor(entry: BufferEntry): string {
   return languageForPath(entry.path);
-}
-
-/** The language of the file at `path` (the picker's preview too). */
-export function languageForPath(path: string | undefined): string {
-  if (path === undefined) return "plaintext";
-  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  for (const language of monaco.languages.getLanguages()) {
-    if (
-      language.extensions?.some((ext) => name.endsWith(ext.toLowerCase())) ||
-      language.filenames?.some((file) => file.toLowerCase() === name)
-    ) {
-      return language.id;
-    }
-  }
-  return "plaintext";
 }
 
 /** Whether Monaco made `model` in its large-file mode (`docs/editor.md` "Large files"). */
@@ -369,7 +467,11 @@ export class EditorController {
   private generation = 0;
   private readonly mounted = new Map<WindowId, Mounted>();
   private readonly kept = new Map<WindowId, KeptView>();
-  private readonly registry = builtinRegistry();
+  /** Extensions' pages in this Editor's `page` buffers (XT6). */
+  readonly pages = new EditorPages();
+  private readonly registry: Registry;
+  /** The extensions' ex commands by name: the extension each runs (XT5). */
+  private readonly extensionCommands: ReadonlyMap<string, string>;
   private readonly shared: SharedServices;
   private readonly listeners = new Set<() => void>();
   private chromeNow: Chrome | undefined;
@@ -399,6 +501,30 @@ export class EditorController {
   composing = false;
   /** The message row and the pager. */
   readonly messages = new MessageCenter();
+  /** The page's ends of the extension hosts, and the documents sent to them (X4). */
+  readonly hosts: PageHosts;
+  /** The page's semantic tokens provider (LS12). */
+  private readonly semantic: SemanticTokensProvider;
+  /** The edit applier (LS6): a language server's `WorkspaceEdit`. */
+  readonly edits: EditApplier;
+  /** Who waits for a buffer's file to be read (`EditTarget.load`). */
+  private readonly reads = new Map<
+    BufferNumber,
+    { resolve(): void; reject(error: Error): void }[]
+  >();
+  /** Each model as the hosts hear it, made once. */
+  /** An extension's diagnostics (`editor.diagnostics`); the servers' are the hosts'. */
+  readonly extensionDiagnostics = new ExtensionDiagnostics(() => {
+    this.changed();
+  });
+  private readonly markers = new MarkerSync();
+  private readonly hostSources = new WeakMap<
+    monaco.editor.ITextModel,
+    MonacoBuffer
+  >();
+  private syncingHosts = false;
+  /** The OS asks for reduced motion: scrolls never animate (`scrollanimation`). */
+  private reducedMotion: boolean;
   /** Where the current window was scrolled when a search line opened (`<Esc>` goes back). */
   private lineScroll: { top: number; left: number } | undefined;
   /** Inputs that came while the current window's file was being read: given once it is. */
@@ -424,6 +550,63 @@ export class EditorController {
     private readonly ports: EditorPagePorts,
   ) {
     this.theme = theme;
+    this.registry = builtinRegistry().with([
+      extCommand(this.pages),
+      ...extensionCommandEntries(this.pages, start.commands),
+    ]);
+    this.extensionCommands = new Map(
+      start.commands.map((one) => [one.ex, one.repository]),
+    );
+    // Semantic tokens (LS12): the servers of the buffer a window shows in
+    // that model, never one in Monaco's large-file mode.
+    this.semantic = registerSemanticTokens({
+      features: (model) => {
+        if (isLargeModel(model)) return undefined;
+        for (const m of this.mounted.values())
+          if (m.model === model) return m.services.language?.features;
+        return undefined;
+      },
+      say: (text) => {
+        this.say(text, true);
+      },
+    });
+    this.hosts = new PageHosts({
+      reconnect: () => {
+        this.ports.reconnectHosts();
+      },
+      anomaly: (text) => {
+        this.say(text, true);
+      },
+      changed: () => {
+        this.semantic.refresh();
+        this.changed();
+      },
+      ui: (rpc) => {
+        this.uiRpc = rpc;
+        this.toldActive = undefined;
+        this.pages.surface.connect(rpc);
+        this.tellActive();
+      },
+      servers: pageServerPorts(this.serversTarget()),
+    });
+    this.edits = new EditApplier(this.editTarget());
+    this.pages.surface.ask = (request) => this.ports.ask(request);
+    // A view's `<D-c>` (XT9): the clipboard as `"+y` writes it, so the copy
+    // event's text (`clipboard()`) is the same.
+    this.pages.surface.writeClipboard = (text) =>
+      this.floatPorts.writeClipboard(text);
+    // The one completion provider (LS10): the servers of the buffer a
+    // window shows in that model.
+    registerCompletion({
+      features: (model) => {
+        for (const m of this.mounted.values())
+          if (m.model === model) return m.services.language?.features;
+        return undefined;
+      },
+      say: (text) => {
+        this.say(text, true);
+      },
+    });
     // The page gaining or losing the focus (another pane, the window): the
     // current window's caret is filled or hollow (`syncActive`).
     const frame = windowsEl.ownerDocument.defaultView;
@@ -432,6 +615,14 @@ export class EditorController {
         this.syncActive();
       });
     }
+    // The OS's reduce-motion: no scroll animates while it is on
+    // (`applyWindowOptions`), followed as it changes.
+    const motion = frame?.matchMedia?.("(prefers-reduced-motion: reduce)");
+    this.reducedMotion = motion?.matches ?? false;
+    motion?.addEventListener("change", (e) => {
+      this.reducedMotion = e.matches;
+      for (const m of this.mounted.values()) this.applyWindowOptions(m);
+    });
     this.size = { x: 0, y: 0, width: 0, height: 0 };
     this.watched = new Told((paths) => {
       this.ports.watchFiles(paths);
@@ -461,6 +652,11 @@ export class EditorController {
     // `bomb`: the file's, as it was read (`FileState.bom`).
     const options = new OptionStore(this.registry);
     options.provide("bomb", (buffer) => this.models.get(buffer.id)?.file?.bom);
+    // 'filetype': the text model's language, `:set ft` its `setModelLanguage`.
+    options.bind(
+      "filetype",
+      filetypeBinding((buffer) => this.models.get(buffer.id)?.model),
+    );
     this.shared = {
       hub,
       registers: new RegisterStore(clipboard, {
@@ -530,9 +726,12 @@ export class EditorController {
         // window): the key is theirs, which take the focus back.
         const waiting = this.shellWaiting();
         if (waiting) {
-          // Windows share buffers: while a shell command runs nothing is typed.
-          if (key === "<C-c>")
-            this.run(waiting, () => waiting.engine.interrupt());
+          // Windows share buffers: while a command waits its engine has the
+          // keys, page-wide: CTRL-C cancels; the others are dropped (the
+          // shell's) or held until the answer (a language server's).
+          this.run(waiting, () => {
+            waiting.engine.handleKey(key);
+          });
           return;
         }
         // A question (`:s///c`) takes every key until it is answered.
@@ -557,7 +756,14 @@ export class EditorController {
         });
       },
       handleCommit: (text: string) => {
-        if (this.shellWaiting() || this.asking()) return;
+        const waiting = this.shellWaiting();
+        if (waiting) {
+          this.run(waiting, () => {
+            waiting.engine.handleCommit(text);
+          });
+          return;
+        }
+        if (this.asking()) return;
         if (this.giveBackFocus()) return;
         if (this.holding(() => this.target.handleCommit(text))) return;
         this.commits += 1;
@@ -671,7 +877,8 @@ export class EditorController {
   lineOpened(): void {
     const m = this.current();
     this.lineScroll = {
-      top: m.editor.getScrollTop(),
+      // Where a running scroll animation ends, not where it is drawn.
+      top: m.view.geometry.targetScrollTop(),
       left: m.editor.getScrollLeft(),
     };
   }
@@ -684,6 +891,7 @@ export class EditorController {
   /** What `:` line completion reads (`core/cmdlineComplete.ts`); `listings` are the directories listed so far. */
   completionSource(
     listings: ReadonlyMap<string, readonly DirectoryEntry[]>,
+    answers: ReadonlyMap<string, readonly string[]> = new Map(),
   ): CompletionSource {
     const state = this.store.state;
     const win = currentWindow(state);
@@ -707,7 +915,27 @@ export class EditorController {
             name: bufferName(state, entry),
           })),
       listing: (directory) => listings.get(directory),
+      extension: (command, before) =>
+        answers.get(extensionKey(command, before)),
     };
+  }
+
+  /** What an extension's command completes after `before` (its part may start for it); none on a failure, which is said. */
+  async completeForExtension(
+    command: string,
+    before: readonly string[],
+  ): Promise<readonly string[]> {
+    const repository = this.extensionCommands.get(command);
+    if (repository === undefined) return [];
+    try {
+      return await this.pages.surface.complete(repository, before);
+    } catch (failure: unknown) {
+      this.say(
+        failure instanceof Error ? failure.message : String(failure),
+        true,
+      );
+      return [];
+    }
   }
 
   /** A directory's entries for completion; a directory that cannot be listed has none. */
@@ -761,6 +989,11 @@ export class EditorController {
       output: () => undefined,
       error: () => undefined,
       fail: () => undefined,
+      language: languageFacts(m.model.getLanguageId()),
+      features: noLanguageFeatures,
+      floats: noFloats,
+      symbols: noSymbolPicker,
+      prompts: noPrompts,
     };
     const preview = substituteLinePreview(ctx, text, this.registry);
     if (preview) showSubstitutePreview(host, preview.spans, preview.args);
@@ -845,7 +1078,7 @@ export class EditorController {
     });
   }
 
-  /** The window whose engine waits for the shell: input is its (CTRL-C) or dropped, page-wide. */
+  /** The window whose engine waits for the shell or a result (X2): input is its, page-wide. */
   private shellWaiting(): Mounted | undefined {
     for (const m of this.mounted.values()) if (m.engine.waiting) return m;
     return undefined;
@@ -915,6 +1148,7 @@ export class EditorController {
   }
 
   private afterCommand(m: Mounted | undefined): void {
+    this.tellActive();
     const ran = m ? [m, ...this.handedTo] : [...this.handedTo];
     this.handedTo.clear();
     for (const one of ran) {
@@ -923,6 +1157,7 @@ export class EditorController {
       this.noteCursorsOf(one);
     }
     this.store.update((now) => this.liveModified(now));
+    this.checkFloat();
     this.settle();
   }
 
@@ -1050,6 +1285,9 @@ export class EditorController {
             drop.push(old);
             this.models.delete(effect.buffer);
           }
+          for (const one of this.reads.get(effect.buffer) ?? [])
+            one.reject(new Error("it was unloaded before it was read"));
+          this.reads.delete(effect.buffer);
           break;
         }
         case "wipeBuffer":
@@ -1211,13 +1449,17 @@ export class EditorController {
         m.editor.updateOptions({ wrappingStrategy: want });
   }
 
-  /** A text model for buffer `number`: its language, the startup options, the count of outside changes. */
+  /**
+   * A text model for buffer `number`: its language (`language`, else the
+   * file name's), the startup options, the count of outside changes.
+   */
   private newModel(
     number: BufferNumber,
     text: string,
     entry: BufferEntry,
+    language = languageFor(entry),
   ): monaco.editor.ITextModel {
-    const model = monaco.editor.createModel(text, languageFor(entry));
+    const model = monaco.editor.createModel(text, language);
     this.shared.options.applyStartup(new MonacoBuffer(number, model));
     model.onDidChangeContent(() => {
       if (this.inside === 0 && !this.composing) this.outsideChanges += 1;
@@ -1230,7 +1472,8 @@ export class EditorController {
    * `setValue` on the empty one, since Monaco decides a model's large-file
    * mode (no tokens, no wrapping, no folding: `isTooLargeForTokenization`)
    * only when it makes it. The new model keeps the old one's indent options
-   * (a file's indentation is not detected: `:set` decides it), and its undo
+   * (a file's indentation is not detected: `:set` decides it) and its
+   * language (a `:set ft` holds over a reload), and its undo
    * starts at this text. The windows on it start again (`gen`), and the old
    * model goes once they have let go of it.
    */
@@ -1239,7 +1482,12 @@ export class EditorController {
     const entry = bufferOf(this.store.state, loaded.number);
     const o = old.getOptions();
     this.outside(() => {
-      loaded.model = this.newModel(loaded.number, text, entry);
+      loaded.model = this.newModel(
+        loaded.number,
+        text,
+        entry,
+        old.getLanguageId(),
+      );
       loaded.model.updateOptions({
         tabSize: o.tabSize,
         indentSize: o.indentSize,
@@ -1326,7 +1574,42 @@ export class EditorController {
     this.kept.delete(window);
     const view = new MonacoView(editor);
     const lines = new EngineBuffer(win.buffer, loaded.model);
+    // Monaco's suggest widget (LS10): a press on a row is `<C-y>`.
+    const menu = windowMenu(editor, () => {
+      this.target.handleKey("<C-y>");
+    });
     const self: { m?: Mounted } = {};
+    const features = hostLanguageFeatures(this.hosts, win.buffer, () =>
+      this.diagnosticsOf(win.buffer),
+    );
+    const floats: Floats = {
+      open: ({ at, markdown, prefer, follows }) => {
+        this.openFloat({
+          at,
+          parts: floatParts(markdown),
+          ...(prefer === undefined ? {} : { prefer }),
+          ...(follows === undefined ? {} : { follows }),
+        });
+      },
+      focus: () => this.focusFloat(),
+      close: () => {
+        this.closeFloat();
+      },
+    };
+    // Signature help (LS11): the servers and the float, asked by typing.
+    const signature = windowSignature({
+      features,
+      floats,
+      language: () => loaded.model.getLanguageId(),
+      cursor: () => {
+        const set = self.m?.engine.cursors;
+        if (!set) throw new Error("signature help asked before the window");
+        return set.cursors[set.primary].head;
+      },
+      say: (text) => {
+        this.say(text, true);
+      },
+    });
     const { engine, services } = createEngine({
       buffer: lines,
       view,
@@ -1334,9 +1617,52 @@ export class EditorController {
       shared: this.shared,
       session: this.store,
       shell: this.shellHost(() => this.mounted.get(window)),
+      terminal: {
+        openInContainer: async () => {
+          const outcome = await this.ports.openContainerTerminal();
+          if ("error" in outcome) throw new Error(outcome.error);
+        },
+      },
+      lsp: lspHost(this.hosts, this.serversTarget()),
       cursors: this.startCursors(window, lines),
       window,
       elsewhere: () => (self.m ? this.elsewhere(self.m) : undefined),
+      // A wait's deadline and busy status, and its answer, come later: as
+      // an engine call of this window's, unless its engine is gone.
+      clock: PAGE_CLOCK,
+      wake: (f) => {
+        const now = self.m;
+        if (!now || this.mounted.get(window) !== now) return;
+        this.run(now, f);
+        // Keys typed meanwhile that the window it left current could not
+        // take (`gd` into a file being read): as typed, F10 holding them.
+        for (const input of now.engine.leftHeld()) {
+          if ("key" in input) this.target.handleKey(input.key);
+          else this.target.handleCommit(input.commit);
+        }
+      },
+      // The hosts' servers (X4), the page's float (X6) and the suggest widget (LS10); no ghost text (CP1).
+      language: {
+        languages: monacoLanguages,
+        features,
+        edits: {
+          apply: (edit, here) =>
+            this.edits.applyHere(edit, here, (rest) => {
+              // After the command: loading a file applies a session step.
+              queueMicrotask(() => {
+                void this.applyWorkspaceEdit(rest).then((failure) => {
+                  if (failure !== undefined) this.say(failure, true);
+                });
+              });
+            }),
+        },
+        floats,
+        symbols: { open: (symbols) => this.symbolPicker.open(symbols) },
+        prompts: this.prompts,
+        inline: noInlineSuggestions,
+        menu,
+        signature,
+      },
     });
     const m: Mounted = {
       window,
@@ -1349,7 +1675,7 @@ export class EditorController {
       services,
       lines,
       model: loaded.model,
-      disposables: [],
+      disposables: [menu],
     };
     m.disposables.push(
       // 'hlsearch' draws the lines on screen: a scroll may show others.
@@ -1383,6 +1709,8 @@ export class EditorController {
     self.m = m;
     this.applyWindowOptions(m);
     this.mounted.set(window, m);
+    // Its model now has a window to ask the servers through.
+    this.semantic.refresh();
     this.syncActive();
   }
 
@@ -1417,6 +1745,7 @@ export class EditorController {
       list: get("list") === true,
       cursorline: get("cursorline") === true,
       scrolloff: Number(get("scrolloff")),
+      scrollanimation: get("scrollanimation") === true && !this.reducedMotion,
     };
     const key = JSON.stringify(values);
     if (this.windowOptionsGiven.get(m) === key) return;
@@ -1481,6 +1810,8 @@ export class EditorController {
   }
 
   private unmount(m: Mounted): void {
+    // A command of its waiting for an answer ends unanswered (X2).
+    m.engine.abandon();
     // One left mid-command (`later`) has its window's new editor in its place.
     if (this.mounted.get(m.window) === m) this.mounted.delete(m.window);
     for (const one of m.disposables) one.dispose();
@@ -1531,8 +1862,69 @@ export class EditorController {
 
   /** Whether something beside the windows has the keys (the file tree, a picker): the focus stays there. */
   keysElsewhere: () => boolean = () => false;
+  /** The picker of `gO`'s symbols (`main.tsx` sets it to the pickers). */
+  symbolPicker: SymbolPicker = noSymbolPicker;
+
+  /** DevHub's quick pick as the core's `Prompts` (`grn`, `gra`): a cancel answers `undefined`. */
+  private readonly prompts: Prompts = {
+    choose: (request) =>
+      this.prompt("quick pick", async () => {
+        const answer = await this.ports.ask({
+          title: request.title,
+          question: request.question,
+          rows: request.rows,
+        });
+        return typeof answer === "number" && answer >= 0 ? answer : undefined;
+      }),
+    input: (request) =>
+      this.prompt("quick pick", async () => {
+        const answer = await this.ports.ask({
+          title: request.title,
+          question: request.question,
+          rows: [],
+          input: { default: request.default },
+        });
+        return typeof answer === "string" ? answer : undefined;
+      }),
+  };
+
+  /** A question to the person as a `Pending`: it starts when waited on, and cannot be taken back. */
+  private prompt<T>(what: string, ask: () => Promise<T>): Pending<T> {
+    let asked: Promise<T> | undefined;
+    return {
+      server: "DevHub",
+      what,
+      get settled() {
+        asked ??= ask();
+        return asked;
+      },
+      cancel: () => undefined,
+    };
+  }
 
   /** A message in the current window's message line, as a command's. */
+  /** What the LSP client's page side needs of the controller (`languageServers.ts`). */
+  private serversTarget(): ServersTarget {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const controller = this;
+    return {
+      get session() {
+        return controller.store.state;
+      },
+      apply: (step) => {
+        this.apply(step);
+      },
+      say: (text, error) => {
+        this.say(text, error);
+      },
+      ask: (request) => this.ports.ask(request),
+      focus: () => {
+        this.focus();
+      },
+      applyEdit: (edit) => this.applyWorkspaceEdit(edit),
+    };
+  }
+
   say(text: string, error: boolean): void {
     const m = this.mounted.get(currentWindowId(this.store.state));
     if (!m) return;
@@ -1602,6 +1994,7 @@ export class EditorController {
     if (kept !== undefined) {
       this.restores.delete(loaded.number);
       this.restore(loaded, file, kept, read);
+      this.readDone(loaded);
       this.afterFiles();
       return;
     }
@@ -1628,7 +2021,20 @@ export class EditorController {
         this.say(refusedMessage(name, read.reason), true);
         break;
     }
+    this.readDone(loaded);
     this.afterFiles();
+  }
+
+  /** Whoever waits for `loaded`'s read (`EditTarget.load`) hears how it went. */
+  private readDone(loaded: Loaded): void {
+    const waiting = this.reads.get(loaded.number);
+    if (waiting === undefined) return;
+    this.reads.delete(loaded.number);
+    for (const one of waiting) {
+      if (loaded.file?.status === "refused")
+        one.reject(new Error(loaded.file.reason ?? "it was not opened"));
+      else one.resolve();
+    }
   }
 
   /**
@@ -1732,6 +2138,7 @@ export class EditorController {
             updateBuffer(now, buffer, { conflict: undefined }),
           );
           this.say(writtenMessage(name, written, text), false);
+          this.hosts.saved(buffer);
           break;
         case "changed":
           this.say(E949, true);
@@ -1904,6 +2311,119 @@ export class EditorController {
       );
     });
     return { edits, before };
+  }
+
+  /** What the edit applier carries out an edit on (`workspaceEdit.ts`). */
+  private editTarget(): EditTarget {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const controller = this;
+    return {
+      get session() {
+        return controller.store.state;
+      },
+      text: (buffer) => {
+        const loaded = this.models.get(buffer);
+        if (!loaded || loaded.file?.status === "loading") return undefined;
+        const entry = this.store.state.buffers.get(buffer);
+        const unchangeable =
+          loaded.file?.status === "refused"
+            ? `it was not opened (${loaded.file.reason ?? "refused"})`
+            : entry?.readOnly === true || entry?.list !== undefined
+              ? "it is read-only"
+              : undefined;
+        return {
+          lines: new MonacoBuffer(buffer, loaded.model),
+          ...(unchangeable === undefined ? {} : { unchangeable }),
+        };
+      },
+      load: (path) => {
+        const added = addBuffer(this.store.state, path);
+        const effects: Effect[] = [];
+        const session = ensureLoaded(added.session, added.buffer, effects);
+        const read = new Promise<BufferNumber>((resolve, reject) => {
+          const loaded = this.models.get(added.buffer);
+          if (loaded && loaded.file?.status !== "loading" && !effects.length) {
+            if (loaded.file?.status === "refused")
+              reject(new Error(loaded.file.reason ?? "it was not opened"));
+            else resolve(added.buffer);
+            return;
+          }
+          const waiting = this.reads.get(added.buffer) ?? [];
+          waiting.push({
+            resolve: () => {
+              resolve(added.buffer);
+            },
+            reject,
+          });
+          this.reads.set(added.buffer, waiting);
+        });
+        if (session !== this.store.state) this.apply(ok(session, effects));
+        return read;
+      },
+      edit: (buffer, batches) => {
+        this.editBuffer(buffer, batches);
+      },
+      version: (buffer) => this.hosts.version(buffer),
+      list: (path) => this.ports.listDirectory(path),
+      create: (path) => this.ports.createPath(path, false),
+      rename: (from, to) => this.ports.renamePath(from, to),
+      remove: (path) => this.ports.removePath(path),
+      moved: (from, to) => {
+        const session = movedBuffers(this.store.state, from, to);
+        if (session !== this.store.state) this.apply(ok(session));
+      },
+    };
+  }
+
+  /**
+   * A language server's edits to a buffer (`EditTarget.edit`): one undo
+   * step, every window's cursors on it carried through, as a reload's.
+   */
+  private editBuffer(
+    buffer: BufferNumber,
+    batches: readonly (readonly TextEdit[])[],
+  ): void {
+    const loaded = this.models.get(buffer);
+    if (!loaded)
+      throw new Error(`editor page: buffer ${String(buffer)} is not loaded`);
+    const on = [...this.mounted.values()].filter(
+      (m) => m.model === loaded.model && m.gen === loaded.gen,
+    );
+    const before = new Map(on.map((m) => [m, places(m.engine.cursors)]));
+    const origin = { lineNumber: 1, column: 1 };
+    const undoTo = on[0]
+      ? (before.get(on[0]) as CursorPlaces)
+      : { cursors: [{ head: origin, anchor: origin }], primary: 0 };
+    const lines = on[0]?.lines ?? new MonacoBuffer(buffer, loaded.model);
+    this.outside(() => {
+      lines.pushStackElement();
+      for (const edits of batches)
+        lines.pushEditOperations(undoTo, edits, () => {
+          const head = mapPos(undoTo.cursors[undoTo.primary].head, edits).pos;
+          return { cursors: [{ head, anchor: head }], primary: 0 };
+        });
+      lines.pushStackElement();
+    });
+    for (const [m, set] of before) {
+      this.run(m, () => {
+        m.engine.handleViewCursors(
+          batches.reduce((places, edits) => cursorsThrough(places, edits), set),
+        );
+      });
+    }
+    this.store.update((now) => this.liveModified(now));
+  }
+
+  /**
+   * `workspace/applyEdit` (`languageServers.ts`): the edit on the page's
+   * own path, then the page as after a command.
+   */
+  async applyWorkspaceEdit(edit: WorkspaceEdit): Promise<string | undefined> {
+    try {
+      return await this.edits.apply(edit);
+    } finally {
+      this.afterFiles();
+    }
   }
 
   /** A file's new text (`applyText`), the buffer unmodified at it. */
@@ -2135,13 +2655,119 @@ export class EditorController {
   /** Put the keys in the current window's editor (not while the pager is open: it has them). */
   focus(): void {
     if (this.messages.pager !== undefined) return;
+    if (this.openFloatState?.focused === true) return;
     this.current().editor.focus();
   }
 
   private changed(): void {
+    this.tellActive();
+    this.syncHosts();
+    this.syncMarkers();
+    this.syncPages();
     this.chromeNow = undefined;
     for (const listener of [...this.listeners]) listener();
     this.scheduleSave();
+  }
+
+  /**
+   * The extension pages follow the session (XT6): each loaded `page`
+   * buffer open, shown while a window of this tab page has it on screen.
+   */
+  private syncPages(): void {
+    const shown = new Set<BufferNumber>();
+    for (const m of this.mounted.values()) shown.add(m.buffer);
+    this.pages.sync(this.store.state, shown);
+  }
+
+  private uiRpc: RpcPeer | undefined;
+  /** What the broker was last told of the current window (`ui.active`, XT10). */
+  private toldActive: string | undefined;
+
+  /**
+   * The current window's file, language, version, cursors and mode, to the
+   * broker whenever they differ from what it was last told; `null` when the
+   * window shows no file (a list, a page, an untitled buffer).
+   */
+  private tellActive(): void {
+    const rpc = this.uiRpc;
+    if (rpc === undefined) return;
+    const s = this.store.state;
+    const m = this.mounted.get(currentWindowId(s));
+    const entry = m === undefined ? undefined : s.buffers.get(m.buffer);
+    let active: ActiveEditorWire | null = null;
+    if (m !== undefined && entry?.kind === "file" && entry.path !== undefined) {
+      const mode = m.engine.mode;
+      active = {
+        file: entry.path,
+        languageId: m.model.getLanguageId(),
+        version: m.model.getVersionId(),
+        selections: m.engine.cursors.cursors.map((c) => {
+          const [a, b] = [c.anchor, c.head].sort(
+            (x, y) => x.lineNumber - y.lineNumber || x.column - y.column,
+          );
+          return {
+            startLineNumber: a?.lineNumber ?? 1,
+            startColumn: a?.column ?? 1,
+            endLineNumber: b?.lineNumber ?? 1,
+            endColumn: b?.column ?? 1,
+          };
+        }),
+        mode:
+          m.engine.awaitedLine !== undefined
+            ? "cmdline"
+            : mode === "visualLine" || mode === "visualBlock"
+              ? "visual"
+              : mode,
+      };
+    }
+    const told = JSON.stringify(active);
+    if (told === this.toldActive) return;
+    this.toldActive = told;
+    rpc.notify("ui/active", { active });
+  }
+
+  /** The page the current window shows, when it is a `page` buffer's (XT6). */
+  currentPage(): ExtensionPage | undefined {
+    const m = this.mounted.get(currentWindowId(this.store.state));
+    return m === undefined ? undefined : this.pages.pageOf(m.buffer);
+  }
+
+  /**
+   * Tell the hosts which buffers they may have (`PageHosts.documents`): a
+   * file's, read, not in Monaco's large-file mode. Never a `list` or `page`
+   * buffer, nor an untitled one, which no server can name.
+   */
+  private syncHosts(): void {
+    if (this.syncingHosts) return;
+    this.syncingHosts = true;
+    try {
+      const s = this.store.state;
+      const docs: HostDocument[] = [];
+      for (const loaded of this.models.values()) {
+        const entry = s.buffers.get(loaded.number);
+        if (
+          entry?.kind !== "file" ||
+          entry.path === undefined ||
+          loaded.file?.status !== "ready" ||
+          isLargeModel(loaded.model)
+        )
+          continue;
+        let source = this.hostSources.get(loaded.model);
+        if (source === undefined) {
+          source = new MonacoBuffer(loaded.number, loaded.model);
+          this.hostSources.set(loaded.model, source);
+        }
+        docs.push({
+          doc: loaded.number,
+          file: { on: "machine", path: entry.path },
+          language: loaded.model.getLanguageId(),
+          source,
+        });
+      }
+      this.hosts.documents(docs);
+    } finally {
+      this.syncingHosts = false;
+    }
   }
 
   private computeChrome(): Chrome {
@@ -2175,7 +2801,109 @@ export class EditorController {
       message: this.messages.shown,
       pager: this.messages.pager,
       question: current?.engine.question,
+      float: this.floatShown(frames),
     };
+  }
+
+  /** The open float with its anchor in the page, or none when its window is gone. */
+  private floatShown(frames: PageFrames): FloatShown | undefined {
+    const open = this.openFloatState;
+    if (open === undefined) return undefined;
+    const frame = frames.windows.find((one) => one.window === open.m.window);
+    const at = open.m.editor.getScrolledVisiblePosition(open.request.at);
+    if (frame === undefined || at === null) return undefined;
+    const fonts = open.m.editor.getOption(monaco.editor.EditorOption.fontInfo);
+    return {
+      parts: open.request.parts,
+      anchor: {
+        x: frame.editor.x + at.left,
+        y: frame.editor.y + at.top,
+        width: Math.ceil(fonts.typicalHalfwidthCharacterWidth),
+        height: at.height,
+      },
+      prefer: open.request.prefer ?? "above",
+      focused: open.focused,
+    };
+  }
+
+  private openFloatState: OpenFloat | undefined;
+
+  /** What a float asks of the page: the system clipboard (as `"+y` writes it), and a failure to report. */
+  readonly floatPorts: FloatPorts = {
+    writeClipboard: async (text) => {
+      this.clipboardText = text;
+      this.clipboardSeq += 1;
+      await this.ports.writeClipboard(text);
+      this.refreshClipboard();
+    },
+    // Thrown outside any handler, so it reaches the page's root failure handler.
+    reportFailure: (error) => {
+      queueMicrotask(() => {
+        throw error;
+      });
+    },
+  };
+
+  /**
+   * Open a float at a position of the current window (`K`'s hover, a
+   * diagnostic, signature help), unfocused: the editor keeps the keys. It
+   * replaces an open one, and closes by itself when the window changes, the
+   * buffer is edited, the cursor moves or the window scrolls (`closeFloat`).
+   */
+  openFloat(request: FloatRequest): void {
+    this.closeFloat();
+    const m = this.current();
+    if (m.editor.getScrolledVisiblePosition(request.at) === null)
+      throw new Error(
+        `a float at ${String(request.at.lineNumber)}:${String(request.at.column)} was asked for where the window shows no text`,
+      );
+    const scroll = m.editor.onDidScrollChange((event) => {
+      if (event.scrollTopChanged || event.scrollLeftChanged) this.closeFloat();
+    });
+    this.openFloatState = {
+      request,
+      m,
+      version: m.model.getVersionId(),
+      head: m.engine.cursors.cursors[m.engine.cursors.primary].head,
+      focused: false,
+      scroll,
+    };
+    this.changed();
+  }
+
+  /** Give the open float the keys (`K` again): false when none is open. */
+  focusFloat(): boolean {
+    const open = this.openFloatState;
+    if (open === undefined) return false;
+    open.focused = true;
+    this.changed();
+    return true;
+  }
+
+  /** Close the float, if one is open; the keys go back to the editor. */
+  closeFloat(): void {
+    const open = this.openFloatState;
+    if (open === undefined) return;
+    this.openFloatState = undefined;
+    open.scroll.dispose();
+    this.changed();
+    if (open.focused) this.focus();
+  }
+
+  /** After a command: a float stays only while its window, text and cursor are as they were. */
+  private checkFloat(): void {
+    const open = this.openFloatState;
+    if (open === undefined) return;
+    const set = open.m.engine.cursors;
+    const head = set.cursors[set.primary].head;
+    if (
+      this.mounted.get(open.m.window) !== open.m ||
+      currentWindowId(this.store.state) !== open.m.window ||
+      (open.request.follows !== true &&
+        (open.m.model.getVersionId() !== open.version ||
+          comparePos(head, open.head) !== 0))
+    )
+      this.closeFloat();
   }
 
   /** The status bar: the current window's state and its file's language, indent, line ends. */
@@ -2188,6 +2916,7 @@ export class EditorController {
       .getLanguages()
       .find((one) => one.id === id);
     const recording = m.engine.recording;
+    const waiting = this.shellWaiting()?.engine.waitingFor;
     return {
       ...status,
       language:
@@ -2198,8 +2927,27 @@ export class EditorController {
       ...(recording === undefined
         ? {}
         : { recording: `Recording @${recording}` }),
+      ...(waiting?.busy === true
+        ? { waiting: `${waiting.server}: ${waiting.what}` }
+        : {}),
       ...(isLargeModel(m.model) ? { largeFile: LARGE_FILE_NOTE } : {}),
+      ...statusCounts(this.diagnosticsOf(m.buffer)),
+      ...this.hosts.status(id),
     };
+  }
+
+  /** A buffer's diagnostics: its servers' joined with the extensions' of its file. */
+  private diagnosticsOf(buffer: BufferNumber): readonly Diagnostic[] {
+    return this.extensionDiagnostics.join(
+      this.hosts.diagnostics(buffer),
+      this.store.state.buffers.get(buffer)?.path,
+    );
+  }
+
+  /** Each model's markers follow its buffer's diagnostics. */
+  private syncMarkers(): void {
+    for (const loaded of this.models.values())
+      this.markers.set(loaded.model, this.diagnosticsOf(loaded.number));
   }
 
   /** A tab of the tab strip pressed: its tab page is current, as `{N}gt` makes it. */

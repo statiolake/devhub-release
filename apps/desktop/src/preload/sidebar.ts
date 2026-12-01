@@ -19,6 +19,7 @@ import {
 import {
 	agentProfilesBridge,
 	appearanceBridge,
+	attachContainer,
 	closeWorkspace,
 	continueAgent,
 	focusSurface,
@@ -47,6 +48,7 @@ const api: SidebarBridge = {
 	openModal,
 	closeWorkspace,
 	continueAgent,
+	attachContainer,
 	openLink,
 	previewLayout,
 	focusSurface,

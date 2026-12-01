@@ -438,7 +438,10 @@ export function containerAttachment(
   };
 }
 
-function sameContainerRef(left: ContainerRef, right: ContainerRef): boolean {
+export function sameContainerRef(
+  left: ContainerRef,
+  right: ContainerRef,
+): boolean {
   switch (left.by) {
     case "name":
       return right.by === "name" && left.name === right.name;
@@ -921,6 +924,11 @@ export const AGENT_FAILURE_CODES = [
    * own — its host could not be opened, or DevHub failed on what it read.
    */
   "conversation_failed",
+  /**
+   * A GUI Agent's idle CLI could not be stopped to free its memory, or a stop
+   * of its CLI left something it started running. The conversation goes on.
+   */
+  "conversation_release_failed",
 ] as const;
 export type AgentFailureCode = (typeof AGENT_FAILURE_CODES)[number];
 

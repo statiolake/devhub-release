@@ -17,7 +17,7 @@ const DESKTOP = fileURLToPath(new URL(".", import.meta.url));
  * The files that wait more than they compute: measured alone, each spends
  * well under half its time on the CPU (ssh 15 s for about 8 s of CPU,
  * controlClient 14 s for 2 s, tmux 11 s for 6 s, headWatcher 9 s for 1 s,
- * hostLink 7 s for 3 s).
+ * hostLink 7 s for 3 s, std's place and watch about 5 s each, mostly asleep).
  */
 const WAITING = [
   "src/main/runtime/ssh.test.ts",
@@ -25,6 +25,9 @@ const WAITING = [
   "test/terminal/tmux.real.test.ts",
   "src/main/shell/headWatcher.test.ts",
   "src/main/agent/conversation/hostLink.test.ts",
+  "src/main/extensionHosts/hosts.real.test.ts",
+  "test/extensionApi/stdPlace.test.ts",
+  "test/extensionApi/stdWatch.test.ts",
 ];
 
 /**

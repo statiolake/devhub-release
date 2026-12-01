@@ -209,6 +209,13 @@ export type ChordEffect =
 			readonly workspaceId: string;
 			readonly managed: boolean;
 	  }
+	/** Choose a container on its machine to attach (`DevHub: Attach Container…`). */
+	| { readonly kind: "attach-container"; readonly workspaceId: string }
+	/** Its toolchain is the machine again (`DevHub: Detach Container`). */
+	| { readonly kind: "detach-container"; readonly workspaceId: string }
+	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
+	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
+	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
 	/** Hand the Agent to the orchestrator, or take it back. */
 	| {
 			readonly kind: "set-agent-managed";
@@ -580,6 +587,29 @@ export function resolveChord(
 				workspaceId: workspace.id,
 				managed: workspace.managed !== true,
 			};
+
+		case "attach_container":
+		case "detach_container":
+		case "reopen_in_container":
+		case "open_container_terminal":
+			// The rule the row menu reads (`workspaceMenuItems`): Scratch and
+			// the Orchestrator row's own have no toolchain of their own.
+			if (
+				!workspace ||
+				workspace.id === snapshot.scratchWorkspaceId ||
+				workspace.id === snapshot.orchestratorWorkspaceId
+			)
+				return undefined;
+			if (commandId === "attach_container") {
+				return { kind: "attach-container", workspaceId: workspace.id };
+			}
+			if (commandId === "reopen_in_container") {
+				return { kind: "reopen-in-container", workspaceId: workspace.id };
+			}
+			if (workspace.container === undefined) return undefined;
+			return commandId === "detach_container"
+				? { kind: "detach-container", workspaceId: workspace.id }
+				: { kind: "open-container-terminal", workspaceId: workspace.id };
 
 		case "reopen_closed":
 		case "open_recently_closed":

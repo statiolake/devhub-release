@@ -19,11 +19,14 @@ import {
   DomainErrorCode,
   surfaceKeyName,
   abbreviateHome,
+  containerAttachment,
   agentPresentation as parseAgentPresentation,
   presentationsFor,
   type AgentFailureCode,
   type AgentProfile,
   type AgentControlState,
+  type ContainerAttachment,
+  type ContainerRef,
   type WorkspaceClose,
   type WorkspaceLocation,
   type CloseInspectionProjection,
@@ -517,6 +520,9 @@ export function snapshotWire(
       ? {}
       : { lastAgentId: workspace.lastAgentId }),
     ...(workspace.managed ? { managed: true as const } : {}),
+    ...(workspace.container === undefined
+      ? {}
+      : { container: workspace.container }),
     ...(workspace.pinned ? { pinned: true as const } : {}),
     ...(workspace.sideTab === "terminal" ? {} : { sideTab: workspace.sideTab }),
     ...(workspace.terminals.status === "idle" &&
@@ -763,6 +769,7 @@ function agentRefusalCode(failure: AgentFailureCode): AppErrorCodeWire {
     case "conversation_not_signed_in":
     case "conversation_refused":
     case "conversation_failed":
+    case "conversation_release_failed":
       // A conversation's failure is a reading a round carries onto its
       // Agent's row, never the refusal of a port call.
       throw new Error(
@@ -840,6 +847,8 @@ export function errorWireAt(
     code === "terminal_launcher_unavailable" ||
     // Pressing the chord again is the retry, and it goes further back.
     code === "closed_not_reopened" ||
+    // The command is the retry, once what the detail names is put right.
+    code === "container_unavailable" ||
     // The link is the person's to open again; trying again here leads to
     // the same nowhere.
     code === "link_unavailable" ||
@@ -1074,6 +1083,49 @@ export class InvalidIntent extends NamedFailure {
 
 function invalid(): never {
   throw new InvalidIntent();
+}
+
+/**
+ * A container attachment off the wire: every field is a string of the right
+ * kind before `containerAttachment` checks what it says (its regexes would
+ * take `undefined` as the name "undefined").
+ */
+function attachmentFromWire(wire: unknown): ContainerAttachment {
+  const text = (value: unknown): string => {
+    if (typeof value !== "string") invalid();
+    return value;
+  };
+  const optional = (value: unknown): string | undefined =>
+    value === undefined ? undefined : text(value);
+  const object = (value: unknown): Record<string, unknown> => {
+    if (typeof value !== "object" || value === null) invalid();
+    return value as Record<string, unknown>;
+  };
+  const attachment = object(wire);
+  const ref = object(attachment["ref"]);
+  let requested: ContainerRef;
+  switch (ref["by"]) {
+    case "name":
+      requested = { by: "name", name: text(ref["name"]) };
+      break;
+    case "compose":
+      requested = {
+        by: "compose",
+        project: text(ref["project"]),
+        service: text(ref["service"]),
+      };
+      break;
+    case "devcontainer":
+      requested = { by: "devcontainer", configFile: text(ref["configFile"]) };
+      break;
+    default:
+      return invalid();
+  }
+  return containerAttachment({
+    ref: requested,
+    user: optional(attachment["user"]),
+    startedId: optional(attachment["startedId"]),
+  });
 }
 
 function tryParse<T>(parse: () => T): T {
@@ -1318,6 +1370,17 @@ export function intentFromWire(wire: AppIntentWire): UserIntent {
         agentId: tryParse(() => parseAgentId(wire.agentId)),
         managed: wire.managed,
       };
+    case "set_workspace_container": {
+      const workspaceId = tryParse(() => parseWorkspaceId(wire.workspaceId));
+      if (wire.container === undefined) {
+        return { type: "set_workspace_container", workspaceId };
+      }
+      return {
+        type: "set_workspace_container",
+        workspaceId,
+        container: tryParse(() => attachmentFromWire(wire.container)),
+      };
+    }
     case "set_workspace_managed":
       if (typeof wire.managed !== "boolean") invalid();
       return {

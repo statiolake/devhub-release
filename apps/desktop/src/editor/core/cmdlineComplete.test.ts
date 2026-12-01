@@ -2,11 +2,13 @@
 
 import { describe, expect, it } from "vitest";
 import { builtinRegistry } from "./builtins";
+import { defineEx } from "./registry";
 import { cmdlineKey, openCmdline, type CmdlineEnv } from "./cmdline";
 import {
   candidatesAt,
   completer,
   completionSite,
+  extensionNeeded,
   listingNeeded,
   menuFor,
   type CompletionHolder,
@@ -34,6 +36,14 @@ const source: CompletionSource = {
     { number: 2, name: "README.md" },
   ],
   listing: (directory) => listings[directory],
+  extension: (command, before) =>
+    command === "Docker"
+      ? before.length === 0
+        ? ["logs", "stop"]
+        : before[0] === "stop"
+          ? ["api", "db"]
+          : undefined
+      : undefined,
 };
 
 function line(shown: string) {
@@ -235,5 +245,36 @@ describe("the menu", () => {
     const m = menuFor(l.state, l.holder.session, source);
     expect(m?.selected).toBe(1);
     expect(m?.candidates).toHaveLength(3);
+  });
+
+  it("completes an extension's subcommands and then its part's words", () => {
+    const withDocker = registry.with([
+      defineEx({
+        name: "Docker",
+        args: "raw",
+        complete: "extension",
+        run() {},
+      }),
+    ]);
+    const at = (shown: string) => {
+      const caret = shown.indexOf("|");
+      const text = shown.replace("|", "");
+      return completionSite(text, caret, withDocker);
+    };
+    const first = at("Docker st|");
+    expect(first).toMatchObject({
+      kind: "extension",
+      command: "Docker",
+      before: [],
+      typed: "st",
+    });
+    expect(extensionNeeded(first)).toEqual({ command: "Docker", before: [] });
+    expect(candidatesAt(first!, source).map((c) => c.text)).toEqual(["stop"]);
+    const second = at("Docker stop |");
+    expect(second).toMatchObject({ before: ["stop"], typed: "" });
+    expect(candidatesAt(second!, source).map((c) => c.text)).toEqual([
+      "api",
+      "db",
+    ]);
   });
 });

@@ -378,6 +378,20 @@ describe("a pane's copy mode scrolling", () => {
     ]);
   });
 
+  it("leaving it slides down past the lines output added meanwhile", () => {
+    // The mode's copy stood still at its history (100) while the live one
+    // grew by 20: the live screen is 2 + 20 rows down. Slid by 2, the
+    // picture that came was 20 rows off it, and snapped.
+    const view = newControlView({ foreground: 0xffffff, background: 0 });
+    applyControl(view, copy(0));
+    applyControl(view, copy(2));
+    applyControl(view, frame(true));
+    applyControl(view, { kind: "copy-mode-closed", pane: 1, history: 120 });
+    expect([...applyControl(view, frame(true)).scrolled]).toEqual([
+      [gridOf(1), 22],
+    ]);
+  });
+
   it("leaving it keeps the mode's view until the live screen's picture comes", () => {
     const view = newControlView({ foreground: 0xffffff, background: 0 });
     applyControl(view, copy(0));

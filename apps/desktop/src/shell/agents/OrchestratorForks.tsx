@@ -42,7 +42,7 @@ const MARK: Readonly<Record<OrchestratorForkWire["state"], WorkState>> = {
 export function forkWords(fork: OrchestratorForkWire): string {
   switch (fork.state) {
     case "queued":
-      return "Queued";
+      return fork.held === undefined ? "Queued" : `Queued: ${fork.held}`;
     case "starting":
       return "Starting";
     case "working":
@@ -53,7 +53,7 @@ export function forkWords(fork: OrchestratorForkWire): string {
       return fork.dropped === true
         ? `Cancelled: ${fork.failure ?? ""}`
         : fork.routed === true
-          ? `Failed (handed to the orchestrator): ${fork.failure ?? ""}`
+          ? `Failed (handed to the main leader): ${fork.failure ?? ""}`
           : `Failed: ${fork.failure ?? ""}`;
   }
 }
@@ -71,7 +71,7 @@ export function forkSentence(forks: readonly OrchestratorForkWire[]): string {
     (one) => one.state === "failed" && one.routed !== true,
   ).length;
   const parts = [
-    working === 1 ? "1 fork working" : `${String(working)} forks working`,
+    working === 1 ? "1 leader working" : `${String(working)} leaders working`,
   ];
   if (queued > 0) parts.push(`${String(queued)} queued`);
   if (failed > 0) parts.push(`${String(failed)} failed`);
@@ -119,7 +119,7 @@ export function ForkGroup({
           className="conversation-background-toggle"
           aria-expanded={shown}
           aria-controls={list}
-          aria-label={`Forks: ${sentence}`}
+          aria-label={`Leaders: ${sentence}`}
           onClick={() => setFolded((was) => !was)}
         >
           {shown ? <ChevronDownIcon /> : <ChevronRightIcon />}
@@ -141,7 +141,7 @@ export function ForkGroup({
         <ul
           id={list}
           className="conversation-background-list"
-          aria-label="Forks of the orchestrator"
+          aria-label="Leaders handling deliveries"
         >
           {forks.map((fork) => (
             <li key={fork.key} className="conversation-background-task">
@@ -293,10 +293,10 @@ function RouteButton({ onRoute }: { readonly onRoute: () => void }) {
     <button
       type="button"
       className="orchestrator-fork-route"
-      title="Send what this fork was handling to the orchestrator itself, now"
+      title="Send what this leader was handling to the main leader, now"
       onClick={onRoute}
     >
-      オーケストレーターに渡す
+      メインリーダーに渡す
     </button>
   );
 }
@@ -318,7 +318,7 @@ export function ForkPaneHeader({
     <div
       className="orchestrator-fork-header"
       role="group"
-      aria-label="Fork of the orchestrator"
+      aria-label="Leader handling a delivery"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -329,14 +329,14 @@ export function ForkPaneHeader({
       <button
         type="button"
         className="orchestrator-fork-back"
-        aria-label="Back to the orchestrator"
-        title="Back to the orchestrator (Escape)"
+        aria-label="Back to the main leader"
+        title="Back to the main leader (Escape)"
         // The header is where the keys are once a fork is opened.
         autoFocus
         onClick={back}
       >
         <ArrowLeftIcon />
-        <span>Orchestrator</span>
+        <span>Main leader</span>
       </button>
       {fork === undefined ? null : (
         <>

@@ -23,6 +23,7 @@
  */
 
 import type { Key } from "../../core/types";
+import { withBuffer, type Session } from "../../session/model";
 
 export interface TreeEntry {
   readonly name: string;
@@ -103,6 +104,23 @@ export function isWithin(path: string, directory: string): boolean {
     path === directory ||
     path.startsWith(directory === "/" ? "/" : `${directory}/`)
   );
+}
+
+/** `session` after a rename of `from` to `to`: every buffer at or under `from` is at or under `to` (the same session when none is). */
+export function movedBuffers(
+  session: Session,
+  from: string,
+  to: string,
+): Session {
+  let moved = session;
+  for (const entry of session.buffers.values()) {
+    if (entry.path === undefined || !isWithin(entry.path, from)) continue;
+    moved = withBuffer(moved, {
+      ...entry,
+      path: to + entry.path.slice(from.length),
+    });
+  }
+  return moved;
 }
 
 const collator = new Intl.Collator(undefined, {

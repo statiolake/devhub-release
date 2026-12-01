@@ -30,6 +30,7 @@ describe("what the devhub command sends", () => {
 				"open",
 				"ping",
 				"tell",
+				"toolchain",
 				"version",
 				"wait-ended",
 			].sort(),

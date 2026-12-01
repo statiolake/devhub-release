@@ -132,6 +132,8 @@ import {
   TokenList,
   WideRow,
 } from "./controls";
+import { ExtensionsGroup } from "./ExtensionsGroup";
+import type { ExtensionsSettingsApi } from "../ipc/extensions";
 import {
   argumentProblem,
   choiceOf,
@@ -467,6 +469,24 @@ export function GeneralSection({
               update({
                 ...config,
                 agents: { ...config.agents, autoCompactLeadSeconds },
+              });
+            }}
+          />
+        </Row>
+        <Row
+          label="Stop idle CLI after"
+          help="When a GUI agent has sat this long with nothing going on, its CLI and everything it started are stopped to free their memory. The conversation stays, and your next message starts the CLI again on the same session. An agent waiting on your answer or running something in the background is left running. 0 never stops it. Default 3,600 (an hour)."
+        >
+          <NumberField
+            label="Stop idle CLI after"
+            value={config.agents.sleepIdleAfterSeconds}
+            min={0}
+            max={Number.MAX_SAFE_INTEGER}
+            unit="s"
+            onCommit={(sleepIdleAfterSeconds) => {
+              update({
+                ...config,
+                agents: { ...config.agents, sleepIdleAfterSeconds },
               });
             }}
           />
@@ -3034,5 +3054,60 @@ function CliStartRows({
         )}
       </Row>
     </>
+  );
+}
+
+// ------------------------------------------------------------------ editor
+
+/**
+ * The Editor's language servers and the extensions, as `settings.toml` has
+ * them. A server and an extension's pin are written in the file (their
+ * tables are the whole of their settings, and a shell command line does not
+ * become a form); what the window adds is what is there, and an extension's
+ * switch.
+ */
+export function EditorSection({
+  config,
+  update,
+  onReset,
+  extensions,
+}: {
+  readonly config: SettingsConfig;
+  readonly update: Update;
+  readonly onReset?: () => void;
+  readonly extensions?: ExtensionsSettingsApi;
+}) {
+  const servers = Object.entries(config.editor.languageServers);
+  return (
+    <Form reset={<ResetLink what="editor settings" onReset={onReset} />}>
+      <Group
+        heading="Language servers"
+        note="Programs the Editor starts for a language, as [editor.language_servers.<name>] in settings.toml. A change takes effect at the next host start."
+      >
+        {servers.length === 0 ? (
+          <Row label="None">
+            <span className="mac-caption">
+              No language server is set up. DevHub has none of its own.
+            </span>
+          </Row>
+        ) : (
+          servers.map(([name, server]) => (
+            <Row
+              key={name}
+              label={name}
+              help={`Languages: ${server.languages.join(", ")}.${
+                server.rootMarkers.length === 0
+                  ? ""
+                  : ` Root: nearest ${server.rootMarkers.join(", ")}.`
+              }`}
+            >
+              <code>{server.command.join(" ")}</code>
+            </Row>
+          ))
+        )}
+      </Group>
+
+      <ExtensionsGroup config={config} update={update} api={extensions} />
+    </Form>
   );
 }

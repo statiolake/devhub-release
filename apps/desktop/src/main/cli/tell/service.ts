@@ -17,6 +17,7 @@ import {
 	sureLine,
 } from "./confirmations.js";
 import type { SecretStore } from "../../secrets/secretStore.js";
+import type { ExtensionStatusWire } from "../../../ipc/extensions.js";
 import { readFile } from "node:fs/promises";
 import {
 	parseGitHubItemUrl,
@@ -87,11 +88,7 @@ import {
 	itemLinkKey,
 	startRefusal,
 } from "../../orchestrator/invariant.js";
-import {
-	breachWords,
-	shortId as shortAgent,
-	type Breach,
-} from "../../orchestrator/events.js";
+import { breachWords, type Breach } from "../../orchestrator/events.js";
 import type {
 	StatusItem,
 	SubjectStatus,
@@ -655,6 +652,12 @@ export interface TellPorts {
 	usage(): UsageReport;
 	/** DevHub's secret store (`main/secrets/secretStore.ts`); absent: none here. */
 	readonly secrets?: Pick<SecretStore, "label" | "set" | "list" | "delete">;
+	/** The extensions (`main/extensions/service.ts`); absent: none here. */
+	readonly extensions?: {
+		status(refresh: boolean): Promise<readonly ExtensionStatusWire[]>;
+		/** Whether the lock held one; the broker is told. */
+		forget(repository: string): boolean;
+	};
 	/**
 	 * A secret was stored or deleted: whatever reads a key from the store
 	 * (the key probe, the API spend, the Usage readout, Settings) looks again
@@ -1910,6 +1913,10 @@ export class TellService {
 			case "secrets-list":
 			case "secrets-delete":
 				return this.secrets(command, caller);
+			case "extensions-list":
+			case "extensions-update":
+			case "extensions-forget":
+				return this.extensions(command, caller);
 			case "run":
 				return this.runCommand(command.command);
 			case "focus":
@@ -2358,11 +2365,11 @@ export class TellService {
 				return {
 					message:
 						forks.length === 0
-							? "No forks: nothing waits, runs or ended lately."
+							? "No leaders on a delivery: nothing waits, runs or ended lately."
 							: forks
 									.map(
 										(one) =>
-											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the orchestrator has it)" : ""}`}`,
+											`${one.key} ${one.state}${one.person === true ? " (the person's words)" : ""}${one.model === undefined ? "" : ` (model ${one.model})`} ${one.label}${one.held === undefined ? "" : ` — waiting: ${one.held}`}${one.failure === undefined ? "" : ` — ${one.failure}${one.dropped === true ? " (dropped)" : one.routed === true ? " (the main leader has it)" : ""}`}`,
 									)
 									.join("\n"),
 					data: { forks },
@@ -3192,14 +3199,14 @@ export class TellService {
 		task: number | undefined,
 		cause: string | undefined,
 	): TellAnswer {
-		// By cause, every state unless one is named: which deliveries raise questions.
+		// Every one DevHub keeps unless a state is named: open, waiting
+		// behind another, and a worker's still with the leader (screening) —
+		// that one is on no board yet, so a list that left it out hid it.
 		const all = this.ports.orchestrator
 			.escalations()
 			.filter(
 				(one) =>
-					(state === undefined
-						? cause !== undefined || one.state === "open"
-						: one.state === state) &&
+					(state === undefined || one.state === state) &&
 					(task === undefined || one.taskId === task) &&
 					(cause === undefined ||
 						(one.cause?.kinds ?? ["unknown"]).includes(cause)),
@@ -3208,7 +3215,7 @@ export class TellService {
 		return {
 			message:
 				all.length === 0
-					? `No ${state ?? (cause === undefined ? "open" : "")} escalations${cause === undefined ? "" : ` raised in ${cause}`}.`.replace(
+					? `No ${state ?? ""} escalations${cause === undefined ? "" : ` raised in ${cause}`}.`.replace(
 							"No  ",
 							"No ",
 						)
@@ -6111,6 +6118,58 @@ export class TellService {
 		}
 	}
 
+	/** `extensions list|update|forget`: the person's trust decisions are not an Agent's. */
+	private async extensions(
+		command: Extract<
+			TellCommand,
+			{ verb: "extensions-list" | "extensions-update" | "extensions-forget" }
+		>,
+		caller: TellCaller | undefined,
+	): Promise<TellAnswer> {
+		const extensions = this.ports.extensions;
+		if (extensions === undefined)
+			throw new Error("this DevHub has no extensions.");
+		if (command.verb === "extensions-forget") {
+			if (caller?.agentId !== undefined)
+				throw new Error(
+					"forgetting an extension is the person's: an Agent cannot change what DevHub trusts.",
+				);
+			const forgotten = extensions.forget(command.repository);
+			return {
+				message: forgotten
+					? `${command.repository} is forgotten: its approval and pinned bytes are gone, and the next install asks again.`
+					: `The lock holds no ${command.repository}.`,
+				data: { repository: command.repository, forgotten },
+			};
+		}
+		const rows = await extensions.status(command.verb === "extensions-update");
+		return {
+			message:
+				rows.length === 0
+					? "No extensions."
+					: rows
+							.map((row) =>
+								[
+									row.repository,
+									row.version,
+									row.state,
+									row.enabled ? "enabled" : "disabled",
+									row.available === undefined
+										? undefined
+										: `${row.available} available`,
+									row.updateError === undefined
+										? undefined
+										: `update check failed: ${row.updateError}`,
+									...row.problems,
+								]
+									.filter((part) => part !== undefined)
+									.join("  "),
+							)
+							.join("\n"),
+			data: { extensions: rows },
+		};
+	}
+
 	private listCommands(): TellAnswer {
 		const commands = this.ports.commands();
 		return {
@@ -6689,6 +6748,10 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	close_workspace: "Close a workspace in DevHub.",
 	restart_agent: "Use 'agent restart <a>'.",
 	open_recently_closed: "Use 'run reopen_closed' for the newest one.",
+	attach_container: "Choose the container in DevHub.",
+	detach_container: "Detach the container in DevHub.",
+	reopen_in_container: "Reopen the workspace in its dev container in DevHub.",
+	open_container_terminal: "Open the container's terminal in DevHub.",
 	preview_color_theme: "Choose a theme in DevHub.",
 	show_chord_help: "Run 'commands' for the list.",
 	open_command_palette: "Run 'commands' and 'run <command-id>'.",
@@ -7678,9 +7741,7 @@ function escalationLines(one: EscalationWire): string[] {
 		...(one.answer === undefined
 			? []
 			: [
-					one.answer.direct === undefined
-						? `--- the person's answer, ${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`
-						: `--- settled by the person directly, ${new Date(one.answer.at).toISOString()}: what they told agent=${shortAgent(one.answer.direct.agentId)}${one.answer.direct.note === undefined ? "" : ` (${one.answer.direct.note})`}`,
+					`--- the person's answer, ${new Date(one.answer.at).toISOString()}${one.answer.option === undefined ? "" : ` (option ${JSON.stringify(one.answer.option)})`}`,
 					one.answer.markdown,
 				]),
 		...(one.withdrawn === undefined

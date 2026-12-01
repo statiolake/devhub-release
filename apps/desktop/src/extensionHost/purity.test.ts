@@ -1,0 +1,178 @@
+/**
+ * The extension host imports neither `electron` nor `main/`
+ * (`docs/editor-extensions.md`, "Hosts and the one RPC"): the same file runs
+ * under Electron as Node here and under a plain delivered Node on a host or
+ * in a container, where neither exists.
+ *
+ * Two checks: every import specifier of `src/extensionHost/` (relative ones
+ * only into it, into the pure `ipc/` modules it shares and into the one
+ * named `main/` module below; `node:` built-ins allowed; tests may import
+ * `vitest`), and the bundle itself, which must hold no `electron` and no
+ * module but those.
+ *
+ * The `main/` module is LS1's: the LSP client maps paths through the
+ * `PathMap` (CW1's), one fact in one place. It may import nothing but
+ * `node:`.
+ *
+ * The packages are the LSP's wire and types, Microsoft's official ones (the
+ * master's decision 14): `vscode-jsonrpc` and
+ * `vscode-languageserver-protocol`, with `vscode-languageserver-types`, the
+ * protocol's own dependency, in the bundle beside them. No other.
+ */
+
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+const SRC = fileURLToPath(new URL("..", import.meta.url));
+const HOST = join(SRC, "extensionHost");
+/**
+ * The modules the host shares: pure, with no `node:` import. The manifest's
+ * module (the broker checks capabilities with it, XT3) brings the chord
+ * grammar it validates `side` chords with.
+ */
+const SHARED = [
+  "ipc/extensionHost.ts",
+  "ipc/frames.ts",
+  "ipc/extensionBroker.ts",
+  "ipc/extensionManifest.ts",
+  "model/chordKeys.ts",
+  "model/keyNotation.ts",
+].map((file) => join(SRC, file));
+/**
+ * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
+ * a part's process is given at run time (`parts/runner.ts`).
+ */
+const API_PACKAGE = resolve(SRC, "..", "..", "..", "packages", "extension-api");
+
+/** The packages the host may import (decision 14), and their `/node` entries. */
+const PACKAGES = new Set([
+  "vscode-jsonrpc/node",
+  "vscode-languageserver-protocol/node",
+]);
+
+/** `main/` modules the host may import: pure, importing nothing but `node:`. */
+const MAIN_PURE = ["main/runtime/pathMap.ts"].map((file) => join(SRC, file));
+
+function sources(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return sources(path);
+    return entry.name.endsWith(".ts") ? [path] : [];
+  });
+}
+
+function imports(file: string): string[] {
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(file, "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier !== undefined &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      found.push(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) &&
+          node.expression.text === "require")) &&
+      node.arguments[0] !== undefined &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      found.push(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+function badImport(file: string, specifier: string): string | undefined {
+  const test = file.endsWith(".test.ts");
+  if (test && specifier === "../../scripts/build-extension-host.mjs") {
+    return undefined;
+  }
+  if (specifier.startsWith(".")) {
+    const target = resolve(dirname(file), specifier).replace(/\.js$/u, ".ts");
+    if (
+      target.startsWith(HOST + "/") ||
+      SHARED.includes(target) ||
+      MAIN_PURE.includes(target) ||
+      (target.startsWith(API_PACKAGE + "/") && !SHARED.includes(file))
+    )
+      return undefined;
+    return `imports ${specifier}, outside src/extensionHost, @devhub/api and the shared modules`;
+  }
+  if (MAIN_PURE.includes(file)) {
+    return specifier.startsWith("node:")
+      ? undefined
+      : `imports ${specifier}: the host's main/ modules import only node:`;
+  }
+  if (specifier.startsWith("node:")) {
+    return SHARED.includes(file)
+      ? `imports ${specifier}: the shared ipc modules are pure`
+      : undefined;
+  }
+  if (test && (specifier === "vitest" || specifier === "typescript")) {
+    return undefined;
+  }
+  if (PACKAGES.has(specifier) && !SHARED.includes(file)) return undefined;
+  return `imports ${specifier}: the host imports no package but the LSP's wire and types`;
+}
+
+describe("the extension host's purity", () => {
+  it("imports nothing but itself, the shared ipc modules and Node", () => {
+    const bad = [...sources(HOST), ...SHARED, ...MAIN_PURE].flatMap((file) =>
+      imports(file).flatMap((specifier) => {
+        const why = badImport(file, specifier);
+        return why === undefined ? [] : [`${relative(SRC, file)} ${why}`];
+      }),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("bundles to one file holding no electron and no module but those", async () => {
+    const { buildExtensionHost } = (await import(
+      // @ts-expect-error: a script, with no types.
+      "../../scripts/build-extension-host.mjs"
+    )) as { buildExtensionHost: (outDir: string) => Promise<string> };
+    const out = mkdtempSync(join(tmpdir(), "devhub-host-bundle-"));
+    try {
+      const bundle = readFileSync(await buildExtensionHost(out), "utf8");
+      expect(bundle).not.toMatch(/require\(["']electron["']\)/u);
+      // esbuild heads each module it bundled with its path.
+      const modules = [...bundle.matchAll(/^\/\/ (src\/\S+)$/gmu)].map(
+        (match) => match[1],
+      );
+      expect(modules.length).toBeGreaterThan(0);
+      const packages = new Set(
+        [
+          ...bundle.matchAll(
+            /^\/\/ \S*node_modules\/\.pnpm\/[^/]+\/node_modules\/([^/]+)\//gmu,
+          ),
+        ].map((match) => match[1]),
+      );
+      expect([...packages].sort()).toEqual([
+        "vscode-jsonrpc",
+        "vscode-languageserver-protocol",
+        "vscode-languageserver-types",
+      ]);
+      for (const module of modules) {
+        expect(module).toMatch(
+          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest)\.ts$|model\/(?:chordKeys|keyNotation)\.ts$|main\/runtime\/pathMap\.ts$)/u,
+        );
+      }
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+});

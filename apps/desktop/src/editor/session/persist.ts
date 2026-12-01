@@ -19,6 +19,7 @@ import {
   type BufferEntry,
   type BufferNumber,
   type ListContent,
+  type PageContent,
   type Effect,
   type Session,
   type Step,
@@ -36,6 +37,7 @@ interface StoredBuffer {
   readonly listed: boolean;
   readonly lastCursor?: Pos;
   readonly list?: ListContent;
+  readonly page?: PageContent;
 }
 
 interface StoredWindow {
@@ -65,6 +67,7 @@ export function serializeSession(session: Session): string {
       listed: b.listed,
       ...(b.lastCursor ? { lastCursor: b.lastCursor } : {}),
       ...(b.list ? { list: b.list } : {}),
+      ...(b.page ? { page: b.page } : {}),
     }));
   const windows: StoredWindow[] = [...session.windows.values()].map((w) => ({
     id: w.id,
@@ -117,6 +120,16 @@ function asList(v: unknown): ListContent | undefined {
     text: v.text,
     ...(isNumber(v.from) ? { from: v.from } : {}),
   };
+}
+
+function asPage(v: unknown): PageContent | undefined {
+  if (
+    !isObject(v) ||
+    typeof v.extension !== "string" ||
+    typeof v.title !== "string"
+  )
+    return undefined;
+  return { extension: v.extension, title: v.title };
 }
 
 function asPlaces(v: unknown): CursorPlaces | undefined {
@@ -207,6 +220,8 @@ export function parseSession(raw: string | undefined, root: string): Step {
     }
     const list = kind === "list" ? asList(b.list) : undefined;
     if (kind === "list" && list === undefined) continue;
+    const page = kind === "page" ? asPage(b.page) : undefined;
+    if (kind === "page" && page === undefined) continue;
     if (
       kind === "file" &&
       (typeof b.path !== "string" || !b.path.startsWith("/"))
@@ -223,6 +238,7 @@ export function parseSession(raw: string | undefined, root: string): Step {
       modified: false,
       ...(lastCursor ? { lastCursor } : {}),
       ...(list ? { list, readOnly: true } : {}),
+      ...(page ? { page, readOnly: true } : {}),
     });
   }
   const windows = new Map<WindowId, Win>();

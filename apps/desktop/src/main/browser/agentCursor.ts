@@ -140,6 +140,18 @@ export class AgentCursor {
 	 * tab: a view in the main window would take the presses meant for the
 	 * page, and a view cannot let them through; a window can
 	 * (`setIgnoreMouseEvents`).
+	 *
+	 * **Shown only while DevHub's window has the focus, then kept shown.**
+	 * Showing a child window is never inactive on macOS: Electron's
+	 * `showInactive` reattaches it to its parent and orders it
+	 * `orderFrontRegardless`, over every other app's windows — DevHub's
+	 * window with it — whatever the person was using. An Agent drives while
+	 * the person is elsewhere, so the window is shown (`reveal`) only while
+	 * its parent is focused, or when the parent next is, and from then on it
+	 * stays: what goes and comes with the Agent is what it draws (`shown`),
+	 * never the window. Hiding it between gestures would make each next
+	 * gesture a raise, or leave the cursor out of sight exactly while the
+	 * person watches from another app.
 	 */
 	private view: Electron.BrowserWindow | undefined;
 	private parentMoved: (() => void) | undefined;
@@ -218,16 +230,30 @@ export class AgentCursor {
 			this.state.cursor !== undefined &&
 			this.driving(this.tab);
 		if (!shown) {
+			// The window stays (`view`): only what it draws goes.
 			this.stopFollowing();
-			this.hideView();
 			if (this.state.shown) this.render({ ...this.state, shown: false });
 			return;
 		}
 		const { window } = this.placed!;
 		const view = this.ensureView(window);
 		this.position();
-		if (!view.isVisible()) view.showInactive();
+		this.reveal(view, window);
 		if (!this.state.shown) this.render({ ...this.state, shown: true });
+	}
+
+	/**
+	 * Put the overlay's window on screen — only while its parent has the
+	 * focus, since showing it brings DevHub over the app the person is in
+	 * (`view`). Otherwise the parent's next `focus` does it (`ensureView`).
+	 */
+	private reveal(
+		view: Electron.BrowserWindow,
+		parent: Electron.BaseWindow,
+	): void {
+		if (view.isDestroyed() || view.isVisible()) return;
+		if (!parent.isFocused()) return;
+		view.showInactive();
 	}
 
 	dispose(): void {
@@ -454,20 +480,21 @@ export class AgentCursor {
 		);
 		view.webContents.on("did-finish-load", () => this.render(this.state));
 		const follow = () => this.position();
+		// The person came to DevHub: the overlay may be shown now without
+		// raising anything (`view`), if there is something to draw.
+		const focused = () => {
+			if (this.state.shown) this.reveal(view, parent);
+		};
 		parent.on("move", follow);
 		parent.on("resize", follow);
+		parent.on("focus", focused);
 		this.parentMoved = () => {
 			parent.off("move", follow);
 			parent.off("resize", follow);
+			parent.off("focus", focused);
 		};
 		this.view = view;
 		return view;
-	}
-
-	private hideView(): void {
-		const view = this.view;
-		if (view === undefined || view.isDestroyed()) return;
-		view.hide();
 	}
 
 	private render(state: CursorState): void {

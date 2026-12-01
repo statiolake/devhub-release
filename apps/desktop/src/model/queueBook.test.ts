@@ -92,6 +92,25 @@ describe("the queue book", () => {
     expect(admitOf(book, 5, true).ok).toBe(true);
   });
 
+  // The master: saving, "0/2 of 3" — two slots free, three starts queued,
+  // nothing ran, and nothing said why. The free slots were the turn of
+  // tasks ahead in the plan order that nobody was starting.
+  it("says which tasks hold the turn when a queued start is not admitted", () => {
+    const book = queueBookOf({
+      limit: 2,
+      tasks: [
+        task(5, { eventOrder: 1 }),
+        task(7, { eventOrder: 2 }),
+        task(9, { queuedStart: true }),
+      ],
+    });
+    expect(book.free).toBe(2);
+    expect(admitOf(book, 9, false)).toEqual({
+      ok: false,
+      why: "not its turn in the run queue: the free slots are for %5, %7 (処理中 0/2)",
+    });
+  });
+
   it("gives one free slot to one start: the second asked together sees it taken", () => {
     const first = queueBookOf({ limit: 1, tasks: [task(1), task(2)] });
     expect(admitOf(first, 1, false).ok).toBe(true);

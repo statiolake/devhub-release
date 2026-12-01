@@ -6,7 +6,7 @@
  * port main handed it.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
 	TERMINAL_CHANNELS,
@@ -23,7 +23,7 @@ import {
 	type HostedPage,
 	type PtyHostProcess,
 } from "./client.js";
-import type { ControlProcess } from "./control/controlClient.js";
+import { ControlClient, type ControlProcess } from "./control/controlClient.js";
 import { PtyHost, type HostPort } from "./host.js";
 import type { FromPtyHost, PtyHostToPage, ToPtyHost } from "./protocol.js";
 import type { LibGhosttyVt } from "./vt/libghosttyVt.js";
@@ -136,7 +136,9 @@ const TARGET = workspaceTarget(
 	"/ws",
 );
 
-function world() {
+function world({
+	loadVt = () => Promise.resolve({} as LibGhosttyVt),
+}: { loadVt?: () => Promise<LibGhosttyVt> } = {}) {
 	const children: FakeChild[] = [];
 	const hosts: { host: PtyHost; crash: (code?: number) => void }[] = [];
 	const killed: number[] = [];
@@ -159,7 +161,7 @@ function world() {
 				return child;
 			},
 			// No pane is made in these cases: the engine is never asked.
-			loadVt: () => Promise.resolve({} as LibGhosttyVt),
+			loadVt,
 		});
 		const index = hosts.length;
 		hosts.push({
@@ -508,6 +510,52 @@ describe("the pool: one client per session, whatever is on screen", () => {
 		await w.warm("local ws");
 		expect(w.children).toHaveLength(1);
 	});
+
+	// At DevHub's start main warms the Workspace's client while its page
+	// attaches; both can wait on the engine's first load. The client the
+	// page is bound to then has to be drawn on it, at its size: one left
+	// unshown posts its layout (the window strip) and never a picture.
+	for (const first of ["warm", "attach"] as const) {
+		it(`draws a client warmed while its page attached (${first} first) on the page, at the page's size`, async () => {
+			let loaded: (vt: LibGhosttyVt) => void = () => undefined;
+			const w = world({
+				loadVt: () =>
+					new Promise((resolve) => {
+						loaded = resolve;
+					}),
+			});
+			const receive = vi.spyOn(ControlClient.prototype, "receive");
+			/**
+			 * Whether the client is drawn on its page now: the last it was
+			 * told, and drawn from its start when it was told nothing.
+			 */
+			const shown = () =>
+				receive.mock.calls
+					.map(([message]) => message)
+					.filter((message) => message.kind === "visible")
+					.at(-1)?.visible ?? true;
+			try {
+				const page = new FakePage(1);
+				const both =
+					first === "warm"
+						? [w.warm("local ws"), w.attach(page, "c1", "/tmux", "local ws")]
+						: [w.attach(page, "c1", "/tmux", "local ws"), w.warm("local ws")];
+				await settle();
+				// Both are waiting on the engine: no client is started yet.
+				expect(w.children).toHaveLength(0);
+				loaded({} as LibGhosttyVt);
+				await Promise.all(both);
+				await settle();
+				expect(w.children).toHaveLength(1);
+				expect(shown()).toBe(true);
+				expect(w.children[0]!.written.at(-1)).toMatch(
+					/refresh-client -C 80x24/u,
+				);
+			} finally {
+				receive.mockRestore();
+			}
+		});
+	}
 
 	it("moves the client to a second page on the same surface, and tells the first", async () => {
 		// One attachment per surface, as before the pool (`replaceSurface`):

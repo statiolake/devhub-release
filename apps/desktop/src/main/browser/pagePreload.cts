@@ -12,7 +12,10 @@
  * site in every Workspace. A zoom the person makes later is told on the
  * same channel. It sends nothing else, and DevHub answers this channel on
  * the tab's own `webContents.ipc` only: no other channel of DevHub's is
- * heard from a browser page.
+ * heard from a browser page — every one is behind `pageIpc` (`../pageIpc.ts`),
+ * which answers DevHub's own pages only. Its world is never an Agent's: the
+ * debugger mux refuses every road into it (`worlds.ts`), because an Agent
+ * paused here once had `ipcRenderer` in scope.
  *
  * CommonJS of its own (`.cts`), with only `electron` to require: a
  * sandboxed preload has no module resolver. Its channel is spelled out

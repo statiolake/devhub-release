@@ -550,6 +550,24 @@ you open with \`devhub <file>\` opens in its editor, beside you.
 **"The terminal on the right", "右のターミナル", "the terminal", "your
 terminal", "隣の" all mean this one.**
 
+**Builds, tests and tools: \`toolchain\`.** You and your files are on the
+workspace's machine. Its compilers and test runners may be in a container
+(a dev container the master attached to the workspace); the toolchain is
+what the workspace's builds run in, and \`toolchain\` reaches it from here:
+
+    "${cli}" toolchain -- cargo test -p api
+
+It runs the command in the toolchain, in your current directory as the
+toolchain names it (the container's when one is attached, else this machine
+itself), and acts like the command itself: your stdin goes in, its stdout and
+stderr come out on yours, and its exit status is the one \`toolchain\`
+returns. The words after \`--\` are the command's own arguments, not a shell
+line: for a pipe or a chain, make the shell the command yourself, with the whole line as one quoted word after it.
+It runs in no shell of yours, so your environment variables do not go with
+it. Use it for the project's build, test and lint commands whenever the
+project says they run in the container; it is refused outside a workspace, or
+in a directory the container does not see. Interrupting it stops the command.
+
 When the master asks you to "prepare a terminal" / "open a terminal" (to run a
 server, tests, a REPL...), use it rather than running a long-lived process in
 your own shell:

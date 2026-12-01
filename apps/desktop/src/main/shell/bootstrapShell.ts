@@ -25,6 +25,7 @@ import {
 	SHELL_ORIGIN,
 } from "./shellPageProtocol.js";
 import { electron } from "../electron.js";
+import { pageIpc } from "../pageIpc.js";
 import {
 	beginQuit,
 	createShellWindow,
@@ -61,6 +62,16 @@ import {
 	titleBarModeOf,
 } from "../../model/config.js";
 import { RunningSettings } from "./runningSettings.js";
+import {
+	loadBundledExtensions,
+	type BundledExtension,
+} from "../extensions/bundled.js";
+import { runGhProgram } from "../extensions/install.js";
+import { localRuntime } from "../runtime/registry.js";
+import { ExtensionApproval } from "../extensions/approval.js";
+import { RunningExtensions } from "../extensions/running.js";
+import { ExtensionLock } from "../extensions/lock.js";
+import { ExtensionService } from "../extensions/service.js";
 import { errorWireAt, withDetail } from "../../model/wire.js";
 import { answerFinderOpens, finderOpen } from "./openFromFinder.js";
 
@@ -221,6 +232,8 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		clipboardWrite: (text, machine) =>
 			controller.clipboardWriteFromCli(text, machine),
 		clipboardRead: (machine) => controller.clipboardReadFromCli(machine),
+		toolchain: (request, connection) =>
+			controller.toolchainFromCli(request, connection),
 		tell: (command, origin, machine, as, context) =>
 			controller.tellFromCli(command, origin, machine, as, context),
 		tellDefaults: (argv, origin, context) =>
@@ -256,7 +269,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		}
 	}
 	registerWebSignInIpc({
-		ipcMain: electron.ipcMain,
+		ipcMain: pageIpc(),
 		settingsPage: settingsWindowContents,
 		state: () => ({
 			config: webConfig,
@@ -331,6 +344,60 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		});
 	});
 
+	const extensionsRoot = join(userDataPath, "extensions");
+	let extensionLock: ExtensionLock | undefined;
+	let bundledExtensions: readonly BundledExtension[] | undefined;
+	const extensionService = new ExtensionService({
+		root: extensionsRoot,
+		lock: () =>
+			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
+		gh: runGhProgram(controller.launchEnvironmentValue()),
+		config: () => settings.config.extensions,
+		bundled: () =>
+			(bundledExtensions ??= loadBundledExtensions(
+				join(APP_ROOT, "out", "extensions"),
+				extensionsRoot,
+			)),
+	});
+	controller.setExtensionService(extensionService);
+	const extensionLog = (line: string): void =>
+		console.warn(`[extensions] ${line}`);
+	const runningExtensions = new RunningExtensions({
+		root: extensionsRoot,
+		lock: () =>
+			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
+		gh: runGhProgram(controller.launchEnvironmentValue()),
+		config: () => settings.config.extensions,
+		bundled: () =>
+			(bundledExtensions ??= loadBundledExtensions(
+				join(APP_ROOT, "out", "extensions"),
+				extensionsRoot,
+			)),
+		approval: new ExtensionApproval({
+			lock: () =>
+				(extensionLock ??= new ExtensionLock(
+					join(extensionsRoot, "lock.json"),
+				)),
+			ask: (request) =>
+				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+		}),
+		localId: localRuntime().id,
+		log: extensionLog,
+	});
+	controller.setRunningExtensions(runningExtensions);
+	// What is configured but not installed at its tag is installed now (the
+	// settings window's Install, at start); the broker hears what came.
+	// A lock or a bundled list that cannot be read is said here and in the
+	// settings window, never at startup as a failure of DevHub's own.
+	void runningExtensions.installConfigured().then(
+		(any) => {
+			if (any) controller.setRunningExtensions(runningExtensions);
+		},
+		(failure: unknown) =>
+			extensionLog(
+				`no configured extension was installed at start: ${failure instanceof Error ? failure.message : String(failure)}`,
+			),
+	);
 	installSettingsWindow({
 		settings,
 		logDirectory: logDirectoryFor(userDataPath),
@@ -351,6 +418,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		changeSocket: (name) => controller.changeTerminalSocket(name),
 		quietLaneOptions: () => controller.quietLaneOptions(),
 		trust: controller.trustSettings(),
+		extensions: extensionService,
 		themes: themeSettings({
 			theme: shellTheme,
 			preview: () => {

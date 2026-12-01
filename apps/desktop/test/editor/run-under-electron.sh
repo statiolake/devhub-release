@@ -17,6 +17,14 @@ fi
 "$APP_DIR/node_modules/.bin/tsgo" -p "$TEST_DIR/tsconfig.json"
 (cd "$APP_DIR" && node "$TEST_DIR/build-page.mjs")
 
+# The test's scratch, its Electron profile in it, is removed here once
+# Electron and its processes have gone. Removed from inside, just before the
+# exit, it raced Chromium's own late writes to the profile on a loaded
+# machine (ENOTEMPTY), and the run hung on the rejection.
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/devhub-editor-test-XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+export DEVHUB_TEST_SCRATCH="$scratch"
+
 args=()
 # Chromium refuses to run as root with its sandbox on.
 [ "$(id -u)" = 0 ] && args+=(--no-sandbox)

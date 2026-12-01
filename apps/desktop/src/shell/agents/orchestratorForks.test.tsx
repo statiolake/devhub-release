@@ -47,7 +47,7 @@ const done: OrchestratorForkWire = {
   queuedAt: NOW - 200_000,
   startedAt: NOW - 199_000,
   endedAt: NOW - 150_000,
-  summary: "[fork] esc=11: task=3 の担当に承認を渡した",
+  summary: "[リーダー] esc=11: task=3 の担当に承認を渡した",
 };
 const failed: OrchestratorForkWire = {
   key: "fork-3",
@@ -85,19 +85,21 @@ describe("the forks line", () => {
 
   it("says how many work, wait and failed, each apart, and starts open", () => {
     expect(forkSentence([working, queued, done, failed])).toBe(
-      "1 fork working · 1 queued · 1 failed",
+      "1 leader working · 1 queued · 1 failed",
     );
     expect(forkSentence([queued, { ...queued, key: "fork-9" }])).toBe(
-      "0 forks working · 2 queued",
+      "0 leaders working · 2 queued",
     );
-    expect(forkSentence([{ ...failed, routed: true }])).toBe("0 forks working");
+    expect(forkSentence([{ ...failed, routed: true }])).toBe(
+      "0 leaders working",
+    );
     draw([done, working, queued, failed]);
     const toggle = screen.getByRole("button", {
-      name: /^Forks: 1 fork working · 1 queued/u,
+      name: /^Leaders: 1 leader working · 1 queued/u,
     });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(
-      screen.getByRole("list", { name: "Forks of the orchestrator" }),
+      screen.getByRole("list", { name: "Leaders handling deliveries" }),
     ).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -145,7 +147,7 @@ describe("the forks line", () => {
     const { routeFork, openFork } = draw([failed]);
     expect(screen.getByText("Failed: its agent failed")).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "オーケストレーターに渡す" }),
+      screen.getByRole("button", { name: "メインリーダーに渡す" }),
     );
     expect(routeFork).toHaveBeenCalledWith("fork-3");
     // Its row is still there: its transcript says what broke.
@@ -158,9 +160,9 @@ describe("the forks line", () => {
   it("offers nothing more once the orchestrator has it", () => {
     draw([{ ...failed, agentId: undefined, routed: true }]);
     expect(
-      screen.queryByRole("button", { name: "オーケストレーターに渡す" }),
+      screen.queryByRole("button", { name: "メインリーダーに渡す" }),
     ).toBeNull();
-    expect(screen.getByText(/handed to the orchestrator/u)).toBeInTheDocument();
+    expect(screen.getByText(/handed to the main leader/u)).toBeInTheDocument();
   });
 });
 
@@ -169,11 +171,11 @@ describe("a fork's transcript in the pane", () => {
     const back = vi.fn();
     render(<ForkPaneHeader fork={working} back={back} />);
     const button = screen.getByRole("button", {
-      name: "Back to the orchestrator",
+      name: "Back to the main leader",
     });
     expect(button).toHaveFocus();
     expect(
-      screen.getByRole("group", { name: "Fork of the orchestrator" }),
+      screen.getByRole("group", { name: "Leader handling a delivery" }),
     ).toHaveTextContent("⑂ esc=12 の対応");
     fireEvent.keyDown(button, { key: "Escape" });
     expect(back).toHaveBeenCalledTimes(1);

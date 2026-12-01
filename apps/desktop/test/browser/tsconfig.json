@@ -14,6 +14,7 @@
     "../../src/main/browser/cliCommand.ts",
     "../../src/main/browser/session.ts",
     "../../src/main/browser/browserHost.ts",
-    "../../src/main/browser/pagePreload.cts"
+    "../../src/main/browser/pagePreload.cts",
+    "../../src/main/pageIpc.ts"
   ]
 }

@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+/**
+ * A view's keys over a real Monaco under jsdom (XV1, `viewKeys.ts`): an
+ * action handed both numbers of an inline diff's line, a side by side's
+ * side, the composer by `a`, a changing key's beep, the Editor's keys.
+ */
+
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type {
+  ActionItem,
+  DiffViewNode,
+} from "../../../../../../packages/extension-api/devhub";
+import { monacoUnderJsdom } from "../../monaco/jsdom.testing";
+import { monaco } from "../../monaco/load";
+import { editorOptions } from "../../monaco/options";
+import { mergeDiff } from "./diffModel";
+import type { ExtensionPage, PageView } from "./surface";
+import { ViewKeys } from "./viewKeys";
+
+beforeAll(monacoUnderJsdom);
+
+const made: { dispose(): void }[] = [];
+afterEach(() => {
+  for (const one of made.splice(0)) one.dispose();
+});
+
+function editorOf(
+  text: string,
+  options: monaco.editor.IEditorOptions = {},
+): monaco.editor.ICodeEditor {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const model = monaco.editor.createModel(text);
+  const editor = monaco.editor.create(host, {
+    ...editorOptions(model),
+    ...options,
+    model,
+    dimension: { width: 400, height: 200 },
+  });
+  made.push(editor, model);
+  return editor;
+}
+
+/** A page that records what a view hands it. */
+function fakePage(placement: "editor" | "side") {
+  const acted: { name: string; item: ActionItem }[] = [];
+  const helps: unknown[] = [];
+  const views = new Map<string, PageView>();
+  const page = {
+    state: { placement },
+    attachView: (region: string, view: PageView) => {
+      views.set(region, view);
+      return () => views.delete(region);
+    },
+    act: (name: string, item: ActionItem) => acted.push({ name, item }),
+    viewHelp: (choices: unknown) => helps.push(choices),
+    writeClipboard: () => undefined,
+    clickView: () => undefined,
+  } as unknown as ExtensionPage;
+  return { page, acted, helps, views };
+}
+
+const node = (layout: "inline" | "sideBySide"): DiffViewNode => ({
+  type: "diffView",
+  id: "file",
+  layout,
+  old: { text: "a\nb\nc\n" },
+  new: { text: "a\nB\nc\n" },
+  composer: {
+    id: "k",
+    line: 2,
+    side: "new",
+    value: "",
+    change: "draft",
+    submit: { name: "send", label: "Send" },
+    cancel: { name: "drop", label: "Cancel" },
+  },
+  actions: [
+    { name: "comment", label: "Comment", key: "c" },
+    { name: "open", label: "Open", key: "e", overrides: ["e"] },
+    { name: "taken", label: "Taken", key: "w" },
+  ],
+});
+
+describe("a view's keys", () => {
+  it("hands an inline diff's action both numbers, and a visual range", () => {
+    const lines = mergeDiff("a\nb\nc\n", "a\nB\nc\n");
+    const editor = editorOf(lines.map((l) => l.text).join("\n"));
+    const { page, acted } = fakePage("side");
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [{ editor, merged: () => lines }],
+      selectedText: () => "",
+    });
+    keys.update(node("inline"));
+    // Line 2 is the removed `b` (old 2), line 3 the added `B` (new 2).
+    expect(keys.key("j")).toBe("done");
+    expect(keys.key("c")).toBe("done");
+    expect(acted[0]).toEqual({
+      name: "comment",
+      item: {
+        node: "file",
+        view: { cursor: { line: 2, column: 1, old: 2 } },
+      },
+    });
+    keys.key("V");
+    keys.key("j");
+    keys.key("e");
+    expect(acted[1].name).toBe("open");
+    expect(acted[1].item.view?.range).toEqual({
+      start: { line: 2, column: 1, old: 2 },
+      end: { line: 3, column: 1, new: 2 },
+    });
+    expect(keys.refused()).toEqual([
+      "taken (w): w is the view's w; name it in overrides to take it",
+    ]);
+    keys.dispose();
+  });
+
+  it("moves over a view drawn with folding off, as viewParts draws it: no folds", () => {
+    const editor = editorOf("a\nb\nc", { folding: false });
+    const { page } = fakePage("side");
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [{ editor }],
+      selectedText: () => "",
+    });
+    keys.update(node("inline"));
+    expect(keys.key("j")).toBe("done");
+    expect(keys.key("G")).toBe("done");
+    expect(keys.message).toBeUndefined();
+    expect(editor.getPosition()?.lineNumber).toBe(3);
+    keys.dispose();
+  });
+
+  it("enters the composer by a, beeps on a changing key, gives the Editor its keys", () => {
+    const editor = editorOf("a\nb");
+    const { page } = fakePage("editor");
+    let composed = 0;
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [{ editor }],
+      selectedText: () => "",
+      compose: () => {
+        composed += 1;
+      },
+    });
+    keys.update(node("inline"));
+    expect(keys.key("a")).toBe("done");
+    expect(composed).toBe(1);
+    expect(keys.key("x")).toBe("beep");
+    expect(keys.message?.text).toMatch(/^E21: /u);
+    expect(keys.key(":")).toBe("editor");
+    expect(keys.key("<C-w>")).toBe("editor");
+    // `q` is no macro in a view (decision 13: the page's own, unbound here).
+    expect(keys.key("q")).toBe("beep");
+    // `m` waits for its mark: `:` is no mark, and not the Editor's then.
+    expect(keys.key("m")).toBe("done");
+    expect(keys.key(":")).toBe("beep");
+    keys.key("/");
+    expect(keys.line).toBe("/");
+    keys.submitLine("b");
+    expect(keys.line).toBeUndefined();
+    keys.dispose();
+  });
+
+  it("moves between a side by side diff's sides by CTRL-W h and l", () => {
+    const old = editorOf("a\nb\nc");
+    const now = editorOf("a\nB\nc");
+    const { page, acted } = fakePage("side");
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [
+        { editor: old, side: "old" },
+        { editor: now, side: "new" },
+      ],
+      selectedText: () => "",
+    });
+    keys.update(node("sideBySide"));
+    keys.key("j");
+    keys.key("c");
+    expect(acted[0].item.view?.cursor).toEqual({
+      line: 2,
+      column: 1,
+      new: 2,
+      side: "new",
+    });
+    expect(keys.key("<C-w>")).toBe("done");
+    expect(keys.key("h")).toBe("done");
+    keys.key("G");
+    keys.key("c");
+    expect(acted[1].item.view?.cursor).toEqual({
+      line: 3,
+      column: 1,
+      old: 3,
+      side: "old",
+    });
+    keys.dispose();
+  });
+
+  it("keeps its cursor in the text when the part gives a shorter one", () => {
+    const editor = editorOf("a\nb\nc");
+    const { page, acted } = fakePage("side");
+    const keys = new ViewKeys({
+      page,
+      region: "r",
+      sides: [{ editor }],
+      selectedText: () => "",
+    });
+    const same = node("inline");
+    keys.update(same);
+    keys.key("G");
+    editor.getModel()?.setValue("x");
+    keys.update(same);
+    for (const key of ["j", "k", "v", "y", "c"]) keys.key(key);
+    expect(acted.at(-1)?.item.view?.cursor).toMatchObject({ line: 1 });
+    keys.dispose();
+  });
+});

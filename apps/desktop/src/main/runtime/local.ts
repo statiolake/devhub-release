@@ -40,7 +40,7 @@ import { cliBinaryPath } from "../cli/install.js";
 import { APP_ROOT } from "../shell/appRoot.js";
 import { bundledBash, bundledBashMissing } from "./bundledBash.js";
 import { claudeShellEnvironment } from "./agentShell.js";
-import { openByteStream } from "./byteStream.js";
+import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
 import { launchEnvironment } from "../shell/loginEnvironment.js";
 import { bundledRg, bundledRgMissing } from "./bundledRg.js";
@@ -66,6 +66,7 @@ import {
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
 	type ToolProgram,
+	type NodeProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -207,6 +208,20 @@ export class LocalRuntime implements Runtime {
 		);
 	}
 
+	/**
+	 * DevHub's own Electron as Node (`ELECTRON_RUN_AS_NODE=1`), as the
+	 * login-environment printer and the SDK bridge run it: the Node inside the
+	 * app, whose permission model `scripts/node-permission-probe.mjs` checks.
+	 * Electron's RunAsNode fuse is left on (packaging flips no fuse).
+	 */
+	nodeProgram(): Promise<NodeProgram> {
+		return Promise.resolve({
+			kind: "resolved",
+			path: process.execPath,
+			environment: { ELECTRON_RUN_AS_NODE: "1" },
+		});
+	}
+
 	/** The ripgrep inside the app (`bundledRg.ts`), never the PATH's. */
 	rgProgram(): Promise<ToolProgram> {
 		const path = bundledRg();
@@ -291,6 +306,21 @@ export class LocalRuntime implements Runtime {
 		return { launch: request, ended: () => undefined };
 	}
 
+	/**
+	 * A long-lived command here as the process that runs it, for a caller that
+	 * composes its own stream on top (a container's `docker exec -i`,
+	 * `container.ts`): the argv itself, in this machine's environment, as
+	 * `RemoteShellRuntime.commandLaunch` answers for a host.
+	 */
+	async commandLaunch(argv: readonly string[]): Promise<StreamLaunch> {
+		const [file, ...args] = argv;
+		if (file === undefined) {
+			throw new Error("a runtime stream needs a program to run");
+		}
+		activityCounters.record(COUNTER.process(basename(file)));
+		return { file, args, cwd: undefined, env: await this.environment() };
+	}
+
 	spawnStream(request: StreamRequest): ByteStream {
 		const file = request.argv[0];
 		if (file === undefined) {
@@ -306,7 +336,7 @@ export class LocalRuntime implements Runtime {
 					env: request.env ?? {},
 				}),
 			request.cancel,
-			request.to,
+			streamEnds(request),
 		);
 	}
 

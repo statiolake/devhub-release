@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { contrast, isDark } from "./color.js";
 import { editorRoles } from "./editorRoles.js";
-import { editorTheme, MONARCH_SCOPES, tokenColorFor } from "./monacoTheme.js";
+import {
+  editorTheme,
+  MONARCH_SCOPES,
+  SEMANTIC_SCOPES,
+  tokenColorFor,
+} from "./monacoTheme.js";
 import { builtinThemes } from "./theme.js";
 
 const ruleFor = (theme: ReturnType<typeof editorTheme>, token: string) =>
@@ -25,6 +30,19 @@ describe("the Editor's Monaco theme", () => {
     }
   });
 
+  it("gives each semantic token the colour of the TextMate scope it stands for", () => {
+    for (const theme of builtinThemes()) {
+      const roles = editorRoles(theme);
+      const editor = editorTheme(theme);
+      for (const [token, scope] of SEMANTIC_SCOPES) {
+        const rule = tokenColorFor(roles.tokenColors, scope);
+        expect(`#${ruleFor(editor, token)?.foreground}`, token).toBe(
+          rule?.foreground,
+        );
+      }
+    }
+  });
+
   it("hands Monaco the workbench colours by their VS Code ids", () => {
     for (const theme of builtinThemes()) {
       const { colors } = editorRoles(theme);
@@ -39,6 +57,10 @@ describe("the Editor's Monaco theme", () => {
         "editor.findMatchHighlightBackground",
         "editorCursor.foreground",
         "editorBracketMatch.background",
+        "editorError.foreground",
+        "editorWarning.foreground",
+        "editorInfo.foreground",
+        "editorHint.foreground",
       ] as const) {
         expect(monaco[id], id).toBe(colors[id]);
       }

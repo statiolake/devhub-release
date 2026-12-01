@@ -14,9 +14,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { pageIpc } from "../pageIpc.js";
 import {
 	app,
-	ipcMain,
 	webContents,
 	type IpcMainInvokeEvent,
 	type WebContents,
@@ -179,7 +179,7 @@ export function registerTerminalService(
 		return value;
 	};
 
-	ipcMain.handle(
+	pageIpc().handle(
 		TERMINAL_CHANNELS.attach,
 		async (
 			event,
@@ -216,7 +216,7 @@ export function registerTerminalService(
 		},
 	);
 
-	ipcMain.handle(
+	pageIpc().handle(
 		TERMINAL_CHANNELS.detach,
 		(event, channelId: unknown, payload: unknown): TerminalResult<void> => {
 			try {
@@ -237,7 +237,7 @@ export function registerTerminalService(
 			if (!page.isDestroyed()) page.send(TERMINAL_CHANNELS.revived);
 		}
 	};
-	ipcMain.handle(TERMINAL_CHANNELS.restart, () => {
+	pageIpc().handle(TERMINAL_CHANNELS.restart, () => {
 		restart();
 	});
 
@@ -264,7 +264,7 @@ export function registerTerminalService(
 				TERMINAL_CHANNELS.detach,
 				TERMINAL_CHANNELS.restart,
 			]) {
-				ipcMain.removeHandler(name);
+				pageIpc().removeHandler(name);
 			}
 		},
 	};

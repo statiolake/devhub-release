@@ -815,6 +815,9 @@ export class AppCoordinator {
       case "set_agent_managed":
         this.model.setAgentManaged(intent.agentId, intent.managed);
         return this.transitionOutcome(beforeRevision, id);
+      case "set_workspace_container":
+        this.model.setWorkspaceContainer(intent.workspaceId, intent.container);
+        return this.transitionOutcome(beforeRevision, id);
       case "set_workspace_managed":
         this.model.setWorkspaceManaged(intent.workspaceId, intent.managed);
         return this.transitionOutcome(beforeRevision, id);

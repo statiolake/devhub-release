@@ -3,12 +3,14 @@
  * indent of every line of the targets by 'shiftwidth' (times the count in
  * visual mode, `3>`); a visual block shifts the text right of its left edge
  * instead. The cursor keeps its screen column ('nostartofline'), the text
- * moves under it. `=` has no indent program yet: each line takes the indent
- * of the line before it (a blank line is emptied) until LSP formats.
+ * moves under it. `=` is a language server's range formatting when one
+ * provides it (`formatting.ts`, LS9); without one each line takes the indent
+ * of the line before it (a blank line is emptied).
  */
 
 import type { ChangeContext, OperatorTarget } from "../context";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
+import { formatSpans, spansOfLines } from "../formatting";
 import { defineOperator } from "../registry";
 import { vcolOf } from "../text";
 
@@ -159,6 +161,31 @@ export const reindentOperator = defineOperator({
   keys: ["="],
   run(ctx, targets) {
     const lines = linesOf(targets);
+    // A language server's range formatter indents when there is one.
+    if (ctx.features.provides("rangeFormatting")) {
+      formatSpans(ctx, spansOfLines(lines), (after) => {
+        for (const target of targets) {
+          const first =
+            target.type === "char"
+              ? target.range.startLineNumber
+              : target.startLine;
+          after.placeCursor(target.cursor, (placed) => {
+            const line = placed.map({
+              lineNumber: first,
+              column: 1,
+            }).lineNumber;
+            return {
+              lineNumber: line,
+              column: Math.min(
+                indentOf(placed.buffer.getLineContent(line)).length + 1,
+                Math.max(1, placed.buffer.getLineMaxColumn(line) - 1),
+              ),
+            };
+          });
+        }
+      });
+      return;
+    }
     // Every line of a run takes the indent before the run's first line;
     // a line that is blank is emptied and does not set it.
     let current = "";

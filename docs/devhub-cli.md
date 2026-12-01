@@ -126,6 +126,32 @@ old `tell` form is refused as malformed rather than kept. The vitest suite
 and the Go suite read one fixture, `cli/testdata/requests.jsonl`: Go asserts
 it sends exactly those lines, the app asserts it accepts each one.
 
+## Streaming: `devhub toolchain`
+
+`devhub toolchain -- <cmd> [args…]` runs the command in the toolchain of the
+Workspace that contains the current directory (`docs/container-workspaces.md`,
+"Both shells"): its container when one is attached, else the machine. It is
+the one request that is not a line and a line.
+
+    {"kind":"toolchain","argv":["cargo","test"],"cwd":"/w/app","machine":"ssh:box","origin":"…"}
+
+then, on the same connection, until it closes:
+
+| from | frame |
+| --- | --- |
+| app | `{"stdout":"<base64>"}`, `{"stderr":"<base64>"}`: bytes as written, each stream in its own order |
+| app | the last: `{"ok":true,"code":N}`, or `{"ok":false,"message"}` (nothing ran, or the transport failed; exit 1) |
+| command | `{"stdin":"<base64>"}` as read, then `{"stdinEnd":true}` at EOF |
+
+The command's exit status is `code` (a signal is 128+n). The words are argv,
+never a shell string and never joined; `devhub toolchain -- sh -c 'a && b'` is
+the user's own shell. The caller's environment is not sent. `cwd` is the
+command's, canonicalised on `machine`, and the app maps it with the
+Workspace's `PathMap`; outside every Workspace, or in a directory the
+container does not see, is refused. The command closing the connection
+(interrupted, or its pane gone) kills the program; stdout and stderr reach the
+command as two streams and it writes them to its own two.
+
 ## Delivery: one mechanism for tmux, bash and the command
 
 `runtime/toolDelivery.ts` carries every tool to hosts. The host receives

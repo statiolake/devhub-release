@@ -23,6 +23,21 @@ orchestrator's folder.
 └───────────────┴──────────────────────────┴────────────────────────┘
 ```
 
+## 用語
+
+What the person and the agents read — the charter, the UI, notices — names
+who by role, never by how a delivery is sent:
+
+| 呼び名 | Who | In this document and the code |
+| --- | --- | --- |
+| マスター | the person using DevHub | the person |
+| リーダー | the main leader and every session DevHub forks from it for a delivery | `handler` (a fork) or `router` |
+| メインリーダー | the Orchestrator row's own session | the orchestrator, the router |
+| メンバー | an agent that does a task's work | worker |
+
+"fork" names the delivery mechanism only: it stays in explanations of it,
+and in identifiers (`fork-N`, `orchestrator forks`, `ForkPool`).
+
 ## The row and the screen
 
 - **The row** is the Sidebar's first, above Scratch. It ends with the number
@@ -65,7 +80,7 @@ orchestrator's folder.
   right area to show an エディタ tab in, so the board has one. Before, these
   opened in a Neovim DevHub drew in the root's terminal, which is gone.
 - **Restarting it**: the row's right-click, while an orchestrator runs, has
-  **オーケストレーターを再起動** and **オーケストレーターをクリーン再起動…**,
+  **メインリーダーを再起動** and **メインリーダーをクリーン再起動…**,
   and the palette has both (`orchestrator_restart`,
   `orchestrator_clean_restart`; `main/orchestrator/restart.ts`). Both first
   stop the handlers at work and put their deliveries back in their place in
@@ -584,7 +599,7 @@ late, and what is stuck, and nudges the node that can move.
   `task before T C` (`--remove` takes an edge away). A node is `12` (or
   `%12`, `t12`) for a task, `g3` (`gate=3`) for a gate.
 - **The dependencies as one change: `task deps set T=A,B T2= T3@4=C …`.**
-  Each word gives one task's whole set of *tasks* it comes after (`T2=`:
+  Each word gives one task's whole set of _tasks_ it comes after (`T2=`:
   none; `@4`: its revision as read, as `--rev`); its gates are left as
   they are (they have their own commands). The edges to take out and the
   ones to put in are worked out from the plan as it is, applied to it as
@@ -604,7 +619,7 @@ late, and what is stuck, and nudges the node that can move.
 ### Dependencies and GitHub's blocked-by: one graph
 
 A task links one Issue at most ("One Issue per task"), so an edge between
-two tasks that each link an Issue *is* a pair of Issues, and GitHub's
+two tasks that each link an Issue _is_ a pair of Issues, and GitHub's
 issue dependencies ("blocked by") are the same graph. DevHub keeps the
 two together, both ways, continuously (`model/issueDependencies.ts`,
 `OrchestratorService.#syncDependencies`):
@@ -635,7 +650,7 @@ two together, both ways, continuously (`model/issueDependencies.ts`,
   not part of it.
 - **One change.** The plan's side of a sync — edges out, tasks made,
   edges in, the provenance — is one store transaction (as `task deps
-  set`): the invariant and the forks see before and after only.
+set`): the invariant and the forks see before and after only.
 - **GitHub's side** is one request of aliased mutations
   (`GitHubItemSource.writeBlockedBy`, the ids as variables, through the
   same token and client as the reads), at most `SYNC_WRITES` (10) changes
@@ -786,8 +801,9 @@ DevHub が起動します (あなたの対応は不要)。…`, after every chec
   task's state whole, and shows a queued start's command (`処理待ち:
 agent-new (claude)「…」`, and `task unqueue T`); `--json` carries
   `place` (the state: `{kind, order?}`), `queuedStart`, and `run.running`,
-  `run.queued`, `run.pending`, `run.idle`. The グラフ header says the same
-  `処理中 n/m · 処理待ち k · 確認待ち j · 回答待ち`. A node says
+  `run.queued`, `run.pending`, `run.idle`. The グラフ header counts the
+  queues (`Member: n/m of k · Leader: h/cap of j`; the leader's are handlers
+  and deliveries, not tasks) and `Needs answer`. A node says
   its state in its head (処理待ち N and 確認待ち N with their number); the
   popover says it whole, with the queued command. The plan order shows in
   the graph's roots, top to bottom. `timer.review_plan` has the priorities re-checked.
@@ -834,10 +850,16 @@ dispatcher's `modeOf`):
   running, the pinned task's start makes it 3/2; when one ordinary task
   ends it is 2/2 and nothing ordinary starts; when another ends, 1/2, one
   does. The same holds for the handlers.
-- **A pinned task takes its place first.** While it waits, it holds a
-  place in the count, so a free slot or handler goes to it before the
-  ordinary work (the person's own words included, which otherwise go
-  ahead of everything waiting).
+- **A pinned task takes its place first.** A pinned task in the run
+  queue holds a run slot while it waits — also while it is 確認待ち, its
+  leader not having started it yet (`queueBookOf`) — so a free slot goes
+  to it before the ordinary work. A handler: the pump starts the pinned deliveries first
+  (past the cap), then the rest (the person's own words, which otherwise
+  go ahead of everything waiting, included). A pinned delivery held by
+  anything but the cap — its subject, its task 処理中, no session to fork
+  — holds **no** handler place: it could not use one, and holding it
+  could starve every other delivery (in saving, two such fill both places
+  and nothing runs with handlers free).
 - What is **not** a cap is kept: one handler per subject at a time, the
   hold while the task is 処理中, and there being a session to fork at all
   (a router with none is asked for its init first; no profile usable holds
@@ -1416,7 +1438,7 @@ person's terminal are as before. What it is for is said once, in the
 duplicate tasks or Issues, splitting or merging tasks, retitling,
 reordering, fixing dependencies), never deciding that work is finished.
 
-*Who is the main leader* (`TellService.callerIsOrchestrator`): the caller
+_Who is the main leader_ (`TellService.callerIsOrchestrator`): the caller
 whose agent id is the live orchestrator's (`board().orchestratorAgentId`).
 A caller's agent id is the last field of the `DEVHUB_ORIGIN` DevHub puts
 on the agent's process when it starts it (the tmux session's environment,
@@ -1446,7 +1468,7 @@ nothing breaks** (`model/escalationRules.ts`). These rules hold it:
   「推奨」, and no separate yes beside them: "this is done" is the 完了
   button, never a choice between 推奨 and 完了. With no options, the
   composer's yes button is labelled by what it does (「推奨: <the
-  recommendation>」) and answers 「はい (推奨どおり)」. The recommendation must be **safe to carry
+    recommendation>」) and answers 「はい (推奨どおり)」. The recommendation must be **safe to carry
   out on its own**. With no safe one the question is not ready: it is not
   asked, and goes back to the plan as an investigation or a split (`task
 new --title '調査: …' --before T`). What DevHub carries out itself on
@@ -1505,7 +1527,7 @@ new --title '調査: …' --before T`). What DevHub carries out itself on
   its subject: `gate.check (gate 5 「Bob の承認」)`, `task.needs_handling %7`,
   `人の言葉 (request %4)`), the fork (`fork-12`), and whether in a
   ladder's retry; raised by the router itself, what
-  was last delivered to it (`ルーター: …`), else `ルーター (人との会話)`;
+  was last delivered to it (`リーダー: …`), else `リーダー (マスターとの会話)`;
   DevHub's own deadline question, `DevHub (期限が過ぎた)`; anything else,
   `unknown` — never a guess. Shown as a small line in the question's
   view and popover (`起票のきっかけ: gate.check (gate 5 「Bob の承認」) —
@@ -1623,15 +1645,13 @@ gate-check's is refused; `--reason` is required). It goes the way the
 person's answer does — "yes" checked against its premise and its action
 carried out, a moved premise withdrawing it, an answer to a closed one a
 no-op, so "yes in any order" holds — and the contact agent is told
-(「DevHub (処理役 …) が人の代わりに答えました (理由: …)」); no
+(「DevHub (リーダー …) が人の代わりに答えました (理由: …)」); no
 `human.answered` is dispatched, since the session that answered acts on it.
 It is recorded on the answer (`answer.by`: `handler` or `router`, the
 agent, the reason, the decision cited, the undo) until the question leaves
 the store — at once, as every closed one; it is not a decision of the
-master's, so nothing of it goes to the decision log. The only
-other way a question closes as answered is DevHub's own, with the
-person's words to an agent of its task (below): no command reaches it
-(`escalation resolve` is refused by name).
+master's, so nothing of it goes to the decision log. DevHub closes no
+question as answered on its own (`escalation resolve` is refused by name).
 
 **When the person writes to an agent directly.** When the person's own
 composer sets working an agent bound to an open task, DevHub raises a
@@ -1644,13 +1664,11 @@ agents: the orchestrator itself, an agent on no task, and a maintenance
 turn (below) raise nothing. A burst to one agent is gathered as before
 (`DIRECT_QUIET_MS`, at most `DIRECT_BURST_MS`).
 
-**The person writing to the orchestrator itself** closes only the
-escalations their words name explicitly — `!12` or `devhub:escalation/12`
-(`escalationsNamed`; a bare `#12` is as likely an Issue) — the same way,
-with `agentId` the orchestrator's, and tells nothing (it has their words
-already). Anything else written to it closes nothing: there is no clear set
-of related questions. Their words go to the decision log as an
-`instruction`.
+**The person writing to the orchestrator itself** closes nothing, even
+naming `!12`: a question about it is not an answer, and what the session
+reads as the person's words may be a fork's summary naming it. A question
+ends by an answer or a withdrawal (`escalation answer` / `withdraw`).
+Their words go to the decision log as an `instruction`.
 
 **A maintenance turn is not work.** A turn that only compacts the
 conversation — DevHub's keep-warm `/compact` just before the prompt cache
@@ -2022,7 +2040,7 @@ The person and the worker talk directly: a person's answer in words to a
 worker's escalation (one the router passed on) goes to that worker **as
 typed**, with no handler or router between (`workerAnswerMessage`). Nothing
 relays it. The router is only told what was said, in the form of a fork's
-summary (`[fork] !N: マスターが X に直接答えた…`, a record: nothing to
+summary (`[リーダー] !N: マスターが X に直接答えた…`, a record: nothing to
 relay, it answers 「了解」); the answer is also in the decision log
 (`decisions search`). An
 answer goes only to whoever acts on it: the leader's own question
@@ -2037,8 +2055,27 @@ characters.
 The router never rewrites it: if it is not enough, it is returned. So the
 author of what the person reads is always the worker, and the one who wrote
 the body is the one who receives the answer. Returns and releases are
-logged, the board's card carries who passed it and why, and `escalation list --state screening`
-shows what is waiting for the router.
+logged, the board's card carries who passed it and why, and `escalation list`
+shows every escalation DevHub keeps with its state — `screening` ones
+included, since no board shows them yet (`--state screening`: only what is
+waiting for the router).
+
+**A screening escalation never sits unseen.** Its line is sent once when it
+is raised, but the line can be lost while the escalation stays `screening`:
+DevHub restarted (the queues are not kept, the escalation is), the line was
+dropped, or a leader read it and ended its pass with no verdict. So every
+projection checks (`#chaseScreening`): each `screening` escalation whose line
+is in no queue — the dispatcher's, a handler's waiting, running or failed and
+held, or the router's turn on it — is sent again, logged. After
+`SCREENING_TRIES` (3) sends with no verdict, DevHub passes it to the person
+itself (released, `by: devhub`, saying why) and notes it as a DevHub bug
+(`screening_stalled`, a board note: a bug escalation on its task would take
+its place). With no orchestrator assigned it waits for one. Before this, a
+lost line left the task 確認待ち at a place past the queue's end (the
+master: two tasks sat at 確認待ち 5 and 7 for almost a day; past the end is
+where the board numbers a screening task whose line is in no queue). A
+pinned task's screening line goes as the task's own lines do (past off's
+hold, pinned first).
 
 The command refuses, beside the missing sections, a title with a number, a
 bare `#12` or `PR 12`, and: words that point outside the body (前回, 先ほど,
@@ -2150,8 +2187,11 @@ task's full page:
      nodes — never through one. Pointing at a node, or focusing it (Tab
      reaches gates as well as tasks), draws its lines in and out in the
      accent and steps the rest back.
-   - **The header**: 処理中 n/limit · 処理待ち k · 確認待ち j ·
-     回答待ち N, and each node says its state (`TaskPlanWire.place`, "Task
+   - **The header**: `Needs answer N`, then the two queues, short:
+     `Member: ⟳ n/limit of m` (処理中 of the limit, of all running and
+     queued) and `Leader: ⟳ h/cap of j` (handlers running of their cap, of
+     all running and deliveries waiting; with `fork_deliveries` off, tasks,
+     and no cap), then Waiting and Gates; each node says its state (`TaskPlanWire.place`, "Task
      states") in its head, with its number for 処理待ち N and 確認待ち N.
      The popover and `task plan` say it whole. A node shows two flags beside its state; more are a count
      (「+1」) whose tooltip, like the node's label, says them all — never cut
@@ -2579,7 +2619,7 @@ the top.
 - **One Issue per task** (`checkOneIssue`, at the one place a task is
   made and the one place it is linked): a second Issue — `task new --link`,
   `task link`, `--under` an Issue the task does not have, `issue assign
-  --task T` — is refused, saying to split the work into one task per Issue
+--task T` — is refused, saying to split the work into one task per Issue
   and order them in the plan (`task deps set`). Pull requests are linked
   as before, as many as there are. (An Issue a linked pull request also
   closes is still in the lane set, read from GitHub; it is not a link.)
@@ -2833,7 +2873,13 @@ is refused with what it does read.
   GitHub could not be read for, no usable profile. Each is 「## 問題」 (what
   went wrong and its evidence), then — read after it is raised and appended
   — 「## 直前のトランスクリプト」 (the tail of the agent or leader it is about,
-  `TRANSCRIPT_EXCERPT_CHARS`), and the default option 「リトライ」, whose
+  `TRANSCRIPT_EXCERPT_CHARS`, `transcriptExcerpt`: the words of the
+  conversation only — `[user]` (an answer to a question too) and
+  `[assistant]` (its text blocks, never its thinking); tool calls are noise
+  there and left out, line by line; a failed or denied call, an error notice
+  or a failed turn stays as one line (`[tool error]`, `[error]`,
+  `[turn failed]`) only where it is the cause — no word of the agent after
+  it; a subagent's entries are its own), and the default option 「リトライ」, whose
   answer (the person's, or the leader's `--option リトライ`) has DevHub run
   again what failed (`#retryRule`: the task's ladder back at its onset and
   its standing state delivered afresh; the GitHub read or the held
@@ -2888,7 +2934,7 @@ with the commands to do it, and what settles it (`解決: …`).
 | `devhub.init`                  | event             | the orchestrator started (or restarted): take stock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | —                                                               |
 | `human.answered`               | event (by person) | the person answered an escalation: their words, at once; "yes" on a premise that holds is carried out, "yes" on a moved premise is not (the answer says so); the gates the question took off are named. Ends with 「この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるなら対応・取り下げすること」                                                                                                                                                                                                                                                                                                    | the answer reaches the contact agent, the task moves            |
 | `human.new_request`            | event (by person) | the person's request from the board's +, a task already. Adds 「既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい」                                                                                                                                                                                                                                                                                                                                                                                                                                                          | placed in the plan, or folded into a task and done              |
-| `human.instruction`            | event (by person) | the person's instruction about an open task, from its popover: their decision, at once, logged; the main leader gets a copy to acknowledge (see "An instruction about a task") | done as they said, the member told or the task closed |
+| `human.instruction`            | event (by person) | the person's instruction about an open task, from its popover: their decision, at once, logged; the main leader gets a copy to acknowledge (see "An instruction about a task")                                                                                                                                                                                                                                                                                                                                                                                                                                                    | done as they said, the member told or the task closed           |
 | `human.manage_agent`           | event (by person) | the person handed an agent to the orchestrator                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | bound to a task                                                 |
 | `human.unmanage_agent`         | event (by person) | the person took an agent back; with a task, DevHub also raises rule-based escalation (b)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | the orchestrator lets go, unbinds, adjusts the plan, closes (b) |
 | `timer.elapsed`                | event (on time)   | one of the person's `[[orchestrator.timers]]` came due (the orchestrator sets none: `orchestrator timer set` is gone)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | the job of the person's skill for it                            |
@@ -2960,7 +3006,7 @@ for the person (「## 人に見せる理由」), and the handler may not answer 
   An agent on no task has none (it is `agent.untasked`).
 - **(b) `human.unmanage_agent`** on an agent with a task: catch up on
   what it was doing, adjust the plan, close.
-- **(c) The ladder's last step**: 「%7 が 対応必要 (ci_failing) のまま、オーケストレーターが2回処理しても起動もエスカレーションもされなかった」,
+- **(c) The ladder's last step**: 「%7 が 対応必要 (ci_failing) のまま、リーダーが2回処理しても起動もエスカレーションもされなかった」,
   with the task's agent as its contact. A subject with no task (an
   agent, an item) has nowhere to ask: it is logged.
 
@@ -3110,7 +3156,7 @@ level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
   DevHub's note: it is the fork; handle this itself, without subagents
   (even when the template or the skill says to fork); `--meta parent=` is
   the router; end with a 1–3 line summary of what it decided and handed to
-  whom, and a `ルーターへ: …` line only for what the router itself must act
+  whom, and a `リーダーへ: …` line only for what the router itself must act
   on; and the summaries of earlier forks the router has not been told.
 - **One event, one fork** (in full and saving). The working assumption is that the
   orchestrator remembers nothing of earlier deliveries: each line says
@@ -3176,7 +3222,7 @@ level (`main/orchestrator/forks.ts`, `AppController.startOrchestratorFork`):
   background work, drawn as its background tasks are: a line in its
   composer's footer, above the CLI's background tasks — `⑂ 2 forks working ·
 3 queued · 1 failed`, each count apart (a waiting delivery is never counted
-as working) — open while one works, folding into the line with the labels
+  as working) — open while one works, folding into the line with the labels
   (`shell/agents/OrchestratorForks.tsx`, off the board's `forks`,
   `OrchestratorForkWire`). It lists what waits, starts or works, and what
   failed and waits on the person; with nothing listed the line goes. Each
@@ -3187,14 +3233,14 @@ as working) — open while one works, folding into the line with the labels
   the composer rather than put in the timeline because the router's
   conversation never has the delivery: a fork is work beside it, as a
   background subagent is, and its result comes into the timeline later, as
-  a `[fork]` summary. A working fork's row opens its transcript — its own
+  a `[リーダー]` summary. A working fork's row opens its transcript — its own
   conversation, live, in the conversation renderer — **filling the pane**,
   as a maximized subagent does, under a header with the way back
   (← Orchestrator, or Escape; the header takes the keys); leaving the
   Orchestrator row goes back to its conversation too. **A fork that is
   done leaves the list** as it ends, as a CLI background task does: its
-  summary reaches the router as `[fork]`, and its session stays to resume.
-  A failed one stays, says why, and **オーケストレーターに渡す** sends its
+  summary reaches the router as `[リーダー]`, and its session stays to resume.
+  A failed one stays, says why, and **メインリーダーに渡す** sends its
   delivery to the router now; untouched, it goes there by itself after 5
   minutes (`FAILED_HOLD_MS`), so nothing waits on the person — then it
   leaves the list. **取り消し**, on a waiting row or a failed one, drops
@@ -3227,9 +3273,9 @@ session> --fork-session`, and at a launch the router has none to give:
 - **The summaries go back to the router, batched**: kept pending, carried
   in every later fork's first message (so no fork misses what another just
   decided), and told to the router as one message —
-  `[fork] DevHub が fork で処理した結果の要約です …` and a
-  `[fork] !12: …` line each — once `SUMMARY_BATCH` (8) gather, at once
-  when one carries `ルーターへ:`, before anything else is sent to the
+  `[リーダー] DevHub が配信ごとのリーダーで処理した結果の要約です …` and a
+  `[リーダー] !12: …` line each — once `SUMMARY_BATCH` (8) gather, at once
+  when one carries `リーダーへ:`, before anything else is sent to the
   router (so it reads them first), and when the router is seen in a turn
   of its own (the person talking to it in its composer: they are queued
   for right after it). **Never on a clock**: there was a 10-minute quiet
@@ -3286,7 +3332,7 @@ is what fork mode always sent (`routerReach.test.ts`):
   a fork's delivery, a member's own question answered in words, a
   recommendation taken and carried out, a rule's 「リトライ」. Sent at once
   as a summary line under `fork_summaries` (whose header says to answer
-  only 「了解」): `[fork] !12: マスターが答えた (<who it went to, who acts>。中継は要らない): 「<their words>」`.
+  only 「了解」): `[リーダー] !12: マスターが答えた (<who it went to, who acts>。中継は要らない): 「<their words>」`.
   Not when the main leader is the delivery's addressee (no fork took it:
   it was sent the answer itself), so it never has it twice. Nothing more
   goes to the decision log for it than the answer itself puts there. (A
@@ -3431,15 +3477,15 @@ kind, model, effort (Claude: `--model` / `--effort` in `args`; Codex:
 every session DevHub starts (`docs/agent-gui.md`, "Settings in the
 composer"). The purposes (`PURPOSES`, `model/orchestratorSettings.ts`):
 
-| purpose        | used for                                                                                                                                            | fallback when unset or exhausted (`PURPOSE_FALLBACK`)                                  |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `quick_text`   | DevHub's one-shot text steps, no tools, no session (`quickAsk.ts`): picking the open escalations a worded answer touches (below); text-only workers | that step: none, it is skipped (all open escalations go); a worker: `chore` → `solver` |
-| `gate_checker` | the gate checker: a short fresh session (not a fork) for a delivery made of `gate.check` only, that only says whether each gate is met              | `chore` → `solver`                                                                     |
-| `chore`        | workers on a simple, mechanical chore (`--purpose chore`)                                                                                           | `solver`                                                                               |
-| `research`     | workers that investigate and report, changing no code (`--purpose research`)                                                                        | `solver`                                                                               |
-| `solver`       | workers that implement (`--purpose solver`); a worker started with neither `--purpose` nor `--profile`                                              | none: the orchestrator's own profile                                                   |
-| `review_light` | workers reviewing a change for plain mistakes (`--purpose review_light`)                                                                            | `review_deep` → `solver`                                                               |
-| `review_deep`  | workers reviewing at the level of analysis and design (`--purpose review_deep`)                                                                     | `solver`                                                                               |
+| purpose        | used for                                                                                                                                                                                | fallback when unset or exhausted (`PURPOSE_FALLBACK`)                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `quick_text`   | DevHub's one-shot text steps, no tools, no session (`quickAsk.ts`): summarising a decision for the log, picking the open escalations a worded answer touches (below); text-only workers | that step: none, it is skipped (the words are kept as written, all are listed); a worker: `chore` → `solver` |
+| `gate_checker` | the gate checker: a short fresh session (not a fork) for a delivery made of `gate.check` only, that only says whether each gate is met                                                  | `chore` → `solver`                                                                                           |
+| `chore`        | workers on a simple, mechanical chore (`--purpose chore`)                                                                                                                               | `solver`                                                                                                     |
+| `research`     | workers that investigate and report, changing no code (`--purpose research`)                                                                                                            | `solver`                                                                                                     |
+| `solver`       | workers that implement (`--purpose solver`); a worker started with neither `--purpose` nor `--profile`                                                                                  | none: the orchestrator's own profile                                                                         |
+| `review_light` | workers reviewing a change for plain mistakes (`--purpose review_light`)                                                                                                                | `review_deep` → `solver`                                                                                     |
+| `review_deep`  | workers reviewing at the level of analysis and design (`--purpose review_deep`)                                                                                                         | `solver`                                                                                                     |
 
 Every chain ends at `solver`. There is no `handler` purpose: every other
 delivery is a fork of the leader (below), on `[orchestrator] model` /
@@ -3554,11 +3600,24 @@ review, with a Codex profile behind each for when Claude's plan is out.
   handler did before.
 - **Any other answer** (another option, words, a stale "yes", no running
   contact): `human.answered` to a handler as before. Its message lists the
-  other open escalations — only those the `quick_text` step picks as touched
-  by the answer when `quick_text` is set, else all — and the handler, in the
-  same session, answers (`escalation answer`) or withdraws those it can
+  other open escalations and the handler, in the same session, answers (`escalation answer`) or withdraws those it can
   decide, leaving irreversible ones and reviews to the person. Never
   another session for it.
+- **The answer waits for no model.** Closing the escalation, recording the
+  decision and sending it (either way above) are one synchronous step and one
+  change of the task store: a restart cannot lose the answer, and no
+  `task.needs_handling` is read from a question closed with no answer yet.
+- **Which others it lists.** Up to 5 (`LISTED_WITHOUT_NARROWING`), or with
+  `quick_text` unset: all of them, in the message. More than that with
+  `quick_text` set: the message goes without the list, saying it follows;
+  the `quick_text` step then picks the related ones without being waited
+  for, and they are sent to the answer's handler (added to its delivery if
+  it still waits; to the router if it has ended). None related: nothing
+  more is sent. The step failing: all of them follow. A restart meanwhile
+  loses only this follow-up, never the answer. The limit is where a listed
+  line (about 31 tokens, read again on every call of the handler) comes to
+  cost more than one `quick_text` run (about 16,000 input tokens on a cheap
+  model): about 4 to 6 on Opus or Sonnet handlers.
 
 ### What adds or removes gates and dependency edges
 
@@ -3683,10 +3742,10 @@ clock comes only while something stands or a task is open: with nothing
 wrong and no task open, nothing is sent. The modes are left to decide
 how much runs at once, and what goes while off:
 
-| mode       | what is delivered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **full**   | everything, as described above: each delivery the moment it is queued, each line to a fork of its own                                                                                                                                                                                                                                                                                                                                                                                                |
-| **saving** | **full with lower concurrency**, and nothing else: at most `SAVING_FORK_CAP` (2) handlers and `max_running` 2 tasks at once. Every line, interval and retry is full's — each line a delivery of its own as soon as it is due, the ladder's retry, the plan review and `gate.check` every 30 minutes                                                                                                                                                                                                  |
+| mode       | what is delivered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **full**   | everything, as described above: each delivery the moment it is queued, each line to a fork of its own                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **saving** | **full with lower concurrency**, and nothing else: at most `SAVING_FORK_CAP` (2) handlers and `max_running` 2 tasks at once — but what the master waits on (the person's words, a worker's escalation to screen) gets full's `FORK_CAP` handlers. Every line, interval and retry is full's — each line a delivery of its own as soon as it is due, the ladder's retry, the plan review and `gate.check` every 30 minutes |
 | **off**    | **what the person did** (`by_person`: `human.answered`, `human.new_request`, `human.instruction`, `human.manage_agent`, `human.unmanage_agent`) at once, as in full; everything else is held — a state held through several re-sends goes once, on turning on. GitHub is not searched; only the items the open tasks link are read, every 20 minutes (`OFF_LINKED_INTERVAL_MS`). Timers are off: one that comes due is dropped, not sent on turning on (a time gate is the plan's: met when it comes, what it frees held) |
 
 - **A delivery** is the pending lines and the state lines due, each to a
@@ -3696,6 +3755,28 @@ how much runs at once, and what goes while off:
   below): its lines past off's hold, its handlers
   past the cap, its start past `max_running` — and they count toward the
   caps.
+- **Saving cuts new work, never what the master waits on.** The cap
+  gates only starting a turn, and saving's lower one applies to the
+  handlers of ordinary lines: the person's own words and a worker's
+  escalation to screen (on no board until a leader passes it) start under
+  full's `FORK_CAP` in saving too (`#forkCap`), and a pinned task's
+  screening line is pinned with it. The master once saw saving with
+  capacity free and nothing running (the board read `0/2 of 3`); the
+  mechanisms that can produce it, now fixed or shown: pinned deliveries
+  that could not start took saving's handler places (below, "Pinned
+  tasks"); a screening escalation's line, once lost, was never sent again
+  ("A screening escalation never sits unseen"); every profile unusable
+  holds the whole pump until a time; and free run slots are the turn of
+  tasks ahead in the plan order that nobody starts yet (unchanged, now
+  named by the admission).
+- **The board says why each thing waits.** A queued handler carries why
+  it does not start (`ForkView.held`, the pump's own test `#holdOf`: no
+  profile usable until a time, every slot taken `n/cap`, its task 処理中,
+  a delivery about the same subject ahead, no session to fork yet),
+  shown on the Leaders row (`Queued: …`) and in `orchestrator forks`; a
+  queued start carries why it is not carried out (`queuedStart.held`,
+  `#startHeld`: off, not runnable, or the admission's reason — which
+  names the tasks the free slots are for when it is not its turn).
 - **Why saving differs only in concurrency.** Saving once queued
   deliveries by priority, paced them (`saving_interval`), skipped the
   ladder's retry and stretched the plan review and `gate.check` to 2 hours.
@@ -3760,7 +3841,7 @@ Every kind of line the dispatcher handles, explicitly
 | -------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `human.answered`                             | by person | the person's answer, for the question's contact agent                                                                                            |
 | `human.new_request`                          | by person | the person's request from the board's +                                                                                                          |
-| `human.instruction`                          | by person | the person's instruction about a task, from its popover |
+| `human.instruction`                          | by person | the person's instruction about a task, from its popover                                                                                          |
 | `human.manage_agent`, `human.unmanage_agent` | by person | the person handed an agent over, or took it back                                                                                                 |
 | `timer.elapsed`                              | on time   | one of the person's `[[orchestrator.timers]]`                                                                                                    |
 | `devhub.init`                                | event     | the orchestrator started                                                                                                                         |
@@ -3949,7 +4030,7 @@ leader」.
 
 - **It is the person's decision, as an answer is**: a `human.instruction`
   event, delivered at once as its own message — `%N「題名」へのマスターの指示
-  (…):` and, on the next line, their words as typed (`instruction` in
+(…):` and, on the next line, their words as typed (`instruction` in
   `[orchestrator.texts]`) — in every mode, off included (`by_person`). Sent
   with no orchestrator running, it waits for one, as an answer does.
 - **It goes to the leader, with the task named** (not to the task's
@@ -3957,7 +4038,7 @@ leader」.
   task, re-plan — is the leader's to decide, as with an answer). A fork
   handles it as one delivery about the task (it waits behind a fork already
   on the task, and a held task holds it); the main leader is sent a copy
-  among the fork summaries — `[fork] %N: マスターが %N に指示した (fork が処理する。中継は要らない): 「…」`
+  among the fork summaries — `[リーダー] %N: マスターが %N に指示した (別のリーダーが処理する。中継は要らない): 「…」`
   (`instruction_copy`) — which it acknowledges 「了解」, as the copy of an
   answer. When no fork takes it, it goes to the main leader itself, once.
 - **It is in the decision log at once**, as an `instruction` on the task,
@@ -4285,7 +4366,7 @@ devhub --tell escalation new --task T --title T --body -|TEXT [--link URL[=LABEL
                          [--attach FILE[=CAPTION]]...   # one question; its task is 回答待ち until answered
 devhub --tell escalation new --title 'DevHub への要望: …' --body -   # no --task: on a task DevHub makes to track it (this kind only)
 devhub --tell escalation show ID [--json]           # the question and its answer (acknowledges the answer)
-devhub --tell escalation list [--state open|answered|withdrawn] [--task T] [--cause KIND] [--json]
+devhub --tell escalation list [--state screening|waiting|open] [--task T] [--cause KIND] [--json]   # every one kept, with its state
 devhub --tell escalation withdraw ID [--note TEXT]  # the question no longer stands
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | task T | escalation ID | orchestrator | session S   # a devhub: link
 devhub --tell agent resume %T|AGENT [--prompt -|TEXT] [--model M]   # bring back the task's agent, on its conversation (see "Resuming")
@@ -4359,7 +4440,7 @@ numbered list below describes the `fork` role's charter.
 3. **The router rule**: DevHub forks the router's session for each delivery
    itself ("Forked deliveries", below): the router does not get the
    delivery, a fork does and ends with a 1–3 line summary, and the router
-   is sent the summaries a few at a time (`[fork] …`), already handled —
+   is sent the summaries a few at a time (`[リーダー] …`), already handled —
    to read and answer only 「了解」 when nothing is wrong, acting (and
    writing more) only on a line marked `リーダーへ:` or a mistake.
    A fork knows it is one (DevHub's note after the delivery) and handles

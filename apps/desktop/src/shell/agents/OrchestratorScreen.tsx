@@ -559,6 +559,26 @@ export function taskPlaces(
   };
 }
 
+/**
+ * The Agent a link in a task's page opens beside: `prefer` (the question's
+ * own Agent) if it is open, else the one `%N` names (`pickedAgentId`), else
+ * the latest bound that is open. Its Workspace's browser is where main opens
+ * the link (`AppController.openLink`); a task with no open Agent has none,
+ * and its links open as any link outside a task does.
+ */
+export function taskLinkAgent(
+  task: TaskWire,
+  prefer?: string,
+): string | undefined {
+  const open = (id: string | undefined) =>
+    task.agents.find((one) => one.agentId === id && one.live)?.agentId;
+  return (
+    open(prefer) ??
+    open(task.pickedAgentId) ??
+    [...task.agents].reverse().find((one) => one.live)?.agentId
+  );
+}
+
 /** The page under a task's page and a popover: the diagram. */
 const UNDER = { kind: "graph" } as const;
 
@@ -1939,6 +1959,9 @@ function TaskFacts({
             <dd>
               {queuedStartWords(task.queuedStart)} — DevHub starts it as soon as
               a run slot frees up
+              {task.queuedStart.held === undefined
+                ? null
+                : `. Waiting: ${task.queuedStart.held}`}
             </dd>
           </>
         )}
@@ -2005,11 +2028,16 @@ function TaskFacts({
             />
           ))}
           {chips.map((link) => (
-            <LinkChip key={link} link={link} label={task.linkLabels?.[link]} />
+            <LinkChip
+              key={link}
+              link={link}
+              label={task.linkLabels?.[link]}
+              agentId={taskLinkAgent(task, contact)}
+            />
           ))}
         </div>
       )}
-      <ItemRows task={task} />
+      <ItemRows task={task} agentId={contact} />
     </>
   );
 }
@@ -2364,16 +2392,20 @@ function QuestionDetails({
                 key={link}
                 link={link}
                 label={question.linkLabels?.[link]}
-                {...(contact === undefined ? {} : { agentId: contact.agentId })}
+                agentId={taskLinkAgent(task, contact?.agentId)}
               />
             ))}
           </div>
         )}
-        <ItemRows task={task} />
+        <ItemRows task={task} agentId={contact?.agentId} />
         <ReleasedGates escalation={question} />
         <CauseLine escalation={question} />
         <div className="orchestrator-entry-body">
-          <QuestionBody markdown={question.question.markdown} places={places} />
+          <QuestionBody
+            markdown={question.question.markdown}
+            places={places}
+            linkAgentId={taskLinkAgent(task, question.agentId)}
+          />
         </div>
         {/* The task's own facts, as any task's popover has them. */}
         <details className="orchestrator-popover-task">
@@ -2646,11 +2678,12 @@ const TaskView = memo(function TaskView({
                 key={link}
                 link={link}
                 label={task.linkLabels?.[link]}
+                agentId={taskLinkAgent(task, contact)}
               />
             ))}
           </div>
         ) : null}
-        <ItemRows task={task} />
+        <ItemRows task={task} agentId={contact} />
       </div>
       <div
         className="orchestrator-thread conversation-selectable conversation-typeset"
@@ -2707,6 +2740,7 @@ const TaskView = memo(function TaskView({
                 source={task.request.text}
                 cwd={places.bases[0]}
                 places={places}
+                linkAgentId={taskLinkAgent(task, contact)}
               />
             </div>
           </article>
@@ -2732,6 +2766,7 @@ const TaskView = memo(function TaskView({
                     key={link}
                     link={link}
                     label={one.linkLabels?.[link]}
+                    agentId={taskLinkAgent(task, one.agentId)}
                   />
                 ))}
               </div>
@@ -2739,7 +2774,11 @@ const TaskView = memo(function TaskView({
             <ReleasedGates escalation={one} />
             <CauseLine escalation={one} />
             <div className="orchestrator-entry-body">
-              <QuestionBody markdown={one.question.markdown} places={places} />
+              <QuestionBody
+                markdown={one.question.markdown}
+                places={places}
+                linkAgentId={taskLinkAgent(task, one.agentId)}
+              />
             </div>
             <AnswerComposer escalation={one} onAnswered={onAnswered} />
           </article>
@@ -2769,9 +2808,12 @@ const TaskView = memo(function TaskView({
 function QuestionBody({
   markdown,
   places,
+  linkAgentId,
 }: {
   readonly markdown: string;
   readonly places: ThreadPlaces;
+  /** The Agent its links open beside (`taskLinkAgent`). */
+  readonly linkAgentId: string | undefined;
 }) {
   const { body, attachments } = useMemo(
     () => splitAttachments(markdown),
@@ -2783,33 +2825,41 @@ function QuestionBody({
       cwd={places.bases[0]}
       places={places}
       attachments={attachments}
+      {...(linkAgentId === undefined ? {} : { linkAgentId })}
     />
   );
 }
 
 /** A task's Issues and pull requests, as the shared rows (`ItemRow.tsx`). */
-function ItemRows({ task }: { readonly task: TaskWire }) {
+function ItemRows({
+  task,
+  agentId,
+}: {
+  readonly task: TaskWire;
+  /** The Agent it is about, over the task's own (`taskLinkAgent`). */
+  readonly agentId?: string;
+}) {
   return (
     <ItemRowsView
       issues={task.issues ?? []}
       pulls={task.pulls ?? []}
-      menuFor={useItemMenus()}
+      menuFor={useItemMenus(taskLinkAgent(task, agentId))}
     />
   );
 }
 
 /** A row's click, Enter and right-click menu: the item in DevHub's browser. */
-function useItemMenus(): (url: string) => ItemRowMenu {
+function useItemMenus(agentId?: string): (url: string) => ItemRowMenu {
   const reportFailure = useAgentsPart("reportFailure");
   const bridge = devhub();
   return (url) => ({
     open: () => {
-      void bridge.openLink(url).catch(reportFailure);
+      void bridge.openLink(url, agentId).catch(reportFailure);
     },
     ...linkMenuHandlers(
       () =>
         urlMenu(url, {
-          openLink: (link) => bridge.openLink(link),
+          openLink: (link) => bridge.openLink(link, agentId),
           copyText: (text) => bridge.copyText(text),
         }),
       (request) => bridge.showContextMenu(request),
@@ -2827,7 +2877,7 @@ function LinkChip({
   readonly link: string;
   readonly label: string | undefined;
   /** The Agent it is about: the link opens in its Workspace's browser. */
-  readonly agentId?: string;
+  readonly agentId?: string | undefined;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const read = itemTitle(useBoardTitles().item(link));

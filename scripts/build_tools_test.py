@@ -53,12 +53,56 @@ class Pins(unittest.TestCase):
 			with self.subTest(target=target):
 				self.assertRegex(digest, r"^[0-9a-f]{64}$")
 
-	def test_the_only_upstream_binary_pinned_is_rg(self) -> None:
+	def test_the_only_upstream_binaries_pinned_are_rg_and_node(self) -> None:
 		# Every binary DevHub carries is its own tools release's, but ripgrep,
 		# which upstream publishes as exactly what DevHub needs: a static musl
-		# build per Linux host, and this Mac's own.
+		# build per Linux host, and this Mac's own; and Node, the hosts' only
+		# (docs/bundled-binaries.md says which hosts its build starts on).
 		pinned = {key[: -len("DownloadUrls")] for key in PRODUCT if key.endswith("DownloadUrls")}
-		self.assertEqual(pinned, {"tools", "rg"})
+		self.assertEqual(pinned, {"tools", "rg", "node"})
+
+	def test_node_is_pinned_for_the_linux_hosts_only(self) -> None:
+		# This Mac's Node is Electron's, run as Node: none is downloaded for it.
+		# x64 glibc hosts are all given unofficial-builds' glibc-217 build (it
+		# runs on every glibc from 2.17 and links libstdc++ in); arm64 glibc
+		# is nodejs.org's (there is no arm64 glibc-217). Both architectures
+		# have unofficial-builds' musl (runtime/nodeBuild.ts chooses on the host).
+		version = PRODUCT["nodeVersion"]
+		self.assertTrue(version)
+		builds = {
+			"linux-arm64": "https://nodejs.org/dist",
+			"linux-x64-glibc-217": "https://unofficial-builds.nodejs.org/download/release",
+			"linux-x64-musl": "https://unofficial-builds.nodejs.org/download/release",
+			"linux-arm64-musl": "https://unofficial-builds.nodejs.org/download/release",
+		}
+		self.assertEqual(set(PRODUCT["nodeDownloadUrls"]), set(builds))
+		self.assertEqual(set(PRODUCT["nodeDownloadSha256"]), set(builds))
+		for target, url in PRODUCT["nodeDownloadUrls"].items():
+			with self.subTest(target=target):
+				self.assertEqual(url, f"{builds[target]}/v{version}/node-v{version}-{target}.tar.gz")
+				self.assertRegex(PRODUCT["nodeDownloadSha256"][target], r"^[0-9a-f]{64}$")
+
+	def test_a_musl_node_is_given_its_cpp_runtime_from_pinned_alpine_packages(self) -> None:
+		# What each musl build links beyond musl (readelf -d: NEEDED), from one
+		# Alpine release, pinned by URL and sha256.
+		libraries = PRODUCT["nodeMuslLibraries"]
+		self.assertEqual(set(libraries), {"linux-x64-musl", "linux-arm64-musl"})
+		self.assertEqual(
+			{target: sorted(entry["file"] for entry in entries) for target, entries in libraries.items()},
+			{
+				"linux-x64-musl": ["usr/lib/libgcc_s.so.1", "usr/lib/libstdc++.so.6"],
+				"linux-arm64-musl": ["usr/lib/libgcc_s.so.1"],
+			},
+		)
+		for target, entries in libraries.items():
+			for entry in entries:
+				with self.subTest(target=target, file=entry["file"]):
+					self.assertRegex(
+						entry["url"],
+						r"^https://dl-cdn\.alpinelinux\.org/alpine/v3\.21/main/(x86_64|aarch64)/[^/]+\.apk$",
+					)
+					self.assertIn("/x86_64/" if target.startswith("linux-x64") else "/aarch64/", entry["url"])
+					self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
 
 	def test_rg_is_pinned_for_every_target_by_url_and_sha256(self) -> None:
 		self.assertTrue(PRODUCT["rgVersion"])
@@ -191,6 +235,43 @@ class BaselineTest(unittest.TestCase):
 
 		self.assertIn("-march=x86-64 ", t.BASELINE_CFLAGS["x86_64"])
 		self.assertIn("-march=armv8-a ", t.BASELINE_CFLAGS["aarch64"])
+
+	def test_a_musl_binary_is_started_in_the_musl_root_with_its_lib(self):
+		# Node's musl builds: their loader is not on a glibc runner, and their
+		# C++ runtime is in the lib/ beside bin/ (fetch-binaries.mjs).
+		import struct
+
+		import check_baseline_cpu as c
+
+		def elf(path: Path, loader: bytes) -> None:
+			header = bytearray(64)
+			header[:6] = b"\x7fELF\x02\x01"
+			struct.pack_into("<HH", header, 16, 3, 62)
+			struct.pack_into("<Q", header, 32, 64)
+			struct.pack_into("<HH", header, 54, 56, 1)
+			phdr = bytearray(56)
+			struct.pack_into("<IIQ", phdr, 0, 3, 4, 120)
+			struct.pack_into("<Q", phdr, 32, len(loader) + 1)
+			path.write_bytes(bytes(header) + bytes(phdr) + loader + b"\0")
+
+		with tempfile.TemporaryDirectory() as tmp:
+			top = Path(tmp) / "node-v24-linux-x64-musl"
+			(top / "bin").mkdir(parents=True)
+			(top / "lib").mkdir()
+			musl = top / "bin" / "node"
+			elf(musl, b"/lib/ld-musl-x86_64.so.1")
+			glibc = Path(tmp) / "glibc"
+			elf(glibc, b"/lib64/ld-linux-x86-64.so.2")
+			self.assertEqual(c.interpreter(musl), "/lib/ld-musl-x86_64.so.1")
+			self.assertEqual(c.qemu_prefix(glibc, None), ([], None))
+			self.assertEqual(
+				c.qemu_prefix(musl, None),
+				([], "links musl (/lib/ld-musl-x86_64.so.1): give --musl-root to start it"),
+			)
+			self.assertEqual(
+				c.qemu_prefix(musl, Path("/alpine")),
+				(["-L", "/alpine", "-E", f"LD_LIBRARY_PATH={top / 'lib'}"], None),
+			)
 
 	def test_tools_workflow_checks_on_the_baseline(self):
 		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()

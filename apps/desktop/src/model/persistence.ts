@@ -79,7 +79,12 @@ import {
   isTerminalZoomPercent,
   terminalZoomFromOffset,
 } from "./terminalZoom.js";
-import { SIDE_DEFAULT_SHARE, isSideShare } from "./sideArea.js";
+import {
+  SIDE_DEFAULT_SHARE,
+  isSideShare,
+  isSideTab,
+  type SideTab,
+} from "./sideArea.js";
 import { isSmartButtonsSpot, type SmartButtonsSpot } from "./smartButtons.js";
 import {
   decodeAgentAliases,
@@ -593,8 +598,8 @@ export interface WorkspaceStateRecord {
   container?: ContainerAttachmentRecord;
   lifecycle: WorkspaceLifecycleRecord;
   agents: AgentStateRecord[];
-  /** Its right area is on ブラウザ, レビュー or エディタ (`model/sideArea.ts`); absent: ターミナル. */
-  side_tab?: "browser" | "review" | "editor";
+  /** Its right area is on ブラウザ, レビュー, エディタ or an extension's page (`model/sideArea.ts`); absent: ターミナル. */
+  side_tab?: Exclude<SideTab, "terminal">;
 }
 
 export interface NavigationState {
@@ -2266,9 +2271,7 @@ function decodeWorkspaceRecord(
     agents: decodeArray(at("agents"), object["agents"]).map((entry, index) =>
       decodeAgentRecord(`${at("agents")}[${index}]`, entry),
     ),
-    ...(object["side_tab"] === "browser" ||
-    object["side_tab"] === "review" ||
-    object["side_tab"] === "editor"
+    ...(isSideTab(object["side_tab"]) && object["side_tab"] !== "terminal"
       ? { side_tab: object["side_tab"] }
       : {}),
   };

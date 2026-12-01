@@ -1,0 +1,264 @@
+/**
+ * A float (`docs/editor-extensions.md` "Floats"), drawn as VS Code draws a
+ * hover (`docs/editor.md` decision 9): the UI font, a widget with a border
+ * and a shadow, prose as the conversation view's Markdown, code coloured by
+ * Monaco's tokenizers in the editor's font. It is anchored at a text cell
+ * of a window and sits above it, or below where there is no room.
+ *
+ * It opens unfocused: the editor keeps the keys. Focused (`K` again) it has
+ * them (it carries `FLOAT_INPUT`, which the page's listeners let through):
+ * `j k <C-d> <C-u> <C-f> <C-b> gg G` scroll, `y` copies, `<Esc>` `q` close
+ * (`floatParts.ts` `floatKey`). Closing on an edit or a move is the controller's
+ * (`openFloat`).
+ *
+ * `Markdown` is the conversation view's, so it asks for what a conversation
+ * can do (`ConversationActions`); the Editor can do two of them, copy and
+ * report a failure. A link or a context menu is not one: the link's open
+ * is a failure the person sees, and a menu is dismissed.
+ */
+
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Markdown } from "../../shell/conversation/Markdown";
+import "../../shell/conversation/conversation.css";
+import {
+  ConversationActionsProvider,
+  type ConversationActions,
+} from "../../shell/conversation/ConversationContext";
+import { BaseKeys } from "../../shell/surfaces/baseKeys";
+import { monaco } from "../monaco/load";
+import { readKey } from "../monaco/keys";
+import { resolveLanguage } from "../monaco/languageConfig";
+import type { Rect } from "../session/layout";
+import { box } from "./CommandLine";
+import {
+  FLOAT_KEYS_START,
+  FLOAT_MAX_HEIGHT,
+  FLOAT_MAX_WIDTH,
+  floatKey,
+  floatText,
+  placeFloat,
+  scrolled,
+  type FloatKeyState,
+  type FloatPart,
+} from "./floatParts";
+
+/** The class the focused float carries: the page's listeners let its events through. */
+export const FLOAT_INPUT = "devhub-editor-float-input";
+
+/** What a float asks of the page. */
+export interface FloatPorts {
+  readonly writeClipboard: (text: string) => Promise<void>;
+  /** A failure the person should see (the page's root handler). */
+  readonly reportFailure: (error: unknown) => void;
+}
+
+function floatActions(ports: FloatPorts): ConversationActions {
+  const refuse = (what: string) => () =>
+    Promise.reject(new Error(`${what} is not available in a float`));
+  const none = refuse("this");
+  return {
+    writeClipboard: ports.writeClipboard,
+    copyText: ports.writeClipboard,
+    writeClipboardImage: refuse("Copying an image"),
+    writeClipboardRich: refuse("Copying rich text"),
+    saveSlidesPdf: refuse("Saving slides"),
+    saveSlideImages: refuse("Saving slides"),
+    // A menu nobody chose from: dismissed.
+    showContextMenu: () => Promise.resolve(undefined),
+    openLink: refuse("Opening a link"),
+    send: none,
+    startEditingPending: none,
+    editPending: none,
+    stopEditingPending: none,
+    removePending: none,
+    sendPendingNow: none,
+    instruct: none,
+    rewind: none,
+    cancelLimitResume: none,
+    interrupt: none,
+    stopTask: none,
+    runInBackground: none,
+    answer: none,
+    setSetting: none,
+    cliDefaults: () => Promise.resolve(undefined),
+    setCliDefault: none,
+    openResume: () => undefined,
+    openMcp: () => undefined,
+    restart: none,
+    saveDraft: () => Promise.resolve(),
+    // A float names no files: every path is plain text.
+    resolvePaths: (_cwd, paths) => Promise.resolve(paths.map(() => null)),
+    readEmbedFile: () => Promise.resolve(null),
+    embedSignature: () => Promise.resolve(null),
+    openFile: refuse("Opening a file"),
+    reportFailure: ports.reportFailure,
+  } satisfies ConversationActions;
+}
+
+/** Code, coloured by Monaco's tokenizers for `language` (a name or alias). */
+function Code({
+  language,
+  text,
+  ports,
+}: {
+  readonly language: string;
+  readonly text: string;
+  readonly ports: FloatPorts;
+}): ReactNode {
+  const [html, setHtml] = useState<string | undefined>(undefined);
+  const { reportFailure } = ports;
+  useEffect(() => {
+    let current = true;
+    const id = resolveLanguage(language) ?? "plaintext";
+    monaco.editor.colorize(text, id, { tabSize: 4 }).then(
+      (coloured) => {
+        if (current) setHtml(coloured);
+      },
+      (error: unknown) => {
+        reportFailure(error);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [language, text, reportFailure]);
+  // Until it is coloured the text is there, plain.
+  return html === undefined ? (
+    <pre className="devhub-editor-float-code" data-plain="">
+      {text}
+    </pre>
+  ) : (
+    // Monaco's own output: the text escaped, and spans of its token classes.
+    <pre
+      className="devhub-editor-float-code"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+export function Float({
+  parts,
+  anchor,
+  area,
+  prefer,
+  focused,
+  ports,
+  onFocus,
+  onClose,
+}: {
+  readonly parts: readonly FloatPart[];
+  /** The text cell it is about, in the page's pixels. */
+  readonly anchor: Rect;
+  /** The windows' area: it stays inside. */
+  readonly area: Rect;
+  readonly prefer: "above" | "below";
+  readonly focused: boolean;
+  readonly ports: FloatPorts;
+  readonly onFocus: () => void;
+  readonly onClose: () => void;
+}) {
+  const el = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<
+    { readonly width: number; readonly height: number } | undefined
+  >(undefined);
+  const keys = useRef<FloatKeyState>(FLOAT_KEYS_START);
+  const layout = useMemo(() => new BaseKeys(), []);
+  const actions = useMemo(() => floatActions(ports), [ports]);
+
+  // Its natural size: as wide as its content up to the limit, as tall as
+  // its content up to the limit. It grows as code is coloured and images
+  // load, so it is measured again whenever the content changes size.
+  useLayoutEffect(() => {
+    const inner = content.current;
+    if (inner === null) return;
+    const measure = () => {
+      const width = Math.min(FLOAT_MAX_WIDTH, Math.ceil(inner.scrollWidth) + 2);
+      const height = Math.min(FLOAT_MAX_HEIGHT, Math.ceil(inner.scrollHeight));
+      setSize((was) =>
+        was?.width === width && was.height === height ? was : { width, height },
+      );
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(inner);
+    return () => {
+      watch.disconnect();
+    };
+  }, [parts]);
+
+  useEffect(() => {
+    if (focused) el.current?.focus();
+  }, [focused]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const native = event.nativeEvent;
+    if (native.isComposing || native.keyCode === 229) return;
+    event.preventDefault();
+    const read = readKey(native, false, layout);
+    if (read.kind !== "key") return;
+    layout.learn(native);
+    const result = floatKey(keys.current, read.key);
+    keys.current = result.state;
+    const { action } = result;
+    const body = el.current;
+    if (action.kind === "close") onClose();
+    else if (action.kind === "copy") {
+      ports.writeClipboard(floatText(parts)).catch(ports.reportFailure);
+    } else if (action.kind === "scroll" && body !== null) {
+      body.scrollTop = scrolled(action, {
+        top: body.scrollTop,
+        viewport: body.clientHeight,
+        content: body.scrollHeight,
+      });
+    }
+  };
+
+  const placed =
+    size === undefined ? undefined : placeFloat(anchor, size, area, prefer);
+  const rect: Rect | undefined = placed;
+  return (
+    <div
+      ref={el}
+      className={`devhub-editor-float ${FLOAT_INPUT}`}
+      role="tooltip"
+      aria-label="Hover"
+      tabIndex={-1}
+      data-focused={focused ? "" : undefined}
+      data-side={placed?.side}
+      style={
+        rect === undefined
+          ? { left: 0, top: 0, width: FLOAT_MAX_WIDTH, visibility: "hidden" }
+          : box(rect)
+      }
+      onKeyDown={onKeyDown}
+      // The pointer takes the keys to it, as a click in a hover does in VS Code.
+      onMouseDown={onFocus}
+    >
+      <div ref={content} className="devhub-editor-float-content">
+        <ConversationActionsProvider value={actions}>
+          {parts.map((part, i) =>
+            part.kind === "markdown" ? (
+              <Markdown key={i} source={part.text} streaming={false} />
+            ) : (
+              <Code
+                key={i}
+                language={part.language}
+                text={part.text}
+                ports={ports}
+              />
+            ),
+          )}
+        </ConversationActionsProvider>
+      </div>
+    </div>
+  );
+}

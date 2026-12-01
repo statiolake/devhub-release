@@ -95,7 +95,7 @@ export function RequestButton({
         >
           <PopupOpen />
           <p className="orchestrator-request-hint">
-            オーケストレーターへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
+            リーダーへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
           </p>
           <div className="conversation-composer-box orchestrator-request-box">
             <textarea

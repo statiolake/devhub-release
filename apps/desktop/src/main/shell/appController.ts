@@ -16,6 +16,7 @@
 
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
 import { startPerfProbe } from "../orchestrator/perfProbe.js";
+import { transcriptExcerpt } from "../../model/devhubEscalation.js";
 import {
 	formatContext,
 	type SessionContext,
@@ -56,10 +57,12 @@ import {
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
+import { pageIpc } from "../pageIpc.js";
 import {
 	CHANNELS,
 	type AgentActionWire,
 	type ChordHelpRowWire,
+	type SidePageWire,
 	type NoticeSettingsWire,
 	type LayoutPreviewWire,
 	type AssignmentBranchWire,
@@ -118,7 +121,13 @@ import {
 } from "../agent/conversation/embedFiles.js";
 import type { FileSelection } from "../cli/fileSelection.js";
 import { WaitSelectionReturns } from "../cli/waitReturn.js";
-import type { ControlOpenRequest, ControlPosition } from "../cli/protocol.js";
+import type { ToolchainConnection } from "../cli/controlServer.js";
+import type {
+	ControlOpenRequest,
+	ControlPosition,
+	ControlRequest,
+} from "../cli/protocol.js";
+import { runToolchain, toolchainTargetFor } from "../cli/toolchainRun.js";
 import { workspaceRootFor } from "../cli/resolve.js";
 import {
 	formatDevhubLink,
@@ -153,6 +162,7 @@ import {
 	agentsInspection,
 	unsavedEditors,
 	agentProfileId,
+	abbreviateHome,
 	displayPath,
 	locationKey,
 	agentId as parseAgentId,
@@ -165,6 +175,10 @@ import {
 	type AgentReconciliation,
 	type CloseStep,
 	type CloseInspectionInputs,
+	containerAttachment,
+	sameContainerRef,
+	type ContainerAttachment,
+	type ContainerRef,
 	type Workspace,
 	type WorkspaceId,
 	type WorkspaceLocation,
@@ -190,6 +204,25 @@ import {
 import { closingDeletesWorktree } from "../../model/worktrees.js";
 import { orchestratorItems } from "../../ipc/orchestratorLanes.js";
 import { DecisionLog } from "../orchestrator/decisions.js";
+import type {
+	ContainerStarted,
+	DockerOnMachine,
+} from "../runtime/container.js";
+import {
+	applyShutdownAction,
+	devContainerConfigsIn,
+	reopenInContainer,
+} from "../runtime/devcontainer.js";
+import { containerBuildLogPath } from "../runtime/buildLog.js";
+import { PortFailure, portFailure } from "../terminal/ports.js";
+import {
+	choiceDetail,
+	containerRunWindow,
+	containerTerminalWindow,
+	listAttachable,
+	refFor,
+	verifiedAttachment,
+} from "./containers.js";
 import { AutoCloser, type DoneWorkspace } from "../orchestrator/autoClose.js";
 import { terminalZoomFactor } from "../../model/terminalZoom.js";
 import {
@@ -250,11 +283,19 @@ import {
 	BoardTerminalKeys,
 	orchestratorFocusMove,
 } from "./boardTerminalKeys.js";
-import { clampSideShare, type SideTab } from "../../model/sideArea.js";
+import {
+	clampSideShare,
+	pageSideTab,
+	type SideTab,
+} from "../../model/sideArea.js";
+import type {
+	BrokerExtension,
+	ExtensionCommandWire,
+} from "../../ipc/extensionBroker.js";
 import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
 import { setLinkOpener } from "./externalLinks.js";
 import { ReviewHost } from "../review/reviewHost.js";
-import { EditorHost } from "../editorHost/editorHost.js";
+import { askRequest, EditorHost } from "../editorHost/editorHost.js";
 import type { MarkedPane } from "../terminal/tmux.js";
 import {
 	chromeAudience,
@@ -481,11 +522,34 @@ import {
 	localRuntime,
 	runtimeById,
 	runtimeForRequested,
+	dockerFor,
+	onContainerStarted,
 	runtimeFor,
+	toolchainFor,
 	runtimeIdFor,
 	runtimeMachine,
 	setRuntimeProfile,
 } from "../runtime/registry.js";
+import type { RunningExtensions } from "../extensions/running.js";
+import type { ExtensionService } from "../extensions/service.js";
+import { ExtensionSecrets } from "../extensions/secrets.js";
+import { ExtensionServices } from "../extensions/services.js";
+import { ExtensionStorage } from "../extensions/storage.js";
+import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
+import { ExtensionHosts } from "../extensionHosts/hosts.js";
+import { languageServersWire } from "../extensionHosts/servers.js";
+import {
+	electronRunnerPage,
+	UI_RUNNER_DIRECTORY,
+	UiRunner,
+	uiPartStart,
+} from "../extensions/uiRunner.js";
+import {
+	electronChannel,
+	electronUiHost,
+	hostProgramOn,
+	installExtensionHostIpc,
+} from "../extensionHosts/electron.js";
 import {
 	bundledHostTool,
 	toolInstallDirectory,
@@ -586,6 +650,7 @@ import {
 	postGraphQl,
 	readGitHubLogin,
 	readGitHubToken,
+	readHeaderRates,
 	readIssueLinkedBranch,
 	readPullRequestHead,
 } from "./github.js";
@@ -709,7 +774,7 @@ import {
 	isCommandId,
 	keysForCommand,
 	resolveBindings,
-	type CommandId,
+	type BoundCommandId,
 	type CommandNeeds,
 } from "../../model/commands.js";
 import {
@@ -1203,6 +1268,7 @@ export class AppController {
 			shell: () => shellWindowIfCreated(),
 			sideTab: (workspaceId) =>
 				this.coordinator.model.sideTab(parseWorkspaceId(workspaceId)),
+			sidePages: () => this.sidePages(),
 			showSide: (workspaceId, tab, focus) => {
 				this.showSideArea(parseWorkspaceId(workspaceId), tab, { focus });
 			},
@@ -1261,18 +1327,7 @@ export class AppController {
 				};
 			},
 			git: (runtime) => this.gitCommand(runtime),
-			agentBeside: (workspaceId) => {
-				const model = this.coordinator.model;
-				const context = model.selection.context;
-				if (context.kind !== "agent") return undefined;
-				const agent = model.agent(context.agentId);
-				if (
-					agent === undefined ||
-					model.workspaceForAgent(agent.id)?.id !== workspaceId
-				)
-					return undefined;
-				return { id: agent.id, name: agent.displayName };
-			},
+			agentBeside: (workspaceId) => this.agentBesideIn(workspaceId),
 			deliver: (agentId, text) => {
 				if (
 					agents()?.queueInjection(parseAgentId(agentId), text, false) ===
@@ -1313,8 +1368,15 @@ export class AppController {
 					? undefined
 					: runtimeFor(workspace.location);
 			},
+			toolchain: (workspaceId) => {
+				const workspace = this.coordinator.model.workspace(
+					parseWorkspaceId(workspaceId),
+				);
+				return workspace === undefined ? undefined : toolchainFor(workspace);
+			},
 			editorOf: (contents) => shellWindowIfCreated()?.editorOf(contents),
 			editorPages: () => shellWindowIfCreated()?.editorPageContents() ?? [],
+			sidePages: () => shellWindowIfCreated()?.sidePageContents() ?? [],
 			theme: () => themePublicationIfInstalled()?.current(),
 			font: () => {
 				const appearance = this.appearance();
@@ -1324,12 +1386,129 @@ export class AppController {
 				};
 			},
 			readClipboard: () => electron.clipboard.readText(),
+			extensionCommands: () => this.extensionCommandsValue,
 			options: () => this.config.editor.options,
 			ask: (request) =>
 				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+			openContainerTerminal: (workspaceId) =>
+				this.openContainerTerminal(workspaceId),
+		});
+		const uiRunner = new UiRunner({
+			open: () => electronRunnerPage(UI_RUNNER_DIRECTORY),
+			now: () => Date.now(),
+			log: (line) => console.warn(`[ui part runner] ${line}`),
+		});
+		this.uiRunner = uiRunner;
+		const extensionServices = new ExtensionServices({
+			secrets: new ExtensionSecrets(this.secrets),
+			storage: new ExtensionStorage(
+				join(dirname(stateStore.path), "extensions", "storage"),
+			),
+			workspaces: () =>
+				this.coordinator.model.workspaces
+					.filter(
+						(one) =>
+							one.id !== this.coordinator.model.scratchWorkspaceId &&
+							one.id !== this.coordinator.model.orchestratorWorkspaceId,
+					)
+					.map((one) => this.workspaceInfoWire(one)),
+			places: async (workspaceId) => {
+				const workspace = this.coordinator.model.workspace(
+					parseWorkspaceId(workspaceId),
+				);
+				if (workspace === undefined)
+					throw new Error(`the workspace ${workspaceId} is no longer open`);
+				return {
+					info: this.workspaceInfoWire(workspace),
+					toolchain: await toolchainFor(workspace),
+				};
+			},
+			theme: () => themePublicationIfInstalled()?.current(),
+			nameOf: (repository) =>
+				this.runningExtensions()
+					.config()
+					.extensions.find((one) => one.repository === repository)?.manifest
+					.name ?? repository,
+			notify: (repository, name, kind, text) => {
+				const source = `extension:${repository}`;
+				clearTimeout(this.extensionNotices.get(source));
+				this.publishCondition(source, `${name}: ${text}`);
+				if (kind === "error") return;
+				this.extensionNotices.set(
+					source,
+					setTimeout(() => {
+						this.publishCondition(source, undefined);
+					}, this.config.general.notice_seconds * 1000),
+				);
+			},
+			ask: (request) =>
+				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
+			agentBeside: (workspaceId) => this.agentBesideIn(workspaceId),
+			workspaceOfAgent: (agentId) => {
+				const id = parseAgentId(agentId);
+				if (this.isOrchestratorAgent(id)) return undefined;
+				return this.coordinator.model.workspaceForAgent(id)?.id;
+			},
+			sendToAgent: (agentId, text) => {
+				if (
+					agents()?.queueInjection(parseAgentId(agentId), text, false) ===
+					undefined
+				)
+					throw new Error("DevHub's agents are not running yet");
+			},
+			openInEditor: (workspaceId, path, at, reveal) =>
+				this.openForExtension(parseWorkspaceId(workspaceId), path, at, reveal),
+			writeClipboard: (text) => {
+				electron.clipboard.writeText(text);
+			},
+			readClipboard: () => electron.clipboard.readText(),
+			openExternal: (url) => electron.shell.openExternal(url),
+			runTerminal: (workspaceId, argv, options) =>
+				this.runExtensionTerminal(workspaceId, argv, options),
+		});
+		this.extensionHosts = new ExtensionHosts({
+			channel: electronChannel,
+			launchUiHost: electronUiHost,
+			extensions: {
+				config: () => this.runningExtensions().config(),
+				approve: (repository) => this.runningExtensions().approve(repository),
+				deliver: (repository, place) =>
+					this.runningExtensions().deliver(repository, place),
+				runUi: async (repository, port) => {
+					const extension = this.runningExtensions()
+						.config()
+						.extensions.find((one) => one.repository === repository);
+					if (extension === undefined) {
+						throw new Error(`${repository} is not an extension that may run`);
+					}
+					await uiRunner.run(await uiPartStart(extension), port);
+				},
+				service: (params) => extensionServices.call(params),
+				uiHostGone: (reason) => uiRunner.endAll(reason),
+			},
+			places: async (workspaceId) => {
+				const workspace = this.coordinator.model.workspace(
+					parseWorkspaceId(workspaceId),
+				);
+				if (workspace === undefined)
+					throw new Error(`the workspace ${workspaceId} is no longer open`);
+				return {
+					info: this.workspaceInfoWire(workspace),
+					machine: runtimeFor(workspace.location),
+					toolchain: await toolchainFor(workspace),
+				};
+			},
+			hostProgram: hostProgramOn(localRuntime().id),
+			languageServers: (_workspace, roles) =>
+				Promise.resolve(languageServersWire(this.config.editor, roles)),
+			now: () => Date.now(),
+			log: (line) => console.warn(`[extension hosts] ${line}`),
+			failed: (_workspace, message) =>
+				this.publishError(errorWire(new Error(message), "An extension")),
 		});
 		themePublicationIfInstalled()?.addSink("the Editor pages", () => {
 			this.editors?.publishTheme();
+			this.extensionHosts?.themeChanged();
 			return Promise.resolve();
 		});
 		if (this.editors.refused !== undefined)
@@ -1532,6 +1711,9 @@ export class AppController {
 		loginEnvironment?: Promise<LoginEnvironment>,
 	): Promise<void> {
 		this.userDataPath = userDataPath;
+		onContainerStarted((started) => {
+			this.rememberContainerStarted(started);
+		});
 		const config = this.config;
 		// On a state file that has never existed, the configured socket *is* the
 		// effective one: there are no sessions to migrate, so adopting it is the
@@ -1919,7 +2101,7 @@ export class AppController {
 				}),
 		});
 		registerVoiceIpc({
-			ipcMain: electron.ipcMain,
+			ipcMain: pageIpc(),
 			pages: () => [
 				shellWindow().conversations.contents(),
 				shellWindow().agents.contents(),
@@ -1934,7 +2116,7 @@ export class AppController {
 			},
 		});
 		registerConversationIpc({
-			ipcMain: electron.ipcMain,
+			ipcMain: pageIpc(),
 			// `/resume` gives an Agent with no name of its own the name the
 			// session it goes on with was given.
 			conversations: {
@@ -2208,6 +2390,7 @@ export class AppController {
 	private watchForWake(): void {
 		const wake = (): void => {
 			for (const runtime of liveRuntimes()) runtime.resumed();
+			this.extensionHosts?.resumed();
 			this.agentReconcilers.wake();
 			// A nightly switch to off whose hour passed in the sleep.
 			this.orchestrator?.wake();
@@ -2400,6 +2583,9 @@ export class AppController {
 			toggleSideReview: (agentId) => {
 				this.toggleSideReview(parseAgentId(agentId));
 			},
+			togglePage: (agentId, repository) => {
+				this.togglePage(parseAgentId(agentId), repository);
+			},
 			toggleSideTerminal: (agentId) => {
 				this.toggleSideTerminal(parseAgentId(agentId));
 			},
@@ -2552,6 +2738,22 @@ export class AppController {
 			reopenClosed: () => {
 				this.placeKeyboardOnSurface();
 				void this.reopenClosed().catch(report);
+			},
+			attachContainer: (workspaceId) => {
+				void this.chooseWorkspaceContainer(workspaceId).catch(report);
+			},
+			openContainerTerminal: (workspaceId) => {
+				void this.openContainerTerminal(workspaceId).catch((error: unknown) => {
+					this.publishContainerFailure(error);
+				});
+			},
+			detachContainer: (workspaceId) => {
+				this.dispatchOwn(
+					intentFromWire({ type: "set_workspace_container", workspaceId }),
+				);
+			},
+			reopenInContainer: (workspaceId) => {
+				void this.reopenWorkspaceInContainer(workspaceId).catch(report);
 			},
 			openRecentlyClosed: () => {
 				void this.openRecentlyClosed().catch(report);
@@ -2725,7 +2927,86 @@ export class AppController {
 	private applyChordLayout(): void {
 		const spec = this.config.keybindings;
 		const resolved = resolveBindings(spec);
-		setChordLayout({ prefix: resolved.prefix, table: resolved.bindings });
+		setChordLayout({
+			prefix: resolved.prefix,
+			table: resolved.bindings,
+		});
+	}
+
+	/**
+	 * The configured extensions with a side page (XT6), in the
+	 * configuration's order: read again when the extensions change
+	 * (`extensionsChanged`), never per publish (it reads the lock and the
+	 * manifests).
+	 */
+	private sidePageExtensionsValue: readonly BrokerExtension[] = [];
+
+	/** The enabled extensions' ex commands, as the Editor pages start with them (XT5). */
+	private extensionCommandsValue: readonly ExtensionCommandWire[] = [];
+
+	private sidePageExtensions(): readonly BrokerExtension[] {
+		return this.sidePageExtensionsValue;
+	}
+
+	/** Every enabled extension with a page, either placement (decision 13). */
+	private pageExtensionsValue: readonly BrokerExtension[] = [];
+
+	private readSidePageExtensions(): void {
+		if (this.#running === undefined) return;
+		try {
+			const { extensions } = this.#running.config();
+			this.pageExtensionsValue = extensions.filter(
+				(extension) => extension.manifest.page !== undefined,
+			);
+			this.sidePageExtensionsValue = this.pageExtensionsValue.filter(
+				(extension) => extension.manifest.page?.placement === "side",
+			);
+			this.extensionCommandsValue = extensions.flatMap((extension) => {
+				const { command } = extension.manifest;
+				return command === undefined
+					? []
+					: [
+							{
+								repository: extension.repository,
+								name: extension.manifest.name,
+								ex: command.ex,
+								palette: command.palette,
+							},
+						];
+			});
+		} catch (failure: unknown) {
+			this.extensionCommandsValue = [];
+			// A lock that cannot be read: no side page, and why is said (the
+			// broker says the same of every extension).
+			this.sidePageExtensionsValue = [];
+			this.pageExtensionsValue = [];
+			console.warn(
+				`[extensions] no side page can be shown: ${failure instanceof Error ? failure.message : String(failure)}`,
+			);
+		}
+	}
+
+	/**
+	 * The extensions changed (settings, an install): the broker hears it,
+	 * and the side pages' tabs and chords follow (XT6).
+	 */
+	private extensionsChanged(): void {
+		this.extensionHosts?.reconfigure();
+		this.readSidePageExtensions();
+		this.applyChordLayout();
+		for (const id of this.sideShown) this.browsers?.publish(id);
+	}
+
+	/** The right area's extension tabs (XT6): each side page's title. */
+	private sidePages(): readonly SidePageWire[] {
+		return this.sidePageExtensions().map((extension) => {
+			const page = extension.manifest.page;
+			return {
+				tab: pageSideTab(extension.repository),
+				repository: extension.repository,
+				title: page?.title ?? extension.manifest.title,
+			};
+		});
 	}
 
 	/**
@@ -2835,6 +3116,57 @@ export class AppController {
 	 */
 	toggleSideTerminal(agentId: AgentId): void {
 		this.toggleSideTab(agentId, "terminal");
+	}
+
+	/**
+	 * `toggle_page:<owner/repo>` (decision 13): the extension's page beside
+	 * this Agent's Workspace. A side page is a view of the right area's
+	 * activity bar: shown, or switched to, and hidden with the area when it is
+	 * the one on screen. An Editor page shows the エディタ tab and tells the
+	 * Editor to show or hide its split. A chord whose extension has no page
+	 * (not installed, disabled, no page) is said, not swallowed.
+	 */
+	private togglePage(agentId: AgentId, repository: string): void {
+		const extension = this.pageExtensionsValue.find(
+			(one) => one.repository === repository,
+		);
+		const page = extension?.manifest.page;
+		if (page === undefined) {
+			this.publishError(
+				errorWire(
+					new Error(
+						`${repository} has no page to show (not installed, off, or it has none)`,
+					),
+					"A keyboard chord",
+				),
+			);
+			return;
+		}
+		const model = this.coordinator.model;
+		const workspaceId = this.workspaceOfAgent(agentId);
+		const side = model.visibleSide();
+		const onScreen = side?.workspaceId === workspaceId ? side.tab : undefined;
+		if (page.placement === "side") {
+			const tab = pageSideTab(repository);
+			if (onScreen === tab) {
+				this.toggleSideArea({ focus: true });
+			} else {
+				this.showSideArea(workspaceId, tab, { focus: true });
+			}
+			return;
+		}
+		const wasEditor = onScreen === "editor";
+		if (!wasEditor) this.showSideArea(workspaceId, "editor", { focus: true });
+		try {
+			this.editors?.togglePage(
+				workspaceId,
+				repository,
+				page.title,
+				wasEditor ? "toggle" : "show",
+			);
+		} catch (failure: unknown) {
+			this.publishError(errorWire(failure, "A keyboard chord"));
+		}
 	}
 
 	private toggleSideTab(agentId: AgentId, tab: SideTab): void {
@@ -3076,7 +3408,7 @@ export class AppController {
 	private chordHost: ChordHost | undefined;
 
 	/** What the command palette ran lately, most recent first. Memory only. */
-	private recentCommands: readonly CommandId[] = [];
+	private recentCommands: readonly BoundCommandId[] = [];
 
 	/**
 	 * `Cmd+Q :` — every command, by name, run through the chord's own path.
@@ -3098,6 +3430,16 @@ export class AppController {
 			bindings,
 			recent: this.recentCommands,
 			available: (id) => resolveChord(id, snapshot) !== undefined,
+			pages: this.pageExtensionsValue.flatMap((extension) =>
+				extension.manifest.page === undefined
+					? []
+					: [
+							{
+								repository: extension.repository,
+								title: extension.manifest.page.title,
+							},
+						],
+			),
 		});
 		const chosen = await shellWindow().picker.choose({
 			kind: "command-palette",
@@ -4071,6 +4413,391 @@ export class AppController {
 		return this.queueReopen(() => this.state.recently_closed[0]);
 	}
 
+	/**
+	 * `DevHub: Attach Container…`: the running containers on the Workspace's
+	 * machine in the quick pick, those that mount its folder choosable and
+	 * the others listed with the reason, and the chosen one attached
+	 * (`main/shell/containers.ts`). A failure to list or attach is said, never
+	 * an empty pick.
+	 */
+	async chooseWorkspaceContainer(workspaceId: string): Promise<void> {
+		const workspace = this.containerWorkspace(workspaceId);
+		if (workspace === undefined) return;
+		const { location } = workspace;
+		try {
+			const docker = await dockerFor(location);
+			const home = await runtimeFor(location).home();
+			const choices = await listAttachable(docker, {
+				folder: location.path,
+				home,
+				current: workspace.container,
+			});
+			if (choices.length === 0) {
+				throw portFailure("unavailable", {
+					detail: `There is no running container on ${docker.machineLabel}. Start one (docker run, docker compose up) and ask again.`,
+				});
+			}
+			const chosen = await shellWindow().picker.ask({
+				title: "Attach Container",
+				question: `Which container is the toolchain of ${abbreviateHome(location.path, home)}?`,
+				rows: choices.map((choice) => ({
+					label: choice.name,
+					detail: choiceDetail(choice),
+					...(choice.unavailable === undefined
+						? {}
+						: { unavailable: choice.unavailable }),
+				})),
+			});
+			const choice = typeof chosen === "number" ? choices[chosen] : undefined;
+			if (choice === undefined) return;
+			const ref = await refFor(docker, choice, location.path);
+			await this.setContainer(workspace.id, {
+				docker,
+				location,
+				home,
+				ref,
+			});
+		} catch (error: unknown) {
+			this.publishContainerFailure(error);
+		}
+	}
+
+	/**
+	 * `DevHub: Reopen in Container`: the folder's dev container from its
+	 * `devcontainer.json` (`main/runtime/devcontainer.ts`), chosen in the
+	 * quick pick when the folder has several. Found by its labels and started,
+	 * or built by `devcontainer up` after the person said yes, with a standing
+	 * condition naming the build log while it builds; then attached through
+	 * the one path every attachment takes (`verifiedAttachment`).
+	 */
+	async reopenWorkspaceInContainer(workspaceId: string): Promise<void> {
+		const workspace = this.containerWorkspace(workspaceId);
+		if (workspace === undefined) return;
+		const { location } = workspace;
+		const userData = this.userDataPath;
+		if (userData === undefined) {
+			throw new Error(
+				"Reopen in Container was asked for before the runtimes started",
+			);
+		}
+		const condition = `devcontainer-build:${workspace.id}`;
+		try {
+			const machine = runtimeFor(location);
+			const docker = await dockerFor(location);
+			const home = await machine.home();
+			const folder = abbreviateHome(location.path, home);
+			const configs = await devContainerConfigsIn(machine, location.path);
+			if (configs.length === 0) {
+				throw portFailure("unavailable", {
+					detail: `${folder} has no devcontainer.json (.devcontainer/devcontainer.json, .devcontainer.json or .devcontainer/<name>/devcontainer.json). Attach a running container instead, with DevHub: Attach Container….`,
+				});
+			}
+			const chosen =
+				configs.length === 1
+					? 0
+					: await shellWindow().picker.ask({
+							title: "Reopen in Container",
+							question: `Which definition of ${folder}?`,
+							rows: configs.map((config) => ({
+								label: abbreviateHome(config, home),
+								detail: "",
+							})),
+						});
+			const configFile =
+				typeof chosen === "number" ? configs[chosen] : undefined;
+			if (configFile === undefined) return;
+			const outcome = await reopenInContainer({
+				machine,
+				docker,
+				folder: location.path,
+				configFile,
+				logPath: containerBuildLogPath(userData, {
+					machine: machine.id,
+					folder: location.path,
+					configFile,
+				}),
+				current: workspace.container,
+				confirmBuild: async (build) => {
+					const answer = await shellWindow().picker.ask({
+						title: "Reopen in Container",
+						question: `There is no dev container of ${abbreviateHome(configFile, home)} on ${docker.machineLabel}. Build it? It may pull and build for minutes.`,
+						rows: [
+							{
+								label: "Build the Dev Container",
+								detail: `${build.command} · log ${build.logPath}`,
+							},
+							{ label: "Cancel", detail: "" },
+						],
+					});
+					return answer === 0;
+				},
+				onBuild: (building) => {
+					this.publishCondition(
+						condition,
+						building
+							? `Building the dev container of ${folder}${docker.machine.where}…`
+							: undefined,
+					);
+				},
+			});
+			if (outcome.kind === "declined") return;
+			await this.setContainer(workspace.id, {
+				docker,
+				location,
+				home,
+				ref: outcome.ref,
+				startedId: outcome.startedId,
+			});
+		} catch (error: unknown) {
+			this.publishContainerFailure(error);
+		}
+	}
+
+	/**
+	 * A container DevHub started while opening a Workspace's toolchain (CW2's
+	 * `docker start`): each Workspace on that machine and folder still
+	 * attached by that ref remembers the id, so its close may apply the
+	 * definition's `shutdownAction`.
+	 */
+	private rememberContainerStarted(started: ContainerStarted): void {
+		for (const workspace of this.coordinator.model.workspaces) {
+			const attached = workspace.container;
+			if (
+				attached === undefined ||
+				runtimeIdFor(workspace.location) !== started.machine ||
+				workspace.location.path !== started.folder ||
+				!sameContainerRef(attached.ref, started.ref) ||
+				attached.startedId === started.containerId
+			)
+				continue;
+			this.dispatchOwn({
+				type: "set_workspace_container",
+				workspaceId: workspace.id,
+				container: containerAttachment({
+					ref: attached.ref,
+					user: attached.user,
+					startedId: started.containerId,
+				}),
+			});
+		}
+	}
+
+	/**
+	 * At the end of a Workspace's close: its container's `shutdownAction`,
+	 * when DevHub started it and no other open Workspace uses it
+	 * (`main/runtime/devcontainer.ts`). Not a close step: a `docker stop` that
+	 * fails does not fail the close, and is said. Awaited before the close
+	 * completes, because the completion may release the machine (an SSH
+	 * host's connection) the stop runs on.
+	 */
+	private async shutDownContainer(
+		workspaceId: WorkspaceId,
+		location: WorkspaceLocation,
+		attachment: ContainerAttachment,
+	): Promise<void> {
+		if (attachment.startedId === undefined) return;
+		const machine = runtimeIdFor(location);
+		const others = this.coordinator.model.workspaces.flatMap((workspace) =>
+			workspace.id !== workspaceId &&
+			workspace.container !== undefined &&
+			runtimeIdFor(workspace.location) === machine
+				? [{ folder: workspace.location.path, ref: workspace.container.ref }]
+				: [],
+		);
+		try {
+			const said = await applyShutdownAction(await dockerFor(location), {
+				folder: location.path,
+				attachment,
+				others,
+			});
+			if (said !== undefined) console.log(`[devhub] ${said}`);
+		} catch (error: unknown) {
+			this.publishContainerFailure(error);
+		}
+	}
+
+	/**
+	 * `DevHub: Open Container Terminal` and the Editor's `:terminal`: a window
+	 * in the Workspace's own tmux session on its machine, running `docker exec
+	 * -it` into the attached container (`main/shell/containers.ts`), and the
+	 * terminal shown with it focused. The container is found (and started when
+	 * it was stopped) first, so a container that is gone is said here, not by a
+	 * window that opens and closes. Refuses, in words, a Workspace without one.
+	 */
+	async openContainerTerminal(workspaceId: string): Promise<void> {
+		const workspace = this.containerWorkspace(workspaceId);
+		if (workspace?.container === undefined) {
+			throw new Error(
+				"this Workspace has no container (DevHub: Attach Container…)",
+			);
+		}
+		const wiring = this.terminalsWiring;
+		if (wiring === undefined) {
+			throw new Error("DevHub's terminal is not running yet");
+		}
+		const { location } = workspace;
+		const docker = await dockerFor(location);
+		const window = containerTerminalWindow({
+			docker,
+			environment: await docker.machine.environment(),
+			toolchain: await toolchainFor(workspace),
+			folder: location.path,
+			home: await runtimeFor(location).home(),
+		});
+		const machine = runtimeIdFor(location);
+		const runtime = await wiring.runtimes.for(runtimeById(machine));
+		await runtime.openWorkspaceWindow(
+			{ machine, workspaceId: workspace.id, root: workspace.root },
+			window,
+		);
+		this.showSideArea(workspace.id, "terminal", { focus: true });
+	}
+
+	/** The Agent on screen in `workspaceId`, if one is: what `agents.beside` and the review's send go to. */
+	private agentBesideIn(
+		workspaceId: string,
+	): { readonly id: string; readonly name: string } | undefined {
+		const model = this.coordinator.model;
+		const context = model.selection.context;
+		if (context.kind !== "agent") return undefined;
+		const agent = model.agent(context.agentId);
+		if (
+			agent === undefined ||
+			model.workspaceForAgent(agent.id)?.id !== workspaceId
+		)
+			return undefined;
+		return { id: agent.id, name: agent.displayName };
+	}
+
+	/** A Workspace's facts as an extension has them: the folder the machine's. */
+	private workspaceInfoWire(workspace: Workspace): WorkspaceInfoWire {
+		const location = workspace.location;
+		return {
+			id: workspace.id,
+			label: this.workspaceLabels().get(workspace.id) ?? workspace.id,
+			folder: location.path,
+			machine:
+				location.kind === "local"
+					? { kind: "local" }
+					: { kind: "ssh", host: location.host },
+		};
+	}
+
+	private readonly extensionNotices = new Map<
+		string,
+		ReturnType<typeof setTimeout>
+	>();
+
+	/**
+	 * `workspace.terminal.run` (XT10): a window in the Workspace's tmux
+	 * session running `argv` on its machine, or in its container.
+	 */
+	private async runExtensionTerminal(
+		workspaceId: string,
+		argv: readonly string[],
+		options: { readonly title?: string; readonly in: "machine" | "toolchain" },
+	): Promise<void> {
+		const workspace = this.coordinator.model.workspace(
+			parseWorkspaceId(workspaceId),
+		);
+		if (workspace === undefined)
+			throw new Error(`the workspace ${workspaceId} is no longer open`);
+		const wiring = this.terminalsWiring;
+		if (wiring === undefined)
+			throw new Error("DevHub's terminal is not running yet");
+		const { location } = workspace;
+		const name = options.title ?? argv[0] ?? "extension";
+		const toolchain = await toolchainFor(workspace);
+		const window =
+			options.in === "toolchain" && workspace.container !== undefined
+				? containerRunWindow({
+						docker: await dockerFor(location),
+						environment: await (
+							await dockerFor(location)
+						).machine.environment(),
+						toolchain,
+						folder: location.path,
+						argv,
+						name,
+					})
+				: { name, argv, env: {} };
+		const machine = runtimeIdFor(location);
+		const runtime = await wiring.runtimes.for(runtimeById(machine));
+		await runtime.openWorkspaceWindow(
+			{ machine, workspaceId: workspace.id, root: workspace.root },
+			window,
+		);
+		this.showSideArea(workspace.id, "terminal", { focus: true });
+	}
+
+	/**
+	 * `workspace.attachContainer(ref)` for an extension (XT16): the same
+	 * attachment the quick pick makes, found and checked the same way.
+	 */
+	async attachContainerRef(
+		workspaceId: string,
+		ref: ContainerRef,
+	): Promise<void> {
+		const workspace = this.containerWorkspace(workspaceId);
+		if (workspace === undefined) return;
+		const { location } = workspace;
+		try {
+			await this.setContainer(workspace.id, {
+				docker: await dockerFor(location),
+				location,
+				home: await runtimeFor(location).home(),
+				ref,
+			});
+		} catch (error: unknown) {
+			this.publishContainerFailure(error);
+			throw error;
+		}
+	}
+
+	private async setContainer(
+		workspaceId: WorkspaceId,
+		input: {
+			readonly docker: DockerOnMachine;
+			readonly location: WorkspaceLocation;
+			readonly home: string | undefined;
+			readonly ref: ContainerRef;
+			/** The id DevHub started, kept while it is the container found. */
+			readonly startedId?: string | undefined;
+		},
+	): Promise<void> {
+		const container = await verifiedAttachment(input.docker, {
+			folder: input.location.path,
+			home: input.home,
+			ref: input.ref,
+			startedId: input.startedId,
+		});
+		this.dispatchOwn({
+			type: "set_workspace_container",
+			workspaceId,
+			container,
+		});
+	}
+
+	/** The Workspace a container may be attached to: not Scratch, not the Orchestrator's. */
+	private containerWorkspace(workspaceId: string): Workspace | undefined {
+		const id = parseWorkspaceId(workspaceId);
+		const model = this.coordinator.model;
+		if (id === model.scratchWorkspaceId || id === model.orchestratorWorkspaceId)
+			return undefined;
+		return model.workspace(id);
+	}
+
+	private publishContainerFailure(error: unknown): void {
+		this.publishError(
+			withDetail(
+				errorWireAt("container_unavailable"),
+				error instanceof PortFailure && error.detail !== undefined
+					? error.detail
+					: failureText(error),
+			),
+		);
+	}
+
 	/** `Recently Closed…`: the stack as a list, and the chosen one reopened. */
 	private async openRecentlyClosed(): Promise<void> {
 		const entries = [...this.state.recently_closed];
@@ -4607,6 +5334,8 @@ export class AppController {
 		// The conversations stop being followed; their hosts run on in tmux,
 		// and the next DevHub replays them from their journals.
 		this.conversationEngine?.dispose();
+		this.extensionHosts?.dispose();
+		this.uiRunner?.dispose();
 	}
 
 	//#endregion
@@ -5491,6 +6220,20 @@ export class AppController {
 				.filter((workspace) => workspace.close.kind !== "running")
 				.map((workspace) => workspaceTerminalSurfaceKey(workspace.id)),
 		);
+		// Every open Workspace's extension hosts run; its parts and language
+		// servers follow whether it is the one on screen (decision 16).
+		const selectedWorkspace = this.coordinator.model.selectedWorkspaceId();
+		const boardEditorWorkspace = this.boardEditorWorkspace(snapshot);
+		this.extensionHosts?.sync(
+			this.coordinator.model.workspaces
+				.filter((workspace) => workspace.close.kind !== "running")
+				.map((workspace) => workspace.id),
+			new Set(
+				[selectedWorkspace, boardEditorWorkspace].filter(
+					(id): id is NonNullable<typeof id> => id !== undefined,
+				),
+			),
+		);
 		this.terminalShown.clear();
 		// The Workspace's terminal is its editor area.
 		if (editorKey !== undefined) this.terminalShown.add(editorKey);
@@ -5691,6 +6434,42 @@ export class AppController {
 	private reviews: ReviewHost | undefined;
 	/** The right area's エディタ tab (`editorHost/editorHost.ts`). */
 	private editors: EditorHost | undefined;
+	/** The Editor pages' extension hosts (`extensionHosts/hosts.ts`). */
+	private extensionHosts: ExtensionHosts | undefined;
+	/** The `ui` parts' runner (`extensions/uiRunner.ts`). */
+	private uiRunner: UiRunner | undefined;
+	#running: RunningExtensions | undefined;
+
+	/**
+	 * What runs extensions (`main/extensions/running.ts`), made by the
+	 * bootstrap with the lock the settings window shares: the broker is told
+	 * at once.
+	 */
+	setRunningExtensions(running: RunningExtensions): void {
+		this.#running = running;
+		this.extensionsChanged();
+	}
+
+	#extensionService: ExtensionService | undefined;
+
+	/** The settings window's and `devhub --tell extensions`' view of the extensions. */
+	setExtensionService(service: ExtensionService): void {
+		this.#extensionService = service;
+	}
+
+	private extensionService(): ExtensionService {
+		if (this.#extensionService === undefined) {
+			throw new Error("extensions are not loaded yet");
+		}
+		return this.#extensionService;
+	}
+
+	private runningExtensions(): RunningExtensions {
+		if (this.#running === undefined) {
+			throw new Error("extensions are not loaded yet");
+		}
+		return this.#running;
+	}
 	/** The Workspaces whose エディタ tab has been shown: each has its page. */
 	private readonly editorShown = new Set<string>();
 
@@ -7421,6 +8200,12 @@ export class AppController {
 		// Where the editor was, read before anything is closed: closing the
 		// Workspace is its editor leaving any container it was in.
 		const closing = this.coordinator.model.workspace(workspaceId);
+		// Its container, as attached when the close began: what the close's
+		// `shutdownAction` is about.
+		const container =
+			closing?.container === undefined
+				? undefined
+				: { location: closing.location, attachment: closing.container };
 		let reopenable: ClosedEntryRecord | undefined;
 		try {
 			// Its terminal page is no longer kept.
@@ -7504,6 +8289,13 @@ export class AppController {
 		}
 		// Before the completion, whose persist writes it down with the rest.
 		if (reopenable !== undefined) this.rememberClosedEntry(reopenable);
+		if (container !== undefined) {
+			await this.shutDownContainer(
+				workspaceId,
+				container.location,
+				container.attachment,
+			);
+		}
 		this.accept({
 			type: "workspace_close_completed",
 			token,
@@ -8660,6 +9452,35 @@ export class AppController {
 	}
 
 	/**
+	 * `editor.open` for an extension (XT12): the file, checked like a link's,
+	 * handed to the Workspace's Editor at `at`; the エディタ tab is shown
+	 * only when `reveal`. The person did not ask, so it is no navigation
+	 * move (no `personStartedAction`).
+	 */
+	private async openForExtension(
+		workspaceId: WorkspaceId,
+		path: string,
+		at: { readonly line: number; readonly column: number } | undefined,
+		reveal: boolean,
+	): Promise<void> {
+		const workspace = this.coordinator.model.workspace(workspaceId);
+		if (workspace === undefined)
+			throw new Error("the workspace that holds this file is no longer open");
+		const machine = runtimeIdFor(workspace.location);
+		const target = await this.checkLinked(machine, path);
+		if (!target.exists)
+			throw fileNotFound(
+				path,
+				await notThereDetail(runtimeById(machine), path, {
+					base: workspace.root,
+					roots: this.rootsOn(machine),
+				}),
+			);
+		if (reveal) this.showSideArea(workspaceId, "editor", { focus: true });
+		this.handToEditor(workspace, target, at, undefined);
+	}
+
+	/**
 	 * Hand a file to the Workspace's Editor (`editorHost/opens.ts`), at the
 	 * start of `position`: its page opens it, now or once it is ready.
 	 * Whoever asks puts the Editor on screen (`showEditorOf`).
@@ -8991,6 +9812,31 @@ export class AppController {
 				? workspace.agents.find((candidate) => candidate.id === context.agentId)
 				: undefined;
 		return `${agent?.displayName ?? "The agent"} is running in the workspace at ${root}.`;
+	}
+
+	/**
+	 * `devhub toolchain -- <cmd>` (`cli/toolchainRun.ts`): the command's
+	 * Workspace is the one that contains its current directory on the machine
+	 * it runs on, by the ancestor walk a file uses; outside every Workspace is
+	 * refused. The directory is then named as the Workspace's toolchain names
+	 * it (the container's, when one is attached), and one it does not see is
+	 * refused rather than run in the wrong place.
+	 */
+	async toolchainFromCli(
+		request: Extract<ControlRequest, { kind: "toolchain" }>,
+		connection: ToolchainConnection,
+	): Promise<number> {
+		const machine = runtimeMachine(request.machine ?? "local");
+		const here = await canonicalise(runtimeById(machine), request.cwd);
+		const target = await toolchainTargetFor(
+			here.path,
+			this.workspaceRoots(machine),
+			(root) => toolchainFor(this.workspaceAt(root, machine)),
+		);
+		return runToolchain(request, target, connection, () => {
+			const { port1, port2 } = new electron.MessageChannelMain();
+			return { port1, port2 };
+		});
 	}
 
 	// --- the Orchestrator row (`docs/orchestrator.md`) -------------------------
@@ -9627,6 +10473,11 @@ export class AppController {
 			this.coordinator.model.workspaceForAgent(context.agentId)?.id ===
 				workspace.id
 		) {
+			// The extension that holds file links is asked first (XT12); it
+			// takes the link or passes it on.
+			const line = fileSelection(range)?.line;
+			if (await this.extensionHosts?.offerFile(workspace.id, target.path, line))
+				return;
 			await this.revealInReview(
 				workspace,
 				context.agentId,
@@ -9883,6 +10734,7 @@ export class AppController {
 			github: () => {
 				const state = this.githubItems.state();
 				const boards = state.projects;
+				const headerRates = readHeaderRates();
 				return {
 					state: state.mode,
 					...(state.lastAt === undefined ? {} : { lastAt: state.lastAt }),
@@ -9901,6 +10753,10 @@ export class AppController {
 									resetAt: state.rateLimit.resetAt,
 								},
 							}),
+					...(headerRates.resources.length === 0 &&
+					headerRates.retryAfterUntil === undefined
+						? {}
+						: { headerRates }),
 					...(state.assigned === undefined ? {} : { assigned: state.assigned }),
 					...(boards.length === 0 ? {} : { boards }),
 					...(state.problem === undefined ? {} : { problem: state.problem }),
@@ -9943,8 +10799,8 @@ export class AppController {
 			// A start held for a slot, carried out by the command's own path
 			// (`TellService.runQueued`), as its caller asked it.
 			purposesActive: () => this.purposesActive(),
-			// The `quick_text` steps: which open escalations a worded answer
-			// touches, and a master's decision summarised for the log.
+			// The `quick_text` steps: which of many open escalations a worded
+			// answer touches, and a master's decision summarised for the log.
 			// `quick_text` alone (no fallback).
 			summarize: async (prompt) => {
 				const reply = await this.quickText(prompt);
@@ -10050,16 +10906,7 @@ export class AppController {
 			// A rule's escalation carries the transcript just before it.
 			transcript: async (agentId) => {
 				const conversation = await this.tellPorts().conversation(agentId);
-				const entries = conversation?.entries() ?? [];
-				if (entries.length === 0) return undefined;
-				return entries
-					.slice(-40)
-					.map((one) => {
-						const text =
-							"text" in one && typeof one.text === "string" ? one.text : "";
-						return `[${one.kind}] ${text}`.slice(0, 2_000);
-					})
-					.join("\n");
+				return transcriptExcerpt(conversation?.entries() ?? []);
 			},
 			// An answer delivered in its event is read: `agent wait --any`
 			// (the orchestrator's `TellMemory`) stops reporting it.
@@ -10518,7 +11365,7 @@ export class AppController {
 			confirmClean: async () => {
 				const options: Electron.MessageBoxOptions = {
 					type: "warning",
-					message: "オーケストレーターをクリーン再起動しますか？",
+					message: "メインリーダーをクリーン再起動しますか？",
 					detail:
 						"会話の履歴とコンテキストは破棄され、新しいセッションで起動し直します（devhub.init から）。計画・タスク・エスカレーション・ゲート・判断ログはそのまま残ります。",
 					buttons: ["クリーン再起動", "キャンセル"],
@@ -11255,6 +12102,14 @@ export class AppController {
 				};
 			},
 			secrets: this.secrets,
+			extensions: {
+				status: (refresh) => this.extensionService().status(refresh),
+				forget: (repository) => {
+					const forgotten = this.extensionService().forget(repository);
+					if (forgotten) this.extensionsChanged();
+					return forgotten;
+				},
+			},
 			secretsChanged: () => this.secretsChanged(),
 			keyTrace: () => this.keyTrace(),
 			cpuProfile: async (seconds) => {
@@ -11966,6 +12821,8 @@ export class AppController {
 			accepted: (config, from) => {
 				this.settingsAccepted(config);
 				this.voiceSetup?.settingsChanged();
+				// An extension enabled, disabled, granted or set: the broker hears it.
+				this.extensionsChanged();
 				// The Settings window answers its own write with a snapshot.
 				if (from === "file") publishSettingsSnapshot();
 			},
@@ -12508,8 +13365,9 @@ export class AppController {
 		// Every handler's failure crosses to the page as a named one, titled
 		// with the request that failed and carrying its cause: a throw nobody
 		// worded must never reach the page as the bare catch-all.
-		const handle: typeof electron.ipcMain.handle = (channel, listener) => {
-			electron.ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+		const ipc = pageIpc();
+		const handle: typeof ipc.handle = (channel, listener) => {
+			ipc.handle(channel, async (event, ...args: unknown[]) => {
 				try {
 					return (await listener(event, ...args)) as unknown;
 				} catch (error: unknown) {
@@ -12517,14 +13375,25 @@ export class AppController {
 				}
 			});
 		};
-		const receive = electron.ipcMain.on.bind(electron.ipcMain);
-		this.browsers?.install(
-			electron.ipcMain.handle.bind(electron.ipcMain) as never,
-			receive as never,
-		);
+		const receive = ipc.on;
+		this.browsers?.install(ipc.handle as never, receive as never);
 		this.reviews?.install(handle as never);
 		this.editors?.install(handle as never, receive as never);
+		if (this.extensionHosts !== undefined) {
+			installExtensionHostIpc(
+				this.extensionHosts,
+				receive as never,
+				(contents) => shellWindowIfCreated()?.editorOf(contents),
+				(contents) => shellWindowIfCreated()?.sideOf(contents),
+			);
+		}
 
+		// An extension page in a right area asks the quick pick (a row's menu, `g?`).
+		handle(CHANNELS.askSidePage, (event, request: unknown) => {
+			if (shellWindowIfCreated()?.sideOf(event.sender) === undefined)
+				throw new Error("this page is not a right area's");
+			return shellWindow().picker.ask(askRequest(request));
+		});
 		handle(CHANNELS.getSnapshot, () => this.snapshot());
 		// A page that has just started has none of the pushes yet, and main
 		// says a rectangle only when it moves (`publishLayoutState`). The
@@ -12682,6 +13551,13 @@ export class AppController {
 				}
 			},
 		);
+		handle(CHANNELS.attachContainer, async (_event, workspaceId: string) => {
+			try {
+				await this.chooseWorkspaceContainer(workspaceId);
+			} catch (error: unknown) {
+				throw namedFailure(error);
+			}
+		});
 		handle(CHANNELS.continueAgent, async (_event, agentId: string) => {
 			try {
 				await this.continueAgentElsewhere(parseAgentId(agentId));
@@ -13037,7 +13913,7 @@ export class AppController {
 					type: "warning",
 					message: `「${fork.label}」を取り消しますか？`,
 					detail:
-						"あなたの言葉 (回答・指示・依頼) が含まれています。取り消すとオーケストレーターには届きません。",
+						"あなたの言葉 (回答・指示・依頼) が含まれています。取り消すとリーダーには届きません。",
 					buttons: ["取り消す", "キャンセル"],
 					defaultId: 1,
 					cancelId: 1,
@@ -13580,6 +14456,8 @@ export async function createAppController(
 		bash: hostToolDelivery("bash"),
 		// The ripgrep the Editor's search runs there.
 		rg: hostToolDelivery("rg"),
+		// The Node the extension host runs on there.
+		node: hostToolDelivery("node"),
 		// The `devhub` command, from this app's own build of it.
 		devhub: bundledToolDelivery(
 			"devhub",

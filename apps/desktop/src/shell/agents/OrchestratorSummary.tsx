@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { Fragment, useRef, type RefObject } from "react";
 import type { OrchestratorBoardWire } from "../../ipc/contract";
 import {
   TASK_STATE_DISPLAY_WORDS,
@@ -7,12 +7,15 @@ import {
 
 /**
  * The counts over the diagram, by who has the next move
- * (`docs/orchestrator.md`, "Task states"): the master's (回答待ち), the
- * members' (the task agents: 処理中 of the limit, 処理待ち), the leader's
- * (the orchestrator's handlers: 確認中, 確認待ち), and what waits on
- * something else (待機, the open gates). 放置 shows only when there is
- * one: it lasts a moment at most, longer is a DevHub bug. Done tasks are
- * not on the board, so they are not counted.
+ * (`docs/orchestrator.md`, "Task states"), said as short as they go:
+ * `Needs answer 1  Member: ⟳ 2/2 of 4  Leader: ⟳ 1/3 of 5  Waiting 4`.
+ * A queue is what runs of its limit (the spinner turns while something
+ * does), `of` what it holds in all, waiting included: the task agents and
+ * their queued starts; the orchestrator's handlers and the deliveries
+ * waiting for one (not tasks; with `fork_deliveries` off, the tasks in
+ * those states, and no limit). 放置 shows only when there is one: it lasts
+ * a moment at most, longer is a DevHub bug. Done tasks are not on the
+ * board, so they are not counted.
  *
  * Each count is a button: it puts the keys on the first node in that state
  * and, pressed again, on the next one, round. A zero says so and goes
@@ -27,11 +30,17 @@ interface Count {
   readonly count: number;
   /** `1/5`: the running against the limit. */
   readonly text?: string;
+  /** What is drawn instead of the label and number: a queue's short form. */
+  readonly short?: string;
+  /** Something of it runs now: a spinner before it. */
+  readonly spins?: boolean;
   readonly tone?: "call" | "warning";
 }
 
 interface Group {
-  readonly who: string;
+  readonly name: string;
+  /** Written before its counts, where they do not say it themselves. */
+  readonly who?: string;
   readonly title: string;
   readonly counts: readonly Count[];
 }
@@ -57,34 +66,49 @@ export function summaryGroups(
   const running = of("processing");
   const answer = of("answer");
   const neglected = of("neglected");
+  const checks = run?.checks;
+  const checking = checks?.running ?? of("checking").count;
+  const pending = checks?.waiting ?? of("pending").count;
+  const queued = of("queued");
+  // `2/2` then `of 4`: what runs of its limit, and all the queue holds.
+  const queue = (
+    run: Omit<Count, "text" | "short" | "spins">,
+    limit: number | undefined,
+    waiting: Omit<Count, "text" | "short" | "spins">,
+  ): readonly Count[] => {
+    const text =
+      limit === undefined
+        ? String(run.count)
+        : `${String(run.count)}/${String(limit)}`;
+    return [
+      { ...run, text, short: text, spins: run.count > 0 },
+      { ...waiting, short: `of ${String(run.count + waiting.count)}` },
+    ];
+  };
   return [
     {
-      who: "マスター",
+      name: "Master",
       title: "Waiting on you: escalations to answer",
       counts: [{ ...answer, tone: answer.count > 0 ? "call" : undefined }],
     },
     {
-      who: "メンバー",
-      title: "The task agents: running against the limit, and starts queued",
-      counts: [
-        {
-          ...running,
-          label: "Running",
-          ...(run === undefined
-            ? {}
-            : { text: `${String(running.count)}/${String(run.limit)}` }),
-        },
-        of("queued"),
-      ],
+      name: "Member",
+      who: "Member:",
+      title: "The task agents: running of the limit, of all running and queued",
+      counts: queue({ ...running, label: "Running" }, run?.limit, queued),
     },
     {
-      who: "リーダー",
+      name: "Leader",
+      who: "Leader:",
       title:
-        "The orchestrator: deliveries being checked, and those waiting in the event queue",
-      counts: [of("checking"), of("pending")],
+        "The orchestrator: handlers running of the limit, of all running and waiting",
+      counts: queue({ ...of("checking"), count: checking }, checks?.limit, {
+        ...of("pending"),
+        count: pending,
+      }),
     },
     {
-      who: "待機",
+      name: "Waiting",
       title: "Held by a gate, a predecessor or their cards",
       counts: [
         of("waiting"),
@@ -144,37 +168,55 @@ export function GraphSummary({
     >
       {summaryGroups(board).map((group) => (
         <div
-          key={group.who}
+          key={group.name}
           className="orchestrator-summary-group"
           role="group"
-          aria-label={group.who}
+          aria-label={group.name}
           title={group.title}
         >
-          <span className="orchestrator-summary-who">{group.who}</span>
-          {group.counts.map((one) => (
-            <button
-              key={one.state}
-              type="button"
-              className="orchestrator-summary-count"
-              data-state={one.state}
-              data-tone={one.tone}
-              data-zero={one.count === 0 || undefined}
-              aria-disabled={one.count === 0 || undefined}
-              aria-label={`${one.label} ${one.text ?? String(one.count)}`}
-              title={
-                one.count === 0
-                  ? `No task is ${one.label.toLowerCase()}`
-                  : `Go to the next node: ${one.label}`
-              }
-              onClick={() => {
-                jump(one.state);
-              }}
-            >
-              <span className="orchestrator-summary-label">{one.label}</span>
-              <span className="orchestrator-summary-number">
-                {one.text ?? String(one.count)}
-              </span>
-            </button>
+          {group.who === undefined ? null : (
+            <span className="orchestrator-summary-who">{group.who}</span>
+          )}
+          {group.counts.map((one, at) => (
+            <Fragment key={one.state}>
+              {at > 0 || group.who !== undefined ? " " : null}
+              <button
+                type="button"
+                className="orchestrator-summary-count"
+                data-state={one.state}
+                data-tone={one.tone}
+                data-zero={one.count === 0 || undefined}
+                aria-disabled={one.count === 0 || undefined}
+                aria-label={`${one.label} ${one.text ?? String(one.count)}`}
+                title={
+                  one.count === 0
+                    ? `Nothing is ${one.label.toLowerCase()}`
+                    : `Go to the next node: ${one.label}`
+                }
+                onClick={() => {
+                  jump(one.state);
+                }}
+              >
+                {one.spins === true ? (
+                  <>
+                    <span
+                      className="orchestrator-summary-spinner"
+                      aria-hidden="true"
+                    />{" "}
+                  </>
+                ) : null}
+                {one.short === undefined ? (
+                  <>
+                    <span className="orchestrator-summary-label">
+                      {one.label}
+                    </span>{" "}
+                  </>
+                ) : null}
+                <span className="orchestrator-summary-number">
+                  {one.short ?? one.text ?? String(one.count)}
+                </span>
+              </button>
+            </Fragment>
           ))}
         </div>
       ))}

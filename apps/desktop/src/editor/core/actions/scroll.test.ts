@@ -308,3 +308,38 @@ describe("zt zz zb", () => {
       .is("  |ab\n  |cd\n");
   });
 });
+
+describe("scrolls animate: each command computes from where the last one put the window", () => {
+  // `MonacoView` animates a scroll and reports the window at the
+  // animation's target (`monaco/view.test.ts`); `FakeView` is always there.
+  // So a key pressed mid-animation sees what these see.
+  it("CTRL-D CTRL-D lands exactly two half windows down; CTRL-U one back", () => {
+    const v = numbered(100, 1);
+    v.keys("<C-d><C-d>");
+    expect(where(v)).toEqual({ line: 11, top: 11 });
+    v.keys("<C-d><C-d><C-d><C-u>");
+    expect(where(v)).toEqual({ line: 21, top: 21 });
+  });
+
+  it("H M L right after zt, CTRL-Y and <PageDown>", () => {
+    const v = numbered(100, 50);
+    v.keys("ztL");
+    expect(where(v)).toEqual({ line: 59, top: 50 });
+    v.keys("H");
+    expect(where(v).line).toBe(50);
+    v.keys("<C-y><C-y>M");
+    expect(where(v)).toEqual({ line: 52, top: 48 });
+    v.keys("<PageDown>H");
+    expect(where(v)).toEqual({ line: 56, top: 56 });
+  });
+
+  it("G then CTRL-U, gg then CTRL-D: from the revealed window", () => {
+    const v = numbered(100, 1);
+    v.keys("G");
+    expect(v.view.visibleViewLines().last).toBe(100);
+    v.keys("<C-u>");
+    expect(where(v)).toEqual({ line: 95, top: 86 });
+    v.keys("gg<C-d>");
+    expect(where(v)).toEqual({ line: 6, top: 6 });
+  });
+});

@@ -22,6 +22,7 @@ import type {
   CloseStep,
   CloseInspectionInputs,
   CloseInspectionProjection,
+  ContainerAttachment,
   DiagnosticCode,
   DisplayPath,
   NavigationContext,
@@ -528,6 +529,17 @@ export type UserIntent =
       readonly type: "set_workspace_managed";
       readonly workspaceId: WorkspaceId;
       readonly managed: boolean;
+    }
+  /**
+   * Attach a container as the Workspace's toolchain, or detach it
+   * (`container` absent): `Workspace.container`. Main raises it once it has
+   * found the container (`main/shell/containers.ts`); the model only keeps
+   * what it is told, checked by `containerAttachment`.
+   */
+  | {
+      readonly type: "set_workspace_container";
+      readonly workspaceId: WorkspaceId;
+      readonly container?: ContainerAttachment;
     }
   /** Tick or untick an action as automatic for an Agent (`automaticActions.ts`). */
   | {

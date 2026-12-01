@@ -208,15 +208,20 @@ export class PtyHost {
 				? {}
 				: { popupLaunch: spec.popupLaunch }),
 			pool,
+			shown: true,
 		});
 		if (typeof started === "string") return fail(started);
-		if (started.binding !== undefined)
+		const { control, fresh } = started;
+		if (control.binding !== undefined)
 			return fail("another page took it first");
 		if (page.closed) {
-			if (pool === undefined) started.client.stop();
+			if (pool === undefined) control.client.stop();
 			return fail("the page is gone");
 		}
-		this.#bind(started, binding, spec.size, false);
+		// One this open did not start — warmed while the engine loaded — is
+		// a pooled client with no page like any other: handed over at this
+		// page's size, with the whole picture.
+		this.#bind(control, binding, spec.size, !fresh);
 		this.#options.post({ type: "opened", rid });
 	}
 
@@ -226,23 +231,34 @@ export class PtyHost {
 			this.#options.post({ type: "opened", rid });
 			return;
 		}
-		const started = await this.#start({ ...spec, pool: spec.pool });
+		const started = await this.#start({
+			...spec,
+			pool: spec.pool,
+			shown: false,
+		});
 		if (typeof started === "string") {
 			this.#options.post({ type: "open-failed", rid, message: started });
 			return;
 		}
-		started.client.orphan();
 		this.#options.post({ type: "opened", rid });
 	}
 
-	/** A client and its child, pooled under `pool` if given; a string says why not. */
+	/**
+	 * A client and its child, pooled under `pool` if given; a string says why
+	 * not. `fresh` is whether this call started it: false for the pooled
+	 * client another call started while both waited on the engine, which
+	 * may have a page by now or none. One started with no page to show it
+	 * (`shown` false) is unshown from its first moment, so no later step
+	 * unshows a client a page was handed meanwhile.
+	 */
 	async #start(spec: {
 		readonly surfaceKey: string;
 		readonly size: OpenSpec["size"];
 		readonly launch: OpenSpec["launch"];
 		readonly popupLaunch?: OpenSpec["popupLaunch"];
 		readonly pool: string | undefined;
-	}): Promise<Control | string> {
+		readonly shown: boolean;
+	}): Promise<{ readonly control: Control; readonly fresh: boolean } | string> {
 		const { spawnPipes, loadVt } = this.#options;
 		let vt: LibGhosttyVt;
 		try {
@@ -255,7 +271,7 @@ export class PtyHost {
 		// Asked twice while the engine loaded: the first one's client is it.
 		if (spec.pool !== undefined) {
 			const already = this.#pool.get(spec.pool);
-			if (already !== undefined) return already;
+			if (already !== undefined) return { control: already, fresh: false };
 		}
 		let child: ControlProcess;
 		try {
@@ -330,7 +346,8 @@ export class PtyHost {
 		};
 		made.control = control;
 		if (spec.pool !== undefined) this.#pool.set(spec.pool, control);
-		return control;
+		if (!spec.shown) client.orphan();
+		return { control, fresh: true };
 	}
 
 	/** Draw `control` on a page from now on, with the whole picture. */

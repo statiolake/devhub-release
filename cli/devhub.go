@@ -55,6 +55,11 @@ func RequestFor(command Command, cwd, home, marker string, caller Caller) (Reque
 		return Request{Kind: "version"}, true
 	case KindMetrics:
 		return Request{Kind: "metrics"}, true
+	case KindToolchain:
+		return Request{
+			Kind: "toolchain", Argv: command.Args, Cwd: cwd,
+			Machine: caller.Machine, Origin: caller.Origin,
+		}, true
 	case KindTell:
 		// The app parses the words: one parser, beside the code that runs them.
 		return Request{
@@ -140,6 +145,9 @@ func Run(argv []string, env map[string]string, io_ IO, processEnv []string) int 
 		launcher = CommandLauncher(socketPath, launch, processEnv)
 	} else {
 		launcher = ForwardedSocketLauncher(socketPath, caller.Machine)
+	}
+	if command.Kind == KindToolchain {
+		return runToolchain(command, socketPath, launcher, caller, io_)
 	}
 	marker := ""
 	if command.Kind == KindOpen && command.Wait {

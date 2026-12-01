@@ -96,7 +96,7 @@ describe("what reaches the router with every delivery a fork", () => {
 			run.forks.offer(ORCH, delivery(stalled(at + 1)));
 		await tick();
 		await run.finishAll();
-		expect(run.routed.some((one) => one.startsWith("[fork]"))).toBe(true);
+		expect(run.routed.some((one) => one.startsWith("[リーダー]"))).toBe(true);
 	});
 
 	it("keeps devhub.init for the router itself", () => {

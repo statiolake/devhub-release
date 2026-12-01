@@ -42,6 +42,7 @@ import {
   TerminalFailure,
 } from "../../../ipc/terminal";
 import { FrameAcks } from "./frameAcks";
+import { GridFit } from "./gridFit";
 import type {
   ControlToPage,
   PageToControl,
@@ -267,6 +268,8 @@ export function ControlTerminalSurface({
    * (`pty_unavailable`): the failure offers "Restart Terminals".
    */
   const [stopped, setStopped] = useState(false);
+  /** Why the picture could not be drawn, while it cannot (`paint`). */
+  const [drawFailure, setDrawFailure] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
   const [noticeLeaving, setNoticeLeaving] = useState(false);
   const [tabs, setTabs] = useState<ControlView["windows"]>([]);
@@ -400,7 +403,6 @@ export function ControlTerminalSurface({
     let frameRequested = false;
     const acks = new FrameAcks();
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-    let size = { cols: 0, rows: 0 };
     // Pane motion (docs/pane-motion.md, `controlMotion.ts`). A layout tmux
     // commits is held with the messages after it until its panes' new
     // pictures are there (`gate`), then drawn as one commit (`commit`), from
@@ -477,6 +479,12 @@ export function ControlTerminalSurface({
       };
     };
 
+    const gridFit = new GridFit(
+      measure,
+      () => receipt !== undefined && !live.current.hidden,
+      ({ cols, rows }) => send({ kind: "resize", cols, rows }),
+    );
+
     const send = (message: PageToControl) => {
       const r = receipt;
       if (r === undefined) {
@@ -508,6 +516,8 @@ export function ControlTerminalSurface({
       const seq = acks.drawn(receipt !== undefined);
       if (seq !== undefined) send({ kind: "ack", seq });
     };
+    /** The last frame threw: what it said is shown (`drawFailure`). */
+    let drawFailed = false;
     /**
      * A frame: drawn, then acknowledged, however the drawing ended. A frame
      * that throws is not drawn, but the next one can be; left unacknowledged,
@@ -518,6 +528,18 @@ export function ControlTerminalSurface({
       if (disposed) return;
       try {
         drawFrame(stamp);
+        if (drawFailed) {
+          drawFailed = false;
+          setDrawFailure(undefined);
+        }
+      } catch (failure: unknown) {
+        // Said over the terminal, not left a blank one; and thrown on, to
+        // the console.
+        drawFailed = true;
+        setDrawFailure(
+          failure instanceof Error ? failure.message : String(failure),
+        );
+        throw failure;
       } finally {
         ackDrawn();
       }
@@ -1484,7 +1506,7 @@ export function ControlTerminalSurface({
       // Each client numbers its frames from 1 (`FrameAcks`).
       acks.reset();
       setConnection("connecting");
-      size = measure();
+      const size = gridFit.attaching();
       startupMark("terminal:attach");
       try {
         const answer = await boundClient.attach(
@@ -1507,6 +1529,8 @@ export function ControlTerminalSurface({
         startupMark("terminal:attached");
         // Frames it sent and this page drew while its answer was on the way.
         ackDrawn();
+        // And the size, if it changed meanwhile (`gridFit.ts`).
+        gridFit.fit();
         staleRetries = 0;
         connectedAt = Date.now();
         setConnection("connected");
@@ -2445,18 +2469,19 @@ export function ControlTerminalSurface({
       };
       const up = lines < 0;
       // The wheel over a program that does not take it is tmux's
-      // (WheelUpPane: into copy mode, and scrolling in it), one binding's
-      // turn per line.
+      // (WheelUpPane: into copy mode, and scrolling in it), the binding's
+      // turn once per line — the event's lines in one message, so tmux
+      // scrolls them in one turn and the pane glides once (`lines`).
       if (!hit.reports) {
         if (hit.pane.pane < 0) return;
-        for (let i = 0; i < n; i += 1)
-          send({
-            kind: "mouse",
-            key: up ? "WheelUpPane" : "WheelDownPane",
-            pane: hit.pane.pane,
-            x: hit.pane.x + hit.x,
-            y: hit.pane.y + hit.y,
-          });
+        send({
+          kind: "mouse",
+          key: up ? "WheelUpPane" : "WheelDownPane",
+          pane: hit.pane.pane,
+          x: hit.pane.x + hit.x,
+          y: hit.pane.y + hit.y,
+          ...(n > 1 ? { lines: n } : {}),
+        });
         return;
       }
       // A program that takes the mouse gets a wheel report per line; it
@@ -2535,10 +2560,7 @@ export function ControlTerminalSurface({
     const refit = () => {
       if (live.current.hidden) return;
       syncDensity();
-      const next = measure();
-      if (next.cols === size.cols && next.rows === size.rows) return;
-      size = next;
-      send({ kind: "resize", cols: next.cols, rows: next.rows });
+      gridFit.fit();
     };
     const observer = new ResizeObserver(refit);
     observer.observe(host);
@@ -2550,7 +2572,10 @@ export function ControlTerminalSurface({
       },
       visible(on) {
         send({ kind: "visible", visible: on });
-        if (on) focusIfUnclaimed();
+        if (!on) return;
+        // What changed while it was hidden was not told.
+        refit();
+        focusIfUnclaimed();
       },
       colors(c) {
         view.selection = c.selection;
@@ -2633,6 +2658,8 @@ export function ControlTerminalSurface({
       receipt = undefined;
       controllerRef.current = null;
       host.replaceChildren();
+      // The next mount's painter says its own.
+      setDrawFailure(undefined);
     };
     // The surface key and the client are the mount's identity; the rest is
     // read through `live`.
@@ -2751,6 +2778,13 @@ export function ControlTerminalSurface({
         </div>
       )}
       {connection === "connecting" && <Waiting label="Connecting…" />}
+      {connection === "connected" && drawFailure !== undefined && (
+        <Failure
+          summary="The terminal cannot draw its picture."
+          detail="Keys still reach the session, but what it shows is not drawn."
+          technical={drawFailure}
+        />
+      )}
       {connection === "disconnected" && stopped && (
         <Failure
           summary="DevHub's terminals have stopped."

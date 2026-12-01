@@ -1,0 +1,393 @@
+// A Workspace terminal's scroll, end to end: DevHub from this checkout on the
+// harness profile (`test/harness/app.mjs`: its own HOME, XDG directories, tmux
+// socket directory and user data, nothing of an enclosing tmux), a pane of
+// colour-coded lines, the wheel, and where the content is drawn, frame by
+// frame. One scroll is one motion: it moves one way only, a notch is one
+// glide (one picture taken from tmux, never a line first and the rest a round
+// trip later), and it rests exactly where tmux's copy mode is.
+//
+//   xvfb-run -a node test/app/terminal-scroll.mjs     (after the app's build)
+//
+// The content's place is read from what the page put on screen: line n of
+// the pane is printed on the background rgb(n & 255, n >> 8, 77), and each
+// frame the colour under the port's top (the canvas, or the ghost beside it,
+// at their transforms) says which line is there and how far in — `P`, the
+// pixels from the history's first line to the top of the view.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startApp } from "../harness/app.mjs";
+import { makeProfile } from "../harness/profile.mjs";
+// TypeScript with types only: Node strips them (22.18 and later).
+import { macFlick } from "../../src/shell/wheelMomentum.fixtures.ts";
+
+const LINES = 800;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Short: the control socket's path has to fit a socket address.
+const root = mkdtempSync(join(tmpdir(), "dh-scroll-"));
+const paths = makeProfile(root);
+const port = 9400 + Math.floor(Math.random() * 400);
+const app = await startApp(paths, {
+  port,
+  logPath: join(root, "app.log"),
+  size: [1000, 700],
+});
+
+/** A CDP session on one target. */
+async function cdp(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (event) => {
+    const m = JSON.parse(event.data);
+    const waiting = pending.get(m.id);
+    if (waiting === undefined) return;
+    pending.delete(m.id);
+    if (m.error) waiting.reject(new Error(JSON.stringify(m.error)));
+    else waiting.resolve(m.result);
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      id += 1;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  return {
+    send,
+    async evaluate(expression) {
+      const r = await send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (r.exceptionDetails)
+        throw new Error(JSON.stringify(r.exceptionDetails));
+      return r.result.value;
+    },
+    close: () => ws.close(),
+  };
+}
+
+// Installed in the page: a sample per frame, taken after the frame's own
+// callbacks (a timer from the frame), of where the content is.
+const SAMPLER = `(() => {
+  window.__samples = [];
+  const grids = document.querySelector('.control-grids');
+  const ty = (el) => {
+    const m = /translateY\\((-?[\\d.e-]+)px\\)/.exec(el.style.transform);
+    return m ? Number(m[1]) : 0;
+  };
+  const sample = (frame) => {
+    const canvas = grids.querySelector('canvas.grid-canvas:not(.grid-scroll-ghost)');
+    if (!canvas) return undefined;
+    const port = canvas.parentElement.classList.contains('grid-scroll-port') ? canvas.parentElement : null;
+    const ghost = port && port.querySelector('.grid-scroll-ghost');
+    const shown = ghost && ghost.style.display !== 'none' ? ghost : null;
+    const dpr = window.devicePixelRatio;
+    const h = parseFloat(canvas.style.height);
+    const c = canvas.getContext('2d');
+    const g = shown && shown.getContext('2d');
+    const cOff = ty(canvas);
+    const gOff = shown ? ty(shown) : 0;
+    const x = Math.round(40 * dpr);
+    const line = (y) => {
+      let d;
+      if (y - cOff >= 0 && y - cOff < h) d = c.getImageData(x, Math.floor((y - cOff) * dpr), 1, 1).data;
+      else if (g && y - gOff >= 0 && y - gOff < h) d = g.getImageData(x, Math.floor((y - gOff) * dpr), 1, 1).data;
+      else return -1;
+      return d[2] === 77 ? d[0] + 256 * d[1] : -1;
+    };
+    // Where the canvas meets the ghost, the lines on each side: the
+    // ghost is the picture before, so they follow on, one to the next.
+    let seam = null;
+    if (shown) {
+      const y = gOff > cOff ? cOff + h : cOff;
+      const portH = parseFloat(port.style.height);
+      if (y > 2 && y < portH - 2) seam = [line(y - 1), line(y + 1)];
+    }
+    let prev = line(0);
+    for (let y = 1 / dpr; y < 80; y += 1 / dpr) {
+      const k = line(y);
+      if (k !== prev && k > 0) return { t: frame ?? performance.now(), line: k, at: y, ghost: shown ? gOff - cOff : null, seam };
+      prev = k;
+    }
+    return undefined;
+  };
+  window.__sampleNow = () => sample();
+  // Timed by the frame (its rAF time), as the glide is placed by it.
+  const loop = () => requestAnimationFrame((frame) => {
+    setTimeout(() => { const s = sample(frame); if (s) window.__samples.push(s); }, 0);
+    loop();
+  });
+  loop();
+  return true;
+})()`;
+
+const failures = [];
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`ok - ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.log(
+      `not ok - ${name}\n${String(error.message).replace(/^/gm, "  ")}`,
+    );
+  }
+};
+
+try {
+  /** The Workspace terminal's page, once its first picture is drawn. */
+  const findPage = async () => {
+    app.cli([paths.workspaceA], paths.workspaceA);
+    for (let i = 0; i < 120; i += 1) {
+      await sleep(500);
+      // Asked again now and then: a start still settling can drop the first.
+      if (i % 30 === 29) app.cli([paths.workspaceA], paths.workspaceA);
+      const targets = await (
+        await fetch(`http://127.0.0.1:${String(port)}/json/list`)
+      ).json();
+      for (const target of targets.filter((t) => t.type === "page")) {
+        const session = await cdp(target.webSocketDebuggerUrl).catch(
+          () => undefined,
+        );
+        if (session === undefined) continue;
+        const has = await session
+          .evaluate("!!document.querySelector('.control-grids .grid-canvas')")
+          .catch(() => false);
+        if (has) return session;
+        session.close();
+      }
+    }
+    return undefined;
+  };
+  const page = await findPage();
+  if (page === undefined) {
+    const targets = await (
+      await fetch(`http://127.0.0.1:${String(port)}/json/list`)
+    ).json();
+    const pane = targets.find((t) => t.url.includes("pane.html"));
+    const seen =
+      pane === undefined
+        ? ""
+        : await cdp(pane.webSocketDebuggerUrl).then((c) =>
+            c.evaluate(
+              "JSON.stringify({ grids: document.querySelector('.control-grids')?.getBoundingClientRect(), html: document.querySelector('.control-grids')?.outerHTML.slice(0, 300), visibility: document.visibilityState, text: document.body.innerText.slice(0, 200) })",
+            ),
+          );
+    assert.fail(
+      `no Workspace terminal came up; pages: ${targets.map((t) => t.url).join(", ")}; the pane: ${seen}`,
+    );
+  }
+  await sleep(1500);
+  const [width, height] = await page.evaluate(
+    "(() => { const c = document.querySelector('.control-grids canvas.grid-canvas'); return [parseFloat(c.style.width), parseFloat(c.style.height)]; })()",
+  );
+  // The Workspace's pane: the one the page shows, by its size.
+  const pane = app
+    .tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_width} #{pane_height}")
+    .trim()
+    .split("\n")
+    .map((l) => l.split(" "))
+    .find(
+      ([, w, h]) =>
+        height % Number(h) === 0 &&
+        Number.isInteger(width / Number(w)) &&
+        height / Number(h) > 10,
+    );
+  assert.ok(pane, "no pane the page's size");
+  const [paneId, cols, rows] = pane;
+  const ch = height / Number(rows);
+  const fill = join(root, "fill.sh");
+  writeFileSync(
+    fill,
+    `for n in $(seq 1 ${String(LINES)}); do printf '\\033[48;2;%d;%d;77m%-${cols}s\\033[0m\\n' $((n%256)) $((n/256)) "$n"; done\n`,
+  );
+  app.tmux("send-keys", "-t", paneId, `clear; bash ${fill}`, "Enter");
+  await sleep(2500);
+  await page.evaluate(SAMPLER);
+  const rect = await page.evaluate(
+    "(() => { const r = document.querySelector('.control-grids').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()",
+  );
+  /** tmux's view: the history line at its top, as pixels. */
+  const tmuxTop = () => {
+    // In copy mode its own copy's history (the live one grows under it).
+    const [mode, scroll, history, copied] = app
+      .tmux(
+        "display",
+        "-p",
+        "-t",
+        paneId,
+        "#{pane_mode}|#{scroll_position}|#{history_size}|#{copy_position_limit}",
+      )
+      .trim()
+      .split("|");
+    return mode === ""
+      ? Number(history) * ch
+      : (Number(copied) - Number(scroll)) * ch;
+  };
+  const position = (s) => s.line * ch - s.at;
+  const samples = () => page.evaluate("window.__samples.splice(0)");
+  const settle = async () => {
+    // At rest: tmux and the page both still.
+    let last = "";
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(150);
+      const now = `${String(tmuxTop())}:${String(await page.evaluate("JSON.stringify(window.__sampleNow())"))}`;
+      if (now === last) return;
+      last = now;
+    }
+  };
+  await settle();
+  await samples();
+  // P and tmux's top differ by the rows above line 1 (the command's).
+  const base = await page.evaluate("window.__sampleNow()");
+  assert.ok(base, "no frame sampled");
+  const offset = position(base) - tmuxTop();
+  const motion = (frames, dir) => {
+    const ps = frames.map(position);
+    const back = ps.findIndex((p, i) => i > 0 && dir * (p - ps[i - 1]) < -0.01);
+    assert.equal(
+      back,
+      -1,
+      `moved back at frame ${String(back)}: ${ps.slice(Math.max(0, back - 3), back + 3).join(", ")}`,
+    );
+    // A shift is the ghost taken again: its place from the canvas changes.
+    let shifts = 0;
+    let ghost = null;
+    for (const s of frames) {
+      if (s.ghost !== null && s.ghost !== ghost) shifts += 1;
+      ghost = s.ghost;
+    }
+    return shifts;
+  };
+  // The new picture meets the old one where tmux's lines meet: a picture
+  // slid by other than tmux scrolled shows a jump at the seam (the lines
+  // that came while copy mode stood still, 20 past it), and snaps after.
+  const seamless = (frames) => {
+    for (const s of frames) {
+      if (s.seam === null) continue;
+      const [above, below] = s.seam;
+      if (above < 0 || below < 0) continue;
+      assert.equal(
+        below - above,
+        1,
+        `the picture meets the last at lines ${String(above)} and ${String(below)}`,
+      );
+    }
+  };
+  const rests = async (name) => {
+    const last = await page.evaluate("window.__sampleNow()");
+    assert.equal(
+      position(last) - offset,
+      tmuxTop(),
+      `${name}: rests off tmux's view`,
+    );
+  };
+  const wheel = (deltaY) =>
+    page.send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: rect.x,
+      y: rect.y,
+      deltaX: 0,
+      deltaY,
+    });
+
+  // Notches (a Linux wheel's 120 px): each one glide, one way, onto tmux.
+  for (const [i, delta] of [-120, -120, -120, -120, 120, 120].entries()) {
+    await wheel(delta);
+    await settle();
+    const frames = await samples();
+    const name = `notch ${String(i + 1)} (${delta < 0 ? "up" : "down"})`;
+    await check(`${name}: one glide, one way, onto tmux's view`, async () => {
+      assert.equal(motion(frames, Math.sign(delta)), 1, "shifts");
+      seamless(frames);
+      await rests(name);
+    });
+  }
+
+  // Trackpad flicks up, replayed at their own times (a Mac's, as
+  // `wheelMomentum.fixtures` has them): their momentum's lines never come
+  // back. The event's time is the gesture's, whatever this page's timers.
+  for (const [i, flick] of [
+    { peak: 0.8, tau: 220, lift: 33, seed: 1 },
+    { peak: 1.4, tau: 220, lift: 33, seed: 1 },
+    { peak: 3, tau: 220, lift: 33, seed: 2 },
+  ].entries()) {
+    const events = macFlick({ ...flick, dir: -1 });
+    await page.evaluate(`new Promise((resolve) => {
+      const el = document.querySelector('.control-grids');
+      const r = el.getBoundingClientRect();
+      const events = ${JSON.stringify(events)};
+      const t0 = performance.now();
+      let left = events.length;
+      for (const [px, at] of events) setTimeout(() => {
+        const e = new WheelEvent('wheel', { deltaY: px, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'timeStamp', { value: t0 + at });
+        el.dispatchEvent(e);
+        if (--left === 0) resolve(true);
+      }, at);
+    })`);
+    await settle();
+    const frames = await samples();
+    const name = `flick ${String(i + 1)} (peak ${String(flick.peak)} px/ms)`;
+    await check(`${name}: one way only, onto tmux's view`, async () => {
+      assert.ok(frames.length > 2, "no frames");
+      motion(frames, -1);
+      await rests(name);
+    });
+  }
+
+  // Output while copy mode is open, then the wheel down to its end: one
+  // glide down onto the live screen, past the lines that came meanwhile.
+  app.tmux("send-keys", "-t", paneId, "-X", "cancel");
+  await settle();
+  await wheel(-30);
+  await settle();
+  const tty = app.tmux("display", "-p", "-t", paneId, "#{pane_tty}").trim();
+  let out = "";
+  for (let n = LINES + 1; n <= LINES + 20; n += 1)
+    out += `\x1b[48;2;${String(n % 256)};${String(n >> 8)};77m${String(n).padEnd(Number(cols))}\x1b[0m\r\n`;
+  writeFileSync(tty, out);
+  await sleep(500);
+  await samples();
+  await wheel(240);
+  await settle();
+  const exit = await samples();
+  await check(
+    "leaving copy mode after output: one glide down, onto the live screen",
+    async () => {
+      assert.equal(motion(exit, 1), 1, "shifts");
+      seamless(exit);
+      await rests("leaving copy mode");
+    },
+  );
+  page.close();
+} catch (error) {
+  failures.push(String(error));
+  throw error;
+} finally {
+  app.stop();
+  // The app's last writes can still be landing as it goes.
+  if (failures.length === 0) {
+    try {
+      rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    } catch {
+      // What the app's last processes still write: the run's own, in tmp.
+    }
+  } else console.log(`the run's files: ${root}`);
+}
+if (failures.length > 0) {
+  console.log(`${String(failures.length)} failed`);
+  process.exit(1);
+}

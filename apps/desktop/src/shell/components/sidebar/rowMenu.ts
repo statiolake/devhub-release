@@ -103,6 +103,8 @@ export function workspaceMenuItems(
     readonly dispatch: (intent: AppIntent) => void;
     /** Copy Link: absent, the menu has none. */
     readonly copyLink?: CopyLink;
+    /** Attach Container…: main asks which, on the Workspace's machine. */
+    readonly attachContainer: (workspace: WorkspaceSnapshot) => void;
   },
 ): RowMenuItem[] {
   const items: RowMenuItem[] = [];
@@ -119,6 +121,26 @@ export function workspaceMenuItems(
         });
       },
     });
+    items.push({
+      // The ellipsis is the row button's promise: a question follows.
+      id: "attach-container",
+      label: "Attach Container…",
+      run: () => {
+        actions.attachContainer(workspace);
+      },
+    });
+    if (workspace.container !== undefined) {
+      items.push({
+        id: "detach-container",
+        label: "Detach Container",
+        run: () => {
+          actions.dispatch({
+            type: "set_workspace_container",
+            workspaceId: workspace.id,
+          });
+        },
+      });
+    }
     if (actions.copyLink !== undefined)
       items.push(
         ...copyLinkItems(

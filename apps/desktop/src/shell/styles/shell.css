@@ -709,7 +709,23 @@
   font-size: 11px;
 }
 
+/* A band as tall as its words, the conversation having the rest of the pane.
+   Named through the pool's entry so as to outrank its `> *` rule, which
+   otherwise gives every child, this one too, an equal share of the height. */
+.surface-pool-entry > .conversation-billing {
+  flex: none;
+}
+
+/* The API one is always one line: in a narrow pane its note is cut. */
+.billing-note {
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .conversation-billing .billing-tag {
+  flex: none;
   padding: 0 5px;
   border-radius: var(--radius-pill);
   font-size: 10px;

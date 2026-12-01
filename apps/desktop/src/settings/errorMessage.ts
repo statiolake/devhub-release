@@ -133,6 +133,10 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
       return "`appearance.theme` is a theme's name or light:<name>,dark:<name>. A [themes.<name>] table gives every colour as #rrggbb (or #rgb), and its palette exactly 16 of them; its name cannot contain a comma or start with light: or dark:.";
     case "invalid_mac_option_is_meta":
       return 'Option is Meta in DevHub\'s terminals with `true`, the left Option only with `"left"`, or never with `false`.';
+    case "invalid_language_server":
+      return "`[editor.language_servers.<name>]`: the name is letters, digits, `.`, `_` and `-`; `command` is the program and its arguments, `languages` at least one Monaco language id, and `root_markers` file names.";
+    case "invalid_extension":
+      return '`[extensions."owner/repo"]` is named for its GitHub repository; `version` is a release tag without spaces; each `secrets` entry is a slot and the name of a secret in DevHub\'s store (lower case letters, digits, `.`, `_`, `-`); `hosts` names each host with the capabilities granted there.';
     case "invalid_voice_model":
       return '`voice.model` is `"small"` or `"large-v3-turbo"`.';
     case "invalid_claude":

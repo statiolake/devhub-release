@@ -22,8 +22,16 @@ machine's architecture are checked; qemu runs them with this machine's
 libraries, so a glibc-linked binary is checked on its native runner
 (`.github/workflows/ci.yml`, `tools.yml`).
 
+A binary linked against musl (Node's musl builds) needs a musl loader this
+glibc machine does not have: `--musl-root <dir>` names an Alpine root
+(a minirootfs, unpacked) that qemu loads it from (`-L`), with the `lib/`
+beside its `bin/` as its `LD_LIBRARY_PATH`, as a host runs it
+(`runtime/nodeBuild.ts`). Without it such a binary is not started, and the
+check says so and fails: a binary that was never started is not one that
+starts.
+
     scripts/check_baseline_cpu.py dist/devhub-tools-3-linux-x64.tar.gz --disasm
-    scripts/check_baseline_cpu.py apps/desktop/out/host-tools/linux-x64
+    scripts/check_baseline_cpu.py apps/desktop/out/host-tools/linux-x64 --musl-root alpine-root
 
 It needs `qemu-x86_64` or `qemu-aarch64` (`apt-get install qemu-user`) and,
 for `--disasm`, `objdump`.
@@ -159,14 +167,45 @@ def unpack_all(paths: list[Path], into: Path) -> list[Path]:
 	return files
 
 
-def run_on_baseline(binary: Path, machine: str) -> tuple[bool, str]:
+def interpreter(path: Path) -> str | None:
+	"""The ELF's PT_INTERP (its dynamic loader), or None when it has none."""
+	with path.open("rb") as f:
+		head = f.read(64)
+		e_phoff = struct.unpack_from("<Q", head, 32)[0]
+		e_phentsize, e_phnum = struct.unpack_from("<HH", head, 54)
+		f.seek(e_phoff)
+		table = f.read(e_phentsize * e_phnum)
+		for i in range(e_phnum):
+			p_type, _, p_offset = struct.unpack_from("<IIQ", table, i * e_phentsize)
+			if p_type == 3:
+				p_filesz = struct.unpack_from("<Q", table, i * e_phentsize + 32)[0]
+				f.seek(p_offset)
+				return f.read(p_filesz).rstrip(b"\0").decode()
+	return None
+
+
+def qemu_prefix(binary: Path, musl_root: Path | None) -> tuple[list[str], str | None]:
+	"""qemu's arguments for a binary's loader, or why it cannot be started here."""
+	loader = interpreter(binary)
+	if loader is None or "ld-musl-" not in loader:
+		return [], None
+	if musl_root is None:
+		return [], f"links musl ({loader}): give --musl-root to start it"
+	args = ["-L", str(musl_root)]
+	libraries = binary.parent.parent / "lib"
+	if libraries.is_dir():
+		args += ["-E", f"LD_LIBRARY_PATH={libraries}"]
+	return args, None
+
+
+def run_on_baseline(binary: Path, machine: str, prefix: list[str] = []) -> tuple[bool, str]:
 	"""Start `binary --version` (or `-V`) on the baseline CPU model."""
 	qemu, cpu = QEMU[machine]
 	last = ""
 	for flag in ("--version", "-V"):
 		try:
 			done = subprocess.run(
-				[qemu, "-cpu", cpu, str(binary), flag],
+				[qemu, "-cpu", cpu, *prefix, str(binary), flag],
 				capture_output=True,
 				text=True,
 				timeout=300,
@@ -192,6 +231,11 @@ def main() -> int:
 		action="store_true",
 		help="also refuse any instruction beyond the baseline in the binary (DevHub's own builds)",
 	)
+	parser.add_argument(
+		"--musl-root",
+		type=Path,
+		help="an Alpine root to start musl-linked binaries in (qemu -L)",
+	)
 	args = parser.parse_args()
 
 	machine = platform.machine()
@@ -210,7 +254,11 @@ def main() -> int:
 				continue
 			checked += 1
 			name = str(path).replace(tmp, "<unpacked>")
-			ok, said = run_on_baseline(path, machine)
+			prefix, unstartable = qemu_prefix(path, args.musl_root)
+			if unstartable is None:
+				ok, said = run_on_baseline(path, machine, prefix)
+			else:
+				ok, said = False, unstartable
 			problems = [] if ok else [said]
 			if args.disasm:
 				bad = disasm_violations(path, machine)

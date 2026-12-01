@@ -568,7 +568,11 @@ export class GridPainter {
         const canvas = document.createElement("canvas");
         canvas.className = "grid-canvas";
         const ctx = canvas.getContext("2d", { alpha: false });
-        if (!ctx) continue;
+        // Without one the grid is never drawn: said, not left blank.
+        if (!ctx)
+          throw new Error(
+            `grid ${String(box.grid)}'s canvas has no 2D context: the page cannot draw it`,
+          );
         entry = { canvas, ctx, width: -1, height: -1, bleed: NO_BLEED };
         this.canvases.set(box.grid, entry);
         fresh = true;
@@ -734,7 +738,10 @@ export class GridPainter {
       return;
     }
     const { width: cw, height: ch } = this.metrics;
-    const off = view.off;
+    // On whole device pixels, as every frame after it is (`step`): the
+    // frame a shift lands in is placed from the glide as it is, between.
+    const snap = (v: number) => Math.round(v * this.dpr) / this.dpr;
+    const off = snap(view.off);
     let port = slot.port;
     if (!port) {
       port = document.createElement("div");
@@ -772,7 +779,7 @@ export class GridPainter {
       ghost.style.top = "0px";
       ghost.style.width = canvas.style.width;
       ghost.style.height = canvas.style.height;
-      ghost.style.transform = `translateY(${String(view.ghost - off)}px)`;
+      ghost.style.transform = `translateY(${String(snap(view.ghost) - off)}px)`;
     } else if (ghost) {
       ghost.style.display = "none";
     }

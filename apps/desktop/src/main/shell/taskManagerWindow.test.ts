@@ -59,6 +59,13 @@ class FakeWindow {
 	}
 }
 
+/** An event from the page itself, as the IPC guard admits one (`pageIpc.ts`). */
+const pageFrame = { url: "devhub-app://shell/task-manager.html" };
+const pageEvent = {
+	sender: { session: "default-session", mainFrame: pageFrame },
+	senderFrame: pageFrame,
+};
+
 const handlers = new Map<
 	string,
 	(event: unknown, ...args: unknown[]) => unknown
@@ -77,6 +84,8 @@ vi.mock("../electron.js", () => ({
 				handlers.set(channel, handler);
 			},
 		},
+		// DevHub's pages are in the default session (`pageIpc.ts`).
+		session: { defaultSession: "default-session" },
 		dialog: { showMessageBox },
 		clipboard: { writeText },
 	},
@@ -171,7 +180,7 @@ const host = {
 installTaskManagerWindow(host);
 
 const call = (channel: string, ...args: unknown[]) =>
-	handlers.get(channel)!({}, ...args);
+	handlers.get(channel)!(pageEvent, ...args);
 
 beforeEach(() => {
 	FakeWindow.made.find((one) => !one.destroyed)?.close();

@@ -21,9 +21,17 @@
  * ever. So the mux keeps the contexts it has heard of and tells them to
  * each later client that enables Runtime; and it never forwards
  * `Runtime.disable`, which would take Runtime from the others too.
+ *
+ * And it holds every client to the page's own JavaScript worlds
+ * (`worlds.ts`): a command naming Electron's isolated world — where the
+ * tab's preload has `ipcRenderer` — by context, object, call frame, script
+ * or name is refused, and that world's contexts, scripts and pauses are
+ * never told. A command that names a context makes the mux enable Runtime
+ * first, so it is judged against contexts it has heard of, never a guess.
  */
 
 import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
+import { PageWorlds } from "./worlds.js";
 
 export type DebuggerEventListener = (
 	method: string,
@@ -109,6 +117,8 @@ export class DebuggerMux {
 		string,
 		Map<unknown, Record<string, unknown>>
 	>();
+	/** Which worlds an Agent may reach (`worlds.ts`). */
+	private readonly worlds = new PageWorlds();
 
 	constructor(target: DebuggerTarget) {
 		this.target = target;
@@ -150,6 +160,10 @@ export class DebuggerMux {
 				this.ensureAttached();
 				const key = sessionId ?? "";
 				if (method === "Runtime.disable") return {};
+				if (this.worlds.read(method, params).namesContext)
+					await this.ensureRuntime(key, sessionId);
+				const outside = this.worlds.refuse(method, params, key);
+				if (outside !== undefined) throw new PolicyRefusal(method, outside);
 				if (method === "Runtime.enable" && this.runtimeEnabled.has(key)) {
 					// Told once what this client sent before has answered, as
 					// Chromium would: Playwright files a context under its
@@ -179,6 +193,17 @@ export class DebuggerMux {
 						sessionId,
 					);
 					if (method === "Runtime.enable") this.runtimeEnabled.add(key);
+					const refused = this.worlds.refuseAnswer(method, answer, key);
+					if (refused !== undefined) {
+						await this.target.debugger
+							.sendCommand(
+								"Runtime.releaseObject",
+								{ objectId: refused.objectId },
+								sessionId,
+							)
+							.catch(() => undefined);
+						throw new PolicyRefusal(method, refused.why);
+					}
 					return answer;
 				} finally {
 					if (input) {
@@ -235,10 +260,43 @@ export class DebuggerMux {
 
 	private ensureAttached(): void {
 		if (this.target.isDestroyed()) return;
-		if (!this.target.debugger.isAttached()) this.target.debugger.attach("1.3");
+		if (!this.target.debugger.isAttached()) {
+			this.target.debugger.attach("1.3");
+			// The page behaves as the focused one whoever drives it and
+			// whatever has the OS's focus: DevHub never comes to the front for
+			// an Agent (`docs/browser.md`, "Never in the person's way"), so a
+			// driven page is rarely in the focused window, and one that asks
+			// (`document.hasFocus()`, `:focus`, a `blur` on the window) would
+			// otherwise act as a page in the background. Sent on every
+			// attachment, a new one after Chromium let go included, and by no
+			// road's client — a raw CDP client gets it as Playwright would.
+			void this.target.debugger
+				.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
+				.catch((error: unknown) => {
+					// Only a page that went as it was attached: said, not hidden.
+					console.warn(
+						"[devhub] browser: focus emulation was not turned on:",
+						error,
+					);
+				});
+		}
 		if (this.wired) return;
 		this.wired = true;
 		this.target.debugger.on("message", (_event, method, params, sessionId) => {
+			const verdict = this.worlds.event(method, params, sessionId);
+			if (verdict === "resume") {
+				// A pause in a world that is not the Agent's (the preload's,
+				// Electron's bundle): nobody may act in it, so nobody hears it.
+				void this.target.debugger
+					.sendCommand(
+						"Debugger.resume",
+						{},
+						sessionId.length === 0 ? undefined : sessionId,
+					)
+					.catch(() => undefined);
+				return;
+			}
+			if (verdict === "keep") return;
 			this.track(method, params, sessionId);
 			for (const listener of [...this.listeners]) {
 				listener(
@@ -253,6 +311,7 @@ export class DebuggerMux {
 			// next command attaches again, with Runtime to enable afresh.
 			this.runtimeEnabled.clear();
 			this.contexts.clear();
+			this.worlds.clear();
 		});
 	}
 
@@ -282,6 +341,19 @@ export class DebuggerMux {
 				this.runtimeEnabled.delete(child);
 			}
 		}
+	}
+
+	/**
+	 * Runtime enabled on the attachment for session `key`, so every context
+	 * of it has been told (Chromium tells them before it answers).
+	 */
+	private async ensureRuntime(
+		key: string,
+		sessionId: string | undefined,
+	): Promise<void> {
+		if (this.runtimeEnabled.has(key)) return;
+		await this.target.debugger.sendCommand("Runtime.enable", {}, sessionId);
+		this.runtimeEnabled.add(key);
 	}
 
 	private detach(): void {

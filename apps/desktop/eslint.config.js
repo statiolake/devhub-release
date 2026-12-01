@@ -46,9 +46,15 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    // The app harness (test/harness/*.mjs) and the load harness on it:
-    // Node drivers.
-    files: ["test/harness/**/*.mjs", "test/perf/**/*.mjs"],
+    // The app harness (test/harness/*.mjs), the load harness and the app
+    // tests on it, and the extension hosts' Electron test (a main process,
+    // no page): Node drivers.
+    files: [
+      "test/harness/**/*.mjs",
+      "test/perf/**/*.mjs",
+      "test/app/**/*.mjs",
+      "test/extensionHost/**/*.mjs",
+    ],
     languageOptions: { globals: { ...globals.node } },
   },
   {

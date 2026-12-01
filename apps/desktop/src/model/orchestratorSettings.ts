@@ -185,7 +185,7 @@ export function isPurpose(value: string): value is Purpose {
  * `solver` (`quick_text` and the gate checker's through `chore`); when no
  * purpose in the chain names a profile, the orchestrator's own launch
  * (`[orchestrator] model`). A step that is only an optimisation reads
- * `quick_text` alone and is skipped without it (`relatedEscalations`).
+ * `quick_text` alone and is skipped without it (`relatedEscalations`, the decision summary).
  */
 export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
   quick_text: ["quick_text", "chore", "solver"],

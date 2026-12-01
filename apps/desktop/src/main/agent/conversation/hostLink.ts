@@ -36,6 +36,18 @@ import {
 	WRITE_SCRIPT,
 } from "./hostScript.js";
 import { failureText } from "../../../model/wire.js";
+import { REAP_EXIT } from "../../terminal/processTree.js";
+
+/**
+ * The seconds since `out` or `in.log` last changed, by this machine's clock;
+ * nothing when there is no journal. GNU and busybox `stat -c`, BSD's `-f`.
+ */
+const JOURNAL_AGE_SCRIPT = `[ -f "$1/out" ] || exit 0
+m() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+a=$(m "$1/out") || exit 1
+if [ -f "$1/in.log" ]; then b=$(m "$1/in.log") || exit 1; [ "$b" -le "$a" ] || a=$b; fi
+echo $(( $(date +%s) - a ))
+`;
 
 /** Why the link to a host could not do what it was asked. */
 export type HostLinkFailureCode =
@@ -54,7 +66,12 @@ export type HostLinkFailureCode =
 	/** A write did not complete: refused, or not taken before its deadline. */
 	| "write_failed"
 	/** The host's files say something the contract does not allow. */
-	| "unreadable";
+	| "unreadable"
+	/**
+	 * A restart stopped the CLI and set the next one going, but not every
+	 * process the old CLI started could be stopped (`processTree.ts`).
+	 */
+	| "left_running";
 
 /** The CLI a host is started again as: the whole of its argv. */
 export interface RestartedCli {
@@ -431,6 +448,13 @@ export class HostLink {
 		}
 		if (result.code === 0) return;
 		const said = `${lastLine(result.stderr)}${this.#runtime.where}`;
+		if (result.code === REAP_EXIT.leftRunning) {
+			throw new HostLinkFailure(
+				"left_running",
+				`${result.stderr.toString("utf8").trim().split("\n").join("; ")}${this.#runtime.where}`,
+				undefined,
+			);
+		}
 		if (result.code === WRITE_EXIT.hostGone) {
 			throw new HostLinkFailure("host_gone", said, undefined);
 		}
@@ -465,6 +489,32 @@ export class HostLink {
 		this.#answered(result, "the journal's size");
 		const size = Number(result.stdout.toString("utf8").trim());
 		return Number.isSafeInteger(size) && size >= 0 ? size : 0;
+	}
+
+	/**
+	 * How long ago, in seconds, the journal or the input log last changed, by
+	 * the host machine's own clock (so a remote host's clock being off does
+	 * not matter); undefined when there is no journal yet. What a DevHub
+	 * attaching again knows of how long the Agent has sat as it finds it.
+	 */
+	async journalAge(): Promise<number | undefined> {
+		const result = await this.#read(
+			JOURNAL_AGE_SCRIPT,
+			[],
+			limits("the journal's age in", this.#directory),
+		);
+		this.#answered(result, "the journal's age");
+		const text = result.stdout.toString("utf8").trim();
+		if (text === "") return undefined;
+		const age = Number(text);
+		if (!Number.isSafeInteger(age)) {
+			throw new HostLinkFailure(
+				"unreadable",
+				`the journal's age in ${this.#directory}${this.#runtime.where} is not a number of seconds: ${JSON.stringify(text)}`,
+				undefined,
+			);
+		}
+		return Math.max(0, age);
 	}
 
 	/** Every line DevHub has written to this host, in order, each with the offset it followed. */

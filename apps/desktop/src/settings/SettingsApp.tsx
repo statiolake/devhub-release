@@ -77,6 +77,7 @@ import {
   GeneralSection,
   KeyboardSection,
   TerminalSection,
+  EditorSection,
   WorkspacesSection,
 } from "./sections";
 import "../shell/styles/tokens.css";
@@ -98,6 +99,7 @@ const SECTIONS = [
   "Actions",
   "Keyboard",
   "Terminal",
+  "Editor",
   "Trust",
   "Advanced",
 ] as const;
@@ -122,6 +124,7 @@ const SECTION_SCOPE: Readonly<
   Actions: ["agentActions"],
   Keyboard: ["keybindings"],
   Terminal: ["appearance", "terminal"],
+  Editor: ["editor", "extensions"],
   // Not in the settings file: what is trusted is revoked one by one.
   Trust: [],
   Advanced: ["runtimes"],
@@ -189,6 +192,12 @@ const SECTION_GLYPHS: Readonly<Record<Section, ReactNode>> = {
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <rect x="2.6" y="4" width="14.8" height="12" rx="2" />
       <path d="M5.8 8.4 8.2 10.6l-2.4 2.2M10.4 13h4" />
+    </svg>
+  ),
+  Editor: (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path d="M4 3.4h8l3.6 3.6v9.6H4z" />
+      <path d="M11.6 3.6v3.6h3.6M6.8 10.4h6.4M6.8 13.2h4" />
     </svg>
   ),
   Trust: (
@@ -787,6 +796,14 @@ export function SettingsApp({
             onSocketChange={askToChangeSocket}
             effectiveSocket={snapshot.config.runtimes.tmuxSocketName}
             busy={busy}
+          />
+        ) : null}
+        {section === "Editor" ? (
+          <EditorSection
+            config={draft}
+            update={update}
+            onReset={resetSection}
+            extensions={transport.extensions}
           />
         ) : null}
         {section === "Trust" ? (

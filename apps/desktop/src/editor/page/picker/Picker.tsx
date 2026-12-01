@@ -43,7 +43,7 @@ import { bufferForPath } from "../../session/buffers";
 import type { Rect } from "../../session/layout";
 import { COMMAND_LINE_INPUT } from "../CommandLine";
 import type { EditorController } from "../controller";
-import { FileGlyph, SearchGlyph } from "./icons";
+import { FileGlyph, SearchGlyph, SymbolGlyph } from "./icons";
 import { rowExcerpt } from "./grep";
 import { splitPath, type PickerItem, type PickerState } from "./model";
 import type { PickerPorts, Pickers } from "./pickers";
@@ -60,6 +60,7 @@ const PLACEHOLDER: Record<PickerState["source"], string> = {
   files: "Search files by name",
   buffers: "Search open buffers",
   grep: "Search text in files (pattern -- -g glob)",
+  symbols: "Go to symbol in file",
 };
 
 /** Keys that are the command line's (history, completion) and nothing in a picker. */
@@ -387,6 +388,8 @@ function emptyText(state: PickerState): string | undefined {
       return "No matching buffers";
     case "grep":
       return "No results";
+    case "symbols":
+      return "No matching symbols";
   }
 }
 
@@ -408,7 +411,34 @@ function Row({ ranked }: { readonly ranked: Ranked<PickerItem> }) {
       );
     case "match":
       return <MatchRow item={item} />;
+    case "symbol":
+      return <SymbolRow item={item} positions={positions} />;
   }
+}
+
+/** A symbol row, as VS Code's Go to Symbol: its glyph, the name, then its kind and containers dimmed. */
+function SymbolRow({
+  item,
+  positions,
+}: {
+  readonly item: Extract<PickerItem, { kind: "symbol" }>;
+  readonly positions: readonly number[];
+}) {
+  const where = [item.symbolKind, item.container]
+    .filter((one) => one !== undefined)
+    .join(" · ");
+  return (
+    <>
+      <span className="devhub-picker-icon">
+        <SymbolGlyph />
+      </span>
+      <span className="devhub-picker-name">
+        {highlighted(item.name, 0, positions)}
+      </span>
+      <span className="devhub-picker-dir">{where}</span>
+      <span className="devhub-picker-line">:{String(item.line)}</span>
+    </>
+  );
 }
 
 /**

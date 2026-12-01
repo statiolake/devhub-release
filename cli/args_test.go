@@ -27,6 +27,8 @@ func TestParseArguments(t *testing.T) {
 		{[]string{"--help"}, Command{Kind: KindUsage}},
 		{[]string{"a", "--help"}, Command{Kind: KindUsage}},
 		{[]string{"--tell", "agent", "send", "x", "--wait", "-"}, Command{Kind: KindTell, Args: []string{"agent", "send", "x", "--wait", "-"}}},
+		{[]string{"toolchain", "--", "cargo", "test", "--", "-q"}, Command{Kind: KindToolchain, Args: []string{"cargo", "test", "--", "-q"}}},
+		{[]string{"toolchain", "--", "sh", "-c", "a && b"}, Command{Kind: KindToolchain, Args: []string{"sh", "-c", "a && b"}}},
 	}
 	for _, c := range cases {
 		if got := ParseArguments(c.argv); !reflect.DeepEqual(got, c.want) {
@@ -45,6 +47,8 @@ func TestParseArgumentsRefuses(t *testing.T) {
 		"does not know the option '--install-extension'": {"--install-extension", "a.b"},
 		"--goto needs a file":                            {"--goto"},
 		"FILE:LINE":                                      {"--goto", "a.ts:0"},
+		"toolchain runs a command":                       {"toolchain", "cargo", "test"},
+		"toolchain needs a command":                      {"toolchain", "--"},
 	}
 	for want, argv := range cases {
 		got := ParseArguments(argv)

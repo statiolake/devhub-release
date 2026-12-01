@@ -20,13 +20,22 @@
  * replaces it, any other key clash throws (`Registry.with`). So a feature's
  * tests can stand in for an entry another task writes, under that entry's
  * id. `options` sets options by name before the first key.
+ *
+ * Waiting commands (`ChangeContext.awaitResult`): the engine's clock is
+ * `vim.clock`, a `FakeClock` the test moves; a `FakePending`
+ * (`testing/pending.ts`) is the answer the test settles.
  */
 
 import { expect } from "vitest";
 import { builtinRegistry } from "../builtins";
 import type { OptionValue } from "../context";
 import { Engine, type Executor } from "../engine";
-import { cmdlineEnv, createEngine, type Services } from "../execute";
+import {
+  cmdlineEnv,
+  createEngine,
+  type LanguagePorts,
+  type Services,
+} from "../execute";
 import type { Entry, Registry } from "../registry";
 import { parseKeys } from "../keys";
 import {
@@ -40,6 +49,7 @@ import { StringBuffer } from "../stringBuffer";
 import type { CursorSet, Key, Mode, RegisterValue } from "../types";
 import type { SessionHost } from "../../session/host";
 import { FakeView, type FakeViewOptions } from "./fakeView";
+import { FakeClock } from "./pending";
 import { parse, print } from "./notation";
 
 const VISUAL: readonly Mode[] = ["visual", "visualLine", "visualBlock"];
@@ -58,6 +68,12 @@ export interface VimOptions {
   readonly fileName?: string;
   /** The editor's session (`ChangeContext.session`): a `SessionStore` the test reads. */
   readonly session?: SessionHost;
+  /**
+   * The language ports (`createEngine`'s `language`): the fakes of
+   * `languageFeatures.ts` (`fakeLanguages`, `FakeLanguageFeatures`,
+   * `FakeInline`, `FakeMenu`). Without them the engine has none.
+   */
+  readonly language?: LanguagePorts;
   /** Options set by name before the first key (`{ shiftwidth: 2 }`). */
   readonly options?: Readonly<Record<string, OptionValue>>;
   /**
@@ -66,6 +82,8 @@ export interface VimOptions {
    */
   readonly keymap?: Keymap;
   readonly execute?: Executor;
+  /** The buffer is never changed (`CreateEngine.readOnly`: a page's view). */
+  readonly readOnly?: boolean;
 }
 
 export class Vim {
@@ -76,6 +94,8 @@ export class Vim {
   readonly services: Services | undefined;
   /** The system clipboard's text: set it to stand for another app's copy. */
   clipboard = "";
+  /** The engine's clock: the deadlines and the busy status of a wait. */
+  readonly clock = new FakeClock();
   /** The command line being typed, while the engine waits for one. */
   private line: CmdlineState | undefined;
 
@@ -98,6 +118,7 @@ export class Vim {
         execute: options.execute,
         cursors: parsed.cursors,
         mode,
+        clock: this.clock,
       });
       return;
     }
@@ -118,6 +139,9 @@ export class Vim {
       },
       fileName: () => options.fileName,
       session: options.session,
+      clock: this.clock,
+      language: options.language,
+      readOnly: options.readOnly,
     });
     this.engine = made.engine;
     this.services = made.services;

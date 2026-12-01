@@ -33,6 +33,9 @@ export function QuickPickSheet({ request, onDismiss }: QuickPickSheetProps) {
         id: String(index),
         label: row.label,
         ...(row.detail === undefined ? {} : { detail: row.detail }),
+        ...(row.unavailable === undefined
+          ? {}
+          : { unavailable: row.unavailable }),
       })),
     [request.rows],
   );

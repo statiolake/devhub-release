@@ -113,6 +113,8 @@ export function agentFailureTitle(code: AgentFailureWire): string {
       return "CLI refused to start";
     case "conversation_failed":
       return "Conversation stopped";
+    case "conversation_release_failed":
+      return "Idle CLI still running";
   }
 }
 
@@ -141,6 +143,8 @@ export function agentFailureSummary(code: AgentFailureWire): string {
       return "This Agent's CLI refused to start.";
     case "conversation_failed":
       return "DevHub stopped following this Agent's conversation.";
+    case "conversation_release_failed":
+      return "DevHub could not stop this Agent's idle CLI, or something it started, to free their memory.";
   }
 }
 

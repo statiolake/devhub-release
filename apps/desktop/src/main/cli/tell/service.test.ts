@@ -3591,6 +3591,10 @@ describe("no --tell call opens a picker", () => {
 			"close_workspace",
 			"restart_agent",
 			"open_recently_closed",
+			"attach_container",
+			"detach_container",
+			"reopen_in_container",
+			"open_container_terminal",
 			"preview_color_theme",
 			"show_chord_help",
 			"open_command_palette",
@@ -5573,7 +5577,7 @@ describe("the Orchestrator row from the command line", () => {
 		).rejects.toThrow(/!1 is closed: DevHub keeps only open escalations/u);
 		expect(
 			(await viaSocket(service, ["escalation", "list"], coordinator)).message,
-		).toBe("No open escalations.");
+		).toBe("No escalations.");
 		// A follow-up is a new one; one that no longer stands is withdrawn.
 		await viaSocket(
 			service,
@@ -8550,6 +8554,19 @@ describe("the session context: live first, its defaults, its rules and its recor
 		expect(ports.service.escalation(1)?.screening).toEqual({
 			by: "aaaa1111-0000",
 		});
+		// The master: one sat screening for a day and `escalation list` left
+		// it out — only `show` said so. The list has every one DevHub keeps.
+		const listed = await viaSocket(service, ["escalation", "list"], WORKER);
+		expect(listed.message).toMatch(/^!1 {2}screening {2}%/u);
+		expect(
+			(
+				await viaSocket(
+					service,
+					["escalation", "list", "--state", "open"],
+					WORKER,
+				)
+			).message,
+		).toBe("No open escalations.");
 		// A worker cannot judge its own.
 		await expect(
 			viaSocket(
@@ -8814,6 +8831,76 @@ describe("devhub --tell secrets", () => {
 					agentId: "aaaa1111-0000",
 					workspaceId: undefined,
 				},
+			),
+		).rejects.toThrow(/the person's/u);
+	});
+});
+
+describe("devhub --tell extensions", () => {
+	const rows = [
+		{
+			repository: "o/app",
+			state: "installed" as const,
+			version: "v1.0.0",
+			enabled: true,
+			problems: [],
+			available: "v1.1.0",
+		},
+	];
+	function withExtensions() {
+		const h = setup();
+		const forgotten: string[] = [];
+		const refreshed: boolean[] = [];
+		Object.assign(h.ports, {
+			extensions: {
+				status: (refresh: boolean) => {
+					refreshed.push(refresh);
+					return Promise.resolve(rows);
+				},
+				forget: (repository: string) => {
+					forgotten.push(repository);
+					return repository === "o/app";
+				},
+			},
+		});
+		return { ...h, forgotten, refreshed };
+	}
+
+	it("lists, asks for updates afresh and forgets, parsing its words", async () => {
+		const { service, forgotten, refreshed } = withExtensions();
+		const run = async (words: string[]) => {
+			const parsed = tellFromWords(words, "/", "/h", undefined);
+			if (parsed.kind !== "tell") throw new Error(parsed.kind);
+			return service.run(parsed.command, undefined);
+		};
+		const listed = await run(["extensions", "list"]);
+		expect(listed.message).toBe(
+			"o/app  v1.0.0  installed  enabled  v1.1.0 available",
+		);
+		await run(["extensions", "update"]);
+		expect(refreshed).toEqual([false, true]);
+		expect((await run(["extensions", "forget", "o/app"])).message).toMatch(
+			/is forgotten/u,
+		);
+		expect((await run(["extensions", "forget", "o/none"])).message).toMatch(
+			/holds no/u,
+		);
+		expect(forgotten).toEqual(["o/app", "o/none"]);
+		expect(
+			tellFromWords(["extensions", "forget", "nope"], "/", "/h", undefined)
+				.kind,
+		).toBe("invalid");
+		expect(
+			tellFromWords(["extensions", "remove"], "/", "/h", undefined).kind,
+		).toBe("invalid");
+	});
+
+	it("keeps forget the person's", async () => {
+		const { service } = withExtensions();
+		await expect(
+			service.run(
+				{ verb: "extensions-forget", repository: "o/app" },
+				{ machine: "local", agentId: "aaaa1111-0000", workspaceId: undefined },
 			),
 		).rejects.toThrow(/the person's/u);
 	});

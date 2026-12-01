@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parseChordKey, strokeKey } from "../../model/chordKeys.js";
 import { defaultChordLayout, KeyRouter, type KeyStroke } from "./keyRouter.js";
 import type { ArmingListener } from "./chordInputSource.js";
+import { checkKeybindings, resolveBindings } from "../../model/commands.js";
 
 /**
  * A stroke, from the character and the physical key Electron reports.
@@ -350,5 +351,33 @@ describe("the arming, as the router reports it", () => {
 		router.route(commandQ);
 		router.route({ ...commandQ, isAutoRepeat: true });
 		expect(heard).toEqual(["armed", "disarmed"]);
+	});
+});
+
+describe("an extension's page as a bound command (decision 13)", () => {
+	it("runs toggle_page:<owner/repo> from the person's [keybindings.chords]", () => {
+		const { prefix, bindings } = resolveBindings({
+			prefix: "Cmd+q",
+			chords: { "Cmd+y": "toggle_page:me/pager" },
+		});
+		const router = new KeyRouter({ prefix, table: bindings }, IGNORED);
+		router.route(commandQ);
+		expect(router.route(stroke("KeyY", { command: true }))).toEqual({
+			kind: "run",
+			commandId: "toggle_page:me/pager",
+		});
+	});
+
+	it("is checked as any binding is: a bad id or a repeated key is a problem", () => {
+		expect(
+			checkKeybindings({
+				prefix: "Cmd+q",
+				chords: {
+					"Cmd+y": "toggle_page:me/pager",
+					"Shift+Cmd+y": "toggle_page:pager",
+					"cmd+Y": "toggle_page:me/other",
+				},
+			}).map((problem) => problem.code),
+		).toEqual(["unknown_command", "duplicate_key"]);
 	});
 });

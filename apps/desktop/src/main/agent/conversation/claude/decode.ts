@@ -371,6 +371,8 @@ export type ContentBlock =
 			readonly name: string;
 			readonly input: JsonObject;
 	  }
+	/** What a call the API ran itself answered, in the assistant's own message. */
+	| ToolResultBlock
 	| { readonly kind: "unused" }
 	| {
 			readonly kind: "unknown";
@@ -437,6 +439,13 @@ export const NO_TOOL_RESULT: ToolUseResult = {
 	answered: undefined,
 };
 
+export interface ToolResultBlock {
+	readonly kind: "tool_result";
+	readonly toolUseId: string;
+	readonly isError: boolean;
+	readonly parts: readonly ResultPart[];
+}
+
 /** A block of a tool result's content. */
 export type ResultPart =
 	| { readonly kind: "text"; readonly text: string }
@@ -482,12 +491,7 @@ export type UserBlock =
 			readonly summary: string | undefined;
 			readonly raw: JsonObject;
 	  }
-	| {
-			readonly kind: "tool_result";
-			readonly toolUseId: string;
-			readonly isError: boolean;
-			readonly parts: readonly ResultPart[];
-	  }
+	| ToolResultBlock
 	| { readonly kind: "unused" }
 	| {
 			readonly kind: "unknown";
@@ -1594,11 +1598,73 @@ function decodeContentBlock(
 				name: f.string(block.name, `${at}.name`),
 				input: f.object(block.input, `${at}.input`),
 			};
+		// The advisor (`--advisor`) is a tool the API runs itself: the call and
+		// its answer are both blocks of the assistant's message. Observed from
+		// 2.1.326. Claude Code asks the API for no other such tool in its own
+		// messages, so any other one is still said to be unknown.
+		case "server_tool_use": {
+			const name = f.string(block.name, `${at}.name`);
+			if (name !== "advisor")
+				return { kind: "unknown", key: `content/${type}`, raw: block };
+			return {
+				kind: "tool_use",
+				id: f.string(block.id, `${at}.id`),
+				name,
+				input: f.object(block.input, `${at}.input`),
+			};
+		}
+		case "advisor_tool_result":
+			return decodeAdvisorResult(block, at, f);
 		// Thinking the API withholds: there is nothing to draw.
 		case "redacted_thinking":
 			return { kind: "unused" };
 		default:
 			return { kind: "unknown", key: `content/${type}`, raw: block };
+	}
+}
+
+/**
+ * The advisor's answer: its advice in the clear, or encrypted for the model
+ * alone, or the code of why it gave none.
+ */
+function decodeAdvisorResult(
+	block: JsonObject,
+	at: string,
+	f: Fields,
+): ToolResultBlock {
+	const content = f.object(block.content, `${at}.content`);
+	const type = f.string(content.type, `${at}.content.type`);
+	const answered = (part: ResultPart, isError = false): ToolResultBlock => ({
+		kind: "tool_result",
+		toolUseId: f.string(block.tool_use_id, `${at}.tool_use_id`),
+		isError,
+		parts: [part],
+	});
+	switch (type) {
+		case "advisor_result":
+			return answered({
+				kind: "text",
+				text: f.string(content.text, `${at}.content.text`),
+			});
+		case "advisor_redacted_result":
+			return answered({
+				kind: "text",
+				text: "The advisor reviewed the conversation. Its advice is encrypted, for the model only.",
+			});
+		case "advisor_tool_result_error":
+			return answered(
+				{
+					kind: "text",
+					text: f.string(content.error_code, `${at}.content.error_code`),
+				},
+				true,
+			);
+		default:
+			return answered({
+				kind: "unknown",
+				key: `advisor_tool_result/${type}`,
+				raw: content,
+			});
 	}
 }
 

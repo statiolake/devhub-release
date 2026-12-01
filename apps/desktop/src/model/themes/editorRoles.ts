@@ -88,6 +88,16 @@ export interface EditorColors {
   readonly focusBorder: string;
   readonly "editorError.foreground": string;
   readonly "editorWarning.foreground": string;
+  readonly "editorInfo.foreground": string;
+  readonly "editorHint.foreground": string;
+  /**
+   * A diff's grounds (XT9's `diffView`): an added and a removed line, and the
+   * characters changed within one, deeper.
+   */
+  readonly "diffEditor.insertedLineBackground": string;
+  readonly "diffEditor.removedLineBackground": string;
+  readonly "diffEditor.insertedTextBackground": string;
+  readonly "diffEditor.removedTextBackground": string;
 }
 
 export interface EditorRoles {
@@ -278,6 +288,13 @@ export function editorRoles(theme: Theme): EditorRoles {
       focusBorder: blue,
       "editorError.foreground": red,
       "editorWarning.foreground": yellow,
+      "editorInfo.foreground": blue,
+      "editorHint.foreground": comment,
+      // Grounds, so the text keeps its colours on them.
+      "diffEditor.insertedLineBackground": mix(bg, green, 0.14),
+      "diffEditor.removedLineBackground": mix(bg, red, 0.14),
+      "diffEditor.insertedTextBackground": mix(bg, green, 0.3),
+      "diffEditor.removedTextBackground": mix(bg, red, 0.3),
     },
     tokenColors: [
       rule(["comment"], comment, "italic"),

@@ -478,12 +478,20 @@ export function applyControl(
     }
     case "copy-mode-closed": {
       // Left by scrolling to the end (`copy-mode -e`), or by a key: the
-      // live screen is the bottom of the history, `scroll` rows down.
+      // live screen is the foot of the live history — `scroll` rows down,
+      // and the lines output added while the mode's copy stood still.
       const before = view.copy.get(message.pane);
-      if (before !== undefined && before.scroll > 0)
+      const rows =
+        before === undefined
+          ? 0
+          : copyScrolled(before, {
+              history: message.history ?? before.history,
+              scroll: 0,
+            });
+      if (rows > 0)
         view.copyShift.set(
           message.pane,
-          (view.copyShift.get(message.pane) ?? 0) + before.scroll,
+          (view.copyShift.get(message.pane) ?? 0) + rows,
         );
       // The live picture comes next (a full frame): the mode's view goes
       // with it (`copyClosing`).

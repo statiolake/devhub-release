@@ -4,14 +4,26 @@
  * no whole-snapshot rebuilds (`ports.agents` read a bounded number of
  * times, not once per task or per delivery), no plan per task.
  *
- * `DEVHUB_BOOK_PERF=1` prints the timings (the numbers in the commit).
+ * Nothing here reads a clock (wall-clock limits flake under load): cost
+ * is the work counted — what the projection reads from the store
+ * (`meter`: tasks and escalations handed out) and how often it reads the
+ * live agents — compared between a small and a large board, so a
+ * regression (an iteration over closed escalations, tasks × tasks) moves
+ * the count, whatever the machine is doing.
+ *
+ * `DEVHUB_BOOK_PERF=1` prints the counts.
  */
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_AUTO_OFF,
 	DEFAULT_ORCHESTRATOR,
 } from "../../model/orchestratorSettings.js";
-import { EMPTY_TASKS, type QueuedStart, type Task } from "../../model/tasks.js";
+import {
+	EMPTY_TASKS,
+	type QueuedStart,
+	type Task,
+	type TasksFile,
+} from "../../model/tasks.js";
 import { taskRef } from "../../model/plan.js";
 import { DecisionLog } from "./decisions.js";
 import type { ItemFacts } from "./invariant.js";
@@ -23,7 +35,56 @@ const ORCH = "orch-0000";
 const agentId = (n: number) =>
 	`${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
 
+/**
+ * Count what is read from `store`: every task and escalation a reading
+ * hands out (`tasks()`, `escalations()`, `escalationsOf()`, `file`), and
+ * the calls made (`reads`; a lookup by id is one). Instance properties
+ * shadow the methods, so the service's own calls are the ones counted.
+ */
+function meter(store: TaskStore) {
+	const count = { visited: 0, reads: 0 };
+	const wrap = <K extends "tasks" | "escalations" | "escalationsOf">(
+		name: K,
+	) => {
+		const original = (
+			store[name] as (...args: never[]) => readonly unknown[]
+		).bind(store);
+		Object.defineProperty(store, name, {
+			value: (...args: never[]) => {
+				const out = original(...args);
+				count.reads += 1;
+				count.visited += out.length;
+				return out;
+			},
+		});
+	};
+	wrap("tasks");
+	wrap("escalations");
+	wrap("escalationsOf");
+	const task = store.task.bind(store);
+	Object.defineProperty(store, "task", {
+		value: (id: number) => {
+			count.reads += 1;
+			return task(id);
+		},
+	});
+	const file = Object.getOwnPropertyDescriptor(
+		TaskStore.prototype,
+		"file",
+	)!.get!;
+	Object.defineProperty(store, "file", {
+		get: () => {
+			const whole = file.call(store) as TasksFile;
+			count.reads += 1;
+			count.visited += whole.tasks.length + whole.escalations.length;
+			return whole;
+		},
+	});
+	return count;
+}
+
 function board(tasks: number) {
+	const store = TaskStore.inMemory();
 	const agents: LiveAgent[] = [
 		{
 			id: ORCH,
@@ -38,7 +99,7 @@ function board(tasks: number) {
 	const clock = { now: 1_000_000 };
 	let forkCount = 0;
 	const service = new OrchestratorService({
-		store: TaskStore.inMemory(),
+		store,
 		agents: () => {
 			reads.agents += 1;
 			return agents;
@@ -112,7 +173,7 @@ function board(tasks: number) {
 		} else if (id % 7 === 0) service.queueStart(task.id, START(task.id));
 	}
 	service.observe();
-	return { service, agents, reads, clock };
+	return { service, agents, reads, clock, store, work: meter(store) };
 }
 
 const START = (task: number): QueuedStart => ({
@@ -132,10 +193,20 @@ const START = (task: number): QueuedStart => ({
 	prompt: "go",
 });
 
-/** `rounds` projections, an agent's status moving on each. */
-function project(run: ReturnType<typeof board>, rounds: number) {
+/** `rounds` projections, an agent's status moving on each; the work they did. */
+function project(
+	run: {
+		service: OrchestratorService;
+		agents: LiveAgent[];
+		reads: { agents: number };
+		clock: { now: number };
+		work: { visited: number; reads: number };
+	},
+	rounds: number,
+) {
 	const reads = run.reads.agents;
-	const started = performance.now();
+	const visited = run.work.visited;
+	const storeReads = run.work.reads;
 	for (let round = 0; round < rounds; round++) {
 		const one = run.agents[1 + (round % (run.agents.length - 1))] as {
 			status: string;
@@ -145,8 +216,31 @@ function project(run: ReturnType<typeof board>, rounds: number) {
 		run.service.observe();
 	}
 	return {
-		ms: performance.now() - started,
 		reads: run.reads.agents - reads,
+		/** Tasks and escalations the store handed out, per projection. */
+		visited: (run.work.visited - visited) / rounds,
+		storeReads: (run.work.reads - storeReads) / rounds,
+	};
+}
+
+/** What `rounds` boards (`wire`) read from the store, per board. */
+function wired(
+	run: { service: OrchestratorService; work: { visited: number } },
+	rounds: number,
+) {
+	const visited = run.work.visited;
+	for (let n = 0; n < rounds; n++) run.service.wire();
+	return (run.work.visited - visited) / rounds;
+}
+
+/** Per-projection work of `run` once settled: observe and wire. */
+function costOf(run: Parameters<typeof project>[0]) {
+	project(run, 5);
+	const observe = project(run, 20);
+	return {
+		observe: observe.visited,
+		wire: wired(run, 20),
+		reads: observe.reads / 20,
 	};
 }
 
@@ -156,33 +250,35 @@ const report = (line: string) => {
 };
 
 describe("a projection's cost", () => {
-	it("20 tasks, several agents, deliveries waiting: each projection is a few ms at most", () => {
+	it("20 tasks, several agents, deliveries waiting: a projection reads the store a bounded number of times, not per task", () => {
 		const run = board(20);
-		project(run, 10); // warm up
-		const { ms, reads } = project(run, 100);
-		const wireAt = performance.now();
-		for (let n = 0; n < 100; n++) run.service.wire();
-		const wire = (performance.now() - wireAt) / 100;
+		const { observe, wire, reads } = costOf(run);
+		const one = project(run, 20);
 		report(
-			`20 tasks: observe ${(ms / 100).toFixed(2)} ms, wire ${wire.toFixed(2)} ms, ports.agents ${String(reads / 100)} per projection`,
+			`20 tasks: observe visits ${String(observe)}, wire ${String(wire)}, ${String(one.storeReads)} store reads, ports.agents ${String(reads)} per projection`,
 		);
-		// Generous: a slow CI runner, not a target.
-		expect(ms / 100).toBeLessThan(25);
+		// A handful of store readings per task (about 25 today), never per
+		// task × task (400 and up).
+		expect(one.storeReads).toBeLessThan(20 * 40);
+		expect(observe).toBeGreaterThan(0); // the meter sees the work
+		expect(observe).toBeLessThan(20 * 50);
 	});
 
-	it("50 tasks × 100 projections stay under 3 s, reading the agents a bounded number of times, not once per task", () => {
+	it("50 tasks stay linear: the agents are read a bounded number of times, not once per task, and the store is read per task at most", () => {
 		const small = board(20);
-		const few = project(small, 20).reads / 20;
+		const few = costOf(small);
 		const run = board(50);
-		const { ms, reads } = project(run, 100);
+		const many = costOf(run);
 		report(
-			`50 tasks × 100: ${ms.toFixed(0)} ms, ports.agents ${String(reads / 100)} per projection`,
+			`50 tasks: observe visits ${String(many.observe)} (20: ${String(few.observe)}), ports.agents ${String(many.reads)} per projection`,
 		);
-		expect(ms).toBeLessThan(3_000);
 		// The same handful with 50 tasks as with 20: never per task, per
 		// handle or per delivery.
-		expect(reads / 100).toBeLessThan(40);
-		expect(reads / 100).toBeLessThan(few + 6);
+		expect(many.reads).toBeLessThan(40);
+		expect(many.reads).toBeLessThan(few.reads + 6);
+		// 2.5 times the tasks: linear is ~2.5x, tasks × tasks ~6x.
+		expect(many.observe).toBeLessThan(few.observe * 4);
+		expect(many.wire).toBeLessThan(few.wire * 4);
 	});
 });
 
@@ -263,38 +359,32 @@ describe("closed escalations cost nothing per projection", () => {
 		run.service.observe();
 		return run;
 	}
-	const timeOf = (run: ReturnType<typeof board>) => {
-		project(run, 5);
-		const { ms } = project(run, 40);
-		const at = performance.now();
-		for (let n = 0; n < 40; n++) run.service.wire();
-		return { observe: ms / 40, wire: (performance.now() - at) / 40 };
-	};
 
-	it("a projection and a board with 300 closed escalations cost what they cost with none", () => {
-		const bare = timeOf(withHistory(20, 0));
-		const many = timeOf(withHistory(20, 300));
+	it("a projection and a board with 300 closed escalations visit what they visit with none", () => {
+		const bare = withHistory(20, 0);
+		const many = withHistory(20, 300);
+		// Closed ones are not kept at all.
+		expect(many.store.escalations()).toHaveLength(0);
+		const before = costOf(bare);
+		const after = costOf(many);
 		report(
-			`20 tasks: observe ${bare.observe.toFixed(2)} → ${many.observe.toFixed(2)} ms, wire ${bare.wire.toFixed(2)} → ${many.wire.toFixed(2)} ms with 300 closed escalations`,
+			`20 tasks: observe visits ${String(before.observe)} → ${String(after.observe)}, wire ${String(before.wire)} → ${String(after.wire)} with 300 closed escalations`,
 		);
-		expect(many.observe).toBeLessThan(bare.observe * 3 + 5);
-		expect(many.wire).toBeLessThan(bare.wire * 3 + 5);
+		expect(before.observe).toBeGreaterThan(0);
+		expect(after.observe).toBe(before.observe);
+		expect(after.wire).toBe(before.wire);
 	});
 
-	it(
-		"20 → 200 tasks, each with escalations: near-linear, never tasks × tasks",
-		{ timeout: 120_000 },
-		() => {
-			const small = timeOf(withHistory(20, 40));
-			const large = timeOf(withHistory(200, 400));
-			report(
-				`observe 20 → 200 tasks: ${small.observe.toFixed(2)} → ${large.observe.toFixed(2)} ms; wire ${small.wire.toFixed(2)} → ${large.wire.toFixed(2)} ms`,
-			);
-			// Ten times the tasks: linear is ~10x; tasks × tasks would be ~100x.
-			expect(large.observe).toBeLessThan(small.observe * 30 + 10);
-			expect(large.wire).toBeLessThan(small.wire * 30 + 10);
-		},
-	);
+	it("10 → 60 tasks, each with escalations: near-linear, never tasks × tasks", () => {
+		const small = costOf(withHistory(10, 20));
+		const large = costOf(withHistory(60, 120));
+		report(
+			`observe visits 10 → 60 tasks: ${String(small.observe)} → ${String(large.observe)}; wire ${String(small.wire)} → ${String(large.wire)}`,
+		);
+		// Six times the tasks: linear is ~6x; tasks × tasks would be ~36x.
+		expect(large.observe).toBeLessThan(small.observe * 12);
+		expect(large.wire).toBeLessThan(small.wire * 12);
+	});
 });
 
 describe("a production-sized store: 400 done tasks, 20 open", () => {
@@ -442,35 +532,30 @@ describe("a production-sized store: 400 done tasks, 20 open", () => {
 		});
 		service.assign(ORCH);
 		service.observe();
-		return { service, agents: live, reads, clock, store, decisions };
+		return {
+			service,
+			agents: live,
+			reads,
+			clock,
+			store,
+			decisions,
+			work: meter(store),
+		};
 	}
 
-	const timeOf = (run: ReturnType<typeof production>) => {
-		project(run, 5);
-		const { ms } = project(run, 40);
-		const at = performance.now();
-		for (let n = 0; n < 40; n++) run.service.wire();
-		return { observe: ms / 40, wire: (performance.now() - at) / 40 };
-	};
-
-	it(
-		"done tasks leave the store on load; wire and observe cost what 20 open tasks cost",
-		{ timeout: 120_000 },
-		() => {
-			const run = production();
-			const small = timeOf(production(0, 20));
-			const large = timeOf(run);
-			report(
-				`400 done + 20 open: observe ${large.observe.toFixed(2)} ms, wire ${large.wire.toFixed(2)} ms (20 open alone: ${small.observe.toFixed(2)} / ${small.wire.toFixed(2)} ms); store holds ${String(run.store.tasks().length)}`,
-			);
-			// Held: exactly the open ones; a done one is finished and gone.
-			expect(run.store.tasks()).toHaveLength(20);
-			expect(run.store.task(3)).toBeUndefined();
-			expect(run.store.wasFinished(3)).toBe(true);
-			// Generous: a slow CI runner, not a target.
-			expect(large.wire).toBeLessThan(small.wire * 3 + 5);
-			expect(large.observe).toBeLessThan(small.observe * 3 + 5);
-			expect(large.wire).toBeLessThan(25);
-		},
-	);
+	it("done tasks leave the store on load; wire and observe visit what 20 open tasks cost", () => {
+		const run = production();
+		const small = costOf(production(0, 20));
+		const large = costOf(run);
+		report(
+			`400 done + 20 open: observe visits ${String(large.observe)}, wire ${String(large.wire)} (20 open alone: ${String(small.observe)} / ${String(small.wire)}); store holds ${String(run.store.tasks().length)}`,
+		);
+		// Held: exactly the open ones; a done one is finished and gone.
+		expect(run.store.tasks()).toHaveLength(20);
+		expect(run.store.task(3)).toBeUndefined();
+		expect(run.store.wasFinished(3)).toBe(true);
+		expect(small.observe).toBeGreaterThan(0);
+		expect(large.wire).toBeLessThanOrEqual(small.wire * 1.5);
+		expect(large.observe).toBeLessThanOrEqual(small.observe * 1.5);
+	});
 });

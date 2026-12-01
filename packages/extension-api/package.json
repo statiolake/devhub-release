@@ -1,0 +1,17 @@
+{
+  "name": "@devhub/api",
+  "version": "1.0.0",
+  "description": "The API of DevHub's extensions and its standard library; provided by DevHub's hosts at run time (docs/editor-extensions.md).",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "types": "./devhub.d.ts",
+  "exports": {
+    ".": {
+      "types": "./devhub.d.ts"
+    },
+    "./std/*": {
+      "types": "./std/*/index.ts"
+    }
+  }
+}

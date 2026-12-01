@@ -377,6 +377,7 @@ describe("a collection of agent profiles", () => {
           autoCompactBeforeCacheExpiry: true,
           autoCompactLeadSeconds: 60,
           autoCompactMinTokens: 100_000,
+          sleepIdleAfterSeconds: 3600,
           claude: BUILT_IN_CLI_DEFAULTS.claude,
           codex: BUILT_IN_CLI_DEFAULTS.codex,
         },
@@ -430,6 +431,7 @@ describe("a collection of agent profiles", () => {
         autoCompactBeforeCacheExpiry: true,
         autoCompactLeadSeconds: 60,
         autoCompactMinTokens: 100_000,
+        sleepIdleAfterSeconds: 3600,
         claude: BUILT_IN_CLI_DEFAULTS.claude,
         codex: BUILT_IN_CLI_DEFAULTS.codex,
       });

@@ -4,10 +4,13 @@
  * real `ITextModel`, as `core/stringBuffer.test.ts` runs it on the double.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { bufferContract } from "../core/bufferContract.suite";
 import { MonacoBuffer, createModel, selectionsToPlaces } from "./buffer";
+import { monacoUnderJsdom } from "./jsdom.testing";
 import { monaco } from "./load";
+
+beforeAll(monacoUnderJsdom);
 
 describe("MonacoBuffer keeps the TextBuffer contract", () => {
   for (const contract of bufferContract(

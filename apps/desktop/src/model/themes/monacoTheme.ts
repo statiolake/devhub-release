@@ -84,6 +84,38 @@ export const MONARCH_SCOPES: readonly (readonly [string, string])[] = [
 ];
 
 /**
+ * Each semantic token (LS12) by the TextMate scope it stands for, named as
+ * Monaco matches them: the type, then its modifiers, dotted
+ * (`variable.readonly`; the legend orders the modifiers the theme styles
+ * first, `SEMANTIC_TOKEN_MODIFIERS`). The types that share a name with a
+ * Monarch token (`type`, `function`, `keyword`, `string` …) are in
+ * `MONARCH_SCOPES` already and take the same colour; a rule for one of
+ * these wins over the Monarch token under it only where the server says
+ * more than the grammar.
+ */
+export const SEMANTIC_SCOPES: readonly (readonly [string, string])[] = [
+  ["class", "entity.name.type"],
+  ["enum", "entity.name.type"],
+  ["interface", "entity.name.type"],
+  ["struct", "entity.name.type"],
+  ["typeParameter", "entity.name.type"],
+  ["parameter", "variable.parameter"],
+  ["property", "variable.other.property"],
+  ["enumMember", "constant"],
+  ["event", "variable"],
+  ["method", "entity.name.function"],
+  ["macro", "entity.name.function"],
+  ["modifier", "storage"],
+  ["decorator", "meta.annotation"],
+  // Modifiers: a constant reads as one; the standard library as its kind.
+  ["variable.readonly", "constant"],
+  ["property.readonly", "constant"],
+  ["function.defaultLibrary", "support.function"],
+  ["method.defaultLibrary", "support.function"],
+  ["class.defaultLibrary", "support.type"],
+];
+
+/**
  * The token colour a scope takes, as VS Code picks it: the rule whose
  * scope is the longest prefix of it (`constant.numeric` before
  * `constant`).
@@ -112,7 +144,7 @@ function tokenRules(roles: EditorRoles): MonacoTokenRule[] {
   const rules: MonacoTokenRule[] = [
     { token: "", foreground: bare(roles.colors["editor.foreground"]) },
   ];
-  for (const [token, scope] of MONARCH_SCOPES) {
+  for (const [token, scope] of [...MONARCH_SCOPES, ...SEMANTIC_SCOPES]) {
     const rule = tokenColorFor(roles.tokenColors, scope);
     if (rule === undefined) continue;
     rules.push({
@@ -141,6 +173,12 @@ export function editorTheme(theme: Theme): EditorTheme {
   const bg = c["editor.background"];
   const fg = c["editor.foreground"];
   const clear = "#00000000";
+  // Monaco's widgets (the suggest widget, XM, LS10) in the look of the
+  // command line's completion menu: one surface and one selected row, given
+  // to `editor.css` as `--devhub-editor-widget` and `-widget-selected`.
+  const widget = mix(bg, fg, 0.06);
+  const accent = c.focusBorder;
+  const selected = mix(widget, accent, 0.28);
   const monaco: MonacoThemeData = {
     base: isDark(bg) ? "vs-dark" : "vs",
     inherit: true,
@@ -179,6 +217,35 @@ export function editorTheme(theme: Theme): EditorTheme {
       "scrollbarSlider.activeBackground": `${mix(bg, fg, 0.35)}cc`,
       "editorOverviewRuler.border": clear,
       "widget.shadow": clear,
+      // Markers' squiggles in the theme's roles (LS2).
+      "editorError.foreground": c["editorError.foreground"],
+      "editorWarning.foreground": c["editorWarning.foreground"],
+      "editorInfo.foreground": c["editorInfo.foreground"],
+      "editorHint.foreground": c["editorHint.foreground"],
+      // The suggest widget and its details (LS10).
+      "editorWidget.background": widget,
+      "editorWidget.foreground": fg,
+      "editorWidget.border": c["editorGroup.border"],
+      "editorSuggestWidget.background": widget,
+      "editorSuggestWidget.foreground": fg,
+      "editorSuggestWidget.border": c["editorGroup.border"],
+      "editorSuggestWidget.selectedBackground": selected,
+      "editorSuggestWidget.selectedForeground": fg,
+      "editorSuggestWidget.highlightForeground": accent,
+      "editorSuggestWidget.focusHighlightForeground": accent,
+      "list.hoverBackground": mix(widget, fg, 0.06),
+      // A diff (XT9): the side-by-side diff editor's grounds; the inline
+      // view draws the same roles as decorations (the properties below).
+      "diffEditor.insertedLineBackground":
+        c["diffEditor.insertedLineBackground"],
+      "diffEditor.removedLineBackground": c["diffEditor.removedLineBackground"],
+      "diffEditor.insertedTextBackground":
+        c["diffEditor.insertedTextBackground"],
+      "diffEditor.removedTextBackground": c["diffEditor.removedTextBackground"],
+      "diffEditor.border": c["editorGroup.border"],
+      "diffEditor.diagonalFill": clear,
+      // Ghost text (CP1): dim, as a comment.
+      "editorGhostText.foreground": c["tab.inactiveForeground"],
     },
   };
   return {
@@ -214,8 +281,12 @@ export function editorTheme(theme: Theme): EditorTheme {
       "--devhub-editor-status-ink-inactive": c["tab.inactiveForeground"],
       "--devhub-editor-border": c["editorGroup.border"],
       "--devhub-editor-accent": c.focusBorder,
+      "--devhub-editor-widget": widget,
+      "--devhub-editor-widget-selected": selected,
       "--devhub-editor-error": c["editorError.foreground"],
       "--devhub-editor-warn": c["editorWarning.foreground"],
+      "--devhub-editor-diff-inserted": c["diffEditor.insertedLineBackground"],
+      "--devhub-editor-diff-removed": c["diffEditor.removedLineBackground"],
     },
   };
 }

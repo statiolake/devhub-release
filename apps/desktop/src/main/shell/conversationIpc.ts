@@ -6,7 +6,8 @@
  * the page cannot claim to be an injection, which is the queue's alone.
  */
 
-import type { IpcMain, IpcMainInvokeEvent, WebContents } from "electron";
+import type { IpcMainInvokeEvent, WebContents } from "electron";
+import type { PageIpc } from "../pageIpc.js";
 import {
 	CONVERSATION_CHANNELS,
 	type ConversationAttachReply,
@@ -36,7 +37,7 @@ import type { GuiConversations } from "./agentWiring.js";
 import type { PastSessionWire } from "../../ipc/contract.js";
 
 export interface ConversationIpcOptions {
-	readonly ipcMain: IpcMain;
+	readonly ipcMain: Pick<PageIpc, "handle">;
 	/** When the queued events are sent: after this turn of the loop (`setImmediate`); tests pass their own. */
 	readonly defer?: (send: () => void) => void;
 	readonly conversations: GuiConversations;

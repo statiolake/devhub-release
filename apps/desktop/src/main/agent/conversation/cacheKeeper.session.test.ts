@@ -27,6 +27,7 @@ const ON: CacheKeepSettings = {
 	enabled: true,
 	leadSeconds: 60,
 	minTokens: 20_000,
+	sleepIdleAfterSeconds: 0,
 };
 
 const lines = readFileSync(CAPTURE, "utf8")

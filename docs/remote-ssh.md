@@ -50,17 +50,19 @@ turns it off.
 
 ## Everything a host is given comes from inside the app
 
-tmux, bash and ripgrep reach a host the same way. The app
+tmux, bash, ripgrep and Node reach a host the same way. The app
 build (`apps/desktop/scripts/fetch-binaries.mjs`, `build:binaries`) downloads
 every pinned asset for both Linux architectures, checks it against the sha256
 `apps/desktop/product.json` pins, and keeps it compressed in the app:
 
 ```
-out/host-tools/manifest.json                 per tool: version, binary path; per platform: file, sha256, directory
+out/host-tools/manifest.json                 per tool: version, binary path; per platform (node: per build): file, sha256, directory
 out/host-tools/linux-x64/tmux-3.7c.tar.gz    DevHub's tools release (tools-<toolsVersion>)
 out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's tools release
 out/host-tools/linux-x64/rg-15.2.0.tar.gz    ripgrep's own static musl release
-out/host-tools/linux-arm64/…                 the same for arm64
+out/host-tools/linux-x64/node-24.22.3-glibc-217.tar.gz  unofficial-builds' (every x64 glibc host, 2.17+)
+out/host-tools/linux-x64/node-24.22.3-musl.tar.gz       unofficial-builds' musl one, with Alpine's C++ runtime in lib/
+out/host-tools/linux-arm64/…                 arm64: nodejs.org's node-24.22.3.tar.gz (glibc 2.28+) and the musl one; no glibc-217 build
 ```
 
 On a host, DevHub asks `~/.devhub-server/<tool>/<version>/<binary>` for its
@@ -178,6 +180,18 @@ different ages on one host each find their own and neither disturbs the other.
 DevHub installs it on first use and sends nothing when the binary is already
 there.
 
+Extensions are delivered beside them, keyed by the sha256 of the asset:
+
+```
+~/.devhub-server/extensions/<sha256>/manifest.json, dist/…
+```
+
+once per place (an SSH host, or a container's toolchain) per sha256
+(`main/extensions/deliver.ts`): the asset's bytes go to the stdin of a `tar` in
+a staging directory, which is renamed into place, so a dropped connection leaves
+no half-delivered directory behind the name that means "delivered". A directory
+holding `manifest.json` is never written again.
+
 ### Installing one by hand
 
 To try a build that is not published yet. `<version>` is the one the app asks
@@ -285,13 +299,49 @@ answer with the reason, naming the host. By hand: unpack
 `ripgrep-<version>-<arch>-unknown-linux-musl.tar.gz` and move its one directory
 to `~/.devhub-server/rg/<version>`.
 
+## Node on a host
+
+The extension host (`docs/editor-extensions.md`, "Hosts and the one RPC")
+runs on the Workspace's machine, and on a host its Node is DevHub's,
+delivered like ripgrep (`Runtime.nodeProgram`): the build of Node.js the
+host's C library runs, which DevHub asks the host for first (`getconf
+GNU_LIBC_VERSION`, `ldd --version`; `runtime/nodeBuild.ts`), sent from the
+app's `out/host-tools` and unpacked to `~/.devhub-server/node/<version>`
+(glibc 2.28 and later, arm64), `<version>-glibc-217` (glibc 2.17 and later,
+every x64 glibc host) or `<version>-musl` (musl 1.2.3 and later: Alpine 3.16+), checked by running
+`bin/node --version` before and after. The musl build is run with
+`LD_LIBRARY_PATH` set to its own `lib/`, which holds the C++ runtime a bare
+Alpine lacks; the others need nothing added. The host's own `node`, if it
+has one, is never used. On this Mac the same seam answers DevHub's Electron
+as Node (`ELECTRON_RUN_AS_NODE=1`).
+
+An arm64 host with glibc older than 2.28, or any older musl or glibc, has
+no build: `nodeProgram` answers unavailable, naming the host and why, as it
+does with the loader's own line when an unpacked Node does not start.
+`docs/bundled-binaries.md`, "Node on a host", has what was checked. By hand:
+unpack the app's tarball for that build and move its one directory to the
+directory above.
+
+The extension host program itself is one file the app builds
+(`out/extension-host/host.js`), written to
+`~/.devhub-server/extension-host/<digest>/host.js`, with a `package.json`
+beside it saying `"commonjs"`, when a Workspace's Editor first needs its
+hosts there. `<digest>` is the first 16 hex digits of the file's sha256, so a
+host keeps one directory per DevHub build that has used it; the write goes
+through a staging directory and a rename, and a directory that is there is
+taken as written. Old digest directories are left alone and may be deleted.
+It is run as `<node> <host.js> --machine --toolchain --workspace=<id>`
+under `ssh -T`, its ports framed on its stdin and stdout; EOF on its stdin
+(DevHub let go, or the connection dropped) ends it.
+
 ## Neovim on a host
 
 DevHub no longer carries a Neovim to a host. `nvim` typed in a host's pane is
 the host's own, run as any program is. What an earlier DevHub installed is
-safe to delete by hand: `~/.devhub-server/{nvim,node,fd}/` and
-`~/.devhub-server/nvim-config/`. (`~/.devhub-server/rg/` is DevHub's again,
-above.)
+safe to delete by hand: `~/.devhub-server/{nvim,fd}/` and
+`~/.devhub-server/nvim-config/`. (`~/.devhub-server/rg/` and
+`~/.devhub-server/node/` are DevHub's again, above; an old Node version
+directory there is left alone and may be deleted.)
 
 ## Pointing one host somewhere else
 

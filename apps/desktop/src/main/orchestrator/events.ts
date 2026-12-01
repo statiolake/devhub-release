@@ -185,6 +185,11 @@ export type OrchestratorEvent =
 			 * every open one without it (`OrchestratorService.answer`).
 			 */
 			readonly others?: readonly OtherEscalation[];
+			/**
+			 * There are too many to list: the related ones are being picked
+			 * and follow in a message of their own (`relatedMessage`).
+			 */
+			readonly othersFollow?: true;
 	  }
 	/**
 	 * The person handed an agent over to the orchestrator from DevHub's
@@ -866,12 +871,22 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
  * on one it can decide (`escalation answer`), never an irreversible one, a review or a request for a secret. Absent
  * (not computed): the general instruction alone.
  */
+/** In place of the list while the related ones are being picked. */
+export const OTHERS_FOLLOW =
+	"ほかの開いているエスカレーションのうち、この答えが関係しそうなものは絞り込み中で、あればこのあと届く。自分で一覧を調べなくてよく、待たずに進めてよい";
+
+/** The message the related ones follow an answer in. */
+export function relatedMessage(
+	escalationId: number,
+	related: readonly OtherEscalation[],
+): string {
+	return `!${String(escalationId)} への回答の続き。${othersWords(related)}`;
+}
+
 export function othersWords(
 	others: readonly OtherEscalation[] | undefined,
 ): string {
-	if (others === undefined) return ANSWER_SPREAD;
-	if (others.length === 0)
-		return "ほかに関係しそうな開いているエスカレーションはない";
+	if (others === undefined || others.length === 0) return ANSWER_SPREAD;
 	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないもの、レビューを「完了」と受け入れること、認証情報・機密情報の依頼だけ`;
 }
 
@@ -907,6 +922,16 @@ export function workerAnswerMessage(
 			? undefined
 			: piece.option,
 	);
+}
+
+/** The line a worker's escalation is screened through (`OrchestratorService`). */
+export const SCREENING_EVENT = "custom.escalation_screening";
+
+/** The escalation a screening line is about (`!N` in its text). */
+export function screeningIdOf(event: OrchestratorEvent): number | undefined {
+	if (event.type !== SCREENING_EVENT || !("text" in event)) return undefined;
+	const id = /(?<![\p{L}\p{N}_])!(\d+)/u.exec(String(event.text))?.[1];
+	return id === undefined ? undefined : Number(id);
 }
 
 /** The custom lines DevHub itself sends (`OrchestratorService`): never cut. */
@@ -956,7 +981,7 @@ export function humanMessage(
 			event.gatesReleased,
 			"answered",
 		);
-		return `!${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${othersWords(event.others)}`;
+		return `!${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others)}`;
 	}
 }
 
@@ -1664,7 +1689,12 @@ export class EventDispatcher {
 			line.entry.fate = "delivered";
 			line.entry.settledAt = now;
 		}
+		// Past the line cap: the rest go at the next look, never lost. A
+		// pending line goes back where it was; a standing one is still due.
+		const back = over.filter((line) => going.includes(line));
+		this.#lines.unshift(...back);
 		for (const line of over) {
+			if (back.includes(line)) continue;
 			line.entry.fate = "overflow";
 			line.entry.settledAt = now;
 		}
@@ -1675,7 +1705,10 @@ export class EventDispatcher {
 		this.delivery.delivered?.(sent.map((line) => line.entry.event));
 		this.delivery.changed?.();
 		// Edges past the line cap are still due: they go with the next look.
-		if (this.#due(all, now).some((event) => this.#modeOf(event) === "full"))
+		if (
+			back.length > 0 ||
+			this.#due(all, now).some((event) => this.#modeOf(event) === "full")
+		)
 			this.#retry(0);
 		else this.#armResend(all, now);
 		return standing.length;

@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+
+/**
+ * An extension's side page as a tab of the right area (XT6): its title
+ * on the strip, its badge as its part set it, the tab in front drawn
+ * by the Editor's page renderer and given the keys.
+ */
+
+import "@testing-library/jest-dom/vitest";
+import {
+  act as react,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type {
+  QuickPickRequestWire,
+  SideAction,
+  SideWire,
+} from "../../ipc/contract";
+import { SideArea } from "./SideApp";
+import { sideSurface } from "./SidePages";
+
+let started = 0;
+
+beforeAll(() => {
+  (window as unknown as { devhub: unknown }).devhub = {
+    onFocusAddress: () => () => undefined,
+    onReview: () => () => undefined,
+    onEditorTheme: () => () => undefined,
+    startSidePages: () => {
+      started += 1;
+    },
+  };
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => undefined;
+});
+afterEach(cleanup);
+
+const side = (tab: SideWire["tab"]): SideWire => ({
+  workspaceId: "w1",
+  tab,
+  pages: [
+    {
+      tab: "page:me/pager",
+      repository: "me/pager",
+      title: "Pager",
+    },
+  ],
+  terminal: true,
+  browser: {
+    mode: "secret",
+    holder: "agent",
+    driving: false,
+    connections: 0,
+    tabs: [],
+    url: "",
+    title: "",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    downloads: [],
+  },
+});
+
+describe("an extension's side tab", () => {
+  it("is on the strip with its title and its badge", () => {
+    const page = sideSurface().open("me/pager", "me/pager");
+    expect(started).toBe(1);
+    const acts: SideAction[] = [];
+    render(
+      <SideArea
+        side={side("terminal")}
+        act={(a) => acts.push(a)}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    const tab = screen.getByRole("tab", { name: "Pager" });
+    expect(tab).toHaveAttribute("title", "Pager");
+    expect(tab).toHaveAttribute("aria-selected", "false");
+    react(() => {
+      page.setBadge(3);
+    });
+    expect(screen.getByLabelText("Pager: 3")).toHaveTextContent("3");
+    fireEvent.click(screen.getByRole("tab", { name: /Pager/u }));
+    expect(acts).toEqual([{ kind: "show-tab", tab: "page:me/pager" }]);
+  });
+
+  it("in front: drawn, shown, and its keys the page's", () => {
+    const page = sideSurface().open("me/pager", "me/pager");
+    render(
+      <SideArea
+        side={side("page:me/pager")}
+        act={() => undefined}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    expect(page.shown).toBe(true);
+    expect(screen.getByRole("status")).toHaveTextContent("Starting Pager…");
+    react(() => {
+      page.rendered([
+        {
+          type: "list",
+          id: "files",
+          rows: [
+            { id: "a", label: "a.ts" },
+            { id: "b", label: "b.ts" },
+          ],
+        },
+      ]);
+    });
+    const host = document.querySelector(".side-page") as HTMLElement;
+    expect(host).toHaveFocus();
+    fireEvent.keyDown(host, { key: "j", code: "KeyJ" });
+    expect(screen.getByRole("treeitem", { name: /b\.ts/u })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    cleanup();
+    expect(page.shown).toBe(false);
+  });
+
+  it("draws sections, a toolbar and a row's menu in the quick pick", async () => {
+    // A page of its own: the others' state (the focus) is not carried in.
+    sideSurface().close("me/pager");
+    const page = sideSurface().open("me/pager", "me/pager");
+    const asked: QuickPickRequestWire[] = [];
+    sideSurface().ask = (request) => {
+      asked.push(request);
+      return Promise.resolve(-1);
+    };
+    render(
+      <SideArea
+        side={side("page:me/pager")}
+        act={() => undefined}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    react(() => {
+      page.rendered([
+        {
+          type: "toolbar",
+          items: [
+            { kind: "button", action: "refresh", label: "Refresh", key: "R" },
+          ],
+        },
+        {
+          type: "list",
+          id: "files",
+          sections: [
+            {
+              id: "s",
+              title: "Staged",
+              rows: [
+                {
+                  id: "a",
+                  label: "a.ts",
+                  menu: [{ action: "drop", label: "Drop" }],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+    expect(screen.getByRole("button", { name: /Refresh/u })).toHaveTextContent(
+      "R",
+    );
+    expect(screen.getByRole("treeitem", { name: /Staged/u })).toHaveAttribute(
+      "data-heading",
+    );
+    const host = document.querySelector(".side-page") as HTMLElement;
+    // The list has the keys after the toolbar's <Tab>; `m` on the heading beeps.
+    fireEvent.keyDown(host, { key: "Tab", code: "Tab" });
+    fireEvent.keyDown(host, { key: "j", code: "KeyJ" });
+    fireEvent.keyDown(host, { key: "m", code: "KeyM" });
+    await react(() => Promise.resolve());
+    expect(asked).toMatchObject([
+      {
+        title: "me/pager",
+        question: "a.ts",
+        rows: [{ label: "Drop" }],
+      },
+    ]);
+    expect(page.asking).toBe(false);
+  });
+
+  it("draws a form, a table, markdown and a progress bar; a field takes its own keys", () => {
+    sideSurface().close("me/pager");
+    const page = sideSurface().open("me/pager", "me/pager");
+    const events: unknown[] = [];
+    const surface = sideSurface() as unknown as {
+      event: (page: unknown, event: unknown) => void;
+    };
+    surface.event = (_page, event) => events.push(event);
+    render(
+      <SideArea
+        side={side("page:me/pager")}
+        act={() => undefined}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    react(() => {
+      page.rendered([
+        {
+          type: "form",
+          id: "opts",
+          change: "set",
+          fields: [{ kind: "text", id: "name", label: "Name", value: "x" }],
+        },
+        {
+          type: "table",
+          id: "runs",
+          columns: [{ id: "seed", label: "Seed", sortable: true }],
+          rows: [
+            { id: "r1", cells: { seed: 10 } },
+            { id: "r2", cells: { seed: 2 } },
+          ],
+        },
+        { type: "markdown", text: "# Title\n\n**bold** [link](https://x.y)" },
+        { type: "progress", value: 0.25, label: "Running" },
+        { type: "kbd", keys: "<C-d>" },
+      ]);
+    });
+    expect(screen.getByRole("heading", { name: "Title" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "Running" }),
+    ).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.getByText("Ctrl+D")).toBeInTheDocument();
+    const host = document.querySelector(".side-page") as HTMLElement;
+    fireEvent.keyDown(host, { key: "i", code: "KeyI" });
+    const input = screen.getByRole("textbox", { name: "Name" });
+    expect(input).toHaveFocus();
+    // The field's keys are its own: the page's `j` is not taken.
+    fireEvent.change(input, { target: { value: "xj" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(events).toEqual([
+      { event: "show" },
+      {
+        event: "action",
+        name: "set",
+        item: { node: "opts", field: { id: "name", value: "xj" } },
+      },
+    ]);
+    // A table heading sorts.
+    fireEvent.click(screen.getByRole("columnheader", { name: /Seed/u }));
+    expect(screen.getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "Seed",
+      "2",
+      "10",
+    ]);
+  });
+
+  it("says so when its extension is gone", () => {
+    render(
+      <SideArea
+        side={{ ...side("page:me/gone"), pages: [] }}
+        act={() => undefined}
+        onChromeHeight={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByText(/me\/gone is not installed and enabled any more/u),
+    ).toBeInTheDocument();
+  });
+});

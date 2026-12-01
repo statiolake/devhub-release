@@ -30,6 +30,7 @@ import {
 	readFileSync,
 	rmSync,
 	truncateSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -350,6 +351,55 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			).toHaveLength(1);
 			const cli = Number(readFileSync(join(directory, "cli"), "utf8"));
 			expect(running(cli)).toBe(true);
+		}, 20_000);
+
+		it("stops everything the CLI started along with it, even what ignores SIGTERM, before it says the restart is set going", async () => {
+			const directory = stateDirectory();
+			const children = join(directory, "..", "children");
+			// The CLI sets going a child that would outlive it: in the
+			// background, deaf to SIGTERM, as a tool's shell or an MCP server
+			// can be. Only the CLI's own pid is what the host is told to stop.
+			startHost(directory, [
+				"/bin/sh",
+				"-c",
+				`( trap '' TERM HUP; exec sleep 300 ) & echo $! >>"$0"; exec /bin/sh "$1"`,
+				children,
+				FAKE_AGENT,
+			]);
+			const link = new HostLink(make(), directory, TEST_POLL);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			const cli = Number(readFileSync(join(directory, "cli"), "utf8"));
+			const child = Number(readFileSync(children, "utf8").trim());
+			expect(running(child)).toBe(true);
+
+			await link.restart({ file: "/bin/sh", args: [FAKE_AGENT] }, [
+				'{"mark":"asleep"}',
+			]);
+
+			expect(running(cli)).toBe(false);
+			expect(running(child)).toBe(false);
+			// And the host went on, with the CLI started again.
+			const after = await readUntil(lines, (seen) => seen.length === 2);
+			expect(after.map((each) => each.line)).toEqual([
+				'{"mark":"asleep"}',
+				'{"type":"hello","argc":0}',
+			]);
+		}, 20_000);
+
+		it("says how long ago the journal last changed, by the host's clock", async () => {
+			const directory = stateDirectory();
+			const link = new HostLink(make(), directory, TEST_POLL);
+			expect(await link.journalAge()).toBeUndefined();
+			startHost(directory);
+			const lines = link.lines(0, new CancellationToken());
+			await readUntil(lines, (seen) => seen.length === 1);
+			expect(await link.journalAge()).toBeLessThan(5);
+			const twoHoursAgo = Date.now() / 1000 - 7200;
+			utimesSync(join(directory, "out"), twoHoursAgo, twoHoursAgo);
+			const age = await link.journalAge();
+			expect(age).toBeGreaterThanOrEqual(7195);
+			expect(age).toBeLessThan(7300);
 		}, 20_000);
 
 		it("puts a mark of many lines in the journal whole, in order, before the CLI started again", async () => {

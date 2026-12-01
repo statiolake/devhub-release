@@ -32,11 +32,14 @@ import type {
   EditorSearchEventWire,
   EditorSearchRequestWire,
 } from "../../../ipc/contract";
+import type { DocumentSymbol } from "../../core/languageFeatures";
 import type { Key } from "../../core/types";
+import { symbolItems } from "./symbols";
 import { addList, editBuffer } from "../../session/buffers";
 import {
   andThen,
   bufferName,
+  currentBuffer,
   currentWindow,
   currentWindowId,
   isFailed,
@@ -175,6 +178,8 @@ export class Pickers {
           column: item.column,
           length: item.length,
         };
+      case "symbol":
+        return { path: item.path, line: item.line, column: item.column };
     }
   }
 
@@ -205,6 +210,20 @@ export class Pickers {
     }
     this.set(openPicker(source, [], { loading: true }));
     this.startSearch({ kind: "files" });
+  }
+
+  /** `gO`: the buffer's symbols (`symbols.ts`), the current window's. */
+  showSymbols(symbols: readonly DocumentSymbol[]): void {
+    this.cancelSearch();
+    const path = currentBuffer(this.controller.session).path;
+    if (path === undefined) {
+      this.controller.say(
+        "E: this buffer has no file to list symbols of",
+        true,
+      );
+      return;
+    }
+    this.set(openPicker("symbols", symbolItems(symbols, path)));
   }
 
   /** `<C-s>`: the last picker as it was closed. */
@@ -558,7 +577,7 @@ export function openItem(
       : splitWindow(session, { side: split, buffer: item.number });
   }
   const at =
-    item.kind === "match"
+    item.kind === "match" || item.kind === "symbol"
       ? { lineNumber: item.line, column: item.column }
       : undefined;
   return openPath(session, {

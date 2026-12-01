@@ -23,7 +23,11 @@ import {
 import { chordKeyId } from "./chordKeys.js";
 import { resolveBindings } from "./commands.js";
 import { isValidFontFamily, MAX_FONT_FAMILY_LENGTH } from "./fontFamily.js";
-import { makeScratchDir, removeScratchDir } from "./testScratch.js";
+import {
+  makeScratchDir,
+  removeScratchDir,
+  skipUnlessHeld,
+} from "./testScratch.js";
 
 function codeOf(run: () => unknown): ValidationCode | undefined {
   try {
@@ -900,6 +904,150 @@ kind = "codex"
       expect(
         codeOf(() => parseConfig("version = 1\n[editor]\nnope = 1\n")),
       ).toBe("unknown_key");
+    });
+  });
+
+  describe("editor.language_servers", () => {
+    const server =
+      'version = 1\n[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\nsettings = { "rust-analyzer" = { check = { command = "clippy" } } }\ninit_options = { a = [1, 2] }\n';
+    const code = (text: string) => codeOf(() => parseConfig(text));
+    const pathOf = (text: string): string | undefined => {
+      try {
+        parseConfig(text);
+      } catch (error) {
+        return error instanceof ConfigError ? error.diagnostic.path : undefined;
+      }
+      return undefined;
+    };
+
+    it("has none by default", () => {
+      expect(defaultConfig().editor.languageServers).toEqual({});
+      expect(parseConfig(MINIMAL).editor.languageServers).toEqual({});
+    });
+
+    it("reads a valid table and writes it back", () => {
+      const config = parseConfig(server);
+      expect(config.editor.languageServers["rust-analyzer"]).toEqual({
+        command: ["rust-analyzer"],
+        languages: ["rust"],
+        rootMarkers: ["Cargo.toml", ".git"],
+        settings: { "rust-analyzer": { check: { command: "clippy" } } },
+        initOptions: { a: [1, 2] },
+      });
+      expect(parseConfig(configToToml(config))).toEqual(config);
+    });
+
+    it("defaults root_markers, settings and init_options", () => {
+      const config = parseConfig(
+        'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls", "serve"]\nlanguages = ["go"]\n',
+      );
+      expect(config.editor.languageServers["gopls"]).toEqual({
+        command: ["gopls", "serve"],
+        languages: ["go"],
+        rootMarkers: [],
+        settings: {},
+        initOptions: {},
+      });
+    });
+
+    it("says each error with its field", () => {
+      const head = "version = 1\n[editor.language_servers.ls]\n";
+      expect(code(`${head}languages = ["a"]\n`)).toBe("missing_required_field");
+      expect(pathOf(`${head}languages = ["a"]\n`)).toBe(
+        "editor.language_servers.ls.command",
+      );
+      expect(code(`${head}command = ["x"]\n`)).toBe("missing_required_field");
+      expect(code(`${head}command = "x"\nlanguages = ["a"]\n`)).toBe(
+        "invalid_type",
+      );
+      expect(code(`${head}command = []\nlanguages = ["a"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(code(`${head}command = [""]\nlanguages = ["a"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(code(`${head}command = ["x"]\nlanguages = []\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(
+        code(`${head}command = ["x"]\nlanguages = ["a"]\nnope = 1\n`),
+      ).toBe("unknown_key");
+      expect(
+        code(`${head}command = ["x"]\nlanguages = ["a"]\nsettings = 1\n`),
+      ).toBe("invalid_type");
+      expect(
+        code(
+          `${head}command = ["x"]\nlanguages = ["a"]\n\n[editor.language_servers.ls.init_options]\nd = 1979-05-27\n`,
+        ),
+      ).toBe("invalid_type");
+      expect(
+        code(
+          'version = 1\n[editor.language_servers."a b"]\ncommand = ["x"]\nlanguages = ["a"]\n',
+        ),
+      ).toBe("invalid_language_server");
+    });
+  });
+
+  describe("extensions", () => {
+    const text =
+      'version = 1\n[extensions."statiolake/docker.devhub"]\nversion = "v1.2.0"\nenabled = false\nsettings = { interval = 3000 }\nsecrets = { token = "docker-hub-token" }\n[extensions."statiolake/docker.devhub".hosts]\n"build-box" = ["clipboard.read"]\n"build-box/toolchain" = []\n';
+    const code = (body: string) =>
+      codeOf(() => parseConfig(`version = 1\n[extensions."o/r"]\n${body}\n`));
+
+    it("has none by default", () => {
+      expect(defaultConfig().extensions).toEqual({});
+      expect(parseConfig(MINIMAL).extensions).toEqual({});
+    });
+
+    it("reads a valid table and writes it back", () => {
+      const config = parseConfig(text);
+      expect(config.extensions["statiolake/docker.devhub"]).toEqual({
+        version: "v1.2.0",
+        enabled: false,
+        settings: { interval: 3000 },
+        secrets: { token: "docker-hub-token" },
+        hosts: { "build-box": ["clipboard.read"], "build-box/toolchain": [] },
+      });
+      expect(parseConfig(configToToml(config))).toEqual(config);
+    });
+
+    it("is enabled unless it says otherwise", () => {
+      expect(
+        parseConfig('version = 1\n[extensions."o/r"]\nversion = "v1"\n')
+          .extensions["o/r"]?.enabled,
+      ).toBe(true);
+    });
+
+    it("says each error", () => {
+      expect(code("")).toBe("missing_required_field");
+      expect(code("version = 1")).toBe("invalid_type");
+      expect(code('version = ""')).toBe("invalid_extension");
+      expect(code('version = "v 1"')).toBe("invalid_extension");
+      expect(code('version = "v1"\nenabled = "yes"')).toBe("invalid_type");
+      expect(code('version = "v1"\nnope = 1')).toBe("unknown_key");
+      expect(code('version = "v1"\nsettings = []')).toBe("invalid_type");
+      expect(code('version = "v1"\nsecrets = { t = 1 }')).toBe("invalid_type");
+      expect(code('version = "v1"\nsecrets = { t = "Not A Name" }')).toBe(
+        "invalid_extension",
+      );
+      expect(code('version = "v1"\n[extensions."o/r".hosts]\nh = "x"')).toBe(
+        "invalid_type",
+      );
+      // Keys and capability names, by `parseHostGrants` (XT1).
+      expect(
+        code('version = "v1"\n[extensions."o/r".hosts]\nlocal = ["secrets"]'),
+      ).toBe("invalid_extension");
+      expect(
+        code('version = "v1"\n[extensions."o/r".hosts]\nh = ["clipboard"]'),
+      ).toBe("invalid_extension");
+      expect(code('version = "v1"\n[extensions."o/r".hosts]\n"h/x" = []')).toBe(
+        "invalid_extension",
+      );
+      expect(
+        codeOf(() =>
+          parseConfig('version = 1\n[extensions.norepo]\nversion = "v1"\n'),
+        ),
+      ).toBe("invalid_extension");
     });
   });
 
@@ -2029,7 +2177,8 @@ describe("the files a configuration can arrive from", () => {
     expect(loaded.config.appearance.terminalFontSize).toBe(20);
   });
 
-  it("fails the start when the fold cannot be written", async () => {
+  it("fails the start when the fold cannot be written", async (context) => {
+    skipUnlessHeld(context);
     await writeFile(paths.file, "version = 1\n");
     await writeFile(localPath(), "version = 1\n");
     // A directory where the temporary file has to go: the write cannot succeed

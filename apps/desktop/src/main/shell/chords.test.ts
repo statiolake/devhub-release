@@ -833,6 +833,71 @@ describe("the commands that act on what is selected", () => {
 	});
 });
 
+describe("Attach Container and Detach Container, from the palette", () => {
+	const onTwo = snapshotOf({
+		workspaces: [one, two],
+		context: { kind: "workspace", workspaceId: "two" },
+	});
+
+	it("attaches on any Workspace but Scratch and the Orchestrator's own", () => {
+		expect(run("attach_container", onTwo)).toEqual({
+			kind: "attach-container",
+			workspaceId: "two",
+		});
+		expect(run("attach_container", snapshotOf())).toBeUndefined();
+		expect(
+			run("attach_container", { ...onTwo, orchestratorWorkspaceId: "two" }),
+		).toBeUndefined();
+	});
+
+	it("detaches only a Workspace that has a container", () => {
+		expect(run("detach_container", onTwo)).toBeUndefined();
+		const attached = snapshotOf({
+			workspaces: [
+				one,
+				{
+					...two,
+					container: { ref: { by: "name", name: "app" } },
+				},
+			],
+			context: { kind: "workspace", workspaceId: "two" },
+		});
+		expect(run("detach_container", attached)).toEqual({
+			kind: "detach-container",
+			workspaceId: "two",
+		});
+	});
+
+	it("reopens in the dev container on any Workspace but Scratch and the Orchestrator's own", () => {
+		expect(run("reopen_in_container", onTwo)).toEqual({
+			kind: "reopen-in-container",
+			workspaceId: "two",
+		});
+		expect(run("reopen_in_container", snapshotOf())).toBeUndefined();
+		expect(
+			run("reopen_in_container", { ...onTwo, orchestratorWorkspaceId: "two" }),
+		).toBeUndefined();
+	});
+
+	it("opens the container's terminal only on a Workspace that has a container", () => {
+		expect(run("open_container_terminal", onTwo)).toBeUndefined();
+		const attached = snapshotOf({
+			workspaces: [
+				one,
+				{
+					...two,
+					container: { ref: { by: "name", name: "app" } },
+				},
+			],
+			context: { kind: "workspace", workspaceId: "two" },
+		});
+		expect(run("open_container_terminal", attached)).toEqual({
+			kind: "open-container-terminal",
+			workspaceId: "two",
+		});
+	});
+});
+
 describe("Manage with Orchestrator, by the keyboard and the palette", () => {
 	it("hands the selected Agent to the Orchestrator, takes a managed one back, and never the Orchestrator itself", () => {
 		const onB1 = snapshotOf({

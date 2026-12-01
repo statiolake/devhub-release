@@ -170,6 +170,40 @@ const CONTROL_STATES: readonly AgentControlState[] = [
   { kind: "stop-failed", diagnostic: "close_agents_unknown" },
 ];
 
+describe("a container attached across the wire", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  it("is read through containerAttachment, and absent detaches", () => {
+    expect(
+      intentFromWire({
+        type: "set_workspace_container",
+        workspaceId: id,
+        container: { ref: { by: "name", name: "app" }, user: "dev" },
+      }),
+    ).toMatchObject({
+      type: "set_workspace_container",
+      container: { ref: { by: "name", name: "app" }, user: "dev" },
+    });
+    expect(
+      intentFromWire({ type: "set_workspace_container", workspaceId: id }),
+    ).toEqual({ type: "set_workspace_container", workspaceId: id });
+  });
+
+  it("refuses what is not a container, with no name read as the name 'undefined'", () => {
+    const bad = (container: unknown) =>
+      intentFromWire({
+        type: "set_workspace_container",
+        workspaceId: id,
+        container,
+      } as unknown as AppIntentWire);
+    expect(() => bad({ ref: { by: "name" } })).toThrow(InvalidIntent);
+    expect(() => bad({ ref: { by: "name", name: "-x y" } })).toThrow(
+      InvalidIntent,
+    );
+    expect(() => bad({ ref: { by: "pod", name: "x" } })).toThrow(InvalidIntent);
+    expect(() => bad("app")).toThrow(InvalidIntent);
+  });
+});
+
 describe("a Workspace's state across the wire", () => {
   it("carries each variant whole", () => {
     for (const state of WORKSPACE_STATES) {

@@ -5,13 +5,13 @@ import {
   COMMANDS,
   commandById,
   defaultBindings,
+  type BoundCommandId,
   defaultKeybindings,
   isCommandId,
   isSelectEntryCommand,
   keysForCommand,
   PALETTE_ONLY_COMMANDS,
   resolveBindings,
-  type CommandId,
   type KeyBinding,
 } from "./commands.js";
 
@@ -20,7 +20,7 @@ describe("the registry itself", () => {
   function commandFor(
     bindings: readonly KeyBinding[],
     key: string,
-  ): CommandId | undefined {
+  ): BoundCommandId | undefined {
     const wanted = chordKeyId(parseChordKey(key));
     return bindings.find((binding) => chordKeyId(binding.key) === wanted)
       ?.commandId;
@@ -63,7 +63,7 @@ describe("the registry itself", () => {
   });
 
   it("never gives one key to two commands", () => {
-    const seen = new Map<string, CommandId>();
+    const seen = new Map<string, BoundCommandId>();
     for (const binding of defaultBindings()) {
       const id = chordKeyId(binding.key);
       expect(seen.get(id), `${id} is bound twice`).toBeUndefined();
@@ -159,6 +159,10 @@ describe("the registry itself", () => {
       "orchestrator_restart",
       "orchestrator_clean_restart",
       "toggle_browser_agents",
+      "attach_container",
+      "detach_container",
+      "reopen_in_container",
+      "open_container_terminal",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });
@@ -284,7 +288,7 @@ describe("the table actually in effect", () => {
   function commandFor(
     spec: Parameters<typeof resolveBindings>[0],
     key: string,
-  ): CommandId | undefined {
+  ): BoundCommandId | undefined {
     const wanted = chordKeyId(parseChordKey(key));
     return resolveBindings(spec).bindings.find(
       (binding) => chordKeyId(binding.key) === wanted,

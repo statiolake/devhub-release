@@ -23,6 +23,11 @@ import {
 	type WorkspaceLocation,
 	type WorkspaceRoot,
 } from "../../model/domain.js";
+import {
+	ContainerToolchains,
+	type ContainerStarted,
+	type DockerOnMachine,
+} from "./container.js";
 import { LocalRuntime } from "./local.js";
 import type { Runtime, RuntimeId, ToolchainRuntime } from "./runtime.js";
 import { chooseControlDirectory, SshRuntime } from "./ssh.js";
@@ -91,9 +96,27 @@ export interface RuntimeProfile {
 	readonly devhub: ToolDelivery;
 	/** The ripgrep the Editor's search runs on a host, beside `tmux`. */
 	readonly rg: ToolDelivery;
+	/** The Node the extension host runs on a host (`Runtime.nodeProgram`), beside `tmux`. */
+	readonly node: ToolDelivery;
 }
 
 let profile: RuntimeProfile | undefined;
+
+/**
+ * Every container toolchain, one per machine, folder, ref and user
+ * (`container.ts`). The tools they deliver come from the profile, as a
+ * host's do.
+ */
+const CONTAINERS = new ContainerToolchains({
+	delivery: (tool) => {
+		if (profile === undefined) {
+			throw new Error(
+				"a container toolchain was asked for a tool before the runtime profile was set",
+			);
+		}
+		return profile[tool];
+	},
+});
 
 /**
  * Say which profile is running, once, before anything asks for a runtime.
@@ -118,6 +141,7 @@ export function setRuntimeProfile(next: RuntimeProfile): void {
 export function forgetRuntimeProfile(): void {
 	profile = undefined;
 	SSH.clear();
+	CONTAINERS.clear();
 }
 
 /**
@@ -134,6 +158,13 @@ export function forgetRuntimeProfile(): void {
  * second DevHub would find and adopt.
  */
 export function runtimeFor(location: WorkspaceLocation): Runtime {
+	return machineRuntimeFor(location);
+}
+
+/** `runtimeFor`, as the class it is: a container is composed on its `commandLaunch`. */
+function machineRuntimeFor(
+	location: WorkspaceLocation,
+): LocalRuntime | SshRuntime {
 	switch (location.kind) {
 		case "local":
 			return LOCAL;
@@ -155,6 +186,7 @@ export function runtimeFor(location: WorkspaceLocation): Runtime {
 				bash: profile.bash,
 				devhub: profile.devhub,
 				rg: profile.rg,
+				node: profile.node,
 				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});
@@ -183,12 +215,35 @@ export async function toolchainFor(workspace: {
 	readonly location: WorkspaceLocation;
 	readonly container?: ContainerAttachment | undefined;
 }): Promise<ToolchainRuntime> {
-	const machine = runtimeFor(workspace.location);
+	const machine = machineRuntimeFor(workspace.location);
 	if (workspace.container === undefined) return machine;
-	// CW2's `ContainerToolchain` answers here.
-	throw new Error(
-		`this DevHub cannot run a toolchain in a container yet${machine.where}`,
-	);
+	return CONTAINERS.toolchainFor({
+		machine,
+		folder: workspace.location.path,
+		attachment: workspace.container,
+	});
+}
+
+/**
+ * `docker` on a Workspace's machine, for listing the containers that could be
+ * attached to it (`main/shell/containers.ts`). Resolved and held as a
+ * container toolchain's is.
+ */
+export function dockerFor(
+	location: WorkspaceLocation,
+): Promise<DockerOnMachine> {
+	return CONTAINERS.docker(machineRuntimeFor(location));
+}
+
+/**
+ * Be told each time opening a Workspace's toolchain ran `docker start` on its
+ * container, so its attachment can remember the id DevHub started
+ * (`startedId`, for `shutdownAction`). One listener; `undefined` removes it.
+ */
+export function onContainerStarted(
+	listener: ((started: ContainerStarted) => void) | undefined,
+): void {
+	CONTAINERS.onStarted(listener);
 }
 
 /**
@@ -288,6 +343,7 @@ export async function disposeRuntime(id: RuntimeId): Promise<void> {
 	for (const [host, runtime] of SSH) {
 		if (runtime.id !== id) continue;
 		SSH.delete(host);
+		CONTAINERS.forgetMachine(id);
 		await runtime.dispose();
 		return;
 	}

@@ -136,9 +136,13 @@ export class WheelMomentum {
       this.reset();
     const lift = now - this.at >= LIFT_GAP_MS;
     if (lift && this.rate > 0.3 && !this.momentum) {
-      // After the lift: the momentum's own speed and decay from here.
+      // After the lift: the momentum's own speed and decay from here. Its
+      // first event's pixels are over the whole gap since the finger's last
+      // event, not a frame: that event (its pixels not counted) starts the
+      // window, so the speed is not taken as the gap over a frame — twice
+      // the momentum's at a 33 ms lift, a lead of lines taken back after.
       this.momentum = true;
-      this.recent = [];
+      this.recent = [{ at: this.at, px: 0 }];
       this.rates = [];
     }
     if (dir !== 0) this.dir = dir;

@@ -1,0 +1,704 @@
+// @vitest-environment jsdom
+/**
+ * The page's client of the extension hosts (`hosts.ts`, X4) over a fake
+ * channel, with a fake host at its far end that keeps each document as the
+ * page sent it: real models' edits, undos and line ends reach it in order,
+ * and its copy is the buffer's text after each.
+ */
+
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  RpcPeer,
+  type DocChange,
+  type DocOpen,
+  type DocRange,
+  type HostRole,
+  type JsonValue,
+  type LspFeature,
+  type LspTriggers,
+  type LspRequest,
+  type LspServerInfo,
+  type RpcChannel,
+  type RpcMessage,
+} from "../../ipc/extensionHost";
+import { MonacoBuffer, createModel } from "../monaco/buffer";
+import { monacoUnderJsdom } from "../monaco/jsdom.testing";
+import { monaco } from "../monaco/load";
+import { HOVER_SEPARATOR, PageHosts, type HostDocument } from "./hosts";
+
+beforeAll(monacoUnderJsdom);
+
+/** Two channels, each the other's far end; messages cross a microtask later. */
+function pair(): [RpcChannel, RpcChannel] {
+  type Side = {
+    onMessage?: (message: unknown) => void;
+    onClose?: () => void;
+    closed: boolean;
+  };
+  const sides: [Side, Side] = [{ closed: false }, { closed: false }];
+  const channel = (me: Side, other: Side): RpcChannel => ({
+    post(message: RpcMessage) {
+      const copy = JSON.parse(JSON.stringify(message)) as unknown;
+      queueMicrotask(() => {
+        if (!other.closed) other.onMessage?.(copy);
+      });
+    },
+    listen(onMessage, onClose) {
+      me.onMessage = onMessage;
+      me.onClose = onClose;
+    },
+    close() {
+      for (const side of [me, other]) {
+        if (side.closed) continue;
+        side.closed = true;
+        queueMicrotask(() => side.onClose?.());
+      }
+    },
+  });
+  return [channel(sides[0], sides[1]), channel(sides[1], sides[0])];
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Apply a change to a text the way a server does: in order, each on the last's result. */
+function applied(text: string, eol: string, change: DocChange): string {
+  let now = text;
+  for (const one of change.changes) {
+    if (one.range === undefined) {
+      now = one.text;
+      continue;
+    }
+    const offset = (lineNumber: number, column: number) => {
+      const lines = now.split(eol);
+      let at = 0;
+      for (let i = 0; i < lineNumber - 1; i += 1)
+        at += lines[i].length + eol.length;
+      return at + column - 1;
+    };
+    const r: DocRange = one.range;
+    now =
+      now.slice(0, offset(r.startLineNumber, r.startColumn)) +
+      one.text +
+      now.slice(offset(r.endLineNumber, r.endColumn));
+  }
+  return now;
+}
+
+class FakeHost {
+  readonly rpc: RpcPeer;
+  readonly docs = new Map<
+    number,
+    { open: DocOpen; text: string; version: number }
+  >();
+  readonly log: string[] = [];
+  readonly requests: LspRequest[] = [];
+  readonly cancelled: number[] = [];
+  answer: (request: LspRequest) => JsonValue | Promise<JsonValue> = () => null;
+
+  constructor(
+    channel: RpcChannel,
+    public servers: LspServerInfo[],
+  ) {
+    this.rpc = new RpcPeer(channel, {
+      name: "the page",
+      anomaly: (text) => {
+        throw new Error(text);
+      },
+    });
+    this.rpc.handle("lsp/servers", () => ({ servers: this.servers }));
+    this.rpc.handle("lsp/request", (request) => {
+      this.requests.push(request);
+      return this.answer(request);
+    });
+    this.rpc.on("lsp/cancel", ({ token }) => this.cancelled.push(token));
+    this.rpc.on("doc/open", (open) => {
+      expect(this.docs.has(open.doc)).toBe(false);
+      this.docs.set(open.doc, { open, text: open.text, version: open.version });
+      this.log.push(
+        `open ${String(open.doc)} ${open.language} v${String(open.version)}`,
+      );
+    });
+    this.rpc.on("doc/change", (change) => {
+      const doc = this.docs.get(change.doc);
+      if (doc === undefined) throw new Error("a change to no document");
+      expect(change.version).toBeGreaterThan(doc.version);
+      doc.text = applied(doc.text, doc.open.eol, change);
+      doc.version = change.version;
+    });
+    this.rpc.on("doc/save", ({ doc }) => this.log.push(`save ${String(doc)}`));
+    this.rpc.on("doc/close", ({ doc }) => {
+      expect(this.docs.delete(doc)).toBe(true);
+      this.log.push(`close ${String(doc)}`);
+    });
+  }
+
+  /** The id of the open of `path` now. */
+  id(path: string): number {
+    for (const [id, doc] of this.docs)
+      if (doc.open.file.path === path) return id;
+    throw new Error(`${path} is not open here`);
+  }
+
+  text(path: string): string | undefined {
+    for (const doc of this.docs.values())
+      if (doc.open.file.path === path) return doc.text;
+    return undefined;
+  }
+
+  provide(
+    path: string,
+    server: string,
+    features: LspFeature[],
+    triggers?: LspTriggers,
+  ): void {
+    this.rpc.notify("lsp/provides", {
+      doc: this.id(path),
+      servers: [
+        {
+          name: server,
+          features,
+          ...(triggers === undefined ? {} : { triggers }),
+        },
+      ],
+    });
+  }
+}
+
+const rust = (name = "rust-analyzer"): LspServerInfo => ({
+  name,
+  languages: ["rust"],
+  state: "running",
+});
+
+function setup() {
+  const said: string[] = [];
+  const messages: string[] = [];
+  let reconnects = 0;
+  const hosts = new PageHosts({
+    reconnect: () => {
+      reconnects += 1;
+    },
+    anomaly: (text) => said.push(text),
+    changed: () => undefined,
+    ui: () => undefined,
+    servers: {
+      message: ({ server, text }) => messages.push(`${server}: ${text}`),
+      ask: ({ actions }) => Promise.resolve(actions.length - 1),
+      showDocument: () => Promise.resolve(true),
+      applyEdit: () => Promise.resolve({ applied: false, failureReason: "no" }),
+    },
+  });
+  let generation = 0;
+  const attach = (roles: HostRole[] | "ui", servers: LspServerInfo[]) => {
+    const [page, far] = pair();
+    generation += 1;
+    hosts.connect(
+      {
+        generation,
+        peer: roles === "ui" ? { kind: "ui" } : { kind: "host", roles },
+      },
+      page,
+    );
+    return new FakeHost(far, servers);
+  };
+  return { hosts, attach, said, messages, reconnects: () => reconnects };
+}
+
+function doc(
+  number: number,
+  model: monaco.editor.ITextModel,
+  path = `/w/${String(number)}.rs`,
+): HostDocument {
+  return {
+    doc: number,
+    file: { on: "machine", path },
+    language: model.getLanguageId(),
+    source: new MonacoBuffer(number, model),
+  };
+}
+
+const edit = (
+  model: monaco.editor.ITextModel,
+  edits: [number, number, number, number, string][],
+) =>
+  model.pushEditOperations(
+    [],
+    edits.map(([a, b, c, d, text]) => ({
+      range: new monaco.Range(a, b, c, d),
+      text,
+    })),
+    () => null,
+  );
+
+describe("documents", () => {
+  it("opens a buffer in the host whose servers take its language, and follows its changes in order", async () => {
+    const { hosts, attach, said } = setup();
+    const host = attach(["machine", "toolchain"], [rust()]);
+    const ui = attach("ui", []);
+    await settle();
+    const model = createModel("fn main() {\n    one();\n}\n", {
+      language: "rust",
+    } as never);
+    monaco.editor.setModelLanguage(model, "rust");
+    const plain = createModel("text\n");
+    hosts.documents([doc(1, model), doc(2, plain, "/w/a.txt")]);
+    await settle();
+    expect(host.log).toEqual(["open 1 rust v1"]);
+    expect(ui.log).toEqual([]);
+    // Several edits in one batch, then one after another, an undo, a redo.
+    edit(model, [
+      [2, 5, 2, 8, "two"],
+      [1, 4, 1, 8, "start"],
+      [3, 2, 3, 2, "\n// end"],
+    ]);
+    edit(model, [[1, 1, 1, 1, "pub "]]);
+    model.undo();
+    model.redo();
+    edit(model, [[2, 1, 3, 1, ""]]);
+    await settle();
+    expect(host.text("/w/1.rs")).toBe(model.getValue());
+    // Line ends changed: the whole text again.
+    model.setEOL(monaco.editor.EndOfLineSequence.CRLF);
+    edit(model, [[1, 1, 1, 1, "x"]]);
+    await settle();
+    expect(host.text("/w/1.rs")?.replace(/\r\n/g, "\n")).toBe(
+      model.getValue().replace(/\r\n/g, "\n"),
+    );
+    expect(host.text("/w/1.rs")).toBe(model.getValue());
+    expect(hosts.version(1)).toBe(host.docs.get(host.id("/w/1.rs"))?.version);
+    expect(said).toEqual([]);
+  });
+
+  it("closes a buffer that goes, reopens one whose language or name changes, sends a new model whole", async () => {
+    const { hosts, attach } = setup();
+    const host = attach(
+      ["machine", "toolchain"],
+      [rust(), { name: "pyright", languages: ["python"], state: "running" }],
+    );
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    const first = doc(1, model);
+    hosts.documents([first]);
+    hosts.saved(1);
+    // The same again: nothing.
+    hosts.documents([first]);
+    // A file read again: a new model, its whole text.
+    const reread = createModel("b\nc\n");
+    monaco.editor.setModelLanguage(reread, "rust");
+    hosts.documents([{ ...first, source: new MonacoBuffer(1, reread) }]);
+    edit(model, [[1, 1, 1, 1, "ignored "]]);
+    edit(reread, [[1, 1, 1, 1, "x"]]);
+    await settle();
+    expect(host.text("/w/1.rs")).toBe("xb\nc\n");
+    // `:set ft=python`, then `:file` elsewhere.
+    monaco.editor.setModelLanguage(reread, "python");
+    hosts.documents([doc(1, reread)]);
+    hosts.documents([doc(1, reread, "/w/other.py")]);
+    await settle();
+    expect(host.text("/w/other.py")).toBe("xb\nc\n");
+    hosts.documents([]);
+    await settle();
+    expect(host.log).toEqual([
+      "open 1 rust v1",
+      "save 1",
+      "close 1",
+      "open 2 python v4",
+      "close 2",
+      "open 3 python v5",
+      "close 3",
+    ]);
+  });
+
+  it("reopens every document in a host started again, and asks for it again after a drop", async () => {
+    const { hosts, attach, reconnects } = setup();
+    const before = attach(["machine", "toolchain"], [rust()]);
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    const one = doc(1, model);
+    hosts.documents([one]);
+    await settle();
+    before.provide("/w/1.rs", "rust-analyzer", ["hover"]);
+    await settle();
+    expect(hosts.provides(1, "hover")).toBe(true);
+    // The link drops: main says so, and the next request asks for it again.
+    before.rpc.close();
+    hosts.state({ roles: ["machine", "toolchain"], state: "disconnected" });
+    await settle();
+    expect(hosts.provides(1, "hover")).toBe(false);
+    expect(hosts.status("rust").hosts?.label).toBe(
+      "Extension host disconnected",
+    );
+    edit(model, [[1, 1, 1, 1, "z"]]);
+    hosts.documents([one, doc(2, createModel("other"))]);
+    hosts.documents([one, doc(2, createModel("other again"))]);
+    expect(reconnects()).toBe(1);
+    const after = attach(["machine", "toolchain"], [rust()]);
+    hosts.state({ roles: ["machine", "toolchain"], state: "running" });
+    await settle();
+    expect(after.text("/w/1.rs")).toBe("za\n");
+    expect(after.log[0]).toMatch(/^open 1 rust v\d+$/u);
+    expect(hosts.status("rust").hosts).toBeUndefined();
+  });
+
+  it("drops an end older than the one it has", async () => {
+    const { hosts } = setup();
+    const [newer, newerFar] = pair();
+    const [older, olderFar] = pair();
+    hosts.connect({ generation: 5, peer: { kind: "ui" } }, newer);
+    const ui = new FakeHost(newerFar, [rust("copilot")]);
+    let closed = false;
+    olderFar.listen(
+      () => undefined,
+      () => (closed = true),
+    );
+    hosts.connect({ generation: 4, peer: { kind: "ui" } }, older);
+    await settle();
+    expect(closed).toBe(true);
+    expect(hosts.servers("rust").map((one) => one.name)).toEqual(["copilot"]);
+    void ui;
+  });
+});
+
+describe("features", () => {
+  async function two() {
+    const t = setup();
+    const toolchain = t.attach(["machine", "toolchain"], [rust()]);
+    const ui = t.attach("ui", [
+      { name: "copilot", languages: ["*"], state: "running" },
+    ]);
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    t.hosts.documents([doc(1, model)]);
+    await settle();
+    toolchain.provide("/w/1.rs", "rust-analyzer", [
+      "definition",
+      "hover",
+      "formatting",
+      "diagnostics",
+    ]);
+    ui.provide("/w/1.rs", "copilot", [
+      "definition",
+      "hover",
+      "formatting",
+      "inlineCompletion",
+    ]);
+    await settle();
+    return { ...t, toolchain, ui };
+  }
+  const at = (line: number, column: number) => ({
+    startLineNumber: line,
+    startColumn: column,
+    endLineNumber: line,
+    endColumn: column,
+  });
+
+  it("joins the trigger characters of the servers that provide the feature (LS10)", async () => {
+    const { hosts, toolchain, ui } = await two();
+    expect(hosts.triggerCharacters(1, "completion")).toEqual([]);
+    toolchain.provide("/w/1.rs", "rust-analyzer", ["completion"], {
+      completion: [".", ":"],
+    });
+    ui.provide("/w/1.rs", "copilot", ["completion"], {
+      completion: [":", "@"],
+    });
+    await settle();
+    expect(hosts.triggerCharacters(1, "completion")).toEqual([".", ":", "@"]);
+    // A server that no longer provides it: its characters go with it.
+    ui.provide("/w/1.rs", "copilot", ["hover"], { completion: ["@"] });
+    await settle();
+    expect(hosts.triggerCharacters(1, "completion")).toEqual([".", ":"]);
+  });
+
+  it("merges both providers, the Workspace's host first", async () => {
+    const { hosts, toolchain, ui } = await two();
+    expect(hosts.provides(1, "inlineCompletion")).toBe(true);
+    expect(hosts.provides(1, "references")).toBe(false);
+    toolchain.answer = () => [
+      { file: { on: "machine", path: "/a" }, range: at(1, 1) },
+    ];
+    ui.answer = () => [
+      { file: { on: "machine", path: "/b" }, range: at(2, 1) },
+    ];
+    const jump = hosts.request(1, "definition", {
+      pos: { lineNumber: 1, column: 1 },
+    });
+    expect(jump.server).toBe("rust-analyzer, copilot");
+    expect(jump.what).toBe("textDocument/definition");
+    expect((await jump.settled).map((one) => one.file.path)).toEqual([
+      "/a",
+      "/b",
+    ]);
+    toolchain.answer = () => ({ markdown: "one" });
+    ui.answer = () => null;
+    expect(
+      await hosts.request(1, "hover", { pos: { lineNumber: 1, column: 1 } })
+        .settled,
+    ).toEqual({ markdown: "one" });
+    ui.answer = () => ({ markdown: "two" });
+    expect(
+      (
+        await hosts.request(1, "hover", { pos: { lineNumber: 1, column: 1 } })
+          .settled
+      )?.markdown,
+    ).toBe(`one${HOVER_SEPARATOR}two`);
+    // Formatting asks only the first.
+    toolchain.answer = () => [];
+    const format = hosts.request(1, "formatting", {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+    expect(format.server).toBe("rust-analyzer");
+    await format.settled;
+    expect(ui.requests.map((one) => one.feature)).toEqual([
+      "definition",
+      "hover",
+      "hover",
+    ]);
+  });
+
+  it("tags each code action with its server, and sends a command back to that server only (LS8)", async () => {
+    const { hosts, toolchain, ui } = await two();
+    toolchain.provide("/w/1.rs", "rust-analyzer", [
+      "codeAction",
+      "executeCommand",
+    ]);
+    ui.provide("/w/1.rs", "copilot", ["codeAction", "executeCommand"]);
+    await settle();
+    toolchain.answer = () => [{ title: "Fix" }];
+    ui.answer = () => [
+      { title: "Ask", command: { title: "Ask", command: "c" } },
+    ];
+    const actions = await hosts.request(1, "codeAction", { range: at(1, 1) })
+      .settled;
+    expect(actions.map((one) => [one.title, one.server])).toEqual([
+      ["Fix", "rust-analyzer"],
+      ["Ask", "copilot"],
+    ]);
+    ui.answer = () => null;
+    const ran = hosts.request(1, "executeCommand", {
+      server: "copilot",
+      command: { title: "Ask", command: "c" },
+    });
+    expect(ran.server).toBe("copilot");
+    await ran.settled;
+    expect(toolchain.requests.map((one) => one.feature)).toEqual([
+      "codeAction",
+    ]);
+    expect(ui.requests.map((one) => one.feature)).toEqual([
+      "codeAction",
+      "executeCommand",
+    ]);
+    expect(() =>
+      hosts.request(1, "executeCommand", {
+        server: "gone",
+        command: { title: "x", command: "c" },
+      }),
+    ).toThrow("gone does not serve");
+  });
+
+  it("fails only when every server does, and cancels each", async () => {
+    const { hosts, toolchain, ui } = await two();
+    toolchain.answer = () => {
+      throw new Error("no index yet");
+    };
+    ui.answer = () => [];
+    expect(
+      await hosts.request(1, "definition", {
+        pos: { lineNumber: 1, column: 1 },
+      }).settled,
+    ).toEqual([]);
+    ui.answer = () => {
+      throw new Error("offline");
+    };
+    await expect(
+      hosts.request(1, "definition", { pos: { lineNumber: 1, column: 1 } })
+        .settled,
+    ).rejects.toThrow("no index yet");
+    ui.answer = () => new Promise(() => undefined);
+    toolchain.answer = () => new Promise(() => undefined);
+    const waiting = hosts.request(1, "hover", {
+      pos: { lineNumber: 1, column: 1 },
+    });
+    await settle();
+    waiting.cancel();
+    await expect(waiting.settled).rejects.toThrow("cancelled");
+    await settle();
+    const tokens = [toolchain, ui].map((host) => host.requests.at(-1)?.token);
+    expect([...toolchain.cancelled, ...ui.cancelled]).toEqual(tokens);
+  });
+
+  it("keeps each server's diagnostics, sorted, until the document closes", async () => {
+    const { hosts, toolchain, ui } = await two();
+    toolchain.rpc.notify("lsp/diagnostics", {
+      doc: toolchain.id("/w/1.rs"),
+      server: "rust-analyzer",
+      diagnostics: [
+        { range: at(3, 1), severity: "warning", message: "later" },
+        { range: at(1, 2), severity: "error", message: "first" },
+      ],
+    });
+    ui.rpc.notify("lsp/diagnostics", {
+      doc: ui.id("/w/1.rs"),
+      server: "copilot",
+      diagnostics: [{ range: at(2, 1), severity: "hint", message: "middle" }],
+    });
+    await settle();
+    expect(hosts.diagnostics(1).map((one) => one.message)).toEqual([
+      "first",
+      "middle",
+      "later",
+    ]);
+    hosts.documents([]);
+    expect(hosts.diagnostics(1)).toEqual([]);
+  });
+
+  it("shows the servers of a language and their states", async () => {
+    const { hosts, attach } = setup();
+    attach(
+      ["machine", "toolchain"],
+      [
+        rust(),
+        {
+          name: "clippy-ls",
+          languages: ["rust"],
+          state: "failed",
+          message: "not found",
+        },
+      ],
+    );
+    await settle();
+    const status = hosts.status("rust");
+    expect(status.servers?.label).toBe("rust-analyzer, clippy-ls: failed");
+    expect(status.servers?.failed).toBe(true);
+    expect(status.servers?.detail).toContain(
+      "clippy-ls (failed, in the machine+toolchain host of this Workspace): not found",
+    );
+    expect(hosts.status("python").servers).toBeUndefined();
+  });
+});
+
+describe("messages that cross a close", () => {
+  it("drops a server's last diagnostics after the close, and a late provides of an earlier open", async () => {
+    const { hosts, attach, said } = setup();
+    const host = attach(
+      ["machine", "toolchain"],
+      [rust(), { name: "pyright", languages: ["python"], state: "running" }],
+    );
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
+    const first = host.id("/w/1.rs");
+    // `:set ft=python`: closed and opened again, in one tick.
+    monaco.editor.setModelLanguage(model, "python");
+    hosts.documents([doc(1, model)]);
+    // The old open's answers, sent before the host saw the close.
+    host.rpc.notify("lsp/provides", {
+      doc: first,
+      servers: [{ name: "rust-analyzer", features: ["hover"] }],
+    });
+    host.rpc.notify("lsp/diagnostics", {
+      doc: first,
+      server: "rust-analyzer",
+      diagnostics: [
+        {
+          range: {
+            startLineNumber: 1,
+            startColumn: 1,
+            endLineNumber: 1,
+            endColumn: 2,
+          },
+          severity: "error",
+          message: "old",
+        },
+      ],
+    });
+    await settle();
+    expect(hosts.provides(1, "hover")).toBe(false);
+    expect(hosts.diagnostics(1)).toEqual([]);
+    // The buffer goes; the server's last, empty diagnostics cross the close.
+    const second = host.id("/w/1.rs");
+    hosts.documents([]);
+    host.rpc.notify("lsp/diagnostics", {
+      doc: second,
+      server: "pyright",
+      diagnostics: [],
+    });
+    await settle();
+    expect(said).toEqual([]);
+    // An id never given out is an anomaly.
+    host.rpc.notify("lsp/diagnostics", {
+      doc: 99,
+      server: "pyright",
+      diagnostics: [],
+    });
+    await settle();
+    expect(said).toEqual([
+      "the machine+toolchain host of this Workspace named document 99, which the page never opened there",
+    ]);
+  });
+});
+
+describe("a server's messages and :lsp (LS1)", () => {
+  it("shows a message, a question's answer, its progress in the status item, and :lsp over the hosts", async () => {
+    const { hosts, attach, messages } = setup();
+    const host = attach(["machine", "toolchain"], [rust()]);
+    host.rpc.handle("lsp/info", () => ({
+      servers: host.servers,
+      instances: [],
+    }));
+    host.rpc.handle("lsp/stop", ({ server }) => ({
+      servers: server === null ? ["rust-analyzer"] : [server],
+    }));
+    host.rpc.handle("lsp/log", ({ server }) => ({ text: `log of ${server}` }));
+    await settle();
+    host.rpc.notify("lsp/message", {
+      server: "rust-analyzer",
+      severity: "info",
+      text: "hello",
+    });
+    expect(
+      await host.rpc.request("lsp/ask", {
+        server: "rust-analyzer",
+        severity: "info",
+        text: "Which?",
+        actions: ["a", "b"],
+      }),
+    ).toEqual({ choice: 1 });
+    expect(messages).toEqual(["rust-analyzer: hello"]);
+    host.rpc.notify("lsp/progress", {
+      server: "rust-analyzer",
+      token: "t",
+      title: "Indexing",
+      percentage: 40,
+      done: false,
+    });
+    await settle();
+    expect(hosts.status("rust").servers?.label).toBe(
+      "rust-analyzer: Indexing 40%",
+    );
+    host.rpc.notify("lsp/progress", {
+      server: "rust-analyzer",
+      token: "t",
+      title: "Indexing",
+      done: true,
+    });
+    await settle();
+    expect(hosts.status("rust").servers?.label).toBe("rust-analyzer");
+    expect(await hosts.info()).toEqual([
+      {
+        host: "machine+toolchain",
+        info: { servers: [rust()], instances: [] },
+      },
+    ]);
+    expect(await hosts.act("lsp/stop", null)).toEqual(["rust-analyzer"]);
+    expect(await hosts.log("rust-analyzer")).toBe("log of rust-analyzer");
+    await expect(hosts.act("lsp/stop", "nope")).rejects.toThrow(
+      "no language server is named nope here",
+    );
+  });
+});

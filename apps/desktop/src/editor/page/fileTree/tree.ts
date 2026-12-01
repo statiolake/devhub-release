@@ -36,7 +36,6 @@ import type { Key } from "../../core/types";
 import {
   currentWindowId,
   normalisePath,
-  withBuffer,
   ok,
   type Session,
   type Step,
@@ -48,6 +47,7 @@ import {
   cursorIndex,
   initialTree,
   isWithin,
+  movedBuffers,
   parentOf,
   renamed,
   reveal,
@@ -498,17 +498,8 @@ export class FileTree {
 
   /** A rename: every buffer at or under `from` is now at or under `to`. */
   private moveBuffers(from: string, to: string): void {
-    let session = this.editor.session;
-    let moved = false;
-    for (const entry of session.buffers.values()) {
-      if (entry.path === undefined || !isWithin(entry.path, from)) continue;
-      session = withBuffer(session, {
-        ...entry,
-        path: to + entry.path.slice(from.length),
-      });
-      moved = true;
-    }
-    if (moved) this.editor.apply(ok(session));
+    const session = movedBuffers(this.editor.session, from, to);
+    if (session !== this.editor.session) this.editor.apply(ok(session));
   }
 
   private save(): void {

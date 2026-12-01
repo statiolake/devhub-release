@@ -16,6 +16,7 @@
 
 import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
 	chmod,
 	mkdir,
@@ -44,6 +45,7 @@ import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
+import { FAKE_SSH } from "./fakeSsh.fixture.js";
 import { describeHostLink } from "../agent/conversation/hostLink.suite.js";
 import type { TerminalLauncherSpec } from "./runtime.js";
 import {
@@ -60,7 +62,9 @@ import {
 	unauthenticatedFailure,
 	unreachableFailure,
 } from "./ssh.js";
-import type { ToolDelivery } from "./toolDelivery.js";
+import { bundledHostTool, type ToolDelivery } from "./toolDelivery.js";
+import { APP_ROOT } from "../shell/appRoot.js";
+import { devhubProduct } from "../product.js";
 
 /** The one directory a bundled tool's tarball holds: DevHub's builds name it
  * after the tool and the platform. */
@@ -68,105 +72,6 @@ function topLevelOf(tool: "tmux" | "bash", platform: string): string {
 	return `devhub-${tool}-${platform}`;
 }
 import { resolveAgentProfile } from "../shell/agentProfileCommand.js";
-
-/**
- * An `ssh` that never leaves this machine.
- *
- * It reads the argv DevHub composes — the `-o` pairs, the host, the `--`, and
- * the one word that is the remote command line — and runs that word with
- * `/bin/sh -c`, which is exactly what a real sshd's login shell does with it.
- * `-tt` is accepted and ignored, because there is no tty to force here.
- * `-O check` and `-O exit` touch and remove a file named after the control
- * path, so the master's lifecycle is observable without a master.
- */
-const FAKE_SSH = `#!/bin/sh
-[ -z "$DEVHUB_FAKE_SSH_LOG" ] || printf '%s\\n' "$*" >> "$DEVHUB_FAKE_SSH_LOG"
-control=''
-operation=''
-forward=''
-direction=''
-host=''
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) case "$2" in ControlPath=*) control="\${2#ControlPath=}"; control="\${control#\\"}"; control="\${control%\\"}";; esac; shift 2;;
-    -O) operation="$2"; shift 2;;
-    -R) forward="$2"; direction=-R; shift 2;;
-    -L) forward="$2"; direction=-L; shift 2;;
-    -tt|-T|-q) shift;;
-    --) shift; break;;
-    *) host="$1"; shift;;
-  esac
-done
-marker="\${control%/*}/fake-master"
-case "$operation" in
-  check) [ -f "$marker" ] || { echo 'No ControlPath specified' >&2; exit 255; }
-         echo "Master running (pid=$(cat "$marker"))"; exit 0;;
-  exit)  rm -f "$marker"; echo 'Exit request sent.'; exit 0;;
-  forward)
-    if [ "$direction" = "-L" ]; then
-      # <port>:<remote socket>. A real listener on the port, because the
-      # runtime checks its own forward by connecting to it -- which is the
-      # whole point of that check and would be untested against a stub.
-      port="\${forward%%:*}"
-      case "\${DEVHUB_FAKE_FORWARD:-bind}" in
-        refuse) echo 'channel_setup_fwd_listener_tcpip: cannot listen to port' >&2; exit 255;;
-        # -O forward reporting success and binding nothing is a real
-        # OpenSSH behaviour and the reason the check exists.
-        silent) exit 0;;
-        *) [ ! -f "\${control%/*}/L$port" ] || exit 0
-           : > "\${control%/*}/L$port"
-           nohup python3 -c 'import socket,sys,time
-sock = socket.socket()
-sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-sock.bind(("127.0.0.1", int(sys.argv[1])))
-sock.listen(8)
-time.sleep(600)' "$port" >/dev/null 2>&1 &
-           echo $! > "\${control%/*}/L$port.pid"
-           # Bound before this returns, so the runtime's check is not a race.
-           n=0
-           while ! python3 -c 'import socket,sys
-s = socket.socket()
-s.settimeout(0.2)
-sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$port" 2>/dev/null; do
-             n=$((n+1)); [ "$n" -gt 100 ] && exit 255
-             sleep 0.05
-           done
-           exit 0;;
-      esac
-    fi
-    case "\${DEVHUB_FAKE_FORWARD:-bind}" in
-      refuse) echo 'unix_listener: cannot bind: Address already in use' >&2; exit 255;;
-      silent) exit 0;;
-      # A master that already forwards this path answers the second request
-      # with success and binds nothing, which is what OpenSSH does and what a
-      # DevHub restarting onto a live master used to run into.
-      *) remote="\${forward%%:*}"
-         [ ! -f "$remote.fwd" ] || exit 0
-         : > "$remote.fwd"
-         exec python3 -c 'import socket,sys
-sock = socket.socket(socket.AF_UNIX)
-sock.bind(sys.argv[1].split(":", 1)[0])
-sock.listen(1)' "$forward";;
-    esac;;
-  cancel)
-    if [ "$direction" = "-L" ]; then
-      port="\${forward%%:*}"
-      [ -f "\${control%/*}/L$port.pid" ] || { echo 'Cancel forwarding request failed.' >&2; exit 255; }
-      kill "$(cat "\${control%/*}/L$port.pid")" 2>/dev/null || :
-      rm -f "\${control%/*}/L$port" "\${control%/*}/L$port.pid"
-      echo 'Cancel forwarding request accepted.'; exit 0
-    fi
-    remote="\${forward%%:*}"
-    [ -f "$remote.fwd" ] || { echo 'Cancel forwarding request failed.' >&2; exit 255; }
-    rm -f "$remote.fwd" "$remote"; echo 'Cancel forwarding request accepted.'; exit 0;;
-esac
-[ -n "$host" ] || { echo 'fake ssh: no host' >&2; exit 255; }
-mkdir -p "\${control%/*}" && { [ -f "$marker" ] || echo 4242 > "$marker"; }
-if [ -n "\${DEVHUB_FAKE_NO_ENV:-}" ]; then
-  case "$1" in *env*) echo 'sh: env: not found' >&2; exit 127;; esac
-fi
-exec /bin/sh -c "$1"
-`;
 
 /** An `ssh` that only ever refuses, in the words OpenSSH refuses in. */
 const REFUSING_SSH = (stderr: string) => `#!/bin/sh
@@ -1395,6 +1300,298 @@ describe("the rg DevHub installs for the Editor's search on a host", () => {
 	it("is a runtime built without a delivery's bug, not an unavailable program", async () => {
 		await expect(runtimeWith(undefined).rgProgram()).rejects.toThrow(/rg/u);
 	});
+});
+
+/**
+ * The Node the extension host runs on a host (`Runtime.nodeProgram`): the one
+ * DevHub delivers (Node.js's own build, `bin/node` in its one directory), by
+ * the same install as tmux, and never one the host has of its own.
+ */
+describe("the Node DevHub installs for the extension host on a host", () => {
+	let remoteHome: string;
+	let workshop: string;
+	let asked: string[];
+	// x64 glibc hosts, of any version from 2.17, are all given the glibc-217
+	// build, in `node/<v>-glibc-217`; arm64 glibc's is nodejs.org's, in `node/<v>`.
+	const glibcSuffix = process.arch === "x64" ? "-glibc-217" : "";
+
+	beforeEach(async () => {
+		remoteHome = await mkdtemp("/tmp/devhub-node-home-");
+		workshop = await mkdtemp("/tmp/devhub-node-build-");
+		asked = [];
+	});
+	afterEach(async () => {
+		await rm(remoteHome, { recursive: true, force: true });
+		await rm(workshop, { recursive: true, force: true });
+	});
+
+	/**
+	 * A Node.js-style `.tar.gz`: one directory, `bin/node` in it. `binary` is
+	 * that node's script: by default it says its version.
+	 */
+	async function tarballFor(
+		version: string,
+		binary = `#!/bin/sh\necho "v${version}"\n`,
+	): Promise<Uint8Array> {
+		const top = `node-v${version}-x`;
+		await rm(join(workshop, top), { recursive: true, force: true });
+		await mkdir(join(workshop, top, "bin"), { recursive: true });
+		await writeFile(join(workshop, top, "bin", "node"), binary, {
+			mode: 0o755,
+		});
+		await chmod(join(workshop, top, "bin", "node"), 0o755);
+		const archive = join(workshop, `${top}.tar.gz`);
+		const made = spawnSync("tar", ["czf", archive, "-C", workshop, top]);
+		expect(made.status).toBe(0);
+		return new Uint8Array(await readFile(archive));
+	}
+
+	function delivery(
+		version: string,
+		bytes: () => Promise<Uint8Array>,
+	): ToolDelivery {
+		return {
+			tool: "node",
+			version,
+			directory: ".devhub-server/node",
+			tarball: async (platform) => {
+				asked.push(platform);
+				return {
+					bytes: await bytes(),
+					topLevelDirectory: `node-v${version}-x`,
+					verifiedSha256: "0".repeat(64),
+				};
+			},
+		};
+	}
+
+	function runtimeWith(node: ToolDelivery | undefined): SshRuntime {
+		return new SshRuntime({
+			host: "build-box.example.com",
+			controlDirectory: control,
+			sshPath: join(bin, "ssh"),
+			// A host with a `node` of its own on its PATH, which is not used.
+			localEnvironment: {
+				...FAKE_ENVIRONMENT,
+				HOME: remoteHome,
+				PATH: `${join(workshop, "host-bin")}:${process.env["PATH"] ?? ""}`,
+			},
+			tmux: FAKE_TMUX,
+			...(node === undefined ? {} : { node }),
+		});
+	}
+
+	it("unpacks it into the host's own home and names bin/node absolutely, adding nothing to its environment", async () => {
+		await mkdir(join(workshop, "host-bin"), { recursive: true });
+		await writeFile(join(workshop, "host-bin", "node"), "#!/bin/sh\nexit 9\n", {
+			mode: 0o755,
+		});
+		await hostReporting("glibc 2.36", "ldd (GNU libc) 2.36\\n");
+		const runtime = runtimeWith(
+			delivery("24.22.3", () => tarballFor("24.22.3")),
+		);
+		expect(await runtime.nodeProgram()).toEqual({
+			kind: "resolved",
+			path: `${remoteHome}/.devhub-server/node/24.22.3${glibcSuffix}/bin/node`,
+			environment: {},
+		});
+	});
+
+	it("asks for no tarball when that version is already there and runs", async () => {
+		const first = runtimeWith(delivery("24.22.3", () => tarballFor("24.22.3")));
+		await first.nodeProgram();
+		const asking = asked.length;
+		const second = runtimeWith(
+			delivery("24.22.3", () =>
+				Promise.reject(new Error("no second download")),
+			),
+		);
+		expect((await second.nodeProgram()).kind).toBe("resolved");
+		expect(asked).toHaveLength(asking);
+	});
+
+	it("names the host when the build has none to give, and asks again next time", async () => {
+		let broken = true;
+		const runtime = runtimeWith(
+			delivery("24.22.3", () =>
+				broken
+					? Promise.reject(new Error("no host-tools"))
+					: tarballFor("24.22.3"),
+			),
+		);
+		const failed = await runtime.nodeProgram();
+		expect(failed).toMatchObject({ kind: "unavailable" });
+		expect(failed.kind === "unavailable" && failed.reason).toMatch(
+			/build-box\.example\.com.*no host-tools/su,
+		);
+		broken = false;
+		expect((await runtime.nodeProgram()).kind).toBe("resolved");
+	});
+
+	it("is a runtime built without a delivery's bug, not an unavailable program", async () => {
+		await expect(runtimeWith(undefined).nodeProgram()).rejects.toThrow(/node/u);
+	});
+
+	/**
+	 * A host whose C library answers as the real ones do (`nodeBuild.test.ts`
+	 * holds what each printed): `getconf` and `ldd` on its PATH, ahead of
+	 * this machine's own.
+	 */
+	async function hostReporting(
+		getconf: string | undefined,
+		ldd: string,
+	): Promise<void> {
+		const hostBin = join(workshop, "host-bin");
+		await mkdir(hostBin, { recursive: true });
+		await writeFile(
+			join(hostBin, "getconf"),
+			getconf === undefined
+				? "#!/bin/sh\necho 'getconf: GNU_LIBC_VERSION: unknown variable' >&2\nexit 1\n"
+				: `#!/bin/sh\necho '${getconf}'\n`,
+			{ mode: 0o755 },
+		);
+		await writeFile(
+			join(hostBin, "ldd"),
+			`#!/bin/sh\nprintf '${ldd}' >&2\nexit 1\n`,
+			{
+				mode: 0o755,
+			},
+		);
+	}
+
+	it("gives a glibc 2.17 host (CentOS 7) the glibc-217 build, in a directory of its own", async () => {
+		await hostReporting("glibc 2.17", "ldd (GNU libc) 2.17\\n");
+		const runtime = runtimeWith(
+			delivery("24.22.3", () => tarballFor("24.22.3")),
+		);
+		expect(await runtime.nodeProgram()).toEqual({
+			kind: "resolved",
+			path: `${remoteHome}/.devhub-server/node/24.22.3-glibc-217/bin/node`,
+			environment: {},
+		});
+		expect(asked).toEqual(["linux-x64-glibc-217"]);
+	});
+
+	it("gives a musl host (Alpine) the musl build, with its own lib/ as LD_LIBRARY_PATH, already when asked whether it runs", async () => {
+		await hostReporting(undefined, "musl libc (x86_64)\\nVersion 1.2.5\\n");
+		// A node that runs only with its library path, as a bare Alpine's does.
+		const libraries = `${remoteHome}/.devhub-server/node/24.22.3-musl/lib`;
+		const runtime = runtimeWith(
+			delivery("24.22.3", () =>
+				tarballFor(
+					"24.22.3",
+					`#!/bin/sh\n[ "$LD_LIBRARY_PATH" = '${libraries}' ] || { echo 'Error loading shared library libstdc++.so.6' >&2; exit 127; }\necho v24.22.3\n`,
+				),
+			),
+		);
+		expect(await runtime.nodeProgram()).toEqual({
+			kind: "resolved",
+			path: `${remoteHome}/.devhub-server/node/24.22.3-musl/bin/node`,
+			environment: { LD_LIBRARY_PATH: libraries },
+		});
+		expect(asked).toEqual(["linux-x64-musl"]);
+		// Installed: the next runtime finds it running, with the same path.
+		const again = runtimeWith(
+			delivery("24.22.3", () =>
+				Promise.reject(new Error("no second download")),
+			),
+		);
+		expect((await again.nodeProgram()).kind).toBe("resolved");
+		expect(asked).toEqual(["linux-x64-musl"]);
+	});
+
+	it("says, with the host's own words, why the Node it unpacked does not run", async () => {
+		await hostReporting(undefined, "musl libc (x86_64)\\nVersion 1.2.5\\n");
+		const runtime = runtimeWith(
+			delivery("24.22.3", () =>
+				tarballFor(
+					"24.22.3",
+					"#!/bin/sh\necho 'Error relocating node: pthread_getname_np: symbol not found' >&2\nexit 127\n",
+				),
+			),
+		);
+		const failed = await runtime.nodeProgram();
+		expect(failed.kind === "unavailable" && failed.reason).toMatch(
+			/build-box\.example\.com.*linux-x64-musl.*pthread_getname_np: symbol not found/su,
+		);
+	});
+
+	it("sends nothing to a host no build runs on, and says why", async () => {
+		for (const [getconf, ldd, reason] of [
+			[
+				undefined,
+				"musl libc (x86_64)\\nVersion 1.2.2\\n",
+				/musl 1\.2\.3 or later.*musl 1\.2\.2/u,
+			],
+			[
+				"glibc 2.12",
+				"ldd (GNU libc) 2.12\\n",
+				/glibc 2\.17 or later.*glibc 2\.12/u,
+			],
+		] as const) {
+			await hostReporting(getconf, ldd);
+			const failed = await runtimeWith(
+				delivery("24.22.3", () => tarballFor("24.22.3")),
+			).nodeProgram();
+			expect(failed.kind === "unavailable" && failed.reason).toMatch(reason);
+			expect(failed.kind === "unavailable" && failed.reason).toMatch(
+				/build-box\.example\.com/u,
+			);
+		}
+		expect(asked).toEqual([]);
+	});
+
+	// The real one, from this build's out/host-tools, where it can run: a
+	// Linux machine of an architecture DevHub delivers for.
+	const platform = `${process.platform}-${process.arch}`;
+	const hostTools = join(APP_ROOT, "out", "host-tools");
+	it.skipIf(
+		!["linux-x64", "linux-arm64"].includes(platform) ||
+			!existsSync(join(hostTools, "manifest.json")),
+	)(
+		"installs this build's Node and runs it",
+		async () => {
+			const version = devhubProduct().nodeVersion ?? "";
+			const runtime = runtimeWith(
+				bundledHostTool("node", ".devhub-server/node", hostTools),
+			);
+			const program = await runtime.nodeProgram();
+			expect(program).toEqual({
+				kind: "resolved",
+				path: `${remoteHome}/.devhub-server/node/${version}${glibcSuffix}/bin/node`,
+				environment: {},
+			});
+			const said = spawnSync(
+				program.kind === "resolved" ? program.path : "",
+				["-p", "process.version"],
+				{ encoding: "utf8" },
+			);
+			expect(said.stdout.trim()).toBe(`v${version}`);
+		},
+		120_000,
+	);
+
+	// The glibc 2.17 build runs on any later glibc, so this machine can run
+	// it as the CentOS 7 it is told it is.
+	it.skipIf(
+		platform !== "linux-x64" || !existsSync(join(hostTools, "manifest.json")),
+	)(
+		"installs this build's glibc-217 Node on a host reporting glibc 2.17 and runs it",
+		async () => {
+			await hostReporting("glibc 2.17", "ldd (GNU libc) 2.17\\n");
+			const version = devhubProduct().nodeVersion ?? "";
+			const program = await runtimeWith(
+				bundledHostTool("node", ".devhub-server/node", hostTools),
+			).nodeProgram();
+			const path = `${remoteHome}/.devhub-server/node/${version}-glibc-217/bin/node`;
+			expect(program).toEqual({ kind: "resolved", path, environment: {} });
+			const said = spawnSync(path, ["-p", "process.version"], {
+				encoding: "utf8",
+			});
+			expect(said.stdout.trim()).toBe(`v${version}`);
+		},
+		120_000,
+	);
 });
 
 /**

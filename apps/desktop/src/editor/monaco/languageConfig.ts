@@ -1,0 +1,122 @@
+/**
+ * Monaco's internal language configuration, the one file that reads it
+ * (`docs/editor-extensions.md` "Language facts"): the folding rules
+ * `viewFolding.ts` computes regions with, and the comment strings of
+ * `CommandContext.language` (`core/languageFeatures.ts`), and the model's
+ * language as `'filetype'` (`OptionStore.bind`).
+ *
+ * Every Monarch language (`load.ts`) loads its configuration lazily: the
+ * first time a model of it exists, an `import()` of its module and then
+ * `setLanguageConfiguration`. Until that has run its facts are its id
+ * alone, so right after `:set ft=rust` (or a macro's `:set ft=rust | normal
+ * gqq`) `gq` takes Vim's default leaders. Monaco's own `comments` are
+ * normalised here: `lineComment` may be a string or `{ comment, noIndent }`.
+ */
+
+import type { Language, Languages } from "../core/languageFeatures";
+import type { OptionBinding } from "../core/optionStore";
+import type { OptionValue } from "../core/context";
+import { languageInternals, monaco } from "./load";
+
+interface FoldingRules {
+  readonly offSide?: boolean;
+  readonly markers?: unknown;
+}
+
+/** What `ResolvedLanguageConfiguration` has, of what is read here. */
+interface ResolvedConfiguration {
+  readonly foldingRules?: FoldingRules;
+  readonly comments: {
+    readonly lineCommentToken?: string;
+    readonly blockCommentStartToken?: string;
+    readonly blockCommentEndToken?: string;
+  } | null;
+}
+
+interface LanguageConfigurationService {
+  getLanguageConfiguration(languageId: string): ResolvedConfiguration;
+}
+
+function configuration(languageId: string): ResolvedConfiguration {
+  return (
+    languageInternals.languageConfiguration() as LanguageConfigurationService
+  ).getLanguageConfiguration(languageId);
+}
+
+/** The folding rules of a language (`viewFolding.ts`). */
+export function foldingRules(languageId: string): FoldingRules | undefined {
+  return configuration(languageId).foldingRules;
+}
+
+/** The facts of a language by id: its comment strings, once its configuration has loaded. */
+export function languageFacts(id: string): Language {
+  const comments = configuration(id).comments;
+  const start = comments?.blockCommentStartToken;
+  const end = comments?.blockCommentEndToken;
+  return {
+    id,
+    ...(comments?.lineCommentToken
+      ? { lineComment: comments.lineCommentToken }
+      : {}),
+    ...(start && end ? { blockComment: [start, end] as const } : {}),
+  };
+}
+
+/** The page's `Languages` (`CreateEngine.language.languages`). */
+export const monacoLanguages: Languages = { facts: languageFacts };
+
+/**
+ * The language a `:set ft=` value names: an id, or an alias of one (any
+ * case: `sh`, `Rust`); an empty value is plain text; `undefined` for a
+ * name Monaco does not know.
+ */
+export function resolveLanguage(name: string): string | undefined {
+  if (name === "") return "plaintext";
+  const languages = monaco.languages.getLanguages();
+  if (languages.some((l) => l.id === name)) return name;
+  const lower = name.toLowerCase();
+  return languages.find(
+    (l) =>
+      l.id.toLowerCase() === lower ||
+      l.aliases?.some((a) => a.toLowerCase() === lower),
+  )?.id;
+}
+
+/**
+ * `'filetype'` bound to a buffer's text model (`OptionStore.bind`):
+ * `model` finds it by the buffer, or `undefined` for one with no model,
+ * which reads as plain text and refuses a set.
+ */
+export function filetypeBinding(
+  model: (buffer: {
+    readonly id: number;
+  }) => monaco.editor.ITextModel | undefined,
+): OptionBinding {
+  return {
+    get: (buffer) => model(buffer)?.getLanguageId() ?? "plaintext",
+    set: (buffer, value: OptionValue) => {
+      const id = resolveLanguage(String(value));
+      if (id === undefined)
+        return `E474: Invalid argument: filetype=${String(value)} (no such language)`;
+      const m = model(buffer);
+      if (!m) return "E: this buffer has no text yet";
+      monaco.editor.setModelLanguage(m, id);
+      return undefined;
+    },
+  };
+}
+
+/** The language of the file at `path` (the picker's preview, an extension page's views). */
+export function languageForPath(path: string | undefined): string {
+  if (path === undefined) return "plaintext";
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  for (const language of monaco.languages.getLanguages()) {
+    if (
+      language.extensions?.some((ext) => name.endsWith(ext.toLowerCase())) ||
+      language.filenames?.some((file) => file.toLowerCase() === name)
+    ) {
+      return language.id;
+    }
+  }
+  return "plaintext";
+}

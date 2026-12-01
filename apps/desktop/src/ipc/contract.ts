@@ -11,6 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
+import type { ExtensionCommandWire } from "./extensionBroker.js";
 import type {
 	ReviewComment,
 	ReviewFile,
@@ -20,8 +21,10 @@ import type {
 	ReviewSendMode,
 	ReviewSide,
 } from "../model/review.js";
+import type { SideTab } from "../model/sideArea.js";
 import type { TaskState } from "../model/taskState.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
+import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
 import type { DevhubTerminalApi } from "./terminal.js";
 import type { ConversationApi, FileRange } from "./conversation.js";
@@ -700,7 +703,7 @@ export interface EscalationWire {
 		/**
 		 * Answered by DevHub (its handler or router) for the person, not by
 		 * them (`escalation answer`): who, why, the decision it rests on and
-		 * the undo. Drawn as 「DevHub (処理役) が回答」, for the person to reverse.
+		 * the undo. Drawn as 「DevHub (リーダー) が回答」, for the person to reverse.
 		 */
 		readonly by?: {
 			readonly kind: "handler" | "router";
@@ -973,6 +976,8 @@ export interface TaskWire {
 		readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
 		readonly profile?: string;
 		readonly prompt?: string;
+		/** Why it is not carried out now (no slot free, not its turn behind %N, off, …). */
+		readonly held?: string;
 	};
 	/**
 	 * Pinned by the person (`Task.pinned`): it goes as in full whatever the
@@ -1094,6 +1099,8 @@ export interface OrchestratorForkWire {
 	readonly person?: boolean;
 	/** The purpose it runs on, when one chose its profile (`gate_checker`). */
 	readonly model?: string;
+	/** Queued: why it does not start now (its subject busy, every slot taken, …). */
+	readonly held?: string;
 }
 
 export interface OrchestratorBoardWire {
@@ -1196,6 +1203,23 @@ export interface OrchestratorBoardWire {
 			readonly resetAt: number;
 		};
 		/**
+		 * What GitHub's response headers said of each resource's limit at the
+		 * last answers (`x-ratelimit-*`; no request of their own), and until
+		 * when a secondary limit's `retry-after` says to wait.
+		 */
+		readonly headerRates?: {
+			readonly resources: readonly {
+				readonly resource: string;
+				readonly limit: number;
+				readonly remaining: number;
+				readonly used: number;
+				/** ms since the epoch. */
+				readonly resetAt: number;
+			}[];
+			/** ms since the epoch. */
+			readonly retryAfterUntil?: number;
+		};
+		/**
 		 * The open Issues and pull requests of the Projects assigned to the
 		 * viewer (the population), once read in full.
 		 */
@@ -1262,6 +1286,15 @@ export interface OrchestratorBoardWire {
 			readonly pending?: readonly number[];
 			/** The tasks 放置: in no queue (a moment at most; longer, a DevHub bug). */
 			readonly neglected?: readonly number[];
+			/**
+			 * The check queue: the handlers running of their cap, and the
+			 * deliveries waiting. Absent with `fork_deliveries` off.
+			 */
+			readonly checks?: {
+				readonly running: number;
+				readonly limit: number;
+				readonly waiting: number;
+			};
 			/**
 			 * Every open task in the plan order (highest priority first): the 質問 tab's
 			 * order and the グラフ's roots, top to bottom.
@@ -2220,6 +2253,12 @@ export interface SidebarBridge
 	 */
 	continueAgent(agentId: string): Promise<void>;
 	/**
+	 * Choose a container on the Workspace's machine and attach it as its
+	 * toolchain: the row menu's Attach Container…, which main answers with
+	 * the quick pick (`DevHub: Attach Container…`).
+	 */
+	attachContainer(workspaceId: string): Promise<void>;
+	/**
 	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
@@ -2262,9 +2301,9 @@ export interface SidebarBridge
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	/**
-	 * The Orchestrator row's オーケストレーターを再起動 (`clean` false: its
+	 * The Orchestrator row's メインリーダーを再起動 (`clean` false: its
 	 * session again, the same conversation) and
-	 * オーケストレーターをクリーン再起動 (true: asked first, then a new
+	 * メインリーダーをクリーン再起動 (true: asked first, then a new
 	 * session, `devhub.init` delivered). See `main/orchestrator/restart.ts`.
 	 */
 	restartOrchestrator(clean: boolean): Promise<void>;
@@ -3002,17 +3041,26 @@ export interface BrowserChromeWire {
 /** What a Workspace's right area draws (`model/sideArea.ts`). */
 export interface SideWire {
 	readonly workspaceId: string;
-	readonly tab: "terminal" | "browser" | "review" | "editor";
+	readonly tab: SideTab;
+	/** Its extension tabs (XT6): each side page's title, after DevHub's tabs. */
+	readonly pages: readonly SidePageWire[];
 	/** Whether its terminal's session is up: the ターミナル tab's empty state when not. */
 	readonly terminal: boolean;
 	readonly browser: BrowserChromeWire;
+}
+
+/** An extension's side page's tab (XT6), from its manifest. */
+export interface SidePageWire {
+	readonly tab: `page:${string}`;
+	readonly repository: string;
+	readonly title: string;
 }
 
 /** Something the person did in a right area's page. */
 export type SideAction =
 	| {
 			readonly kind: "show-tab";
-			readonly tab: "terminal" | "browser" | "review" | "editor";
+			readonly tab: SideTab;
 	  }
 	| { readonly kind: "start-terminal" }
 	| { readonly kind: "navigate"; readonly url: string }
@@ -3158,11 +3206,38 @@ export interface SideBridge extends PageBridge {
 	reportChromeHeight(height: number): void;
 	/** `Cmd+L` from the page: put the keys in the address. */
 	onFocusAddress(listener: () => void): () => void;
+	/**
+	 * Put a menu up over the window, as a native menu — the new-tab split
+	 * button's, which would be under the browser's page if drawn here.
+	 * Resolves to the id chosen, or `undefined`; the page runs it. `at` is
+	 * in this page's coordinates.
+	 */
+	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	getReview(): Promise<ReviewWire>;
 	onReview(listener: (review: ReviewWire) => void): () => void;
 	/** One file's lines against the base; `path` relative to the root. */
 	getReviewFile(path: string, view: ReviewFileView): Promise<ReviewFileWire>;
 	reviewAct(action: ReviewAction): Promise<void>;
+	/**
+	 * The area (re)started and wants its port to the UI host, for its
+	 * extension tabs (XT6): it arrives as a window message
+	 * (`EXTENSION_HOST_PORT_MESSAGE`, the port transferred with it), posted
+	 * by this preload, as the Editor page's do.
+	 */
+	startSidePages(): void;
+	/**
+	 * An extension page's question in the quick pick (a row's menu, `g?`):
+	 * the row's index, the text typed, or -1 when cancelled.
+	 */
+	askPage(request: QuickPickRequestWire): Promise<number | string>;
+	/**
+	 * The Editor's theme and font, for an extension page's `codeView` and
+	 * `diffView` (XT9): the Editor page's own (`EditorBridge.onEditorTheme`),
+	 * told again on every change.
+	 */
+	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
+	/** A view's `<D-c>` (XT9): main's clipboard, as the Editor page's. */
+	writeClipboard(text: string): Promise<void>;
 }
 
 /**
@@ -3177,6 +3252,8 @@ export interface EditorStartWire {
 	readonly session?: string;
 	/** `[editor.options]`: the options to start with, by name (the page checks them). */
 	readonly options: Readonly<Record<string, boolean | number | string>>;
+	/** The enabled extensions' ex commands (XT5): one `:Name` each, defined at start. */
+	readonly commands: readonly ExtensionCommandWire[];
 	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
 	/** The file tree as this Workspace last had it (`main/editorHost/session.ts`). */
@@ -3314,6 +3391,16 @@ export interface EditorFileChangeWire {
 }
 
 /**
+ * `toggle_page:<owner/repo>` of an Editor extension (decision 13): show its
+ * page's split, or, with `toggle`, hide it when it is on screen.
+ */
+export interface EditorTogglePageWire {
+	readonly extension: string;
+	readonly title: string;
+	readonly mode: "show" | "toggle";
+}
+
+/**
  * A file main opens in the Editor (`docs/editor.md` "Opening a file from
  * outside"): an absolute path on the Workspace's machine, at a 1-based line
  * and column. `wait`: a `devhub --wait` follows it, so the page says when
@@ -3339,7 +3426,16 @@ export interface EditorOpensWire {
 export interface ShellRequestWire {
 	readonly command: string;
 	readonly stdin?: string;
+	/** `:machine`: on the Workspace's machine; otherwise in its toolchain. */
+	readonly machine?: true;
+	/** The machine's absolute paths `%` put in `command` (offsets), for the toolchain to rename. */
+	readonly paths?: readonly { readonly start: number; readonly end: number }[];
 }
+
+/** What `:terminal` got back: the window is open, or why not (E-prefixed words). */
+export type OpenTerminalOutcomeWire =
+	| { readonly opened: true }
+	| { readonly error: string };
 
 /** What `:!` and its kin got back: each request's output (stdout and stderr as written) and exit, or why not. */
 export type ShellOutcomeWire =
@@ -3432,6 +3528,11 @@ export interface EditorBridge extends PageBridge {
 	): Promise<ShellOutcomeWire>;
 	/** CTRL-C: stop what `runShell(id)` started. */
 	cancelShell(id: number): void;
+	/**
+	 * `:terminal`: a window of the Workspace's terminal in its container
+	 * (`main/shell/containers.ts`); an error without one.
+	 */
+	openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
 	/** A file on the Workspace's machine, by its absolute path (`docs/editor.md` "Files"). */
 	/**
 	 * `large`: read it even past the large-file confirmation limit (the
@@ -3477,6 +3578,8 @@ export interface EditorBridge extends PageBridge {
 	discardEditorBackup(number: number): void;
 	/** Main asks for what the page has not sent yet (quitting): send it, then `editorFlushed`. */
 	onEditorFlush(listener: () => void): () => void;
+	/** `toggle_page` for an Editor extension's page (decision 13). */
+	onEditorTogglePage(listener: (toggle: EditorTogglePageWire) => void): void;
 	editorFlushed(): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
 	listEditorDirectory(path: string): Promise<EditorListingWire>;
@@ -3497,6 +3600,20 @@ export interface EditorBridge extends PageBridge {
 	askEditor(request: QuickPickRequestWire): Promise<number | string>;
 	/** Keep the file tree's place for this Workspace. */
 	saveEditorTree(tree: EditorTreeWire): void;
+	/**
+	 * The page (re)started and wants its Workspace's extension hosts
+	 * (`main/extensionHosts/`): any it had end, new ones start. Each of the
+	 * page's ends of the mesh then arrives as a window message
+	 * (`EXTENSION_HOST_PORT_MESSAGE`, `ExtensionHostEndWire`, the port
+	 * transferred with it), posted by this preload.
+	 */
+	startExtensionHosts(): void;
+	/** The page's next request after a drop: a `disconnected` host starts again. */
+	reconnectExtensionHosts(): void;
+	/** Each of the Workspace's hosts' state, and the UI host's, as it changes. */
+	onExtensionHostState(
+		listener: (state: ExtensionHostStateWire) => void,
+	): () => void;
 }
 
 export const CHANNELS = {
@@ -3556,6 +3673,7 @@ export const CHANNELS = {
 	listSshHosts: "devhub:list-ssh-hosts",
 	openSshWorkspace: "devhub:open-ssh-workspace",
 	continueAgent: "devhub:continue-agent",
+	attachContainer: "devhub:attach-container",
 	cloneParentDirectories: "devhub:clone-parent-directories",
 	githubLogin: "devhub:github-login",
 	assignmentBranch: "devhub:assignment-branch",
@@ -3642,6 +3760,8 @@ export const CHANNELS = {
 	sideChanged: "devhub:side:changed",
 	/** Something the person did in a right area's page (`SideAction`). */
 	sideAct: "devhub:side:act",
+	startSidePages: "devhub:side:start-pages",
+	askSidePage: "devhub:side:ask-page",
 	/** How tall a right area's chrome came out over its browser's page. */
 	sideChromeHeight: "devhub:side:chrome-height",
 	/** `Cmd+L`: put the keys in the browser's address. */
@@ -3669,6 +3789,7 @@ export const CHANNELS = {
 	backupEditorBuffer: "devhub:editor:backup-buffer",
 	discardEditorBackup: "devhub:editor:discard-backup",
 	flushEditor: "devhub:editor:flush",
+	editorTogglePage: "devhub:editor:toggle-page",
 	editorFlushed: "devhub:editor:flushed",
 	listEditorDirectory: "devhub:editor:list-directory",
 	createEditorPath: "devhub:editor:create-path",
@@ -3678,9 +3799,14 @@ export const CHANNELS = {
 	editorDirectoryChanged: "devhub:editor:directory-changed",
 	askEditor: "devhub:editor:ask",
 	saveEditorTree: "devhub:editor:save-tree",
+	startExtensionHosts: "devhub:editor:start-extension-hosts",
+	reconnectExtensionHosts: "devhub:editor:reconnect-extension-hosts",
+	extensionHostPort: "devhub:editor:extension-host-port",
+	extensionHostState: "devhub:editor:extension-host-state",
 	readClipboard: "devhub:read-clipboard",
 	runShell: "devhub:editor:run-shell",
 	cancelShell: "devhub:editor:cancel-shell",
+	openContainerTerminal: "devhub:editor:open-container-terminal",
 	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */
@@ -3766,6 +3892,11 @@ export interface CommandPaletteRowWire {
 /** One row of a quick pick a page asked for (the Editor's file tree). */
 export interface QuickPickRowWire {
 	readonly label: string;
+	/**
+	 * Why the row cannot be chosen, when it cannot: it is listed, with the
+	 * reason under its name, and choosing it does nothing.
+	 */
+	readonly unavailable?: string;
 	/** The second line, dimmer: what the asker said about the row. */
 	readonly detail?: string;
 }

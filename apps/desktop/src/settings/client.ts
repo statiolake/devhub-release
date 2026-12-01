@@ -13,6 +13,7 @@ import { describeFailure } from "../model/describeFailure";
 import type { ThemesClient } from "./ThemePreviewRow";
 import type { VoiceSetupApi } from "../ipc/voice";
 import type { WebSignInApi } from "../ipc/web";
+import type { ExtensionsSettingsApi } from "../ipc/extensions";
 import type { TrustSettingsApi } from "../ipc/trust";
 
 export interface SettingsClient {
@@ -37,6 +38,8 @@ export interface SettingsClient {
   readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
   /** Workspace trust's decisions; absent where there is no main to ask. */
   readonly trust?: TrustSettingsApi;
+  /** The extensions' state and installing; absent where there is no main to ask. */
+  readonly extensions?: ExtensionsSettingsApi;
 }
 
 declare global {
@@ -88,6 +91,7 @@ export function createSettingsClient(
     web: api.web,
     quietLaneOptions: () => api.quietLaneOptions(),
     trust: api.trust,
+    extensions: api.extensions,
   };
 }
 

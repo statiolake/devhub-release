@@ -40,6 +40,8 @@ import type { Key } from "../core/types";
 import {
   completer,
   completionSite,
+  extensionKey,
+  extensionNeeded,
   listingNeeded,
   menuFor,
   pick,
@@ -89,11 +91,33 @@ export function CommandLine({
   const holder = useRef<CompletionHolder>({ session: undefined });
   const listings = useRef(new Map<string, readonly DirectoryEntry[]>());
   const loads = useRef(new Map<string, Promise<void>>());
+  /** What extensions' commands completed, by `extensionKey`. */
+  const answers = useRef(new Map<string, readonly string[]>());
 
   /** The directory a file word needs is listed (once), then the menu is drawn again. */
   const prefetch = (at: CmdlineState): Promise<void> => {
-    const source = controller.completionSource(listings.current);
+    const source = controller.completionSource(
+      listings.current,
+      answers.current,
+    );
     const site = completionSite(at.text, at.caret, source.registry);
+    const asked = extensionNeeded(site);
+    if (asked !== undefined) {
+      const key = extensionKey(asked.command, asked.before);
+      if (answers.current.has(key)) return Promise.resolve();
+      let load = loads.current.get(key);
+      if (load === undefined) {
+        load = controller
+          .completeForExtension(asked.command, asked.before)
+          .then((words) => {
+            answers.current.set(key, words);
+            loads.current.delete(key);
+            redraw();
+          });
+        loads.current.set(key, load);
+      }
+      return load;
+    }
     const directory = listingNeeded(site, source.names);
     if (directory === undefined || listings.current.has(directory)) {
       return Promise.resolve();
@@ -139,7 +163,7 @@ export function CommandLine({
     const result = cmdlineKey(synced(), key, {
       ...controller.cmdlineEnv(),
       complete: completer(
-        controller.completionSource(listings.current),
+        controller.completionSource(listings.current, answers.current),
         holder.current,
       ),
     });
@@ -200,7 +224,7 @@ export function CommandLine({
     show(cmdlineInsert(synced(), registerAsLine(text)));
   };
 
-  const source = controller.completionSource(listings.current);
+  const source = controller.completionSource(listings.current, answers.current);
   const menu = menuFor(state.current, holder.current.session, source);
   const el = input.current;
   // the menu's left edge is at the word being completed, as the input draws the text before it

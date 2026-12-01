@@ -62,7 +62,7 @@ import {
 } from "../terminal/launcher.js";
 import type { SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
 import { gitDirectoryOf } from "./gitDirectory.js";
-import { openByteStream, type StreamLaunch } from "./byteStream.js";
+import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
 import { shellQuote } from "./quote.js";
 import {
 	NO_USER_TMUX_CONFIG,
@@ -77,13 +77,15 @@ import {
 	type FileKind,
 	type PtyRequest,
 	type RuntimeCadence,
-	type RuntimeReading,
 	type StreamEnd,
 	type StreamRequest,
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
 	type ToolProgram,
 	type RuntimeId,
+	type ToolchainId,
+	type ToolchainReading,
+	type NodeProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -94,6 +96,12 @@ import {
 	type HostTool,
 	type ToolDelivery,
 } from "./toolDelivery.js";
+import {
+	HOST_LIBC_PROBE,
+	hostLibc,
+	nodeBuildFor,
+	type NodeBuild,
+} from "./nodeBuild.js";
 import { deliveredClaudeShell, type DeliveredBash } from "./agentShell.js";
 
 /**
@@ -366,18 +374,34 @@ export class LoginEnvironmentUnreadable extends NamedFailure {
 }
 
 /**
+ * The machine a `devhub` shim names: a host's own id. A container has no
+ * launcher (`ContainerToolchain.terminalLauncher` refuses), so a container's
+ * id here is DevHub's bug.
+ */
+function launcherMachine(id: ToolchainId): RuntimeId {
+	if (id.startsWith("container:")) {
+		throw new Error(`${id} is a container and has no devhub launcher`);
+	}
+	return id as RuntimeId;
+}
+
+/**
  * The half of a `Runtime` that is the same on every machine DevHub shells into.
  *
  * What a subclass owes is below, and nothing else: four members, of which two
  * are one line each. What it gets is the other twenty-odd, written once.
  */
 export abstract class RemoteShellRuntime {
-	abstract readonly id: RuntimeId;
+	/**
+	 * A host's `RuntimeId`, or a container's `ToolchainId`: a container on a
+	 * machine is the other shell this class composes for (`container.ts`).
+	 */
+	abstract readonly id: ToolchainId;
 	abstract readonly where: string;
 	abstract readonly cadence: RuntimeCadence;
 	/** A machine is its own toolchain: the identity (`Runtime.paths`). */
 	readonly paths = IDENTITY_PATH_MAP;
-	abstract reading(): RuntimeReading;
+	abstract reading(): ToolchainReading;
 	abstract resumed(): void;
 	abstract spawnPty(request: PtyRequest): Pty;
 
@@ -457,6 +481,7 @@ export abstract class RemoteShellRuntime {
 	#bash: Promise<string> | undefined;
 	#devhub: Promise<string> | undefined;
 	#rg: Promise<string> | undefined;
+	#node: Promise<NodeProgram> | undefined;
 
 	/**
 	 * `$HOME` on that machine, and the check that it is a machine DevHub speaks.
@@ -627,7 +652,7 @@ export abstract class RemoteShellRuntime {
 				};
 			},
 			request.cancel,
-			request.to,
+			streamEnds(request),
 		);
 	}
 
@@ -779,6 +804,65 @@ export abstract class RemoteShellRuntime {
 	}
 
 	/**
+	 * Node, installed as `rgProgram` installs ripgrep, in the build this
+	 * host's C library runs (`nodeBuild.ts`): asked of the host first, then
+	 * `~/.devhub-server/node/<version><suffix>`, binary `bin/node`. A glibc
+	 * build needs nothing added to its environment; a musl one is given
+	 * `LD_LIBRARY_PATH`, its own `lib/`, which holds the C++ runtime a bare
+	 * Alpine lacks.
+	 */
+	async nodeProgram(): Promise<NodeProgram> {
+		const delivery = this.delivery("node");
+		this.#node ??= this.#installNode(delivery);
+		try {
+			return await this.#node;
+		} catch (failure: unknown) {
+			this.#node = undefined;
+			return { kind: "unavailable", reason: describeFailure(failure) };
+		}
+	}
+
+	async #installNode(delivery: ToolDelivery): Promise<NodeProgram> {
+		const { home, platform, architecture } = await this.describeRemote();
+		let build: NodeBuild = {
+			kind: "build",
+			platform: `${platformName(platform)}-${architecture}`,
+			suffix: "",
+			libraryDirectory: undefined,
+		};
+		if (platform === "Linux") {
+			const probe = await this.sh(HOST_LIBC_PROBE);
+			build = nodeBuildFor(
+				architecture,
+				hostLibc(probe.stdout.toString("utf8")),
+			);
+		}
+		if (build.kind === "unavailable") {
+			throw new Error(
+				`DevHub has no Node for ${this.machineName}: ${build.reason}`,
+			);
+		}
+		const version = `${delivery.version}${build.suffix}`;
+		const environment: Record<string, string> =
+			build.libraryDirectory === undefined
+				? {}
+				: {
+						LD_LIBRARY_PATH: posix.join(
+							home,
+							delivery.directory,
+							version,
+							build.libraryDirectory,
+						),
+					};
+		const { program } = await this.#installTool(delivery, {
+			target: build.platform,
+			version,
+			environment,
+		});
+		return { kind: "resolved", path: program, environment };
+	}
+
+	/**
 	 * One of DevHub's tools on this machine — `<home>/<directory>/<version>`,
 	 * with the binary at `bin/<tool>` — put there now if it is not already.
 	 *
@@ -794,19 +878,37 @@ export abstract class RemoteShellRuntime {
 	 */
 	async #installTool(
 		delivery: ToolDelivery,
+		build?: {
+			/** The tarball's key, when not `<os>-<arch>` (Node's builds). */
+			readonly target: string;
+			/** The version directory's name, when not the delivery's version. */
+			readonly version: string;
+			/** What the binary is run with, as its users will run it. */
+			readonly environment: Readonly<Record<string, string>>;
+		},
 	): Promise<{ readonly directory: string; readonly program: string }> {
-		const { tool, version } = delivery;
+		const { tool } = delivery;
+		const version = build?.version ?? delivery.version;
 		const { home, platform, architecture } = await this.describeRemote();
-		const target = `${platformName(platform)}-${architecture}`;
+		const target = build?.target ?? `${platformName(platform)}-${architecture}`;
 		const directory = posix.join(home, delivery.directory, version);
 		const program = posix.join(directory, toolBinaryPath(tool));
-		const answers = async () =>
-			(
-				await this.sh(
+		const exports = Object.entries(build?.environment ?? {}).map(
+			([name, value]) => `${name}=${shellQuote(value)}; export ${name}`,
+		);
+		/** Why the binary does not answer (its last line), or undefined when it does. */
+		const silence = async (): Promise<string | undefined> => {
+			const run = await this.sh(
+				[
+					...exports,
 					`exec ${shellQuote(program)} ${toolVersionArgument(tool)} >/dev/null`,
-				)
-			).code === 0;
-		if (await answers()) return { directory, program };
+				].join("\n"),
+			);
+			return run.code === 0
+				? undefined
+				: lastLine(run.stderr.toString("utf8")) || `exit ${String(run.code)}`;
+		};
+		if ((await silence()) === undefined) return { directory, program };
 		let tarball;
 		try {
 			tarball = await delivery.tarball(target);
@@ -826,11 +928,12 @@ export abstract class RemoteShellRuntime {
 				staging,
 				directory,
 			);
-			if (!(await answers())) {
+			const written = await silence();
+			if (written !== undefined) {
 				throw new Error(
 					`DevHub wrote ${program} on ${this.machineName}, but ` +
 						`${program} ${toolVersionArgument(tool)} did not answer — ` +
-						`the binary cannot run on that machine (${target})`,
+						`the binary cannot run on that machine (${target}): ${written}`,
 				);
 			}
 			return { directory, program };
@@ -851,7 +954,8 @@ export abstract class RemoteShellRuntime {
 				`mv -- ${shellQuote(unpacked)} ${shellQuote(directory)} || exit 1`,
 				`exec rm -rf -- ${shellQuote(staging)}`,
 			].join("\n"),
-			{ stdin: tarball.bytes },
+			// Node's tarball is ~58 MB: more than a probe's time over a slow link.
+			{ stdin: tarball.bytes, timeoutMs: INSTALL_TIMEOUT_MS },
 		);
 		if (unpack.code !== 0) {
 			throw new Error(
@@ -859,11 +963,13 @@ export abstract class RemoteShellRuntime {
 					`on ${this.machineName}: ${lastLine(unpack.stderr.toString("utf8"))}`,
 			);
 		}
-		if (!(await answers())) {
+		const afterUnpack = await silence();
+		if (afterUnpack !== undefined) {
 			throw new Error(
 				`DevHub unpacked ${tool} ${version} into ${directory} on ` +
 					`${this.machineName}, but ${program} ${toolVersionArgument(tool)} ` +
-					`did not answer — the binary that came out cannot run on that machine`,
+					`did not answer — the binary that came out cannot run on that ` +
+					`machine (${target}): ${afterUnpack}`,
 			);
 		}
 		return { directory, program };
@@ -1274,7 +1380,7 @@ export abstract class RemoteShellRuntime {
 		const shim = remoteCliScript({
 			execPath: program,
 			socketPath: paths.socket,
-			machine: this.id,
+			machine: launcherMachine(this.id),
 		});
 		const skills = spec.skillTexts?.(paths.cli);
 		const skillText = skills?.["devhub"];

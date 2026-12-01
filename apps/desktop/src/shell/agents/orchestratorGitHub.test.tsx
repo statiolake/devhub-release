@@ -23,6 +23,7 @@ import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { popupOpen } from "../popups";
+import { resetTime } from "../resetTime";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -114,6 +115,42 @@ describe("the GitHub pill", () => {
     expect(pill()).toHaveAttribute("data-health", health);
     expect(pill()).not.toHaveAttribute("title");
     expect(screen.queryByText(/polling/u)).toBeNull();
+  });
+
+  it("shows what GitHub's headers say of each resource, with its reset, and a secondary limit's wait", () => {
+    mount({
+      github: {
+        state: "active",
+        lastAt: LAST,
+        nextAt: NEXT,
+        rateLimit: { remaining: 4321, limit: 5000, resetAt: NEXT },
+        headerRates: {
+          resources: [
+            {
+              resource: "core",
+              limit: 5000,
+              remaining: 4990,
+              used: 10,
+              resetAt: NEXT,
+            },
+            {
+              resource: "graphql",
+              limit: 5000,
+              remaining: 4321,
+              used: 679,
+              resetAt: NEXT,
+            },
+          ],
+          retryAfterUntil: NEXT,
+        },
+      },
+    });
+    const box = card();
+    expect(box).toHaveTextContent(
+      `Headers: graphql${(4321).toLocaleString()} / ${(5000).toLocaleString()} left, 679 used, resets ${resetTime(NEXT, Date.now())}`,
+    );
+    expect(box).toHaveTextContent("Headers: core");
+    expect(box).toHaveTextContent("Retry after");
   });
 
   it("shows, on hover, the boards as links, the state, the polls and the rate limit", () => {

@@ -23,13 +23,19 @@
 
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { app, BrowserWindow, WebContentsView, session } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  session,
+} = require("electron");
 
 const OUT = new URL("../../out/test-browser/main/browser/", import.meta.url);
 const { AgentBrowser, WorkspaceBrowserImpl } = await import(
@@ -42,8 +48,15 @@ const { AuditLog } = await import(new URL("audit.js", OUT).href);
 const { OFF_MESSAGE } = await import(new URL("control.js", OUT).href);
 const { handlePermissions } = await import(new URL("session.js", OUT).href);
 const { BrowserHost } = await import(new URL("browserHost.js", OUT).href);
+const { guardIpc } = await import(new URL("../pageIpc.js", OUT).href);
 
-const scratch = mkdtempSync(join(tmpdir(), "devhub-browser-test-"));
+// Made, and removed once Electron has gone, by run-under-electron.sh.
+const scratch = process.env.DEVHUB_TEST_SCRATCH;
+if (!scratch) {
+  throw new Error(
+    "DEVHUB_TEST_SCRATCH is unset: run this through run-under-electron.sh",
+  );
+}
 app.setPath("userData", join(scratch, "profile"));
 app.on("window-all-closed", () => undefined);
 // A camera for the permission test: with none, Chromium refuses a camera
@@ -97,6 +110,8 @@ function site() {
       "/login": `<title>Sign in</title><h1>Sign in</h1><form method=post action=/login><label>User <input name=user></label><label>Password <input name=pw type=password></label><button>Sign in</button></form>`,
       "/app": `<title>App</title><h1>${user ? `Welcome ${user}` : "Signed out"}</h1><a href="/popup" target="_blank">Open popup</a><button onclick="window.open('/oauth','oauth','width=400')">Sign in with Acme</button><p id=got></p><script>addEventListener("message",(e)=>{document.getElementById("got").textContent="got "+e.data})</script>`,
       "/oauth": `<title>OAuth</title><script>window.opener ? window.opener.postMessage("token","*") : document.title="NO OPENER"</script>`,
+      "/links": `<title>Links</title><body style="margin:0"><a id=l href="/linked" style="position:absolute;left:100px;top:100px;width:200px;height:40px;display:block">A link</a></body>`,
+      "/linked": `<title>Linked</title><h1 style="margin:0;background:#c00;color:#fff;height:200px">Linked page</h1>`,
       "/frames": `<title>Frames</title><p id=n>0</p><script>let n=0;(function tick(){n++;document.getElementById("n").textContent=String(n);requestAnimationFrame(tick)})()</script>`,
       "/later": `<title>Later</title><p>waiting</p>`,
       // What the document was drawn at as its first script ran: a zoom set
@@ -170,6 +185,13 @@ const caller = {
 const run = (driver, words, stdin) =>
   driver.run(parseBrowserWords(words, stdin), caller);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitFor = async (what, check) => {
+  for (let i = 0; i < 100; i += 1) {
+    if (await check()) return;
+    await sleep(50);
+  }
+  throw new Error(`never: ${what}`);
+};
 const refOf = (snapshot, role, name) => {
   const found = new RegExp(
     `- ${role} "${name}"[^\\n]*\\[ref=(e\\d+)\\]`,
@@ -238,7 +260,15 @@ async function cdp(url) {
 
 // Not `await app.whenReady()` at the top: Electron emits `ready` only once
 // the entry module has finished, and a top-level wait for it never would.
-app.whenReady().then(main);
+// A failure outside a case (the set-up, the teardown) ends the run: left
+// unhandled, Electron ran on with nothing to do and the stage never ended.
+app
+  .whenReady()
+  .then(main)
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });
 
 async function main() {
   const base = await site();
@@ -421,6 +451,306 @@ async function main() {
     await sleep(100);
     assert.equal(ui.isDestroyed(), false);
     assert.equal(ui.webContents.getTitle(), "DEVHUB UI");
+  });
+
+  await test("an Agent reaches the page's own world only: Electron's isolated world, where the preload has ipcRenderer, is refused by every road and never told", async () => {
+    const client = await cdp(url);
+    const { result: made } = await client.send("Target.createTarget", {
+      url: `${base}/embed`,
+    });
+    await client.send("Target.setAutoAttach", {
+      autoAttach: true,
+      flatten: true,
+      waitForDebuggerOnStart: false,
+    });
+    await sleep(200);
+    const tab = browser
+      .tabs()
+      .find((one) => one.contents.getURL().endsWith("/embed"));
+    assert.ok(tab);
+    const sessionId = client.events.find(
+      (one) =>
+        one.method === "Target.attachedToTarget" &&
+        one.params.targetInfo.targetId === made.targetId,
+    )?.params.sessionId;
+    assert.ok(sessionId);
+    const send = (method, params = {}) =>
+      client.send(method, params, sessionId);
+    // The truth, from the page's own debugger, unfiltered.
+    const truth = { contexts: [], scripts: [] };
+    const hear = (_event, method, params, child) => {
+      if (child !== "") return;
+      if (method === "Runtime.executionContextCreated")
+        truth.contexts.push(params.context);
+      if (method === "Debugger.scriptParsed") truth.scripts.push(params);
+    };
+    tab.contents.debugger.on("message", hear);
+    // What reaching it would do: any handler on ipcMain, answered.
+    const reached = [];
+    ipcMain.handle("devhub-test:escape", (_event, how) => {
+      reached.push(how);
+      return "reached";
+    });
+    ipcMain.on("devhub-test:escape-send", (_event, how) => reached.push(how));
+    try {
+      await send("Runtime.enable");
+      await send("Debugger.enable");
+      await send("Page.enable");
+      const before = client.events.length;
+      await send("Page.reload");
+      await waitFor(
+        "the reloaded page's worlds",
+        () =>
+          truth.contexts.some(
+            (one) => one.name === "Electron Isolated Context",
+          ) && truth.scripts.some((one) => /pagePreload/u.test(one.url)),
+      );
+      await sleep(300);
+      const electronWorld = truth.contexts.findLast(
+        (one) => one.name === "Electron Isolated Context",
+      );
+      const preload = truth.scripts.findLast((one) =>
+        /pagePreload/u.test(one.url),
+      );
+      const mainWorld = truth.contexts.findLast(
+        (one) =>
+          one.auxData?.isDefault && one.auxData.frameId === made.targetId,
+      );
+      assert.ok(electronWorld && preload && mainWorld);
+      // The world is real: the page's own debugger evaluates in it.
+      const there = await tab.contents.debugger.sendCommand(
+        "Runtime.evaluate",
+        {
+          expression: "location.href",
+          contextId: electronWorld.id,
+          returnByValue: true,
+        },
+      );
+      assert.match(there.result.value, /\/embed$/u);
+
+      // Never told: not its context, nor its scripts, nor a pause in it.
+      const told = client.events.slice(before);
+      assert.ok(
+        told.every(
+          (one) =>
+            one.params?.context?.name !== "Electron Isolated Context" &&
+            !/pagePreload|sandbox_bundle/u.test(one.params?.url ?? ""),
+        ),
+        "the Agent hears nothing of Electron's world",
+      );
+      assert.ok(
+        told.some(
+          (one) =>
+            one.method === "Runtime.executionContextCreated" &&
+            one.params.context.id === mainWorld.id,
+        ),
+        "and hears the page's own",
+      );
+
+      const isolate = (
+        await send("Runtime.evaluate", {
+          expression: "({})",
+          contextId: mainWorld.id,
+        })
+      ).result.result.objectId.split(".")[0];
+      const { result: doc } = await send("DOM.getDocument");
+      for (const [method, params] of [
+        ["Runtime.evaluate", { expression: "1", contextId: electronWorld.id }],
+        [
+          "Runtime.evaluate",
+          { expression: "1", uniqueContextId: electronWorld.uniqueId },
+        ],
+        [
+          "Runtime.callFunctionOn",
+          {
+            functionDeclaration: "function(){}",
+            executionContextId: electronWorld.id,
+          },
+        ],
+        [
+          "DOM.resolveNode",
+          { nodeId: doc.root.nodeId, executionContextId: electronWorld.id },
+        ],
+        [
+          "Runtime.getProperties",
+          { objectId: `${isolate}.${String(electronWorld.id)}.1` },
+        ],
+        [
+          "Debugger.evaluateOnCallFrame",
+          {
+            callFrameId: `${isolate}.${String(electronWorld.id)}.0`,
+            expression: "1",
+          },
+        ],
+        [
+          "Runtime.addBinding",
+          {
+            name: "agentBinding",
+            executionContextName: "Electron Isolated Context",
+          },
+        ],
+        [
+          "Page.createIsolatedWorld",
+          { frameId: made.targetId, worldName: "Electron Isolated Context" },
+        ],
+        [
+          "Page.addScriptToEvaluateOnNewDocument",
+          { source: "1", worldName: "Electron Isolated Context" },
+        ],
+        ["Debugger.getScriptSource", { scriptId: preload.scriptId }],
+        [
+          "Debugger.setScriptSource",
+          { scriptId: preload.scriptId, scriptSource: "1" },
+        ],
+        [
+          "Debugger.setBreakpoint",
+          { location: { scriptId: preload.scriptId, lineNumber: 28 } },
+        ],
+        ["Debugger.setBreakpointByUrl", { url: preload.url, lineNumber: 28 }],
+      ]) {
+        const answer = await send(method, params);
+        assert.match(
+          answer.error?.message ?? "",
+          /not offered/u,
+          `${method} ${JSON.stringify(params)}`,
+        );
+      }
+      // The same through the CLI's road: the mux is the one place.
+      const cli = tab.mux.open(() => undefined);
+      await assert.rejects(
+        cli.send("Runtime.evaluate", {
+          expression: "1",
+          contextId: electronWorld.id,
+        }),
+        /not offered/u,
+      );
+      cli.close();
+
+      // A breakpoint that only a pattern puts in the preload: the pause is
+      // resumed by DevHub, never told, and the page goes on loading.
+      const pattern = await send("Debugger.setBreakpointByUrl", {
+        urlRegex: "pagePreload",
+        lineNumber: 28,
+      });
+      assert.ok(pattern.result?.breakpointId);
+      const mark = client.events.length;
+      await send("Page.reload");
+      await waitFor("the page loaded past the preload", () =>
+        client.events
+          .slice(mark)
+          .some((one) => one.method === "Page.loadEventFired"),
+      );
+      assert.ok(
+        client.events
+          .slice(mark)
+          .every((one) => one.method !== "Debugger.paused"),
+        "no pause in the preload reaches the Agent",
+      );
+      await send("Debugger.removeBreakpoint", {
+        breakpointId: pattern.result.breakpointId,
+      });
+
+      // What it legitimately needs still works: the page's world, and a world of its own.
+      const own = await send("Page.createIsolatedWorld", {
+        frameId: made.targetId,
+        worldName: "agent-utility",
+        grantUniveralAccess: true,
+      });
+      const inOwn = await send("Runtime.evaluate", {
+        expression: "typeof document",
+        contextId: own.result.executionContextId,
+        returnByValue: true,
+      });
+      assert.equal(inOwn.result.result.value, "object");
+      const inPage = await send("Runtime.evaluate", {
+        expression: "document.title",
+        returnByValue: true,
+      });
+      assert.equal(inPage.result.result.value, "Embed");
+      assert.deepEqual(reached, [], "no IPC handler was reached");
+    } finally {
+      tab.contents.debugger.off("message", hear);
+      ipcMain.removeHandler("devhub-test:escape");
+      ipcMain.removeAllListeners("devhub-test:escape-send");
+      await client.send("Target.closeTarget", { targetId: made.targetId });
+      client.close();
+    }
+  });
+
+  await test("DevHub's IPC refuses a browser tab's preload world: reached on bare ipcMain, refused through pageIpc", async () => {
+    // A tab's preload world, driven by its own unfiltered debugger: what
+    // an Agent had before the mux held it to the page's worlds.
+    const view = new WebContentsView({
+      webPreferences: {
+        session: session.fromPartition("persist:devhub-browser-test"),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: fileURLToPath(new URL("pagePreload.cjs", OUT)),
+      },
+    });
+    const contents = view.webContents;
+    contents.ipc.on("devhub:browser-page-zoom", (event) => {
+      event.returnValue = 1;
+    });
+    const bare = [];
+    const guarded = [];
+    const refused = [];
+    ipcMain.handle("devhub-test:bare", () => {
+      bare.push("invoke");
+      return "answered";
+    });
+    const guard = guardIpc(ipcMain, undefined, (channel) =>
+      refused.push(channel),
+    );
+    guard.handle("devhub-test:guarded", () => {
+      guarded.push("invoke");
+      return "answered";
+    });
+    guard.on("devhub-test:guarded-send", () => guarded.push("send"));
+    const raw = contents.debugger;
+    try {
+      raw.attach("1.3");
+      const paused = [];
+      raw.on("message", (_event, method, params) => {
+        if (method === "Debugger.paused") paused.push(params);
+      });
+      await contents.loadURL(`${base}/later`);
+      await raw.sendCommand("Debugger.enable");
+      await raw.sendCommand("Debugger.setBreakpointByUrl", {
+        urlRegex: "pagePreload",
+        lineNumber: 28,
+      });
+      void contents.reload();
+      await waitFor("a pause in the preload", () => paused.length > 0);
+      const frame = paused[0].callFrames[0].callFrameId;
+      await raw.sendCommand("Debugger.evaluateOnCallFrame", {
+        callFrameId: frame,
+        expression:
+          "electron_1.ipcRenderer.invoke('devhub-test:bare');" +
+          "electron_1.ipcRenderer.invoke('devhub-test:guarded');" +
+          "electron_1.ipcRenderer.send('devhub-test:guarded-send'); 1",
+      });
+      await raw.sendCommand("Debugger.resume");
+      await waitFor("the bare handler", () => bare.length > 0);
+      await waitFor("the guard's refusals", () => refused.length >= 2);
+      assert.deepEqual(
+        bare,
+        ["invoke"],
+        "the reach is real: bare ipcMain answers a tab",
+      );
+      assert.deepEqual(guarded, [], "pageIpc answers no tab");
+      assert.deepEqual(refused.sort(), [
+        "devhub-test:guarded",
+        "devhub-test:guarded-send",
+      ]);
+    } finally {
+      ipcMain.removeHandler("devhub-test:bare");
+      ipcMain.removeHandler("devhub-test:guarded");
+      ipcMain.removeAllListeners("devhub-test:guarded-send");
+      if (raw.isAttached()) raw.detach();
+      contents.close();
+    }
   });
 
   await test("Playwright drives the browser over the endpoint, a popup keeps its opener, and the CLI shares the tab's debugger", async () => {
@@ -1059,13 +1389,6 @@ async function main() {
         .getBounds(),
       RECT,
     );
-  const waitFor = async (what, check) => {
-    for (let i = 0; i < 100; i += 1) {
-      if (await check()) return;
-      await sleep(50);
-    }
-    throw new Error(`never: ${what}`);
-  };
 
   await test("closing the tab in front lays the next one in its place, and its view leaves the window", async () => {
     const shown = workspaceBrowser(audit, ui);
@@ -1112,6 +1435,61 @@ async function main() {
     shown.unplace(ui);
     shown.dispose();
   });
+
+  for (const how of ["middle click", "Ctrl+click"]) {
+    await test(`a link opened in a new tab (${how}) loads and paints there`, async () => {
+      const shown = workspaceBrowser(audit, ui);
+      shown.place(ui, RECT, true);
+      const opener = await shown.openTab(`${base}/links`);
+      await waitFor(
+        "Links loaded",
+        () => opener.contents.getTitle() === "Links",
+      );
+      const press = (type) =>
+        opener.contents.sendInputEvent({
+          type,
+          x: 150,
+          y: 120,
+          button: how === "middle click" ? "middle" : "left",
+          clickCount: 1,
+          modifiers: how === "middle click" ? [] : ["control", "meta"],
+        });
+      await sleep(300);
+      press("mouseMove");
+      await sleep(100);
+      press("mouseDown");
+      press("mouseUp");
+      await sleep(1500);
+      await waitFor("the new tab", () => shown.tabs().length === 2);
+      const tab = shown.tabs().find((one) => one !== opener);
+      await waitFor(
+        "Linked loaded",
+        () => tab.contents.getTitle() === "Linked",
+      );
+      assert.equal(tab.contents.getURL(), `${base}/linked`);
+      // Painted: frames run in the tab (a parked or hidden view's do not)
+      // and the page's heading has its box.
+      // Brought to the front it is the page, painted: the heading's red
+      // is in a capture of the tab.
+      shown.activate(tab.id);
+      assert.equal(
+        inPlace(tab),
+        true,
+        "the new tab is laid in the page's place",
+      );
+      await waitFor("the new tab painted", async () => {
+        const image = await tab.contents.capturePage().catch(() => undefined);
+        if (image === undefined) return false;
+        const { width } = image.getSize();
+        if (width === 0) return false;
+        const at = 4 * (10 * width + 10);
+        const [b, g, r] = image.toBitmap().subarray(at, at + 3);
+        return r > 150 && g < 60 && b < 60;
+      });
+      shown.unplace(ui);
+      shown.dispose();
+    });
+  }
 
   await test("a navigation that fails is the tab's problem, said in the page's place, and a reload once the server is up shows the page", async () => {
     const shown = workspaceBrowser(audit, ui);
@@ -1599,9 +1977,229 @@ async function main() {
     second.forget("wB");
   });
 
+  await test("an Agent never brings DevHub forward: every road, with another window focused, and the page still behaves as the focused one", async () => {
+    // The person is in another app: here another window, focused. Measured
+    // on this Electron under Xvfb (no window manager), these did take the
+    // focus from it: `webContents.focus()` and CDP `Page.bringToFront` (and
+    // a child window's `showInactive` is `orderFrontRegardless` on macOS,
+    // by Electron's source) — so each road is driven here and the other
+    // window must keep the focus throughout.
+    const other = new BrowserWindow({ width: 300, height: 300, x: 950, y: 0 });
+    await other.loadURL("data:text/html,<title>Another app</title>");
+    other.focus();
+    await waitFor("the other window has the focus", () => other.isFocused());
+    assert.equal(ui.isFocused(), false, "DevHub's window is in the background");
+
+    // Every call that can raise a window, recorded while the other window
+    // has the focus: on the prototype that defines it, so the compiled
+    // modules' calls are heard too.
+    const raised = [];
+    const restore = [];
+    const wrap = (instance, names, what) => {
+      for (const name of names) {
+        let owner = instance;
+        while (owner !== null && !Object.hasOwn(owner, name))
+          owner = Object.getPrototypeOf(owner);
+        assert.ok(owner, `${what}.${name} is defined somewhere`);
+        const original = owner[name];
+        owner[name] = function (...args) {
+          // The other app's own focus is not DevHub's.
+          if (this !== other && other.isFocused())
+            raised.push(`${what}.${name}`);
+          return original.apply(this, args);
+        };
+        restore.push(() => {
+          owner[name] = original;
+        });
+      }
+    };
+    wrap(ui, ["show", "showInactive", "focus", "moveTop"], "window");
+    wrap(ui.webContents, ["focus"], "webContents");
+    wrap(app, ["focus"], "app");
+    const own = workspaceBrowser(audit, ui);
+    const agent = new BrowserDriver(own, () =>
+      own.control.isOff() ? OFF_MESSAGE : undefined,
+    );
+    const ownEndpoint = new CdpEndpoint({
+      browserFor: (agentId) => (agentId === "a9" ? own : undefined),
+      version: {
+        product: `Chrome/${process.versions.chrome}`,
+        jsVersion: process.versions.v8,
+      },
+    });
+    const still = async (step) => {
+      await sleep(200);
+      assert.equal(
+        other.isFocused(),
+        true,
+        `${step}: the other window keeps the focus`,
+      );
+      assert.equal(ui.isFocused(), false, `${step}: DevHub stays behind`);
+    };
+    try {
+      // The recorder hears a raise: one made on purpose, then undone.
+      ui.focus();
+      assert.deepEqual(raised, ["window.focus"], "the recorder hears a raise");
+      raised.length = 0;
+      other.focus();
+      await waitFor("the other window has the focus again", () =>
+        other.isFocused(),
+      );
+
+      own.place(ui, { x: 0, y: 0, width: 800, height: 600 }, true);
+      await run(agent, ["navigate", `${base}/cursor`]);
+      await still("navigate");
+      const snap = (await run(agent, ["snapshot"])).message;
+      await run(agent, ["click", "--ref", refOf(snap, "button", "Go")]);
+      await sleep(150);
+      assert.equal(own.cursor.current().shown, true, "the cursor is drawn");
+      assert.notEqual(
+        own.cursor.view?.isVisible(),
+        true,
+        "its window is not put on screen while DevHub is in the background",
+      );
+      await still("click, the cursor shown");
+      await run(agent, [
+        "type",
+        "--ref",
+        refOf(snap, "textbox", "Name"),
+        "--text",
+        "hi",
+      ]);
+      await still("type");
+      await run(agent, ["tabs", "new", `${base}/frames`]);
+      await still("tabs new");
+      await run(agent, ["tabs", "select", "0"]);
+      await still("tabs select");
+      await run(
+        agent,
+        ["run", "-"],
+        `const t = await browser.newTab(); await t.goto(${JSON.stringify(base)} + "/later"); await t.bringToFront(); return 1;`,
+      );
+      await still("a script's bringToFront");
+
+      const client = await cdp(await ownEndpoint.endpointFor("a9"));
+      try {
+        await client.send("Target.setAutoAttach", {
+          autoAttach: true,
+          flatten: true,
+          waitForDebuggerOnStart: false,
+        });
+        await sleep(200);
+        const sessions = client.events
+          .filter((one) => one.method === "Target.attachedToTarget")
+          .map((one) => one.params);
+        const frames = sessions.find((one) =>
+          one.targetInfo.url.endsWith("/frames"),
+        );
+        assert.ok(frames, "the frames tab is attached");
+        const brought = await client.send(
+          "Page.bringToFront",
+          {},
+          frames.sessionId,
+        );
+        assert.equal(brought.error, undefined, JSON.stringify(brought.error));
+        await still("CDP Page.bringToFront");
+        assert.equal(
+          own.activeTab().contents.getURL(),
+          `${base}/frames`,
+          "it is DevHub's tab in front",
+        );
+        await client.send("Target.activateTarget", {
+          targetId: sessions[0].targetInfo.targetId,
+        });
+        await still("CDP Target.activateTarget");
+        // A tab no road but this raw client has touched: no CLI driver's log
+        // turned focus emulation on for it.
+        const created = await client.send("Target.createTarget", {
+          url: `${base}/frames?raw`,
+        });
+        await still("CDP Target.createTarget");
+        await waitFor("the new tab is attached", () =>
+          client.events.some(
+            (one) =>
+              one.method === "Target.attachedToTarget" &&
+              one.params.targetInfo.targetId === created.result.targetId,
+          ),
+        );
+        const raw = client.events.find(
+          (one) =>
+            one.method === "Target.attachedToTarget" &&
+            one.params.targetInfo.targetId === created.result.targetId,
+        ).params.sessionId;
+        // The page itself asks: `window.focus()`, a popup.
+        await own.activeTab().contents.executeJavaScript("window.focus(); 1");
+        await still("the page's window.focus()");
+        await own
+          .activeTab()
+          .contents.executeJavaScript(`window.open("/later"); 1`, true);
+        await still("a popup");
+
+        // In the page: focused, visible, its frames running — over a raw
+        // client, which turns on no focus emulation of its own.
+        const evaluate = async (expression) =>
+          (
+            await client.send(
+              "Runtime.evaluate",
+              { expression, returnByValue: true },
+              raw,
+            )
+          ).result.result.value;
+        await waitFor(
+          "the raw tab's page is there",
+          async () =>
+            (await evaluate("document.getElementById('n') !== null")) === true,
+        );
+        assert.equal(
+          await evaluate("document.hasFocus()"),
+          true,
+          "document.hasFocus()",
+        );
+        assert.equal(await evaluate("document.visibilityState"), "visible");
+        const before = Number(
+          await evaluate("document.getElementById('n').textContent"),
+        );
+        await sleep(500);
+        const after = Number(
+          await evaluate("document.getElementById('n').textContent"),
+        );
+        assert.ok(
+          after > before + 5,
+          `requestAnimationFrame runs (${String(before)} → ${String(after)})`,
+        );
+        await still("reading the page");
+      } finally {
+        client.close();
+      }
+      assert.deepEqual(
+        raised,
+        [],
+        "nothing raised a window while another had the focus",
+      );
+
+      // The person comes to DevHub: now the cursor's window may be shown.
+      ui.focus();
+      await waitFor("DevHub's window has the focus", () => ui.isFocused());
+      await run(agent, ["tabs", "select", "0"]);
+      const again = (await run(agent, ["snapshot"])).message;
+      await run(agent, ["click", "--ref", refOf(again, "button", "Go")]);
+      await sleep(150);
+      assert.equal(
+        own.cursor.view?.isVisible(),
+        true,
+        "shown once DevHub is in front",
+      );
+    } finally {
+      for (const undo of restore) undo();
+      ownEndpoint.close();
+      for (const tab of own.tabs()) own.closeTab(tab.id);
+      agent.dispose();
+      other.destroy();
+    }
+  });
+
   endpoint.close();
   ui.destroy();
-  rmSync(scratch, { recursive: true, force: true });
   console.log(failed === 0 ? "# all passed" : `# ${String(failed)} failed`);
   app.exit(failed === 0 ? 0 : 1);
 }

@@ -1,0 +1,854 @@
+/**
+ * The Editor page's half of the extension hosts' mesh
+ * (`docs/editor-extensions.md`, "Hosts and the one RPC"; X4).
+ *
+ * - **Ends.** Each of the page's ports, to the UI host or to one of its
+ *   Workspace's hosts (by its roles), comes with a generation; a newer one
+ *   replaces the page's end for that peer, and an older one is closed
+ *   unused. On each new end the page asks `lsp/servers`: which servers the
+ *   host runs for it, and the languages each takes.
+ * - **Documents.** The controller says which buffers may be sent (a file's
+ *   buffer, read, not in Monaco's large-file mode: never a `list` or `page`
+ *   buffer, nor an untitled one) whenever it changes (`documents`). Each is
+ *   opened in every host with a server that takes its language, whole, and
+ *   then followed by its `ContentChange`s as they come, in order, under the
+ *   page's own version (one count per buffer, growing while it is open
+ *   anywhere). A file read again into a new model is the whole text again;
+ *   a new language or a new name closes it and opens it again; a host whose
+ *   servers change is given what it now takes, and loses what it does not.
+ * - **Features.** `lsp/provides` says, per document, what each server
+ *   provides; `lsp/diagnostics` its diagnostics. A request goes to every
+ *   server that provides the feature, the Workspace's hosts first and the UI
+ *   host after, and their answers are merged (`MERGE`).
+ * - **Drops.** A host's state comes from main (`ExtensionHostStateWire`). A
+ *   `disconnected` one is asked for again (`reconnect`) at the next request
+ *   or the next document to open, once per drop; its new end then opens
+ *   every document it takes again.
+ *
+ * Pure: no Monaco and no bridge. The controller gives it the documents and
+ * the ports; `languageFeatures.ts` makes the core's port of it.
+ */
+
+import type { ContentChange, Disposable } from "../core/buffer";
+import { sortDiagnostics } from "../core/languageFeatures";
+import type {
+  Answer,
+  CodeAction,
+  Completion,
+  Diagnostic,
+  Feature,
+  Hover,
+  Pending,
+  RequestAt,
+  RequestFeature,
+  TriggeredFeature,
+} from "../core/languageFeatures";
+import {
+  describePeer,
+  LSP_FEATURE_METHODS,
+  RpcPeer,
+  type DocFile,
+  type DocTextChange,
+  type ExtensionHostEndWire,
+  type ExtensionHostStateWire,
+  type JsonValue,
+  type LspDiagnostic,
+  type LspApplied,
+  type LspApplyEdit,
+  type LspAsk,
+  type LspFeature,
+  type LspTriggers,
+  type LspInfo,
+  type LspMessage,
+  type LspProgress,
+  type LspServerInfo,
+  type LspShowDocument,
+  type RpcChannel,
+} from "../../ipc/extensionHost";
+
+/**
+ * A page's `MessagePort` as a channel. Chromium says a port's end with its
+ * `close` event, when the other end is closed or its process is gone.
+ */
+export function channelOfMessagePort(port: MessagePort): RpcChannel {
+  return {
+    post: (message) => {
+      port.postMessage(message);
+    },
+    listen(onMessage, onClose) {
+      port.addEventListener("message", (event) => {
+        onMessage(event.data);
+      });
+      port.addEventListener("close", onClose);
+      port.start();
+    },
+    close: () => {
+      port.close();
+    },
+  };
+}
+
+// The wire's feature list is the core's, one fact in two languages: each
+// side must name every one of the other's.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const FEATURES_MATCH: Same<LspFeature, Feature> = true;
+void FEATURES_MATCH;
+
+/** What a document's text is: the buffer's model, as the core reads it. */
+export interface HostDocSource {
+  getValue(): string;
+  getEOL(): "\n" | "\r\n";
+  onDidChangeContent(listener: (change: ContentChange) => void): Disposable;
+}
+
+/** A buffer the hosts may be sent. */
+export interface HostDocument {
+  /** Its buffer number. */
+  readonly doc: number;
+  readonly file: DocFile;
+  /** Monaco's language id. */
+  readonly language: string;
+  /** Its model: a new one (a file read again) is the whole text again. */
+  readonly source: HostDocSource;
+}
+
+export interface PageHostsOptions {
+  /** The page's next request after a drop (`reconnectExtensionHosts`). */
+  reconnect(): void;
+  /** Something a host sent that the page cannot take: said, never dropped. */
+  anomaly(text: string): void;
+  /** Servers, states, what is provided or diagnosed changed: draw again. */
+  changed(): void;
+  /** Milliseconds a request may wait at most (the core's deadlines are shorter). */
+  readonly requestTimeoutMs?: number;
+  /** Each new end to the UI host, for the extension pages' messages (XT6). */
+  ui(rpc: RpcPeer): void;
+  /** What a server asks of the client, carried out by the page (LS1). */
+  readonly servers: PageServerPorts;
+}
+
+/** A server's messages and requests to the client, as the page carries them out. */
+export interface PageServerPorts {
+  /** `window/showMessage`. */
+  message(message: LspMessage): void;
+  /** `window/showMessageRequest`: the action chosen, or `null`. */
+  ask(ask: LspAsk): Promise<number | null>;
+  /** `window/showDocument`: whether it was shown. */
+  showDocument(show: LspShowDocument): Promise<boolean>;
+  /** `workspace/applyEdit`: the edit applier (LS6). */
+  applyEdit(edit: LspApplyEdit): Promise<LspApplied>;
+}
+
+/**
+ * How the answers of several servers are one: `concat`, every server's in
+ * order; `hover`, the texts one after another; `completion`, every item,
+ * incomplete if any is; `first`, only the first server is asked (two
+ * formatters, two renames or two outlines are not one).
+ */
+export const MERGE: Readonly<
+  Record<RequestFeature, "concat" | "hover" | "completion" | "first">
+> = {
+  definition: "concat",
+  declaration: "concat",
+  typeDefinition: "concat",
+  implementation: "concat",
+  references: "concat",
+  codeAction: "concat",
+  executeCommand: "first",
+  hover: "hover",
+  completion: "completion",
+  signatureHelp: "first",
+  rename: "first",
+  prepareRename: "first",
+  rangeFormatting: "first",
+  formatting: "first",
+  documentSymbol: "first",
+  semanticTokens: "first",
+};
+
+/** Between two hovers' texts. */
+export const HOVER_SEPARATOR = "\n\n---\n\n";
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+
+/** A peer's key: `ui`, or a host's roles (`machine+toolchain`). */
+function keyOf(roles: readonly string[]): string {
+  return roles.join("+");
+}
+
+interface Connection {
+  readonly key: string;
+  readonly generation: number;
+  readonly ui: boolean;
+  readonly rpc: RpcPeer;
+  /** Its servers, once it has said them. */
+  servers: readonly LspServerInfo[] | undefined;
+  /** Each server's work in progress (`$/progress`), by token. */
+  readonly progress: Map<string, Map<string, LspProgress>>;
+  /** The documents open in it: each buffer's id for this open. */
+  readonly open: Map<number, number>;
+  /** The buffer of each open id. */
+  readonly byId: Map<number, number>;
+  /** The next open's id: every id below it was given out on this port. */
+  nextId: number;
+  /** Per document, per server, what it provides. */
+  readonly provides: Map<number, Map<string, ReadonlySet<Feature>>>;
+  /** Per document, per server, its trigger characters (`lsp/provides`). */
+  readonly triggers: Map<number, Map<string, LspTriggers>>;
+  /** Per document, per server, its diagnostics. */
+  readonly diagnostics: Map<number, Map<string, readonly LspDiagnostic[]>>;
+}
+
+interface Tracked {
+  doc: HostDocument;
+  version: number;
+  eol: "\n" | "\r\n";
+  subscription: Disposable;
+}
+
+/** One server's state for the status bar, and where it runs. */
+export interface ServerStatus {
+  readonly name: string;
+  readonly state: LspServerInfo["state"];
+  readonly message?: string;
+  /** Its work in progress, the newest: `indexing 40%`. */
+  readonly progress?: string;
+  /** `the UI host`, `the machine+toolchain host`. */
+  readonly host: string;
+}
+
+/** The status bar's items of the hosts (`StatusBar.servers`, `.hosts`). */
+export interface HostsStatus {
+  readonly servers?: {
+    readonly label: string;
+    readonly detail: string;
+    readonly failed: boolean;
+  };
+  readonly hosts?: { readonly label: string; readonly detail: string };
+}
+
+export class PageHosts {
+  readonly #options: PageHostsOptions;
+  readonly #connections = new Map<string, Connection>();
+  /** The newest generation seen per peer, a used end or not. */
+  readonly #generations = new Map<string, number>();
+  readonly #states = new Map<string, ExtensionHostStateWire>();
+  /** The disconnected hosts asked for again since they dropped. */
+  readonly #asked = new Set<string>();
+  readonly #tracked = new Map<number, Tracked>();
+  #nextToken = 1;
+
+  constructor(options: PageHostsOptions) {
+    this.#options = options;
+  }
+
+  // ---- ends and states -------------------------------------------------------------
+
+  /** One of the page's ends, as main handed it. */
+  connect(end: ExtensionHostEndWire, channel: RpcChannel): void {
+    const ui = end.peer.kind === "ui";
+    const key = end.peer.kind === "ui" ? "ui" : keyOf(end.peer.roles);
+    const newest = this.#generations.get(key);
+    if (newest !== undefined && newest >= end.generation) {
+      // Crossed a newer end on the way: never used.
+      channel.close();
+      return;
+    }
+    this.#generations.set(key, end.generation);
+    const old = this.#connections.get(key);
+    if (old !== undefined) this.#drop(old);
+    const name = describePeer(
+      end.peer.kind === "ui"
+        ? { kind: "ui" }
+        : { kind: "host", workspace: "this Workspace", roles: end.peer.roles },
+    );
+    const rpc = new RpcPeer(channel, {
+      name,
+      anomaly: (text) => this.#options.anomaly(text),
+      timeoutMs: this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+    });
+    const connection: Connection = {
+      key,
+      generation: end.generation,
+      ui,
+      rpc,
+      servers: undefined,
+      progress: new Map(),
+      open: new Map(),
+      byId: new Map(),
+      nextId: 1,
+      provides: new Map(),
+      triggers: new Map(),
+      diagnostics: new Map(),
+    };
+    this.#connections.set(key, connection);
+    if (ui) this.#options.ui(rpc);
+    rpc.onClose(() => {
+      if (this.#connections.get(key) !== connection) return;
+      this.#connections.delete(key);
+      this.#options.changed();
+    });
+    rpc.on("lsp/serversChanged", ({ servers }) => {
+      this.#servers(connection, servers);
+    });
+    const ports = this.#options.servers;
+    rpc.on("lsp/message", (message) => {
+      ports.message(message);
+    });
+    rpc.on("lsp/progress", (progress) => {
+      // A server's work in progress is its status item's, until it ends.
+      const byToken = connection.progress.get(progress.server) ?? new Map();
+      if (progress.done) byToken.delete(progress.token);
+      else byToken.set(progress.token, progress);
+      if (byToken.size === 0) connection.progress.delete(progress.server);
+      else connection.progress.set(progress.server, byToken);
+      this.#options.changed();
+    });
+    rpc.handle("lsp/ask", async (ask) => ({ choice: await ports.ask(ask) }));
+    rpc.handle("lsp/showDocument", async (show) => ({
+      success: await ports.showDocument(show),
+    }));
+    rpc.handle("lsp/applyEdit", (edit) => ports.applyEdit(edit));
+    rpc.on("lsp/provides", ({ doc: id, servers }) => {
+      const doc = this.#bufferOf(connection, id, name);
+      if (doc === undefined) return;
+      connection.provides.set(
+        doc,
+        new Map(servers.map((one) => [one.name, new Set(one.features)])),
+      );
+      connection.triggers.set(
+        doc,
+        new Map(servers.map((one) => [one.name, one.triggers ?? {}])),
+      );
+      this.#options.changed();
+    });
+    rpc.on("lsp/diagnostics", ({ doc: id, server, diagnostics }) => {
+      const doc = this.#bufferOf(connection, id, name);
+      if (doc === undefined) return;
+      let byServer = connection.diagnostics.get(doc);
+      if (byServer === undefined) {
+        byServer = new Map();
+        connection.diagnostics.set(doc, byServer);
+      }
+      byServer.set(server, diagnostics);
+      this.#options.changed();
+    });
+    rpc.request("lsp/servers", null).then(
+      ({ servers }) => {
+        this.#servers(connection, servers);
+      },
+      (failure: unknown) => {
+        // A port replaced or closed meanwhile is no fault of the host's.
+        if (rpc.closed) return;
+        this.#options.anomaly(
+          `${name} did not say its language servers: ${failure instanceof Error ? failure.message : String(failure)}`,
+        );
+      },
+    );
+  }
+
+  /** A host's state, as main says it. */
+  state(state: ExtensionHostStateWire): void {
+    const key = keyOf(state.roles);
+    this.#states.set(key, state);
+    if (state.state !== "disconnected") this.#asked.delete(key);
+    this.#options.changed();
+  }
+
+  // ---- documents --------------------------------------------------------------------
+
+  /** The buffers the hosts may be sent now, all of them. */
+  documents(docs: readonly HostDocument[]): void {
+    const now = new Map(docs.map((doc) => [doc.doc, doc]));
+    for (const [number, tracked] of this.#tracked) {
+      if (!now.has(number)) this.#untrack(tracked);
+    }
+    let opened = false;
+    for (const doc of docs) {
+      const tracked = this.#tracked.get(doc.doc);
+      if (tracked === undefined) {
+        this.#track(doc);
+        opened = true;
+        continue;
+      }
+      if (
+        tracked.doc.language !== doc.language ||
+        tracked.doc.file.on !== doc.file.on ||
+        tracked.doc.file.path !== doc.file.path
+      ) {
+        for (const connection of this.#connections.values())
+          this.#close(connection, doc.doc);
+        tracked.doc = doc;
+        this.#follow(tracked);
+        tracked.version += 1;
+        this.#openWherever(tracked);
+        opened = true;
+      } else if (tracked.doc.source !== doc.source) {
+        tracked.doc = doc;
+        this.#follow(tracked);
+        this.#changed(tracked, [{ text: doc.source.getValue() }]);
+      }
+    }
+    if (opened) this.#reconnectIfDropped();
+  }
+
+  /** Buffer `doc` was written (`didSave`). */
+  saved(doc: number): void {
+    for (const connection of this.#connections.values()) {
+      const id = connection.open.get(doc);
+      if (id !== undefined) connection.rpc.notify("doc/save", { doc: id });
+    }
+  }
+
+  /** The version the hosts have of buffer `doc`, if it is sent. */
+  version(doc: number): number | undefined {
+    return this.#tracked.get(doc)?.version;
+  }
+
+  // ---- features ---------------------------------------------------------------------
+
+  provides(doc: number, feature: Feature): boolean {
+    return this.#providers(doc, feature).length > 0;
+  }
+
+  /**
+   * The trigger characters of every server that provides `feature` for
+   * `doc`, together (`LanguageFeatures.triggerCharacters`).
+   */
+  triggerCharacters(doc: number, feature: TriggeredFeature): readonly string[] {
+    const all = new Set<string>();
+    for (const { connection, server } of this.#providers(doc, feature)) {
+      for (const one of connection.triggers.get(doc)?.get(server)?.[feature] ??
+        [])
+        all.add(one);
+    }
+    return [...all];
+  }
+
+  /** Every server's diagnostics of `doc`, sorted by where they start. */
+  diagnostics(doc: number): readonly Diagnostic[] {
+    const all: Diagnostic[] = [];
+    for (const connection of this.#ordered()) {
+      for (const list of connection.diagnostics.get(doc)?.values() ?? [])
+        all.push(...list);
+    }
+    return sortDiagnostics(all);
+  }
+
+  // ---- :lsp (LS1) --------------------------------------------------------------------
+
+  /** `:lsp info`: every host's servers, by the host's name (`ui`, `machine+toolchain`). */
+  async info(): Promise<readonly { host: string; info: LspInfo }[]> {
+    this.#reconnectIfDropped();
+    return Promise.all(
+      [...this.#connections.values()].map(async (connection) => ({
+        host: connection.key,
+        info: await connection.rpc.request("lsp/info", null),
+      })),
+    );
+  }
+
+  /** `:lsp restart`, `:lsp stop`: on every host that has the server (all of them for `null`). */
+  async act(
+    method: "lsp/restart" | "lsp/stop",
+    server: string | null,
+  ): Promise<readonly string[]> {
+    const hosts = this.#hostsOf(server);
+    const done = await Promise.all(
+      hosts.map((connection) => connection.rpc.request(method, { server })),
+    );
+    return [...new Set(done.flatMap((one) => one.servers))];
+  }
+
+  /** `:lsp log`: the server's log on each host that has it, one after another. */
+  async log(server: string): Promise<string> {
+    const hosts = this.#hostsOf(server);
+    const logs = await Promise.all(
+      hosts.map(async (connection) => ({
+        host: connection.key,
+        text: (await connection.rpc.request("lsp/log", { server })).text,
+      })),
+    );
+    return logs.length === 1
+      ? logs[0]!.text
+      : logs.map((one) => `# ${one.host}\n${one.text}`).join("\n");
+  }
+
+  /** The hosts whose servers include `server` (every host for `null`); none is an error. */
+  #hostsOf(server: string | null): Connection[] {
+    const hosts = [...this.#connections.values()].filter(
+      (connection) =>
+        server === null ||
+        (connection.servers ?? []).some((one) => one.name === server),
+    );
+    if (server !== null && hosts.length === 0)
+      throw new Error(`no language server is named ${server} here`);
+    return hosts;
+  }
+
+  /**
+   * Ask the servers that provide `feature` for `doc` (`provides` first).
+   * With several, the answers are merged; the request fails only if every
+   * server's does, with the first one's error.
+   */
+  request<F extends RequestFeature>(
+    doc: number,
+    feature: F,
+    at: RequestAt<F>,
+  ): Pending<Answer<F>> {
+    this.#reconnectIfDropped();
+    let providers = this.#providers(doc, feature);
+    if (providers.length === 0)
+      throw new Error(`page hosts: no server provides ${feature} here`);
+    // A command goes back to the server that offered it.
+    if (feature === "executeCommand") {
+      const server = (at as RequestAt<"executeCommand">).server;
+      providers = providers.filter((one) => one.server === server);
+      if (providers.length === 0)
+        throw new Error(`page hosts: ${server} does not serve this buffer`);
+    }
+    if (MERGE[feature] === "first") providers = providers.slice(0, 1);
+    const asked = providers.map(({ connection, server, id }) => {
+      const token = this.#nextToken++;
+      return {
+        connection,
+        token,
+        answer: connection.rpc.request("lsp/request", {
+          doc: id,
+          server,
+          feature,
+          at: at as unknown as JsonValue,
+          token,
+        }),
+      };
+    });
+    let cancelled = false;
+    let cancel!: (error: Error) => void;
+    const stopped = new Promise<never>((_, reject) => {
+      cancel = reject;
+    });
+    const merged = Promise.allSettled(asked.map((one) => one.answer)).then(
+      (results) => {
+        const answers: JsonValue[] = [];
+        let failure: unknown;
+        results.forEach((result, i) => {
+          if (result.status !== "fulfilled") failure ??= result.reason;
+          else if (feature === "codeAction")
+            // Each action says who offered it: its command goes back there.
+            answers.push(
+              (result.value as unknown as CodeAction[]).map((one) => ({
+                ...one,
+                server: providers[i].server,
+              })) as unknown as JsonValue,
+            );
+          else answers.push(result.value);
+        });
+        if (answers.length === 0) throw failure;
+        return merge(feature, answers) as Answer<F>;
+      },
+    );
+    // A late answer after a cancel is nobody's: it is ignored.
+    merged.catch(() => undefined);
+    return {
+      server: providers.map((one) => one.server).join(", "),
+      what: LSP_FEATURE_METHODS[feature],
+      settled: Promise.race([merged, stopped]),
+      cancel: () => {
+        if (cancelled) return;
+        cancelled = true;
+        for (const one of asked)
+          one.connection.rpc.notify("lsp/cancel", { token: one.token });
+        cancel(new Error("cancelled"));
+      },
+    };
+  }
+
+  // ---- the status bar ---------------------------------------------------------------
+
+  /** The servers that take `language`, in every host the page holds. */
+  servers(language: string): readonly ServerStatus[] {
+    const found: ServerStatus[] = [];
+    for (const connection of this.#ordered()) {
+      for (const server of connection.servers ?? []) {
+        if (!takes(server, language)) continue;
+        const work = [
+          ...(connection.progress.get(server.name)?.values() ?? []),
+        ].at(-1);
+        found.push({
+          name: server.name,
+          state: server.state,
+          ...(server.message === undefined ? {} : { message: server.message }),
+          ...(work === undefined ? {} : { progress: progressText(work) }),
+          host: describePeer(
+            connection.ui
+              ? { kind: "ui" }
+              : {
+                  kind: "host",
+                  workspace: "this Workspace",
+                  roles: connection.key.split("+") as never,
+                },
+          ),
+        });
+      }
+    }
+    return found;
+  }
+
+  /** The status bar's items for a buffer of `language`. */
+  status(language: string): HostsStatus {
+    const servers = this.servers(language);
+    const lost = [...this.#states.values()].filter(
+      (one) => one.state === "disconnected" || one.state === "down",
+    );
+    return {
+      ...(servers.length === 0
+        ? {}
+        : {
+            servers: {
+              label: servers
+                .map((one) =>
+                  one.state !== "running"
+                    ? `${one.name}: ${one.state}`
+                    : one.progress === undefined
+                      ? one.name
+                      : `${one.name}: ${one.progress}`,
+                )
+                .join(", "),
+              detail: servers
+                .map(
+                  (one) =>
+                    `${one.name} (${one.state}, in ${one.host})${one.message === undefined ? "" : `: ${one.message}`}`,
+                )
+                .join("\n"),
+              failed: servers.some((one) => one.state === "failed"),
+            },
+          }),
+      ...(lost.length === 0
+        ? {}
+        : {
+            hosts: {
+              label: lost.some((one) => one.state === "down")
+                ? "Extension host down"
+                : "Extension host disconnected",
+              detail: lost
+                .map(
+                  (one) =>
+                    `The ${keyOf(one.roles)} host is ${one.state}${one.message === undefined ? "" : `: ${one.message}`}.${one.state === "disconnected" ? " It starts again at the next request." : ""}`,
+                )
+                .join("\n"),
+            },
+          }),
+    };
+  }
+
+  // ---- inside -----------------------------------------------------------------------
+
+  /** The Workspace's hosts first, the UI host last. */
+  #ordered(): Connection[] {
+    return [...this.#connections.values()].sort(
+      (a, b) => Number(a.ui) - Number(b.ui),
+    );
+  }
+
+  #providers(
+    doc: number,
+    feature: Feature,
+  ): { connection: Connection; server: string; id: number }[] {
+    const found: { connection: Connection; server: string; id: number }[] = [];
+    for (const connection of this.#ordered()) {
+      const id = connection.open.get(doc);
+      if (connection.rpc.closed || id === undefined) continue;
+      for (const [server, features] of connection.provides.get(doc) ?? []) {
+        if (features.has(feature)) found.push({ connection, server, id });
+      }
+    }
+    return found;
+  }
+
+  #servers(connection: Connection, servers: readonly LspServerInfo[]): void {
+    if (this.#connections.get(connection.key) !== connection) return;
+    connection.servers = servers;
+    for (const tracked of this.#tracked.values()) {
+      const want = this.#wants(connection, tracked.doc);
+      const open = connection.open.has(tracked.doc.doc);
+      if (want && !open) this.#open(connection, tracked);
+      else if (!want && open) this.#close(connection, tracked.doc.doc);
+    }
+    this.#options.changed();
+  }
+
+  #wants(connection: Connection, doc: HostDocument): boolean {
+    return (connection.servers ?? []).some((server) =>
+      takes(server, doc.language),
+    );
+  }
+
+  #track(doc: HostDocument): void {
+    const tracked: Tracked = {
+      doc,
+      version: 1,
+      eol: doc.source.getEOL(),
+      subscription: { dispose: () => undefined },
+    };
+    this.#tracked.set(doc.doc, tracked);
+    this.#follow(tracked);
+    this.#openWherever(tracked);
+  }
+
+  #untrack(tracked: Tracked): void {
+    tracked.subscription.dispose();
+    this.#tracked.delete(tracked.doc.doc);
+    for (const connection of this.#connections.values())
+      this.#close(connection, tracked.doc.doc);
+  }
+
+  /** Hear the document's model, and only its current one. */
+  #follow(tracked: Tracked): void {
+    tracked.subscription.dispose();
+    const source = tracked.doc.source;
+    tracked.eol = source.getEOL();
+    tracked.subscription = source.onDidChangeContent((change) => {
+      if (this.#tracked.get(tracked.doc.doc) !== tracked) return;
+      if (tracked.doc.source !== source) return;
+      if (change.eol !== tracked.eol) {
+        // The line ends changed (`:set ff`): every line did.
+        tracked.eol = change.eol;
+        this.#changed(tracked, [{ text: source.getValue() }]);
+        return;
+      }
+      this.#changed(
+        tracked,
+        change.changes.map((one) => ({ range: one.range, text: one.text })),
+      );
+    });
+  }
+
+  #changed(tracked: Tracked, changes: readonly DocTextChange[]): void {
+    tracked.version += 1;
+    for (const connection of this.#connections.values()) {
+      const id = connection.open.get(tracked.doc.doc);
+      if (id === undefined) continue;
+      connection.rpc.notify("doc/change", {
+        doc: id,
+        version: tracked.version,
+        changes,
+      });
+    }
+  }
+
+  #openWherever(tracked: Tracked): void {
+    for (const connection of this.#connections.values()) {
+      if (this.#wants(connection, tracked.doc)) this.#open(connection, tracked);
+    }
+  }
+
+  #open(connection: Connection, tracked: Tracked): void {
+    if (connection.rpc.closed) return;
+    const { doc, file, language, source } = tracked.doc;
+    const id = connection.nextId++;
+    connection.open.set(doc, id);
+    connection.byId.set(id, doc);
+    connection.rpc.notify("doc/open", {
+      doc: id,
+      file,
+      language,
+      version: tracked.version,
+      text: source.getValue(),
+      eol: tracked.eol,
+    });
+  }
+
+  #close(connection: Connection, doc: number): void {
+    const id = connection.open.get(doc);
+    if (id === undefined) return;
+    connection.open.delete(doc);
+    connection.byId.delete(id);
+    connection.provides.delete(doc);
+    connection.triggers.delete(doc);
+    connection.diagnostics.delete(doc);
+    connection.rpc.notify("doc/close", { doc: id });
+    this.#options.changed();
+  }
+
+  /**
+   * The buffer a host's message names by its open id. One for an open that
+   * has closed since crossed the `doc/close` (a server's last, empty
+   * diagnostics): dropped, as a frame that crossed its port's end is. One
+   * never given out is an anomaly.
+   */
+  #bufferOf(
+    connection: Connection,
+    id: number,
+    name: string,
+  ): number | undefined {
+    const doc = connection.byId.get(id);
+    if (doc !== undefined) return doc;
+    if (!(Number.isInteger(id) && id >= 1 && id < connection.nextId)) {
+      this.#options.anomaly(
+        `${name} named document ${String(id)}, which the page never opened there`,
+      );
+    }
+    return undefined;
+  }
+
+  #drop(connection: Connection): void {
+    this.#connections.delete(connection.key);
+    connection.rpc.close();
+    this.#options.changed();
+  }
+
+  /** A `disconnected` host is asked for again, once per drop. */
+  #reconnectIfDropped(): void {
+    let ask = false;
+    for (const [key, state] of this.#states) {
+      if (state.state !== "disconnected" || this.#asked.has(key)) continue;
+      this.#asked.add(key);
+      ask = true;
+    }
+    if (ask) this.#options.reconnect();
+  }
+}
+
+function takes(server: LspServerInfo, language: string): boolean {
+  return server.languages.some((one) => one === "*" || one === language);
+}
+
+function merge(
+  feature: RequestFeature,
+  answers: readonly JsonValue[],
+): unknown {
+  switch (MERGE[feature]) {
+    case "first":
+      return answers[0];
+    case "concat":
+      return answers.flatMap((one) => one as readonly JsonValue[]);
+    case "hover": {
+      const hovers = answers.filter(
+        (one) => one !== null,
+      ) as unknown as Hover[];
+      if (hovers.length === 0) return null;
+      return {
+        markdown: hovers.map((one) => one.markdown).join(HOVER_SEPARATOR),
+        ...(hovers[0].range === undefined ? {} : { range: hovers[0].range }),
+      } satisfies Hover;
+    }
+    case "completion": {
+      const lists = answers as unknown as Completion[];
+      return {
+        items: lists.flatMap((one) => one.items),
+        incomplete: lists.some((one) => one.incomplete),
+      } satisfies Completion;
+    }
+  }
+}
+
+/** `$/progress` as the status item says it: `Indexing: 12/40 40%`. */
+function progressText(progress: LspProgress): string {
+  return [
+    progress.title,
+    progress.message === undefined ? "" : `: ${progress.message}`,
+    progress.percentage === undefined
+      ? ""
+      : ` ${String(Math.round(progress.percentage))}%`,
+  ].join("");
+}

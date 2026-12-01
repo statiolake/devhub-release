@@ -313,21 +313,29 @@ body {
   color: var(--secondary);
 }
 
-.browser-new {
+/* New tab: one split button, [+] and the chevron for the other kinds,
+   drawn as one control — the halves touch, and only the outer corners are
+   round. */
+.browser-new-split {
+  display: inline-flex;
+  flex: none;
   align-self: center;
 }
 
-/* The full-session switch: a word, not an icon; lit while it is on. */
-.browser-new.browser-full {
-  width: auto;
-  padding: 0 var(--space-2);
-  font-size: 11px;
-  white-space: nowrap;
+.browser-new-split .browser-new:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
-.browser-new.browser-full[aria-pressed="true"] {
-  background: var(--wash-strong);
-  color: var(--primary);
+.browser-new-split .browser-new-more {
+  width: 16px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.browser-new-more svg {
+  width: 12px;
+  height: 12px;
 }
 
 .browser-icon {
@@ -1011,4 +1019,21 @@ body {
 .browser-problem code {
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+/* An extension's side page (XT6, `editor/page/extensionPage/page.css`):
+   drawn under the strip from the tokens. */
+.side-page {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.side-page .devhub-extension-page {
+  --devhub-page-bg: var(--surface);
+  --devhub-page-fg: var(--primary);
+  --devhub-page-dim: var(--secondary);
+  --devhub-page-accent: var(--accent);
+  --devhub-page-danger: var(--danger);
+  --devhub-page-warning: var(--waiting);
 }

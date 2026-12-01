@@ -29,6 +29,10 @@ import { on, pageBridge } from "./bridge.js";
 import { voiceSetupApi } from "./voice.js";
 import type { RuntimeId } from "../model/domain.js";
 import {
+	EXTENSION_CHANNELS,
+	type ExtensionStatusWire,
+} from "../ipc/extensions.js";
+import {
 	TRUST_CHANNELS,
 	type TrustFolderListingWire,
 	type TrustGrantWire,
@@ -116,6 +120,18 @@ const devhubSettings: SettingsApi = {
 			ipcRenderer.invoke(TRUST_CHANNELS.trustParent, machine, path) as Promise<
 				readonly TrustGrantWire[]
 			>,
+	},
+	extensions: {
+		status: (refresh: boolean) =>
+			ipcRenderer.invoke(EXTENSION_CHANNELS.status, refresh) as Promise<
+				readonly ExtensionStatusWire[]
+			>,
+		install: (repository: string, tag: string) =>
+			ipcRenderer.invoke(
+				EXTENSION_CHANNELS.install,
+				repository,
+				tag,
+			) as Promise<readonly ExtensionStatusWire[]>,
 	},
 	web: {
 		status: () =>

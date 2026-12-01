@@ -5,13 +5,14 @@ import { addList, deleteBuffers, noteCursors, setModified } from "./buffers";
 import {
   bufferName,
   bufferOf,
+  currentWindow,
   emptySession,
   type Session,
   type Step,
 } from "./model";
-import { openPath } from "./open";
+import { openPage, openPath } from "./open";
 import { parseSession, serializeSession } from "./persist";
-import { splitWindow } from "./windows";
+import { goToWindow, splitWindow } from "./windows";
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();
@@ -163,5 +164,52 @@ describe("a list buffer (P2's result list)", () => {
     const r = parseSession(JSON.stringify(raw), "/work").session;
     expect(r.buffers.has(buffer)).toBe(false);
     expect([...r.windows.values()].map((w) => w.buffer)).not.toContain(buffer);
+  });
+});
+
+describe("an extension's page buffer (XT6)", () => {
+  it("is opened at the far left once, and kept across a restart with its extension and title", () => {
+    let s = must(openPath(emptySession("/work").session, { path: "a" }));
+    s = must(openPage(s, { extension: "me/pager", title: "Pager" }));
+    const page = bufferOf(s, currentWindow(s).buffer);
+    expect(page.kind).toBe("page");
+    expect(page.readOnly).toBe(true);
+    expect(bufferName(s, page)).toBe("Pager");
+    const layout = s.tabPages[s.currentTab]!.layout;
+    expect(layout.kind === "row" && layout.children[0]!.node).toEqual({
+      kind: "window",
+      window: currentWindow(s).id,
+    });
+    // Again: the same buffer, its window gone to, no other split.
+    const again = must(
+      openPage(must(goToWindow(s, 1)), {
+        extension: "me/pager",
+        title: "Pager",
+      }),
+    );
+    expect(again.windows.size).toBe(s.windows.size);
+    expect(currentWindow(again).buffer).toBe(page.number);
+
+    const r = parseSession(serializeSession(s), "/work").session;
+    expect(bufferOf(r, page.number)).toMatchObject({
+      kind: "page",
+      page: { extension: "me/pager", title: "Pager" },
+      readOnly: true,
+    });
+  });
+
+  it("drops a stored page buffer that does not say whose it is", () => {
+    const s = must(
+      openPage(emptySession("/work").session, {
+        extension: "me/pager",
+        title: "Pager",
+      }),
+    );
+    const stored = JSON.parse(serializeSession(s)) as {
+      buffers: { kind: string; page?: unknown }[];
+    };
+    for (const b of stored.buffers) if (b.kind === "page") delete b.page;
+    const r = parseSession(JSON.stringify(stored), "/work").session;
+    expect([...r.buffers.values()].some((b) => b.kind === "page")).toBe(false);
   });
 });

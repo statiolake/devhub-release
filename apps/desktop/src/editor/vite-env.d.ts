@@ -17,3 +17,6 @@ declare module "monaco-editor/editor/standalone/browser/standaloneServices.js" {
 declare module "monaco-editor/editor/common/languages/languageConfigurationRegistry.js" {
   export const ILanguageConfigurationService: unknown;
 }
+declare module "monaco-editor/editor/contrib/suggest/browser/suggestController.js" {
+  export const SuggestController: { get(editor: unknown): unknown };
+}

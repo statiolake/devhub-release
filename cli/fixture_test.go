@@ -51,6 +51,8 @@ func TestRequestFixture(t *testing.T) {
 	copied := "yanked\n"
 	add(Request{Kind: "clipboard", Op: "copy", Text: &copied, Machine: "ssh:box"})
 	add(Request{Kind: "clipboard", Op: "paste"})
+	toolchain, _ := RequestFor(Command{Kind: KindToolchain, Args: []string{"cargo", "test", "--", "-q"}}, "/srv/app", "/home/u", "", caller)
+	add(toolchain)
 	got := bytes.Join(lines, nil)
 	if os.Getenv("DEVHUB_UPDATE_FIXTURE") == "1" {
 		if err := os.WriteFile("testdata/requests.jsonl", got, 0o644); err != nil {

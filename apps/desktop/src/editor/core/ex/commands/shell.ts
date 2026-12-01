@@ -1,10 +1,14 @@
 /**
  * The shell (`docs/editor.md` "The command line"): `:!cmd`, `:{range}!cmd`
- * (a filter), `:r !cmd` and `:[range]w !cmd`, on the Workspace's machine.
+ * (a filter), `:r !cmd` and `:[range]w !cmd`, in the Workspace's toolchain.
  *
  * - **Where it runs**: through `ctx.shell` (`ExShell`), a port; main's
- *   `main/editorHost/shell.ts` runs `sh -c` on the Workspace's `Runtime`,
- *   in its folder, and the tests' fake answers by hand. The command's output
+ *   `main/editorHost/shell.ts` runs `sh -c` in the Workspace's toolchain (its
+ *   container, else its machine), in its folder as the toolchain names it,
+ *   and the tests' fake answers by hand. The modifier `:machine {cmd}`
+ *   (`:machine !ls`, `:machine r !git log -1`, `:machine 1,3!sort`) runs the
+ *   command on the machine instead (`container-workspaces.md`, decision 1);
+ *   before anything else than a shell command it is an error. The command's output
  *   is stdout and stderr as written. The engine waits for the answer
  *   (`Engine.waiting`): keys are dropped, CTRL-C cancels (`:help CTRL-C`).
  *   The answer is applied as one undo step on the text as it is then; if
@@ -35,9 +39,20 @@ import type {
   ExContext,
   Place,
   Placement,
+  ShellPath,
+  ShellRequest,
 } from "../../context";
 import { defineEx, defineState } from "../../registry";
 import { exSpans, type Span } from "../dispatch";
+
+const MACHINE_SHELL_ONLY = "E: :machine takes only a shell command";
+
+/** `:machine` before a command that runs a file, not a shell command: said, and `true`. */
+export function refuseMachine(ctx: ExContext, command: ExCommand): boolean {
+  if (command.machine !== true) return false;
+  ctx.error(MACHINE_SHELL_ONLY);
+  return true;
+}
 
 /** The last `:!` command, as `!` expands it (after its own `!` was; `%` unexpanded). */
 export const lastShell = defineState<string | undefined>({
@@ -134,8 +149,11 @@ export function applyFileModifiers(path: string, mods: string): string {
 export function expandShellPercent(
   cmd: string,
   file: { readonly cwd: string; readonly current?: string },
-): { readonly cmd: string } | { readonly error: string } {
+):
+  | { readonly cmd: string; readonly paths?: readonly ShellPath[] }
+  | { readonly error: string } {
   let out = "";
+  const paths: ShellPath[] = [];
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (c === "\\" && cmd[i + 1] === "%") {
@@ -161,17 +179,20 @@ export function expandShellPercent(
               ? path.slice(cwd.length + 1)
               : path;
       }
+      // An absolute path is the machine's; the toolchain names it its own way.
+      if (path.startsWith("/"))
+        paths.push({ start: out.length, end: out.length + path.length });
       out += path;
       i += mods.length;
       continue;
     }
     out += c;
   }
-  return { cmd: out };
+  return paths.length === 0 ? { cmd: out } : { cmd: out, paths };
 }
 
 /** The command to run, `!` and `%` expanded (and remembered for `!`), or an error said. */
-function prepare(ctx: ExContext, typed: string): string | undefined {
+function prepare(ctx: ExContext, typed: string): Prepared | undefined {
   const banged = expandShellBang(typed, ctx.get(lastShell));
   if ("error" in banged) {
     ctx.error(banged.error);
@@ -186,7 +207,27 @@ function prepare(ctx: ExContext, typed: string): string | undefined {
     return undefined;
   }
   ctx.set(lastShell, banged.cmd);
-  return expanded.cmd;
+  return expanded;
+}
+
+/** What `prepare` made: the command and where `%` put the machine's absolute paths in it. */
+interface Prepared {
+  readonly cmd: string;
+  readonly paths?: readonly ShellPath[];
+}
+
+/** The request for `prepared`, `:machine`'s and with `stdin`. */
+function requestOf(
+  ctx: ExContext,
+  prepared: Prepared,
+  stdin?: string,
+): ShellRequest {
+  return {
+    command: prepared.cmd,
+    ...(stdin === undefined ? {} : { stdin }),
+    ...(ctx.command.machine === true ? { machine: true as const } : {}),
+    ...(prepared.paths === undefined ? {} : { paths: prepared.paths }),
+  };
 }
 
 // ---- text ---------------------------------------------------------------------------
@@ -291,9 +332,14 @@ function primarySpan(ctx: CommandContext, spans: readonly Span[]): number {
   return i < 0 ? 0 : i;
 }
 
-function filter(ctx: ExContext, spans: readonly Span[], cmd: string): void {
+function filter(
+  ctx: ExContext,
+  spans: readonly Span[],
+  prepared: Prepared,
+): void {
+  const cmd = prepared.cmd;
   ctx.shell.run(
-    spans.map((span) => ({ command: cmd, stdin: textOf(ctx, span) })),
+    spans.map((span) => requestOf(ctx, prepared, textOf(ctx, span))),
     (c, results) => {
       const failed = results.find((r) => r.code !== 0);
       if (failed) {
@@ -332,15 +378,17 @@ function offsetBefore(
 export const shell = defineEx({
   name: "!",
   range: true,
+  machine: true,
   args: "required",
   run(ctx, command) {
-    const cmd = prepare(ctx, command.args);
-    if (cmd === undefined) return;
+    const prepared = prepare(ctx, command.args);
+    if (prepared === undefined) return;
     if (command.spans !== undefined) {
-      filter(ctx, command.spans, cmd);
+      filter(ctx, command.spans, prepared);
       return;
     }
-    ctx.shell.run([{ command: cmd }], (c, [result]) => {
+    const cmd = prepared.cmd;
+    ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
       c.output(report(cmd, result));
     });
   },
@@ -376,10 +424,11 @@ export function readFromShell(
   command: ExCommand,
   typed: string,
 ): void {
-  const cmd = prepare(ctx, typed);
-  if (cmd === undefined) return;
+  const prepared = prepare(ctx, typed);
+  if (prepared === undefined) return;
+  const cmd = prepared.cmd;
   const spans = exSpans(ctx, command, ".");
-  ctx.shell.run([{ command: cmd }], (c, [result]) => {
+  ctx.shell.run([requestOf(ctx, prepared)], (c, [result]) => {
     const lines = linesOf(result.output);
     if (lines.length > 0) {
       const eol = c.buffer.getEOL();
@@ -426,12 +475,13 @@ export function writeToShell(
   command: ExCommand,
   typed: string,
 ): void {
-  const cmd = prepare(ctx, typed);
-  if (cmd === undefined) return;
+  const prepared = prepare(ctx, typed);
+  if (prepared === undefined) return;
+  const cmd = prepared.cmd;
   const input = exSpans(ctx, command, "%")
     .map((span) => textOf(ctx, span))
     .join("");
-  ctx.shell.run([{ command: cmd, stdin: input }], (c, [result]) => {
+  ctx.shell.run([requestOf(ctx, prepared, input)], (c, [result]) => {
     c.output(report(cmd, result));
   });
 }

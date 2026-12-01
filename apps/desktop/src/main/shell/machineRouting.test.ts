@@ -53,6 +53,7 @@ import type {
 	TerminalLauncher,
 	TerminalLauncherSpec,
 	ToolProgram,
+	NodeProgram,
 	TmuxProgram,
 	UserTmuxConfig,
 	Watcher,
@@ -143,6 +144,14 @@ class FakeMachine implements Runtime {
 
 	rgProgram(): Promise<ToolProgram> {
 		return Promise.resolve({ kind: "resolved" as const, path: "rg" });
+	}
+
+	nodeProgram(): Promise<NodeProgram> {
+		return Promise.resolve({
+			kind: "resolved" as const,
+			path: "node",
+			environment: {},
+		});
 	}
 
 	tmuxProgram(): Promise<TmuxProgram> {

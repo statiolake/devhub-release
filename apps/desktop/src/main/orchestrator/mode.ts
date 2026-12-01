@@ -15,7 +15,9 @@
  * - **saving** is full with lower concurrency, and nothing else: fewer
  *   handlers at once (`SAVING_FORK_CAP`) and fewer tasks running at once
  *   (`SAVING_MAX_RUNNING`). Every interval, every retry and every delivery
- *   is full's.
+ *   is full's. It cuts new work, never what the master waits on: the
+ *   person's words and a worker's escalation to screen get full's handlers
+ *   (`OrchestratorService.#forkCap`).
  * - **off** holds everything else, and GitHub is not polled but for the
  *   items the open tasks link, every `OFF_LINKED_INTERVAL` (`githubItems.ts`).
  *   One class goes through (`goesWhileOff`): **what the person did** in the

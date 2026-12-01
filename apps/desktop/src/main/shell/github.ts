@@ -931,6 +931,96 @@ export function checkVerdict(state: string): CheckSummary["state"] | undefined {
 	return CHECK_VERDICT[state.toUpperCase()];
 }
 
+/**
+ * What GitHub's response headers say of a rate limit: one resource's
+ * (`x-ratelimit-resource`: core, graphql, search …) own budget, as of the
+ * last answer that carried it.
+ */
+export interface HeaderRateLimit {
+	readonly resource: string;
+	readonly limit: number;
+	readonly remaining: number;
+	readonly used: number;
+	/** ms since the epoch (the header is in epoch seconds). */
+	readonly resetAt: number;
+}
+
+/** The headers of GitHub's last answers, per resource, and the secondary limit's wait. */
+export interface HeaderRates {
+	readonly resources: readonly HeaderRateLimit[];
+	/** ms since the epoch until which GitHub said to wait (`retry-after`). */
+	readonly retryAfterUntil?: number;
+}
+
+const headerRates = new Map<string, HeaderRateLimit>();
+let retryAfterUntil: number | undefined;
+
+/**
+ * The rate-limit headers of one response (GitHub's "Rate limits for the REST
+ * API": `x-ratelimit-limit`, `-remaining`, `-used`, `-reset` in UTC epoch
+ * seconds, `-resource`; and `retry-after` in seconds for a secondary limit,
+ * which is sent without the `x-ratelimit-*` ones). Pure.
+ */
+export function parseRateHeaders(
+	headers: Pick<Headers, "get">,
+	now: number,
+): { rate?: HeaderRateLimit; retryAfterUntil?: number } {
+	const number = (name: string): number | undefined => {
+		const text = headers.get(name);
+		if (text === null || text.trim() === "") return undefined;
+		const value = Number(text);
+		return Number.isFinite(value) ? value : undefined;
+	};
+	const resource = headers.get("x-ratelimit-resource");
+	const limit = number("x-ratelimit-limit");
+	const remaining = number("x-ratelimit-remaining");
+	const used = number("x-ratelimit-used");
+	const reset = number("x-ratelimit-reset");
+	const retry = number("retry-after");
+	return {
+		...(resource === null ||
+		limit === undefined ||
+		remaining === undefined ||
+		reset === undefined
+			? {}
+			: {
+					rate: {
+						resource,
+						limit,
+						remaining,
+						used: used ?? limit - remaining,
+						resetAt: reset * 1000,
+					},
+				}),
+		...(retry === undefined ? {} : { retryAfterUntil: now + retry * 1000 }),
+	};
+}
+
+/** What GitHub's headers said at the last answers: no request of its own. */
+export function readHeaderRates(now = Date.now()): HeaderRates {
+	if (retryAfterUntil !== undefined && retryAfterUntil <= now)
+		retryAfterUntil = undefined;
+	return {
+		resources: [...headerRates.values()].sort((a, b) =>
+			a.resource.localeCompare(b.resource),
+		),
+		...(retryAfterUntil === undefined ? {} : { retryAfterUntil }),
+	};
+}
+
+/** For tests: forget the headers read. */
+export function resetHeaderRates(): void {
+	headerRates.clear();
+	retryAfterUntil = undefined;
+}
+
+function noteRateHeaders(headers: Headers): void {
+	const seen = parseRateHeaders(headers, Date.now());
+	if (seen.rate !== undefined) headerRates.set(seen.rate.resource, seen.rate);
+	if (seen.retryAfterUntil !== undefined)
+		retryAfterUntil = seen.retryAfterUntil;
+}
+
 async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => {
@@ -961,6 +1051,8 @@ async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 				error instanceof Error ? error.message : "GitHub could not be reached.",
 			);
 		}
+		// Every answer says where the limits stand, a refusal's too.
+		noteRateHeaders(response.headers);
 		if (response.status === 401) {
 			throw new GitHubUnavailable(
 				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",

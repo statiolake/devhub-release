@@ -10,6 +10,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	rename,
 	rm,
 	stat,
 	truncate,
@@ -302,7 +303,11 @@ for (const [name, local, make] of runtimes) {
 			expect(written.kind).toBe("written");
 			await new Promise((resolve) => setTimeout(resolve, 400));
 			expect(changes).toEqual([]);
-			await writeFile(path, "three\n");
+			// Written whole, as an editor saves: `writeFile` truncates and then
+			// writes, and a poll that falls between the two (on a loaded
+			// machine it does) rightly tells an empty file first.
+			await writeFile(`${path}.new`, "three\n");
+			await rename(`${path}.new`, path);
 			await until("the change", () => changes.length > 0);
 			expect(changes[0]).toEqual({
 				path,
@@ -430,3 +435,62 @@ for (const [name, local, make] of runtimes) {
 		});
 	});
 }
+
+describe("a look at a watched file that a write of DevHub's own overtakes", () => {
+	it("is not told as a change: it saw the file before the write", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
+		const path = join(dir, "a.txt");
+		await writeFile(path, "one\n");
+		const local = new LocalRuntime();
+		// The look's hash is taken, and its answer held until the write is
+		// done: a poll that began just before the write's `cat`.
+		let holding = false;
+		let release: () => void = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const runtime = new Proxy(local, {
+			get(target, key) {
+				if (key === "exec")
+					return async (request: Parameters<Runtime["exec"]>[0]) => {
+						const held = holding;
+						holding = false;
+						const result = await target.exec(request);
+						if (held) await released;
+						return result;
+					};
+				const value: unknown = Reflect.get(target, key, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const changes: FileChange[] = [];
+		const files = new EditorFiles(runtime, {
+			local: false,
+			pollMs: 60_000,
+			onChange: (change) => changes.push(change),
+			onListing: () => {},
+		});
+		try {
+			const read = await files.read(path);
+			if (read.kind !== "text") throw new Error("not read");
+			files.watch([path]);
+			holding = true;
+			const looking = files.check(path);
+			expect(holding).toBe(false);
+			const written = await files.write({
+				path,
+				text: "two\n",
+				bom: false,
+				hash: read.hash,
+				force: false,
+			});
+			expect(written.kind).toBe("written");
+			release();
+			await looking;
+			expect(changes).toEqual([]);
+		} finally {
+			files.close();
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});

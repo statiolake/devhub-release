@@ -10,6 +10,7 @@ import {
   AgentProfile,
   agentId,
   agentProfileId,
+  containerAttachment,
   DomainError,
   DomainErrorCode,
   displayPath,
@@ -1574,6 +1575,27 @@ describe("managed: one flag, for Agents and Workspaces", () => {
     const after = model.snapshot().revision;
     model.setWorkspaceManaged(WS_A, false);
     expect(model.snapshot().revision).toBe(after);
+  });
+});
+
+describe("a Workspace's container", () => {
+  it("is attached and detached by the model, revising only on a change, and shows in the snapshot", () => {
+    const model = modelWith([WS_A, "/dev/a"]);
+    const container = containerAttachment({ ref: { by: "name", name: "app" } });
+    const revision = model.snapshot().revision;
+    model.setWorkspaceContainer(WS_A, container);
+    expect(model.snapshot().revision).toBeGreaterThan(revision);
+    expect(
+      model.snapshot().workspaces.find((each) => each.id === WS_A)?.container,
+    ).toEqual(container);
+    const after = model.snapshot().revision;
+    model.setWorkspaceContainer(WS_A, container);
+    expect(model.snapshot().revision).toBe(after);
+    model.setWorkspaceContainer(WS_A, undefined);
+    expect(
+      model.snapshot().workspaces.find((each) => each.id === WS_A)?.container,
+    ).toBeUndefined();
+    expect(model.snapshot().revision).toBeGreaterThan(after);
   });
 });
 

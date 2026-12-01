@@ -140,7 +140,8 @@ export type AgentFailureWire =
 	| "conversation_protocol_mismatch"
 	| "conversation_not_signed_in"
 	| "conversation_refused"
-	| "conversation_failed";
+	| "conversation_failed"
+	| "conversation_release_failed";
 
 export interface AgentFailureStateWire {
 	readonly code: AgentFailureWire;
@@ -517,6 +518,13 @@ export type AppErrorCodeWire =
 	 */
 	| "closed_not_reopened"
 	/**
+	 * Attach Container… could not list or attach a container on the
+	 * Workspace's machine: no `docker`, a daemon that does not answer, a
+	 * container that is gone or mounts nothing of the folder. The detail
+	 * says which, in Docker's words and naming the machine.
+	 */
+	| "container_unavailable"
+	/**
 	 * A `devhub:` link opened from outside DevHub — Slack, Notes, a browser
 	 * (`main/shell/openFromUrl.ts`) — leads nowhere: it does not read as a
 	 * link, or names nothing open, or an Agent that is gone. The detail says
@@ -597,6 +605,7 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 	terminal_needs_agent_view:
 		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
+	container_unavailable: "DevHub could not use that container.",
 	link_unavailable: "Couldn't open the DevHub link.",
 };
 export type AppErrorModuleWire =
@@ -868,6 +877,17 @@ export type AppIntentWire =
 			readonly type: "set_agent_managed";
 	  }
 	/**
+	 * Attach a container as the Workspace's toolchain, or detach it
+	 * (`container` absent). Main raises it after finding the container
+	 * (`main/shell/containers.ts`); the page's rows ask main to choose
+	 * (`chooseWorkspaceContainer`) and detach by raising this alone.
+	 */
+	| {
+			readonly workspaceId: string;
+			readonly container?: ContainerAttachmentWire;
+			readonly type: "set_workspace_container";
+	  }
+	/**
 	 * Under the orchestrator's management, or not (`WorkspaceWire.managed`):
 	 * the Sidebar's Manage with Orchestrator and Stop Managing.
 	 */
@@ -984,7 +1004,7 @@ export interface AppSnapshotWire {
 	 */
 	readonly visibleSide?: {
 		readonly workspaceId: string;
-		readonly tab: "terminal" | "browser" | "review" | "editor";
+		readonly tab: SideTabWire;
 	};
 	/** The keyboard is in that right area. */
 	readonly sideFocus?: true;
@@ -1340,12 +1360,17 @@ export interface WorkspaceWire {
 	 */
 	readonly managed?: true;
 	/**
+	 * The container attached as its toolchain (`Workspace.container`), as the
+	 * state file keeps it; absent is none.
+	 */
+	readonly container?: ContainerAttachmentWire;
+	/**
 	 * The person opened it (`Workspace.pinned`): drawn among their rows until
 	 * it is closed, even when it is managed. Absent is not.
 	 */
 	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
-	readonly sideTab?: "browser" | "review" | "editor";
+	readonly sideTab?: Exclude<SideTabWire, "terminal">;
 	/**
 	 * What the Workspace's own terminals are doing, in an Agent's terms:
 	 * `working` while a command runs in any of its tmux panes, and `unread`
@@ -1370,6 +1395,23 @@ export type RuntimeHealth = RuntimeHealthWire;
 export type AgentControlState = AgentControlStateWire;
 export type WorkspaceState = WorkspaceStateWire;
 export type WorkspaceSnapshot = WorkspaceWire;
+
+/** `ContainerRef` on the wire: the same three ways to name a container. */
+export type ContainerRefWire =
+	| { readonly by: "name"; readonly name: string }
+	| {
+			readonly by: "compose";
+			readonly project: string;
+			readonly service: string;
+	  }
+	| { readonly by: "devcontainer"; readonly configFile: string };
+
+/** `ContainerAttachment` on the wire (`docs/container-workspaces.md`). */
+export interface ContainerAttachmentWire {
+	readonly ref: ContainerRefWire;
+	readonly user?: string;
+	readonly startedId?: string;
+}
 /** A Claude conversation's prompt cache. See `PromptCache` in `model/conversation.ts`. */
 export interface PromptCacheWire {
 	readonly ttlSeconds: number;
@@ -1653,3 +1695,14 @@ export function clampSplitRatio(ratio: number): number {
 		Math.min(MAX_SPLIT_RATIO, Math.round(ratio * 100) / 100),
 	);
 }
+
+/**
+ * A right area's tab (`model/sideArea.ts` `SideTab`): DevHub's four, or an
+ * extension's side page by its repository (XT6).
+ */
+export type SideTabWire =
+	| "terminal"
+	| "browser"
+	| "review"
+	| "editor"
+	| `page:${string}`;

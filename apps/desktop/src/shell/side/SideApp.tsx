@@ -13,8 +13,9 @@
  *   switch for Agents' access — off by default — whichever tab is selected
  *   and whether or not the browser has a tab open.
  * - **The browser's tabs**: one row, each tab its title, an incognito tab
- *   marked, the Agent acting on one named on it. New tab and new incognito
- *   tab at its end. `Ctrl+Tab` walks them and `Cmd+W` closes the one in
+ *   marked, the Agent acting on one named on it. At its end the new-tab
+ *   split button: [+], and a chevron whose menu has New Full Session Tab
+ *   and New Incognito Tab (`NewTabSplit`). `Ctrl+Tab` walks them and `Cmd+W` closes the one in
  *   front (main answers those over the page); with the keys in the row,
  *   `←` / `→` walk them and `Alt+←` / `Alt+→` move the tab, as a drag does.
  * - **A page that shows nothing**: its navigation failed or its renderer
@@ -44,12 +45,15 @@ import type {
   BrowserPageProblemWire,
   BrowserTabWire,
   SideAction,
+  SidePageWire,
   SideWire,
 } from "../../ipc/contract";
+import type { SideTab } from "../../model/sideArea";
 import { dropIndex, gapOver, stepIndex } from "./tabOrder";
 import { toAppError } from "../failure";
 import { devhub } from "./client";
 import { ReviewTab } from "./ReviewTab";
+import { SidePage, useBadge, useSidePages } from "./SidePages";
 
 const TABS = [
   { tab: "terminal", label: "Terminal" },
@@ -76,6 +80,7 @@ export function SideApp() {
       off();
     };
   }, []);
+  useSidePages(side?.pages ?? []);
   if (side === undefined) return null;
   return <SideArea side={side} act={act} />;
 }
@@ -135,12 +140,38 @@ export function SideArea({
         <PageProblem problem={problem} act={act} />
       ) : null}
       {side.tab === "review" ? <ReviewTab /> : null}
+      {side.pages.map((page) =>
+        page.tab === side.tab ? <SidePage key={page.tab} wire={page} /> : null,
+      )}
+      {side.tab.startsWith("page:") &&
+      !side.pages.some((page) => page.tab === side.tab) ? (
+        <div className="side-empty">
+          <p>
+            {side.tab.slice("page:".length)} is not installed and enabled any
+            more, so its page cannot be shown.
+          </p>
+        </div>
+      ) : null}
       {side.tab === "terminal" && !side.terminal ? (
         <div className="side-empty">
           <p>The workspace&apos;s terminal is starting…</p>
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** A side page's badge on its tab, as its part set it. */
+function PageTabBadge({ page }: { readonly page: SidePageWire }) {
+  const badge = useBadge(page.repository);
+  if (badge === undefined || badge === "" || badge === 0) return null;
+  return (
+    <span
+      className="side-tab-count"
+      aria-label={`${page.title}: ${String(badge)}`}
+    >
+      {badge}
+    </span>
   );
 }
 
@@ -170,13 +201,19 @@ function Strip({
 }) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const unviewed = useUnviewed();
+  // DevHub's tabs, then the extensions' side pages (XT6).
+  const tabs: readonly SideTab[] = [
+    ...TABS.map((one) => one.tab),
+    ...side.pages.map((page) => page.tab),
+  ];
   const onKey = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const index = TABS.findIndex((one) => one.tab === side.tab);
-    const next = TABS[(index + 1) % TABS.length]!;
-    act({ kind: "show-tab", tab: next.tab });
-    buttons.current[(index + 1) % TABS.length]?.focus();
+    const index = tabs.indexOf(side.tab);
+    const by = event.key === "ArrowRight" ? 1 : tabs.length - 1;
+    const next = (index + by) % tabs.length;
+    act({ kind: "show-tab", tab: tabs[next]! });
+    buttons.current[next]?.focus();
   };
   return (
     <header className="side-strip">
@@ -227,6 +264,24 @@ function Strip({
                 }
               />
             ) : null}
+          </button>
+        ))}
+        {side.pages.map((page, index) => (
+          <button
+            key={page.tab}
+            ref={(element) => {
+              buttons.current[TABS.length + index] = element;
+            }}
+            type="button"
+            role="tab"
+            className="side-tab"
+            aria-selected={side.tab === page.tab}
+            tabIndex={side.tab === page.tab ? 0 : -1}
+            title={page.title}
+            onClick={() => act({ kind: "show-tab", tab: page.tab })}
+          >
+            {page.title}
+            <PageTabBadge page={page} />
           </button>
         ))}
       </div>
@@ -362,6 +417,64 @@ function BrowserTabs({
           onDragEnd={() => setDrag(undefined)}
         />
       ))}
+      <NewTabSplit act={act} />
+    </div>
+  );
+}
+
+/**
+ * What the new-tab button's menu offers, past the plain new tab: a tab in
+ * the full-session container (the kept profile), whatever the front tab's
+ * is, and the next free secret container (`Cmd+Shift+N`).
+ */
+export const NEW_TAB_MENU = [
+  {
+    id: "full-session",
+    label: "New Full Session Tab",
+    action: { kind: "new-tab", incognito: false, container: 0 },
+  },
+  {
+    id: "incognito",
+    label: "New Incognito Tab",
+    accelerator: "CommandOrControl+Shift+N",
+    action: { kind: "new-tab", incognito: true },
+  },
+] as const satisfies readonly {
+  readonly id: string;
+  readonly label: string;
+  readonly accelerator?: string;
+  readonly action: SideAction;
+}[];
+
+/**
+ * New tab at the row's end, as one split button: [+] opens a tab in the
+ * front tab's container (`Cmd+T`), and the chevron beside it puts up the
+ * other kinds (`NEW_TAB_MENU`). The menu is a native one, put up by main
+ * (`main/shell/contextMenu.ts`): the browser's page is laid right under
+ * this row, and a box drawn here would be under it. Native, it answers the
+ * keyboard as every menu does; the chevron opens it from the keys with
+ * Return, Space, or `↓` / `Alt+↓` as a dropdown does.
+ */
+function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
+  const open = (button: HTMLElement) => {
+    const box = button.getBoundingClientRect();
+    void devhub()
+      .showContextMenu({
+        items: NEW_TAB_MENU.map((item) => ({
+          id: item.id,
+          label: item.label,
+          ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+        })),
+        at: { x: box.left, y: box.bottom },
+      })
+      .then((chosen) => {
+        const item = NEW_TAB_MENU.find((one) => one.id === chosen);
+        if (item !== undefined) act(item.action);
+      })
+      .catch((error: unknown) => devhub().raiseFailure(toAppError(error)));
+  };
+  return (
+    <span className="browser-new-split">
       <button
         type="button"
         className="browser-new"
@@ -373,23 +486,20 @@ function BrowserTabs({
       </button>
       <button
         type="button"
-        className="browser-new"
-        aria-label="New secret container"
-        title="New secret container (1, 2, 3 …): a profile of its own, nothing of it kept (Cmd+Shift+N)"
-        onClick={() => act({ kind: "new-tab", incognito: true })}
+        className="browser-new browser-new-more"
+        aria-label="More new tab options"
+        title="New Full Session Tab, New Incognito Tab (Cmd+Shift+N)"
+        aria-haspopup="menu"
+        onClick={(event) => open(event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown") return;
+          event.preventDefault();
+          open(event.currentTarget);
+        }}
       >
-        <Mask />
+        <Caret />
       </button>
-      <button
-        type="button"
-        className="browser-new browser-full"
-        aria-label="New full-session tab"
-        title="New tab in the full-session container (the kept profile)"
-        onClick={() => act({ kind: "new-tab", incognito: false, container: 0 })}
-      >
-        + Full
-      </button>
-    </div>
+    </span>
   );
 }
 
@@ -961,6 +1071,12 @@ const External = () => (
 const Plus = () => (
   <Svg>
     <path d="M8 3.5v9M3.5 8h9" />
+  </Svg>
+);
+/** The split button's: smaller than a chevron, pointing down at its menu. */
+const Caret = () => (
+  <Svg>
+    <path d="m5 6.5 3 3 3-3" />
   </Svg>
 );
 const Mask = () => (

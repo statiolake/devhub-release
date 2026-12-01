@@ -48,6 +48,7 @@ const handlers: ControlHandlers = {
 	waitEnded: () => Promise.resolve(""),
 	addAgent: () => Promise.resolve(""),
 	version: () => Promise.resolve(""),
+	toolchain: () => Promise.resolve(0),
 	metrics: () => Promise.resolve(""),
 	tell: () => Promise.resolve({ message: "", data: {} }),
 	clipboardWrite: (text, machine) => {

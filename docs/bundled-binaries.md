@@ -5,7 +5,8 @@ whatever happens to be installed on this Mac or on a host. Not node, not bash,
 not tmux.** (「すべて同梱のバイナリを優先。個別のインストールされた環境依存のものをつかわないでね、nodeやbashすらも」)
 
 A program DevHub carries is always named by a path DevHub computed —
-`bundledBash()`, `Runtime.tmuxProgram()`, `Runtime.rgProgram()`, an installed
+`bundledBash()`, `Runtime.tmuxProgram()`, `Runtime.rgProgram()`,
+`Runtime.nodeProgram()`, an installed
 tool's `program`, `process.execPath` — never by a bare name looked up on a
 PATH. What is left is named by a literal, and every such literal is either the
 operating system's (the POSIX bootstrap and base utilities, macOS's own tools)
@@ -21,7 +22,8 @@ on one that is not on its list with a reason; it also fails on any
 
 | binary | here (this Mac) | on an SSH host |
 | --- | --- | --- |
-| Electron 43.7.7 (its Node runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer as `ELECTRON_RUN_AS_NODE=1`) | the app | — |
+| Electron 43.7.7 (its Node, 24.21.0, runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer and `Runtime.nodeProgram()` here as `ELECTRON_RUN_AS_NODE=1`) | the app | — |
+| Node 24.22.3 (the extension host on a host or in a container, `Runtime.nodeProgram()`) | — (Electron's, above) | delivered from `out/host-tools`, `~/.devhub-server/node/<v>[-glibc-217\|-musl]/bin/node`: the build the host's C library runs (`-glibc-217` on every x64 glibc host), chosen there (see [Node on a host](#node-on-a-host)) |
 | bash 5.3.20 | `out/bash`: DevHub's tools release (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl) |
 | tmux 3.7c | `out/tmux`: DevHub's tools release (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl) |
 | ripgrep 15.2.0 (the Editor's search, `main/editorHost/search.ts`) | `out/rg/rg`: ripgrep's own release (Apple Silicon build), signed by packaging; `Runtime.rgProgram()`, `runtime/bundledRg.ts` | delivered from `out/host-tools`, `~/.devhub-server/rg/<v>/rg` (ripgrep's static musl build) |
@@ -75,7 +77,23 @@ the speech model, below.
   own runner (`ci.yml`, `baseline-cpu`), ripgrep's static builds included.
   (Neovim, Node and fd were carried from upstream's releases for the Neovim
   DevHub used to host; they went with it. ripgrep stayed, for the Editor's
-  search.)
+  search. Node came back for the extension host, below.)
+- **Node, from upstream, for the hosts only.** Pinned like ripgrep
+  (`nodeVersion`, `nodeDownloadUrls`, `nodeDownloadSha256`), one build per
+  C library and architecture, keyed by Node.js's own name for it:
+  `linux-arm64` from nodejs.org, `linux-x64-glibc-217`, `linux-x64-musl`
+  and `linux-arm64-musl` from unofficial-builds.nodejs.org. On x64 glibc
+  only the glibc-217 build is carried, not nodejs.org's `linux-x64`: it ran
+  on every x64 glibc host tested (2.17 to 2.36), links libstdc++ in, and
+  leaves out 58 MB.
+  The glibc builds are carried in `out/host-tools` as published; a musl
+  build is Node.js's tarball with the C++ runtime it links appended under
+  its `lib/`, taken from Alpine 3.21's own packages (`nodeMuslLibraries`:
+  each `.apk` pinned by URL and sha256, and the file in it), composed by
+  `fetch-binaries.mjs` (its own digest goes in the manifest). The app grows
+  by about 247 MB for Node: linux-x64 64 (glibc-217) + 63 (musl) MB,
+  linux-arm64 58 + 62 MB, still gzip, since a host's `tar` may not read xz. Nothing is
+  unpacked for this Mac: here DevHub's Node is Electron's, run as Node.
 - **The Agent SDK's Claude Code.** The Claude Agent SDK ships the Claude
   Code it drives as an optional dependency per platform
   (`@anthropic-ai/claude-agent-sdk-darwin-arm64`, `-darwin-x64`,
@@ -137,9 +155,30 @@ model beside the programs — `scripts/build_whisper.py --model NAME` into
 `dist/whisper`, or the directory `DEVHUB_WHISPER_DIR` names — is used
 instead, and nothing is downloaded; packaging never bundles one.
 
+### The second exception: an extension the person named
+
+Installing an extension (`docs/editor-extensions.md`, "Packaging, versions,
+updates") downloads while DevHub runs: `gh release download <tag> -R
+owner/repo -p devhub-extension.tgz`, with the person's own `gh` and GitHub
+sign-in, for a repository and a tag they wrote in `[extensions."owner/repo"]`.
+It is held to the rules above where they apply: nothing is fetched until the
+person names it; the asset is hashed and the sha256 locked
+(`<userData>/extensions/lock.json`), and bytes that differ for a locked tag are
+refused; it is unpacked in Node, never by `tar` on this Mac, refusing any path
+that leaves the extension's directory and any link. It is JavaScript the person
+pinned, run under Node's permission flags and the broker, not a binary DevHub
+carries, so the table below does not list it. `bundledBinaries.test.ts` names
+the exception: `main/extensions/install.ts` is the only place that fetches a
+release. The update check (`gh api repos/<owner>/<repo>/releases`) downloads
+nothing. **Bundled extensions** (`apps/desktop/extensions/bundled.json`,
+Review first) are not this exception: `build:extensions`
+(`scripts/build-extensions.mjs`) fetches each pinned release at build time,
+checks its sha256 and puts it in `out/extensions/`, and nothing is fetched
+while DevHub runs.
+
 `product.json` pins every downloaded asset: `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
-(`<tool>DownloadSha256`) for `tools` and `rg`, plus the
+(`<tool>DownloadSha256`) for `tools`, `rg` and `node` (Linux only), plus the
 `tmuxVersion` and `bashVersion` the tools release must hold. One step,
 `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), downloads all
 of them into `~/.cache/devhub/downloads`, checks each against its pin, and
@@ -147,7 +186,7 @@ lays out:
 
 ```
 out/tmux, out/bash, out/rg       this machine's, unpacked (darwin-arm64 in the app)
-out/host-tools/linux-x64/         tmux, bash, rg: one .tar.gz each, as published
+out/host-tools/linux-x64/         tmux, bash, rg, node: one .tar.gz each, as published
 out/host-tools/linux-arm64/       the same
 out/host-tools/manifest.json      per tool: version, binary path; per platform: file, sha256, directory
 ```
@@ -171,7 +210,7 @@ Every place DevHub starts a program at runtime, with its category:
 | Claude Agents' `CLAUDE_CODE_SHELL`, on a host | `RemoteShellRuntime.claudeShell` | **(a)** | was: the host's bash or zsh when it had one, the delivered bash only when it had neither. Now always the delivered bash; the probe of the host's shells is deleted |
 | `sh -c` (the Agent session readers in `resume.ts`, `find -exec sh`) | `resume.ts`, `remoteShellRuntime.ts` | **(a)** | were the PATH's `sh`; now `/bin/sh` by path, like every other script |
 | `/bin/sh` — the GUI Agent host and its `STREAM`/`WRITE`/`RESTART`/`SENT_LOG`/`ENDING` scripts, `pathLinks`, `embedFiles`, tool installs, every host command, popups, the `devhub` launchers (`#!/bin/sh`) | many | **(c)** | the POSIX bootstrap: the one shell every macOS and Linux (busybox included) has at that path, and the only one a host has before DevHub has delivered anything. The scripts are POSIX `sh` and exec DevHub's own binaries by path |
-| node | — | — | no system `node` runs anywhere: the login-environment printer and every utility process are Electron's Node; the `devhub` command is Go |
+| node | `Runtime.nodeProgram()` | **(a)** | no system `node` runs anywhere: the login-environment printer, every utility process and the extension host here are Electron's Node; on a host or in a container the extension host runs the delivered Node by path, never the host's; the `devhub` command is Go |
 | bash | — | — | no runtime script runs bash or has a `#!/usr/bin/env bash`; only build and development scripts do (`scripts/*.sh`, `apps/desktop/scripts/dev.sh`, which a checkout's launcher starts), and those are not part of the app |
 | the person's login shell (`$SHELL -i -l -c`) to import their environment | `loginEnvironment.ts`; on a host `$SHELL -lc 'env -0'` (then `/bin/sh -lc`) | **(c)** | the environment being read *is* their shell's: their PATH for their own tools (git, gh, the Agent CLIs). The printer is Electron (`ELECTRON_RUN_AS_NODE`), not a node |
 | a pane's shell (`runtimes.shell`, tmux's `default-shell`), a popup's shell | tmux, `POPUP_SCRIPT` | **(c)** | the person's interactive shell (zsh) in their panes is theirs |
@@ -210,6 +249,77 @@ Every place DevHub starts a program at runtime, with its category:
 | the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentWiring.ts`, `hostCommand.ts`, `usageReaders.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved. A Claude Agent on its Agent SDK backend runs the SDK's bundled Claude Code instead (above) |
 | a picker's command source (`[[workspace_sources]] command`) | `workspacePicker.ts` | the person's own command, by their configuration |
 
+## Node on a host
+
+Which build a host is given is asked of the host, at install
+(`runtime/nodeBuild.ts`). `HOST_LIBC_PROBE` runs `getconf
+GNU_LIBC_VERSION` (glibc answers `glibc 2.17`; musl's fails), then `ldd
+--version` (musl's says `musl libc (x86_64)` / `Version 1.2.5`), then looks
+for `/lib/ld-musl-*.so.1`; `getconf` comes first because a glibc system
+with the `musl` package also has a musl loader. Then:
+
+| host | build | installed as |
+| --- | --- | --- |
+| glibc ≥ 2.17, x64 (every version) | unofficial-builds `linux-x64-glibc-217` (libstdc++ linked in; needs nothing but glibc 2.17) | `node/<v>-glibc-217` |
+| glibc ≥ 2.28, arm64 | nodejs.org `linux-arm64` | `node/<v>` |
+| glibc 2.17–2.27, arm64 | none: Node.js publishes no arm64 build for a glibc older than 2.28 (nodejs.org's needs `GLIBC_2.28`), so `nodeProgram` is unavailable, saying so | — |
+| glibc < 2.17 | none, unavailable | — |
+| musl ≥ 1.2.3 (Alpine 3.16+), x64 or arm64 | unofficial-builds `linux-<arch>-musl`, with Alpine 3.21's `libstdc++.so.6` and `libgcc_s.so.1` (x64), `libgcc_s.so.1` (arm64, whose libstdc++ is linked in) in its `lib/`; `environment` is `{ LD_LIBRARY_PATH: <install>/lib }` | `node/<v>-musl` |
+| musl < 1.2.3 | none, unavailable: Node's musl build calls `pthread_getname_np`, added in musl 1.2.3 | — |
+
+A home shared between hosts of different C libraries keeps one install of
+each. A host that has the plain `node/<v>` of an earlier DevHub on x64 just
+gets `node/<v>-glibc-217` beside it; nothing migrates it. The pre-install question (`bin/node --version`) is asked with the
+same environment, and when an unpacked build does not answer, the
+unavailable reason carries the loader's last line.
+
+**The musl build and `LD_LIBRARY_PATH`.** A bare Alpine has neither
+`libstdc++` nor `libgcc_s`, and an ELF's search path cannot be changed
+without rewriting it (no `$ORIGIN` RUNPATH in Node.js's build), so the
+library path is in `NodeProgram.environment`. Every child the extension
+host starts inherits it: on Alpine they see Alpine 3.21's libstdc++
+(gcc 14.2) ahead of the system's, which serves programs built against it
+or older; a program built against a newer libstdc++ (Alpine 3.23's gcc 15)
+could fail to relocate under it. 3.21 is pinned because it is past its
+end of support (November 2026): its repository no longer changes, so the
+pinned URLs stay.
+
+What was checked (XN2, Node 24.22.3; the probe is
+`scripts/node-permission-probe.mjs`, the tarball piped into each
+userland's own `tar` (busybox on Alpine, GNU tar 1.26 on CentOS 7) as the
+install does, in a chroot of the distribution's image, except on Alpine
+3.12/3.13, where the musl build was started from an unpacked directory;
+the baseline start under `qemu-x86_64 -cpu qemu64` inside each userland):
+
+| build | Debian 10 (glibc 2.28) | Debian 12 (2.36) | Ubuntu 18.04 (2.27) | CentOS 7 (2.17) | Alpine 3.12 / 3.13 (musl 1.1.24 / 1.2.2) | Alpine 3.16 / 3.21 / 3.22 (musl 1.2.3 / 1.2.5) | baseline CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| nodejs.org `linux-x64` (not carried: the glibc-217 row below serves these hosts) | starts, probe | starts, probe | `` GLIBC_2.28' not found `` | `` CXXABI_1.3.11' not found ``, then `CXXABI_1.3.8`, `GLIBCXX_3.4.21`, `GLIBC_2.28` … | no glibc loader | no glibc loader | starts on `qemu64` (Debian 10) |
+| `linux-x64-glibc-217` | starts, probe | starts, probe | starts, probe | starts, probe | no glibc loader | no glibc loader | starts on `qemu64` (CentOS 7, Ubuntu 18.04) |
+| `linux-x64-musl` + `lib/` | no musl loader | no musl loader | no musl loader | no musl loader | `pthread_getname_np: symbol not found` | starts, probe | starts on `qemu64` (Alpine 3.16, 3.21, 3.22) |
+| `linux-x64-musl`, no `LD_LIBRARY_PATH` | — | — | — | — | — | `Error loading shared library libstdc++.so.6` | — |
+
+Every "probe" printed the same answers (the delivered Nodes agree with
+each other and with `editor-extensions.md` "Permissions"; only paths in
+messages differ). arm64, under `qemu-aarch64 -cpu cortex-a53` with each
+root as `-L`: nodejs.org `linux-arm64` starts with Debian 10's glibc and
+not Ubuntu 18.04's (`` GLIBC_2.28' not found ``); `linux-arm64-musl` with
+its `lib/` starts on Alpine 3.21's musl and not 3.13's
+(`pthread_getname_np`). The probe could not run there (it starts children,
+which qemu-user cannot without binfmt here): **unverified** on arm64, as
+is anything on a native arm64 runner or macOS, since CI's workflow is
+disabled on the repository. `ci.yml`'s `baseline-cpu` would start every
+build on its runner, the musl ones in a pinned Alpine 3.21 minirootfs
+(`check_baseline_cpu.py --musl-root`), and probe the glibc ones.
+
+`check_baseline_cpu.py --disasm` cannot hold Node, built by DevHub or not:
+its runtime-dispatched SIMD paths are AVX by design (138,429 AVX
+instructions in nodejs.org's x64 build, all behind V8's, simdutf's and
+OpenSSL's runtime CPU checks), so every build is held to the start check
+(`qemu64`, `cortex-a53`), as every upstream tool is. A binary linked
+against musl is started with `--musl-root <alpine root>` (qemu `-L`, its
+`lib/` as `LD_LIBRARY_PATH`); without one it fails the check rather than
+being passed unstarted.
+
 ## What is not DevHub's to fix here
 
 - **The Agent CLIs' own interpreter.** Claude Code installed with `npm i -g`
@@ -231,7 +341,15 @@ source that names a download URL), `runtime/toolDelivery.test.ts` (the
 bundle a host is given, and this build's `out/host-tools` against
 `product.json`), `runtime/bundledBash.test.ts`
 (the bundled bash is the pinned version and is what a local Claude Agent
-gets), `runtime/bundledRg.test.ts` (the same for ripgrep and the Editor's
+gets), `runtime/nodeBuild.test.ts` (each host's C library, as real hosts printed it,
+and the build it is given), `runtime/nodeProgram.test.ts` (the local runtime's Node is Electron as
+Node; `scripts/node-permission-probe.mjs` under it and under the delivered
+Node says what `editor-extensions.md` "Permissions" records), the Node block
+of `ssh.test.ts` (the delivered Node installed on a fake host, and run; fake
+hosts reporting glibc 2.17, musl and too-old C libraries get their build, its
+`LD_LIBRARY_PATH`, or nothing and the reason; this build's glibc-217 Node
+installed for a host reporting glibc 2.17, and run; an x64 glibc host of any version gets it),
+`runtime/bundledRg.test.ts` (the same for ripgrep and the Editor's
 search; `editorHost/search.test.ts` runs the delivered one on the local runtime
 and a fake host, and fails over to nothing on the PATH), `runtime/agentShell.test.ts` and the host install in `ssh.test.ts`; the
 smoke test (`scripts/smoke_packaged_app.py`) requires `out/bash/bin/bash` in

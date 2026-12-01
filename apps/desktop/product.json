@@ -27,6 +27,40 @@
 		"linux-arm64": "800b1e7206afe799dfb5a6901f23147cfaabe0e52210538100f61e86e1740915",
 		"linux-x64": "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c"
 	},
+	"nodeVersion": "24.22.3",
+	"nodeDownloadUrls": {
+		"linux-arm64": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz",
+		"linux-arm64-musl": "https://unofficial-builds.nodejs.org/download/release/v24.22.3/node-v24.22.3-linux-arm64-musl.tar.gz",
+		"linux-x64-glibc-217": "https://unofficial-builds.nodejs.org/download/release/v24.22.3/node-v24.22.3-linux-x64-glibc-217.tar.gz",
+		"linux-x64-musl": "https://unofficial-builds.nodejs.org/download/release/v24.22.3/node-v24.22.3-linux-x64-musl.tar.gz"
+	},
+	"nodeDownloadSha256": {
+		"linux-arm64": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8",
+		"linux-arm64-musl": "248c96a84f6c8338646b9fd73bf125124678f8fb08db5f23023f462055e0eedc",
+		"linux-x64-glibc-217": "773167bade05e3b2a9b34a6a58ca176274818f45dbbbf13c9d81726a04b9b3b5",
+		"linux-x64-musl": "2db4f8a40abe5f5b5d119964223fedc9c4c7c5e7c632901ae860af522c7844b2"
+	},
+	"nodeMuslLibraries": {
+		"linux-arm64-musl": [
+			{
+				"url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64/libgcc-14.2.0-r4.apk",
+				"sha256": "7cfdc00f102d3b98fe563b31e7a59a7b7ab61850c1751915f34e419e83ef2653",
+				"file": "usr/lib/libgcc_s.so.1"
+			}
+		],
+		"linux-x64-musl": [
+			{
+				"url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libgcc-14.2.0-r4.apk",
+				"sha256": "8675867db77b5af11b88fd19186450333202d94cccd84a76a066dccd5b6e8cf1",
+				"file": "usr/lib/libgcc_s.so.1"
+			},
+			{
+				"url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libstdc++-14.2.0-r4.apk",
+				"sha256": "5899f66390aba2ac908f0912fc62a49775830f523fa38fab406c1761821dfb07",
+				"file": "usr/lib/libstdc++.so.6"
+			}
+		]
+	},
 	"whisperModels": {
 		"small": {
 			"label": "Whisper small",

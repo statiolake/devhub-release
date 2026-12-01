@@ -32,6 +32,7 @@ import {
 	type TerminalLauncher,
 	type TerminalLauncherSpec,
 	type ToolProgram,
+	type NodeProgram,
 	type TmuxProgram,
 	type UserTmuxConfig,
 	type Watcher,
@@ -112,6 +113,14 @@ class RecordingRuntime implements Runtime {
 
 	rgProgram(): Promise<ToolProgram> {
 		return Promise.resolve({ kind: "resolved" as const, path: "rg" });
+	}
+
+	nodeProgram(): Promise<NodeProgram> {
+		return Promise.resolve({
+			kind: "resolved" as const,
+			path: "node",
+			environment: {},
+		});
 	}
 
 	tmuxProgram(): Promise<TmuxProgram> {

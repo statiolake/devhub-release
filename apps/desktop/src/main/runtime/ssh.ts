@@ -334,6 +334,8 @@ export interface SshRuntimeOptions {
 	readonly devhub?: ToolDelivery;
 	/** Where the ripgrep the Editor's search runs on this host comes from. */
 	readonly rg?: ToolDelivery;
+	/** Where the Node the extension host runs on this host comes from. */
+	readonly node?: ToolDelivery;
 }
 
 /**
@@ -606,6 +608,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			bash: options.bash,
 			devhub: options.devhub,
 			rg: options.rg,
+			node: options.node,
 		};
 		this.#hub = options.hub === true ? { kind: "idle" } : { kind: "disabled" };
 		if (!fitsControlPath(this.#controlDirectory)) {

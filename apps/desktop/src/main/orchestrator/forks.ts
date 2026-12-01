@@ -277,7 +277,7 @@ export function gateCheckMessage(delivery: ForkDelivery): string {
 	);
 }
 
-/** A fork's last message as one summary line: `[fork] !12: …`. */
+/** A fork's last message as one summary line: `[リーダー] !12: …`. */
 export function summaryLine(key: string, text: string | undefined): string {
 	const flat = (text ?? "")
 		.split("\n")
@@ -290,7 +290,7 @@ export function summaryLine(key: string, text: string | undefined): string {
 			: flat.length > SUMMARY_MAX_CHARS
 				? `${flat.slice(0, SUMMARY_MAX_CHARS - 1)}…`
 				: flat;
-	return `[fork] ${key}: ${body}`;
+	return `[リーダー] ${key}: ${body}`;
 }
 
 /** Whether a summary asks for the router itself. */
@@ -325,8 +325,12 @@ export interface ForkPorts {
 		readonly started: boolean;
 		readonly startedAt: number;
 	}) => void;
-	/** How many handlers may run at once now (saving runs fewer). Absent: `FORK_CAP`. */
-	readonly cap?: () => number;
+	/**
+	 * How many handlers may run at once now for a delivery of `events`
+	 * (saving runs fewer, but not for what the master waits on). Absent:
+	 * `FORK_CAP`.
+	 */
+	readonly cap?: (events: readonly OrchestratorEvent[]) => number;
 	/**
 	 * Whether a delivery is about a pinned task (`Task.pinned`): it starts
 	 * past the cap, and counts toward it. Absent: none is.
@@ -488,7 +492,7 @@ export const ACTIVITY_EVERY_MS = 2_000;
 interface Waiting {
 	/** The screen's handle for it: `fork-N`, in the order deliveries came. */
 	readonly key: string;
-	readonly delivery: ForkDelivery;
+	delivery: ForkDelivery;
 	readonly orchestratorId: string;
 	readonly subjects: ReadonlySet<string>;
 	/** What its summary line names: `!12`. */
@@ -515,6 +519,8 @@ interface Running extends Waiting {
 	/** Its subjects as they stood when it started (`ForkPorts.fingerprint`). */
 	fingerprint: string | undefined;
 	/** The follow-up it was sent, once: what it said first. */
+	/** Added to its delivery while it was starting: sent once it has. */
+	later?: string[];
 	/** Put back by a restart of the orchestrator (`requeueRunning`): its start, if it comes, is closed. */
 	requeued?: true;
 }
@@ -562,6 +568,8 @@ export interface ForkView {
 	readonly person?: boolean;
 	/** The purpose it runs on (`deliveryPurpose`). */
 	readonly model?: string;
+	/** Queued: why it does not start now (the pump's own reason). */
+	readonly held?: string;
 }
 
 function tasksOf(subjects: ReadonlySet<string>): readonly number[] {
@@ -619,6 +627,7 @@ export class ForkPool {
 
 	/** Every fork in the order its delivery came: waiting, running, and failed ones not yet routed or dropped. */
 	list(): readonly ForkView[] {
+		const holds = this.#holds();
 		const views: { readonly seq: number; readonly view: ForkView }[] = [
 			// An ended fork leaves the list as a background task does: its
 			// summary is the router's, its session stays to resume. A failed
@@ -643,7 +652,11 @@ export class ForkPool {
 			})),
 			...this.#queue.map((one) => ({
 				seq: seqOf(one.key),
-				view: { ...baseView(one), state: "queued" as const },
+				view: {
+					...baseView(one),
+					state: "queued" as const,
+					held: holds.get(one.key) ?? "starting",
+				},
 			})),
 		];
 		return views.sort((a, b) => a.seq - b.seq).map((one) => one.view);
@@ -732,33 +745,29 @@ export class ForkPool {
 	}
 
 	/**
-	 * Start what may start now: up to `FORK_CAP` (a pinned task's past it),
-	 * oldest first, each whose subjects no running fork (nor an older
-	 * waiting delivery) is on. The router in a turn holds nothing back: a
+	 * Start what may start now: up to the cap (`FORK_CAP`; saving's lower
+	 * one, `cap`), oldest first, each whose subjects no running fork (nor an
+	 * older waiting delivery) is on. A pinned task's go first, past the cap
+	 * (and count toward it); one held by anything but the cap — its subject,
+	 * its task at work, no session — holds no place, so it never keeps the
+	 * rest from a free handler. The router in a turn holds nothing back: a
 	 * fork reads its conversation as far as it is recorded.
 	 */
 	pump(): void {
-		if (this.#heldUntil !== undefined && this.#now() < this.#heldUntil) return;
+		this.#pumpPass(true);
+		this.#pumpPass(false);
+	}
+
+	/** One pass of `pump`: the pinned deliveries alone, or every one. */
+	#pumpPass(pinnedOnly: boolean): void {
 		const blocked: ReadonlySet<string>[] = this.#running.map(
 			(one) => one.subjects,
 		);
-		const pinned = (one: Waiting) =>
-			this.ports.pinned?.(one.delivery.events) === true;
 		for (let at = 0; at < this.#queue.length; ) {
 			const next = this.#queue[at]!;
-			// A pinned task's delivery starts past the cap, and takes a place
-			// in it while it waits: the rest get what is left.
-			const capped =
-				!pinned(next) &&
-				this.#running.length + this.#queue.filter(pinned).length >=
-					(this.ports.cap?.() ?? FORK_CAP);
-			// A gate check forks nothing: it waits for no router session.
-			const fork = !isGateCheck(next.purpose);
 			if (
-				capped ||
-				this.ports.holds?.(next.subjects) === true ||
-				blocked.some((subjects) => overlaps(subjects, next.subjects)) ||
-				(fork && this.#sessionless.has(next.orchestratorId))
+				(pinnedOnly && !this.#pinned(next)) ||
+				this.#holdOf(next, blocked) !== undefined
 			) {
 				// Held: nothing after it about the same subject may pass it.
 				blocked.push(next.subjects);
@@ -777,6 +786,54 @@ export class ForkPool {
 			blocked.push(next.subjects);
 			this.#start(next);
 		}
+	}
+
+	#pinned(one: Waiting): boolean {
+		return this.ports.pinned?.(one.delivery.events) === true;
+	}
+
+	/**
+	 * Why waiting delivery `next` does not start now, in words (the board
+	 * shows it on the queued handler); undefined: it may. `blocked`: the
+	 * subjects of what runs and of the older waiting ones. The one test the
+	 * pump and the list read.
+	 */
+	#holdOf(
+		next: Waiting,
+		blocked: readonly ReadonlySet<string>[],
+	): string | undefined {
+		const now = this.#now();
+		if (this.#heldUntil !== undefined && now < this.#heldUntil)
+			return `no profile can run a leader until ${new Date(this.#heldUntil).toISOString()}`;
+		if (!this.#pinned(next)) {
+			const cap = this.ports.cap?.(next.delivery.events) ?? FORK_CAP;
+			if (this.#running.length >= cap)
+				return `every leader slot is taken (${String(this.#running.length)}/${String(cap)})`;
+		}
+		if (this.ports.holds?.(next.subjects) === true)
+			return "its task is 処理中 (an agent of it at work, or the person talking to it): it goes once they stop";
+		if (blocked.some((subjects) => overlaps(subjects, next.subjects)))
+			return "a delivery about the same subject is ahead of it";
+		// A gate check forks nothing: it waits for no router session.
+		if (
+			!isGateCheck(next.purpose) &&
+			this.#sessionless.has(next.orchestratorId)
+		)
+			return "the main leader has no session to fork yet: its init goes first";
+		return undefined;
+	}
+
+	/** Why each waiting delivery waits, by key, as the pump reads them now. */
+	#holds(): ReadonlyMap<string, string> {
+		const blocked: ReadonlySet<string>[] = this.#running.map(
+			(one) => one.subjects,
+		);
+		const out = new Map<string, string>();
+		for (const one of this.#queue) {
+			out.set(one.key, this.#holdOf(one, blocked) ?? "starting");
+			blocked.push(one.subjects);
+		}
+		return out;
 	}
 
 	#start(waiting: Waiting): void {
@@ -810,6 +867,7 @@ export class ForkPool {
 						return;
 					}
 					running.id = id;
+					for (const text of running.later ?? []) this.ports.deliver(id, text);
 					this.ports.started?.({
 						...baseView(running),
 						agentId: id,
@@ -975,6 +1033,39 @@ export class ForkPool {
 	}
 
 	/**
+	 * `text` more for the handler of the answer to escalation `escalationId`:
+	 * added to its delivery while that waits, else sent into its session.
+	 * False: no handler has it any more, so the caller sends it elsewhere.
+	 */
+	followUp(escalationId: number, text: string): boolean {
+		const about = (one: Waiting) =>
+			one.delivery.events.some(
+				(event) =>
+					event.type === "human.answered" &&
+					event.escalationId === escalationId,
+			);
+		const added = (one: Waiting): ForkDelivery => ({
+			...one.delivery,
+			texts: [...one.delivery.texts, text],
+		});
+		const at = this.#queue.findIndex(about);
+		if (at >= 0) {
+			const waiting = this.#queue[at]!;
+			this.#queue[at] = { ...waiting, delivery: added(waiting) };
+			return true;
+		}
+		const running = this.#running.find(
+			(one) => about(one) && !one.reading && one.requeued !== true,
+		);
+		if (running === undefined) return false;
+		// Kept on the delivery too: put back or routed, it goes with it.
+		running.delivery = added(running);
+		if (running.id === undefined) (running.later ??= []).push(text);
+		else this.ports.deliver(running.id, text);
+		return true;
+	}
+
+	/**
 	 * The delivery fork agent `forkId` is handling, while it runs: its key
 	 * (`fork-12`), its events, and whether it is in its follow-up.
 	 */
@@ -1000,10 +1091,19 @@ export class ForkPool {
 	deliveries(): {
 		readonly running: readonly (readonly OrchestratorEvent[])[];
 		readonly waiting: readonly (readonly OrchestratorEvent[])[];
+		/** A handler's that failed, held for the person before the router gets it. */
+		readonly held: readonly (readonly OrchestratorEvent[])[];
 	} {
 		return {
 			running: this.#running.map((one) => one.delivery.events),
 			waiting: this.#queue.map((one) => one.delivery.events),
+			held: this.#ended.flatMap((one) =>
+				one.outcome.kind === "failed" &&
+				!one.outcome.routed &&
+				one.outcome.dropped !== true
+					? [one.delivery.events]
+					: [],
+			),
 		};
 	}
 

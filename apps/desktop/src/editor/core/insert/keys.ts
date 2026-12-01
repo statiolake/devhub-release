@@ -17,6 +17,9 @@
  *   and `^ CTRL-D` are not done.)
  * - `CTRL-E` / `CTRL-Y` copy the character below / above, at the cursor's
  *   screen column. They fail, with nothing changed, when a cursor has none.
+ *   While the completion menu is visible (`InsertContext.menu`) they cancel
+ *   it / accept its item instead (`:help popupmenu-keys`), logged as the
+ *   text the item typed (`insert/completion.ts`).
  * - `CTRL-A` types what the last insert typed; it fails before any.
  *
  * Where a key can do nothing at any cursor (`CTRL-W` at the very start of
@@ -25,6 +28,7 @@
 
 import type { InsertContext, Pos, Range } from "../context";
 import { mapPos } from "../cursors";
+import { acceptedLog } from "./completion";
 import { expandtab, shiftwidth, tabstop } from "../options/indent";
 import { defineHook, defineInsertAction, defineState } from "../registry";
 import { valueText } from "../registers";
@@ -338,11 +342,27 @@ function copyChar(ctx: InsertContext, step: 1 | -1): void {
 export const copyFromBelow = defineInsertAction({
   id: "copyFromBelow",
   keys: ["<C-e>"],
-  run: (ctx) => copyChar(ctx, 1),
+  run(ctx) {
+    if (!ctx.menu.visible()) {
+      copyChar(ctx, 1);
+      return;
+    }
+    ctx.menu.cancel();
+    ctx.logAs([]);
+  },
 });
 
 export const copyFromAbove = defineInsertAction({
   id: "copyFromAbove",
   keys: ["<C-y>"],
-  run: (ctx) => copyChar(ctx, -1),
+  run(ctx) {
+    if (!ctx.menu.visible()) {
+      copyChar(ctx, -1);
+      return;
+    }
+    const item = ctx.menu.accept();
+    // `.` types what it typed (`insert/completion.ts`).
+    ctx.logAs(item ? acceptedLog(item) : []);
+    if (!item) ctx.fail();
+  },
 });

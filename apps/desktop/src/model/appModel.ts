@@ -1455,6 +1455,19 @@ export class AppModel {
     if (this.requireWorkspace(id).setPinned(true)) this.bumpRevision();
   }
 
+  /**
+   * Attach a container as a Workspace's toolchain, or detach it
+   * (`undefined`): `Workspace.setContainer`. The folder, key and machine
+   * stay; what already runs in the old container is the next task's to let
+   * go of (`toolchainFor` answers the new one from its next call).
+   */
+  setWorkspaceContainer(
+    id: WorkspaceId,
+    container: ContainerAttachment | undefined,
+  ): void {
+    if (this.requireWorkspace(id).setContainer(container)) this.bumpRevision();
+  }
+
   setWorkspaceManaged(id: WorkspaceId, managed: boolean): void {
     const workspace = this.requireWorkspace(id);
     let changed = workspace.setManaged(managed);

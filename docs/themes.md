@@ -137,6 +137,8 @@ the page's own colours (the status lines, the tab line, the command line).
 | `tab.inactive*` | 7%, the comment colour on it: every other window's and tab page |
 | `focusBorder` | blue |
 | `editorError.foreground`, `editorWarning.foreground` | red, yellow |
+| `diffEditor.insertedLineBackground`, `diffEditor.removedLineBackground` | green, red mixed 14% into the ground, the text kept: an extension's `diffView` (XT9), inline as decorations and side by side in Monaco's diff editor |
+| `diffEditor.insertedTextBackground`, `diffEditor.removedTextBackground` | 30%: the characters changed within a line, side by side |
 
 **Token colours** (TextMate scopes, a rule matching a scope and every scope
 under it):

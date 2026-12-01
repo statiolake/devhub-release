@@ -297,6 +297,81 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
           "The Editor's options at startup, by name or short name (`:set` in the Editor): ts = 2, ignorecase = true. One the Editor does not know, or refuses, is said in its message row.",
         example: "{ ts = 2, ignorecase = true }",
       },
+      {
+        key: "editor.language_servers.*.command",
+        type: "array of strings (required)",
+        means:
+          "A language server's argv, one `[editor.language_servers.<name>]` table per server; the program is resolved in the toolchain, as the person's own programs are. There are no built-in servers. A change takes effect at the next host start.",
+        example: '["rust-analyzer"]',
+        machine: true,
+      },
+      {
+        key: "editor.language_servers.*.languages",
+        type: "array of Monaco language ids (required)",
+        means: "The languages the server serves.",
+        example: '["rust"]',
+      },
+      {
+        key: "editor.language_servers.*.root_markers",
+        type: "array of file names",
+        means:
+          "The nearest ancestor of a file holding one is the server's root; none given or found: the Workspace's folder.",
+        example: '["Cargo.toml", ".git"]',
+      },
+      {
+        key: "editor.language_servers.*.settings",
+        type: "table",
+        means:
+          "What the server's `workspace/configuration` requests are answered from.",
+        example: '{ "rust-analyzer" = { check = { command = "clippy" } } }',
+      },
+      {
+        key: "editor.language_servers.*.init_options",
+        type: "table",
+        means: "The server's `initializationOptions`.",
+        example: "{ cargo = { allFeatures = true } }",
+      },
+    ],
+  },
+  {
+    header: '[extensions."owner/repo"]',
+    docs: "docs/editor-extensions.md",
+    note: "One table per extension, named for its GitHub repository. DevHub fetches it with the person's `gh` and locks its sha256; this table only says which release and how it is set.",
+    keys: [
+      {
+        key: "extensions.*.version",
+        type: "string (required)",
+        means: 'The release tag to run. There is no "latest".',
+        example: '"v1.2.0"',
+      },
+      {
+        key: "extensions.*.enabled",
+        type: "bool",
+        means:
+          "False keeps it installed and loads none of its parts. Absent: true.",
+        example: "false",
+      },
+      {
+        key: "extensions.*.settings",
+        type: "table",
+        means:
+          "The extension's own settings, checked against the settings its manifest declares.",
+        example: "{ interval = 3000 }",
+      },
+      {
+        key: "extensions.*.secrets",
+        type: "table of slot = secret name",
+        means:
+          "Which secret in DevHub's store (`devhub --tell secrets set <name>`) fills each slot the extension declares. The value is never in the file.",
+        example: '{ token = "docker-hub-token" }',
+      },
+      {
+        key: "extensions.*.hosts",
+        type: "table of host = array of capabilities",
+        means:
+          "Host-sensitive capabilities granted to the extension's parts on a remote host (`local` or an SSH host's name, plus `/toolchain` for its containers); none by default.",
+        example: '{ "build-box" = ["clipboard.read"] }',
+      },
     ],
   },
   {
@@ -327,7 +402,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "string",
         default: '"off"',
         means:
-          'What Agents may do with the built-in browser in new Workspaces: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only) or "off". You can always open any container yourself. Each Workspace may change its own from the browser\'s tab row.',
+          'What Agents may do with the built-in browser, as each Workspace starts — a new one, and every one whenever DevHub starts: "full" (every tab, the full-session container, DevHub\'s kept profile, included), "secret" (secret containers 1, 2, 3 … only — the incognito tabs) or "off". You can always open any container yourself. Each Workspace may change its own from the browser\'s tab row, for this run.',
         example: '"secret"',
       },
     ],
@@ -462,6 +537,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         default: "100000",
         means: "Only contexts at least this large are compacted.",
         example: "150000",
+      },
+      {
+        key: "agents.sleep_idle_after_seconds",
+        type: "number >= 0 (seconds)",
+        default: "3600",
+        means:
+          "Stop a GUI Agent's CLI, and what it started, after it sat this long with nothing going on; the next message starts it again. 0: never.",
+        example: "1800",
       },
       {
         key: "agents.claude.model",
@@ -887,7 +970,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.purposes.quick_text",
         type: "a GUI profile's id, or a list of them by priority",
         means:
-          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches (skipped when unset: no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only workers (--purpose quick_text). Falls back to chore, then solver (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
+          "One-shot text steps with no tools and no session: picking the open escalations a worded answer touches when more than 5 are open, after the answer has gone (unset: all are listed; no fallback for that step), summarising each of the master's decisions for the decision log (unset: their words are kept as written), and text-only workers (--purpose quick_text). Falls back to chore, then solver (workers). The first usable profile (subscriptions first, then paid routes; not near its limit, installed) starts each new session.",
         example: '["claude"]',
       },
       {

@@ -4,10 +4,13 @@ import {
   filterCommandPaletteRows,
   rememberRecentCommand,
 } from "./commandPalette.js";
+import { parseChordKey } from "./chordKeys.js";
 import {
   COMMANDS,
   defaultKeybindings,
+  pageCommandId,
   resolveBindings,
+  type BoundCommandId,
   type CommandId,
 } from "./commands.js";
 
@@ -75,8 +78,27 @@ describe("the command palette's rows", () => {
     expect(list[2]?.recent).toBe(false);
   });
 
+  it("lists an extension's page as a toggle_page row, with the chords bound to it", () => {
+    const page = pageCommandId("me/pager");
+    const rows = commandPaletteRows({
+      prefix,
+      bindings: [{ key: parseChordKey("y"), commandId: page }],
+      recent: [],
+      available: () => false,
+      pages: [{ repository: "me/pager", title: "Pager" }],
+    });
+    expect(rows).toEqual([
+      {
+        commandId: page,
+        title: "Page: Pager",
+        chords: ["⌘Q y"],
+        recent: false,
+      },
+    ]);
+  });
+
   it("remembers a run command at the front, once, within the limit", () => {
-    let recent: readonly CommandId[] = [];
+    let recent: readonly BoundCommandId[] = [];
     recent = rememberRecentCommand(recent, "open_settings");
     recent = rememberRecentCommand(recent, "toggle_sidebar");
     recent = rememberRecentCommand(recent, "open_settings");

@@ -19,9 +19,11 @@ import { dirname } from "node:path";
 import { failureText } from "../../model/wire.js";
 import {
 	parseControlRequest,
+	parseToolchainInput,
 	type ControlOpenRequest,
 	type ControlRequest,
 	type ControlResponse,
+	type ToolchainFrame,
 } from "./protocol.js";
 import type { TellCommand } from "./tell/command.js";
 import { tellFromWords } from "./tell/request.js";
@@ -32,6 +34,20 @@ import { tellFromWords } from "./tell/request.js";
  * accumulates.
  */
 const MAX_REQUEST_BYTES = 36 * 1024 * 1024;
+
+/**
+ * The far end of a `toolchain` request: the `devhub` command, as the handler
+ * sees it. `send` carries the command's output; what the command sends (its
+ * stdin and the end of it) is `onInput`; `onClose` is the command going away
+ * (it was interrupted, or its pane died) and the handler stops what it
+ * started.
+ */
+export interface ToolchainConnection {
+	send(frame: { readonly stdout: string } | { readonly stderr: string }): void;
+	/** Bytes of the command's stdin, then `null` once. */
+	onInput(listener: (bytes: Uint8Array | null) => void): void;
+	onClose(listener: () => void): void;
+}
 
 export interface ControlHandlers {
 	/**
@@ -63,6 +79,15 @@ export interface ControlHandlers {
 	clipboardWrite(text: string, machine: string | undefined): Promise<void>;
 	/** `devhub clipboard paste`: this Mac's clipboard, or a refusal (thrown). */
 	clipboardRead(machine: string | undefined): Promise<string>;
+	/**
+	 * `devhub toolchain -- <cmd>`: run it and stream it through
+	 * `connection`; answers with the exit status, or throws the sentence the
+	 * command prints.
+	 */
+	toolchain(
+		request: Extract<ControlRequest, { kind: "toolchain" }>,
+		connection: ToolchainConnection,
+	): Promise<number>;
 	/** `devhub --tell`: see `tell/service.ts`. */
 	tell(
 		command: TellCommand,
@@ -169,6 +194,9 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 	let requests = 0;
 	let busy = false;
 	let closed = false;
+	/** Set once the request is a `toolchain`: lines now are its input. */
+	let streaming: ((chunk: string) => void) | undefined;
+	const closeListeners: (() => void)[] = [];
 
 	const answer = (response: ControlResponse) => {
 		if (closed) return;
@@ -188,6 +216,10 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 	socket.setEncoding("utf8");
 	socket.on("data", (chunk: string) => {
 		if (closed) return;
+		if (streaming !== undefined) {
+			streaming(chunk);
+			return;
+		}
 		if (busy) {
 			// The command never sends ahead of an answer; one that does is
 			// refused rather than queued.
@@ -211,7 +243,29 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 		length = 0;
 		busy = true;
 		requests += 1;
-		void answerControlRequest(line, handlers).then(answer);
+		let request: ControlRequest;
+		try {
+			request = parseControlRequest(line);
+		} catch (error) {
+			void answer({ ok: false, message: failureText(error) });
+			return;
+		}
+		if (request.kind === "toolchain") {
+			streaming = serveToolchain(
+				request,
+				socket,
+				handlers,
+				closeListeners,
+				() => {
+					closed = true;
+				},
+			);
+			// What came in the same chunk after the request is already input.
+			const rest = chunk.slice(newline + 1);
+			if (rest.length > 0) streaming(rest);
+			return;
+		}
+		void answerParsed(request, handlers).then(answer);
 	});
 	socket.on("error", (error) => {
 		// A client that vanished is not DevHub's failure to report; anything
@@ -221,7 +275,74 @@ function serve(socket: Socket, handlers: ControlHandlers): void {
 	});
 	socket.on("close", () => {
 		closed = true;
+		for (const listener of closeListeners) listener();
 	});
+}
+
+/**
+ * One `toolchain` connection: the request's answer is a stream of frames
+ * (`ToolchainFrame`), and what the command sends after it is its stdin. The
+ * returned function takes the socket's chunks from then on.
+ *
+ * The command going (the socket closing before the handler is done) is the
+ * handler's to act on: a build must not outlive the pane that asked for it.
+ * A line that is not input ends the connection, which does the same.
+ */
+function serveToolchain(
+	request: Extract<ControlRequest, { kind: "toolchain" }>,
+	socket: Socket,
+	handlers: ControlHandlers,
+	closeListeners: (() => void)[],
+	finish: () => void,
+): (chunk: string) => void {
+	let pending = "";
+	let over = false;
+	const input: ((bytes: Uint8Array | null) => void)[] = [];
+	const write = (frame: ToolchainFrame) => {
+		if (!over) socket.write(`${JSON.stringify(frame)}\n`);
+	};
+	const connection: ToolchainConnection = {
+		send: write,
+		onInput: (listener) => {
+			input.push(listener);
+		},
+		onClose: (listener) => {
+			closeListeners.push(listener);
+		},
+	};
+	const feed = (chunk: string) => {
+		pending += chunk;
+		for (;;) {
+			const newline = pending.indexOf("\n");
+			if (newline < 0) return;
+			const line = pending.slice(0, newline);
+			pending = pending.slice(newline + 1);
+			let bytes: Uint8Array | null;
+			try {
+				const parsed = parseToolchainInput(line);
+				bytes = "stdin" in parsed ? Buffer.from(parsed.stdin, "base64") : null;
+			} catch (error) {
+				console.error(`[devhub] toolchain input: ${failureText(error)}`);
+				socket.destroy();
+				return;
+			}
+			for (const listener of input) listener(bytes);
+		}
+	};
+	const finishWith = (frame: ToolchainFrame) => {
+		over = true;
+		finish();
+		socket.end(`${JSON.stringify(frame)}\n`);
+	};
+	handlers.toolchain(request, connection).then(
+		(code) => {
+			finishWith({ ok: true, code });
+		},
+		(error: unknown) => {
+			finishWith({ ok: false, message: failureText(error) });
+		},
+	);
+	return feed;
 }
 
 /** An answer the command replies to on the same connection. */
@@ -254,6 +375,14 @@ export async function answerControlRequest(
 	} catch (error) {
 		return { ok: false, message: failureText(error) };
 	}
+	return answerParsed(request, handlers);
+}
+
+/** `answerControlRequest` once the line is parsed. */
+async function answerParsed(
+	request: ControlRequest,
+	handlers: ControlHandlers,
+): Promise<ControlResponse> {
 	if (typedByPerson(request)) handlers.personStarted();
 	try {
 		switch (request.kind) {
@@ -287,6 +416,9 @@ export async function answerControlRequest(
 				return { ok: true, message: await handlers.metrics() };
 			case "tell":
 				return await answerTell(request, handlers);
+			case "toolchain":
+				// A stream, not an answer: `serve` takes it before it gets here.
+				throw new Error("a toolchain request is answered as a stream");
 			case "clipboard":
 				if (request.op === "copy") {
 					await handlers.clipboardWrite(request.text ?? "", request.machine);
@@ -384,6 +516,7 @@ function typedByPerson(request: ControlRequest): boolean {
 			return true;
 		case "ping":
 		case "wait-ended":
+		case "toolchain":
 		case "tell":
 		case "clipboard":
 			return false;

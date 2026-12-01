@@ -69,8 +69,10 @@ function pool(
 		/** The router has no session until `state.session` is set. */
 		sessionless?: boolean;
 		stale?: (events: readonly OrchestratorEvent[], queuedAt: number) => boolean;
-		/** How many may run at once (saving's cap). */
-		cap?: () => number;
+		/** How many may run at once (saving's cap), for a delivery's events. */
+		cap?: (events: readonly OrchestratorEvent[]) => number;
+		/** Whether a delivery about these subjects is held (its task 処理中). */
+		holds?: (subjects: ReadonlySet<string>) => boolean;
 		/** Which deliveries are about a pinned task. */
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
 	} = {},
@@ -90,6 +92,7 @@ function pool(
 	const ports: ForkPorts = {
 		...(options.cap === undefined ? {} : { cap: options.cap }),
 		...(options.pinned === undefined ? {} : { pinned: options.pinned }),
+		...(options.holds === undefined ? {} : { holds: options.holds }),
 		enabled: () => state.enabled,
 		problem: () => options.problem,
 		start: (request) => {
@@ -205,22 +208,22 @@ describe("the words", () => {
 		const text = forkMessage(
 			{ texts: ["!12 「承認する」"], events: [answered(12, 7, "承認する")] },
 			ORCH,
-			["[fork] !11: 担当に渡した"],
+			["[リーダー] !11: 担当に渡した"],
 		);
 		expect(text.startsWith("!12 「承認する」\n\n— DevHub より:")).toBe(true);
 		expect(text).toContain(`メインリーダーは ${ORCH}`);
 		// How a fork ends is the charter's, which it inherits.
 		expect(text).not.toContain(ROUTER_FLAG);
-		expect(text.endsWith("[fork] !11: 担当に渡した")).toBe(true);
+		expect(text.endsWith("[リーダー] !11: 担当に渡した")).toBe(true);
 	});
 
 	it("flatten and cut a summary", async () => {
 		expect(summaryLine("!12", "決めた\n\n渡した")).toBe(
-			"[fork] !12: 決めた / 渡した",
+			"[リーダー] !12: 決めた / 渡した",
 		);
-		expect(summaryLine("!12", undefined)).toBe("[fork] !12: (要約なし)");
+		expect(summaryLine("!12", undefined)).toBe("[リーダー] !12: (要約なし)");
 		expect(summaryLine("k", "x".repeat(2000)).length).toBeLessThan(620);
-		expect(routerSummaryMessage(["[fork] a: b"])).toMatch(/処理済み/u);
+		expect(routerSummaryMessage(["[リーダー] a: b"])).toMatch(/処理済み/u);
 	});
 });
 
@@ -250,13 +253,15 @@ describe("the pool", () => {
 		expect(run.routed).toEqual([]);
 		await run.finish("fork-1", "%7 の担当に承認を渡した");
 		expect(run.closed).toEqual(["fork-1"]);
-		expect(run.forks.pending).toEqual(["[fork] !12: %7 の担当に承認を渡した"]);
+		expect(run.forks.pending).toEqual([
+			"[リーダー] !12: %7 の担当に承認を渡した",
+		]);
 		// Not the router yet: the next fork carries it.
 		expect(run.routed).toEqual([]);
 		run.forks.offer(ORCH, delivery(answered(13, 8, "いいえ")));
 		await tick();
 		expect(run.started[1]!.text).toContain(
-			"[fork] !12: %7 の担当に承認を渡した",
+			"[リーダー] !12: %7 の担当に承認を渡した",
 		);
 	});
 
@@ -285,7 +290,7 @@ describe("the pool", () => {
 		expect(run.routed).toHaveLength(2);
 		// No quiet timer: nothing wakes the router on a clock.
 		expect(run.timers.filter((one) => one.live)).toEqual([]);
-		expect(run.forks.pending).toEqual(["[fork] !51: 渡した"]);
+		expect(run.forks.pending).toEqual(["[リーダー] !51: 渡した"]);
 	});
 
 	it("piggybacks the pending summaries on a turn the router takes of its own", async () => {
@@ -300,7 +305,7 @@ describe("the pool", () => {
 		// The person talks to it: the summaries go, right after its turn.
 		run.forks.observe([{ id: ORCH, status: "working" }]);
 		expect(run.routed).toHaveLength(1);
-		expect(run.routed[0]).toContain("[fork] !1: 渡した");
+		expect(run.routed[0]).toContain("[リーダー] !1: 渡した");
 		run.forks.observe([{ id: ORCH, status: "working" }]);
 		expect(run.routed).toHaveLength(1);
 	});
@@ -375,6 +380,54 @@ describe("the pool", () => {
 			"%1 [task.needs_handling] の対応",
 			"%9 [task.needs_handling] の対応",
 		]);
+	});
+
+	// The master: saving, "0/2 of 3" — handlers free, and nothing ran. A
+	// pinned task's waiting delivery took a place in the cap even while its
+	// own task held it (処理中): two such filled saving's two, and every other
+	// delivery — a worker's escalation to screen among them — waited on
+	// places nobody could use.
+	it("a pinned delivery held by anything but the cap holds no place: the rest get the free handlers, and the board says why each waits", async () => {
+		const pinnedTask = (events: readonly OrchestratorEvent[]) =>
+			events.some(
+				(one) =>
+					one.type === "task.needs_handling" &&
+					one.subject.kind === "task" &&
+					(one.subject.task.id === 8 || one.subject.task.id === 9),
+			);
+		const busy = new Set(["task 8", "task 9"]);
+		const run = pool({
+			cap: () => SAVING_FORK_CAP,
+			pinned: pinnedTask,
+			holds: (subjects) => [...subjects].some((one) => busy.has(one)),
+		});
+		run.forks.offer(ORCH, delivery(needs(9)));
+		run.forks.offer(ORCH, delivery(needs(8)));
+		run.forks.offer(ORCH, delivery(needs(1)));
+		await tick();
+		expect(run.started.map((one) => one.label)).toEqual([
+			"%1 [task.needs_handling] の対応",
+		]);
+		const queued = run.forks.list().filter((one) => one.state === "queued");
+		expect(queued.map((one) => one.held)).toEqual([
+			expect.stringMatching(/処理中/u),
+			expect.stringMatching(/処理中/u),
+		]);
+		// Its task stops: the pinned ones go, past the cap.
+		busy.clear();
+		run.forks.pump();
+		await tick();
+		expect(run.started).toHaveLength(3);
+	});
+
+	it("says why a delivery waits when every slot is taken", async () => {
+		const run = pool({ cap: () => 1 });
+		run.forks.offer(ORCH, delivery(needs(1)));
+		run.forks.offer(ORCH, delivery(needs(2)));
+		await tick();
+		expect(run.forks.list().find((one) => one.state === "queued")?.held).toBe(
+			"every leader slot is taken (1/1)",
+		);
 	});
 
 	it("keeps a pinned task's deliveries one at a time per subject", async () => {
@@ -560,6 +613,26 @@ describe("the pool", () => {
 		expect(gone.forks.routeFailed("fork-1")).toBe(false);
 	});
 
+	it("takes more for an answer's handler: while it waits, starts, runs; not once it has ended", async () => {
+		const waiting = pool({ cap: () => 0 });
+		waiting.forks.offer(ORCH, delivery(answered(3, 3, "z")));
+		expect(waiting.forks.followUp(3, "more")).toBe(true);
+		expect(waiting.forks.deliveries().waiting).toHaveLength(1);
+		expect(waiting.forks.followUp(4, "more")).toBe(false);
+
+		const run = pool();
+		run.forks.offer(ORCH, delivery(answered(3, 3, "z")));
+		// Starting: sent once it has.
+		expect(run.forks.followUp(3, "early")).toBe(true);
+		expect(run.routed).toEqual([]);
+		await tick();
+		expect(run.routed).toEqual(["early"]);
+		expect(run.forks.followUp(3, "late")).toBe(true);
+		expect(run.routed).toEqual(["early", "late"]);
+		await run.finish("fork-1", "done");
+		expect(run.forks.followUp(3, "after")).toBe(false);
+	});
+
 	it("sends a failed fork's delivery to the router when the person asks, once", async () => {
 		const run = pool();
 		const one = delivery(answered(3, 3, "z"));
@@ -633,7 +706,7 @@ describe("what the screen shows", () => {
 		await tick();
 		// Done: off the list at once, as a background task leaves its list;
 		// its summary is the router's.
-		expect(forks.pending).toEqual(["[fork] !1: 渡した"]);
+		expect(forks.pending).toEqual(["[リーダー] !1: 渡した"]);
 		// The one that waited for a slot starts in the freed one, in its place.
 		expect(forks.list().map((one) => one.key)).toEqual(
 			Array.from({ length: FORK_CAP }, (_, at) => `fork-${String(at + 2)}`),
@@ -887,7 +960,7 @@ describe("the service with forks", () => {
 		// The router is only told of it, as of a fork's work.
 		expect(run.sent).toEqual([
 			expect.stringMatching(
-				/\[fork\] !1: マスターが答えた \(fork が処理する。中継は要らない\): 「承認する」$/u,
+				/\[リーダー\] !1: マスターが答えた \(別のリーダーが処理する。中継は要らない\): 「承認する」$/u,
 			),
 		]);
 		expect(run.started).toHaveLength(1);
@@ -903,7 +976,7 @@ describe("the service with forks", () => {
 		run.service.observe();
 		await tick();
 		expect(run.service.forks().pending).toEqual([
-			`[fork] !${String(one.id)}: task の担当に渡した`,
+			`[リーダー] !${String(one.id)}: task の担当に渡した`,
 		]);
 	});
 
@@ -1019,6 +1092,21 @@ describe("the service with forks", () => {
 		// Released: the handler is on it now (確認中).
 		expect(run.started).toHaveLength(1);
 		expect(run.service.taskStates().get(task.id)?.kind).toBe("checking");
+	});
+
+	it("puts the check queue on the board: handlers running of their cap, none with fork_deliveries off", async () => {
+		const on = world();
+		on.service.assign(ORCH);
+		on.service.observe();
+		expect(on.service.wire().plan.run?.checks).toEqual({
+			running: on.started.length,
+			limit: FORK_CAP,
+			waiting: expect.any(Number),
+		});
+		const off = world({ forkDeliveries: false });
+		off.service.assign(ORCH);
+		off.service.observe();
+		expect(off.service.wire().plan.run?.checks).toBeUndefined();
 	});
 
 	it("with fork_deliveries off, sends the answer to the orchestrator as before", async () => {
@@ -1552,5 +1640,17 @@ describe("a restart of the orchestrator", () => {
 		await tick();
 		expect(run.started).toHaveLength(2);
 		expect(run.forks.list().map((one) => one.state)).toEqual(["working"]);
+	});
+});
+
+describe("what the person and the leaders read names roles (project-items#28)", () => {
+	it("calls no one by the delivery mechanism or an old name", () => {
+		const texts = [
+			summaryLine("!12", "担当に渡した"),
+			routerSummaryMessage([summaryLine("!12", undefined)]),
+		];
+		for (const text of texts) {
+			expect(text).not.toMatch(/fork|ルーター|処理役|オーケストレーター/u);
+		}
 	});
 });

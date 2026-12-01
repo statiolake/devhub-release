@@ -126,3 +126,30 @@ describe("the snapshot of a scrolled grid", () => {
     expect(ghosts()).toEqual([]);
   });
 });
+
+describe("a grid's canvas", () => {
+  it("that the page gives no 2D context is said, not left blank", () => {
+    const root = document.createElement("div");
+    const painter = new GridPainter(root, FONT);
+    const state = initialGridState({
+      foreground: 0xffffff,
+      background: 0,
+      special: 0xff0000,
+    });
+    grid(state, 4, 1);
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (() => null) as never;
+    try {
+      expect(() =>
+        painter.paint(
+          state,
+          emptyChanges(),
+          [{ grid: 2, row: 0, col: 0, width: 40, height: 4, z: 1 }],
+          false,
+        ),
+      ).toThrow(/grid 2's canvas has no 2D context/u);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = real;
+    }
+  });
+});

@@ -27,6 +27,7 @@ import type {
   StatusLine,
   TabLineItem,
 } from "./frames";
+import { Float } from "./Float";
 import { Messages } from "./MessageOverlay";
 import { Panel } from "./Panel";
 import { Question } from "./Question";
@@ -103,6 +104,22 @@ export function Chrome({
           kind={chrome.awaited}
           start={chrome.lineStart}
           controller={controller}
+        />
+      )}
+      {chrome.float === undefined ? null : (
+        <Float
+          parts={chrome.float.parts}
+          anchor={chrome.float.anchor}
+          area={frames.windowArea}
+          prefer={chrome.float.prefer}
+          focused={chrome.float.focused}
+          ports={controller.floatPorts}
+          onFocus={() => {
+            controller.focusFloat();
+          }}
+          onClose={() => {
+            controller.closeFloat();
+          }}
         />
       )}
       {chrome.pager === undefined ? null : (
@@ -320,6 +337,14 @@ function StatusBar({
               {status.recording}
             </span>
           )}
+          {status.waiting === undefined ? null : (
+            <span
+              className="devhub-editor-statusbar-item devhub-editor-statusbar-waiting"
+              title={`Waiting for ${status.waiting}. Ctrl+C cancels; keys typed meanwhile run after the answer.`}
+            >
+              {status.waiting}
+            </span>
+          )}
           <span className="devhub-editor-statusbar-item devhub-editor-statusbar-name">
             {status.name}
             {status.modified ? (
@@ -335,6 +360,15 @@ function StatusBar({
               </span>
             ))}
           </span>
+          {status.diagnostics === undefined ? null : (
+            <span
+              className="devhub-editor-statusbar-item devhub-editor-statusbar-diagnostics"
+              data-error={status.diagnostics.errors ? "" : undefined}
+              title={status.diagnostics.detail}
+            >
+              {status.diagnostics.label}
+            </span>
+          )}
         </>
       ) : null}
       <span className="devhub-editor-statusbar-item devhub-editor-statusbar-message devhub-editor-message">
@@ -342,6 +376,14 @@ function StatusBar({
       </span>
       {status ? (
         <>
+          {status.hosts === undefined ? null : (
+            <span
+              className="devhub-editor-statusbar-item devhub-editor-statusbar-hosts"
+              title={status.hosts.detail}
+            >
+              {status.hosts.label}
+            </span>
+          )}
           {status.largeFile === undefined ? null : (
             <span
               className="devhub-editor-statusbar-item devhub-editor-statusbar-large"
@@ -363,8 +405,19 @@ function StatusBar({
             {status.encoding}
           </span>
           <span className="devhub-editor-statusbar-item">{status.eol}</span>
-          <span className="devhub-editor-statusbar-item">
+          <span
+            className="devhub-editor-statusbar-item devhub-editor-statusbar-language"
+            title={status.servers?.detail}
+          >
             {status.language}
+            {status.servers === undefined ? null : (
+              <span
+                className="devhub-editor-statusbar-servers"
+                data-warn={status.servers.failed ? "" : undefined}
+              >
+                {status.servers.label}
+              </span>
+            )}
           </span>
         </>
       ) : null}

@@ -51,7 +51,11 @@ import { editingCommandFor, type EditingRole } from "./editingCommands.js";
 import { terminalZoomFor } from "./terminalZoom.js";
 import { altArrowDirection, historyDirectionFor } from "./historyKeys.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
-import type { CommandId } from "../../model/commands.js";
+import {
+	isPageCommandId,
+	pageCommandRepository,
+	type BoundCommandId,
+} from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
 import { resolveChord, type ChordEffect } from "./chords.js";
 import {
@@ -111,6 +115,11 @@ export interface ChordHost {
 	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
 	switchSideTab(agentId: string): void;
 	toggleSideReview(agentId: string): void;
+	/**
+	 * `toggle_page:<owner/repo>` (decision 13): show that extension's page
+	 * beside the Agent, or hide it when it is the one on screen.
+	 */
+	togglePage(agentId: string, repository: string): void;
 	/** `Cmd+Q Cmd+E`: the right area's エディタ tab and back. */
 	toggleSideEditor(agentId: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
@@ -145,6 +154,14 @@ export interface ChordHost {
 	renameAgent(agentId: string): void;
 	/** Owe this Agent a look again — the row menu's Mark as Unread. */
 	markAgentUnread(agentId: string): void;
+	/** `DevHub: Attach Container…`: choose one on the machine, attach it. */
+	attachContainer(workspaceId: string): void;
+	/** `DevHub: Detach Container`. */
+	detachContainer(workspaceId: string): void;
+	/** `DevHub: Reopen in Container`: the folder's dev container. */
+	reopenInContainer(workspaceId: string): void;
+	/** `DevHub: Open Container Terminal`. */
+	openContainerTerminal(workspaceId: string): void;
 	/** Manage with Orchestrator / Stop Managing (`set_workspace_managed`). */
 	setWorkspaceManaged(workspaceId: string, managed: boolean): void;
 	/**
@@ -217,7 +234,7 @@ export interface ChordHost {
 	openOrchestratorRequest(): void;
 	/** The Orchestrator's mode: the person's choice. */
 	setOrchestratorMode(mode: "full" | "saving" | "off"): void;
-	/** オーケストレーターを再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
+	/** メインリーダーを再起動 / クリーン再起動 (`orchestrator/restart.ts`). */
 	restartOrchestrator(clean: boolean): void;
 	/** The Orchestrator screen's Terminal tab, the keys in it. */
 	showOrchestratorTerminal(): void;
@@ -371,6 +388,18 @@ function perform(
 		case "close-workspace":
 			host.closeWorkspace(effect.workspaceId);
 			return;
+		case "attach-container":
+			host.attachContainer(effect.workspaceId);
+			return;
+		case "detach-container":
+			host.detachContainer(effect.workspaceId);
+			return;
+		case "reopen-in-container":
+			host.reopenInContainer(effect.workspaceId);
+			return;
+		case "open-container-terminal":
+			host.openContainerTerminal(effect.workspaceId);
+			return;
 		case "set-workspace-managed":
 			host.setWorkspaceManaged(effect.workspaceId, effect.managed);
 			return;
@@ -458,13 +487,20 @@ function perform(
  */
 export function runCommand(
 	host: ChordHost,
-	commandId: CommandId,
+	commandId: BoundCommandId,
 	reason?: "explicit",
 ): boolean {
 	// Before the first projection there is no model to resolve against, and a
 	// command that arrives then has nothing to act on.
 	const snapshot = host.snapshot();
 	if (!snapshot) return false;
+	if (isPageCommandId(commandId)) {
+		// Beside the Agent on screen, where レビュー's chord would go.
+		const effect = resolveChord("show_review", snapshot);
+		if (effect?.kind !== "side-review") return false;
+		host.togglePage(effect.agentId, pageCommandRepository(commandId));
+		return true;
+	}
 	const effect = resolveChord(commandId, snapshot);
 	if (!effect) return false;
 	perform(host, effect, reason);

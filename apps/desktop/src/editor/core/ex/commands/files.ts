@@ -39,6 +39,7 @@ import { exSpans } from "../dispatch";
 import {
   readFromShell,
   readShellCommand,
+  refuseMachine,
   writeShellCommand,
   writeToShell,
 } from "./shell";
@@ -95,6 +96,7 @@ function write(ctx: ExContext, command: ExCommand): void {
     writeToShell(ctx, command, shell);
     return;
   }
+  if (refuseMachine(ctx, command)) return;
   const arg = command.args.trim();
   if (badArgument(ctx, arg)) return;
   const append = arg.startsWith(">>");
@@ -155,6 +157,7 @@ export const writeCommand = defineEx({
   abbrev: "w",
   range: true,
   bang: true,
+  machine: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -250,6 +253,7 @@ export const read = defineEx({
   range: true,
   zero: true,
   bang: true,
+  machine: true,
   bar: true,
   args: "raw",
   complete: "file",
@@ -265,6 +269,7 @@ export const read = defineEx({
       readFromShell(ctx, command, shell);
       return;
     }
+    if (refuseMachine(ctx, command)) return;
     if (badArgument(ctx, arg)) return;
     let path: string | undefined;
     if (arg === "") {

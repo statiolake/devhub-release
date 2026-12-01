@@ -5,7 +5,8 @@
  * options (`ts` `sw` `et`) read from and written to the `TextBuffer`
  * itself (`backing`). An information option (`info`: `ff`, `bomb`) is
  * read from the buffer, or from what the page provides (`provide`), and
- * never set.
+ * never set. A bound option (`bind`: `'filetype'`, the model's language) is
+ * read from and set through what the page binds it to.
  */
 
 import type { TextBuffer } from "./buffer";
@@ -22,6 +23,8 @@ export class OptionStore {
     string,
     (buffer: TextBuffer) => OptionValue | undefined
   >();
+  /** What the page binds an option to (`bind`). */
+  private readonly bound = new Map<string, OptionBinding>();
   /** `[editor.options]` (`startup`): what a buffer option is in a buffer that has not set it. */
   private readonly initial = new Map<string, OptionValue>();
 
@@ -37,6 +40,8 @@ export class OptionStore {
   get(name: string, buffer: TextBuffer, window = 0): OptionValue {
     const entry = this.entry(name);
     if (entry.backing) return buffer.getOptions()[entry.backing];
+    const bound = this.bound.get(entry.name);
+    if (bound) return bound.get(buffer);
     if (entry.info) {
       const info = entry.info as (b: TextBuffer) => OptionValue;
       return this.provided.get(entry.name)?.(buffer) ?? info(buffer);
@@ -84,6 +89,10 @@ export class OptionStore {
         refused.push(readOnlyOption(entry.name));
         continue;
       }
+      if (this.bound.has(entry.name)) {
+        refused.push(boundOption(entry.name));
+        continue;
+      }
       if (entry.scope === "global") this.global.set(entry.name, value);
       else this.initial.set(entry.name, value);
     }
@@ -106,6 +115,19 @@ export class OptionStore {
     value: (buffer: TextBuffer) => OptionValue | undefined,
   ): void {
     this.provided.set(this.entry(name).name, value);
+  }
+
+  /**
+   * A buffer option whose value is the page's (`'filetype'`: the text
+   * model's language): read through `binding.get`, set through
+   * `binding.set` once the option's own checks pass, which may refuse it.
+   */
+  bind(name: string, binding: OptionBinding): void {
+    const entry = this.entry(name);
+    if (entry.scope !== "buffer" || entry.info || entry.backing) {
+      throw new Error(`options: ${entry.name} cannot be bound`);
+    }
+    this.bound.set(entry.name, binding);
   }
 
   /** A new window's options are those of the window it was split from (Vim). */
@@ -144,6 +166,8 @@ export class OptionStore {
       buffer.updateOptions({ [entry.backing]: value });
       return undefined;
     }
+    const bound = this.bound.get(entry.name);
+    if (bound) return bound.set(buffer, value);
     if (entry.scope === "buffer") {
       const values =
         this.perBuffer.get(buffer.id) ?? new Map<string, OptionValue>();
@@ -159,6 +183,18 @@ export class OptionStore {
     }
     return undefined;
   }
+}
+
+/** What a bound option is read from and set through (`OptionStore.bind`). */
+export interface OptionBinding {
+  get(buffer: TextBuffer): OptionValue;
+  /** Set it, or why not (`E474: ...`). */
+  set(buffer: TextBuffer, value: OptionValue): string | undefined;
+}
+
+/** Why a bound option is not a startup value. */
+function boundOption(name: string): string {
+  return `E: '${name}' is each file's own: set it with :set`;
 }
 
 /** Why an information option (`ff`, `bomb`) is not set. */

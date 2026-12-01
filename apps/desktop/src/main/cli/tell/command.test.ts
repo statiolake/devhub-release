@@ -863,7 +863,7 @@ describe("devhub --tell task", () => {
 		});
 		// Gone: DevHub closes a task's questions itself on the person's words.
 		expect(refusal("escalation", "resolve", "4")).toMatch(
-			/escalation resolve is gone: .*DevHub closes the task's open questions itself/u,
+			/escalation resolve is gone: an open question ends by an answer or .*withdraw/u,
 		);
 	});
 });

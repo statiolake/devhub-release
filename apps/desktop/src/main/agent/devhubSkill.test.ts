@@ -90,6 +90,8 @@ describe("the /devhub skill", () => {
 		expect(text).not.toContain("terminal bring");
 		expect(text).toContain("terminal status");
 		expect(text).toContain("terminal close");
+		// Where an agent is told to build and test: the toolchain, by the CLI.
+		expect(text).toContain(`"${skill.cli}" toolchain -- cargo test`);
 		expect(text).toContain('send-keys -t "$P" -l --');
 		expect(text).toContain("capture-pane -p");
 		// "The terminal on the right" is the workspace's, in the right area.

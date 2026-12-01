@@ -28,6 +28,7 @@ import {
   type BufferNumber,
   type Effect,
   type ListContent,
+  type PageContent,
   type Session,
   type Step,
   type WindowId,
@@ -76,6 +77,22 @@ export function addList(
   list: ListContent,
 ): { readonly session: Session; readonly buffer: BufferNumber } {
   return addEntry(session, { kind: "list", list, readOnly: true });
+}
+
+/**
+ * The buffer of an extension's page (XT6): the one the session has (one
+ * page buffer per extension), or a new one, read-only.
+ */
+export function addPage(
+  session: Session,
+  page: PageContent,
+): { readonly session: Session; readonly buffer: BufferNumber } {
+  for (const entry of session.buffers.values()) {
+    if (entry.kind === "page" && entry.page?.extension === page.extension) {
+      return { session, buffer: entry.number };
+    }
+  }
+  return addEntry(session, { kind: "page", page, readOnly: true });
 }
 
 // ---- the page tells the session ---------------------------------------------------------

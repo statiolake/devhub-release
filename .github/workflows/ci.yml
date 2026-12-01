@@ -71,7 +71,7 @@ jobs:
       - name: devhub command (gofmt, go vet, go test in cli/)
         run: pnpm run test:cli
 
-  # Every Linux binary DevHub sends to SSH hosts (tmux, bash, ripgrep) starts on the
+  # Every Linux binary DevHub sends to SSH hosts (tmux, bash, ripgrep, Node) starts on the
   # oldest CPU of its architecture: x86-64 without AVX, ARMv8.0 without LSE
   # (issue #52). On a native runner for each.
   baseline-cpu:
@@ -84,8 +84,12 @@ jobs:
         include:
           - target: linux-x64
             runner: ubuntu-latest
+            alpine: x86_64
+            alpine_sha256: d225c786541b5ae5ba006ef541701d9ecc7e732bd16317c08adfb93212345efa
           - target: linux-arm64
             runner: ubuntu-24.04-arm
+            alpine: aarch64
+            alpine_sha256: fc957a820e80660eec7c1dde2b619385f153f1c04d0eb537449eb6b6c24ba107
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -106,8 +110,35 @@ jobs:
       - name: Fetch the bundled binaries (build:binaries)
         run: node apps/desktop/scripts/fetch-binaries.mjs
 
+      # Node's musl build needs a musl loader, which the runner has not: an
+      # Alpine minirootfs (the release whose C++ runtime the musl Node carries,
+      # product.json nodeMuslLibraries), pinned, for qemu to load it from.
+      - name: Unpack an Alpine root for the musl Node
+        run: |
+          set -euo pipefail
+          file=alpine-minirootfs-3.21.10-${{ matrix.alpine }}.tar.gz
+          curl -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/${{ matrix.alpine }}/$file"
+          echo "${{ matrix.alpine_sha256 }}  $file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/alpine"
+          tar xzf "$file" -C "$RUNNER_TEMP/alpine"
+
       - name: Start each one on the baseline CPU
-        run: scripts/check_baseline_cpu.py apps/desktop/out/host-tools/${{ matrix.target }}
+        run: scripts/check_baseline_cpu.py apps/desktop/out/host-tools/${{ matrix.target }} --musl-root "$RUNNER_TEMP/alpine"
+
+      # What Node's permission model does under the delivered Node, on each
+      # architecture (docs/editor-extensions.md, "Permissions"); vitest's
+      # runtime/nodeProgram.test.ts states the answers on Linux x64. Every
+      # glibc build runs on the runner; the musl one is probed on an Alpine
+      # host (docs/bundled-binaries.md, "Node on a host").
+      - name: Probe the delivered Node's permission model
+        run: |
+          set -euo pipefail
+          for tarball in apps/desktop/out/host-tools/${{ matrix.target }}/node-*.tar.gz; do
+            case "$tarball" in *-musl.tar.gz) continue ;; esac
+            dir="$(mktemp -d)"
+            tar xzf "$tarball" -C "$dir"
+            "$dir"/node-*/bin/node apps/desktop/scripts/node-permission-probe.mjs
+          done
 
   # The desktop app's tests on the platform it ships for: vitest, and the
   # terminal tests that load node-pty in DevHub's own Electron.

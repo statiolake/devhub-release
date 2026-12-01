@@ -5,15 +5,22 @@
  * leader that every line of it has (`text.ts` `formatLines`). `gqq` `gww`
  * (and `gqgq` `gwgw`) format the cursor's line.
  *
+ * The comment leader is the language's line comment (`ctx.language`:
+ * `//` in Rust, `#` in Python), or, for a language without one, any of
+ * Vim's default line-start leaders (`//` `#` `%`).
+ *
  * `gq` leaves the cursor on the first non-blank of the last formatted line;
  * `gw` keeps it on the same text (the same word, and the same place in it).
- * `gq` will use a language server's range formatter once there is one
- * (`docs/editor.md` "LanguageFeatures"); none is registered yet.
+ * `gq` is a language server's range formatter when one provides it
+ * (`formatting.ts`, LS9, `docs/editor-extensions.md` "Features, keys and how
+ * each is drawn"); `gw` never is (`:help gw`: 'formatprg' and 'formatexpr'
+ * are not used by it).
  */
 
 import type { ChangeContext, OperatorTarget, Place } from "../context";
 import { textwidth } from "../options/o4";
 import { tabstop } from "../options/indent";
+import { formatSpans, mergeSpans } from "../formatting";
 import { defineOperator } from "../registry";
 import { formatLines } from "../text";
 
@@ -34,9 +41,14 @@ function linesOf(target: OperatorTarget): [number, number] {
   return [target.startLine, target.endLine];
 }
 
-function leaderOf(lines: readonly string[]): string | undefined {
+function leaderOf(
+  lines: readonly string[],
+  lineComment: string | undefined,
+): string | undefined {
   const first = lines.find((l) => l.trim() !== "")?.trimStart() ?? "";
-  return LEADERS.find((l) => first.startsWith(l));
+  const leaders: readonly string[] =
+    lineComment === undefined ? LEADERS : [lineComment];
+  return leaders.find((l) => first.startsWith(l));
 }
 
 const firstNonBlank = (text: string) =>
@@ -93,12 +105,13 @@ function format(
 ): void {
   const width = ctx.option(textwidth) || 79;
   const tabSize = ctx.option(tabstop);
+  const lineComment = ctx.language.lineComment;
   for (const target of targets) {
     const [start, last] = linesOf(target);
     const before: string[] = [];
     for (let l = start; l <= last; l++)
       before.push(ctx.buffer.getLineContent(l));
-    const leader = leaderOf(before);
+    const leader = leaderOf(before, lineComment);
     const out = formatLines(before, width, leader, tabSize);
     const head = ctx.cursors.cursors[target.cursor].head;
 
@@ -155,11 +168,43 @@ function format(
   }
 }
 
+/** `gq` with a language server: its range formatter on the lines, the cursor on the last one's first non-blank. */
+function formatByServer(
+  ctx: ChangeContext,
+  targets: readonly OperatorTarget[],
+): void {
+  const spans = mergeSpans(
+    targets.map((t) => {
+      const [start, end] = linesOf(t);
+      return { start, end };
+    }),
+  );
+  formatSpans(ctx, spans, (after) => {
+    for (const target of targets) {
+      const last = linesOf(target)[1];
+      after.placeCursor(target.cursor, (placed) => {
+        const lineNumber = placed.map({
+          lineNumber: last,
+          column: 1,
+        }).lineNumber;
+        return {
+          lineNumber,
+          column: Math.min(
+            firstNonBlank(placed.buffer.getLineContent(lineNumber)),
+            Math.max(1, placed.buffer.getLineMaxColumn(lineNumber) - 1),
+          ),
+        };
+      });
+    }
+  });
+}
+
 export const formatOperator = defineOperator({
   id: "format",
   keys: ["gq"],
   run(ctx, targets) {
-    format(ctx, targets, false);
+    if (ctx.features.provides("rangeFormatting")) formatByServer(ctx, targets);
+    else format(ctx, targets, false);
   },
 });
 

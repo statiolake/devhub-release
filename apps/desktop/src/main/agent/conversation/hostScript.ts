@@ -65,6 +65,13 @@
  * down. That is the one way to tell "stopped" from "ended".
  */
 
+import {
+	REAP_EXIT,
+	REAP_FUNCTION,
+	REAP_GRACE_TENTHS,
+	TREE_FUNCTION,
+} from "../../terminal/processTree.js";
+
 /**
  * How the host is given an argv in a file or on a stdin: every word as the
  * number of newlines in it, on a line of its own, and then the word's lines,
@@ -327,6 +334,14 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * SIGTERM; the host, finding `again` when it ends, appends the mark to the
  * journal and starts it again.
  *
+ * Everything the CLI started goes with it (`processTree.ts`): its tree is
+ * read before the SIGTERM, and what of it is still running after the grace
+ * is killed — an MCP server, a tool's background shell, a dev server it
+ * started detached. A CLI that ignores SIGTERM is killed too, so the host
+ * does start the next one. This waits until they have ended; what is still
+ * running even then is said, with `REAP_EXIT.leftRunning`, after the CLI was
+ * stopped and the restart set going.
+ *
  * A host from before restarts (no `cli`) is refused rather than left to end
  * the Agent when its CLI is stopped, and one that would add the argv to its
  * own (no `version`) rather than started on two sessions' arguments. Like
@@ -334,6 +349,8 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  */
 export const RESTART_SCRIPT = `set -u
 D=$1
+${TREE_FUNCTION}
+${REAP_FUNCTION}
 if [ ! -f "$D/pid" ] || [ -f "$D/exit" ] || ! kill -0 "$(cat "$D/pid")" 2>/dev/null; then
   echo "the host in $D has ended or never started, so there is no CLI to start again" >&2; exit ${WRITE_EXIT.hostGone}
 fi
@@ -366,9 +383,21 @@ while [ "$i" -lt "$n" ]; do
 done
 cat >"$D/again.mark" || exit 1
 [ -s "$D/again.mark" ] || { echo "the restart of $D carried no mark" >&2; exit 2; }
+c=$(cat "$D/cli")
+started=$(tree "$c")
+case " $(echo $started) " in
+  *" $c "*) ;;
+  *) kill -0 "$c" 2>/dev/null || { echo "the CLI in $D has ended, so there is no CLI to start again" >&2; exit 1; }
+     echo "cannot read which processes the CLI in $D started: ps lists no process $c" >&2; exit 1 ;;
+esac
 mv -f "$D/again.new" "$D/again" || exit 1
-kill "$(cat "$D/cli")" ||
+kill "$c" ||
   { rm -f "$D/again" "$D/again.mark"; echo "the CLI in $D could not be stopped to start it again" >&2; exit 1; }
+# The CLI first, alone: stopped while it writes the mark, it finishes that
+# (a cat of its own) before it ends, which a SIGTERM to the cat would cut.
+waited=0
+while [ -n "$(living "$c")" ] && [ "$waited" -lt ${REAP_GRACE_TENTHS} ]; do tick; done
+reap $started || { echo "the CLI in $D was stopped, but not everything it started" >&2; exit ${REAP_EXIT.leftRunning}; }
 `;
 
 /** Everything DevHub has written to the host. `$1` is the state directory. */

@@ -1664,7 +1664,7 @@
   display: flex;
   box-sizing: border-box;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 4px 16px;
   margin: 0;
   padding: 8px 16px;
@@ -1672,27 +1672,20 @@
   background: var(--chrome);
   color: var(--secondary);
   font-size: 11.5px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
 
-.orchestrator-summary-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
+/* A group is one line of text, its parts set apart by plain spaces, so
+   they share a baseline. */
 .orchestrator-summary-who {
-  margin-right: 4px;
   color: var(--tertiary);
-  font-size: 10.5px;
   font-weight: 600;
 }
 
 .orchestrator-summary-count {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 2px 7px;
+  display: inline;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -1700,13 +1693,43 @@
   font: inherit;
 }
 
+/* The one that asks something of you stays a button to look at, while it
+   asks: with nothing, no pill and so no blank around it. */
+.orchestrator-summary-count[data-tone="call"] {
+  padding: 0 7px;
+}
+
 .orchestrator-summary-count:not([data-zero]):hover {
   background: var(--wash);
 }
 
 .orchestrator-summary-count:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A queue's spinner, the size of the figures beside it. */
+.orchestrator-summary-spinner {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid currentcolor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: orchestrator-summary-spin 720ms linear infinite;
+}
+
+@keyframes orchestrator-summary-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orchestrator-summary-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 .orchestrator-summary-number {

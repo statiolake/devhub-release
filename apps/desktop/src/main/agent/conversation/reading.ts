@@ -118,6 +118,11 @@ export function observeConversation(
 						code: FAILURE_CODES[state.failure.code],
 						detail: state.failure.detail,
 					}
-				: undefined,
+				: reading.releaseFailure !== undefined
+					? {
+							code: "conversation_release_failed",
+							detail: reading.releaseFailure,
+						}
+					: undefined,
 	};
 }

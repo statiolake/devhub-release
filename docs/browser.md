@@ -25,12 +25,13 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                        | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
 | Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
 | Which are on        | One **mode** per Workspace, for Agents only: **Full Access**, **Secret Containers Only** or **OFF** (a dropdown beside the tab row, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                          | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
-| Agents' access      | **OFF at every start**, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                                                                                           | Nothing drives the person's signed-in browser until they say so                                                                                   |
+| Agents' access      | **Each Workspace starts at `[browser] mode`** (default OFF) whenever DevHub starts, one mode per Workspace, kept nowhere (the dropdown at the right end of the right area's tab row on ブラウザ; and the palette's)                                                                                                                                                                               | Nothing drives the person's signed-in browser until they say so                                                                                   |
 | Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                      | Off is an emergency brake for Agents, not a shutdown                                                                                              |
 | How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                         | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
 | Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                               | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
 | Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                  | The person's words: implicit waits make an action not do what was asked                                                                           |
 | Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                                                                                                                                                                                                    | That is what being inside Electron buys                                                                                                           |
+| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                          | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                                |
 | CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                     | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
 | Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                    | A TCP port on a shared host is anyone's on it                                                                                                     |
 | Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                    | There is no lock to find and break                                                                                                                |
@@ -82,8 +83,14 @@ walks the content and the area. `Cmd+Q X` with the keys in the area hides it
 
 **Tabs.** A row of tabs under the strip: each its title; an incognito tab
 with its mask and a darker ground; the Agent acting on one named on it while
-it acts. New tab (`Cmd+T`) and new incognito tab (`Cmd+Shift+N`) at its
-end; `Ctrl+Tab` / `Ctrl+Shift+Tab` walk them, `Cmd+W` closes the one in
+it acts. At its end one split button: **+** is a new tab in the front tab's
+container (`Cmd+T`), and the chevron beside it opens a menu with **New Full
+Session Tab** (the full-session container, 0, whatever the front tab's is)
+and **New Incognito Tab** (the next free secret container,
+`Cmd+Shift+N`). The menu is a native one, put up by main
+(`main/shell/contextMenu.ts`), because the page is laid right under the row
+and would cover a box drawn in it; the chevron opens it from the keys with
+Return, Space or `↓`, and the menu answers the keys as every menu does; `Ctrl+Tab` / `Ctrl+Shift+Tab` walk them, `Cmd+W` closes the one in
 front, a middle click closes one. A tab is moved by a drag along the row (the
 tab in the air goes faint, an accent line marks the gap, as the Sidebar's
 rows) or, with the keys in the row, by `Alt+←` / `Alt+→`; `←` / `→`, `Home`
@@ -92,7 +99,15 @@ an Agent's `close`, a popup's own `window.close()` — the next one is laid in
 its place at once (`relayout`), never left parked out of sight. A popup — `window.open`, a
 `target=_blank` link — opens as a tab beside its opener, through
 `createWindow`, so it is the very web contents Chromium made for it and
-keeps `window.opener` (an OAuth popup posts back to it; measured).
+keeps `window.opener` (an OAuth popup posts back to it; measured). A link
+opened in a background tab (middle click, `Ctrl`/`Cmd`+click) is another
+road: Chromium gives `createWindow` no web contents for it, and a view made
+there stayed blank — so it is a tab DevHub makes and sends to the link
+itself, beside its opener, in its container, not in front.
+
+A right click on a link puts up a native menu (`linkMenuTemplate`): **リンクを
+システムブラウザで開く** hands an `http` or `https` link to the system
+browser (`shell.openExternal`); any other scheme gets no menu.
 
 **The toolbar.** Back, Forward, Reload (Stop while loading), the address
 (`Cmd+L`; a host is read as `https://`, there is no search engine to send
@@ -133,8 +148,13 @@ conversation, the Sidebar, a notice, a terminal's hyperlink, a page's
 `target=_blank` — opens as a new tab in front, on the full session, in the
 browser of the link's Workspace (`AppController.openLink`): the Agent's it
 is about (a question's), else the right area's it was clicked in, else the
-selected Workspace's, else the one last selected (the Orchestrator's board
-has none of its own). The right area is shown on ブラウザ beside that
+selected Workspace's, else the one last selected. On the Orchestrator
+screen a link of a task or a question (its links, Issue and pull request
+rows, the text of its request and questions) names the task's Agent — the
+question's, else the one `%N` names, else the latest open (`taskLinkAgent`)
+— so it opens in that Agent's Workspace, not the last selected one; a task
+with no open Agent, and a link outside a task (the GitHub card's Project),
+fall to the last selected. The right area is shown on ブラウザ beside that
 Workspace's Agent, which is selected for it when another is on screen. A
 link with no Workspace to go to, or to one with no Agent to show its
 browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
@@ -438,6 +458,54 @@ refused; so are `Page.close`, `Page.crash` and a `Page.navigate` that is not
 http(s). The tests hold the three attacks refused through both roads
 (`test/browser`).
 
+**Worlds: the page's own, never Electron's.** Each tab's preload (its zoom,
+**Zoom**) runs, with Electron's sandbox bundle, in an isolated world of the
+page's frame, "Electron Isolated Context", where `ipcRenderer` is in scope.
+`Runtime` and `Debugger` are page domains, and measured on this Electron
+before the rule below, an Agent over the endpoint: was told that world's
+context (`Runtime.executionContextCreated`) and its scripts
+(`Debugger.scriptParsed`: `node:electron/js2c/sandbox_bundle` and the
+preload); evaluated in it by `contextId` and by `uniqueContextId`; resolved
+a node into it (`DOM.resolveNode` with `executionContextId`) and called a
+function on it there; bound a function into it by name (`Runtime.addBinding`
+with `executionContextName`); and — with a breakpoint in the preload
+(`Debugger.setBreakpointByUrl`) and `Debugger.evaluateOnCallFrame` —
+called `ipcRenderer.send` and `ipcRenderer.invoke`, which reached handlers on
+DevHub's `ipcMain`. (`Page.createIsolatedWorld` named like Electron's world
+makes a new world, not Electron's; and a world's global holds no
+`ipcRenderer`: the preload's own scope does.)
+
+So the mux holds every command, on both roads, to the page's worlds
+(`worlds.ts`):
+
+- **A context** named by `contextId`, `executionContextId` or
+  `uniqueContextId` must be one the mux has heard of and the Agent may
+  reach: a frame's main world (`auxData.isDefault`), a context with no frame
+  (a worker's), or a world the Agent made (`Page.createIsolatedWorld`, or
+  `Page.addScriptToEvaluateOnNewDocument` with a `worldName`). A command that
+  names a context makes the mux enable `Runtime` first, so it is judged
+  against contexts Chromium reported, never a guessed number.
+- **An object or a call frame** (`objectId`, `prototypeObjectId`,
+  `promiseObjectId`, `callFrameId`) carries its context — V8 spells them
+  `<isolate>.<context>.<n>` — and is held to the same rule; an object
+  `HeapProfiler.getObjectByHeapObjectId` finds in another world is released,
+  not handed over.
+- **A script** of Electron's world is not readable, editable or breakable by
+  id or by URL; a pause in one (a pattern breakpoint, pause on exceptions,
+  an instrumentation breakpoint) is resumed by DevHub at once and never told.
+- **A world name** that is Electron's is not the Agent's to create, to run
+  scripts in, or to bind into.
+- **Never told**: that world's contexts, scripts, console calls, exceptions
+  and pauses are kept from every client.
+
+What Playwright and the CLI need is untouched: the page's main world (by
+default or by id), Playwright's own utility world, `Runtime.addBinding`
+with no context, the debugger in the page's own scripts. And behind this,
+DevHub's IPC answers DevHub's own pages only (`main/pageIpc.ts`,
+[`window-and-pages.md`](window-and-pages.md)), so code that did run in a
+tab's preload world would reach no handler but its zoom's. The tests attempt
+each road (`test/browser`, `worlds.test.ts`, `pageIpc.test.ts`).
+
 **One attachment per tab, shared.** Chromium refuses a second `attach` on a
 web contents (measured), and one attachment's commands run concurrently. So
 each tab's debugger is attached once and kept, and the CLI's driver and
@@ -453,11 +521,58 @@ never forwards `Runtime.disable`, which would take Runtime from the others.
 
 **The connection is the stable part.** The attachment is kept for the tab's
 life and re-made on the next command if Chromium lets go; nothing depends on
-the window's focus (`Emulation.setFocusEmulationEnabled` is the client's to
-send) or on the tab being on screen: views are made with
+the window's focus (the attachment turns `Emulation.setFocusEmulationEnabled`
+on each time it is made, below) or on the tab being on screen: views are made with
 `backgroundThrottling: false`, so a tab that is not in front, a ブラウザ tab
 that is not shown and a Workspace that is not selected are driven the same
 (timers, `requestAnimationFrame`, screenshots — `test/browser`).
+
+**`Page.bringToFront` is DevHub's.** Chromium's activates the web contents
+and focuses it, which moves the keyboard into the page inside DevHub's window
+and, measured on this Electron under Xvfb, takes the OS focus from the window
+that had it. So no road sends it on (it is refused at the page, `policy.ts`),
+and on a page's own session the endpoint answers it as `Target.activateTarget`
+is answered: the tab is put in front of DevHub's browser, and nothing is
+focused. Playwright's `page.bringToFront()` and a script's do the same.
+
+## Never in the person's way
+
+**An Agent never brings DevHub to the front.** The person is in another app
+while an Agent drives; nothing an Agent does — a verb, a script, a CDP
+command, a tab it opens or selects, a popup its page opens, its cursor
+appearing — raises DevHub's window or activates the app. What does is
+`ShellWindow.raise`, the one place DevHub comes forward, called for the Dock,
+a notification clicked and a `devhub` command line asking to be shown
+something (a file, a folder, `focus`) — never from the browser. Where an Agent's
+act could do it, and what stops it:
+
+- **`webContents.focus()`** focuses the window it is in, on macOS and Linux
+  (Electron's own, measured on Linux). DevHub calls it only through
+  `ShellWindow.placeKeyboardIn`, which does nothing unless DevHub's window
+  already has the focus; an Agent's act never asks for the keyboard
+  (`browser ask` shows ブラウザ without it).
+- **CDP `Page.bringToFront`** — answered by DevHub, never sent to Chromium
+  (above).
+- **The Agent's cursor window.** Electron's `showInactive` on a child window
+  is `orderFrontRegardless` on macOS (its source), over every app's windows.
+  So the cursor's window is put on screen only while DevHub's window has the
+  focus, or when it next has it, and is then kept: what comes and goes with
+  the Agent is what it draws, never the window (**Seeing the Agent**).
+- **The page's own `window.focus()`** reaches Electron as "activate
+  contents", which on this Electron only hides an auto-hidden menu bar
+  (measured on Linux: the other window keeps the focus).
+
+**The page still behaves as the focused one.** Each tab's debugger
+attachment turns `Emulation.setFocusEmulationEnabled` on as it is made (and
+again if Chromium let go), whichever road attached it, so
+`document.hasFocus()` is true and `:focus` and the caret behave while DevHub
+is in the background; `backgroundThrottling: false` keeps the page
+`visible`, its timers and `requestAnimationFrame` running (**The connection
+is the stable part**). `Page.setWebLifecycleState` stays refused, so no
+Agent freezes a page either. `test/browser` drives every road with another
+window focused and checks that it keeps the focus, that no window was raised
+or focused meanwhile, and the page's focus, visibility and frames over a raw
+CDP client that turns no emulation on of its own.
 
 ## Security
 
@@ -465,7 +580,13 @@ that is not shown and a Workspace that is not selected are driven the same
   isolated, and have no DevHub channel but their zoom's: one preload that
   gives the page nothing and is answered on the tab's own
   `webContents.ipc` only (**Zoom**, above). Nothing either road
-  forwards names a target, a context or the browser.
+  forwards names a target, the browser, or a context that is not the
+  page's own or the Agent's (**Worlds**, above).
+- **DevHub's IPC answers DevHub's pages only.** Every `ipcMain` handler is
+  registered through one guard (`main/pageIpc.ts`) that refuses a sender
+  that is not the main frame of a DevHub page (`devhub-app://shell`, the
+  default session) — so a browser tab, whatever runs in it, reaches no
+  handler; a test fails on any handler registered another way.
 - **Localhost, a token, no page.** The endpoint listens on `127.0.0.1`, on a
   port the system chooses, at `/devtools/browser/<token>`: 128 bits per
   Agent, revoked when the Agent goes or its Workspace's Agents' access is switched off. An
@@ -505,7 +626,9 @@ With reduced motion the glide is a jump and the ripple and frame are still.
 
 **Drawn by DevHub, never in the page, never in the way.** The cursor is a
 transparent window of DevHub's own over the tab, which ignores the mouse
-(`setIgnoreMouseEvents`): a page can neither see it nor break it — the test
+(`setIgnoreMouseEvents`), put on screen only while DevHub's window has the
+focus and then kept, its drawing coming and going rather than the window
+(**Never in the person's way**): a page can neither see it nor break it — the test
 checks nothing is added to the page — and every move and press of the
 person's goes through it to the page. (A view laid in the main window would
 take those presses, and a view cannot let them through; a child window
@@ -565,6 +688,11 @@ uploads for host Agents; "proceed anyway" past a certificate error.
 
 ## What to verify on a Mac
 
+- That nothing of an Agent's raises DevHub over another app (**Never in the
+  person's way**): `test/browser` measures it on Linux under Xvfb, where a
+  child window's `showInactive` raises nothing, so the cursor window's
+  `orderFrontRegardless` — and whether the kept cursor window follows its
+  parent when the parent is hidden and shown again — is the Mac's to check.
 - Driving a tab that is not on screen, with the window in the background and
   the display asleep: `backgroundThrottling: false` keeps a hidden view's
   page running on Linux under Xvfb (`test/browser`); macOS occludes windows

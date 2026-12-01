@@ -58,6 +58,11 @@ export class StreamBroker {
 
 	/** A stream of `agentId`'s machine, started by main. */
 	open(agentId: AgentId, request: StreamRequest): ByteStream {
+		if (request.from !== undefined || request.link !== undefined) {
+			// Main gives the engine's streams a port for their bytes alone; a
+			// stream that writes its program's stdin is not brokered.
+			throw new Error("a brokered stream carries no stdin: `from` or `link`");
+		}
 		const stream = this.#next++;
 		let settle: (end: StreamEnd) => void = () => undefined;
 		let fail: (error: Error) => void = () => undefined;

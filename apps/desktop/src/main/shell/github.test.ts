@@ -18,8 +18,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorWire, failureText } from "../../model/wire.js";
 import {
 	GitHubUnavailable,
+	parseRateHeaders,
 	postGraphQl,
 	readBranchStatus,
+	readHeaderRates,
+	resetHeaderRates,
 	readGitHubLogin,
 	readGitHubToken,
 	readIssueLinkedBranch,
@@ -136,10 +139,11 @@ const FORKED = {
 };
 
 /** GitHub's answer, as the one round trip returns it. */
-function answers(body: unknown) {
+function answers(body: unknown, headers: Record<string, string> = {}) {
 	const fetchMock = vi.fn().mockResolvedValue({
 		ok: true,
 		status: 200,
+		headers: new Headers(headers),
 		json: () => Promise.resolve(body),
 	});
 	vi.stubGlobal("fetch", fetchMock);
@@ -743,7 +747,12 @@ describe("a refusal", () => {
 	it("never carries the token", async () => {
 		vi.stubGlobal(
 			"fetch",
-			vi.fn().mockResolvedValue({ ok: false, status: 500, json: () => ({}) }),
+			vi.fn().mockResolvedValue({
+				ok: false,
+				status: 500,
+				headers: new Headers(),
+				json: () => ({}),
+			}),
 		);
 		const failure: unknown = await readBranchStatus(
 			REFERENCE,
@@ -842,6 +851,7 @@ describe("postGraphQl", () => {
 				Promise.resolve({
 					ok: true,
 					status: 200,
+					headers: new Headers(),
 					json: () =>
 						new Promise((_resolve, reject) => {
 							init.signal.addEventListener("abort", () => {
@@ -863,6 +873,7 @@ describe("postGraphQl", () => {
 			vi.fn().mockResolvedValue({
 				ok: false,
 				status: 403,
+				headers: new Headers({ "retry-after": "60" }),
 				json: () =>
 					Promise.resolve({
 						message: "You have exceeded a secondary rate limit.",
@@ -874,5 +885,64 @@ describe("postGraphQl", () => {
 		).rejects.toThrow(
 			"GitHub answered 403: You have exceeded a secondary rate limit.",
 		);
+	});
+});
+
+describe("GitHub's rate-limit headers", () => {
+	afterEach(() => {
+		resetHeaderRates();
+		vi.unstubAllGlobals();
+	});
+
+	it("parses the x-ratelimit-* headers (reset in epoch seconds) and retry-after", () => {
+		const seen = parseRateHeaders(
+			new Headers({
+				"x-ratelimit-limit": "5000",
+				"x-ratelimit-remaining": "4990",
+				"x-ratelimit-used": "10",
+				"x-ratelimit-reset": "1700000000",
+				"x-ratelimit-resource": "graphql",
+				"retry-after": "60",
+			}),
+			1_000,
+		);
+		expect(seen).toEqual({
+			rate: {
+				resource: "graphql",
+				limit: 5000,
+				remaining: 4990,
+				used: 10,
+				resetAt: 1_700_000_000_000,
+			},
+			retryAfterUntil: 61_000,
+		});
+		expect(parseRateHeaders(new Headers({ "retry-after": "30" }), 0)).toEqual({
+			retryAfterUntil: 30_000,
+		});
+		expect(parseRateHeaders(new Headers(), 0)).toEqual({});
+	});
+
+	it("keeps, per resource, what the last answers said, without a request of its own", async () => {
+		const fetchMock = answers(
+			{ data: {} },
+			{
+				"x-ratelimit-limit": "5000",
+				"x-ratelimit-remaining": "4000",
+				"x-ratelimit-used": "1000",
+				"x-ratelimit-reset": "4102444800",
+				"x-ratelimit-resource": "graphql",
+			},
+		);
+		await postGraphQl({ query: "{ viewer { login } }", variables: {} }, "t");
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(readHeaderRates(0).resources).toEqual([
+			{
+				resource: "graphql",
+				limit: 5000,
+				remaining: 4000,
+				used: 1000,
+				resetAt: 4_102_444_800_000,
+			},
+		]);
 	});
 });

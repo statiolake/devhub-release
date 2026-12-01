@@ -14,6 +14,7 @@
  */
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -29,6 +30,7 @@ import {
 } from "../../model/orchestratorSettings";
 import { devhub } from "./client";
 import { PopupOpen } from "../popups";
+import { resetTime } from "../resetTime";
 
 /** How long the card stays once the pointer has left the pill and it. */
 export const GITHUB_CARD_LINGER_MS = 200;
@@ -245,6 +247,25 @@ export function GitHubPill({
                 <dd>
                   {github.rateLimit.remaining.toLocaleString()} /{" "}
                   {github.rateLimit.limit.toLocaleString()} left
+                </dd>
+              </>
+            )}
+            {github.headerRates?.resources.map((one) => (
+              <Fragment key={one.resource}>
+                <dt>Headers: {one.resource}</dt>
+                <dd>
+                  {one.remaining.toLocaleString()} /{" "}
+                  {one.limit.toLocaleString()} left, {one.used.toLocaleString()}{" "}
+                  used, resets {resetTime(one.resetAt, Date.now())}
+                </dd>
+              </Fragment>
+            ))}
+            {github.headerRates?.retryAfterUntil === undefined ? null : (
+              <>
+                <dt>Retry after</dt>
+                <dd>
+                  {resetTime(github.headerRates.retryAfterUntil, Date.now())}{" "}
+                  (secondary limit)
                 </dd>
               </>
             )}

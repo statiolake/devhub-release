@@ -23,6 +23,7 @@ import {
 	CHANNELS,
 	type BrowserChromeWire,
 	type SideAction,
+	type SidePageWire,
 	type SideWire,
 } from "../../ipc/contract.js";
 import type { SideTab } from "../../model/sideArea.js";
@@ -57,6 +58,8 @@ export interface BrowserHostPorts {
 	shell(): BrowserHostShell | undefined;
 	/** Which tab a Workspace's right area is on (the model's). */
 	sideTab(workspaceId: string): SideTab;
+	/** The right area's extension tabs (XT6). */
+	sidePages(): readonly SidePageWire[];
 	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
 	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;
 	/** The keys into the browser's page (`chrome` false) or its toolbar. */
@@ -578,6 +581,7 @@ export class BrowserHost {
 		return {
 			workspaceId,
 			tab: this.ports.sideTab(workspaceId),
+			pages: this.ports.sidePages(),
 			terminal: true,
 			browser: this.chrome(workspaceId),
 		};

@@ -178,6 +178,18 @@ describe("the programs DevHub runs", () => {
 		expect(downloads).toEqual([]);
 	});
 
+	// The second exception to "nothing downloads while DevHub runs" (the
+	// speech model is the first): an extension the person named, fetched with
+	// their own `gh` (`docs/bundled-binaries.md`, "The second exception").
+	// It is JavaScript the person pinned, not a binary DevHub runs on its
+	// own authority, and only `main/extensions/install.ts` does it.
+	it("fetches a release only where an extension is installed", () => {
+		const fetching = sources
+			.filter(({ text }) => /"release",\s*"download"/u.test(text))
+			.map(({ path }) => path);
+		expect(fetching).toEqual(["src/main/extensions/install.ts"]);
+	});
+
 	it("is a list that names nothing DevHub carries", () => {
 		for (const name of DEVHUB_CARRIES) {
 			expect(Object.keys(SYSTEM_PROGRAMS)).not.toContain(name);

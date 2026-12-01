@@ -30,6 +30,8 @@ import {
   type ExContext,
   type ExShell,
   type ShellHost,
+  type LspHost,
+  type TerminalHost,
   type SessionPort,
   type HookContext,
   type HookEvent,
@@ -49,13 +51,46 @@ import {
 } from "./context";
 import type { ContentChange, TextBuffer } from "./buffer";
 import { clampPos, isVisual } from "./cursors";
-import { Engine, EngineShared, type EngineCore, type Outcome } from "./engine";
+import {
+  CANNOT_WAIT,
+  Engine,
+  EngineShared,
+  type EngineCore,
+  type Outcome,
+} from "./engine";
+import {
+  DEADLINE_MS,
+  type Clock,
+  type JumpLocation,
+  type Pending,
+} from "./pending";
 import { parseExLine, resolveCommand } from "./ex/dispatch";
 import { lastSearch, searchHistory } from "./search";
 import { exHistory, type CmdlineEnv } from "./cmdline";
 import { OptionStore } from "./optionStore";
+import {
+  noCompletionMenu,
+  noSignaturePopup,
+  type SignaturePopup,
+  noInlineSuggestions,
+  noFloats,
+  noSymbolPicker,
+  noPrompts,
+  noLanguageFeatures,
+  noWorkspaceEdits,
+  type CompletionMenu,
+  type Floats,
+  type SymbolPicker,
+  type Prompts,
+  type InlineSuggestions,
+  type Language,
+  type LanguageFeatures,
+  type Languages,
+  type WorkspaceEdits,
+} from "./languageFeatures";
 import { RegisterStore, type ClipboardPort } from "./registers";
 import type { Table } from "./table";
+import type { InsertLogItem } from "./repeat";
 import type { Command, Forced, ObjectKind, Target } from "./parser";
 import type { MotionEntry, Registry } from "./registry";
 import {
@@ -80,7 +115,8 @@ import type {
 } from "./types";
 import { comparePos, posEquals } from "./types";
 import type { WindowView } from "./view";
-import { jumpToBuffer } from "../session/buffers";
+import { addBuffer, jumpToBuffer } from "../session/buffers";
+import type { Session } from "../session/model";
 import type { SessionHost } from "../session/host";
 
 /** The state features keep (`defineState`): per engine, and per buffer. */
@@ -181,8 +217,41 @@ export interface Services {
   readonly session?: SessionHost;
   /** The shell (`ExContext.shell`), when the engine has one. */
   readonly shell?: ShellHost;
+  /** The Workspace's terminal (`ExContext.terminal`), when the engine has one. */
+  readonly terminal?: TerminalHost;
+  /** The Workspace's language servers (`ExContext.lsp`), when the engine has them. */
+  readonly lsp?: LspHost;
   /** Where the rest of an ex line goes after a window change (`CreateEngine.elsewhere`). */
   readonly elsewhere?: () => ServicesHandoff;
+  /** The language ports (`CreateEngine.languages` and the rest), when the engine has them. */
+  readonly language?: LanguagePorts;
+  /** The buffer is never changed (`CreateEngine.readOnly`). */
+  readonly readOnly?: boolean;
+}
+
+/**
+ * What an engine is given of its buffer's language (X3,
+ * `languageFeatures.ts`): each has an empty default.
+ */
+export interface LanguagePorts {
+  /** The facts of a language by id (`CommandContext.language`); default: the id alone. */
+  readonly languages?: Languages;
+  /** The buffer's language servers (`CommandContext.features`); default: none. */
+  readonly features?: LanguageFeatures;
+  /** The page's float (`CommandContext.floats`); default: none shown. */
+  readonly floats?: Floats;
+  /** The page's symbol picker (`CommandContext.symbols`); default: none shown. */
+  readonly symbols?: SymbolPicker;
+  /** DevHub's quick pick (`CommandContext.prompts`); default: none (asking is an error). */
+  readonly prompts?: Prompts;
+  /** The page's edit applier (`ChangeContext.edits`, LS6); default: refused. */
+  readonly edits?: WorkspaceEdits;
+  /** The window's ghost text (`InsertContext.inline`); default: never shown. */
+  readonly inline?: InlineSuggestions;
+  /** The window's completion menu (`InsertContext.menu`); default: never visible. */
+  readonly menu?: CompletionMenu;
+  /** The window's signature help (`InsertContext.signature`); default: never shown. */
+  readonly signature?: SignaturePopup;
 }
 
 /** The new current window's engine and services, or why the rest cannot run (`Handoff`). */
@@ -329,6 +398,43 @@ class Run
   fail(): void {
     this.failed = true;
   }
+  // ---- the buffer's language (X3) ----
+  get language(): Language {
+    const { options, language } = this.services;
+    const id = options.has("filetype")
+      ? String(options.get("filetype", this.core.buffer, this.services.window))
+      : "plaintext";
+    return language?.languages?.facts(id) ?? { id };
+  }
+  get features(): LanguageFeatures {
+    return this.services.language?.features ?? noLanguageFeatures;
+  }
+  get floats(): Floats {
+    return this.services.language?.floats ?? noFloats;
+  }
+  get prompts(): Prompts {
+    return this.services.language?.prompts ?? noPrompts;
+  }
+  get symbols(): SymbolPicker {
+    return this.services.language?.symbols ?? noSymbolPicker;
+  }
+  get edits(): WorkspaceEdits {
+    return this.services.language?.edits ?? noWorkspaceEdits;
+  }
+  get inline(): InlineSuggestions {
+    const inline = this.services.language?.inline;
+    return inline && !this.core.fed ? inline : noInlineSuggestions;
+  }
+  get menu(): CompletionMenu {
+    const menu = this.services.language?.menu;
+    return menu && !this.core.fed ? menu : noCompletionMenu;
+  }
+
+  get signature(): SignaturePopup {
+    const signature = this.services.language?.signature;
+    return signature && !this.core.fed ? signature : noSignaturePopup;
+  }
+
   get shell(): ExShell {
     const host = this.services.shell;
     if (!host)
@@ -358,6 +464,22 @@ class Run
         }
       },
     };
+  }
+  get terminal(): TerminalHost {
+    const host = this.services.terminal;
+    if (!host)
+      throw new Error(
+        "context: no terminal was given (createEngine's terminal)",
+      );
+    return host;
+  }
+  get lsp(): LspHost {
+    const host = this.services.lsp;
+    if (!host)
+      throw new Error(
+        "context: no language servers were given (createEngine's lsp)",
+      );
+    return host;
   }
   get session(): SessionPort {
     const host = this.services.session;
@@ -399,7 +521,20 @@ class Run
   markJump(): void {
     this.jumped = true;
   }
+  jumpTo(to: JumpLocation): void {
+    jumpTo(this, to);
+  }
   runEx(line: string): boolean {
+    // A command waits (`2@:` after the first waited): the line goes on after
+    // it, typed, as the rest of a macro does.
+    if (this.core.suspended) {
+      return this.feedKeys([
+        ":",
+        "<C-u>",
+        ...graphemes(line).map((g) => g.text),
+        "<CR>",
+      ]);
+    }
     // What this command did so far goes first, so the ex command sees it.
     finish(this, this.core);
     const depth = (exDepth.get(this.core) ?? 0) + 1;
@@ -501,6 +636,13 @@ class Run
           );
           return false;
         }
+        // So does a command that waits (`:lsp format`): what follows would
+        // run before the answer.
+        if (core.suspended && more) {
+          core.withdrawWait();
+          this.error(CANNOT_WAIT);
+          return false;
+        }
       }
       return true;
     });
@@ -519,6 +661,40 @@ class Run
       return !run.failed;
     });
   }
+  awaitResult<T>(
+    pending: Pending<T>,
+    then: (ctx: ExContext, value: T) => void,
+    options: {
+      readonly deadlineMs: number | "person";
+      readonly ignoreChanges?: boolean;
+    },
+  ): boolean {
+    // An ex command may wait as its typed line's own (depth 1); any other
+    // command only when no ex line runs it (`:normal`, `:g`).
+    const depth = exDepth.get(this.core) ?? 0;
+    if (depth > (this.exCommand ? 1 : 0) || this.core.suspended) {
+      pending.cancel();
+      this.error(CANNOT_WAIT);
+      return false;
+    }
+    // Not `this`: the answer comes as a command of its own, on the text as it is then.
+    const init: RunInit = {
+      command: this.commandOf,
+      exCommand: this.exCommand,
+    };
+    this.core.suspendForResult(
+      pending,
+      options.deadlineMs,
+      (value) => {
+        const run = new Run(this.core, this.services, init);
+        then(run, value);
+        finish(run, this.core);
+        return !run.failed;
+      },
+      options.ignoreChanges === true,
+    );
+    return true;
+  }
   enterMode(mode: "normal" | "visual" | "visualLine" | "visualBlock"): void {
     this.modeAfter = mode;
   }
@@ -530,6 +706,9 @@ class Run
   }
   oneNormalCommand(then?: readonly Key[]): void {
     this.core.oneNormalCommand(then);
+  }
+  logAs(items: readonly InsertLogItem[]): void {
+    this.core.logAs(items);
   }
   private settled(what: string): void {
     if (this.change.touched) {
@@ -548,6 +727,10 @@ class Run
   }
   repeatLast(count: number | undefined): boolean {
     this.settled("repeatLast");
+    if (this.core.suspended) {
+      this.error(CANNOT_WAIT);
+      return false;
+    }
     return !this.core.repeatLast(count).failed;
   }
   feedKeys(
@@ -576,6 +759,7 @@ class Run
 
 /** Whether `core`'s buffer may be changed: not when the session has it read-only. */
 function modifiable(core: EngineCore, services: Services): boolean {
+  if (services.readOnly === true) return false;
   const entry = services.session?.state.buffers.get(core.buffer.id);
   return entry?.readOnly !== true && entry?.kind !== "list";
 }
@@ -710,12 +894,17 @@ function runMotion(
   const absolute = isAbsolute(entry, command.count);
   const indices = absolute ? [set.primary] : set.cursors.map((_, i) => i);
   const moved: (Cursor | undefined)[] = set.cursors.map(() => undefined);
+  const deferred = new Map<number, Pending<JumpLocation>>();
   let succeeded = false;
   for (const i of indices) {
     const cursor = set.cursors[i];
     const raw = entry.run(run, cursor, count);
     if (raw === undefined) continue;
     const result = normaliseResult(raw);
+    if (result.defer !== undefined) {
+      deferred.set(i, result.defer);
+      continue;
+    }
     if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
       return jumpToOtherBuffer(entry, result, run, core);
     }
@@ -730,6 +919,7 @@ function runMotion(
           : core.view.xOf(head));
     moved[i] = { head, anchor: visual ? cursor.anchor : head, wantX };
   }
+  if (deferred.size > 0) return deferMotion(entry, deferred, run, core);
   if (run.failed || moved.every((m) => m === undefined))
     return { failed: true };
   const primary = set.cursors[set.primary];
@@ -777,6 +967,65 @@ function jumpToOtherBuffer(
     }),
   );
   return { failed: run.failed };
+}
+
+/**
+ * A motion whose answer comes later (`MotionResult.defer`): the primary's
+ * (or the first) is waited for, the others cancelled; then one cursor
+ * jumps there.
+ */
+function deferMotion(
+  entry: MotionEntry,
+  deferred: ReadonlyMap<number, Pending<JumpLocation>>,
+  run: Run,
+  core: EngineCore,
+): Outcome {
+  const primary = core.cursors.primary;
+  const chosen = deferred.get(primary) ?? [...deferred.values()][0];
+  for (const one of deferred.values()) if (one !== chosen) one.cancel();
+  if (isVisual(core.mode)) {
+    chosen.cancel();
+    throw new Error(`execute: motion ${entry.id} deferred in visual mode`);
+  }
+  if (run.failed) {
+    chosen.cancel();
+    return { failed: true };
+  }
+  run.awaitResult(chosen, (ctx, to) => jumpTo(ctx as Run, to), {
+    deadlineMs: DEADLINE_MS.short,
+  });
+  return { failed: run.failed };
+}
+
+/** A deferred motion's jump: one cursor at `to`, in this buffer or the one it names. */
+function jumpTo(ctx: Run, to: JumpLocation): void {
+  let buffer = to.buffer;
+  let session: Session | undefined;
+  if (to.file !== undefined) {
+    if (to.file.on === "toolchain") {
+      ctx.error(`E: cannot open a container file yet: ${to.file.path}`);
+      return;
+    }
+    const added = addBuffer(ctx.session.state, to.file.path);
+    buffer = added.buffer;
+    session = added.session;
+  }
+  if (buffer === undefined || buffer === ctx.buffer.id) {
+    ctx.markJump();
+    ctx.placeCursors([to.pos], 0);
+    return;
+  }
+  // As `MotionResult.buffer`: the jump is heard here, then the window shows it.
+  emitJump(ctx.core, ctx.cursors);
+  const port = ctx.session;
+  port.apply(
+    jumpToBuffer(session ?? port.state, {
+      window: port.window,
+      cursors: ctx.cursors,
+      buffer,
+      pos: to.pos,
+    }),
+  );
 }
 
 /** The last position a visual selection covers when it ends just before `end`. */
@@ -927,6 +1176,12 @@ function targetsOf(
         const raw = entry.run(motionRun, cursor, count);
         if (raw === undefined) continue;
         const result = normaliseResult(raw);
+        if (result.defer !== undefined) {
+          result.defer.cancel();
+          throw new Error(
+            `execute: motion ${entry.id} deferred after the operator ${command.id}`,
+          );
+        }
         if (result.buffer !== undefined && result.buffer !== core.buffer.id) {
           throw new Error(
             `execute: motion ${entry.id} went to another buffer after the operator ${command.id}`,
@@ -1221,6 +1476,9 @@ function hookContext(core: EngineCore, services: Services): HookContext {
     get: <T>(ref: StateRef<T>) => services.state.get(ref, core.buffer.id),
     set: <T>(ref: StateRef<T>, value: T) =>
       services.state.set(ref, core.buffer.id, value),
+    features: services.language?.features ?? noLanguageFeatures,
+    menu: services.language?.menu ?? noCompletionMenu,
+    signature: services.language?.signature ?? noSignaturePopup,
   };
 }
 
@@ -1228,6 +1486,12 @@ export interface CreateEngine {
   readonly buffer: TextBuffer;
   readonly view: WindowView;
   readonly registry: Registry;
+  /**
+   * The buffer is never changed, session or not: a page's `codeView` or
+   * `diffView` (XV1, `core/view/mode.ts`). Every change is refused with
+   * E21, as for the session's read-only buffers.
+   */
+  readonly readOnly?: boolean;
   readonly cursors?: CursorPlaces;
   readonly mode?: Mode;
   /** The system clipboard (`"+`, `"*`); without one those registers throw. */
@@ -1238,6 +1502,10 @@ export interface CreateEngine {
   readonly session?: SessionHost;
   /** The shell (`ExContext.shell`); without one, reading it throws. */
   readonly shell?: ShellHost;
+  /** The Workspace's terminal (`ExContext.terminal`); without one, reading it throws. */
+  readonly terminal?: TerminalHost;
+  /** The Workspace's language servers (`ExContext.lsp`); without them, reading it throws. */
+  readonly lsp?: LspHost;
   /**
    * After a command changed the current window, where the rest of fed keys
    * and of an ex line go (the page: the new current window's engine,
@@ -1246,6 +1514,12 @@ export interface CreateEngine {
   readonly elsewhere?: () => ServicesHandoff;
   /** The session's window this engine is: its window options (default 0). */
   readonly window?: number;
+  /** The timers of a wait's deadline and busy status (`EngineOptions.clock`); default: none fires. */
+  readonly clock?: Clock;
+  /** How a later answer enters the engine (`EngineOptions.wake`); default: at once. */
+  readonly wake?: (f: () => void) => void;
+  /** The buffer's language facts and servers, the window's ghost text and menu (X3). */
+  readonly language?: LanguagePorts;
   /**
    * The stores the engines of one editor share (the page's windows: a yank
    * in one is put in another, an option set in one holds in all). Without
@@ -1300,8 +1574,12 @@ export function createEngine(init: CreateEngine): {
     }),
     session: init.session,
     shell: init.shell,
+    terminal: init.terminal,
+    lsp: init.lsp,
     elsewhere: init.elsewhere,
     window: init.window ?? 0,
+    language: init.language,
+    readOnly: init.readOnly,
   };
   const hear = (event: HookEvent) => {
     const core = wired.core;
@@ -1329,6 +1607,8 @@ export function createEngine(init: CreateEngine): {
       const there = init.elsewhere?.();
       return there === undefined || "error" in there ? there : there.core;
     },
+    clock: init.clock,
+    wake: init.wake,
   });
   wired.core = engine;
   services.hub.attach(engine, hear);

@@ -1671,6 +1671,105 @@ describe("system events", () => {
 	});
 });
 
+// The shapes claude 2.1.331 prints under `--advisor`.
+describe("the advisor's call", () => {
+	const call = {
+		type: "server_tool_use",
+		id: "srvtoolu_a",
+		name: "advisor",
+		input: {},
+	};
+	const answer = (content: object) => ({
+		type: "advisor_tool_result",
+		tool_use_id: "srvtoolu_a",
+		content,
+	});
+	const redacted = answer({
+		type: "advisor_redacted_result",
+		encrypted_content: "EpQE",
+	});
+	const warnings = (adapter: ClaudeAdapter) =>
+		adapter.transcript.entries.filter((each) => each.kind === "notice");
+
+	it("is one tool call, streamed and then said whole, ended by its result", () => {
+		const adapter = inTurn();
+		adapter.received(stream({ type: "message_start", message: { id: "m" } }));
+		for (const [index, block] of [call, redacted].entries()) {
+			adapter.received(
+				stream({
+					type: "content_block_start",
+					index,
+					content_block: block,
+				}),
+			);
+			adapter.received(assistantLine("m", [block]));
+			expect(entry(adapter, "tool:srvtoolu_a")).toMatchObject({
+				tool: "advisor",
+				status: index === 0 ? "running" : "succeeded",
+			});
+		}
+		expect(adapter.transcript.entries.map((each) => each.kind)).toEqual(
+			inTurn()
+				.transcript.entries.map((each) => each.kind)
+				.concat("tool"),
+		);
+		expect(warnings(adapter)).toEqual([]);
+	});
+
+	it.each([
+		[
+			{ type: "advisor_result", text: "Write the test first." },
+			"succeeded",
+			"Write the test first.",
+		],
+		[
+			{ type: "advisor_redacted_result", encrypted_content: "EpQE" },
+			"succeeded",
+			"encrypted",
+		],
+		[
+			{ type: "advisor_tool_result_error", error_code: "overloaded" },
+			"failed",
+			"overloaded",
+		],
+	])("ends as its %o says, read without a stream", (content, status, said) => {
+		const adapter = inTurn();
+		adapter.received(assistantLine("m", [call]));
+		adapter.received(assistantLine("m", [answer(content)]));
+		const tool = entry(adapter, "tool:srvtoolu_a") as ToolEntry;
+		expect(tool.status).toBe(status);
+		expect(JSON.stringify(tool.output)).toContain(said);
+		expect(warnings(adapter)).toEqual([]);
+	});
+
+	it("says an answer of another kind is unknown, and still ends the call", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [call, answer({ type: "advisor_hologram" })]),
+		);
+		expect(entry(adapter, "tool:srvtoolu_a")).toMatchObject({
+			status: "succeeded",
+		});
+		expect(warnings(adapter)).toMatchObject([
+			{
+				text: 'claude 2.1.0 printed a "advisor_tool_result/advisor_hologram" event DevHub does not know',
+			},
+		]);
+	});
+
+	it("leaves another tool the API runs unknown", () => {
+		const adapter = inTurn();
+		adapter.received(
+			assistantLine("m", [{ ...call, name: "hologram_search" }]),
+		);
+		expect(warnings(adapter)).toMatchObject([
+			{
+				text: 'claude 2.1.0 printed a "content/server_tool_use" event DevHub does not know',
+			},
+		]);
+	});
+});
+
 describe("what DevHub does not know", () => {
 	it("is a warning notice carrying the raw event, once per kind of event", () => {
 		const adapter = inTurn();

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,7 +156,16 @@ describe.runIf(compiler)(
 
 		const openFdsOf = async (wrapped: boolean): Promise<string[]> => {
 			setExecCleanHelper(wrapped ? helper : undefined);
-			const program = cleanSpawnArgs("sleep", ["5"], undefined, process.env);
+			// The program says when it is running: its name changes at the exec,
+			// before the dynamic loader has opened and closed its own files
+			// (ld.so.cache, libc), so a listing taken on the name alone could
+			// hold the loader's 3 on a loaded machine.
+			const program = cleanSpawnArgs(
+				"sh",
+				["-c", "echo ready; read -r line"],
+				undefined,
+				process.env,
+			);
 			const child = spawn(
 				"/bin/sh",
 				[
@@ -166,17 +175,19 @@ describe.runIf(compiler)(
 					program.file,
 					...program.args,
 				],
-				{ stdio: "ignore" },
+				{ stdio: ["pipe", "pipe", "ignore"] },
 			);
 			try {
-				// Until the shell has exec'd `sleep` (through the helper or not).
-				const deadline = Date.now() + 5_000;
-				for (;;) {
-					const comm = readFileSyncSafe(`/proc/${String(child.pid)}/comm`);
-					if (comm === "sleep\n") break;
-					if (Date.now() > deadline) throw new Error(`still ${comm}`);
-					await new Promise((resolve) => setTimeout(resolve, 10));
-				}
+				await new Promise<void>((resolve, reject) => {
+					let said = "";
+					child.stdout.on("data", (chunk: Buffer) => {
+						said += chunk.toString();
+						if (said.includes("ready\n")) resolve();
+					});
+					child.on("exit", (code) =>
+						reject(new Error(`the program ended (${String(code)})`)),
+					);
+				});
 				return readdirSync(`/proc/${String(child.pid)}/fd`).sort();
 			} finally {
 				child.kill("SIGKILL");
@@ -215,11 +226,3 @@ describe.runIf(compiler)(
 		});
 	},
 );
-
-function readFileSyncSafe(path: string): string {
-	try {
-		return readFileSync(path, "utf8");
-	} catch {
-		return "";
-	}
-}

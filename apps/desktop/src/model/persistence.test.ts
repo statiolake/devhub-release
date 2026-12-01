@@ -28,7 +28,11 @@ import {
   type LoadMetadata,
   type PersistedAppState,
 } from "./persistence.js";
-import { makeScratchDir, removeScratchDir } from "./testScratch.js";
+import {
+  makeScratchDir,
+  removeScratchDir,
+  skipUnlessHeld,
+} from "./testScratch.js";
 import { localWorkspace } from "./testWorkspaces.js";
 
 /**
@@ -666,7 +670,8 @@ describe("store", () => {
     expect(load.state).toEqual(good);
   });
 
-  it("names the file and the reason when a save cannot be written", async () => {
+  it("names the file and the reason when a save cannot be written", async (context) => {
+    skipUnlessHeld(context);
     const store = new JsonStateStore(join(directory, "locked", "state.json"));
     await chmod(directory, 0o500);
     try {

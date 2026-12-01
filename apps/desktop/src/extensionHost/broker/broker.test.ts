@@ -1,0 +1,1285 @@
+/**
+ * The broker on its own (XT3): fake hosts, a fake main and a fake page on
+ * in-memory ports. What the real hosts show end to end is in
+ * `main/extensions/parts.real.test.ts`; here, what only a forged or
+ * misbehaving peer can show.
+ */
+
+import { describe, expect, it } from "vitest";
+import type {
+  BrokerExtension,
+  HostPlaceWire,
+} from "../../ipc/extensionBroker.js";
+import {
+  RPC_ERRORS,
+  RpcPeer,
+  type JsonValue,
+  type RpcChannel,
+  type RpcMessage,
+} from "../../ipc/extensionHost.js";
+import {
+  parseManifest,
+  type ExtensionManifest,
+} from "../../ipc/extensionManifest.js";
+import { Broker } from "./broker.js";
+import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
+
+/** Two ends of an in-memory port, delivering on a later turn as a port does. */
+function pair(): [RpcChannel, RpcChannel] {
+  const listeners: ((message: unknown) => void)[] = [];
+  const closers: (() => void)[] = [];
+  let closed = false;
+  const end = (index: 0 | 1): RpcChannel => ({
+    post: (message: RpcMessage) => {
+      const copy: unknown = JSON.parse(JSON.stringify(message));
+      setTimeout(() => {
+        if (!closed) listeners[1 - index]?.(copy);
+      }, 0);
+    },
+    listen: (onMessage, onClose) => {
+      listeners[index] = onMessage;
+      closers[index] = onClose;
+    },
+    close: () => {
+      if (closed) return;
+      closed = true;
+      for (const closer of closers) closer();
+    },
+  });
+  return [end(0), end(1)];
+}
+
+function manifest(): ExtensionManifest {
+  const parsed = parseManifest(
+    JSON.stringify({
+      name: "sample",
+      title: "Sample",
+      version: "1.0.0",
+      apiVersion: 1,
+      activation: ["command"],
+      command: { ex: "Sample", part: "machine", palette: [] },
+      parts: {
+        machine: {
+          main: "dist/machine.js",
+          capabilities: ["clipboard.read", "ui.notify"],
+        },
+        toolchain: { main: "dist/toolchain.js", capabilities: [] },
+      },
+    }),
+  );
+  if (!parsed.ok) throw new Error("refused");
+  return parsed.manifest;
+}
+
+function extension(over: Partial<BrokerExtension> = {}): BrokerExtension {
+  return {
+    repository: "me/sample",
+    manifest: manifest(),
+    tag: "v1",
+    bundled: false,
+    approved: null,
+    grants: [],
+    directory: "/ext",
+    settings: {},
+    secrets: {},
+    ...over,
+  };
+}
+
+const anomaly = (): void => undefined;
+
+function setup(config: BrokerExtension, answer = true) {
+  const broker = new Broker({ now: () => 0, log: () => undefined });
+  broker.serve("clipboard.read", () => "the clipboard");
+  const [mainEnd, brokerMain] = pair();
+  const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
+  let asked = 0;
+  main.handle("ext/approve", async () => {
+    asked += 1;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (!answer) throw new Error("not allowed");
+    return { approved: { machine: ["clipboard.read", "ui.notify"] } };
+  });
+  main.handle("ext/deliver", ({ workspace }) => ({
+    directory: "/ext",
+    root: "/work",
+    workspace: {
+      id: workspace,
+      label: workspace,
+      folder: "/work",
+      machine: { kind: "local" },
+    },
+  }));
+  broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
+  main.notify("broker/configure", { extensions: [config] });
+
+  /** A host: answers `part/start` for what it is asked to start. */
+  const host = (workspace: string, place: HostPlaceWire) => {
+    const [hostEnd, brokerEnd] = pair();
+    const rpc = new RpcPeer(hostEnd, { name: "broker", anomaly });
+    const started: string[] = [];
+    rpc.handle("part/start", ({ init }) => {
+      started.push(init.role);
+      return null;
+    });
+    broker.attachHost(
+      new RpcPeer(brokerEnd, { name: "host", anomaly }),
+      workspace,
+      ["machine", "toolchain"],
+      place,
+    );
+    return { rpc, started };
+  };
+  const page = (workspace: string) => {
+    const [pageEnd, brokerEnd] = pair();
+    broker.attachPage(
+      new RpcPeer(brokerEnd, { name: "page", anomaly }),
+      workspace,
+    );
+    return new RpcPeer(pageEnd, { name: "broker", anomaly });
+  };
+  return { broker, host, page, main, asked: () => asked };
+}
+
+const remote: HostPlaceWire = {
+  machine: { kind: "ssh", host: "build-box" },
+  container: false,
+};
+
+describe("the broker", () => {
+  it("asks once for a version however many activations wait on it", async () => {
+    const { host, page, asked } = setup(extension());
+    host("w1", remote);
+    const editor = page("w1");
+    const [a, b] = await Promise.all([
+      editor.request("ext/activate", { event: "command" }),
+      editor.request("ext/activate", { event: "command" }),
+    ]);
+    expect(a.activated).toEqual([{ extension: "me/sample", role: "machine" }]);
+    expect(b.activated).toEqual(a.activated);
+    expect(asked()).toBe(1);
+  });
+
+  it("starts nothing the person did not allow, and asks again next time", async () => {
+    const { host, page, asked } = setup(extension(), false);
+    const { started } = host("w1", remote);
+    const editor = page("w1");
+    await expect(
+      editor.request("ext/activate", { event: "command" }),
+    ).rejects.toThrow(/not allowed/u);
+    await expect(
+      editor.request("ext/activate", { event: "command" }),
+    ).rejects.toThrow(/not allowed/u);
+    expect(asked()).toBe(2);
+    expect(started).toEqual([]);
+  });
+
+  it("never asks about a bundled extension", async () => {
+    const { host, page, asked } = setup(extension({ bundled: true }));
+    host("w1", { machine: { kind: "local" }, container: false });
+    await page("w1").request("ext/activate", { event: "command" });
+    expect(asked()).toBe(0);
+  });
+
+  it("believes a host only about the parts it started there, with that host's grants", async () => {
+    const { host, page, broker } = setup(extension());
+    const { rpc, started } = host("w1", remote);
+    await page("w1").request("ext/activate", { event: "command" });
+    expect(started).toEqual(["machine"]);
+
+    // A part it never started there, and the ui role, are refused.
+    for (const role of ["toolchain", "ui"] as const) {
+      await expect(
+        rpc.request("ext/call", {
+          extension: "me/sample",
+          role,
+          member: "ui.notify",
+          args: ["info", "hi"],
+        }),
+      ).rejects.toMatchObject({ code: RPC_ERRORS.refused });
+    }
+    await expect(
+      rpc.request("part/call", {
+        extension: "me/sample",
+        from: "toolchain",
+        to: "machine",
+        method: "x",
+        args: [],
+      }),
+    ).rejects.toThrow(/did not start there/u);
+
+    // As the machine part it started: a host-sensitive capability is
+    // that host's to grant, and the refusal names the line.
+    await expect(
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "clipboard.read",
+        args: [],
+      }),
+    ).rejects.toMatchObject({
+      code: RPC_ERRORS.permission,
+      data: {
+        capability: "clipboard.read",
+        hostsLine: '"build-box" = ["clipboard.read"]',
+      },
+    });
+    // A grant for another host grants nothing here.
+    broker.configure({
+      extensions: [
+        extension({
+          approved: { machine: ["clipboard.read", "ui.notify"] },
+          grants: [["other-box", ["clipboard.read"]]],
+        }),
+      ],
+    });
+    await expect(
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "clipboard.read",
+        args: [],
+      }),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+    broker.configure({
+      extensions: [
+        extension({
+          approved: { machine: ["clipboard.read", "ui.notify"] },
+          grants: [["build-box", ["clipboard.read"]]],
+        }),
+      ],
+    });
+    await expect(
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "clipboard.read",
+        args: [],
+      }),
+    ).resolves.toBe("the clipboard");
+  });
+
+  it("refuses a member no row has built yet, naming the row", async () => {
+    const { host, page } = setup(extension());
+    const { rpc } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    await page("w1").request("ext/activate", { event: "command" });
+    await expect(
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "frames.serve",
+        args: ["dist"],
+      }),
+    ).rejects.toThrow("frames.serve is not built in this DevHub yet (XT14)");
+    await expect(
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "workspace.editor.read",
+        args: ["w1", "/work/a"],
+      }),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+  });
+
+  it("lists an extension's parts and where each runs (`:ext info`)", async () => {
+    const { host, page } = setup(extension());
+    host("w1", remote);
+    const editor = page("w1");
+    await editor.request("ext/activate", { event: "command" });
+    const info = await editor.request("ext/info", { name: "sample" });
+    expect(info.parts.map((part) => [part.role, part.approved])).toEqual([
+      ["machine", ["clipboard.read", "ui.notify"]],
+      ["toolchain", null],
+    ]);
+    expect(info.parts[0]?.instances).toEqual([
+      { workspace: "w1", place: "build-box", state: "running" },
+    ]);
+  });
+
+  it("runs and completes the subcommands a part registered (`:Sample stop api`)", async () => {
+    const { host, page } = setup(extension({ bundled: true }));
+    const { rpc, started } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event) => {
+      events.push([event.message, event.subscription, event.args]);
+      return event.message === "commands.complete" ? ["api", "db"] : null;
+    });
+    const editor = page("w1");
+    expect((await editor.request("ext/commands", null)).commands).toEqual([
+      { repository: "me/sample", name: "sample", ex: "Sample", palette: [] },
+    ]);
+    // The first command starts its part; it has registered nothing yet.
+    await expect(
+      editor.request("ext/run", { extension: "me/sample", words: ["stop"] }),
+    ).rejects.toThrow("Sample has no subcommand stop");
+    expect(started).toEqual(["machine"]);
+    await rpc.request("ext/call", {
+      extension: "me/sample",
+      role: "machine",
+      member: "commands.register",
+      args: ["stop"],
+      subscription: "s1",
+    });
+    await editor.request("ext/run", {
+      extension: "me/sample",
+      words: ["stop", "api"],
+    });
+    await expect(
+      editor.request("ext/run", { extension: "me/sample", words: [] }),
+    ).rejects.toThrow("Sample needs a subcommand: stop");
+    expect(
+      await editor.request("ext/complete", {
+        extension: "me/sample",
+        words: [],
+      }),
+    ).toEqual({ candidates: ["stop"] });
+    expect(
+      await editor.request("ext/complete", {
+        extension: "me/sample",
+        words: ["stop"],
+      }),
+    ).toEqual({ candidates: ["api", "db"] });
+    expect(events).toEqual([
+      ["commands.run", "s1", ["api"]],
+      ["commands.complete", "s1", []],
+    ]);
+  });
+
+  it("completes nothing for a part the person has not approved (typing asks no question)", async () => {
+    const { host, page, asked } = setup(extension());
+    host("w1", remote);
+    expect(
+      await page("w1").request("ext/complete", {
+        extension: "me/sample",
+        words: [],
+      }),
+    ).toEqual({ candidates: [] });
+    expect(asked()).toBe(0);
+  });
+});
+
+describe("the call log", () => {
+  it("summarizes arguments: names, origins and programs, never bodies", () => {
+    expect(
+      summarizeArguments("workspace.editor.edit", [
+        "w1",
+        "/src/a.ts",
+        [{ range: null, text: "the body" }],
+        { version: 3 },
+      ]),
+    ).toBe('"w1", "/src/a.ts", <1 items>, <object, 1 keys>');
+    expect(
+      summarizeArguments("host.fetch", [
+        "https://api.example.com/v1/x?token=abc",
+        { body: "secret body" },
+      ]),
+    ).toBe("https://api.example.com, <object, 1 keys>");
+    expect(summarizeArguments("host.exec", [["gh", "auth", "token"]])).toBe(
+      '"gh" +2 args',
+    );
+    // A member the table does not know: types and sizes alone.
+    expect(summarizeArguments("clipboard.write", ["pasted text"])).toBe(
+      "<text, 11 chars>",
+    );
+  });
+
+  it("redacts every value handed out, even one handed out later, and keeps its last bytes", () => {
+    const redactions = new Redactions();
+    const log = new CallLog(redactions, 64);
+    log.add("token tok-1 here");
+    redactions.add("tok-1");
+    expect(log.lines()).toEqual(["token ‹redacted› here"]);
+    for (let index = 0; index < 10; index++) log.add(`line ${String(index)}`);
+    expect(log.lines().at(-1)).toBe("line 9");
+    expect(log.lines().join("").length * 2).toBeLessThanOrEqual(64);
+  });
+});
+
+describe("pages (XT6)", () => {
+  function pageManifest(placement: "editor" | "side"): ExtensionManifest {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "pager",
+        title: "Pager",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["page"],
+        ...(placement === "editor" ? { editor: true } : {}),
+        page: { title: "Pager", placement },
+        parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    return parsed.manifest;
+  }
+
+  /** A broker with one page extension, a fake runner's `ui` part, and the part's view of it. */
+  function pages(placement: "editor" | "side") {
+    const broker = new Broker({ now: () => 0, log: () => undefined });
+    const [mainEnd, brokerMain] = pair();
+    const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
+    main.handle("ext/approve", () => ({ approved: { ui: ["page"] } }));
+    main.handle("ext/workspace", ({ workspace }) => ({
+      id: workspace,
+      label: "Work",
+      folder: "/work",
+      machine: { kind: "local" },
+    }));
+    const events: { message: string; args: unknown[] }[] = [];
+    let part: RpcPeer | undefined;
+    let activations = 0;
+    let next = 0;
+    /** The part's subscriptions: id → member. */
+    const subscribed = new Map<string, string>();
+    const call = (member: string, args: unknown[], subscribe = false) => {
+      const subscription = subscribe ? `s${String(next++)}` : undefined;
+      if (subscription !== undefined) subscribed.set(subscription, member);
+      return (part as RpcPeer).request(
+        "ext/call",
+        {
+          extension: "me/pager",
+          role: "ui",
+          member,
+          args: args as never,
+          ...(subscription === undefined ? {} : { subscription }),
+        },
+        1000,
+      );
+    };
+    main.handle("part/runUi", () => {
+      const [partEnd, brokerEnd] = pair();
+      const rpc = new RpcPeer(partEnd, { name: "broker", anomaly });
+      part = rpc;
+      rpc.handle("part/activate", async () => {
+        activations += 1;
+        await call("pages.onOpen", [], true);
+        return null;
+      });
+      rpc.handle("part/event", ({ message, args }) => {
+        events.push({ message, args: [...args] });
+        return null;
+      });
+      broker.attachUiPart(
+        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
+        "me/pager",
+      );
+      return null;
+    });
+    broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
+    main.notify("broker/configure", {
+      extensions: [
+        extension({
+          repository: "me/pager",
+          manifest: pageManifest(placement),
+          bundled: true,
+        }),
+      ],
+    });
+    const [surfaceEnd, brokerEnd] = pair();
+    const brokerPeer = new RpcPeer(brokerEnd, { name: "surface", anomaly });
+    if (placement === "side") broker.attachSide(brokerPeer, "w1");
+    else broker.attachPage(brokerPeer, "w1");
+    const surface = new RpcPeer(surfaceEnd, { name: "broker", anomaly });
+    const drawn: unknown[] = [];
+    surface.on("page/render", (params) => drawn.push(["render", params]));
+    surface.on("page/badge", (params) => drawn.push(["badge", params]));
+    surface.on("page/reveal", (params) => drawn.push(["reveal", params]));
+    return {
+      broker,
+      surface,
+      drawn,
+      events,
+      call,
+      part: () => part as RpcPeer,
+      activations: () => activations,
+    };
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("opens a page: the part is started and told, its trees and badge reach the surface", async () => {
+    const t = pages("side");
+    await t.surface.request(
+      "page/open",
+      { extension: "me/pager", pageId: "tab", placement: "side" },
+      1000,
+    );
+    await settle();
+    expect(t.activations()).toBe(1);
+    const opened = t.events.find((e) => e.message === "pages.open");
+    expect(opened?.args).toEqual([
+      "p1",
+      "side",
+      { id: "w1", label: "Work", folder: "/work", machine: { kind: "local" } },
+    ]);
+    await t.call("page.render", ["p1", [{ type: "text", text: "hi" }]]);
+    await t.call("page.setBadge", ["p1", 3]);
+    await settle();
+    expect(t.drawn).toEqual([
+      ["render", { pageId: "tab", regions: [{ type: "text", text: "hi" }] }],
+      ["badge", { pageId: "tab", badge: 3 }],
+    ]);
+  });
+
+  it("sends a page's events to its own subscriptions, and says shown at once to a late onDidShow", async () => {
+    const t = pages("editor");
+    await t.surface.request(
+      "page/open",
+      { extension: "me/pager", pageId: "b7", placement: "editor" },
+      1000,
+    );
+    await t.call("page.onAction", ["p1"], true);
+    t.surface.notify("page/event", { pageId: "b7", event: "show" });
+    t.surface.notify("page/event", {
+      pageId: "b7",
+      event: "action",
+      name: "open",
+      item: { node: "files", row: "a.ts" },
+    });
+    await settle();
+    await t.call("page.onDidShow", ["p1"], true);
+    await settle();
+    expect(
+      t.events.filter((e) => e.message !== "pages.open").map((e) => e.message),
+    ).toEqual(["page.action", "page.show"]);
+    expect(t.events.find((e) => e.message === "page.action")?.args).toEqual([
+      "open",
+      { node: "files", row: "a.ts" },
+    ]);
+  });
+
+  it("closes the surface's pages when its port closes", async () => {
+    const t = pages("editor");
+    await t.surface.request(
+      "page/open",
+      { extension: "me/pager", pageId: "b7", placement: "editor" },
+      1000,
+    );
+    await t.call("page.onDidClose", ["p1"], true);
+    t.surface.close();
+    await settle();
+    expect(t.events.map((e) => e.message)).toContain("page.close");
+    await expect(t.call("page.render", ["p1", []])).rejects.toMatchObject({
+      code: RPC_ERRORS.refused,
+    });
+  });
+
+  it("refuses a page in the wrong placement", async () => {
+    const t = pages("editor");
+    await expect(
+      t.surface.request(
+        "page/open",
+        { extension: "me/pager", pageId: "x", placement: "side" },
+        1000,
+      ),
+    ).rejects.toThrow(/placed in the Editor/);
+  });
+});
+
+describe("a ui part's port (XT4)", () => {
+  function uiExtension(): BrokerExtension {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "sample",
+        title: "Sample",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { ex: "Sample", part: "ui", palette: [] },
+        parts: { ui: { main: "dist/ui.js", capabilities: [] } },
+      }),
+    );
+    if (!parsed.ok) throw new Error("refused");
+    return extension({ manifest: parsed.manifest, bundled: true });
+  }
+
+  /** Main answering `part/runUi` as `hosts.ts` does: a new port, a Worker on it. */
+  function withRunner() {
+    const broker = new Broker({ now: () => 0, log: () => undefined });
+    const [mainEnd, brokerMain] = pair();
+    const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
+    const workers: RpcPeer[] = [];
+    let refuse = false;
+    main.handle("part/runUi", ({ repository }) => {
+      if (refuse) throw new Error("the UI part runner is down");
+      const [workerEnd, brokerEnd] = pair();
+      const worker = new RpcPeer(workerEnd, { name: "broker", anomaly });
+      worker.handle("part/activate", () => null);
+      worker.handle("part/stop", () => null);
+      workers.push(worker);
+      broker.attachUiPart(
+        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
+        repository,
+      );
+      return null;
+    });
+    broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
+    main.notify("broker/configure", { extensions: [uiExtension()] });
+    const [pageEnd, brokerPage] = pair();
+    broker.attachPage(new RpcPeer(brokerPage, { name: "page", anomaly }), "w1");
+    const page = new RpcPeer(pageEnd, { name: "broker", anomaly });
+    const state = async () =>
+      (await page.request("ext/info", { name: "sample" })).parts[0]
+        ?.instances[0]?.state;
+    return {
+      page,
+      workers,
+      state,
+      refuse: () => {
+        refuse = true;
+      },
+    };
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("restarts a Worker the runner ended, and is down past the rule", async () => {
+    const { page, workers, state } = withRunner();
+    await page.request("ext/activate", { event: "command" });
+    expect(await state()).toBe("running");
+    for (let crash = 1; crash <= 6; crash += 1) {
+      const worker = workers.at(-1)!;
+      worker.notify("part/exited", {
+        extension: "me/sample",
+        role: "ui",
+        code: null,
+        signal: null,
+        stderr: "was terminated: it did not answer for 10 s",
+      });
+      // This fake drops what is in flight at a close; a real port does not.
+      await settle();
+      worker.close();
+      await settle();
+      // Each of the first five is started again on a port of its own.
+      expect(workers).toHaveLength(Math.min(crash, 5) + 1);
+    }
+    expect(await state()).toBe("down");
+    const info = await page.request("ext/info", { name: "sample" });
+    expect(info.parts[0]?.instances[0]?.message).toContain(
+      "did not answer for 10 s",
+    );
+  });
+
+  it("starts a stopped part on a new port, and leaves no waiter when the runner refuses", async () => {
+    const { page, workers, refuse } = withRunner();
+    await page.request("ext/activate", { event: "command" });
+    // The port closing with no word from the runner (the runner died).
+    workers[0]!.close();
+    await settle();
+    expect(workers).toHaveLength(2);
+    refuse();
+    workers[1]!.close();
+    await settle();
+    await expect(
+      page.request("ext/activate", { event: "command" }),
+    ).rejects.toThrow(/down|refused|runner/u);
+  });
+});
+
+describe("UI services (XT10)", () => {
+  const wide = (): BrokerExtension => {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "sample",
+        title: "Sample",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { ex: "Sample", part: "machine", palette: [] },
+        parts: {
+          machine: {
+            main: "dist/machine.js",
+            capabilities: ["ui.read", "ui.notify", "ui.ask", "terminal"],
+          },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error("refused");
+    return extension({ manifest: parsed.manifest, bundled: true });
+  };
+  const local = { machine: { kind: "local" as const }, container: false };
+
+  async function started() {
+    const world = setup(wide());
+    const { rpc } = world.host("w1", local);
+    const editor = world.page("w1");
+    await editor.request("ext/activate", { event: "command" });
+    const forwarded: unknown[] = [];
+    world.main.handle("ext/service", (params) => {
+      forwarded.push(params);
+      return params.member === "ui.active" ? { mapped: true } : null;
+    });
+    const call = (member: string, ...args: unknown[]) =>
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member,
+        args: args as never,
+      });
+    return { ...world, rpc, editor, forwarded, call };
+  }
+
+  it("forwards what main answers, with the part's own Workspace", async () => {
+    const { call, forwarded } = await started();
+    await call("ui.notify", "info", "hello");
+    expect(forwarded).toEqual([
+      {
+        repository: "me/sample",
+        role: "machine",
+        workspace: "w1",
+        reach: ["w1"],
+        member: "ui.notify",
+        args: ["info", "hello"],
+      },
+    ]);
+  });
+
+  it("answers ui.active from what the Editor page said, mapped by main", async () => {
+    const { call, editor, forwarded } = await started();
+    await expect(call("ui.active")).resolves.toBeNull();
+    const active = {
+      file: "/work/a.rs",
+      languageId: "rust",
+      version: 3,
+      selections: [],
+      mode: "normal",
+    };
+    editor.notify("ui/active", { active } as never);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(call("ui.active")).resolves.toEqual({ mapped: true });
+    expect(forwarded).toEqual([
+      expect.objectContaining({ member: "ui.active", args: [active] }),
+    ]);
+  });
+
+  it("refuses a Workspace's member for another Workspace without `workspaces`", async () => {
+    const { call, forwarded } = await started();
+    await call("workspace.terminal.run", "w1", ["make"]);
+    expect(forwarded).toHaveLength(1);
+    await expect(
+      call("workspace.terminal.run", "w2", ["make"]),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+    expect(forwarded).toHaveLength(1);
+  });
+});
+
+describe("secrets and storage (XT11)", () => {
+  const withSlot = (mapped: Record<string, string>): BrokerExtension => {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "sample",
+        title: "Sample",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { ex: "Sample", part: "machine", palette: [] },
+        parts: {
+          machine: { main: "dist/machine.js", capabilities: ["secrets"] },
+          toolchain: { main: "dist/toolchain.js", capabilities: [] },
+        },
+        secrets: [{ slot: "token", description: "its token", part: "machine" }],
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+    return extension({
+      manifest: parsed.manifest,
+      bundled: true,
+      secrets: mapped,
+    });
+  };
+
+  async function started(mapped: Record<string, string>) {
+    const world = setup(withSlot(mapped));
+    const { rpc } = world.host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    await world.page("w1").request("ext/activate", { event: "command" });
+    const forwarded: unknown[] = [];
+    world.main.handle("ext/service", (params) => {
+      forwarded.push(params);
+      return params.member === "secrets.get" ? "hunter2-value" : null;
+    });
+    const call = (member: string, ...args: unknown[]) =>
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member,
+        args: args as never,
+      });
+    return { ...world, forwarded, call };
+  }
+
+  it("gives the mapped store name to main, and redacts the value from every line", async () => {
+    const { call, forwarded, broker } = await started({ token: "hub-token" });
+    await expect(call("secrets.get", "token")).resolves.toBe("hunter2-value");
+    expect(forwarded).toEqual([
+      expect.objectContaining({ member: "secrets.get", args: ["hub-token"] }),
+    ]);
+    await call("secrets.set", "token", "brand-new-secret");
+    const lines = broker.logLines("me/sample").join("\n");
+    expect(lines).not.toContain("hunter2-value");
+    expect(lines).not.toContain("brand-new-secret");
+  });
+
+  it("refuses an unmapped or undeclared slot, saying what to write", async () => {
+    const unmapped = await started({});
+    await expect(unmapped.call("secrets.get", "token")).rejects.toThrow(
+      /not mapped: add secrets = \{ token = "<name>" \}/u,
+    );
+    await expect(unmapped.call("secrets.get", "other")).rejects.toThrow(
+      /declares no secret slot "other"/u,
+    );
+    expect(unmapped.forwarded).toEqual([]);
+  });
+});
+
+describe("agents and links (XT12)", () => {
+  const holder = (repository: string, name: string): BrokerExtension => {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name,
+        title: name,
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { ex: "Sample", part: "machine", palette: [] },
+        parts: {
+          machine: {
+            main: "dist/machine.js",
+            capabilities: ["links", "agents.send", "ui.read"],
+          },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+    return extension({ repository, manifest: parsed.manifest, bundled: true });
+  };
+  const local = { machine: { kind: "local" as const }, container: false };
+
+  async function started() {
+    const world = setup(holder("me/sample", "sample"));
+    const { rpc } = world.host("w1", local);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    world.broker.configure({
+      extensions: [holder("me/sample", "sample"), holder("me/other", "other")],
+    });
+    await world.page("w1").request("ext/activate", { event: "command" });
+    const forwarded: unknown[] = [];
+    world.main.handle("ext/service", (params) => {
+      forwarded.push(params);
+      return null;
+    });
+    world.main.handle("ext/workspace", ({ workspace }) => ({
+      id: workspace,
+      label: "app",
+      folder: "/work",
+      machine: { kind: "local" },
+    }));
+    const offered: unknown[][] = [];
+    let answer = true;
+    rpc.handle("part/event", ({ message, args }) => {
+      offered.push([message, ...args]);
+      return answer;
+    });
+    const call = (
+      extension: string,
+      member: string,
+      subscription?: string,
+      ...args: unknown[]
+    ) =>
+      rpc.request("ext/call", {
+        extension,
+        role: "machine",
+        member,
+        args: args as never,
+        ...(subscription === undefined ? {} : { subscription }),
+      });
+    return {
+      ...world,
+      forwarded,
+      offered,
+      call,
+      say: (taken: boolean) => (answer = taken),
+    };
+  }
+
+  it("lets one extension hold file links, offers a link to it and passes it on when it declines", async () => {
+    const { call, main, offered, say } = await started();
+    await call("me/sample", "links.handleFile", "s1");
+    await expect(call("me/other", "links.handleFile", "s1")).rejects.toThrow(
+      /me\/sample already handles file links/u,
+    );
+    await expect(
+      main.request("link/file", {
+        workspace: "w1",
+        file: "/work/a.ts",
+        line: 3,
+      }),
+    ).resolves.toEqual({ taken: true });
+    expect(offered).toEqual([
+      ["links.file", expect.objectContaining({ id: "w1" }), "/work/a.ts", 3],
+    ]);
+    say(false);
+    await expect(
+      main.request("link/file", { workspace: "w1", file: "/work/b.ts" }),
+    ).resolves.toEqual({ taken: false });
+  });
+
+  it("offers nothing when no one holds file links", async () => {
+    const { main } = await started();
+    await expect(
+      main.request("link/file", { workspace: "w1", file: "/work/a.ts" }),
+    ).resolves.toEqual({ taken: false });
+  });
+
+  it("tells main which Workspaces the caller may reach with its Agents", async () => {
+    const { call, forwarded } = await started();
+    await call("me/sample", "agents.send", undefined, "a1", "hello");
+    expect(forwarded).toEqual([
+      expect.objectContaining({ member: "agents.send", reach: ["w1"] }),
+    ]);
+  });
+});
+
+describe("a ui part reaching a Workspace's part (RV2)", () => {
+  it("reaches the machine part of the Workspace it names, one with its page open", async () => {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "pager",
+        title: "Pager",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["page"],
+        page: { title: "Pager", placement: "side" },
+        parts: {
+          ui: { main: "dist/ui.js", capabilities: ["page"] },
+          machine: { main: "dist/machine.js", capabilities: [] },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    const broker = new Broker({ now: () => 0, log: () => undefined });
+    const [mainEnd, brokerMain] = pair();
+    const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
+    main.handle("ext/workspace", ({ workspace }) => ({
+      id: workspace,
+      label: workspace,
+      folder: "/work",
+      machine: { kind: "local" },
+    }));
+    main.handle("ext/deliver", ({ workspace }) => ({
+      directory: "/ext",
+      root: "/work",
+      workspace: {
+        id: workspace,
+        label: workspace,
+        folder: "/work",
+        machine: { kind: "local" },
+      },
+    }));
+    let ui: RpcPeer | undefined;
+    main.handle("part/runUi", () => {
+      const [partEnd, brokerEnd] = pair();
+      ui = new RpcPeer(partEnd, { name: "broker", anomaly });
+      ui.handle("part/activate", () => null);
+      broker.attachUiPart(
+        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
+        "me/pager",
+      );
+      return null;
+    });
+    broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
+    main.notify("broker/configure", {
+      extensions: [
+        extension({
+          repository: "me/pager",
+          manifest: parsed.manifest,
+          bundled: true,
+        }),
+      ],
+    });
+    for (const workspace of ["w1", "w2", "w3"]) {
+      const [hostEnd, brokerEnd] = pair();
+      const host = new RpcPeer(hostEnd, { name: "broker", anomaly });
+      host.handle("part/start", () => null);
+      host.handle("part/call", ({ method }) => `${workspace}:${method}`);
+      broker.attachHost(
+        new RpcPeer(brokerEnd, { name: "host", anomaly }),
+        workspace,
+        ["machine", "toolchain"],
+        { machine: { kind: "local" }, container: false },
+      );
+    }
+    // Pages open beside w1, then w2: w2's page activated the part last.
+    for (const workspace of ["w1", "w2"]) {
+      const [surfaceEnd, brokerEnd] = pair();
+      broker.attachSide(
+        new RpcPeer(brokerEnd, { name: "surface", anomaly }),
+        workspace,
+      );
+      await new RpcPeer(surfaceEnd, { name: "broker", anomaly }).request(
+        "page/open",
+        { extension: "me/pager", pageId: "tab", placement: "side" },
+        1000,
+      );
+    }
+    const call = (workspace?: string) =>
+      (ui as RpcPeer).request(
+        "part/call",
+        {
+          extension: "me/pager",
+          from: "ui",
+          to: "machine",
+          method: "files",
+          args: [],
+          ...(workspace === undefined ? {} : { workspace }),
+        },
+        1000,
+      );
+    await expect(call("w1")).resolves.toBe("w1:files");
+    await expect(call("w2")).resolves.toBe("w2:files");
+    await expect(call()).resolves.toBe("w2:files");
+    await expect(call("w3")).rejects.toThrow(
+      /w3, which has none of its pages open/u,
+    );
+  });
+});
+
+describe("a part's own servers (decision 14)", () => {
+  function serverExtension(): BrokerExtension {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "sample",
+        title: "Sample",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { ex: "Sample", part: "machine", palette: [] },
+        parts: {
+          machine: {
+            main: "dist/machine.js",
+            capabilities: ["languages"],
+            servers: [{ id: "ra", command: ["ra"], languages: ["rust"] }],
+          },
+          toolchain: {
+            main: "dist/toolchain.js",
+            capabilities: [],
+            servers: [{ id: "clangd", command: ["clangd"], languages: ["c"] }],
+          },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    return extension({ manifest: parsed.manifest, bundled: true });
+  }
+
+  const call = (
+    rpc: RpcPeer,
+    member: string,
+    args: JsonValue[],
+    subscription?: string,
+  ) =>
+    rpc.request("ext/call", {
+      extension: "me/sample",
+      role: "machine",
+      member,
+      args,
+      ...(subscription === undefined ? {} : { subscription }),
+    });
+
+  it("reaches only the part's own servers, on its host, and tells the host what it hears and hooks", async () => {
+    const { host, page, broker } = setup(serverExtension());
+    const { rpc } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    await page("w1").request("ext/activate", { event: "command" });
+    const sent: unknown[] = [];
+    rpc.handle("lsp/part/request", (message) => {
+      sent.push(message);
+      return { expanded: "fn x() {}" };
+    });
+    const hooks: unknown[] = [];
+    rpc.on("lsp/part/hooks", (set) => hooks.push(set));
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event): JsonValue => {
+      events.push(event);
+      return event.message === "languages.send"
+        ? { changed: event.args[1] }
+        : { answered: event.args[0] };
+    });
+
+    await expect(
+      call(rpc, "languages.sendRequest", [
+        "ra",
+        "rust-analyzer/expandMacro",
+        { position: 1 },
+      ]),
+    ).resolves.toEqual({ expanded: "fn x() {}" });
+    expect(sent).toEqual([
+      {
+        extension: "me/sample",
+        server: "ra",
+        method: "rust-analyzer/expandMacro",
+        params: { position: 1 },
+      },
+    ]);
+    // Another part's server, and one nobody declares, are refused.
+    for (const server of ["clangd", "nope"])
+      await expect(
+        call(rpc, "languages.sendRequest", [server, "x", null]),
+      ).rejects.toThrow(
+        `${server} is not a server the machine part of sample declares`,
+      );
+    // The lifecycle takes no hook, and the refused subscription is not held.
+    await expect(
+      call(rpc, "languages.middleware", ["ra", ["exit"], ["send"]], "s0"),
+    ).rejects.toThrow("exit take no middleware");
+    expect(broker.subscriptionsOf("languages.middleware", () => true)).toEqual(
+      [],
+    );
+
+    await call(rpc, "languages.onNotification", ["ra", "x/status"], "s1");
+    await call(rpc, "languages.onRequest", ["ra", "x/ask"], "s2");
+    await call(
+      rpc,
+      "languages.middleware",
+      ["ra", ["textDocument/hover"], ["send"]],
+      "s3",
+    );
+    await expect
+      .poll(() => hooks.at(-1))
+      .toEqual({
+        extension: "me/sample",
+        server: "ra",
+        notifications: ["x/status"],
+        requests: ["x/ask"],
+        send: ["textDocument/hover"],
+        receive: [],
+      });
+    // Back from the host: to the part's subscriptions.
+    rpc.notify("lsp/part/notification", {
+      extension: "me/sample",
+      server: "ra",
+      method: "x/status",
+      params: { ok: true },
+    });
+    await expect(
+      rpc.request("lsp/part/asked", {
+        extension: "me/sample",
+        server: "ra",
+        method: "x/ask",
+        params: 1,
+      }),
+    ).resolves.toEqual({ answered: 1 });
+    await expect(
+      rpc.request("lsp/part/hook", {
+        extension: "me/sample",
+        server: "ra",
+        method: "textDocument/hover",
+        params: { p: 1 },
+        hook: "send",
+      }),
+    ).resolves.toEqual({ changed: { p: 1 } });
+    // A server no part on the host declares is not believed.
+    await expect(
+      rpc.request("lsp/part/asked", {
+        extension: "me/sample",
+        server: "clangd",
+        method: "x/ask",
+        params: 1,
+      }),
+    ).rejects.toThrow("which no part it runs declares");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        message: "languages.notification",
+        subscription: "s1",
+        args: [{ ok: true }],
+      }),
+    );
+    // A subscription let go of: the host is told the smaller set.
+    rpc.notify("ext/unsubscribe", {
+      extension: "me/sample",
+      role: "machine",
+      subscription: "s1",
+    });
+    await expect
+      .poll(() => (hooks.at(-1) as { notifications: string[] }).notifications)
+      .toEqual([]);
+    // The part ended: its hooks go with it, told to the host it ran on.
+    rpc.notify("part/exited", {
+      extension: "me/sample",
+      role: "machine",
+      code: 1,
+      signal: null,
+      stderr: "",
+    });
+    await expect
+      .poll(() => hooks.at(-1))
+      .toEqual({
+        extension: "me/sample",
+        server: "ra",
+        notifications: [],
+        requests: [],
+        send: [],
+        receive: [],
+      });
+  });
+});
+
+describe("a Workspace's activity (decision 16)", () => {
+  it("stops its parts when it is inactive, starts them again when it is active, and says one that did not come back", async () => {
+    const { host, page, main } = setup(extension({ bundled: true }));
+    const { rpc, started } = host("w1", { machine: { kind: "local" }, container: false });
+    const stopped: string[] = [];
+    rpc.handle("part/stop", ({ role }) => {
+      stopped.push(role);
+      return null;
+    });
+    await page("w1").request("ext/activate", { event: "command" });
+    expect(started).toEqual(["machine"]);
+    const clipboard = () =>
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "clipboard.read",
+        args: [],
+      });
+    await expect(clipboard()).resolves.toBe("the clipboard");
+
+    main.notify("broker/suspend", { workspace: "w1" });
+    await expect.poll(() => stopped).toEqual(["machine"]);
+    await expect(clipboard()).rejects.toMatchObject({
+      code: RPC_ERRORS.refused,
+    });
+
+    await expect(
+      main.request("broker/resume", { workspace: "w1" }),
+    ).resolves.toEqual({ failures: [] });
+    expect(started).toEqual(["machine", "machine"]);
+    // The part answers again.
+    await expect(clipboard()).resolves.toBe("the clipboard");
+
+    // One that cannot start again is said.
+    main.notify("broker/suspend", { workspace: "w1" });
+    await expect.poll(() => stopped).toEqual(["machine", "machine"]);
+    rpc.handle("part/start", () => {
+      throw new Error("node is gone");
+    });
+    const { failures } = await main.request("broker/resume", {
+      workspace: "w1",
+    });
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain(
+      "the machine part of sample did not start again for w1",
+    );
+    expect(failures[0]).toContain("node is gone");
+  });
+});

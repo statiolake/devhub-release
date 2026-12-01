@@ -92,6 +92,33 @@ interface Tab extends BrowserTab {
 	readonly view: Electron.WebContentsView;
 }
 
+/**
+ * The menu of a right click on a link: Open in System Browser, for an
+ * `http` or `https` link only (anything else — `mailto:`, `file:`,
+ * `javascript:` — is never handed to the system). Empty when there is
+ * nothing to offer.
+ */
+export function linkMenuTemplate(
+	linkURL: string,
+	openExternal: (url: string) => void,
+): Electron.MenuItemConstructorOptions[] {
+	let parsed: URL;
+	try {
+		parsed = new URL(linkURL);
+	} catch {
+		return [];
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return [];
+	return [
+		{
+			label: "リンクをシステムブラウザで開く",
+			click: () => {
+				openExternal(parsed.href);
+			},
+		},
+	];
+}
+
 export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	readonly workspaceId: string;
 	readonly control: BrowserControl;
@@ -274,13 +301,33 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	private wire(tab: Tab): void {
 		const contents = tab.contents;
-		contents.setWindowOpenHandler(({ url }) => {
+		contents.setWindowOpenHandler((details) => {
+			const { url } = details;
 			const where = pageNavigable(url);
 			if (where === "external") {
 				this.options.external(tab, url);
 				return { action: "deny" };
 			}
 			if (where === "never") return { action: "deny" };
+			// A link opened in a background tab (middle click, Ctrl or
+			// Cmd+click) comes with no page made by Chromium (no
+			// `webContents` in `createWindow`'s options): a view made for it
+			// stayed blank and never painted. It is a tab of DevHub's own,
+			// beside its opener, in the opener's container, not in front.
+			if (details.disposition === "background-tab") {
+				const made = this.adopt(undefined, tab, false);
+				void made.contents
+					.loadURL(url, {
+						httpReferrer: {
+							url: details.referrer.url,
+							policy: details.referrer.policy,
+						},
+					})
+					.catch(() => {
+						// A failed load is the tab's `problem` (`did-fail-load`).
+					});
+				return { action: "deny" };
+			}
 			return {
 				action: "allow",
 				createWindow: (options) => {
@@ -292,6 +339,15 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 					return popup.contents;
 				},
 			};
+		});
+		// A right click on a link: the menu of the link, native (the page is a
+		// view, and a box drawn in it would be clipped by it).
+		contents.on("context-menu", (_event, params) => {
+			const items = linkMenuTemplate(params.linkURL, (url) => {
+				void electron.shell.openExternal(url);
+			});
+			if (items.length === 0) return;
+			electron.Menu.buildFromTemplate(items).popup();
 		});
 		const guard = (event: Electron.Event, url: string): void => {
 			const where = pageNavigable(url);

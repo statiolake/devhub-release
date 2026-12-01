@@ -15,6 +15,7 @@
 
 export const SETTINGS_SCHEMA_VERSION = 1 as const;
 
+import type { ExtensionsSettingsApi } from "./extensions.js";
 import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
 import type { AgentActionTriggerWire } from "./contract.js";
@@ -172,6 +173,33 @@ export interface SettingsKeybindingsWire {
 	readonly chords: Readonly<Record<string, string>>;
 }
 
+/** `[editor.language_servers.<name>]`, as `LanguageServerConfig`. */
+export interface SettingsLanguageServerWire {
+	readonly command: readonly string[];
+	readonly languages: readonly string[];
+	readonly rootMarkers: readonly string[];
+	readonly settings: SettingsTableWire;
+	readonly initOptions: SettingsTableWire;
+}
+
+/** `[extensions."owner/repo"]`, as `ExtensionConfig`. */
+export interface SettingsExtensionWire {
+	readonly version: string;
+	readonly enabled: boolean;
+	readonly settings: SettingsTableWire;
+	readonly secrets: Readonly<Record<string, string>>;
+	readonly hosts: Readonly<Record<string, readonly string[]>>;
+}
+
+/** A table of TOML values the page does not read (`SettingTable`). */
+export type SettingsTableWire = { readonly [key: string]: SettingsValueWire };
+export type SettingsValueWire =
+	| boolean
+	| number
+	| string
+	| readonly SettingsValueWire[]
+	| { readonly [key: string]: SettingsValueWire };
+
 export interface SettingsConfigWire {
 	readonly version: number;
 	readonly general: SettingsGeneralWire;
@@ -189,10 +217,20 @@ export interface SettingsConfigWire {
 		/** `[terminal] remote_clipboard_read`. */
 		readonly remoteClipboardRead: boolean;
 	};
-	/** `[editor.options]`, carried as it is (the page has no control for it). */
+	/**
+	 * `[editor]`: `options` is `[editor.options]`, carried as it is (the page
+	 * has no control for it); `languageServers` is
+	 * `[editor.language_servers.<name>]`, which the page lists and the file
+	 * edits.
+	 */
 	readonly editor: {
 		readonly options: Readonly<Record<string, boolean | number | string>>;
+		readonly languageServers: Readonly<
+			Record<string, SettingsLanguageServerWire>
+		>;
 	};
+	/** `[extensions."owner/repo"]`: the page lists them and turns one on or off. */
+	readonly extensions: Readonly<Record<string, SettingsExtensionWire>>;
 	/**
 	 * `[voice]`: whether voice input is on, and which model it reads. The
 	 * page does not turn it on by saving this: that asks first and may
@@ -321,6 +359,8 @@ export interface SettingsConfigWire {
 		readonly autoCompactBeforeCacheExpiry: boolean;
 		readonly autoCompactLeadSeconds: number;
 		readonly autoCompactMinTokens: number;
+		/** `sleep_idle_after_seconds`: 0 never. */
+		readonly sleepIdleAfterSeconds: number;
 		/** `[agents.claude]` / `[agents.codex]` (`model/cliDefaults.ts`). */
 		readonly claude: { readonly model: string; readonly effort: string };
 		readonly codex: { readonly model: string; readonly effort: string };
@@ -496,6 +536,8 @@ export type SettingsDiagnosticCodeWire =
 	| "invalid_appearance"
 	| "invalid_theme"
 	| "invalid_mac_option_is_meta"
+	| "invalid_language_server"
+	| "invalid_extension"
 	| "invalid_voice_model"
 	| "invalid_claude"
 	| "invalid_cli_default"
@@ -614,7 +656,9 @@ export type SettingsScopeKeyWire =
 	| "orchestrator"
 	| "agents"
 	| "agentProfiles"
-	| "agentActions";
+	| "agentActions"
+	| "editor"
+	| "extensions";
 
 export interface SettingsResetRequestWire {
 	readonly schemaVersion: number;
@@ -713,6 +757,8 @@ export interface SettingsApi {
 	readonly web: WebSignInApi;
 	/** Trust: the decisions remembered, and revoking them (`ipc/trust.ts`). */
 	readonly trust: TrustSettingsApi;
+	/** Extensions: what is installed, updates, installing a tag (`ipc/extensions.ts`). */
+	readonly extensions: ExtensionsSettingsApi;
 }
 
 export const SETTINGS_CHANNELS = {

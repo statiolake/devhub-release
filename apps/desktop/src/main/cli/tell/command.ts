@@ -406,6 +406,15 @@ export type TellCommand =
 	| { readonly verb: "secrets-list" }
 	| { readonly verb: "secrets-delete"; readonly name: string }
 	/**
+	 * Extensions (`docs/editor-extensions.md`, "Packaging, versions,
+	 * updates"): `list` the configured and bundled ones, `update` asks GitHub
+	 * for newer tags (the settings' `version` stays the person's to change),
+	 * `forget` lets the lock go of one (its approval and pinned bytes).
+	 */
+	| { readonly verb: "extensions-list" }
+	| { readonly verb: "extensions-update" }
+	| { readonly verb: "extensions-forget"; readonly repository: string }
+	/**
 	 * The last keys and where each went (`model/keyTrace.ts`): the page's,
 	 * the pty host's and main's rings, merged — for the moment keys stop
 	 * reaching a terminal.
@@ -1455,10 +1464,12 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the master's answer is in decisions
                                    search)
   escalation list [--state screening|waiting|open] [--task <t>]
-                [--cause <kind>]   --cause: raised in that kind of delivery
-                                   (gate.check, task.needs_handling, timer.review_plan,
-                                   router, unknown …), every state unless
-                                   --state; each shows 起票のきっかけ
+                [--cause <kind>]   every one kept, its state shown (screening:
+                                   still with the leader, on no board yet)
+                                   unless --state; --cause: raised in that
+                                   kind of delivery (gate.check,
+                                   task.needs_handling, timer.review_plan,
+                                   router, unknown …); each shows 起票のきっかけ
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
                 [--kind answer|correction|instruction] [--last <n>]
                                    the master's decisions, newest first:
@@ -2032,6 +2043,29 @@ function parseVerb(args: readonly string[]): TellCommand {
 				default:
 					throw new Refusal(
 						`secrets takes set <name>, list or delete <name>; not ${String(what)}.`,
+					);
+			}
+		}
+		case "extensions": {
+			const what = args[1];
+			switch (what) {
+				case "list":
+				case "update":
+					positionals(readFlags(args.slice(2), NO_FLAGS), []);
+					return {
+						verb: what === "list" ? "extensions-list" : "extensions-update",
+					};
+				case "forget": {
+					const [repository] = positionals(readFlags(args.slice(2), NO_FLAGS), [
+						"<owner/repo>",
+					]);
+					if (!/^[\w.-]+\/[\w.-]+$/u.test(repository!))
+						throw new Refusal(`${repository!} is not an owner/repo.`);
+					return { verb: "extensions-forget", repository: repository! };
+				}
+				default:
+					throw new Refusal(
+						`extensions takes list, update or forget <owner/repo>; not ${String(what)}.`,
 					);
 			}
 		}
@@ -2712,7 +2746,7 @@ function parseEscalation(
 		}
 		case "resolve":
 			throw new Refusal(
-				"escalation resolve is gone: when the person talks to an agent of a task directly, DevHub closes the task's open questions itself (task.human_direct says which). A question that still needs the person is a new escalation (escalation new --task T).",
+				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --task T).",
 			);
 		case "ask":
 		case "close":

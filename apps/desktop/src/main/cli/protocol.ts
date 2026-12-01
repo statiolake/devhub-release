@@ -223,6 +223,26 @@ export type ControlRequest =
 			readonly machine?: string;
 	  }
 	| {
+			/**
+			 * `devhub toolchain -- <cmd>`: run `argv` in the toolchain of the
+			 * Workspace that contains `cwd`, on `machine` (the container when one
+			 * is attached, else the machine itself), and stream it back.
+			 *
+			 * The one request whose answer is not one line: the connection
+			 * stays open and carries `ToolchainFrame`s both ways until the
+			 * command ends or the command (`devhub`) goes
+			 * (`docs/devhub-cli.md`, "Streaming: `devhub toolchain`").
+			 * `argv` is the command's words as typed: never a shell string, and
+			 * never joined. The caller's environment is not sent: a command
+			 * runs in the toolchain's own, as `:!` does.
+			 */
+			readonly kind: "toolchain";
+			readonly argv: readonly string[];
+			readonly cwd: string;
+			readonly machine?: string;
+			readonly origin?: string;
+	  }
+	| {
 			/** An Agent for the workspace the current directory belongs to. */
 			readonly kind: "add-agent";
 			readonly profileId: string;
@@ -267,6 +287,39 @@ export interface ControlResponse {
 	 * paths on its machine) and sends the request again with `files`.
 	 */
 	readonly files?: readonly string[];
+}
+
+/**
+ * One line of a `toolchain` connection, either way, after its request.
+ *
+ * App to command: `stdout` and `stderr` carry bytes (base64) as the command
+ * wrote them, in the order each stream wrote them; the connection ends with
+ * one `done` (the exit status, signals as 128+n) or one `refused` (nothing
+ * ran, or the transport failed: the sentence the command prints, exit 1).
+ * Command to app: `stdin` bytes, then one `stdinEnd`.
+ */
+export type ToolchainFrame =
+	| { readonly stdout: string }
+	| { readonly stderr: string }
+	| { readonly ok: true; readonly code: number }
+	| { readonly ok: false; readonly message: string };
+
+/** What the command sends after the request: its stdin, then its end. */
+export type ToolchainInput =
+	| { readonly stdin: string }
+	| { readonly stdinEnd: true };
+
+/** Reject a line the command sent on a `toolchain` connection that is not input. */
+export function parseToolchainInput(line: string): ToolchainInput {
+	const value: unknown = JSON.parse(line);
+	if (typeof value !== "object" || value === null)
+		throw new Error("a toolchain input must be a JSON object");
+	const record = value as Record<string, unknown>;
+	if (record["stdinEnd"] === true) return { stdinEnd: true };
+	const bytes = record["stdin"];
+	if (typeof bytes !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/u.test(bytes))
+		throw new Error("stdin must be base64");
+	return { stdin: bytes };
 }
 
 /** Reject anything that is not a request this server understands. */
@@ -340,6 +393,22 @@ export function parseControlRequest(line: string): ControlRequest {
 			};
 		case "clipboard":
 			return clipboardRequest(record);
+		case "toolchain": {
+			const argv = requireStrings(record["argv"], "argv");
+			if (argv.length === 0 || argv[0] === "")
+				throw new Error("argv must name a program");
+			return {
+				kind: "toolchain",
+				argv,
+				cwd: requireAbsolute(record["cwd"], "cwd"),
+				...(record["machine"] === undefined
+					? {}
+					: { machine: requireString(record["machine"], "machine") }),
+				...(record["origin"] === undefined
+					? {}
+					: { origin: requireString(record["origin"], "origin") }),
+			};
+		}
 		case "add-agent":
 			return {
 				kind: "add-agent",

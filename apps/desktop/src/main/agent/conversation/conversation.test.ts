@@ -170,10 +170,37 @@ class FakeHost implements ConversationHost {
 	/** The marks of each time the CLI was put to sleep. */
 	readonly sleeps: (readonly string[])[] = [];
 
+	/** The next sleep fails as a host that could not stop its CLI does. */
+	refuseSleep = false;
+	/** The next sleep stops the CLI, but says something it started is still running. */
+	leaveRunning = false;
+	/** What `journalAge` answers, in seconds. */
+	age: number | undefined;
+
 	async sleep(mark: readonly string[]): Promise<void> {
 		await Promise.resolve();
+		if (this.refuseSleep) {
+			this.refuseSleep = false;
+			throw new HostLinkFailure(
+				"write_failed",
+				"the fake host did not stop its CLI",
+				undefined,
+			);
+		}
 		this.sleeps.push(mark);
 		for (const line of mark) this.print(line);
+		if (this.leaveRunning) {
+			this.leaveRunning = false;
+			throw new HostLinkFailure(
+				"left_running",
+				"these processes it started are still running after SIGKILL: 4242",
+				undefined,
+			);
+		}
+	}
+
+	async journalAge(): Promise<number | undefined> {
+		return this.age;
 	}
 
 	async sentLog(): Promise<readonly SentRecord[]> {
@@ -1658,6 +1685,7 @@ describe("asleep after the compaction before the cache expires", () => {
 		enabled: true,
 		leadSeconds: 60,
 		minTokens: 20_000,
+		sleepIdleAfterSeconds: 0,
 	};
 	/** A response that wrote 30,000 tokens to the 5-minute cache. */
 	const WARM = {
@@ -1771,6 +1799,235 @@ describe("asleep after the compaction before the cache expires", () => {
 		await compact();
 		expect(said(host)).toEqual(["first", "/compact"]);
 		expect(host.sleeps).toEqual([]);
+		await conversation.stop();
+	});
+});
+
+describe("asleep after sitting idle for the limit", () => {
+	// No compaction at all: the limit alone releases the CLI.
+	const IDLE: CacheKeepSettings = {
+		enabled: false,
+		leadSeconds: 60,
+		minTokens: 20_000,
+		sleepIdleAfterSeconds: 3600,
+	};
+	const HOUR = 3_600_000;
+
+	async function following(
+		host: FakeHost,
+		clock: HandClock,
+		settings: CacheKeepSettings = IDLE,
+	) {
+		const conversation = new AgentConversation(
+			host,
+			// The boot the permission fixture's request ids name.
+			new ClaudeAdapter("boot-a"),
+			() => undefined,
+			resumeOff(),
+			{ settings: () => settings, clock },
+		);
+		conversation.start();
+		await settle();
+		return conversation;
+	}
+
+	/** One answered turn, no cache usage at all (a small context): never compacted. */
+	async function answered(clock = new HandClock(Date.now())) {
+		const host = new FakeHost();
+		const cli = answeringCli(host);
+		const conversation = await following(host, clock);
+		await conversation.submit("first", []);
+		await settle();
+		return { host, cli, clock, conversation };
+	}
+
+	const later = async (clock: HandClock, ms: number) => {
+		clock.advance(ms);
+		await settle();
+	};
+
+	it("stops the CLI of a small conversation an hour after its turn, and not before; the next message starts it again", async () => {
+		const { host, clock, conversation } = await answered();
+		expect(
+			conversation.reading().transcript.usage?.promptCache,
+		).toBeUndefined();
+		await later(clock, HOUR - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		expect(observeConversation(conversation.reading()).status).toBe("idle");
+		await conversation.submit("again", []);
+		await settle();
+		expect(host.restarts).toEqual([
+			{ args: ["--resume", "s-1"], mark: [RESTART_MARK] },
+		]);
+		await conversation.stop();
+	});
+
+	it("stops the CLI of an Agent never sent a message, as one never focused", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		const clock = new HandClock(Date.now());
+		const conversation = await following(host, clock);
+		expect(conversation.reading().transcript.state).toEqual({
+			phase: "ready",
+			turn: "none",
+		});
+		await later(clock, HOUR);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("acts on a timer that comes hours late, as after the Mac slept", async () => {
+		const { host, clock, conversation } = await answered();
+		await later(clock, 9 * HOUR);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("stops the CLI whose last turn ended in an error", async () => {
+		const host = new FakeHost();
+		const cli = answeringCli(host);
+		cli.hold = true;
+		const clock = new HandClock(Date.now());
+		const conversation = await following(host, clock);
+		await conversation.submit("first", []);
+		await settle();
+		host.print(
+			JSON.stringify({
+				type: "result",
+				subtype: "error_during_execution",
+				is_error: true,
+				duration_ms: 100,
+				session_id: "s-1",
+			}),
+		);
+		await settle();
+		expect(conversation.reading().transcript.state).toEqual({
+			phase: "ready",
+			turn: "none",
+		});
+		await later(clock, HOUR);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("keeps up a CLI waiting on the person's answer however long, and stops it an hour after it is answered", async () => {
+		const host = new FakeHost();
+		const cli = scriptedCli(host);
+		const clock = new HandClock(Date.now());
+		const conversation = await following(host, clock);
+		await conversation.command({
+			kind: "send",
+			images: [],
+			text: "Run pwd with Bash",
+			origin: "person",
+		});
+		await settle();
+		await later(clock, 5 * HOUR);
+		expect(host.sleeps).toEqual([]);
+		expect(observeConversation(conversation.reading()).status).toBe("waiting");
+		await conversation.command({
+			kind: "answer",
+			request: requestId("perm-1"),
+			answer: { kind: "choice", choiceId: "allow", text: undefined },
+		});
+		await settle();
+		expect(cli.remaining()).toBe(0);
+		await later(clock, HOUR - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("stops it again an hour after it was started again for something that took no turn", async () => {
+		const { host, clock, conversation } = await answered();
+		await later(clock, HOUR);
+		expect(host.sleeps).toHaveLength(1);
+		await conversation.restart();
+		await settle();
+		expect(host.restarts).toHaveLength(1);
+		await later(clock, HOUR);
+		expect(host.sleeps).toHaveLength(2);
+		await conversation.stop();
+	});
+
+	it("counts the hour from the journal's last change for a DevHub that attaches again", async () => {
+		const first = await answered();
+		await first.conversation.stop();
+
+		// Idle for two hours when DevHub comes back: asleep at once.
+		const host = first.host;
+		host.age = 2 * 3600;
+		const clock = new HandClock(Date.now());
+		const again = await following(host, clock);
+		await later(clock, 0);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await again.stop();
+	});
+
+	it("leaves the rest of the hour to a DevHub that attaches again sooner", async () => {
+		const first = await answered();
+		await first.conversation.stop();
+		const host = first.host;
+		host.age = 600;
+		const clock = new HandClock(Date.now());
+		const again = await following(host, clock);
+		await later(clock, HOUR - 600_000 - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await again.stop();
+	});
+
+	it("says so on the Agent when the CLI could not be stopped, and tries again in the next idle period", async () => {
+		const { host, clock, conversation } = await answered();
+		host.refuseSleep = true;
+		await later(clock, HOUR);
+		expect(host.sleeps).toEqual([]);
+		expect(observeConversation(conversation.reading()).failure).toEqual({
+			code: "conversation_release_failed",
+			detail:
+				"DevHub could not stop this idle Agent's CLI to free its memory, so it is still running: the fake host did not stop its CLI",
+		});
+		// Not tried again and again while it sits.
+		await later(clock, 3 * HOUR);
+		expect(host.sleeps).toEqual([]);
+		await conversation.submit("again", []);
+		await settle();
+		expect(observeConversation(conversation.reading()).failure).toBeUndefined();
+		await later(clock, HOUR);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("says what a stop of the CLI left running, asleep all the same", async () => {
+		const { host, clock, conversation } = await answered();
+		host.leaveRunning = true;
+		await later(clock, HOUR);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		expect(observeConversation(conversation.reading()).failure).toEqual({
+			code: "conversation_release_failed",
+			detail:
+				"DevHub stopped this Agent's CLI, but not everything it started: these processes it started are still running after SIGKILL: 4242",
+		});
+		await conversation.stop();
+	});
+
+	it("never stops it with the limit at 0", async () => {
+		const host = new FakeHost();
+		answeringCli(host);
+		const clock = new HandClock(Date.now());
+		const conversation = await following(host, clock, {
+			...IDLE,
+			sleepIdleAfterSeconds: 0,
+		});
+		await conversation.submit("first", []);
+		await settle();
+		await later(clock, 24 * HOUR);
+		expect(host.sleeps).toEqual([]);
+		expect(clock.pending).toBe(0);
 		await conversation.stop();
 	});
 });

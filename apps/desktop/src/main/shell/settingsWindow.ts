@@ -25,6 +25,7 @@ import {
 } from "../../ipc/trust.js";
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
+import { pageIpc } from "../pageIpc.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./shellWindow.js";
@@ -56,6 +57,10 @@ import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 import { CHANNELS } from "../../ipc/contract.js";
 import type { RunningSettings } from "./runningSettings.js";
 import { shellThemeIfInstalled } from "./shellTheme.js";
+import {
+	EXTENSION_CHANNELS,
+	type ExtensionsSettingsApi,
+} from "../../ipc/extensions.js";
 import { DEFAULT_ORCHESTRATOR_ROOT } from "../../model/orchestratorSettings.js";
 import type { ShellPalette } from "../../ipc/palette.js";
 import { menuBarOptions } from "./menuBar.js";
@@ -91,6 +96,8 @@ interface SettingsHost {
 	quietLaneOptions?(): QuietLaneOptionsWire;
 	/** Workspace trust's remembered decisions (`agent/folderTrust.ts`). */
 	readonly trust?: SettingsTrustHost;
+	/** The extensions: what is installed, and installing a tag (`main/extensions/service.ts`). */
+	readonly extensions?: ExtensionsSettingsApi;
 	/** Whether Claude's API key is registered: yes or no, never the key; undefined: none named. */
 	claudeApiKeyRegistered?(): boolean | undefined;
 }
@@ -115,6 +122,12 @@ function requireTrust(): SettingsTrustHost {
 	const trust = requireHost().trust;
 	if (!trust) throw new Error("workspace trust is not available here");
 	return trust;
+}
+
+function requireExtensions(): ExtensionsSettingsApi {
+	const extensions = requireHost().extensions;
+	if (!extensions) throw new Error("extensions are not available here");
+	return extensions;
 }
 
 export interface SettingsThemesHost {
@@ -290,7 +303,11 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			macOptionIsMeta: config.terminal.macOptionIsMeta,
 			remoteClipboardRead: config.terminal.remoteClipboardRead,
 		},
-		editor: { options: { ...config.editor.options } },
+		editor: {
+			options: { ...config.editor.options },
+			languageServers: structuredClone(config.editor.languageServers),
+		},
+		extensions: structuredClone(config.extensions),
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
 		browser: { mode: config.browser.mode },
 		web: { ...config.web },
@@ -333,6 +350,7 @@ function toWireConfig(config: Config): SettingsConfigWire {
 				config.agents.auto_compact_before_cache_expiry,
 			autoCompactLeadSeconds: config.agents.auto_compact_lead_seconds,
 			autoCompactMinTokens: config.agents.auto_compact_min_tokens,
+			sleepIdleAfterSeconds: config.agents.sleep_idle_after_seconds,
 			claude: { ...config.agents.claude },
 			codex: { ...config.agents.codex },
 		},
@@ -470,7 +488,11 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			macOptionIsMeta: wire.terminal.macOptionIsMeta,
 			remoteClipboardRead: wire.terminal.remoteClipboardRead,
 		},
-		editor: { options: { ...wire.editor.options } },
+		editor: {
+			options: { ...wire.editor.options },
+			languageServers: structuredClone(wire.editor.languageServers),
+		},
+		extensions: structuredClone(wire.extensions),
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
 		browser: { mode: wire.browser.mode },
 		web: { ...wire.web },
@@ -515,6 +537,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 				wire.agents.autoCompactBeforeCacheExpiry,
 			auto_compact_lead_seconds: wire.agents.autoCompactLeadSeconds,
 			auto_compact_min_tokens: wire.agents.autoCompactMinTokens,
+			sleep_idle_after_seconds: wire.agents.sleepIdleAfterSeconds,
 			claude: { ...wire.agents.claude },
 			codex: { ...wire.agents.codex },
 		},
@@ -654,7 +677,7 @@ function settingsError(error: unknown): Error {
 }
 
 function registerIpc(): void {
-	const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+	const handle = pageIpc().handle;
 
 	handle(SETTINGS_CHANNELS.getSnapshot, async () => {
 		try {
@@ -786,6 +809,19 @@ function registerIpc(): void {
 				kind: "unavailable",
 				reason: "DevHub reads no Projects here.",
 			},
+	);
+	handle(EXTENSION_CHANNELS.status, (_event, refresh: unknown) =>
+		requireExtensions().status(refresh === true),
+	);
+	handle(
+		EXTENSION_CHANNELS.install,
+		(_event, repository: unknown, tag: unknown) => {
+			if (typeof repository !== "string" || typeof tag !== "string")
+				throw new Error(
+					"installing an extension takes its repository and a tag",
+				);
+			return requireExtensions().install(repository, tag);
+		},
 	);
 	handle(TRUST_CHANNELS.list, () => requireTrust().grants());
 	handle(TRUST_CHANNELS.revoke, (_event, id: unknown) => {
