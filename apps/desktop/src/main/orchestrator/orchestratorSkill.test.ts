@@ -94,14 +94,9 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"[task.needs_handling[not_blocked]]",
+			"DevHub は対応できる担当に直接",
 			"not_blocked",
-			"ci_failing",
-			"unresolved_comments",
-			"links_closed",
-			"gate_overdue",
 			"[agent.untasked]",
-			"blocked_no_gate",
 			"レーンセット",
 			"前回の処理で何も起動・キューイングされなかった",
 			"DevHub が起票するエスカレーション",
@@ -109,14 +104,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"既存のタスクへの指示として統合できるなら",
 			"**通知 (一度だけ)**",
 			"**状態 (始まったときに一度)**",
-			"(両方: 始まりの行は原因を言う)",
 			"再送はない",
 			"task priority",
 			"max_running",
 			"回答待ちでも作業中なら枠を取る",
 			"処理待ちとして DevHub が預かる",
 			"task unqueue T",
-			"Issue に起票させて",
 			"auto_off",
 			"DevHub はエスカレーションを自動で閉じない",
 			"DevHub への要望:",
@@ -301,7 +294,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/作れない|断る/u);
-			expect(text).toContain("task.needs_handling");
+			expect(text).toContain("DevHub は対応できる担当に直接");
 			expect(text).toContain("--rev");
 			// A merge conflict is an ordinary task between the two.
 			expect(text).toContain("--after A --before B");
@@ -343,7 +336,6 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"状態は計画とキューから決まり、手で付けない",
 		);
-		expect(ORCHESTRATOR_CHARTER).toContain("待っている側ではなくそこを動かす");
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"安全な推奨がないなら、その質問はまだ早い",
 		);

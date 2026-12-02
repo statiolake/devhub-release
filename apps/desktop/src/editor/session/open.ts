@@ -27,7 +27,6 @@ import {
 } from "./model";
 import { tabNew } from "./tabs";
 import {
-  closeWindow,
   goToWindow,
   moveWindowToEdge,
   splitWindow,
@@ -116,29 +115,7 @@ export function openPath(
 }
 
 /**
- * `toggle_page` of an Editor extension (decision 13): with `show` false and
- * its page on screen in this tab page, hide it (its window closes, its
- * buffer and the part stay); else show it as `openPage` does.
- */
-export function togglePage(
-  session: Session,
-  page: PageContent,
-  mode: "show" | "toggle",
-): Step {
-  if (mode === "toggle") {
-    const s = session;
-    const shown = tabWindows(currentTabPage(s)).find(
-      (window) =>
-        bufferOf(s, windowOf(s, window).buffer).page?.extension ===
-        page.extension,
-    );
-    if (shown !== undefined) return closeWindow(s, { window: shown });
-  }
-  return openPage(session, page);
-}
-
-/**
- * Open an extension's page (`:ext open`, its `:{Ex}`, its palette entry;
+ * Open an extension's page (`show_page`, an Editor extension's `:{Ex}`;
  * XT6): its buffer (one per extension) in a vertical split at the far left,
  * as FT1's tree is placed; a window of this tab page already showing it is
  * gone to instead.

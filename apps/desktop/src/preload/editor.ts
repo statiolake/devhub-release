@@ -18,7 +18,8 @@ import {
 	type EditorFileReadWire,
 	type EditorFileWrittenWire,
 	type EditorOpenWire,
-	type EditorTogglePageWire,
+	type EditorShowExtensionWire,
+	type EditorShowPageWire,
 	type EditorOpensWire,
 	type EditorSearchEventWire,
 	type EditorStartWire,
@@ -31,9 +32,10 @@ import {
 	type ExtensionHostEndWire,
 	type ExtensionHostStateWire,
 } from "../ipc/extensionHost.js";
-import { onCurrent, pageBridge } from "./bridge.js";
+import { onCurrent, pageBridge, webFramesBridge } from "./bridge.js";
 
 const api: EditorBridge = {
+	frames: webFramesBridge(),
 	...pageBridge(),
 	getEditorStart: () =>
 		ipcRenderer.invoke(CHANNELS.getEditorStart) as Promise<EditorStartWire>,
@@ -139,11 +141,19 @@ const api: EditorBridge = {
 			ipcRenderer.removeListener(CHANNELS.flushEditor, handler);
 		};
 	},
-	onEditorTogglePage: (listener) => {
+	onEditorShowPage: (listener) => {
 		ipcRenderer.on(
-			CHANNELS.editorTogglePage,
-			(_event, toggle: EditorTogglePageWire) => {
+			CHANNELS.editorShowPage,
+			(_event, toggle: EditorShowPageWire) => {
 				listener(toggle);
+			},
+		);
+	},
+	onEditorShowExtension: (listener) => {
+		ipcRenderer.on(
+			CHANNELS.editorShowExtension,
+			(_event, show: EditorShowExtensionWire) => {
+				listener(show);
 			},
 		);
 	},

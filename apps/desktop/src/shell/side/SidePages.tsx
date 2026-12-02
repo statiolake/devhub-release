@@ -39,6 +39,8 @@ export function sideSurface(): PageSurface {
   const made = new PageSurface({ placement: "side" });
   made.ask = (request) => devhub().askPage(request);
   made.writeClipboard = (text) => devhub().writeClipboard(text);
+  // Web frames (XT14): main asks the area for their files.
+  made.useFrames(devhub().frames);
   // The Editor's theme and font, which a page's `codeView` and `diffView`
   // wear (XT9): Monaco is loaded with it, only once an area has a side page.
   devhub().onEditorTheme((wire) => {
@@ -114,6 +116,11 @@ export function SidePage({ wire }: { readonly wire: SidePageWire }) {
     if (page === undefined) return;
     page.setShown(true);
     host.current?.focus();
+    // A web frame gives the keys back to the tab, `<C-w>` as typed here.
+    sideSurface().onLeaveFrame = (left, key) => {
+      host.current?.focus();
+      if (key !== undefined) left.key(key);
+    };
     return () => {
       page.setShown(false);
     };

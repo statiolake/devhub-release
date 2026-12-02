@@ -1046,6 +1046,8 @@ describe("the LSP client", () => {
         };
       if (hook === "receive" && method === "textDocument/publishDiagnostics")
         return { ...(params as object), diagnostics: [] };
+      if (hook === "send" && method === "textDocument/didChange")
+        throw new Error("the part's hook broke");
       return params;
     });
     broker.notify("lsp/part/hooks", {
@@ -1053,7 +1055,7 @@ describe("the LSP client", () => {
       server: "fake",
       notifications: ["fake/pong", "fake/answered"],
       requests: ["fake/ask"],
-      send: ["textDocument/didOpen", "initialize"],
+      send: ["textDocument/didOpen", "textDocument/didChange", "initialize"],
       receive: ["textDocument/publishDiagnostics", "textDocument/hover"],
     });
     page.notify("doc/open", {
@@ -1111,6 +1113,22 @@ describe("the LSP client", () => {
       token: 1,
     });
     expect(hooked).toContain("receive textDocument/hover");
+    // A failing `send` hook on DevHub's notification: sent unhooked, so the
+    // server's copy keeps up.
+    page.notify("doc/change", {
+      doc: 1,
+      version: 2,
+      changes: [{ text: "z\n" }],
+    });
+    await expect
+      .poll(
+        () =>
+          recorded(record).filter((m) => m.method === "textDocument/didChange")
+            .length,
+        SLOW,
+      )
+      .toBe(1);
+    expect(hooked).toContain("send textDocument/didChange");
     // The set taken away: the hooks are not asked any more.
     broker.notify("lsp/part/hooks", {
       extension: "o/ext",
@@ -1123,7 +1141,7 @@ describe("the LSP client", () => {
     const before = hooked.length;
     page.notify("doc/change", {
       doc: 1,
-      version: 2,
+      version: 3,
       changes: [{ text: "y\n" }],
     });
     await expect
@@ -1135,7 +1153,7 @@ describe("the LSP client", () => {
           )?.diagnostics[0]?.message,
         SLOW,
       )
-      .toBe("version 2");
+      .toBe("version 3");
     expect(hooked.length).toBe(before);
   });
 

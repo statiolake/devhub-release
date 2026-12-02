@@ -5999,7 +5999,7 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(linked.data).toMatchObject({
 			needsAction: null,
-			tasks: [{ id: task.id, status: "in_progress" }],
+			tasks: [{ id: task.id, status: "waiting" }],
 		});
 		const byTask = await viaSocket(
 			service,
@@ -6383,10 +6383,6 @@ describe("devhub: links from the command line", () => {
 				"--review",
 				"--task",
 				"2",
-				"--about",
-				"1",
-				"--after",
-				"!1",
 				"--title",
 				"follow-up",
 				"--body",
@@ -7826,7 +7822,7 @@ describe("what is escalated: an irreversible question, a completion review or a 
 				],
 				worker,
 			),
-		).rejects.toThrow(/give --task for those/u);
+		).rejects.toThrow(/give --task to use/u);
 		expect(ports.service.tasks().map((one) => one.id)).toEqual([1, 2]);
 	});
 
@@ -8514,12 +8510,76 @@ describe("the session context: live first, its defaults, its rules and its recor
 		]);
 	});
 
-	it("a worker's escalation is held for the router: reversible allowed, not on the board, and only the router passes or returns it", async () => {
+	it("requires the escalation format and reserves master-only reasons for release", async () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
+		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
+		const base = [
+			"escalation",
+			"new",
+			"--task",
+			String(a.id),
+			"--title",
+			"検証の順番を決める",
+			"--agent",
+			"aaaa1111-0000",
+		];
 		const body =
-			"## 背景\n移行の途中。\n## 決めてほしいこと\nどれにするか\n- (a) 戻す\n- (b) 続ける\n## マスターに聞く理由\n本番のデータが変わり、取り消せない\n## 推奨\n(b)";
-		const raise = (...more: string[]) =>
+			"## 決めてほしいこと\nどの検証を先に行うか決めてください。\n## マスターに聞く理由\n担当同士で検証環境の使用順を調整するため。";
+		const recommendation = [
+			"--recommend",
+			"API の検証から進める",
+			"--reversible",
+		];
+		await expect(
+			viaSocket(
+				service,
+				[...base, "--body", "検証の順番を相談したい", ...recommendation],
+				WORKER,
+			),
+		).rejects.toThrow(/決めてほしいこと/u);
+		await expect(
+			viaSocket(service, [...base, "--body", body], WORKER),
+		).rejects.toThrow(/--recommend is required/u);
+		const raised = await viaSocket(
+			service,
+			[...base, "--body", body, ...recommendation],
+			WORKER,
+		);
+		expect(raised.data).toMatchObject({ state: "screening" });
+		await expect(
+			viaSocket(service, [...base, "--body", body, ...recommendation], WORKER),
+		).rejects.toThrow(/already has an open escalation/u);
+		await expect(
+			viaSocket(
+				service,
+				["escalation", "release", "1", "--reason", "検証の相談"],
+				router,
+			),
+		).rejects.toThrow(/can be undone/u);
+		expect(ports.service.escalation(1)?.question.markdown).toBe(body);
+		await viaSocket(
+			service,
+			[
+				"escalation",
+				"answer",
+				"1",
+				"--yes",
+				"--reason",
+				"共用環境の予定を確認した",
+			],
+			router,
+		);
+		expect(ports.service.escalations()).toHaveLength(0);
+	});
+
+	it("checks whether the reason justifies release without rewriting the escalation", async () => {
+		const { service, ports, a } = world();
+		ports.service.bindTask(a.id, ["aaaa1111-0000"]);
+		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
+		const body =
+			"## 決めてほしいこと\n本番への反映を進めてよいですか。\n## マスターに聞く理由\n念のため";
+		const raise = (brief: string, ...extra: string[]) =>
 			viaSocket(
 				service,
 				[
@@ -8528,53 +8588,38 @@ describe("the session context: live first, its defaults, its rules and its recor
 					"--task",
 					String(a.id),
 					"--title",
-					"移行を続けるか戻すか",
+					"本番反映の承認",
 					"--body",
-					body,
+					brief,
 					"--recommend",
-					"続ける",
-					"--reversible",
+					"本番に反映する",
+					"--irreversible",
 					"--agent",
 					"aaaa1111-0000",
-					...more,
+					...extra,
 				],
 				WORKER,
 			);
-		// The body's choices and the buttons must agree.
-		await expect(raise()).rejects.toThrow(/offers the choices \(a\) \(b\)/u);
-		const raised = await raise(
-			"--option",
-			"(a) 戻す",
-			"--option",
-			"(b) 続ける",
-			"--recommend-option",
-			"(b) 続ける",
-		);
-		expect(raised.message).toMatch(/not on the person's board yet/u);
-		expect(ports.service.escalation(1)?.screening).toEqual({
-			by: "aaaa1111-0000",
-		});
-		// The master: one sat screening for a day and `escalation list` left
-		// it out — only `show` said so. The list has every one DevHub keeps.
-		const listed = await viaSocket(service, ["escalation", "list"], WORKER);
-		expect(listed.message).toMatch(/^!1 {2}screening {2}%/u);
-		expect(
-			(
-				await viaSocket(
-					service,
-					["escalation", "list", "--state", "open"],
-					WORKER,
-				)
-			).message,
-		).toBe("No open escalations.");
-		// A worker cannot judge its own.
+		await raise(body);
 		await expect(
 			viaSocket(
 				service,
-				["escalation", "release", "1", "--reason", "x"],
-				WORKER,
+				["escalation", "release", "1", "--reason", "本番反映"],
+				router,
 			),
-		).rejects.toThrow(/router|worker/u);
+		).rejects.toThrow(/says nothing about why/u);
+		expect(ports.service.escalation(1)?.question.markdown).toBe(body);
+		const complete = body.replace(
+			"念のため",
+			"本番のデータが変わり、元に戻せません。",
+		);
+		await raise(complete, "--replaces", "1");
+		await viaSocket(
+			service,
+			["escalation", "release", "2", "--reason", "本番反映"],
+			router,
+		);
+		expect(ports.service.escalation(2)?.question.markdown).toBe(complete);
 	});
 
 	it("a worker's request for a secret is passed to the person by the router, which never answers it", async () => {

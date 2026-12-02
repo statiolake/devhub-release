@@ -54,6 +54,13 @@ export interface PartTransport {
   ): Promise<JsonValue>;
 }
 
+/**
+ * How a part reads a file of a directory it served (`frames.serve`, XT14):
+ * a process part's own `readConfined` under its permissions, base64. A
+ * `ui` part has none (it serves nothing).
+ */
+export type ServedReader = (directory: string, path: string) => Promise<string>;
+
 /** The members whose answer may be absent: `null` on the wire. */
 const MAYBE_ABSENT = new Set([
   "storage.get",
@@ -130,9 +137,18 @@ export class PartContext {
   readonly #subscriptions = new Map<string, Map<string, Callback>>();
   #settings: Record<string, JsonValue>;
   #next = 1;
+  /** `frames.serve` per directory: serving again answers the first. */
+  readonly #served = new Map<string, Promise<never>>();
 
-  constructor(init: PartInit, transport: PartTransport) {
+  readonly #readServed: ServedReader | undefined;
+
+  constructor(
+    init: PartInit,
+    transport: PartTransport,
+    readServed?: ServedReader,
+  ) {
     this.#transport = transport;
+    this.#readServed = readServed;
     this.#settings = { ...init.settings };
     this.ctx = this.#build(init);
   }
@@ -324,6 +340,35 @@ export class PartContext {
     };
   }
 
+  /** One `frames.serve` call: a subscription the broker asks for each file. */
+  async #serve(directory: string): Promise<never> {
+    const id = `s${String(this.#next++)}`;
+    this.#subscriptions.set(
+      id,
+      new Map<string, Callback>([
+        [
+          "frames.read",
+          ((path: string) => {
+            if (this.#readServed === undefined) {
+              throw new Error("this part cannot read files to serve");
+            }
+            return this.#readServed(directory, path);
+          }) as Callback,
+        ],
+      ]),
+    );
+    try {
+      return (await this.#transport.call(
+        "frames.serve",
+        wire([directory]),
+        id,
+      )) as never;
+    } catch (failure: unknown) {
+      this.#subscriptions.delete(id);
+      throw partError(failure);
+    }
+  }
+
   #build(init: PartInit): ExtensionContext {
     const workspace =
       init.workspace === undefined
@@ -404,8 +449,17 @@ export class PartContext {
         onOpen: (fn) => this.#subscribe("pages.onOpen", [], fn),
       },
       frames: {
-        serve: async (directory) =>
-          (await this.#call("frames.serve", [directory])) as never,
+        // A call that holds a subscription: the broker asks it for each
+        // file a frame wants (`frames.read`).
+        serve: (directory) => {
+          // Idempotent per directory: a page opened again serves the same.
+          const held = this.#served.get(directory);
+          if (held !== undefined) return held;
+          const serving = this.#serve(directory);
+          this.#served.set(directory, serving);
+          serving.catch(() => this.#served.delete(directory));
+          return serving;
+        },
       },
       agents: {
         beside: (id) => this.#maybe("agents.beside", [id]),

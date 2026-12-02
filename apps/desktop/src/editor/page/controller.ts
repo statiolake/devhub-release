@@ -143,6 +143,7 @@ import { editorOptions, sizeClass, windowOptions } from "../monaco/options";
 import { MonacoView } from "../monaco/view";
 import {
   addBuffer,
+  appendList,
   listBuffers,
   setModified,
   noteCursors,
@@ -156,6 +157,7 @@ import {
   currentTabPage,
   currentWindow,
   currentWindowId,
+  isFailed,
   cursorsFor,
   tabWindows,
   type BufferEntry,
@@ -225,7 +227,8 @@ import {
   type ServersTarget,
 } from "./languageServers";
 import { ExtensionDiagnostics, statusCounts } from "./diagnostics";
-import { MarkerSync } from "./markers";
+import { DecorationSync, MarkerSync } from "./markers";
+import { ExtensionEditor, type ExtensionEditorTarget } from "./extensionEditor";
 import { hostLanguageFeatures } from "./languageFeatures";
 import { registerCompletion, windowMenu } from "./completion";
 import { windowSignature } from "./signature";
@@ -238,8 +241,9 @@ import type { FloatPorts } from "./Float";
 import { floatParts, type FloatPart } from "./floatParts";
 import {
   EditorPages,
-  extCommand,
   extensionCommandEntries,
+  extensionInfoMessage,
+  extensionLogStep,
 } from "./extensionPage/editorPages";
 import type { ExtensionPage } from "./extensionPage/surface";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
@@ -409,7 +413,7 @@ interface OpenFloat {
 
 /** The language of a file, by its name; plain text without one. */
 function languageFor(entry: BufferEntry): string {
-  return languageForPath(entry.path);
+  return entry.list?.language ?? languageForPath(entry.path);
 }
 
 /** Whether Monaco made `model` in its large-file mode (`docs/editor.md` "Large files"). */
@@ -518,6 +522,9 @@ export class EditorController {
     this.changed();
   });
   private readonly markers = new MarkerSync();
+  private readonly decorations = new DecorationSync();
+  /** A Workspace's `editor` for extensions (XT15): the broker's `editor/*`. */
+  readonly extensionEditor: ExtensionEditor;
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
     MonacoBuffer
@@ -550,10 +557,9 @@ export class EditorController {
     private readonly ports: EditorPagePorts,
   ) {
     this.theme = theme;
-    this.registry = builtinRegistry().with([
-      extCommand(this.pages),
-      ...extensionCommandEntries(this.pages, start.commands),
-    ]);
+    this.registry = builtinRegistry().with(
+      extensionCommandEntries(this.pages, start.commands),
+    );
     this.extensionCommands = new Map(
       start.commands.map((one) => [one.ex, one.repository]),
     );
@@ -585,16 +591,29 @@ export class EditorController {
         this.uiRpc = rpc;
         this.toldActive = undefined;
         this.pages.surface.connect(rpc);
+        this.extensionEditor.connect(rpc);
         this.tellActive();
       },
       servers: pageServerPorts(this.serversTarget()),
+      documentChanged: (_doc, file, version, changes) => {
+        this.extensionEditor.documentChanged(file, version, changes);
+        this.tellActive();
+      },
     });
     this.edits = new EditApplier(this.editTarget());
+    this.extensionEditor = new ExtensionEditor(this.extensionEditorTarget());
     this.pages.surface.ask = (request) => this.ports.ask(request);
     // A view's `<D-c>` (XT9): the clipboard as `"+y` writes it, so the copy
     // event's text (`clipboard()`) is the same.
     this.pages.surface.writeClipboard = (text) =>
       this.floatPorts.writeClipboard(text);
+    // A web frame gives the keys back to the Editor (XT14): `<C-w>` is the
+    // engine's, as typed in the page's window.
+    this.pages.surface.onLeaveFrame = (page, key) => {
+      this.focus();
+      if (key === undefined) return;
+      for (const back of page.key(key).engine) this.target.handleKey(back);
+    };
     // The one completion provider (LS10): the servers of the buffer a
     // window shows in that model.
     registerCompletion({
@@ -1579,8 +1598,15 @@ export class EditorController {
       this.target.handleKey("<C-y>");
     });
     const self: { m?: Mounted } = {};
-    const features = hostLanguageFeatures(this.hosts, win.buffer, () =>
-      this.diagnosticsOf(win.buffer),
+    const pathOf = () => this.store.state.buffers.get(win.buffer)?.path;
+    const features = hostLanguageFeatures(
+      this.hosts,
+      win.buffer,
+      () => this.diagnosticsOf(win.buffer),
+      {
+        any: () => this.extensionEditor.hasHovers(pathOf()),
+        at: (pos) => this.extensionEditor.hoversAt(pathOf(), pos),
+      },
     );
     const floats: Floats = {
       open: ({ at, markdown, prefer, follows }) => {
@@ -1923,6 +1949,37 @@ export class EditorController {
       },
       applyEdit: (edit) => this.applyWorkspaceEdit(edit),
     };
+  }
+
+  /**
+   * An extension's info (a table message) or call log (a list buffer in a
+   * split below), from the palette (decision 15); a failure is said.
+   */
+  async showExtension(repository: string, what: "info" | "log"): Promise<void> {
+    try {
+      if (what === "info") {
+        const { table, text } = extensionInfoMessage(
+          await this.pages.surface.info(repository),
+        );
+        const m = this.current();
+        m.engine.setMessage({ text, error: false, table });
+        this.messages.note(m.engine);
+        this.chromeNow = undefined;
+        return;
+      }
+      const lines = await this.pages.surface.log(repository);
+      const step = extensionLogStep(this.store.state, repository, lines);
+      if (isFailed(step)) {
+        this.say(step.error ?? "the log could not be shown", true);
+        return;
+      }
+      this.apply(step);
+    } catch (failure: unknown) {
+      this.say(
+        failure instanceof Error ? failure.message : String(failure),
+        true,
+      );
+    }
   }
 
   say(text: string, error: boolean): void {
@@ -2375,6 +2432,83 @@ export class EditorController {
     };
   }
 
+  /** What an extension's `editor` needs of the page (XT15). */
+  private extensionEditorTarget(): ExtensionEditorTarget {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const controller = this;
+    return {
+      get session() {
+        return controller.store.state;
+      },
+      apply: (step) => {
+        this.apply(step);
+      },
+      text: (buffer) => {
+        const loaded = this.models.get(buffer);
+        if (!loaded || loaded.file?.status !== "ready") return undefined;
+        return {
+          text: loaded.model.getValue(),
+          languageId: loaded.model.getLanguageId(),
+        };
+      },
+      version: (buffer) => this.hosts.version(buffer),
+      applyEdit: (edit) => this.applyWorkspaceEdit(edit),
+      diagnostics: this.extensionDiagnostics,
+      appendToList: (buffer, text) => {
+        this.appendToList(buffer, text);
+      },
+      changed: () => {
+        this.changed();
+      },
+    };
+  }
+
+  /**
+   * Text at the end of an extension's list buffer (`listBuffer.append`):
+   * into its model with no undo step and not modified; when it follows,
+   * each window whose cursor was on the last line goes to the new last line.
+   */
+  private appendToList(buffer: BufferNumber, text: string): void {
+    const entry = this.store.state.buffers.get(buffer);
+    this.apply(ok(appendList(this.store.state, buffer, text)));
+    const loaded = this.models.get(buffer);
+    if (!loaded || text === "") return;
+    const model = loaded.model;
+    const last = model.getLineCount();
+    const on = [...this.mounted.values()].filter(
+      (m) =>
+        m.model === model &&
+        m.gen === loaded.gen &&
+        m.engine.cursors.cursors[m.engine.cursors.primary].head.lineNumber ===
+          last,
+    );
+    const end = model.getFullModelRange().getEndPosition();
+    this.outside(() => {
+      model.applyEdits([
+        {
+          range: new monaco.Range(
+            end.lineNumber,
+            end.column,
+            end.lineNumber,
+            end.column,
+          ),
+          text,
+        },
+      ]);
+    });
+    loaded.savedAlt = model.getAlternativeVersionId();
+    if (entry?.list?.follow !== true) return;
+    const head = { lineNumber: model.getLineCount(), column: 1 };
+    for (const m of on) {
+      this.run(m, () => {
+        m.engine.handleViewCursors({
+          cursors: [{ head, anchor: head }],
+          primary: 0,
+        });
+      });
+    }
+  }
+
   /**
    * A language server's edits to a buffer (`EditTarget.edit`): one undo
    * step, every window's cursors on it carried through, as a reload's.
@@ -2660,8 +2794,9 @@ export class EditorController {
   }
 
   private changed(): void {
-    this.tellActive();
+    // The hosts first: `ui.active`'s version is theirs (XT15).
     this.syncHosts();
+    this.tellActive();
     this.syncMarkers();
     this.syncPages();
     this.chromeNow = undefined;
@@ -2700,7 +2835,9 @@ export class EditorController {
       active = {
         file: entry.path,
         languageId: m.model.getLanguageId(),
-        version: m.model.getVersionId(),
+        // The hosts' version (`PageHosts.version`), the one `editor.edit`
+        // is checked against; 0 for a buffer they do not have (large file).
+        version: this.hosts.version(m.buffer) ?? 0,
         selections: m.engine.cursors.cursors.map((c) => {
           const [a, b] = [c.anchor, c.head].sort(
             (x, y) => x.lineNumber - y.lineNumber || x.column - y.column,
@@ -2946,8 +3083,15 @@ export class EditorController {
 
   /** Each model's markers follow its buffer's diagnostics. */
   private syncMarkers(): void {
-    for (const loaded of this.models.values())
+    for (const loaded of this.models.values()) {
       this.markers.set(loaded.model, this.diagnosticsOf(loaded.number));
+      this.decorations.set(
+        loaded.model,
+        this.extensionEditor.decorationsOf(
+          this.store.state.buffers.get(loaded.number)?.path,
+        ),
+      );
+    }
   }
 
   /** A tab of the tab strip pressed: its tab page is current, as `{N}gt` makes it. */

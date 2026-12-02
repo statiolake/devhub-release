@@ -1452,7 +1452,7 @@ library](#the-standard-library)). The manifest:
 {
   "name": "docker", "title": "Docker", "version": "1.2.0", "apiVersion": 1,
   "activation": ["page", "command", "startup", "language:rust"],
-  "command": { "ex": "Docker", "palette": [{ "id": "open", "title": "Docker: Show Containers" }] },
+  "command": { "palette": [{ "id": "open", "title": "Docker: Show Containers" }] },
   "page": { "title": "Docker", "icon": "container" },
   "parts": {
     "ui":      { "main": "dist/ui.js",
@@ -1494,7 +1494,7 @@ Notes on the manifest:
   - `page.placement` is `side` (default) or `editor`; `editor` needs the
     manifest's top-level `"editor": true`, an Editor extension (decision
     13), else it is refused. There is no `chord` (removed by decision 13: a
-    page is the command `toggle_page:<owner/repo>`, bound by the person). A
+    page is the command `show_page:<owner/repo>`, bound by the person). A
     page needs a `ui` part with `page`, and `page` needs a page;
   - `node` (`machine`/`toolchain` only) is `{ fs: { read, write }, exec,
     worker, net }`, its paths absolute or starting with `${root}` or
@@ -1626,7 +1626,7 @@ settings window.
   build pinned (a wrong one throws), validates it as an install does, and unpacks
   it to `<userData>/extensions/bundled/<sha256>/` (the app bundle is read-only).
   It is loaded with no `gh` and no lock entry; XT3 grants its capabilities
-  without a question and lists them in `:ext info`. It is delivered by the same
+  without a question and lists them in the palette's info row. It is delivered by the same
   `deliverExtension`.
 - `updates.ts`: `checkUpdate` (`gh api repos/<repo>/releases`: the newest
   published release carrying the asset) and `UpdateChecker` (daily per
@@ -1671,7 +1671,7 @@ settings window.
 - **One process per part instance** for a `machine` or `toolchain` part.
   It is a child of its role's host, run by that place's Node with the
   `node` flags below, over Node IPC. A `ui` part is one Worker in the
-  runner. A crash takes down one part. Its page and `:ext info` show it,
+  runner. A crash takes down one part. Its page and the palette's info row show it,
   and the restart rule applies.
 
 ### The API
@@ -1773,10 +1773,12 @@ Notes on the API:
   `editor.documents()` and `editor.read()` answer from the Editor page,
   whatever role asks. A part sees its own Workspace's; another
   Workspace's needs `workspaces`.
-- **Commands are ex commands.** An extension has one user command, its
-  manifest's `command.ex`, with its registered ids as subcommands
-  (`:Docker stop api`). Tab completes the ids and then
-  `complete`'s answers. Its `palette` entries are DevHub palette commands.
+- **Commands are palette entries** (decision 15). Each `command.palette`
+  entry of the manifest is a row of the shell palette (`Cmd+:`), running the
+  registered command of that id with no arguments (one that needs input asks
+  by `ui.input`/`ui.pick`). Only an Editor extension (`"editor": true`) may
+  also have `command.ex`, with its registered ids as subcommands
+  (`:Docker stop api`); Tab completes the ids and then `complete`'s answers.
   The page's registry is `builtins` plus one `defineEx` per installed
   extension (`Registry.with`, from the manifests it gets at start). No
   glob changes.
@@ -2018,9 +2020,10 @@ them, and never installs one.
 - `editor`, for an Editor extension only (`"editor": true`): a buffer of
   kind `page`, below.
 
-Either way the page is the command `toggle_page:<owner/repo>`: it shows
-the page, or switches to it, and invoking it for the page on screen hides
-it (the right area, or the Editor's split). Hidden is not closed. There is
+Either way the page is the command `show_page:<owner/repo>`: it shows
+the page, or switches to it, and never hides it: hiding is the right
+area's toggle (`toggle_side_area`), as for every tab (`show_terminal`,
+`show_browser`, `show_review`, `show_editor`). Hidden is not closed. There is
 no close command, no default key and no manifest chord: the person binds
 the command in `[keybindings.chords]` (decision 13).
 
@@ -2031,8 +2034,8 @@ poll only then).
 An `editor` page is a buffer of kind `page`
 (`BufferEntry.page: { extension }`, a kind `BufferEntry.kind` reserved) in
 a Workspace's Editor. The `ui` part draws it for that Workspace
-(`pages.onOpen(page, workspace)`). `:{Ex}` with no arguments, its palette
-entry or `:ext open {name}` opens it in a vertical split at the left, like
+(`pages.onOpen(page, workspace)`). The command `show_page:<owner/repo>` (or an Editor
+extension's `:{Ex}` with no arguments) opens it in a vertical split at the left, like
 FT1's tree. It can also be `:tabnew`'d, `:b`'d or `CTRL-W`'d like any
 buffer. The session keeps it, and after a restart it is drawn again
 ("Starting…" until the part answers). A page about DevHub as a whole is
@@ -2138,8 +2141,8 @@ engine in a read-only view mode (`core/view/mode.ts`, an engine made with
   view's own lines (a `diffView`'s with both numbers and the side).
 - **The Editor and back.** A view knows its file and line, so the page
   can open the Editor there (`editor.open(file, { at, reveal })`) and the
-  Editor can come back (`:Review`, or the person's binding of
-  `toggle_page:statiolake/review-relay`), each side keeping its
+  Editor can come back (the palette's "Review: Open Current File", or the person's binding of
+  `show_page:statiolake/review-relay`), each side keeping its
   own position (The Review extension).
 
 ### Permissions, capabilities, the broker
@@ -2286,7 +2289,7 @@ The rule behind the table:
 #### The call log
 
 Each extension has one log buffer, in memory (the last 2 MiB), shown by
-`:ext log {name}` as a `list` buffer. It holds the part's own `log.*`
+the palette's "Show Log of …" row as a `list` buffer. It holds the part's own `log.*`
 lines and one line per brokered call: the time, the part (`machine@build-box`),
 the capability and method, the outcome (done, refused with the reason,
 failed), and the time taken.
@@ -2328,8 +2331,8 @@ failed), and the time taken.
   `RPC_ERRORS.refused` (-32011) for the rest. A member no row has built
   is refused naming its row (XT5 commands, XT6 pages, XT10 `ui`/clipboard/
   browser/`workspaces`/terminal, XT11 secrets and storage, XT12 agents,
-  links and `editor.open`, XT15 the rest of the Editor, XT14 frames, XT16
-  `attachContainer`, LS14 `languages` for a `ui` part's servers; a
+  links and `editor.open`, XT15 the rest of the Editor, XT14 frames (built, "As built (XT14)"), XT16
+  `attachContainer` (built; the `folder` argument is refused for now), LS14 `languages` for a `ui` part's servers; a
   `machine` or `toolchain` part's are decision 14's); `host.*` names no row yet. Rows
   add theirs with `Broker.serve(member, service)` and send events with
   `Broker.publish(member, args, filter)`. Built here: `part.call`,
@@ -2397,7 +2400,7 @@ failed), and the time taken.
   `RpcPeer`'s 30 s. `pages.open`'s wire arguments are `[pageId,
   placement, workspace]` (`WorkspaceInfo`), and a page's members carry
   `pageId` first (`context.ts`).
-- **Left.** `:ext info` and `:ext log` are the broker's `ext/info` and
+- **Left.** The palette's info and log rows are the broker's `ext/info` and
   `ext/log` on the page's port to the UI host; the ex commands and the
   `list` buffer are the page's (XT5/XT6), through X4's `PageHosts`
   (`page/hosts.ts`), which has no request to the UI host's end yet. The runner (XT4)
@@ -2552,7 +2555,9 @@ failed), and the time taken.
 
 #### As built (XT5)
 
-Commands, `:ext info`, `:ext log`.
+Commands, `:ext info`, `:ext log`. **Superseded in part by decision 15**
+(see "As built (decision 15)"): the per-extension `:Name` exists only for
+an Editor extension, and `:ext` is gone; the rest stands.
 
 - **One `defineEx` per extension.** Main gives the Editor page the enabled
   extensions' commands at start (`EditorStartWire.commands`,
@@ -2678,9 +2683,112 @@ Commands, `:ext info`, `:ext log`.
 - **Changed seams.** `PAGE_FILTER_INPUT` is `PAGE_INPUT` (`List.tsx`);
   `PageEffect` gains `field`; `PageSurface` pages gain `pressField`,
   `typeField`, `leaveField`, `clickTableRow` and `sortTable`.
-- **Left.** `chart` (a later row), `icon`s, a table's `/` filter and
+- **Left.** `chart` (XT13, below), `icon`s, a table's `/` filter and
   sort reported to the part, and following a markdown link (no `openLink`
   yet); Electron checks of a real `ui` part (XT4's runner).
+
+#### As built (XT13)
+
+- `chart` is drawn by `extensionPage/Chart.tsx` (plain SVG, no library) from
+  `chartModel.ts` (`niceScale`, `summarize`). Line and scatter, nice-number
+  axes with the labels, a legend. Inks are the page roles (`--devhub-page-
+  accent`, `warning`, `danger`, mixes, `dim`), so light and dark follow the
+  theme; a series also has its own marker shape (circle, square, triangle,
+  diamond). The UI font throughout; nothing clickable.
+- Keyboard and reading: the plot is a focusable group (Tab) labelled with a
+  written summary (series, point counts, y range); a "Data" disclosure holds
+  every point as a table. No interface change (`ChartNode` as in `devhub.d.ts`).
+- **Left.** No hover read-out, zoom or log scale; the series count past six
+  repeats colours (shapes still differ for four).
+
+#### As built (XT14)
+
+Web frames, as "Web frames" above says, with these facts settled:
+
+- **The wire.** `frames.serve(dir)` is a `call` that holds a subscription
+  (`PartContext` makes one whose `frames.read` listener reads the file):
+  the broker (`extensionHost/broker/frames.ts`, `BrokerFrames`) answers
+  `{ served: "f<n>", path: "index.html" }`, the id the same for one
+  extension, role, Workspace and directory every time, so a part started
+  again (decision 16) serves the tree's id again. A `ui` part's
+  `frames.serve` is refused (it has no files; its own frame is `{ page }`).
+  The surface ↔ the broker (`ipc/extensionBroker.ts`): `frame/read`
+  (`{ pageId, source, path }`, the bytes base64), `frame/message` from the
+  surface, `frame/post` to it (`FrameSourceWire`, `FrameReadParams`,
+  `FrameMessageParams`); `frame.post` and `frame.onMessage` are
+  `BrokerPages`', a message going to that page's subscriptions of that
+  frame id alone.
+- **Reads** (`extensionHost/frames.ts`, `readConfined`): the UI host reads
+  `{ page }` under the extension's `page/`; a served file is read by the
+  part's own process (`runner.ts` gives `PartContext` the reader), relative
+  to its folder, under its `--permission` (so its `fs.read` must cover the
+  directory). Both refuse an absolute path, `..`, a backslash, NUL and a
+  symbolic link out of the directory (by `realpath`). A served id is read
+  only for a page of the same extension in the Workspace whose part served
+  it. A part stopped with its inactive Workspace is said ("… is stopped
+  while its Workspace is inactive"), one not running is said; neither is
+  waited on.
+- **Main** (`main/shell/framesProtocol.ts`): `devhub-frame` is registered
+  privileged (standard, secure, fetch, CORS) in `main.ts`;
+  `installWebFrames(palette)` in `bootstrapShell.ts`. The page makes a
+  random token (`crypto.randomUUID`) and registers it
+  (`WebFramesBridge.register`, `CHANNELS.frameRegister`) before its
+  iframe loads; main asks only that page (`frameRead`, answered by
+  `frameAnswer` from that page alone; 45 s, then an error), and an unknown
+  token is a 404. `EditorBridge.frames` and `SideBridge.frames`
+  (`preload/bridge.ts`, `webFramesBridge`); `PageSurface.useFrames(bridge)`
+  answers main's reads. Every answer, a refusal too, carries `frameCsp`:
+  `default-src 'none'`, scripts, styles, images, fonts and media from the
+  frame's own token (plus inline, `wasm-unsafe-eval`, and `data:`/`blob:`
+  images and media), **`connect-src` its own token** (a visualizer fetches
+  its own `.wasm`: DevHub's bytes over the mesh, not the network),
+  `frame-src`, `child-src`, `worker-src`, `object-src`, `form-action`,
+  `base-uri` `'none'`; `nosniff`, `Access-Control-Allow-Origin: *` (the
+  frame's origin is opaque), `no-store`. Checked in Electron 43: a host-source
+  `devhub-frame://<token>` matches that token alone (another token's file is
+  refused). A navigation of the frame is refused by
+  `sendLinksToTheBrowser`'s `will-frame-navigate` guard (`isFrameOf`: only a
+  token that page registered). `editor.html`'s CSP gains
+  `frame-src devhub-frame:`.
+- **The frame script** (`FRAME_SCRIPT`, after the HTML's doctype, so the
+  document keeps its mode, with the palette as `--devhub-canvas`,
+  `--devhub-chrome`, `--devhub-surface`, `--devhub-primary`,
+  `--devhub-accent`, `--devhub-accent-ink` and `color-scheme`): `devhub`
+  is `{ post, onMessage }` alone; WebRTC's constructors are deleted (its
+  traffic is outside CSP); the keys below. `frame.post`s before the
+  document's `load` wait for it.
+- **Keys** (`Frame.tsx`, `model.ts`): a frame's region is entered by `<CR>`
+  on it or a click, never by being the current region, so `<Esc><Esc>`
+  out of it leaves the keys on the page. In the frame, a capture listener on
+  `window`, ahead of the frame's own: `<C-w>` goes back with the key
+  (`PageSurface.onLeaveFrame`: the Editor gives it to the engine, the right
+  area to the page); `<Esc>` is the frame's, and a second `<Esc>` with no
+  other key between goes back without reaching it. Every other key the
+  page would see is the frame's while it has the focus (main's chords were
+  not checked with a frame focused).
+- **A file that could not be had** is said over the frame ("This frame
+  could not be read: …"), the broker's reason.
+- **Checked in Electron** (`test/extensionHost/extension-host-under-electron.mjs`,
+  XT14): a side tab's `ui` part draws a frame of its `machine` part's
+  served `vis/` (the part forked under `--permission` on a real host): the
+  theme's variable, `devhub` with `post`/`onMessage` alone, `parent.document`
+  refused, no `RTCPeerConnection`, its own `.wasm` instantiated by
+  `WebAssembly.instantiateStreaming(fetch(…))` (`application/wasm`, CORS
+  from the opaque origin, `wasm-unsafe-eval`), a
+  file outside the directory a 404, another token's file and a local
+  server refused by CSP, an image, a beacon and a navigation to that server
+  never reaching it; `frame.post` answered; `<CR>` in, keys typed in it,
+  `<Esc><Esc>` and `<C-w>` out, neither the second `<Esc>` nor `<C-w>`
+  reaching it. Electron's `sendInputEvent` reaches the page's main frame
+  alone (the web frame is a frame of its own process), so the test types
+  through DevTools' `Input.dispatchKeyEvent`, which goes to the focused
+  frame as the keyboard does.
+- **Left.** The theme's variables are the ones when the HTML was served: a
+  theme change shows on the frame's next load. `dns-prefetch` is outside
+  CSP (not checked). The Editor placement's frame keys are wired
+  (`EditorController`'s `onLeaveFrame`) but checked in Electron only in the
+  right area. A file goes through JSON as base64 (and a remote part's over
+  the link, whose frame is 64 MiB at most).
 
 #### As built (XT9)
 
@@ -2975,6 +3083,89 @@ Agents, links and the Editor's open.
 - **`ui.didChangeActive`** with no current window reaches a part as
   `undefined`.
 
+#### As built (XT15)
+
+The rest of the Editor API: a Workspace's `editor` but for `open` is the
+broker's (`extensionHost/broker/editor.ts`, `BrokerEditor`), which asks the
+Workspace's Editor page over its port (`editor/*` in
+`ipc/extensionBroker.ts`); the page answers in `page/extensionEditor.ts`.
+
+- **Scope.** Every `workspace.editor.*` member and `decorations.set`,
+  `diagnostics.set` name their Workspace first: a part's own, else
+  `workspaces` (`workspaceIn`, shared with `services.ts`).
+- **Places.** A `toolchain` part's files go to the machine's through main
+  (`ext/paths` → `ExtensionServices.paths`, the toolchain's `PathMap`);
+  one not under a mount is refused as `open` refuses it. Files coming back
+  (`documents`, `onDidChange`) are named in the part's place, and one not
+  under a mount is left out. Every other role's are the machine's. A
+  file named in is absolute, else refused (a relative name would resolve
+  against the session's root on the page and elsewhere on the disk).
+- **One version.** A document's version is the hosts' (`PageHosts.version`),
+  so `documents`, `read`, `onDidChange` and now `ui.active` (`tellActive`,
+  which said Monaco's `getVersionId` before) tell the counter `edit` is
+  checked against; `ui.active` says `0` for a buffer the hosts do not have
+  (Monaco's large-file mode). `documents` lists the file buffers the hosts
+  have (read, not large); `modified` is the buffer's.
+- **`read`**: the buffer's text and version; with no buffer of it, or no
+  Editor page, main reads the machine's file (`workspace.editor.read` in
+  `main/extensions/services.ts`, `ServicePlaces.machine`, up to
+  `MAX_FILE_BYTES`), `version` absent, and only in the Workspace's folder
+  (`editor.read` is "its Workspace's buffers"; a buffer the page has is
+  read wherever it is).
+- **`edit`**: refused with no Editor page, for a file with no buffer the
+  hosts have (`E: … is not open in the Editor`), for a buffer not
+  modifiable (`E21: Cannot make changes, 'modifiable' is off: <file>`), and
+  for another version (`E: … changed since the edit was made (version n,
+  now m): nothing was changed`); then the edit applier (LS6) checks ranges
+  and overlaps and makes it one undo step, the reload path's.
+- **`onDidChange`**: `PageHosts`' new `documentChanged` hook, at each change
+  the hosts are sent, under the same version; a whole text (a file read
+  again into a new model, a line-end change) is one edit over the old
+  text's extent. The page tells the broker (`editor/changed`) always; the
+  broker publishes to the subscriptions naming that Workspace.
+- **Decorations** (`decorations.set`): Monaco decorations per model
+  (`markers.ts` `DecorationSync`, synced with the markers), the range
+  tinted and underlined in its role's colour, `after` text in the UI font;
+  the colours are `--devhub-editor-role-<role>` from `extensionRoles`
+  (`monacoTheme.ts`), the same as `ui.theme()`'s. Monaco's mouse hover is
+  off in the Editor, so a decoration's `hover` joins `K`'s float (after the
+  servers' answer, `page/languageFeatures.ts`).
+- **Diagnostics** (`diagnostics.set`): LS2's `ExtensionDiagnostics.set`,
+  now keyed by extension and source, so two extensions' sources of one
+  name do not replace each other.
+- **Kept by the broker** (decision 16: the hosts are up before any Editor
+  page): the latest decorations and diagnostics per Workspace, extension,
+  name and file are given to each Editor page of the Workspace as it
+  attaches (a reload, `:restart`, a page made later); an extension
+  configured away has its own cleared. The page drops every extension's
+  decorations, diagnostics and list ids at each new end to the UI host
+  (`ExtensionEditor.connect`, `ExtensionDiagnostics.clear`), so a UI host
+  started again leaves nothing its broker does not know. `tellActive` runs
+  after `syncHosts` and at each change the hosts are sent, so `ui.active`'s
+  version is never behind.
+- **`listBuffer(title, text, { language, follow })`**: a `list` buffer
+  (`ListContent` gains `language` and `follow`) in a split below the
+  current window, as the LSP and extension logs are; the id is the
+  broker's, and an `append`/`close` of another extension's id is refused.
+  `append` (`appendList` in `session/buffers.ts`, then the model, no undo
+  step, not modified): with `follow`, each window whose cursor was on the
+  last line goes to the new last line; the others stay. `close` wipes the
+  buffer. With no Editor page `listBuffer` is refused (show the Editor
+  first); a list's id dies with its page (a reload).
+- **`open`'s `split`**: `horizontal` and `vertical` as `:sp {file}` and
+  `:vs {file}` open (above, left: no 'splitbelow'/'splitright'), `tab` a
+  new tab page (`EditorOpenWire.split`, `page/opens.ts`).
+- **Tests.** `broker/editor.test.ts` (each member through a fake part, a
+  fake page and a fake main: a version refused, a toolchain's paths in and
+  out, no Editor page, kept marks given to a later page and cleared, a
+  change told per subscriber, a list appended to and another extension's
+  refused), `broker.test.ts` (a buffer read through the real broker; an
+  edit refused without `editor.write`), `page/extensionEditor.test.ts`,
+  `hosts.test.ts` (the change hook), `opens.test.ts` (split),
+  `main/extensions/services.test.ts` (split, the disk read, `paths`).
+  Not checked in Electron here: the decorations' drawing and a following
+  window.
+
 #### Secrets
 
 `secrets.get(slot)` works only for a declared slot, only in the part the
@@ -3156,7 +3347,7 @@ These are the first XT tasks, in `editor-tasks.md`'s order:
 | bundled loading (a pinned release named in `extensions/bundled.json`, delivered by digest) | XT2 |
 | parts, the broker, the call log | XT3 |
 | the UI part runner (its `ui` part) | XT4 |
-| `:Review` | XT5 |
+| Review's palette entry | XT5 |
 | the `side` placement and badge; `onDidShow`/`onDidHide` | XT6 |
 | `list`, `toolbar`, `empty` | XT7 |
 | `form` (the composer, the revision field) | XT8 |
@@ -3174,7 +3365,7 @@ revisions), tree or paths (`t`), statuses, the whole file with its change
 drawn in place, viewed marks with snapshots under `refs/devhub-review/<id>`,
 changed since viewed (`•`, `s`), 未確認のみ (`u`), 確認済みを消去 (`X`),
 refreshing while shown, pending and single comments, `?` questions,
-sending to the Agent beside the area, the keys, and the person's chord for `toggle_page:statiolake/review-relay`.
+sending to the Agent beside the area, the keys, and the person's chord for `show_page:statiolake/review-relay`.
 
 ### Its parts
 
@@ -3245,8 +3436,7 @@ to view, `X` clear the marks, `r` read again. The rest:
   deleted line, the next line that exists), and `e` on a file row at the
   first change. Both show the エディタ tab beside the same Agent
   (`editor.open(file, { at, reveal: true })`).
-- **Editor → Review.** `:Review` (the extension's ex command with no
-  subcommand), and `Cmd+Q Cmd+R` pressed in the Editor, show the review of
+- **Editor → Review.** The palette's "Review: Open Current File", and `Cmd+Q Cmd+R` pressed in the Editor, show the review of
   the current buffer's file at the cursor's line (`ui.active()`). The
   file is opened in the diff shown (ブランチ, 未コミット or 指定), and a
   file with no change in it is drawn as it is, as today. An unsaved
@@ -3583,18 +3773,18 @@ The design's open questions, as the master answered them:
 
 13. **Extension pages are an activity bar, with no "close"** (VS Code's
     activity bar): each page is a view in the right area's strip, badge
-    and all; showing one switches to it, and asking again for the one on
-    screen hides the area. Hidden is not closed: the page keeps its state
+    and all; showing one switches to it, and never hides (the area has its
+    one toggle, `toggle_side_area`). Hidden is not closed: the page keeps its state
     and its part keeps running under the usual lifecycle. So a page has
     no close command, and `q` in a page is not "close" — nor Vim's macro
     recording, since a page holds no text: it is the page's own key like
     any other. **No default keys**: an extension declares no chord; each
-    page is a command (`toggle_page:<owner/repo>`) the person binds in
+    page is a command (`show_page:<owner/repo>`) the person binds in
     `[keybindings]` if they want one, checked against the other bindings
     as any binding is. **Placement**: a page is in the right area. Only
     an Editor extension — one whose page works on the Editor's own
     buffers and windows — may use the `editor` placement, and there the
-    same command shows and hides its split; every other page declaring
+    same command shows its split; every other page declaring
     `editor` is refused at install. This replaces a manifest's `side`
     chord, XT6's "`q` goes to the engine" and its `:q` hiding the page.
 
@@ -3602,7 +3792,7 @@ The design's open questions, as the master answered them:
 
 Pages as an activity bar, with no close and no default keys.
 
-- **The command.** `toggle_page:<owner/repo>` (`model/commands.ts`:
+- **The command.** `show_page:<owner/repo>` (`model/commands.ts`:
   `PageCommandId`, `isPageCommandId`, `pageCommandId`,
   `pageCommandRepository`; `BoundCommandId` = `CommandId | PageCommandId`,
   what `KeyBinding`, the router's `run` and `runCommand` carry). It is not
@@ -3615,15 +3805,15 @@ Pages as an activity bar, with no close and no default keys.
   Settings window's keyboard list and `--tell commands` stay the static
   registry (left).
 - **Where.** `runCommand` sends it beside the Agent on screen, as
-  レビュー's chord goes (`ChordHost.togglePage(agentId, repository)`;
-  `AppController.togglePage`). A `side` page: its tab shown or switched
-  to, and when it is the tab on screen the area is hidden
-  (`toggleSideArea`), the page and its part kept. An `editor` page: the
-  エディタ tab is shown (mode `show`) or, when it already is, the Editor
-  toggles the split (mode `toggle`): `CHANNELS.editorTogglePage`
-  (`EditorTogglePageWire`, `EditorHost.togglePage`, `bridge.onEditorTogglePage`),
-  `session/open.ts` `togglePage` (hide = the window closes, its buffer
-  stays). An Editor not ready to hear it says so as an error.
+  レビュー's chord goes (`ChordHost.showPage(agentId, repository)`;
+  `AppController.showPage`). It shows and never hides (hiding is
+  `toggle_side_area`, which keeps the page and its part). A `side` page:
+  its tab shown or switched to (`showSideArea`). An `editor` page: the
+  エディタ tab is shown and the Editor shows the split (`openPage`):
+  `CHANNELS.editorShowPage` (`EditorShowPageWire`, `EditorHost.showPage`,
+  `bridge.onEditorShowPage`). An Editor not ready to hear it says so as an
+  error. The command was `toggle_page:` before, which hid the page on
+  screen; no alias is kept.
 - **The manifest.** `page.chord` is gone (an unknown key is refused as any
   is); top-level `"editor": true` marks an Editor extension, and
   `page.placement: "editor"` is refused without it (`page.placement`),
@@ -3636,7 +3826,7 @@ Pages as an activity bar, with no close and no default keys.
   is `CTRL-W` and `:`); a page's action may bind it. `:q` is the engine's
   window close like any window's: it is not a page command, and the page
   part runs on.
-- **Left.** An Electron check of the toggle itself (the harness has no
+- **Left.** An Electron check of the command itself (the harness has no
   main-process chord path); the Settings window and `--tell commands`
   listing a page's command.
 
@@ -3663,6 +3853,40 @@ Pages as an activity bar, with no close and no default keys.
     This replaces XT5's `:Name` per extension; Review's `:Review` becomes
     a palette entry. A page placed in the Editor follows the Editor's
     habits (`:q`, `CTRL-W` act on its window as on any window).
+#### As built (decision 15)
+
+- **Ex commands.** `command.ex` is optional and refused unless the manifest
+  says `"editor": true` (`ipc/extensionManifest.ts`). `EditorStartWire.commands`
+  holds only those (`EditorCommandWire`: repository, name, `ex`;
+  `EditorHost` gets them from `extensionCommandWire`, the one place that
+  turns a manifest's command into a wire). `ExSpec.complete: "extension"`,
+  `CompletionSource.extension` and `ext/run`/`ext/complete` stay, for them.
+  `:ext` (`open`, `info`, `log`) is removed.
+- **Palette rows.** `commandPaletteRows({ extensions })`
+  (`model/commandPalette.ts`) adds, for each enabled extension, one row per
+  `command.palette` entry titled as the manifest writes it (`Review: Open
+  Current File`), and `Extension: Show Info of …` / `Show Log of …`. Their
+  ids are `ext:<owner/repo>:run:<id>|info|log` (`model/commands.ts`:
+  `ExtensionRowId`, `extensionRowId`, `parseExtensionRowId`,
+  `PaletteCommandId`); not bindable. Listed only with a Workspace in view
+  (the Agent on screen, as `show_page` finds it); `appController` holds
+  every enabled extension (`enabledExtensionsValue`).
+- **Running.** `run` goes to the UI host's control port: `command/run
+  { workspace, extension, id }` (`ExtensionHosts.runCommand`), which is the
+  broker's `runCommand` as `ext/run` is (the part started if need be; the
+  approval may wait on the person; a failure is shown as an error). The
+  Editor's file and cursor are `ui.active()` as always. No arguments: a
+  part asks (`ui.input`/`ui.pick`).
+- **Info and log.** The エディタ tab is shown and `CHANNELS.editorShowExtension`
+  (`EditorShowExtensionWire`, `bridge.onEditorShowExtension`) has the page's
+  `EditorController.showExtension` show what `:ext info`/`log` showed: the
+  table message, or the log list buffer in a split below.
+- **Left.** `command/run` for a command whose `command.part` is `machine`
+  or `toolchain` needs that Workspace's hosts, which today start only with
+  its Editor page (decision 16 changes that); Review's part is `ui`. Electron
+  has not seen a palette row run; a Workspace without a
+  ready Editor says so for info and log.
+
 16. **Hosts always up, the heavy things follow the Workspace's activity.**
     A Workspace's hosts (and the UI host) start when it opens and stay up;
     a host alone is small. Its parts and language servers are stopped
@@ -3757,10 +3981,10 @@ extension's and the settings' servers are refused.
   it into the core's `Answer`) and a notification the server sends (before
   DevHub hears it), and returns what DevHub reads. A server's messages
   keep their order through a hook (one queue each way per server). A hook
-  that fails fails that message: a request answers with its error, a
-  notification is not sent or not heard, and the server's log says so
-  (so a part hooking `textDocument/didChange` whose hook fails leaves the
-  server's copy behind: the hook is the part's to keep sound).
+  that fails fails that message, and the server's log says so: a request
+  answers with its error, a notification it sends is not heard; a
+  notification DevHub sends goes unhooked instead (a dropped
+  `textDocument/didChange` would leave the server's copy behind).
   `initialize`, `initialized`, `shutdown`, `exit` and `$/cancelRequest`
   take no hook. Two hooks on one method run in the order they were set.
 - **The route.** A part → its host → the broker (capability, the server is

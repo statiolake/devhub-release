@@ -22,6 +22,7 @@ import type { AppSnapshot } from "../../ipc/appShell";
 import {
   EMPTY_BOARD,
   type OrchestratorBoardWire,
+  type RepositoryStatusWire,
   type TaskAgentWire,
   type TaskWire,
 } from "../../ipc/contract";
@@ -35,7 +36,7 @@ import {
   NAV_MS,
   OrchestratorBoard,
   span,
-  taskLinkAgent,
+  taskLinkTarget,
 } from "./OrchestratorScreen";
 import { popupOpen } from "../popups";
 
@@ -252,7 +253,14 @@ function mount(
   const dispatch = vi.fn().mockResolvedValue(undefined);
   render(
     <AgentsValueProvider
-      value={{ board, dispatch, reportFailure } as unknown as AgentsValue}
+      value={
+        {
+          board,
+          dispatch,
+          reportFailure,
+          repositoryStatus: { sequence: 0, workspaces: [] },
+        } as unknown as AgentsValue
+      }
     >
       <OrchestratorBoard snapshot={{ workspaces } as unknown as AppSnapshot} />
     </AgentsValueProvider>,
@@ -1931,6 +1939,7 @@ function mountScreen(
           board: now,
           dispatch,
           reportFailure,
+          repositoryStatus: { sequence: 0, workspaces: [] },
         } as unknown as AgentsValue
       }
     >
@@ -2695,7 +2704,8 @@ describe("the グラフ tab", () => {
       "acme/app#5リトライを指数バックオフにOpenほぼ完了@me",
     );
     fireEvent.click(within(lists[0]!).getByRole("button"));
-    // No agent of the task is open: nothing to open beside, today's fallback.
+    // No Workspace of the task's (no agent, none of its repository open):
+    // today's fallback.
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/acme/app/issues/5",
       undefined,
@@ -2950,24 +2960,139 @@ describe("the グラフ tab", () => {
     };
   }
 
-  it("picks the link's agent: the question's, else the one %N names, else the latest open", () => {
-    const agent = (agentId: string, live: boolean) =>
-      ({ agentId, live }) as TaskAgentWire;
+  it("routes a task's links by its Workspace: the question's agent's, else %N's, else the latest open's, else a stopped one's, else its repository's one open Workspace", () => {
+    const agent = (agentId: string, live: boolean, workspaceId?: string) =>
+      ({ agentId, live, workspaceId }) as TaskAgentWire;
     const task = (over: Partial<TaskWire>) =>
       ({ agents: [], ...over }) as unknown as TaskWire;
-    const agents = [agent("a", true), agent("b", true), agent("c", false)];
-    expect(taskLinkAgent(task({ agents }), "a")).toBe("a");
-    expect(taskLinkAgent(task({ agents, pickedAgentId: "a" }), "c")).toBe("a");
-    expect(taskLinkAgent(task({ agents }))).toBe("b");
-    expect(taskLinkAgent(task({ agents: [agent("c", false)] }))).toBe(
-      undefined,
+    const workspaces = [
+      { id: "wa", agents: [{ id: "a" }] },
+      { id: "wb", agents: [{ id: "b" }] },
+      { id: "wc", agents: [] },
+    ] as unknown as AppSnapshot["workspaces"];
+    const none = { sequence: 0, workspaces: [] };
+    const agents = [
+      agent("a", true),
+      agent("b", true),
+      agent("c", false, "wc"),
+    ];
+    const target = (
+      one: TaskWire,
+      prefer?: string,
+      repositories: RepositoryStatusWire = none,
+    ) => taskLinkTarget(one, workspaces, repositories, prefer);
+    expect(target(task({ agents }), "a")).toEqual({
+      workspaceId: "wa",
+      agentId: "a",
+    });
+    // A stopped question's agent: still its Workspace, none beside.
+    expect(target(task({ agents, pickedAgentId: "a" }), "c")).toEqual({
+      workspaceId: "wc",
+    });
+    expect(target(task({ agents, pickedAgentId: "a" }), "x")).toEqual({
+      workspaceId: "wa",
+      agentId: "a",
+    });
+    expect(target(task({ agents }))).toEqual({
+      workspaceId: "wb",
+      agentId: "b",
+    });
+    // No agent open: still the task's Workspace, nothing to show beside.
+    expect(target(task({ agents: [agent("c", false, "wc")] }))).toEqual({
+      workspaceId: "wc",
+    });
+    // No agent's Workspace open: its repository's, when only one is.
+    const issue = {
+      issues: [{ url: "u", repo: "Acme/App", number: 1 }],
+    } as Partial<TaskWire>;
+    const repo = (workspaceId: string) => ({
+      workspaceId,
+      issueRepository: { owner: "acme", repository: "app" },
+    });
+    expect(
+      target(task({ ...issue, agents: [agent("x", false)] }), undefined, {
+        sequence: 0,
+        workspaces: [repo("wb"), repo("gone")],
+      }),
+    ).toEqual({ workspaceId: "wb" });
+    // Several (worktrees): none of them is the task's.
+    expect(
+      target(task(issue), undefined, {
+        sequence: 0,
+        workspaces: [repo("wb"), repo("wc")],
+      }),
+    ).toBe(undefined);
+    expect(target(task({ agents: [] }), "x")).toBe(undefined);
+  });
+
+  it("opens a question popover's link chip in its task's Workspace though no agent of it is open", () => {
+    motion(true);
+    mount(contactPlan({ live: false, workspaceId: "w2" }), [
+      { id: "w1", root: "/w/one", location: LOCAL, agents: [] },
+      { id: "w2", root: "/w/two", location: LOCAL, agents: [] },
+    ]);
+    toGraph();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /%1 本番マイグレーションの実行承認: Needs answer/u,
+      }),
     );
-    expect(taskLinkAgent(task({ agents: [] }), "x")).toBe(undefined);
+    const popover = screen.getByRole("dialog");
+    fireEvent.click(
+      within(popover).getByRole("button", { name: /Issue app#5/u }),
+    );
+    expect(openLink).toHaveBeenCalledWith(
+      "https://github.com/acme/app/issues/5",
+      { workspaceId: "w2" },
+    );
+  });
+
+  it("opens a popover's Issue row in its task's Workspace though no agent of it is open", () => {
+    motion(true);
+    const board = contactPlan({ live: false, workspaceId: "w2" });
+    const task = board.answer[0]!;
+    mount(
+      {
+        ...board,
+        answer: [
+          {
+            ...task,
+            escalations: [],
+            issues: [
+              {
+                url: "https://github.com/acme/app/issues/7",
+                repo: "acme/app",
+                number: 7,
+                title: "行の Issue",
+                state: "open",
+              },
+            ],
+          },
+        ],
+      },
+      [
+        { id: "w1", root: "/w/one", location: LOCAL, agents: [] },
+        { id: "w2", root: "/w/two", location: LOCAL, agents: [] },
+      ],
+    );
+    toGraph();
+    fireEvent.click(
+      screen.getByRole("button", { name: /%1 本番マイグレーション/u }),
+    );
+    const popover = screen.getByRole("dialog");
+    const rows = within(popover).getByRole("list", { name: "Issues" });
+    fireEvent.click(within(rows).getByRole("button"));
+    expect(openLink).toHaveBeenCalledWith(
+      "https://github.com/acme/app/issues/7",
+      { workspaceId: "w2" },
+    );
   });
 
   it("opens the popover's pills as everywhere: the contact agent jumps, a link opens in its Workspace's browser, and the popover stays its entry's", () => {
     motion(true);
-    const dispatch = mount(contactPlan({ live: true }));
+    const dispatch = mount(contactPlan({ live: true }), [
+      { id: "w2", root: "/w/two", location: LOCAL, agents: [{ id: "a1" }] },
+    ]);
     toGraph();
     const asking = screen.getByRole("button", {
       name: /%1 本番マイグレーションの実行承認: Needs answer/u,
@@ -2979,7 +3104,7 @@ describe("the グラフ tab", () => {
     );
     expect(openLink).toHaveBeenCalledWith(
       "https://github.com/acme/app/issues/5",
-      "a1",
+      { workspaceId: "w2", agentId: "a1" },
     );
     expect(screen.getByRole("dialog")).toBeVisible();
     fireEvent.click(

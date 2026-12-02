@@ -1967,6 +1967,8 @@ export class AppModel {
 
   /** The Workspace whose right area the view shows beside its Agent. */
   sideWorkspaceId(): WorkspaceId | undefined {
+    if (this.selectionValue.context.kind === "workspace")
+      return this.selectionValue.context.workspaceId;
     const agentId = this.terminalAgentId();
     return agentId === undefined ? undefined : this.agent(agentId)?.workspaceId;
   }
@@ -1990,7 +1992,11 @@ export class AppModel {
   visibleSide():
     | { readonly workspaceId: WorkspaceId; readonly tab: SideTab }
     | undefined {
-    if (!this.sideShownValue) return undefined;
+    if (
+      !this.sideShownValue &&
+      this.selectionValue.context.kind !== "workspace"
+    )
+      return undefined;
     const workspaceId = this.sideWorkspaceId();
     if (workspaceId === undefined) return undefined;
     return { workspaceId, tab: this.sideTab(workspaceId) };

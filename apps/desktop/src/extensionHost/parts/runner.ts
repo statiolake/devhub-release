@@ -23,7 +23,7 @@
 
 import { readFileSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
-import { sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { PartModule } from "../../../../../packages/extension-api/devhub.js";
 import * as stdExec from "../../../../../packages/extension-api/std/exec/index.js";
@@ -34,6 +34,7 @@ import type { PartInit } from "../../ipc/extensionBroker.js";
 import { RpcPeer, type JsonValue } from "../../ipc/extensionHost.js";
 import * as api from "./api.js";
 import { PartContext } from "./context.js";
+import { frameBase64, readConfined } from "../frames.js";
 import { ownFormat } from "./format.js";
 import {
   isApiSpecifier,
@@ -142,29 +143,36 @@ export function runPart(): void {
     init = given;
     const extension = init.extension.repository;
     const role = init.role;
-    context = new PartContext(init, {
-      call: (member, args, subscription) =>
-        rpc.request("ext/call", {
-          extension,
-          role,
-          member,
-          args,
-          ...(subscription === undefined ? {} : { subscription }),
-        }),
-      notify: (member, args) =>
-        rpc.notify("ext/notify", { extension, role, member, args }),
-      unsubscribe: (subscription) =>
-        rpc.notify("ext/unsubscribe", { extension, role, subscription }),
-      callPart: (to, method, args, workspace) =>
-        rpc.request("part/call", {
-          extension,
-          from: role,
-          to,
-          method,
-          args,
-          ...(workspace === undefined ? {} : { workspace }),
-        }),
-    });
+    context = new PartContext(
+      init,
+      {
+        call: (member, args, subscription) =>
+          rpc.request("ext/call", {
+            extension,
+            role,
+            member,
+            args,
+            ...(subscription === undefined ? {} : { subscription }),
+          }),
+        notify: (member, args) =>
+          rpc.notify("ext/notify", { extension, role, member, args }),
+        unsubscribe: (subscription) =>
+          rpc.notify("ext/unsubscribe", { extension, role, subscription }),
+        callPart: (to, method, args, workspace) =>
+          rpc.request("part/call", {
+            extension,
+            from: role,
+            to,
+            method,
+            args,
+            ...(workspace === undefined ? {} : { workspace }),
+          }),
+      },
+      // A served directory is the part's own (its folder is its cwd), read
+      // under its `--permission`.
+      async (directory, path) =>
+        frameBase64(await readConfined(resolve(directory), path)),
+    );
     module = await loadPart(init.main);
     if (typeof module.activate !== "function") {
       throw new Error(`${init.main} exports no activate(ctx)`);

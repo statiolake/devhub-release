@@ -19,11 +19,18 @@
  *   `ext/unsubscribe` (a part's calls into DevHub), `part/call` (to another
  *   part) and `part/exited` (a part's process ended on its own).
  * - **the Editor page → the broker**: `ext/activate` (an activation
- *   event), `ext/info` and `ext/log` (`:ext info`, `:ext log`).
+ *   event), `ext/info` and `ext/log` (the palette's info and log rows).
  * - **a page's surface (the Editor page, a Workspace's right area) ↔ the
  *   broker** (XT6): `page/open` and `page/event` from the surface,
  *   `page/render`, `page/badge` and `page/reveal` to it; the broker asks
- *   main for a Workspace's facts with `ext/workspace`.
+ *   main for a Workspace's facts with `ext/workspace`. A page's web frames
+ *   (XT14): `frame/read` (a file) and `frame/message` from the surface,
+ *   `frame/post` to it.
+ * - **the broker ↔ the Editor page** (XT15): a Workspace's `editor` —
+ *   `editor/documents`, `editor/read`, `editor/edit`, `editor/listBuffer`,
+ *   `editor/listAppend`, `editor/listClose` asked, `editor/decorations` and
+ *   `editor/diagnostics` told, `editor/changed` from the page; the broker
+ *   asks main to map a toolchain part's files with `ext/paths`.
  *
  * A host speaks to a part's own process with the same messages, over Node
  * IPC (`part/activate`, `part/deactivate` beside them). The `extension`
@@ -167,7 +174,7 @@ export interface PartExitedParams {
 	readonly stderr: string;
 }
 
-/** `:ext info {name}`. */
+/** The palette's info row (`ext/info`). */
 export interface ExtensionInfoWire {
 	readonly repository: string;
 	readonly name: string;
@@ -196,13 +203,24 @@ export interface ExtensionInfoWire {
 	readonly grants: readonly (readonly [string, readonly Capability[]])[];
 }
 
-/** One extension's ex command, as the Editor page defines it (`ext/commands`, XT5). */
+/**
+ * One extension's commands (`ext/commands`, XT5; decision 15): its palette
+ * entries, and, for an Editor extension only, the ex command the Editor
+ * page defines.
+ */
 export interface ExtensionCommandWire {
 	readonly repository: string;
 	readonly name: string;
-	/** `command.ex`: `Docker`. */
-	readonly ex: string;
+	/** `command.ex`: `Docker`; only an Editor extension has one. */
+	readonly ex?: string;
 	readonly palette: readonly { readonly id: string; readonly title: string }[];
+}
+
+/** An Editor extension's ex command, as the Editor page defines it (`EditorStartWire.commands`, decision 15). */
+export interface EditorCommandWire {
+	readonly repository: string;
+	readonly name: string;
+	readonly ex: string;
 }
 
 // ---- pages (XT6) -------------------------------------------------------------------------
@@ -286,6 +304,91 @@ export interface PageBadgeParams {
 export interface PageRevealParams {
 	readonly pageId: string;
 	readonly target: JsonValue;
+}
+
+/**
+ * A web frame's source as its surface asks for its files (XT14): the
+ * extension's own `page/` directory (`page`: the entry, a path under it) or
+ * a directory a part served (`served`: the broker's id, `frames.serve`).
+ */
+export type FrameSourceWire =
+	| { readonly page: string }
+	| { readonly served: string; readonly path: string };
+
+/**
+ * A file of a page's frame (`frame/read`): `path` is under the source's
+ * directory; the answer is the bytes, base64.
+ */
+export interface FrameReadParams {
+	readonly pageId: string;
+	readonly source: FrameSourceWire;
+	readonly path: string;
+}
+
+/** A frame's message (`devhub.post` there; `frame/message`), or one to it (`frame.post`; `frame/post`). */
+export interface FrameMessageParams {
+	readonly pageId: string;
+	/** The `frame` node's id. */
+	readonly frame: string;
+	readonly message: JsonValue;
+}
+
+/** A range of DevHub's: one-based lines, UTF-16 columns (`@devhub/api`'s `Range`). */
+export interface RangeWire {
+	readonly startLineNumber: number;
+	readonly startColumn: number;
+	readonly endLineNumber: number;
+	readonly endColumn: number;
+}
+
+export interface TextEditWire {
+	readonly range: RangeWire;
+	readonly text: string;
+}
+
+/** An open buffer of the Editor page (`editor.documents`, XT15), the machine's path. */
+export interface EditorDocumentWire {
+	readonly file: string;
+	readonly languageId: string;
+	/** The version the hosts have (`PageHosts.version`): the one `editor.edit` is checked against. */
+	readonly version: number;
+	readonly modified: boolean;
+}
+
+/** An extension's decoration (`editor.decorations(ns).set`): a theme role, never a colour. */
+export interface EditorDecorationWire {
+	readonly range: RangeWire;
+	readonly role:
+		| "error"
+		| "warning"
+		| "info"
+		| "hint"
+		| "added"
+		| "removed"
+		| "changed"
+		| "accent";
+	readonly after?: string;
+	readonly hover?: string;
+}
+
+/** An extension's diagnostic (`editor.diagnostics(source).set`). */
+export interface EditorDiagnosticWire {
+	readonly range: RangeWire;
+	readonly severity: "error" | "warning" | "info" | "hint";
+	readonly message: string;
+	readonly code?: string;
+}
+
+/**
+ * The broker to the Editor page: an extension's decorations or diagnostics
+ * of a file replace what it had there under `name` (a namespace, a source);
+ * `[]` clears.
+ */
+export interface EditorMarksParams<T> {
+	readonly extension: string;
+	readonly name: string;
+	readonly file: string;
+	readonly items: readonly T[];
 }
 
 /**
@@ -408,6 +511,11 @@ export interface BrokerMethods {
 	};
 	/** A surface opens a page (XT6): its part started and told; a long wait (the approval). */
 	"page/open": { readonly params: PageOpenParams; readonly result: null };
+	/** A surface asks for a file of a page's frame (XT14): its bytes, base64. */
+	"frame/read": {
+		readonly params: FrameReadParams;
+		readonly result: { readonly bytes: string };
+	};
 	/** The broker asks main for a Workspace's facts, for `pages.open` (XT6). */
 	"ext/workspace": {
 		readonly params: { readonly workspace: string };
@@ -417,6 +525,78 @@ export interface BrokerMethods {
 	"ext/service": {
 		readonly params: MainServiceParams;
 		readonly result: JsonValue;
+	};
+	/**
+	 * Main runs a palette entry (decision 15): the extension's command `id`
+	 * for `workspace`, as `ext/run` does for the Editor page; the part's own
+	 * failure is the error.
+	 */
+	"command/run": {
+		readonly params: {
+			readonly workspace: string;
+			readonly extension: string;
+			readonly id: string;
+		};
+		readonly result: null;
+	};
+	/**
+	 * The broker asks main to name files in another place (XT15): a
+	 * `toolchain` part's paths as the machine's (`to: "machine"`), or the
+	 * machine's as the part's (`to: "place"`); `null` for one not under a
+	 * mount. Any other role's paths are the machine's already.
+	 */
+	"ext/paths": {
+		readonly params: {
+			readonly workspace: string;
+			readonly paths: readonly string[];
+			readonly to: "machine" | "place";
+		};
+		readonly result: { readonly paths: readonly (string | null)[] };
+	};
+	/** The broker to the Editor page: its file buffers, those the hosts have (XT15). */
+	"editor/documents": {
+		readonly params: null;
+		readonly result: { readonly documents: readonly EditorDocumentWire[] };
+	};
+	/** The broker to the Editor page: a file's buffer text and version; `null` when none is loaded. */
+	"editor/read": {
+		readonly params: { readonly file: string };
+		readonly result: {
+			readonly buffer: {
+				readonly text: string;
+				readonly version: number;
+			} | null;
+		};
+	};
+	/** The broker to the Editor page: `edits` to a loaded file's buffer at `version`, one undo step; refused in words. */
+	"editor/edit": {
+		readonly params: {
+			readonly file: string;
+			readonly edits: readonly TextEditWire[];
+			readonly version: number;
+		};
+		readonly result: null;
+	};
+	/** The broker to the Editor page: a new `list` buffer, below the current window; `id` is the broker's. */
+	"editor/listBuffer": {
+		readonly params: {
+			readonly id: string;
+			readonly title: string;
+			readonly text: string;
+			readonly language?: string;
+			readonly follow?: boolean;
+		};
+		readonly result: null;
+	};
+	/** The broker to the Editor page: text added at a list buffer's end. */
+	"editor/listAppend": {
+		readonly params: { readonly id: string; readonly text: string };
+		readonly result: null;
+	};
+	/** The broker to the Editor page: a list buffer wiped. */
+	"editor/listClose": {
+		readonly params: { readonly id: string };
+		readonly result: null;
 	};
 	/**
 	 * Main offers the broker a file link followed beside an Agent of
@@ -489,4 +669,18 @@ export interface BrokerNotifications {
 	"page/render": PageRenderParams;
 	"page/badge": PageBadgeParams;
 	"page/reveal": PageRevealParams;
+	/** A frame's `devhub.post`, from its surface (XT14). */
+	"frame/message": FrameMessageParams;
+	/** A part's `frame.post`, to the frame's surface (XT14). */
+	"frame/post": FrameMessageParams;
+	/** The broker to the Editor page: an extension's decorations of a file (XT15). */
+	"editor/decorations": EditorMarksParams<EditorDecorationWire>;
+	/** The broker to the Editor page: an extension's diagnostics of a file, `name` the source (XT15). */
+	"editor/diagnostics": EditorMarksParams<EditorDiagnosticWire>;
+	/** The Editor page to the broker: a buffer the hosts have changed (`editor.onDidChange`, XT15). */
+	"editor/changed": {
+		readonly file: string;
+		readonly version: number;
+		readonly changes: readonly TextEditWire[];
+	};
 }

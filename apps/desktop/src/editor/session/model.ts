@@ -47,6 +47,10 @@ export interface ListContent {
   readonly title: string;
   readonly text: string;
   readonly from?: WindowId;
+  /** An extension's list buffer (`editor.listBuffer`, XT15): its text's language. */
+  readonly language?: string;
+  /** An extension's list buffer: a window on its last line stays there as text is appended. */
+  readonly follow?: boolean;
 }
 
 /**

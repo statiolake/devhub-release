@@ -66,6 +66,7 @@ import {
 	type NoticeSettingsWire,
 	type LayoutPreviewWire,
 	type AssignmentBranchWire,
+	type LinkTarget,
 	type IssueAssignment,
 	type IssueFolderRequest,
 	type WorkspacePlaceWire,
@@ -288,11 +289,10 @@ import {
 	pageSideTab,
 	type SideTab,
 } from "../../model/sideArea.js";
-import type {
-	BrokerExtension,
-	ExtensionCommandWire,
-} from "../../ipc/extensionBroker.js";
+import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import { extensionCommandWire } from "../../ipc/extensionManifest.js";
 import { BrowserHost, opensInTheBrowser } from "../browser/browserHost.js";
+import { isLinkTarget, routeLink } from "./linkRoute.js";
 import { setLinkOpener } from "./externalLinks.js";
 import { ReviewHost } from "../review/reviewHost.js";
 import { askRequest, EditorHost } from "../editorHost/editorHost.js";
@@ -772,9 +772,11 @@ import { describeChordKey } from "../../model/chordKeys.js";
 import {
 	COMMANDS,
 	isCommandId,
+	isExtensionRowId,
 	keysForCommand,
+	parseExtensionRowId,
 	resolveBindings,
-	type BoundCommandId,
+	type PaletteCommandId,
 	type CommandNeeds,
 } from "../../model/commands.js";
 import {
@@ -1386,7 +1388,13 @@ export class AppController {
 				};
 			},
 			readClipboard: () => electron.clipboard.readText(),
-			extensionCommands: () => this.extensionCommandsValue,
+			extensionCommands: () =>
+				this.enabledExtensionsValue.flatMap((extension) => {
+					const wire = extensionCommandWire(extension);
+					return wire?.ex === undefined
+						? []
+						: [{ repository: wire.repository, name: wire.name, ex: wire.ex }];
+				}),
 			options: () => this.config.editor.options,
 			ask: (request) =>
 				shellWindowIfCreated()?.picker.ask(request) ?? Promise.resolve(-1),
@@ -1420,6 +1428,7 @@ export class AppController {
 					throw new Error(`the workspace ${workspaceId} is no longer open`);
 				return {
 					info: this.workspaceInfoWire(workspace),
+					machine: runtimeFor(workspace.location),
 					toolchain: await toolchainFor(workspace),
 				};
 			},
@@ -1456,8 +1465,14 @@ export class AppController {
 				)
 					throw new Error("DevHub's agents are not running yet");
 			},
-			openInEditor: (workspaceId, path, at, reveal) =>
-				this.openForExtension(parseWorkspaceId(workspaceId), path, at, reveal),
+			openInEditor: (workspaceId, path, at, reveal, split) =>
+				this.openForExtension(
+					parseWorkspaceId(workspaceId),
+					path,
+					at,
+					reveal,
+					split,
+				),
 			writeClipboard: (text) => {
 				electron.clipboard.writeText(text);
 			},
@@ -1465,6 +1480,8 @@ export class AppController {
 			openExternal: (url) => electron.shell.openExternal(url),
 			runTerminal: (workspaceId, argv, options) =>
 				this.runExtensionTerminal(workspaceId, argv, options),
+			attachContainer: (workspaceId, ref) =>
+				this.attachContainerRef(workspaceId, ref),
 		});
 		this.extensionHosts = new ExtensionHosts({
 			channel: electronChannel,
@@ -1484,6 +1501,8 @@ export class AppController {
 					await uiRunner.run(await uiPartStart(extension), port);
 				},
 				service: (params) => extensionServices.call(params),
+				paths: (workspace, paths, to) =>
+					extensionServices.paths(workspace, paths, to),
 				uiHostGone: (reason) => uiRunner.endAll(reason),
 			},
 			places: async (workspaceId) => {
@@ -2577,14 +2596,13 @@ export class AppController {
 			switchSideTab: (agentId) => {
 				this.switchSideTab(parseAgentId(agentId));
 			},
-			toggleSideEditor: (agentId) => {
-				this.toggleSideTab(parseAgentId(agentId), "editor");
+			showSideTab: (agentId, tab) => {
+				this.showSideArea(this.workspaceOfAgent(parseAgentId(agentId)), tab, {
+					focus: true,
+				});
 			},
-			toggleSideReview: (agentId) => {
-				this.toggleSideReview(parseAgentId(agentId));
-			},
-			togglePage: (agentId, repository) => {
-				this.togglePage(parseAgentId(agentId), repository);
+			showPage: (agentId, repository) => {
+				this.showPage(parseAgentId(agentId), repository);
 			},
 			toggleSideTerminal: (agentId) => {
 				this.toggleSideTerminal(parseAgentId(agentId));
@@ -2941,8 +2959,8 @@ export class AppController {
 	 */
 	private sidePageExtensionsValue: readonly BrokerExtension[] = [];
 
-	/** The enabled extensions' ex commands, as the Editor pages start with them (XT5). */
-	private extensionCommandsValue: readonly ExtensionCommandWire[] = [];
+	/** Every enabled extension: the palette's entries and the Editor pages' ex commands come from it (decision 15). */
+	private enabledExtensionsValue: readonly BrokerExtension[] = [];
 
 	private sidePageExtensions(): readonly BrokerExtension[] {
 		return this.sidePageExtensionsValue;
@@ -2961,21 +2979,9 @@ export class AppController {
 			this.sidePageExtensionsValue = this.pageExtensionsValue.filter(
 				(extension) => extension.manifest.page?.placement === "side",
 			);
-			this.extensionCommandsValue = extensions.flatMap((extension) => {
-				const { command } = extension.manifest;
-				return command === undefined
-					? []
-					: [
-							{
-								repository: extension.repository,
-								name: extension.manifest.name,
-								ex: command.ex,
-								palette: command.palette,
-							},
-						];
-			});
+			this.enabledExtensionsValue = extensions;
 		} catch (failure: unknown) {
-			this.extensionCommandsValue = [];
+			this.enabledExtensionsValue = [];
 			// A lock that cannot be read: no side page, and why is said (the
 			// broker says the same of every extension).
 			this.sidePageExtensionsValue = [];
@@ -3101,14 +3107,6 @@ export class AppController {
 	}
 
 	/**
-	 * `Cmd+Q Cmd+R` on a full Agent: the right area's レビュー tab and back,
-	 * as `Cmd+Q Cmd+J` goes to its ターミナル.
-	 */
-	toggleSideReview(agentId: AgentId): void {
-		this.toggleSideTab(agentId, "review");
-	}
-
-	/**
 	 * `Cmd+Q Cmd+J` on a full Agent: its Workspace's terminal and back. The
 	 * keys go into the right area's ターミナル, showing the area if it was
 	 * hidden; from there they come back to the Agent — the way the same
@@ -3119,14 +3117,14 @@ export class AppController {
 	}
 
 	/**
-	 * `toggle_page:<owner/repo>` (decision 13): the extension's page beside
+	 * `show_page:<owner/repo>` (decision 13): the extension's page beside
 	 * this Agent's Workspace. A side page is a view of the right area's
-	 * activity bar: shown, or switched to, and hidden with the area when it is
-	 * the one on screen. An Editor page shows the エディタ tab and tells the
-	 * Editor to show or hide its split. A chord whose extension has no page
+	 * activity bar: shown, or switched to. An Editor page shows the エディタ tab
+	 * and tells the Editor to show its split. Never hides: that is
+	 * `toggle_side_area`. A chord whose extension has no page
 	 * (not installed, disabled, no page) is said, not swallowed.
 	 */
-	private togglePage(agentId: AgentId, repository: string): void {
+	private showPage(agentId: AgentId, repository: string): void {
 		const extension = this.pageExtensionsValue.find(
 			(one) => one.repository === repository,
 		);
@@ -3142,28 +3140,14 @@ export class AppController {
 			);
 			return;
 		}
-		const model = this.coordinator.model;
 		const workspaceId = this.workspaceOfAgent(agentId);
-		const side = model.visibleSide();
-		const onScreen = side?.workspaceId === workspaceId ? side.tab : undefined;
 		if (page.placement === "side") {
-			const tab = pageSideTab(repository);
-			if (onScreen === tab) {
-				this.toggleSideArea({ focus: true });
-			} else {
-				this.showSideArea(workspaceId, tab, { focus: true });
-			}
+			this.showSideArea(workspaceId, pageSideTab(repository), { focus: true });
 			return;
 		}
-		const wasEditor = onScreen === "editor";
-		if (!wasEditor) this.showSideArea(workspaceId, "editor", { focus: true });
+		this.showSideArea(workspaceId, "editor", { focus: true });
 		try {
-			this.editors?.togglePage(
-				workspaceId,
-				repository,
-				page.title,
-				wasEditor ? "toggle" : "show",
-			);
+			this.editors?.showPage(workspaceId, repository, page.title);
 		} catch (failure: unknown) {
 			this.publishError(errorWire(failure, "A keyboard chord"));
 		}
@@ -3188,56 +3172,38 @@ export class AppController {
 
 	/**
 	 * A link clicked anywhere in DevHub (`docs/browser.md`): a web page opens
-	 * in a Workspace's own browser — the Agent's it is about, else the right
-	 * area's it was clicked in, else the selected Workspace's, else the one
-	 * last selected (the Orchestrator's board) — on screen beside that
-	 * Workspace's Agent, which is selected for it when it is not the one in
-	 * view. Any other scheme (`mailto:`…), or a Workspace with no Agent to
-	 * show its browser beside (the orchestrator has no right area), goes to
-	 * the system's handler.
+	 * in a Workspace's own browser, on screen — `target`'s (a task's
+	 * Workspace), else the right area's it was clicked in, else the selected
+	 * or last selected one's (`routeLink`). Any other scheme (`mailto:`…), or
+	 * no Workspace to show it in, goes to the system's handler.
 	 */
 	private async openLink(
 		url: string,
 		sender: Electron.WebContents,
-		agentId: string | undefined,
+		target: LinkTarget | undefined,
 	): Promise<void> {
-		const model = this.coordinator.model;
 		const browsers = this.browsers;
-		const sideWorkspace = shellWindowIfCreated()?.sideOf(sender);
-		const workspaceId =
-			agentId !== undefined
-				? model.workspaceForAgent(parseAgentId(agentId))?.id
-				: sideWorkspace !== undefined
-					? parseWorkspaceId(sideWorkspace)
-					: model.linkWorkspaceId();
-		const shown = model.terminalAgentId();
-		const beside =
-			workspaceId === undefined
-				? undefined
-				: shown !== undefined && model.agent(shown)?.workspaceId === workspaceId
-					? shown
-					: agentId !== undefined
-						? parseAgentId(agentId)
-						: model.pairedAgentIn(workspaceId);
+		const route = routeLink(
+			this.coordinator.model,
+			target,
+			shellWindowIfCreated()?.sideOf(sender),
+		);
 		if (
 			browsers === undefined ||
-			workspaceId === undefined ||
-			beside === undefined ||
-			// The orchestrator is shown on its own row, with no right area.
-			beside === model.orchestratorAgentId ||
+			route.kind === "external" ||
 			!opensInTheBrowser(url)
 		) {
 			await electron.shell.openExternal(url);
 			return;
 		}
-		if (beside !== shown)
+		if (route.select !== undefined)
 			await this.dispatchAwaiting({
 				type: "select_context",
-				context: { kind: "agent", agentId: beside },
+				context: route.select,
 				presentation: "full",
 			});
-		this.showSideArea(workspaceId, "browser", { focus: true });
-		await browsers.openLink(workspaceId, url);
+		this.showSideArea(route.workspaceId, "browser", { focus: true });
+		await browsers.openLink(route.workspaceId, url);
 	}
 
 	/**
@@ -3408,7 +3374,7 @@ export class AppController {
 	private chordHost: ChordHost | undefined;
 
 	/** What the command palette ran lately, most recent first. Memory only. */
-	private recentCommands: readonly BoundCommandId[] = [];
+	private recentCommands: readonly PaletteCommandId[] = [];
 
 	/**
 	 * `Cmd+Q :` — every command, by name, run through the chord's own path.
@@ -3425,6 +3391,12 @@ export class AppController {
 		if (!snapshot) return;
 		const spec = this.config.keybindings;
 		const { prefix, bindings } = resolveBindings(spec);
+		// The extensions' commands run for the Workspace in view, beside its Agent.
+		const inView = resolveChord("show_review", snapshot);
+		const workspaceId =
+			inView?.kind === "show-side-tab"
+				? this.workspaceOfAgent(parseAgentId(inView.agentId))
+				: undefined;
 		const rows = commandPaletteRows({
 			prefix,
 			bindings,
@@ -3440,6 +3412,14 @@ export class AppController {
 							},
 						],
 			),
+			extensions:
+				workspaceId === undefined
+					? []
+					: this.enabledExtensionsValue.map((extension) => ({
+							repository: extension.repository,
+							title: extension.manifest.title,
+							palette: extension.manifest.command?.palette ?? [],
+						})),
 		});
 		const chosen = await shellWindow().picker.choose({
 			kind: "command-palette",
@@ -3451,7 +3431,42 @@ export class AppController {
 			this.recentCommands,
 			row.commandId,
 		);
+		if (isExtensionRowId(row.commandId)) {
+			if (workspaceId !== undefined)
+				this.runExtensionRow(workspaceId, parseExtensionRowId(row.commandId));
+			return;
+		}
 		runCommand(host, row.commandId, "explicit");
+	}
+
+	/**
+	 * An extension's palette row (decision 15) for the Workspace in view: its
+	 * command through the broker (the Editor's current file and cursor reach
+	 * the part as `ui.active`), or its info and log in the Editor. A failure
+	 * is said, never swallowed.
+	 */
+	private runExtensionRow(
+		workspaceId: WorkspaceId,
+		row: ReturnType<typeof parseExtensionRowId>,
+	): void {
+		const fail = (failure: unknown): void => {
+			this.publishError(errorWire(failure, "The command palette"));
+		};
+		if (row.action.kind === "run") {
+			const hosts = this.extensionHosts;
+			if (hosts === undefined) {
+				fail(new Error("the extension hosts are not running"));
+				return;
+			}
+			hosts.runCommand(workspaceId, row.repository, row.action.id).catch(fail);
+			return;
+		}
+		this.showSideArea(workspaceId, "editor", { focus: true });
+		try {
+			this.editors?.showExtension(workspaceId, row.repository, row.action.kind);
+		} catch (failure: unknown) {
+			fail(failure);
+		}
 	}
 
 	/**
@@ -6247,7 +6262,8 @@ export class AppController {
 		// editor area, the same page, laid in the area under its strip
 		// (`model/sideArea.ts`), while it is shown.
 		const visibleSide =
-			snapshot.readiness === "ready" && layout.kind === "agent"
+			snapshot.readiness === "ready" &&
+			(layout.kind === "agent" || layout.kind === "editor")
 				? this.coordinator.model.visibleSide()
 				: undefined;
 		const sideWorkspace =
@@ -6365,7 +6381,7 @@ export class AppController {
 		this.boardTerminalKeys.shown(onBoardTerminal || onBoardEditor);
 		const keyboard: KeyboardHalf = this.keyboardInSidebar
 			? "sidebar"
-			: side !== undefined && model.sideFocus
+			: side !== undefined && (model.sideFocus || surface.kind === "editor")
 				? {
 						side: side.workspaceId,
 						part: this.sideChromeKeys
@@ -9462,6 +9478,7 @@ export class AppController {
 		path: string,
 		at: { readonly line: number; readonly column: number } | undefined,
 		reveal: boolean,
+		split?: "horizontal" | "vertical" | "tab",
 	): Promise<void> {
 		const workspace = this.coordinator.model.workspace(workspaceId);
 		if (workspace === undefined)
@@ -9477,7 +9494,7 @@ export class AppController {
 				}),
 			);
 		if (reveal) this.showSideArea(workspaceId, "editor", { focus: true });
-		this.handToEditor(workspace, target, at, undefined);
+		this.handToEditor(workspace, target, at, undefined, split);
 	}
 
 	/**
@@ -9490,6 +9507,7 @@ export class AppController {
 		target: ResolvedPath,
 		position: FileSelection | undefined,
 		waitMarkerPath: string | undefined,
+		split?: "horizontal" | "vertical" | "tab",
 	): void {
 		const editors = this.editors;
 		if (!editors) throw new Error("DevHub's Editor is not running yet.");
@@ -9497,6 +9515,7 @@ export class AppController {
 			workspace.id,
 			{
 				path: target.path,
+				...(split === undefined ? {} : { split }),
 				...(position === undefined
 					? {}
 					: { line: position.line, column: position.column }),
@@ -11734,7 +11753,6 @@ export class AppController {
 							...(request.branches === undefined
 								? {}
 								: { branches: request.branches }),
-							...(request.after === undefined ? {} : { after: request.after }),
 							...(request.replaces === undefined
 								? {}
 								: { replaces: request.replaces }),
@@ -14125,17 +14143,19 @@ export class AppController {
 		handle(CHANNELS.openMicrophoneSettings, () =>
 			electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
 		);
-		handle(CHANNELS.openLink, async (event, url: unknown, agentId: unknown) => {
+		handle(CHANNELS.openLink, async (event, url: unknown, target: unknown) => {
 			// A `devhub:` link is a place inside DevHub, never the system's to
 			// open (`model/devhubLink.ts`); the page navigates it itself.
 			if (typeof url !== "string" || isDevhubLink(url))
 				throw namedFailure(
 					new Error(`${String(url)} is not a link to open outside DevHub`),
 				);
-			if (agentId !== undefined && typeof agentId !== "string")
-				throw namedFailure(new Error(`${String(agentId)} is not an agent`));
+			if (target !== undefined && !isLinkTarget(target))
+				throw namedFailure(
+					new Error(`${JSON.stringify(target)} is not a link's Workspace`),
+				);
 			try {
-				await this.openLink(url, event.sender, agentId);
+				await this.openLink(url, event.sender, target);
 			} catch (error: unknown) {
 				throw namedFailure(error);
 			}

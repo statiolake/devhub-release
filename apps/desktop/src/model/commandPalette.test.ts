@@ -10,7 +10,9 @@ import {
   defaultKeybindings,
   pageCommandId,
   resolveBindings,
-  type BoundCommandId,
+  extensionRowId,
+  parseExtensionRowId,
+  type PaletteCommandId,
   type CommandId,
 } from "./commands.js";
 
@@ -55,9 +57,7 @@ describe("the command palette's rows", () => {
     const back = rows().find((one) => one.commandId === "navigate_back");
     expect(back?.chords).toEqual(["⌘Q h"]);
     const editor = rows().find((one) => one.commandId === "show_editor");
-    expect(editor?.title).toBe(
-      "Terminal: Go to the right area's Editor tab, or back to the Agent",
-    );
+    expect(editor?.title).toBe("Terminal: Show the right area's Editor tab");
     expect(editor?.chords).toEqual(["⌘Q ⌘E"]);
   });
 
@@ -78,7 +78,7 @@ describe("the command palette's rows", () => {
     expect(list[2]?.recent).toBe(false);
   });
 
-  it("lists an extension's page as a toggle_page row, with the chords bound to it", () => {
+  it("lists an extension's page as a show_page row, with the chords bound to it", () => {
     const page = pageCommandId("me/pager");
     const rows = commandPaletteRows({
       prefix,
@@ -97,8 +97,36 @@ describe("the command palette's rows", () => {
     ]);
   });
 
+  it("lists an extension's palette entries and its info and log rows", () => {
+    const rows = commandPaletteRows({
+      prefix,
+      bindings,
+      recent: [extensionRowId("me/rev", { kind: "run", id: "file" })],
+      available: () => false,
+      extensions: [
+        {
+          repository: "me/rev",
+          title: "Review Relay",
+          palette: [{ id: "file", title: "Review: Open Current File" }],
+        },
+      ],
+    });
+    expect(rows.map((row) => [row.commandId, row.title, row.recent])).toEqual([
+      ["ext:me/rev:run:file", "Review: Open Current File", true],
+      ["ext:me/rev:info", "Extension: Show Info of Review Relay", false],
+      ["ext:me/rev:log", "Extension: Show Log of Review Relay", false],
+    ]);
+    expect(parseExtensionRowId("ext:me/rev:run:file")).toEqual({
+      repository: "me/rev",
+      action: { kind: "run", id: "file" },
+    });
+    expect(parseExtensionRowId("ext:me/rev:log").action).toEqual({
+      kind: "log",
+    });
+  });
+
   it("remembers a run command at the front, once, within the limit", () => {
-    let recent: readonly BoundCommandId[] = [];
+    let recent: readonly PaletteCommandId[] = [];
     recent = rememberRecentCommand(recent, "open_settings");
     recent = rememberRecentCommand(recent, "toggle_sidebar");
     recent = rememberRecentCommand(recent, "open_settings");

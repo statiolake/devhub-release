@@ -22,6 +22,7 @@
  * person instead of disappearing into a handler nobody is awaiting.
  */
 
+import { isFrameOf } from "./framesProtocol.js";
 import { electron } from "../electron.js";
 import { SHELL_SCHEME } from "./shellPageProtocol.js";
 
@@ -88,8 +89,14 @@ export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 	// `srcdoc` — stays on the document it was given. Anything else would be a
 	// stranger's page fetched into DevHub's, by a link or a `<meta refresh>`
 	// nobody clicked; it is refused, not sent to the browser.
+	// An extension page's web frame (XT14) loads its own registered
+	// `devhub-frame://` token and nothing else.
 	contents.on("will-frame-navigate", (event) => {
-		if (!event.isMainFrame && !staysInItsFrame(event.url)) {
+		if (
+			!event.isMainFrame &&
+			!staysInItsFrame(event.url) &&
+			!isFrameOf(event.url, contents)
+		) {
 			event.preventDefault();
 		}
 	});

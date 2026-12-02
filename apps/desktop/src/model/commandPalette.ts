@@ -16,9 +16,10 @@ import { describeChordKey, type ChordKey } from "./chordKeys.js";
 import {
   COMMANDS,
   keysForCommand,
-  type BoundCommandId,
   type CommandId,
+  extensionRowId,
   pageCommandId,
+  type PaletteCommandId,
   type KeyBinding,
 } from "./commands.js";
 import { score } from "./fuzzy.js";
@@ -39,7 +40,7 @@ const NOT_IN_PALETTE: ReadonlySet<CommandId> = new Set<CommandId>([
 ]);
 
 export interface CommandPaletteRow {
-  readonly commandId: BoundCommandId;
+  readonly commandId: PaletteCommandId;
   /** `Category: Label`, the way VS Code writes a palette row. */
   readonly title: string;
   /** Every chord that reaches it, written out: `Cmd+Q Shift+N`. */
@@ -53,10 +54,10 @@ export interface CommandPaletteRow {
  * limit.
  */
 export function rememberRecentCommand(
-  recent: readonly BoundCommandId[],
-  commandId: BoundCommandId,
+  recent: readonly PaletteCommandId[],
+  commandId: PaletteCommandId,
   limit: number = RECENT_COMMAND_LIMIT,
-): readonly BoundCommandId[] {
+): readonly PaletteCommandId[] {
   return [commandId, ...recent.filter((id) => id !== commandId)].slice(
     0,
     limit,
@@ -78,12 +79,25 @@ export function rememberRecentCommand(
 export function commandPaletteRows(input: {
   readonly prefix: ChordKey;
   readonly bindings: readonly KeyBinding[];
-  readonly recent: readonly BoundCommandId[];
+  readonly recent: readonly PaletteCommandId[];
   readonly available: (commandId: CommandId) => boolean;
-  /** The enabled extensions' pages, each a `toggle_page` row (decision 13). */
+  /** The enabled extensions' pages, each a `show_page` row (decision 13). */
   readonly pages?: readonly {
     readonly repository: string;
     readonly title: string;
+  }[];
+  /**
+   * The enabled extensions' commands (decision 15): each `palette` entry of
+   * its manifest is a row titled as the manifest says (`Review: Open
+   * Current File`), and each extension has an info and a log row.
+   */
+  readonly extensions?: readonly {
+    readonly repository: string;
+    readonly title: string;
+    readonly palette: readonly {
+      readonly id: string;
+      readonly title: string;
+    }[];
   }[];
 }): readonly CommandPaletteRow[] {
   const armed = describeChordKey(input.prefix);
@@ -109,6 +123,29 @@ export function commandPaletteRows(input: {
       ),
       recent: input.recent.includes(commandId),
     });
+  }
+  const plain = (commandId: PaletteCommandId, title: string) =>
+    rows.push({
+      commandId,
+      title,
+      chords: [],
+      recent: input.recent.includes(commandId),
+    });
+  for (const extension of input.extensions ?? []) {
+    for (const entry of extension.palette) {
+      plain(
+        extensionRowId(extension.repository, { kind: "run", id: entry.id }),
+        entry.title,
+      );
+    }
+    plain(
+      extensionRowId(extension.repository, { kind: "info" }),
+      `Extension: Show Info of ${extension.title}`,
+    );
+    plain(
+      extensionRowId(extension.repository, { kind: "log" }),
+      `Extension: Show Log of ${extension.title}`,
+    );
   }
   const rank = (row: CommandPaletteRow): number => {
     const index = input.recent.indexOf(row.commandId);

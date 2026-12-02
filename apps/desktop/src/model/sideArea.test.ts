@@ -80,16 +80,19 @@ describe("the right area: one switch, a tab per Workspace", () => {
     expect(m.visibleBrowser()).toBeUndefined();
   });
 
-  it("is never drawn with the workbench alone, in a split, or on the Orchestrator row", () => {
+  it("fills the Workspace and is hidden in a split or on the Orchestrator row", () => {
     const m = model();
     m.showSideArea(true);
     m.selectContext({ kind: "workspace", workspaceId: WS_A });
-    expect(m.visibleSide()).toBeUndefined();
+    expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "terminal" });
+    m.showSideArea(false, { workspaceId: WS_A, tab: "review" });
+    expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "review" });
     m.selectContext({ kind: "agent", agentId: AG_A }, "beside");
     expect(m.visibleSide()).toBeUndefined();
     m.selectContext({ kind: "orchestrator" });
     expect(m.visibleSide()).toBeUndefined();
     // Shown is the window's switch: back on a full Agent, it is there.
+    m.showSideArea(true);
     m.selectContext({ kind: "agent", agentId: AG_A });
     expect(m.visibleSide()).toBeDefined();
   });

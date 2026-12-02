@@ -21,8 +21,10 @@
  */
 
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -37,8 +39,10 @@ import {
 import type {
   EscalationWire,
   GateWire,
+  LinkTarget,
   OrchestratorBoardWire,
   OrchestratorFocusHalfWire,
+  RepositoryStatusWire,
   TaskAgentWire,
   TaskWire,
 } from "../../ipc/contract";
@@ -560,23 +564,99 @@ export function taskPlaces(
 }
 
 /**
- * The Agent a link in a task's page opens beside: `prefer` (the question's
- * own Agent) if it is open, else the one `%N` names (`pickedAgentId`), else
- * the latest bound that is open. Its Workspace's browser is where main opens
- * the link (`AppController.openLink`); a task with no open Agent has none,
- * and its links open as any link outside a task does.
+ * Where a link in a task's page opens (`AppController.openLink`): the
+ * task's Workspace, whether or not an Agent of it is open — that of
+ * `prefer` (the question's own Agent), else of the one `%N` names
+ * (`pickedAgentId`), else of the latest open, else of the latest bound —
+ * stopped ones too, at the open Workspace main names at a stopped one's
+ * folder; with no Agent in one, the one open Workspace of the
+ * repository its Issues and pull requests are in. The Agent goes with it
+ * when it is open there, to be shown beside. Nothing: the task has no
+ * Workspace (or several of its repository), and its links open as any
+ * link outside a task does.
  */
-export function taskLinkAgent(
+export function taskLinkTarget(
   task: TaskWire,
+  workspaces: AppSnapshot["workspaces"],
+  repositories: RepositoryStatusWire,
   prefer?: string,
-): string | undefined {
-  const open = (id: string | undefined) =>
-    task.agents.find((one) => one.agentId === id && one.live)?.agentId;
-  return (
-    open(prefer) ??
-    open(task.pickedAgentId) ??
-    [...task.agents].reverse().find((one) => one.live)?.agentId
+): LinkTarget | undefined {
+  const latest = [...task.agents].reverse();
+  const order = [
+    task.agents.find((one) => one.agentId === prefer),
+    task.agents.find((one) => one.agentId === task.pickedAgentId),
+    ...latest.filter((one) => one.live),
+    ...latest,
+  ];
+  for (const agent of order) {
+    if (agent === undefined) continue;
+    const workspace = agentWorkspace(agent, workspaces);
+    if (workspace !== undefined)
+      return linkTarget(workspace.id, agent.live ? agent.agentId : undefined);
+  }
+  const repository = [
+    ...(task.pulls ?? []),
+    ...(task.issues ?? []),
+  ][0]?.repo.toLowerCase();
+  if (repository === undefined) return undefined;
+  const open = new Set(workspaces.map((one) => one.id as string));
+  const matches = repositories.workspaces.filter(
+    (one) =>
+      open.has(one.workspaceId) &&
+      one.issueRepository !== undefined &&
+      `${one.issueRepository.owner}/${one.issueRepository.repository}`.toLowerCase() ===
+        repository,
   );
+  // Several (worktrees of it): no one of them is the task's.
+  return matches.length === 1
+    ? linkTarget(matches[0]!.workspaceId, undefined)
+    : undefined;
+}
+
+/** A bound agent's open Workspace: the one it is in, else at its folder. */
+function agentWorkspace(
+  agent: TaskAgentWire,
+  workspaces: AppSnapshot["workspaces"],
+): AppSnapshot["workspaces"][number] | undefined {
+  return (
+    workspaces.find((one) =>
+      one.agents.some((it) => it.id === agent.agentId),
+    ) ?? workspaces.find((one) => one.id === agent.workspaceId)
+  );
+}
+
+/**
+ * One object per target, so a `memo`ed thread (`RichText`) given the same
+ * target from a new board is not drawn again for it.
+ */
+const linkTargets = new Map<string, LinkTarget>();
+function linkTarget(
+  workspaceId: string,
+  agentId: string | undefined,
+): LinkTarget {
+  const key = `${workspaceId}\0${agentId ?? ""}`;
+  let target = linkTargets.get(key);
+  if (target === undefined) {
+    target = agentId === undefined ? { workspaceId } : { workspaceId, agentId };
+    linkTargets.set(key, target);
+  }
+  return target;
+}
+
+/** The open Workspaces a task's links are routed by (`taskLinkTarget`). */
+const LinkWorkspaces = createContext<AppSnapshot["workspaces"] | undefined>(
+  undefined,
+);
+
+/** A task's `taskLinkTarget`, for the Agent preferred. */
+function useTaskLinks(
+  task: TaskWire,
+): (prefer?: string) => LinkTarget | undefined {
+  const workspaces = useContext(LinkWorkspaces);
+  if (workspaces === undefined)
+    throw new Error("a task's links are drawn outside the board's pages");
+  const repositories = useAgentsPart("repositoryStatus");
+  return (prefer) => taskLinkTarget(task, workspaces, repositories, prefer);
 }
 
 /** The page under a task's page and a popover: the diagram. */
@@ -631,10 +711,7 @@ export function taskWorkspaces(
   const out: WorkspaceJump[] = [];
   const seen = new Set<string>();
   for (const agent of task.agents) {
-    const workspace =
-      workspaces.find((one) =>
-        one.agents.some((it) => it.id === agent.agentId),
-      ) ?? workspaces.find((one) => one.id === agent.workspaceId);
+    const workspace = agentWorkspace(agent, workspaces);
     if (workspace === undefined || seen.has(workspace.id)) continue;
     seen.add(workspace.id);
     out.push({
@@ -886,59 +963,61 @@ function StackPage({
     [close],
   );
   return (
-    <div
-      className="orchestrator-stage"
-      data-nav={nav}
-      data-arrived={arrived}
-      data-restored={restored ? "true" : undefined}
-      role="tabpanel"
-      id="orchestrator-panel-graph"
-      aria-labelledby="orchestrator-tab-graph"
-    >
+    <LinkWorkspaces.Provider value={workspaces}>
       <div
-        ref={under}
-        className="orchestrator-layer orchestrator-graph"
-        data-layer="under"
-        inert={reading}
-        aria-hidden={reading ? true : undefined}
+        className="orchestrator-stage"
+        data-nav={nav}
+        data-arrived={arrived}
+        data-restored={restored ? "true" : undefined}
+        role="tabpanel"
+        id="orchestrator-panel-graph"
+        aria-labelledby="orchestrator-tab-graph"
       >
-        {
-          <>
-            <GraphSummary board={board} graph={under} />
-            <PlanGraphView
-              board={board}
-              now={now}
-              onOpen={openTask}
-              onFocusAgent={focusAgent}
-              onFocusWorkspace={focusWorkspace}
-              workspaces={workspaces}
-              pop={reading ? undefined : pop}
-              onPop={openPop}
-              backTo={trail[trail.length - 1]}
-              onBackPop={backPop}
-              onClosePop={closePop}
-              onClosePopAnswered={closePopAnswered}
-              entry={snapshot.historyEntry}
-            />
-          </>
-        }
+        <div
+          ref={under}
+          className="orchestrator-layer orchestrator-graph"
+          data-layer="under"
+          inert={reading}
+          aria-hidden={reading ? true : undefined}
+        >
+          {
+            <>
+              <GraphSummary board={board} graph={under} />
+              <PlanGraphView
+                board={board}
+                now={now}
+                onOpen={openTask}
+                onFocusAgent={focusAgent}
+                onFocusWorkspace={focusWorkspace}
+                workspaces={workspaces}
+                pop={reading ? undefined : pop}
+                onPop={openPop}
+                backTo={trail[trail.length - 1]}
+                onBackPop={backPop}
+                onClosePop={closePop}
+                onClosePopAnswered={closePopAnswered}
+                entry={snapshot.historyEntry}
+              />
+            </>
+          }
+        </div>
+        {open === undefined ? null : (
+          <TaskView
+            key={open.id}
+            task={open}
+            now={now}
+            leaving={!reading}
+            base={taskBase(open, workspaces, board.start.root)}
+            workspaces={workspaces}
+            backTo="Graph"
+            onBack={back}
+            onAnswered={answered}
+            onFocusAgent={focusAgent}
+            onFocusWorkspace={focusWorkspace}
+          />
+        )}
       </div>
-      {open === undefined ? null : (
-        <TaskView
-          key={open.id}
-          task={open}
-          now={now}
-          leaving={!reading}
-          base={taskBase(open, workspaces, board.start.root)}
-          workspaces={workspaces}
-          backTo="Graph"
-          onBack={back}
-          onAnswered={answered}
-          onFocusAgent={focusAgent}
-          onFocusWorkspace={focusWorkspace}
-        />
-      )}
-    </div>
+    </LinkWorkspaces.Provider>
   );
 }
 
@@ -1685,15 +1764,18 @@ function LinkedWords({ text }: { readonly text: string }) {
 /** A gate's targets that open, as chips (`PlanNodeWire.urls`). */
 function TargetChips({
   urls,
+  target,
 }: {
   readonly urls: readonly string[] | undefined;
+  /** The task's Workspace, where they open (`taskLinkTarget`). */
+  readonly target: LinkTarget | undefined;
 }) {
   if (urls === undefined || urls.length === 0) return null;
   return (
     <>
       {" "}
       {urls.map((url) => (
-        <LinkChip key={url} link={url} label={undefined} />
+        <LinkChip key={url} link={url} label={undefined} target={target} />
       ))}
     </>
   );
@@ -1915,6 +1997,7 @@ function TaskFacts({
   /** An open question's agent: its pill first. */
   readonly contact?: string;
 }) {
+  const links = useTaskLinks(task);
   const due = deadlineOf(task);
   const agents = [
     ...task.agents.filter((one) => one.agentId === contact),
@@ -2000,7 +2083,11 @@ function TaskFacts({
                 fallback={name}
               />
               {task.plan.after.map((one) => (
-                <TargetChips key={one.ref} urls={one.urls} />
+                <TargetChips
+                  key={one.ref}
+                  urls={one.urls}
+                  target={links(contact)}
+                />
               ))}
             </dd>
           </>
@@ -2032,7 +2119,7 @@ function TaskFacts({
               key={link}
               link={link}
               label={task.linkLabels?.[link]}
-              agentId={taskLinkAgent(task, contact)}
+              target={links(contact)}
             />
           ))}
         </div>
@@ -2167,8 +2254,11 @@ function TaskDetails({
  */
 function ReleasedGates({
   escalation,
+  target,
 }: {
   readonly escalation: EscalationWire;
+  /** Its task's Workspace, where its gates' links open (`taskLinkTarget`). */
+  readonly target: LinkTarget | undefined;
 }) {
   const gates = escalation.gatesReleased ?? [];
   if (gates.length === 0) return null;
@@ -2186,7 +2276,7 @@ function ReleasedGates({
         >
           {index === 0 ? "" : "、"}
           <Titled title={gate.words} id={`gate ${String(gate.id)}`} />
-          <TargetChips urls={gate.urls} />
+          <TargetChips urls={gate.urls} target={target} />
         </span>
       ))}
     </p>
@@ -2350,6 +2440,7 @@ function QuestionDetails({
   /** An agent pill: jump to it (the popover stays its entry's). */
   readonly onFocusAgent: (agentId: string) => void;
 }) {
+  const links = useTaskLinks(task);
   const question = openQuestions(task)[0];
   if (question === undefined) return null;
   const contact = task.agents.find((one) => one.agentId === question.agentId);
@@ -2392,19 +2483,19 @@ function QuestionDetails({
                 key={link}
                 link={link}
                 label={question.linkLabels?.[link]}
-                agentId={taskLinkAgent(task, contact?.agentId)}
+                target={links(contact?.agentId)}
               />
             ))}
           </div>
         )}
         <ItemRows task={task} agentId={contact?.agentId} />
-        <ReleasedGates escalation={question} />
+        <ReleasedGates escalation={question} target={links(question.agentId)} />
         <CauseLine escalation={question} />
         <div className="orchestrator-entry-body">
           <QuestionBody
             markdown={question.question.markdown}
             places={places}
-            linkAgentId={taskLinkAgent(task, question.agentId)}
+            linkTarget={links(question.agentId)}
           />
         </div>
         {/* The task's own facts, as any task's popover has them. */}
@@ -2536,6 +2627,7 @@ const TaskView = memo(function TaskView({
   readonly onFocusAgent: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
+  const links = useTaskLinks(task);
   // The same places across the board's revisions, so the thread's links are
   // not asked about again each time the snapshot or the task changes.
   const placesKey = JSON.stringify(taskPlaces(task, workspaces, base));
@@ -2678,7 +2770,7 @@ const TaskView = memo(function TaskView({
                 key={link}
                 link={link}
                 label={task.linkLabels?.[link]}
-                agentId={taskLinkAgent(task, contact)}
+                target={links(contact)}
               />
             ))}
           </div>
@@ -2709,7 +2801,7 @@ const TaskView = memo(function TaskView({
                   one.short
                 )}
                 {one.by === undefined ? "" : ` (${one.by})`}
-                <TargetChips urls={one.urls} />
+                <TargetChips urls={one.urls} target={links(contact)} />
               </span>
             ))}
           </div>
@@ -2740,7 +2832,7 @@ const TaskView = memo(function TaskView({
                 source={task.request.text}
                 cwd={places.bases[0]}
                 places={places}
-                linkAgentId={taskLinkAgent(task, contact)}
+                linkTarget={links(contact)}
               />
             </div>
           </article>
@@ -2766,18 +2858,18 @@ const TaskView = memo(function TaskView({
                     key={link}
                     link={link}
                     label={one.linkLabels?.[link]}
-                    agentId={taskLinkAgent(task, one.agentId)}
+                    target={links(one.agentId)}
                   />
                 ))}
               </div>
             )}
-            <ReleasedGates escalation={one} />
+            <ReleasedGates escalation={one} target={links(one.agentId)} />
             <CauseLine escalation={one} />
             <div className="orchestrator-entry-body">
               <QuestionBody
                 markdown={one.question.markdown}
                 places={places}
-                linkAgentId={taskLinkAgent(task, one.agentId)}
+                linkTarget={links(one.agentId)}
               />
             </div>
             <AnswerComposer escalation={one} onAnswered={onAnswered} />
@@ -2808,12 +2900,12 @@ const TaskView = memo(function TaskView({
 function QuestionBody({
   markdown,
   places,
-  linkAgentId,
+  linkTarget,
 }: {
   readonly markdown: string;
   readonly places: ThreadPlaces;
-  /** The Agent its links open beside (`taskLinkAgent`). */
-  readonly linkAgentId: string | undefined;
+  /** Where its links open: its task's Workspace (`taskLinkTarget`). */
+  readonly linkTarget: LinkTarget | undefined;
 }) {
   const { body, attachments } = useMemo(
     () => splitAttachments(markdown),
@@ -2825,7 +2917,7 @@ function QuestionBody({
       cwd={places.bases[0]}
       places={places}
       attachments={attachments}
-      {...(linkAgentId === undefined ? {} : { linkAgentId })}
+      {...(linkTarget === undefined ? {} : { linkTarget })}
     />
   );
 }
@@ -2836,30 +2928,31 @@ function ItemRows({
   agentId,
 }: {
   readonly task: TaskWire;
-  /** The Agent it is about, over the task's own (`taskLinkAgent`). */
+  /** The Agent it is about, over the task's own (`taskLinkTarget`). */
   readonly agentId?: string;
 }) {
+  const links = useTaskLinks(task);
   return (
     <ItemRowsView
       issues={task.issues ?? []}
       pulls={task.pulls ?? []}
-      menuFor={useItemMenus(taskLinkAgent(task, agentId))}
+      menuFor={useItemMenus(links(agentId))}
     />
   );
 }
 
 /** A row's click, Enter and right-click menu: the item in DevHub's browser. */
-function useItemMenus(agentId?: string): (url: string) => ItemRowMenu {
+function useItemMenus(target?: LinkTarget): (url: string) => ItemRowMenu {
   const reportFailure = useAgentsPart("reportFailure");
   const bridge = devhub();
   return (url) => ({
     open: () => {
-      void bridge.openLink(url, agentId).catch(reportFailure);
+      void bridge.openLink(url, target).catch(reportFailure);
     },
     ...linkMenuHandlers(
       () =>
         urlMenu(url, {
-          openLink: (link) => bridge.openLink(link, agentId),
+          openLink: (link) => bridge.openLink(link, target),
           copyText: (text) => bridge.copyText(text),
         }),
       (request) => bridge.showContextMenu(request),
@@ -2872,12 +2965,12 @@ function useItemMenus(agentId?: string): (url: string) => ItemRowMenu {
 function LinkChip({
   link,
   label: given,
-  agentId,
+  target,
 }: {
   readonly link: string;
   readonly label: string | undefined;
-  /** The Agent it is about: the link opens in its Workspace's browser. */
-  readonly agentId?: string | undefined;
+  /** Its task's Workspace, whose browser it opens in (`taskLinkTarget`). */
+  readonly target?: LinkTarget | undefined;
 }) {
   const reportFailure = useAgentsPart("reportFailure");
   const read = itemTitle(useBoardTitles().item(link));
@@ -2888,7 +2981,7 @@ function LinkChip({
   const menu = linkMenuHandlers(
     () =>
       urlMenu(link, {
-        openLink: (url) => bridge.openLink(url, agentId),
+        openLink: (url) => bridge.openLink(url, target),
         copyText: (text) => bridge.copyText(text),
       }),
     (request) => bridge.showContextMenu(request),
@@ -2900,7 +2993,7 @@ function LinkChip({
       className="orchestrator-chip is-link"
       title={link}
       onClick={() => {
-        void bridge.openLink(link, agentId).catch(reportFailure);
+        void bridge.openLink(link, target).catch(reportFailure);
       }}
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.onKeyDown}

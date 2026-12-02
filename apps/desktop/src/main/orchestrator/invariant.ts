@@ -590,15 +590,15 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 						pull: agent.pull,
 					});
 			}
-		const open = [...pulls.values()].filter(
-			(one) => one.pull.state === "open" || one.pull.state === "draft",
-		);
+		const open = [...pulls]
+			.map(([key, one]) => ({ key, ...one }))
+			.filter((one) => one.pull.state === "open" || one.pull.state === "draft");
 		const failing = open.filter((one) => one.pull.checks === "failing");
 		const running = open.filter((one) => one.pull.checks === "pending");
 		if (failing.length > 0) {
 			reasons.push("ci_failing");
 			for (const one of failing)
-				marks[`ci_failing ${one.ref}@${one.pull.head ?? "?"}`] = 1;
+				marks[`ci_failing ${one.key}@${one.pull.head ?? "?"}`] = 1;
 			onset.push(
 				`自分の PR のチェックが失敗している (${failing.map((one) => `${one.ref}${one.pull.head === undefined ? "" : ` head ${one.pull.head.slice(0, 7)}`}`).join("、")})`,
 			);
@@ -612,7 +612,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		if (unresolved.length > 0) {
 			reasons.push("unresolved_comments");
 			for (const one of unresolved)
-				marks[`unresolved_comments ${one.ref}`] = one.pull.unresolved;
+				marks[`unresolved_comments ${one.key}`] = one.pull.unresolved;
 			onset.push(
 				`自分の PR に未解決のレビュースレッドがある (${unresolved.map((one) => `${one.ref}: ${String(one.pull.unresolved)} 件`).join("、")})`,
 			);
@@ -681,6 +681,21 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			onset: onset.join("。"),
 			detail: `対応が必要 (${reasons.join(", ")})。${resolve.join("。")}`,
 			marks,
+			...(failing.length === 0 && unresolved.length === 0
+				? {}
+				: {
+						pullRequests: {
+							failingChecks: failing.map((one) => {
+								const ref = one.pull.url ?? one.ref;
+								return one.pull.head === undefined
+									? ref
+									: `${ref} (head ${one.pull.head.slice(0, 7)})`;
+							}),
+							unresolvedThreads: unresolved.map(
+								(one) => one.pull.url ?? one.ref,
+							),
+						},
+					}),
 			...(inFlight === undefined ? {} : { inFlight }),
 		};
 		taskBreaches.set(task.id, breach);

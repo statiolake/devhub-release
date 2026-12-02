@@ -6,8 +6,8 @@
  * a `form` in `Form.tsx`, a `table` in `Table.tsx`, the display components in
  * `Display.tsx`, a `split` here, a `codeView` and a `diffView` in
  * `CodeView.tsx` and `DiffView.tsx` (XT9: the Editor's Monaco, loaded with
- * them, so a right area loads Monaco only once it draws one); the others
- * are later rows' (XT14: `frame`) and say so where they would be.
+ * them, so a right area loads Monaco only once it draws one), a `frame` in
+ * `Frame.tsx` (XT14: a sandboxed iframe): every component.
  *
  * The keys are not this view's: the surface's listener routes them to the
  * page (`ExtensionPage.key`). A click focuses a row; a double-click
@@ -23,7 +23,9 @@ import {
   ProgressView,
   TextView,
 } from "./Display";
+import { ChartView } from "./Chart";
 import { FormView } from "./Form";
+import { FrameView } from "./Frame";
 import { ListRegion } from "./List";
 import "./page.css";
 import { TableView } from "./Table";
@@ -32,12 +34,6 @@ import { EMPTY_FORM } from "./formModel";
 import { childKey, refusedActions, regionKey, type PageState } from "./model";
 import { EMPTY_TABLE } from "./tableModel";
 import type { ExtensionPage } from "./surface";
-
-/** Which row ships each component not drawn here. */
-const LATER: Partial<Record<PageNode["type"], string>> = {
-  chart: "a later row",
-  frame: "XT14",
-};
 
 const CodeView = lazy(() => import("./CodeView"));
 const DiffView = lazy(() => import("./DiffView"));
@@ -205,6 +201,10 @@ function NodeView({
         <ProgressView node={node} />
       ) : node.type === "kbd" ? (
         <KbdView node={node} />
+      ) : node.type === "chart" ? (
+        <ChartView node={node} />
+      ) : node.type === "frame" ? (
+        <FrameView page={page} region={path} node={node} />
       ) : node.type === "codeView" ? (
         <Suspense fallback={null}>
           <CodeView page={page} region={path} node={node} />
@@ -214,9 +214,10 @@ function NodeView({
           <DiffView page={page} region={path} node={node} />
         </Suspense>
       ) : (
+        // A node no component is (the part's tree is not checked).
         <div className="devhub-extension-page-later">
-          A {node.type} is drawn by a later DevHub (
-          {LATER[node.type] ?? "a later row"}).
+          A {String((node as { type?: unknown }).type)} is not a component
+          DevHub draws.
         </div>
       )}
     </div>

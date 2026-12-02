@@ -5,8 +5,8 @@
  *
  * The body is free Markdown with a few named sections
  * (`docs/orchestrator.md`, "Writing an escalation"). Two of them are
- * required of every escalation — each is one question, read cold — and the command line refuses one without them
- * (`tell/service.ts`), so the rule is kept rather than only stated:
+ * required at intake. A reason for involving the leader is enough until
+ * the escalation is released to the person:
  *
  * - **決めてほしいこと** — the one decision or confirmation asked for, and
  *   its options. The board's card shows its first line.
@@ -324,7 +324,7 @@ export function urlsIn(markdown: string): readonly string[] {
 
 /** What a マスターに聞く理由 must name, said in every refusal about it. */
 const REASON_HINT =
-  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push or rewritten history, a merge or release others get, a message sent to someone, money spent), or why it is the person's own (only they know it, only they may; a credential or secret only they have is asked with --secret). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
+  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push, contacting another person, deploying to production, publishing a release, or spending money), or why it is the person's own (only they know it, only they may; a credential or secret only they have is asked with --secret). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
 
 /**
  * What may keep the escalation from standing on its own and the command
@@ -361,6 +361,8 @@ export interface BriefRequest {
   readonly title?: string;
   readonly body: string;
   readonly links: readonly string[];
+  /** The leader can receive escalations that do not need the person. */
+  readonly forLeader?: boolean;
   /** `--review`: the person is asked to review a deliverable. */
   readonly review?: boolean;
   /** `--option`, the quick replies: they must match the options the body gives. */
@@ -387,11 +389,12 @@ export function briefProblems(request: BriefRequest): readonly string[] {
       "the body has no '## 決めてほしいこと' section: the one decision or confirmation asked of the person, as a question, with its options.",
     );
   const reason = sectionText(request.body, REASON_HEADINGS);
-  if (reason === undefined)
+  if (reason === undefined || reason === "")
     problems.push(
-      `the body has no '## マスターに聞く理由' section: ${REASON_HINT}`,
+      `the body has no '## マスターに聞く理由' section: ${request.forLeader === true ? "explain why you need the leader's involvement." : REASON_HINT}`,
     );
   else if (
+    request.forLeader !== true &&
     genericReason(reason) &&
     !(request.review === true && NAMES_REVIEW.test(reason))
   )

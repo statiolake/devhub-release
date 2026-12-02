@@ -27,6 +27,12 @@
  *   with an extension's side tab, its `ui` part in the runner through the
  *   real UI host drawing a side-by-side `diffView` with the Editor's Monaco,
  *   in the Editor's theme, its thread in a view zone in the UI font.
+ * - XT14: a web frame in that side tab, served by a machine part from its
+ *   folder (`frames.serve`) through main's `devhub-frame:` handler: the
+ *   theme's variables, messages both ways, `<CR>` into it and `<Esc><Esc>`
+ *   and `<C-w>` out of it, and no network (a local server never reached by
+ *   its fetch, image, beacon or navigation), no other frame's files, no
+ *   parent document, no WebRTC.
  */
 
 import assert from "node:assert/strict";
@@ -49,6 +55,16 @@ const {
 
 // `main.ts` registers DevHub's page scheme; this test is its own main.
 protocol.registerSchemesAsPrivileged([
+  // XT14's frames (`main.ts` registers both).
+  {
+    scheme: "devhub-frame",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
   {
     scheme: "devhub-app",
     privileges: {
@@ -89,6 +105,12 @@ const { registerShellPageProtocol, SHELL_ORIGIN } = await import(
   new URL("main/shell/shellPageProtocol.js", OUT).href
 );
 const { CHANNELS } = await import(new URL("ipc/contract.js", OUT).href);
+const { installWebFrames } = await import(
+  new URL("main/shell/framesProtocol.js", OUT).href
+);
+const { sendLinksToTheBrowser } = await import(
+  new URL("main/shell/externalLinks.js", OUT).href
+);
 const { EXTENSION_HOST_PORT_MESSAGE } = await import(
   new URL("ipc/extensionHost.js", OUT).href
 );
@@ -283,7 +305,9 @@ export function deactivate() { saved.log.info("deactivated"); }
       },
     });
     const seen = [];
-    rpc.on("ext/notify", ({ member, args }) => seen.push(`${member} ${args[0]}`));
+    rpc.on("ext/notify", ({ member, args }) =>
+      seen.push(`${member} ${args[0]}`),
+    );
     rpc.on("part/exited", ({ stderr }) => seen.push(`exited: ${stderr}`));
     rpc.onClose(() => seen.push("close"));
     const call = (method, ...args) =>
@@ -365,7 +389,9 @@ export function deactivate() { saved.log.info("deactivated"); }
     const hung = await startPart(1_000);
     const other = await startPart(1_000);
     hung.call("hang").catch(() => undefined);
-    await until("the hung part's port closed", () => hung.seen.includes("close"));
+    await until("the hung part's port closed", () =>
+      hung.seen.includes("close"),
+    );
     assert.deepEqual(hung.seen.slice(-2), [
       "exited: was terminated: it did not answer for 1 s",
       "close",
@@ -376,7 +402,10 @@ export function deactivate() { saved.log.info("deactivated"); }
     await until("the throwing part's port closed", () =>
       other.seen.includes("close"),
     );
-    assert.match(other.seen.at(-2), /^exited: was terminated: it threw .*thrown later/u);
+    assert.match(
+      other.seen.at(-2),
+      /^exited: was terminated: it threw .*thrown later/u,
+    );
   });
 
   await test("XT4: a stopped part deactivates and its port closes, with no exit said", async () => {
@@ -929,6 +958,352 @@ exports.activate = (ctx) => ctx.log.info(
       win.destroy();
       hosts.dispose();
       sideRunner.dispose();
+    }
+  });
+
+  await test("XT14: a machine part's served directory in a side tab's web frame: keys in and out, no network", async () => {
+    let reached = 0;
+    const server = createServer((_request, response) => {
+      reached += 1;
+      response.end("reached");
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = server.address().port;
+    const folder = join(scratch, "frame-folder");
+    mkdirSync(join(folder, "vis"), { recursive: true });
+    writeFileSync(join(folder, "secret.txt"), "not served");
+    writeFileSync(
+      join(folder, "vis", "index.html"),
+      `<!doctype html><html><body><p>visualizer</p><script src="app.js"></script></body></html>`,
+    );
+    writeFileSync(join(folder, "vis", "data.bin"), Buffer.alloc(1000, 7));
+    writeFileSync(join(folder, "vis", "add.wasm"), Buffer.from(WASM, "base64"));
+    writeFileSync(
+      join(folder, "vis", "app.js"),
+      `const net = "http://127.0.0.1:${port}";
+let typed = [];
+const outcome = (promise) => promise.then((r) => "status " + r.status, () => "refused");
+window.addEventListener("keydown", (event) => {
+  typed.push(event.key);
+  devhub.post({ typed });
+});
+devhub.onMessage((message) => devhub.post({ got: message }));
+window.addEventListener("load", async () => {
+  let parentDocument;
+  try { parentDocument = typeof parent.document; } catch { parentDocument = "refused"; }
+  const img = new Image();
+  img.src = net + "/image";
+  if (navigator.sendBeacon) navigator.sendBeacon(net + "/beacon", "x");
+  devhub.post({
+    hello: true,
+    accent: getComputedStyle(document.documentElement).getPropertyValue("--devhub-accent").trim(),
+    devhub: Object.keys(devhub).sort(),
+    parentDocument,
+    rtc: typeof RTCPeerConnection,
+    wasm: await WebAssembly.instantiateStreaming(fetch("add.wasm")).then((m) => m.instance.exports.add(2, 3), (e) => String(e)),
+    own: await fetch("data.bin").then((r) => r.arrayBuffer()).then((b) => b.byteLength, (e) => String(e)),
+    outside: await outcome(fetch("../secret.txt")),
+    otherFrame: await outcome(fetch("devhub-frame://00000000-0000-0000-0000-000000000000/index.html")),
+    network: await outcome(fetch(net + "/fetch")),
+  });
+  setTimeout(() => { location.href = net + "/navigation"; }, 200);
+});
+`,
+    );
+    const vis = join(scratch, "vis-extension");
+    mkdirSync(join(vis, "dist"), { recursive: true });
+    writeFileSync(
+      join(vis, "dist", "machine.js"),
+      `exports.activate = (ctx) => {
+  ctx.handle("serve", () => ctx.frames.serve("vis"));
+};
+`,
+    );
+    writeFileSync(
+      join(vis, "dist", "ui.js"),
+      `export function activate(ctx) {
+  ctx.pages.onOpen(async (page) => {
+    const source = await ctx.part("machine").call("serve");
+    const frame = page.frame("vis");
+    frame.onMessage((message) => {
+      ctx.log.info("frame said " + JSON.stringify(message));
+      if (message && message.hello) frame.post({ seed: 7 });
+    });
+    page.render([{ type: "frame", id: "vis", source }]);
+  });
+}
+`,
+    );
+    const visConfig = {
+      repository: "me/vis",
+      manifest: {
+        name: "vis",
+        title: "Visualizer",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["page"],
+        page: { title: "Visualizer", placement: "side" },
+        parts: {
+          ui: { main: "dist/ui.js", capabilities: ["page"], servers: [] },
+          machine: {
+            main: "dist/machine.js",
+            capabilities: [],
+            node: {
+              fs: { read: ["${root}/vis"], write: [] },
+              exec: [],
+              worker: false,
+              net: false,
+            },
+            servers: [],
+          },
+        },
+        secrets: [],
+        settings: {},
+      },
+      tag: "v1",
+      bundled: true,
+      approved: null,
+      grants: [],
+      directory: vis,
+      settings: {},
+    };
+    const visRunner = new UiRunner({
+      open: () => electronRunnerPage(runnerDirectory),
+      now: () => Date.now(),
+      log: (line) => console.log(`# ${line}`),
+    });
+    const local = new LocalRuntime();
+    const hosts = new ExtensionHosts({
+      channel: electronChannel,
+      launchUiHost: electronUiHost,
+      extensions: {
+        config: () => ({ extensions: [visConfig] }),
+        approve: () => Promise.reject(new Error("bundled: nothing to approve")),
+        deliver: () => Promise.resolve(vis),
+        runUi: async (_repository, port) =>
+          visRunner.run(await uiPartStart(visConfig), port),
+        uiHostGone: (reason) => visRunner.endAll(reason),
+      },
+      places: () =>
+        Promise.resolve({
+          info: {
+            id: "w1",
+            label: "w1",
+            folder,
+            machine: { kind: "local" },
+          },
+          machine: local,
+          toolchain: local,
+        }),
+      hostProgram: hostProgramOn(local.id),
+      languageServers: () => Promise.resolve([]),
+      now: () => Date.now(),
+      log: (line) => console.log(`# ${line}`),
+    });
+    // The XT9 test's main is replaced by this one's.
+    for (const channel of [
+      CHANNELS.startSidePages,
+      CHANNELS.startExtensionHosts,
+      "side-test:failure",
+    ]) {
+      ipcMain.removeAllListeners(channel);
+    }
+    ipcMain.removeHandler("side-test:side");
+    const failures = [];
+    ipcMain.on("side-test:failure", (_event, error) => failures.push(error));
+    ipcMain.handle("side-test:side", () => ({
+      workspaceId: "w1",
+      tab: "page:me/vis",
+      pages: [
+        { tab: "page:me/vis", repository: "me/vis", title: "Visualizer" },
+      ],
+      terminal: true,
+      browser: {
+        mode: "secret",
+        holder: "agent",
+        driving: false,
+        connections: 0,
+        tabs: [],
+        url: "",
+        title: "",
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        downloads: [],
+      },
+    }));
+    installWebFrames(() => ({
+      base: "dark",
+      surface: "#111111",
+      chrome: "#222222",
+      canvas: "#000000",
+      ink: "#eeeeee",
+      accent: "#3399ff",
+      accentInk: "#ffffff",
+    }));
+    installExtensionHostIpc(
+      hosts,
+      (channel, listener) => ipcMain.on(channel, listener),
+      () => undefined,
+      () => "w1",
+    );
+    // The Workspace's host, as its Editor page would start it.
+    const editor = testPage();
+    hosts.attachPage("w1", editor);
+    const win = new BrowserWindow({
+      width: 1000,
+      height: 700,
+      show: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        preload: new URL("side-preload.cjs", import.meta.url).pathname,
+      },
+    });
+    // DevHub's pages' own guard: a frame loads its registered token alone.
+    sendLinksToTheBrowser(win.webContents);
+    win.webContents.on("console-message", (event) => {
+      if (event.level === "error") failures.push(event.message);
+    });
+    const page = (js) => win.webContents.executeJavaScript(js);
+    const said = async () => {
+      const ui = editor.peers.get("ui")?.rpc;
+      if (ui === undefined) return [];
+      const { lines } = await ui
+        .request("ext/log", { name: "vis" })
+        .catch(() => ({ lines: [] }));
+      return lines
+        .filter((line) => line.includes("frame said "))
+        .map((line) =>
+          JSON.parse(line.slice(line.indexOf("frame said ") + 11)),
+        );
+    };
+    // Keys as the keyboard gives them: through DevTools' input, which goes
+    // to the focused frame's widget (a web frame is a frame of its own
+    // process; `sendInputEvent` reaches the page's main frame alone).
+    win.webContents.debugger.attach("1.3");
+    const KEYS = {
+      Return: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+      Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+    };
+    const key = async (name, modifiers = []) => {
+      const known = KEYS[name] ?? {
+        key: name,
+        code: `Key${name.toUpperCase()}`,
+        keyCode: name.toUpperCase().charCodeAt(0),
+        ...(modifiers.length === 0 ? { text: name } : {}),
+      };
+      const flags = modifiers.includes("control") ? 2 : 0;
+      const event = {
+        key: known.key,
+        code: known.code,
+        windowsVirtualKeyCode: known.keyCode,
+        modifiers: flags,
+      };
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", {
+        type: known.text === undefined ? "rawKeyDown" : "keyDown",
+        ...event,
+        ...(known.text === undefined ? {} : { text: known.text }),
+      });
+      await win.webContents.debugger.sendCommand("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        ...event,
+      });
+    };
+    const lastTyped = async () =>
+      (await said()).filter((m) => m.typed !== undefined).at(-1)?.typed ?? [];
+    try {
+      await win.loadURL(`${SHELL_ORIGIN}/side.html#w1`);
+      const hello = await until(
+        "the frame's first message",
+        async () => (await said()).find((m) => m.hello),
+        40_000,
+      ).catch(async (error) => {
+        throw new Error(
+          `${String(error)}: ${await page("document.body.innerText")} ${failures.join(" ")}`,
+        );
+      });
+      assert.deepEqual(hello, {
+        hello: true,
+        accent: "#3399ff",
+        devhub: ["onMessage", "post"],
+        parentDocument: "refused",
+        rtc: "undefined",
+        wasm: 5,
+        own: 1000,
+        outside: "status 404",
+        otherFrame: "refused",
+        network: "refused",
+      });
+      // The part's `frame.post`, answered by the frame.
+      await until("the seed back", async () =>
+        (await said()).some((m) => m.got?.seed === 7),
+      );
+      // The navigation (after 200 ms) was refused: the frame is still there.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(
+        await page(
+          `document.querySelector(".side-page iframe")?.src.startsWith("devhub-frame://")`,
+        ),
+        true,
+      );
+
+      // `<CR>` on the frame's region gives it the keys.
+      await until("the tab has the keys", () =>
+        page(`document.activeElement?.classList.contains("side-page")`),
+      );
+      await key("Return");
+      await until("the frame has the keys", () =>
+        page(`document.activeElement?.tagName === "IFRAME"`),
+      );
+      await key("a");
+      await key("b");
+      await until(
+        "typed in the frame",
+        async () => (await lastTyped()).join(",") === "a,b",
+        5_000,
+      ).catch(async (error) => {
+        throw new Error(
+          `${String(error)}: ${JSON.stringify(await said())} ${failures.join(" ")}`,
+        );
+      });
+      // `<Esc><Esc>`: the first is the frame's, the second gives the keys back.
+      await key("Escape");
+      await key("Escape");
+      await until("the tab has the keys again", () =>
+        page(`document.activeElement?.classList.contains("side-page")`),
+      );
+      await key("c");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.deepEqual(await lastTyped(), ["a", "b", "Escape"]);
+      // In again, and `<C-w>` out: the frame never sees it.
+      await key("Return");
+      await until("the frame has the keys again", () =>
+        page(`document.activeElement?.tagName === "IFRAME"`),
+      );
+      await key("d");
+      await key("w", ["control"]);
+      await until("the tab has the keys after <C-w>", () =>
+        page(`document.activeElement?.classList.contains("side-page")`),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.deepEqual(await lastTyped(), ["a", "b", "Escape", "d"]);
+
+      assert.equal(reached, 0, "the frame reached the network");
+      assert.deepEqual(
+        failures.filter(
+          (one) =>
+            !/Content Security Policy|ERR_|Failed to load|Not allowed to load/u.test(
+              one,
+            ),
+        ),
+        [],
+      );
+    } finally {
+      win.destroy();
+      hosts.dispose();
+      visRunner.dispose();
+      server.close();
     }
   });
 

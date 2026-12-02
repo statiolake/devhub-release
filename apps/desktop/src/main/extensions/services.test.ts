@@ -33,8 +33,12 @@ function make(
 			toMachine: (p: string) => p.replace("/workspace", "/Users/me/app"),
 		},
 	} as unknown as ToolchainRuntime;
+	const machine = {
+		readTextFile: (p: string) => Promise.resolve(`on disk: ${p}`),
+	} as unknown as ToolchainRuntime;
 	const sent: string[] = [];
 	const opens: unknown[] = [];
+	const attached: unknown[] = [];
 	const kept = new Map<string, string>();
 	const ports: ExtensionServicesPorts = {
 		secrets: new ExtensionSecrets({
@@ -52,12 +56,12 @@ function make(
 		sendToAgent: (agent, text) => {
 			sent.push(`${agent}:${text}`);
 		},
-		openInEditor: (workspace, path, at, reveal) => {
-			opens.push([workspace, path, at, reveal]);
+		openInEditor: (workspace, path, at, reveal, split) => {
+			opens.push([workspace, path, at, reveal, ...(split ? [split] : [])]);
 			return Promise.resolve();
 		},
 		workspaces: () => [info, { ...info, id: "w2", folder: "/elsewhere" }],
-		places: () => Promise.resolve({ info, toolchain }),
+		places: () => Promise.resolve({ info, machine, toolchain }),
 		theme: () => undefined,
 		nameOf: () => "Sample",
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
@@ -70,6 +74,10 @@ function make(
 		},
 		runTerminal: (w, argv, o) => {
 			terminals.push([w, argv, o]);
+			return Promise.resolve();
+		},
+		attachContainer: (w, ref) => {
+			attached.push([w, ref]);
 			return Promise.resolve();
 		},
 		...over,
@@ -88,7 +96,7 @@ function make(
 			member,
 			args: args as never,
 		});
-	return { ports, call, kept, sent, opens, said, opened, terminals };
+	return { ports, call, attached, kept, sent, opens, said, opened, terminals };
 }
 
 describe("main's services (XT10)", () => {
@@ -182,6 +190,32 @@ describe("main's services (XT10)", () => {
 		);
 	});
 
+	it("attaches a container by name, Compose service or dev container, and refuses the rest", async () => {
+		const { call, attached } = make();
+		await call("workspace.attachContainer", [
+			"w1",
+			{ by: "name", name: "web" },
+		]);
+		await call("workspace.attachContainer", [
+			"w1",
+			{ by: "compose", project: "app", service: "db" },
+		]);
+		expect(attached).toEqual([
+			["w1", { by: "name", name: "web" }],
+			["w1", { by: "compose", project: "app", service: "db" }],
+		]);
+		await expect(
+			call("workspace.attachContainer", ["w1", { by: "image" }]),
+		).rejects.toThrow(/named by/u);
+		await expect(
+			call("workspace.attachContainer", [
+				"w1",
+				{ by: "name", name: "web" },
+				"/x",
+			]),
+		).rejects.toThrow(/not supported/u);
+	});
+
 	it("keeps storage per extension and, per Workspace, by folder on its machine", async () => {
 		const { call } = make();
 		await call("storage.set", ["k", { a: 1 }]);
@@ -250,7 +284,7 @@ describe("main's services (XT10)", () => {
 		expect(sent).toHaveLength(1);
 	});
 
-	it("opens in the Editor at a position, a toolchain file by its machine path, and refuses a split", async () => {
+	it("opens in the Editor at a position, a toolchain file by its machine path, and in a split", async () => {
 		const { call, opens } = make();
 		await call("workspace.editor.open", [
 			"w1",
@@ -266,8 +300,38 @@ describe("main's services (XT10)", () => {
 			"toolchain",
 		);
 		expect(opens[1]).toEqual(["w1", "/Users/me/app/b.rs", undefined, false]);
+		await call("workspace.editor.open", ["w1", "/a", { split: "vertical" }]);
+		expect(opens[2]).toEqual(["w1", "/a", undefined, false, "vertical"]);
 		await expect(
-			call("workspace.editor.open", ["w1", "/a", { split: "vertical" }]),
-		).rejects.toThrow(/split/u);
+			call("workspace.editor.open", ["w1", "/a", { split: "diagonal" }]),
+		).rejects.toThrow(/split must be/u);
+	});
+
+	it("reads a file with no buffer from the machine's disk, a toolchain's by its machine path (XT15)", async () => {
+		const { call } = make();
+		expect(
+			await call(
+				"workspace.editor.read",
+				["w1", "/workspace/a.rs"],
+				"toolchain",
+			),
+		).toEqual({ text: "on disk: /Users/me/app/a.rs" });
+		expect(
+			await call("workspace.editor.read", ["w1", "/Users/me/app/b.rs"]),
+		).toEqual({ text: "on disk: /Users/me/app/b.rs" });
+		await expect(
+			call("workspace.editor.read", ["w1", "/etc/passwd"]),
+		).rejects.toThrow("not in the Workspace's folder");
+	});
+
+	it("names a toolchain's paths in the other place, null for one not under a mount (XT15)", async () => {
+		const { ports } = make();
+		const services = new ExtensionServices(ports);
+		expect(
+			await services.paths("w1", ["/Users/me/app/a.rs", "/etc/x"], "place"),
+		).toEqual(["/workspace/a.rs", null]);
+		expect(await services.paths("w1", ["/workspace/b.rs"], "machine")).toEqual([
+			"/Users/me/app/b.rs",
+		]);
 	});
 });

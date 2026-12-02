@@ -11,7 +11,7 @@
  * are unchanged, so the App Shell components are the same components.
  */
 
-import type { ExtensionCommandWire } from "./extensionBroker.js";
+import type { EditorCommandWire } from "./extensionBroker.js";
 import type {
 	ReviewComment,
 	ReviewFile,
@@ -877,6 +877,16 @@ export interface GateWire {
 		readonly lastNote?: string;
 		readonly nextAt?: number;
 	};
+}
+
+/**
+ * Where a link about something opens (`openLink`): the Workspace whose
+ * browser it opens in — one fact — and the Agent to show beside it when
+ * that Agent is open there (else the Workspace's own, `docs/browser.md`).
+ */
+export interface LinkTarget {
+	readonly workspaceId: string;
+	readonly agentId?: string;
 }
 
 /** An agent bound to a task, as the board names it. */
@@ -2259,11 +2269,11 @@ export interface SidebarBridge
 	 */
 	attachContainer(workspaceId: string): Promise<void>;
 	/**
-	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
 	 */
-	openLink(url: string, agentId?: string): Promise<void>;
+	openLink(url: string, target?: LinkTarget): Promise<void>;
 	/** The sidebar's width under the pointer while a drag lasts; `null` ends it. */
 	previewLayout(preview: LayoutPreviewWire): Promise<void>;
 	/**
@@ -2439,11 +2449,11 @@ export interface AgentsBridge
 	/** Main asks for the top lightbox to close: a Back or a Forward came. */
 	onCloseLightbox(listener: () => void): () => void;
 	/**
-	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
 	 */
-	openLink(url: string, agentId?: string): Promise<void>;
+	openLink(url: string, target?: LinkTarget): Promise<void>;
 	/**
 	 * Put text on the Mac's clipboard.
 	 *
@@ -2520,11 +2530,11 @@ export interface AgentsBridge
  */
 export interface TerminalSurfaceBridge {
 	/**
-	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
 	 */
-	openLink(url: string, agentId?: string): Promise<void>;
+	openLink(url: string, target?: LinkTarget): Promise<void>;
 	writeClipboard(text: string): Promise<void>;
 	readonly terminal: DevhubTerminalApi;
 }
@@ -2694,11 +2704,11 @@ export interface TooltipBridge extends PageBridge {
 	 * it is a click that reports nothing.
 	 */
 	/**
-	 * A link clicked: a web page in a Workspace's own browser — `agentId`'s,
+	 * A link clicked: a web page in a Workspace's own browser — `target`'s,
 	 * else the page's, else the selected one's — and anything else, or with
 	 * no Workspace to show it, in the system's handler (`docs/browser.md`).
 	 */
-	openLink(url: string, agentId?: string): Promise<void>;
+	openLink(url: string, target?: LinkTarget): Promise<void>;
 	/**
 	 * Put a path on the clipboard: the box's copy buttons, beside a row's
 	 * folder and the checkout a worktree was cut from. Through main, the way
@@ -3238,6 +3248,35 @@ export interface SideBridge extends PageBridge {
 	onEditorTheme(listener: (theme: EditorThemeWire) => void): () => void;
 	/** A view's `<D-c>` (XT9): main's clipboard, as the Editor page's. */
 	writeClipboard(text: string): Promise<void>;
+	/** An extension page's web frames (XT14). */
+	readonly frames: WebFramesBridge;
+}
+
+/** Main asks a page for a file of one of its web frames (XT14). */
+export interface WebFrameReadWire {
+	readonly id: number;
+	/** The frame's token: the host of its `devhub-frame://` URL. */
+	readonly token: string;
+	/** Under the frame's directory, decoded. */
+	readonly path: string;
+}
+
+/** The page's answer: the bytes, or why there are none. */
+export type WebFrameAnswerWire =
+	| { readonly id: number; readonly bytes: Uint8Array }
+	| { readonly id: number; readonly error: string };
+
+/**
+ * A page's web frames (XT14, `main/shell/framesProtocol.ts`): a frame's
+ * token is registered before its iframe loads (main serves
+ * `devhub-frame://<token>/` only to the page that registered it), and main
+ * asks the page for each file the frame loads.
+ */
+export interface WebFramesBridge {
+	register(token: string): Promise<void>;
+	unregister(token: string): void;
+	onRead(listener: (request: WebFrameReadWire) => void): () => void;
+	answer(answer: WebFrameAnswerWire): void;
 }
 
 /**
@@ -3252,8 +3291,8 @@ export interface EditorStartWire {
 	readonly session?: string;
 	/** `[editor.options]`: the options to start with, by name (the page checks them). */
 	readonly options: Readonly<Record<string, boolean | number | string>>;
-	/** The enabled extensions' ex commands (XT5): one `:Name` each, defined at start. */
-	readonly commands: readonly ExtensionCommandWire[];
+	/** The enabled Editor extensions' ex commands (XT5, decision 15): one `:Name` each, defined at start. */
+	readonly commands: readonly EditorCommandWire[];
 	/** Hot exit (`main/editorHost/hotExit.ts`): the modified buffers kept for this Workspace. */
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
 	/** The file tree as this Workspace last had it (`main/editorHost/session.ts`). */
@@ -3391,13 +3430,19 @@ export interface EditorFileChangeWire {
 }
 
 /**
- * `toggle_page:<owner/repo>` of an Editor extension (decision 13): show its
- * page's split, or, with `toggle`, hide it when it is on screen.
+ * `show_page:<owner/repo>` of an Editor extension (decision 13): show its
+ * page's split. It never hides it: hiding is the right area's toggle.
  */
-export interface EditorTogglePageWire {
+export interface EditorShowPageWire {
 	readonly extension: string;
 	readonly title: string;
-	readonly mode: "show" | "toggle";
+}
+
+/** An extension's `info` or `log` for the Editor to show (the palette, decision 15). */
+export interface EditorShowExtensionWire {
+	/** Its `owner/repo`. */
+	readonly extension: string;
+	readonly what: "info" | "log";
 }
 
 /**
@@ -3411,6 +3456,8 @@ export interface EditorOpenWire {
 	readonly line?: number;
 	readonly column?: number;
 	readonly wait: boolean;
+	/** An extension's `editor.open` (XT15): a new window as `:sp`, `:vs` or `:tabe` makes it. */
+	readonly split?: "horizontal" | "vertical" | "tab";
 }
 
 /** What the page takes once it is ready: the opens held for it, and the files still waited on. */
@@ -3506,6 +3553,8 @@ export type EditorSearchEventWire =
 	  };
 
 export interface EditorBridge extends PageBridge {
+	/** An extension page's web frames (XT14). */
+	readonly frames: WebFramesBridge;
 	getEditorStart(): Promise<EditorStartWire>;
 	/** Keep the session (debounced and written by main). */
 	saveEditorSession(session: string): void;
@@ -3578,8 +3627,11 @@ export interface EditorBridge extends PageBridge {
 	discardEditorBackup(number: number): void;
 	/** Main asks for what the page has not sent yet (quitting): send it, then `editorFlushed`. */
 	onEditorFlush(listener: () => void): () => void;
-	/** `toggle_page` for an Editor extension's page (decision 13). */
-	onEditorTogglePage(listener: (toggle: EditorTogglePageWire) => void): void;
+	/** `show_page` for an Editor extension's page (decision 13). */
+	onEditorShowPage(listener: (toggle: EditorShowPageWire) => void): void;
+	onEditorShowExtension(
+		listener: (show: EditorShowExtensionWire) => void,
+	): void;
 	editorFlushed(): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
 	listEditorDirectory(path: string): Promise<EditorListingWire>;
@@ -3617,6 +3669,11 @@ export interface EditorBridge extends PageBridge {
 }
 
 export const CHANNELS = {
+	/** An extension page's web frames (XT14, `WebFramesBridge`). */
+	frameRegister: "devhub:frame:register",
+	frameUnregister: "devhub:frame:unregister",
+	frameRead: "devhub:frame:read",
+	frameAnswer: "devhub:frame:answer",
 	getSnapshot: "devhub:get-snapshot",
 	getAppearance: "devhub:get-appearance",
 	getWindowTitle: "devhub:get-window-title",
@@ -3789,7 +3846,8 @@ export const CHANNELS = {
 	backupEditorBuffer: "devhub:editor:backup-buffer",
 	discardEditorBackup: "devhub:editor:discard-backup",
 	flushEditor: "devhub:editor:flush",
-	editorTogglePage: "devhub:editor:toggle-page",
+	editorShowPage: "devhub:editor:show-page",
+	editorShowExtension: "devhub:editor:show-extension",
 	editorFlushed: "devhub:editor:flushed",
 	listEditorDirectory: "devhub:editor:list-directory",
 	createEditorPath: "devhub:editor:create-path",

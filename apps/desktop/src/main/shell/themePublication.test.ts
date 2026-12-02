@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
@@ -70,6 +70,27 @@ describe("publishing the theme", () => {
 		await publication.flush();
 		expect(told).toEqual(["B"]);
 		expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ name: "B" });
+	});
+
+	it("rewrites the one file in place on every change, whole, leaving nothing beside it", async () => {
+		const file = join(root, "state", "theme.json");
+		const publication = new ThemePublication({ file, debounceMs: 0 });
+		publication.publish(theme("Nord"));
+		for (const [name, kind] of [
+			["Latte", "light"],
+			["Mocha", "dark"],
+		] as const) {
+			publication.publish(theme(name, kind));
+			await publication.flush();
+			// Always a complete object at the one path a program was told.
+			expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+				version: 2,
+				name,
+				kind,
+			});
+			expect(readdirSync(join(root, "state"))).toEqual(["theme.json"]);
+		}
+		publication.dispose();
 	});
 
 	it("goes on telling the others when one sink fails", async () => {

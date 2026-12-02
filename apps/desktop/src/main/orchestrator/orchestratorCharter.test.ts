@@ -100,7 +100,8 @@ describe("the charter, by role", () => {
 				"**エスカレーションはメンバーが上げる**",
 				"**情報が足りず判断できない** → escalation return",
 				"**自分で調べない**",
-				"**情報は揃い自分の推奨もあるが、自分が決めてよいか迷う**",
+				"**マスターの判断が必要で、本文だけで判断できる**",
+				"他人への連絡や本番反映",
 				"レビューを「完了」と受け入れること",
 				"DevHub が起票したルールのもの (5) は、状況を解消してから答えて閉じる",
 				"既定の選択肢「リトライ」",
@@ -123,7 +124,7 @@ describe("the charter, by role", () => {
 		expect(charterFor("fork")).toContain(
 			"マスターの答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる",
 		);
-		expect(charterFor("fork")).toContain("エージェントが止まったら理由を読み");
+		expect(charterFor("fork")).toContain("担当がいない作業は");
 	});
 
 	it("asks of every gate whether it is still right, in the gates and in the plan review", () => {
@@ -166,7 +167,7 @@ describe("the charter, by role", () => {
 				"取り消せない・壊す・外に届く判断",
 				"DevHub が起票するエスカレーション",
 				"前回の処理で何も起動・キューイングされなかった",
-				"[task.needs_handling[not_blocked]]",
+				"DevHub は対応できる担当に直接",
 				"--rev",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({

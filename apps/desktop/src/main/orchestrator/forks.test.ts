@@ -1,5 +1,5 @@
 import { SAVING_FORK_CAP } from "./mode.js";
-import { ANSWER_SPREAD, promptedWords } from "./events.js";
+import { ANSWER_SPREAD } from "./events.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { guiAgentCli } from "../agent/conversation/hostCommand.js";
@@ -1128,233 +1128,7 @@ describe("the service with forks", () => {
 			`!${String(one.id)} 「承認する」\n${ANSWER_SPREAD}`,
 		]);
 	});
-	describe("a state still holding when its fork's turn ended", () => {
-		/** A task nobody is on: task.idle, forked. */
-		async function unowned(more: Parameters<typeof world>[0] = {}) {
-			const run = world({ invariant: true, ...more });
-			run.service.assign(ORCH);
-			run.service.observe();
-			const task = run.service.newTask({ title: "移行" });
-			run.clock.now += 61_000;
-			run.service.observe();
-			run.service.events.flush();
-			await tick();
-			expect(run.started.map((one) => one.label)).toEqual([
-				`%${String(task.id)} [task.needs_handling] の対応`,
-			]);
-			return { run, task };
-		}
-		const followUps = (run: ReturnType<typeof world>, id = "fork-1") =>
-			run.to.filter(([agent, text]) => agent === id && text.includes("追跡"));
-
-		const labels = (run: ReturnType<typeof world>) =>
-			run.started.map((one) => one.label);
-		// No clock moves: full sends the retry the moment it is queued.
-		const settleAll = async (run: ReturnType<typeof world>) => {
-			await tick();
-			run.service.observe();
-			run.service.events.flush();
-			await tick();
-		};
-
-		it("re-queues task.needs_handling exactly once, at once, for a fresh handler, with no follow-up in the spent one", async () => {
-			const { run, task } = await unowned();
-			await run.turn("fork-1");
-			await settleAll(run);
-			expect(followUps(run)).toHaveLength(0);
-			expect(run.service.isFork("fork-1")).toBe(false);
-			const label = `%${String(task.id)} [task.needs_handling] の対応`;
-			expect(labels(run)).toEqual([label, label]);
-		});
-
-		it("raises a rule-based escalation after a second fruitless pass, then sends nothing more", async () => {
-			const { run, task } = await unowned();
-			await run.turn("fork-1");
-			await settleAll(run);
-			// The second look asks why nothing moved, to recover or escalate.
-			expect(run.started[1]!.text).toContain(promptedWords());
-			await run.turn("fork-2");
-			await settleAll(run);
-			const raised = run.service
-				.escalations()
-				.filter((one) => one.byDevhub === true);
-			// One escalation, in the one shape: the problem, the transcript, リトライ.
-			expect(raised.map((one) => one.rule)).toEqual([
-				`devhub-bug neglected %${String(task.id)}`,
-			]);
-			const retry = raised[0]!;
-			expect(retry).toMatchObject({
-				taskId: task.id,
-				recommendation: { option: "リトライ", reversible: true },
-				question: { options: ["リトライ"] },
-			});
-			expect(retry.question.markdown).toMatch(/^## 問題\n/u);
-			expect(retry.title).toContain("放置のまま");
-			for (let pass = 0; pass < 5; pass++) await settleAll(run);
-			expect(labels(run)).toHaveLength(2);
-			expect(run.service.taskStates().get(task.id)).toEqual({ kind: "answer" });
-			run.clock.now += 31 * 60_000;
-			await settleAll(run);
-			expect(
-				labels(run).filter((one) => one.includes("task.needs_handling")),
-			).toHaveLength(2);
-			// DevHub never closes it.
-			expect(run.service.escalation(retry.id)?.withdrawn).toBeUndefined();
-		});
-
-		it("starts over at 未見 once the person answers リトライする", async () => {
-			const { run } = await unowned();
-			await run.turn("fork-1");
-			await settleAll(run);
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(2);
-			for (const one of run.service
-				.escalations()
-				.filter((esc) => esc.byDevhub === true))
-				if (run.service.escalation(one.id) !== undefined)
-					run.service.withdraw(one.id, "リトライする");
-			await settleAll(run);
-			// 未見: a plain line again, then the prompted one.
-			expect(labels(run)).toHaveLength(3);
-			expect(run.started[2]!.text).not.toContain(promptedWords());
-			await run.turn("fork-3");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(4);
-			expect(run.started[3]!.text).toContain(promptedWords());
-		});
-
-		it("climbs the same ladder while off: the line held, never dropped, never looped", async () => {
-			const { run, task } = await unowned();
-			run.service.setMode("off");
-			await run.turn("fork-1");
-			await settleAll(run);
-			// Held in the queue: 確認待ち N, not 放置.
-			expect(run.service.taskStates().get(task.id)?.kind).toBe("pending");
-			expect(labels(run)).toHaveLength(1);
-		});
-
-		const neglectedOf = (run: ReturnType<typeof world>) =>
-			run.service
-				.escalations()
-				.find((one) => one.rule?.startsWith("devhub-bug neglected"));
-
-		it("attaches the transcript of the task's last leader, just before", async () => {
-			const read: string[] = [];
-			const { run } = await unowned({
-				transcript: (agentId) => {
-					read.push(agentId);
-					return Promise.resolve(`${agentId} が読んだだけ`);
-				},
-			});
-			await run.turn("fork-1");
-			await settleAll(run);
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(read).toEqual(["fork-2"]);
-			const raised = run.service.escalation(neglectedOf(run)!.id)!;
-			expect(raised.question.markdown).toContain("## 直前のトランスクリプト");
-			expect(raised.question.markdown).toContain("fork-2 が読んだだけ");
-		});
-
-		it("says so when the transcript cannot be read", async () => {
-			const { run } = await unowned({
-				transcript: () => Promise.reject(new Error("conversation gone")),
-			});
-			await run.turn("fork-1");
-			await settleAll(run);
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(
-				run.service.escalation(neglectedOf(run)!.id)!.question.markdown,
-			).toContain("のトランスクリプトを読めなかった: conversation gone");
-		});
-
-		it("runs the task's state again on リトライ", async () => {
-			const { run } = await unowned();
-			await run.turn("fork-1");
-			await settleAll(run);
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(2);
-			await run.service.answer(neglectedOf(run)!.id, "リトライ");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(3);
-		});
-
-		it("climbs the same ladder in saving: a look, a prompted look, then the escalations", async () => {
-			const { run, task } = await unowned({ mode: "saving" });
-			await run.turn("fork-1");
-			await settleAll(run);
-			// No interval in saving: the prompted look goes at once, as in full.
-			expect(run.started[1]!.text).toContain(promptedWords());
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(run.service.taskStates().get(task.id)).toEqual({ kind: "answer" });
-			expect(labels(run)).toHaveLength(2);
-		});
-
-		// task 73's acceptance: mode off + one pinned task is driven on.
-		it("(1) off + a pin: the sweep queues the pinned task and it goes out, the rest held", async () => {
-			const { run, task } = await unowned();
-			run.service.setMode("off");
-			run.service.setPinned(task.id, true);
-			const other = run.service.newTask({ title: "ほか" });
-			await run.turn("fork-1");
-			await settleAll(run);
-			// The pinned one: looked at again, at once, in off.
-			expect(labels(run)).toHaveLength(2);
-			expect(run.started[1]!.text).toContain(promptedWords());
-			// The other: in the queue, held (確認待ち N), never 放置.
-			expect(run.service.taskStates().get(other.id)?.kind).toBe("pending");
-		});
-
-		it("(2) a handler that only writes a memo still leaves the task queued again: no fingerprint, no #said stops it", async () => {
-			const { run, task } = await unowned();
-			run.service.setMode("off");
-			run.service.setPinned(task.id, true);
-			// The first handler retitles it, and ends.
-			run.service.editTask(task.id, { title: "読んだ" });
-			await run.turn("fork-1");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(2);
-			expect(run.started[1]!.text).toContain(promptedWords());
-			// The second does the same: the ladder ends in escalations, not silence.
-			run.service.editTask(task.id, { title: "また読んだ" });
-			await run.turn("fork-2");
-			await settleAll(run);
-			expect(run.service.taskStates().get(task.id)?.kind).toBe("answer");
-			// リトライする: back in the queue again.
-			for (const one of run.service
-				.escalations()
-				.filter((esc) => esc.byDevhub === true))
-				if (run.service.escalation(one.id) !== undefined)
-					run.service.withdraw(one.id, "リトライする");
-			await settleAll(run);
-			expect(labels(run)).toHaveLength(3);
-		});
-
-		it("gets none once the state cleared", async () => {
-			const { run, task } = await unowned();
-			run.service.completeTask(task.id, "不要");
-			await run.turn("fork-1");
-			expect(followUps(run)).toEqual([]);
-		});
-
-		it("gets none when something moved it meanwhile — the fork, or the person", async () => {
-			const { run, task } = await unowned();
-			run.service.editTask(task.id, { title: "マスターが書いた" });
-			await run.turn("fork-1");
-			expect(followUps(run)).toEqual([]);
-		});
-
-		it("gets none while off", async () => {
-			const { run } = await unowned();
-			run.service.setMode("off");
-			await run.turn("fork-1");
-			expect(followUps(run)).toEqual([]);
-		});
-
+	describe("external gate checks", () => {
 		it("gets none for a gate.check answered with task gate wait", async () => {
 			const run = world({ invariant: true });
 			run.service.assign(ORCH);
@@ -1376,7 +1150,9 @@ describe("the service with forks", () => {
 			const id = `fork-${String(at + 1)}`;
 			run.service.waitGate(gate.id, "Slack: まだ返事なし");
 			await run.turn(id);
-			expect(followUps(run, id)).toEqual([]);
+			expect(
+				run.to.filter(([agent, text]) => agent === id && text.includes("追跡")),
+			).toEqual([]);
 		});
 	});
 	describe("an escalation's cause, recorded by DevHub", () => {
@@ -1393,18 +1169,18 @@ describe("the service with forks", () => {
 				...(raisedBy === undefined ? {} : { raisedBy }),
 			});
 
-		it("records the delivery the fork that raised it was handling, and its follow-up", async () => {
-			const run = world({ invariant: true });
+		it("records the delivery the fork that raised it was handling", async () => {
+			const run = world();
 			run.service.assign(ORCH);
-			run.service.observe();
 			const task = run.service.newTask({ title: "移行" });
-			run.clock.now += 61_000;
-			run.service.observe();
-			run.service.events.flush();
+			run.service.events.dispatch({
+				type: "human.instruction",
+				task,
+				text: "移行を進めて",
+			});
 			await tick();
-			expect(ask(run, task.id, "fork-1").cause).toEqual({
-				kinds: ["task.needs_handling"],
-				words: `task.needs_handling %${String(task.id)}`,
+			expect(ask(run, task.id, "fork-1").cause).toMatchObject({
+				kinds: ["human.instruction"],
 				fork: "fork-1",
 			});
 		});

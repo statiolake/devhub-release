@@ -125,6 +125,16 @@ export interface PageHostsOptions {
   ui(rpc: RpcPeer): void;
   /** What a server asks of the client, carried out by the page (LS1). */
   readonly servers: PageServerPorts;
+  /**
+   * Buffer `doc` changed, now at `version` (`editor.onDidChange`, XT15):
+   * every change with its range, a whole text's the old text's extent.
+   */
+  documentChanged?(
+    doc: number,
+    file: DocFile,
+    version: number,
+    changes: readonly Required<DocTextChange>[],
+  ): void;
 }
 
 /** A server's messages and requests to the client, as the page carries them out. */
@@ -384,9 +394,10 @@ export class PageHosts {
         this.#openWherever(tracked);
         opened = true;
       } else if (tracked.doc.source !== doc.source) {
+        const before = endOf(tracked.doc.source.getValue());
         tracked.doc = doc;
         this.#follow(tracked);
-        this.#changed(tracked, [{ text: doc.source.getValue() }]);
+        this.#changed(tracked, [{ text: doc.source.getValue() }], before);
       }
     }
     if (opened) this.#reconnectIfDropped();
@@ -713,7 +724,8 @@ export class PageHosts {
       if (change.eol !== tracked.eol) {
         // The line ends changed (`:set ff`): every line did.
         tracked.eol = change.eol;
-        this.#changed(tracked, [{ text: source.getValue() }]);
+        const all = source.getValue();
+        this.#changed(tracked, [{ text: all }], endOf(all));
         return;
       }
       this.#changed(
@@ -723,8 +735,27 @@ export class PageHosts {
     });
   }
 
-  #changed(tracked: Tracked, changes: readonly DocTextChange[]): void {
+  /** `before`: the end of the text a whole-text change replaces. */
+  #changed(
+    tracked: Tracked,
+    changes: readonly DocTextChange[],
+    before?: { readonly lineNumber: number; readonly column: number },
+  ): void {
     tracked.version += 1;
+    this.#options.documentChanged?.(
+      tracked.doc.doc,
+      tracked.doc.file,
+      tracked.version,
+      changes.map((one) => ({
+        text: one.text,
+        range: one.range ?? {
+          startLineNumber: 1,
+          startColumn: 1,
+          endLineNumber: before?.lineNumber ?? 1,
+          endColumn: before?.column ?? 1,
+        },
+      })),
+    );
     for (const connection of this.#connections.values()) {
       const id = connection.open.get(tracked.doc.doc);
       if (id === undefined) continue;
@@ -851,4 +882,16 @@ function progressText(progress: LspProgress): string {
       ? ""
       : ` ${String(Math.round(progress.percentage))}%`,
   ].join("");
+}
+
+/** The position after the last character of `text`. */
+function endOf(text: string): {
+  readonly lineNumber: number;
+  readonly column: number;
+} {
+  const lines = text.split(/\r\n|\n/u);
+  return {
+    lineNumber: lines.length,
+    column: (lines[lines.length - 1]?.length ?? 0) + 1,
+  };
 }

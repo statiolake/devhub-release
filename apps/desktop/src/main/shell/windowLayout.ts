@@ -580,6 +580,9 @@ export function terminalPlacement(
 ): SidePlacement | undefined {
 	const extent = terminalExtent(windowSize, state);
 	if (extent === undefined || state.side === undefined) return undefined;
+	if (state.surface.kind === "editor") {
+		return { content: extent, terminal: extent, seam: { ...extent, width: 0 } };
+	}
 	return (terminalStacked(state) ? placeSideBelow : placeSide)(
 		extent,
 		state.side.share,
@@ -597,7 +600,8 @@ export function terminalExtent(
 	state: LayoutState,
 ): LayoutRect | undefined {
 	if (state.side === undefined) return undefined;
-	if (state.surface.kind === "agent") return surfaceRect(windowSize, state);
+	if (state.surface.kind === "agent" || state.surface.kind === "editor")
+		return surfaceRect(windowSize, state);
 	return undefined;
 }
 
@@ -628,7 +632,9 @@ export function terminalSeam(
 	windowSize: LayoutSize,
 	state: LayoutState,
 ): LayoutRect | undefined {
-	return terminalPlacement(windowSize, state)?.seam;
+	return state.surface.kind === "editor"
+		? undefined
+		: terminalPlacement(windowSize, state)?.seam;
 }
 
 /**
@@ -1154,7 +1160,11 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 			visible: false,
 		});
 	}
-	if (onScreenTerminalKey !== undefined && boardKey === undefined) {
+	if (
+		onScreenTerminalKey !== undefined &&
+		boardKey === undefined &&
+		placement === undefined
+	) {
 		children.push({
 			identity: { kind: "workspaceTerminal", editorKey: onScreenTerminalKey },
 			rect: editorRect,

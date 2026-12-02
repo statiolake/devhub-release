@@ -57,7 +57,7 @@ function manifest(): ExtensionManifest {
       version: "1.0.0",
       apiVersion: 1,
       activation: ["command"],
-      command: { ex: "Sample", part: "machine", palette: [] },
+      command: { part: "machine", palette: [] },
       parts: {
         machine: {
           main: "dist/machine.js",
@@ -259,29 +259,105 @@ describe("the broker", () => {
     ).resolves.toBe("the clipboard");
   });
 
-  it("refuses a member no row has built yet, naming the row", async () => {
-    const { host, page } = setup(extension());
-    const { rpc } = host("w1", {
+  it("serves workspaces.attach to a local part by approval and to a remote one only by a grant", async () => {
+    const attaching = JSON.parse(
+      JSON.stringify(manifest()),
+    ) as ExtensionManifest & {
+      parts: { machine: { capabilities: string[] } };
+    };
+    attaching.parts.machine.capabilities.push("workspaces.attach");
+    const approved = {
+      machine: ["clipboard.read", "ui.notify", "workspaces.attach"],
+    } as const;
+    const attach = (
+      rpc: ReturnType<typeof setup>["host"] extends (...a: never[]) => infer H
+        ? H extends { rpc: infer R }
+          ? R
+          : never
+        : never,
+    ) =>
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "machine",
+        member: "workspace.attachContainer",
+        args: ["w1", { by: "name", name: "web" }],
+      });
+    // A local part: granted at approval, the fake part's service answers.
+    const local = setup(
+      extension({ bundled: true, manifest: attaching, approved }),
+    );
+    const attached: unknown[] = [];
+    local.broker.serve("workspace.attachContainer", (caller, args) => {
+      attached.push([caller.role, args]);
+      return null;
+    });
+    const here = local.host("w1", {
       machine: { kind: "local" },
       container: false,
     });
+    await local.page("w1").request("ext/activate", { event: "command" });
+    await expect(attach(here.rpc)).resolves.toBeNull();
+    expect(attached).toEqual([
+      ["machine", ["w1", { by: "name", name: "web" }]],
+    ]);
+
+    // A remote part: refused without the host's grant, served with it.
+    const far = setup(extension({ manifest: attaching, approved }));
+    far.broker.serve("workspace.attachContainer", () => null);
+    const there = far.host("w1", remote);
+    await far.page("w1").request("ext/activate", { event: "command" });
+    await expect(attach(there.rpc)).rejects.toMatchObject({
+      code: RPC_ERRORS.permission,
+      data: {
+        capability: "workspaces.attach",
+        hostsLine: '"build-box" = ["workspaces.attach"]',
+      },
+    });
+    far.broker.configure({
+      extensions: [
+        extension({
+          manifest: attaching,
+          approved,
+          grants: [["build-box", ["workspaces.attach"]]],
+        }),
+      ],
+    });
+    await expect(attach(there.rpc)).resolves.toBeNull();
+  });
+
+  it("keeps one extension's subscriptions apart per Workspace", async () => {
+    const { host, page, broker } = setup(extension({ bundled: true }));
+    const place: HostPlaceWire = {
+      machine: { kind: "local" },
+      container: false,
+    };
+    const one = host("w1", place);
+    const two = host("w2", place);
     await page("w1").request("ext/activate", { event: "command" });
-    await expect(
-      rpc.request("ext/call", {
+    await page("w2").request("ext/activate", { event: "command" });
+    for (const { rpc } of [one, two]) {
+      await rpc.request("ext/call", {
         extension: "me/sample",
         role: "machine",
-        member: "frames.serve",
-        args: ["dist"],
-      }),
-    ).rejects.toThrow("frames.serve is not built in this DevHub yet (XT14)");
-    await expect(
-      rpc.request("ext/call", {
-        extension: "me/sample",
-        role: "machine",
-        member: "workspace.editor.read",
-        args: ["w1", "/work/a"],
-      }),
-    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+        member: "commands.register",
+        args: ["stop"],
+        subscription: "s1",
+      });
+    }
+    const held = broker.subscriptionsOf("commands.register", () => true);
+    expect(held.map((s) => s.workspace).sort()).toEqual(["w1", "w2"]);
+    // Letting one go leaves the other.
+    one.rpc.notify("ext/unsubscribe", {
+      extension: "me/sample",
+      role: "machine",
+      subscription: "s1",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(
+      broker
+        .subscriptionsOf("commands.register", () => true)
+        .map((s) => s.workspace),
+    ).toEqual(["w2"]);
   });
 
   it("lists an extension's parts and where each runs (`:ext info`)", async () => {
@@ -312,7 +388,7 @@ describe("the broker", () => {
     });
     const editor = page("w1");
     expect((await editor.request("ext/commands", null)).commands).toEqual([
-      { repository: "me/sample", name: "sample", ex: "Sample", palette: [] },
+      { repository: "me/sample", name: "sample", palette: [] },
     ]);
     // The first command starts its part; it has registered nothing yet.
     await expect(
@@ -490,6 +566,7 @@ describe("pages (XT6)", () => {
     surface.on("page/render", (params) => drawn.push(["render", params]));
     surface.on("page/badge", (params) => drawn.push(["badge", params]));
     surface.on("page/reveal", (params) => drawn.push(["reveal", params]));
+    surface.on("frame/post", (params) => drawn.push(["frame", params]));
     return {
       broker,
       surface,
@@ -554,6 +631,46 @@ describe("pages (XT6)", () => {
     ]);
   });
 
+  it("carries a page's frame messages both ways, each to its own frame (XT14)", async () => {
+    const t = pages("side");
+    await t.surface.request(
+      "page/open",
+      { extension: "me/pager", pageId: "tab", placement: "side" },
+      1000,
+    );
+    await t.call("frame.onMessage", ["p1", "vis"], true);
+    await t.call("frame.post", ["p1", "vis", { seed: 3 }]);
+    t.surface.notify("frame/message", {
+      pageId: "tab",
+      frame: "other",
+      message: "not for vis",
+    });
+    t.surface.notify("frame/message", {
+      pageId: "tab",
+      frame: "vis",
+      message: { score: 10 },
+    });
+    await settle();
+    expect(t.drawn).toEqual([
+      ["frame", { pageId: "tab", frame: "vis", message: { seed: 3 } }],
+    ]);
+    expect(t.events.filter((e) => e.message === "frame.message")).toEqual([
+      { message: "frame.message", args: [{ score: 10 }] },
+    ]);
+    // A file of the extension's `page/` never leaves it.
+    await expect(
+      t.surface.request(
+        "frame/read",
+        {
+          pageId: "tab",
+          source: { page: "index.html" },
+          path: "../dist/ui.js",
+        },
+        1000,
+      ),
+    ).rejects.toThrow("is not a path inside the frame's directory");
+  });
+
   it("closes the surface's pages when its port closes", async () => {
     const t = pages("editor");
     await t.surface.request(
@@ -591,7 +708,7 @@ describe("a ui part's port (XT4)", () => {
         version: "1.0.0",
         apiVersion: 1,
         activation: ["command"],
-        command: { ex: "Sample", part: "ui", palette: [] },
+        command: { part: "ui", palette: [] },
         parts: { ui: { main: "dist/ui.js", capabilities: [] } },
       }),
     );
@@ -691,11 +808,17 @@ describe("UI services (XT10)", () => {
         version: "1.0.0",
         apiVersion: 1,
         activation: ["command"],
-        command: { ex: "Sample", part: "machine", palette: [] },
+        command: { part: "machine", palette: [] },
         parts: {
           machine: {
             main: "dist/machine.js",
-            capabilities: ["ui.read", "ui.notify", "ui.ask", "terminal"],
+            capabilities: [
+              "ui.read",
+              "ui.notify",
+              "ui.ask",
+              "terminal",
+              "editor.read",
+            ],
           },
         },
       }),
@@ -758,6 +881,19 @@ describe("UI services (XT10)", () => {
     ]);
   });
 
+  it("asks the Workspace's Editor page for a buffer (XT15)", async () => {
+    const { call, editor } = await started();
+    editor.handle("editor/read", ({ file }) => ({
+      buffer: { text: `text of ${file}`, version: 2 },
+    }));
+    await expect(
+      call("workspace.editor.read", "w1", "/work/a.rs"),
+    ).resolves.toEqual({ text: "text of /work/a.rs", version: 2 });
+    await expect(
+      call("workspace.editor.edit", "w1", "/work/a.rs", [], { version: 2 }),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+  });
+
   it("refuses a Workspace's member for another Workspace without `workspaces`", async () => {
     const { call, forwarded } = await started();
     await call("workspace.terminal.run", "w1", ["make"]);
@@ -778,7 +914,7 @@ describe("secrets and storage (XT11)", () => {
         version: "1.0.0",
         apiVersion: 1,
         activation: ["command"],
-        command: { ex: "Sample", part: "machine", palette: [] },
+        command: { part: "machine", palette: [] },
         parts: {
           machine: { main: "dist/machine.js", capabilities: ["secrets"] },
           toolchain: { main: "dist/toolchain.js", capabilities: [] },
@@ -849,7 +985,7 @@ describe("agents and links (XT12)", () => {
         version: "1.0.0",
         apiVersion: 1,
         activation: ["command"],
-        command: { ex: "Sample", part: "machine", palette: [] },
+        command: { part: "machine", palette: [] },
         parts: {
           machine: {
             main: "dist/machine.js",
@@ -1061,7 +1197,7 @@ describe("a part's own servers (decision 14)", () => {
         version: "1.0.0",
         apiVersion: 1,
         activation: ["command"],
-        command: { ex: "Sample", part: "machine", palette: [] },
+        command: { part: "machine", palette: [] },
         parts: {
           machine: {
             main: "dist/machine.js",
@@ -1237,7 +1373,10 @@ describe("a part's own servers (decision 14)", () => {
 describe("a Workspace's activity (decision 16)", () => {
   it("stops its parts when it is inactive, starts them again when it is active, and says one that did not come back", async () => {
     const { host, page, main } = setup(extension({ bundled: true }));
-    const { rpc, started } = host("w1", { machine: { kind: "local" }, container: false });
+    const { rpc, started } = host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
     const stopped: string[] = [];
     rpc.handle("part/stop", ({ role }) => {
       stopped.push(role);

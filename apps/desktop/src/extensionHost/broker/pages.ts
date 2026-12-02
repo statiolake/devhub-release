@@ -18,12 +18,21 @@
  *   subscriptions of one page: the surface's `page/event` is sent to them
  *   alone. A page on screen when `onDidShow` is subscribed is said shown
  *   at once.
+ * - **Its frames** (XT14). `frame.post` goes to the page's surface
+ *   (`frame/post`); the surface's `frame/message` goes to the page's
+ *   `frame.onMessage` subscriptions of that frame alone. A surface's
+ *   `frame/read` is a file of its page's frame: from the extension's
+ *   `page/` directory, read here, or from a directory one of its parts
+ *   served for the surface's Workspace (`frames.ts`).
  * - **Close.** A surface's `page/event` `close`, or its port closing,
  *   closes its pages: `page.close` to the part, and the page is forgotten.
  */
 
+import { join } from "node:path";
 import type {
   BrokerExtension,
+  FrameMessageParams,
+  FrameReadParams,
   PageEventParams,
   PageOpenParams,
   PagePlacementWire,
@@ -36,6 +45,7 @@ import {
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
 import type { ApiMemberName, PartRole } from "../../ipc/extensionManifest.js";
+import { frameBase64, readConfined } from "../frames.js";
 import type { Caller, Service } from "./broker.js";
 
 /** What the pages need of the broker. */
@@ -48,6 +58,7 @@ export interface PagesBroker {
       repository: string;
       role: PartRole;
       id: string;
+      args: readonly JsonValue[];
     }) => boolean,
   ): void;
   /** The extension, configured and enabled (refused otherwise). */
@@ -56,6 +67,13 @@ export interface PagesBroker {
   openUi(repository: string, workspace: string): Promise<void>;
   /** A Workspace's facts, from main. */
   workspace(workspace: string): Promise<WorkspaceInfoWire>;
+  /** A file of a served directory (`BrokerFrames.read`), base64. */
+  readServed(
+    repository: string,
+    workspace: string,
+    id: string,
+    path: string,
+  ): Promise<string>;
 }
 
 interface Surface {
@@ -87,6 +105,12 @@ const PAGE_EVENTS = {
   hide: "page.onDidHide",
   close: "page.onDidClose",
 } as const satisfies Record<PageEventParams["event"], ApiMemberName>;
+
+/** A page's subscriptions, its id their first argument. */
+const PAGE_SUBSCRIPTIONS: readonly ApiMemberName[] = [
+  ...Object.values(PAGE_EVENTS),
+  "frame.onMessage",
+];
 
 export class BrokerPages {
   /** The Workspaces `repository` has a page open in. */
@@ -121,7 +145,7 @@ export class BrokerPages {
       }
       return null;
     });
-    for (const member of Object.values(PAGE_EVENTS)) {
+    for (const member of PAGE_SUBSCRIPTIONS) {
       broker.serve(member, (caller, args, subscription) => {
         const page = this.#own(caller, args[0]);
         if (subscription === undefined) return null;
@@ -169,6 +193,19 @@ export class BrokerPages {
       page.surface.rpc.notify("page/badge", { pageId: page.surfaceId, badge });
       return null;
     });
+    broker.serve("frame.post", (caller, args) => {
+      const page = this.#own(caller, args[0]);
+      const frame = args[1];
+      if (typeof frame !== "string") {
+        throw refused("frame.post takes the frame's id");
+      }
+      page.surface.rpc.notify("frame/post", {
+        pageId: page.surfaceId,
+        frame,
+        message: args[2] ?? null,
+      });
+      return null;
+    });
     broker.serve("page.reveal", (caller, args) => {
       const page = this.#own(caller, args[0]);
       page.surface.rpc.notify("page/reveal", {
@@ -185,6 +222,10 @@ export class BrokerPages {
     rpc.handle("page/open", (params) => this.#open(surface, params));
     rpc.on("page/event", (params) => {
       this.#event(surface, params);
+    });
+    rpc.handle("frame/read", (params) => this.#readFrame(surface, params));
+    rpc.on("frame/message", (params) => {
+      this.#frameMessage(surface, params);
     });
     rpc.onClose(() => {
       for (const page of [...this.#pages.values()]) {
@@ -247,6 +288,52 @@ export class BrokerPages {
       page,
       PAGE_EVENTS[params.event],
       params.event === "action" ? [params.name, params.item] : [],
+    );
+  }
+
+  /** A file of a page's frame: the extension's `page/`, or a served directory. */
+  async #readFrame(
+    surface: Surface,
+    params: FrameReadParams,
+  ): Promise<{ readonly bytes: string }> {
+    const page = this.#find(surface, params.pageId);
+    if (page === undefined) throw refused(`page ${params.pageId} is not open`);
+    const { source, path } = params;
+    if ("served" in source) {
+      return {
+        bytes: await this.#broker.readServed(
+          page.repository,
+          page.info.id,
+          source.served,
+          path,
+        ),
+      };
+    }
+    const extension = this.#broker.extension(page.repository);
+    try {
+      return {
+        bytes: frameBase64(
+          await readConfined(join(extension.directory, "page"), path),
+        ),
+      };
+    } catch (failure: unknown) {
+      throw refused(
+        `page/${path} of ${extension.manifest.name} could not be read: ${failure instanceof Error ? failure.message : String(failure)}`,
+      );
+    }
+  }
+
+  #frameMessage(surface: Surface, params: FrameMessageParams): void {
+    const page = this.#find(surface, params.pageId);
+    if (page === undefined) return;
+    this.#broker.publish(
+      "frame.onMessage",
+      [params.message],
+      (s) =>
+        s.repository === page.repository &&
+        s.role === "ui" &&
+        this.#subscriptions.get(`${s.repository}\u0000${s.id}`) === page.id &&
+        s.args[1] === params.frame,
     );
   }
 

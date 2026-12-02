@@ -905,16 +905,23 @@ describe("the right area beside a full Agent", () => {
 		expect(child(browsing, "workspaceTerminal")?.visible).toBe(false);
 	});
 
-	it("is never drawn with the editor alone, or in a split", () => {
-		for (const surface of [
-			{ kind: "editor", editorKey: "/a" },
-			{ kind: "split", editorKey: "/a", ratio: 0.5 },
-		] as const) {
-			const without = state({ surface, side: onTerminal });
-			expect(terminalSeam(WINDOW, without)).toBeUndefined();
-			expect(terminalExtent(WINDOW, without)).toBeUndefined();
-			expect(child(without, "side")?.visible).toBe(false);
-		}
+	it("fills the Workspace and is hidden in a split", () => {
+		const full = state({
+			surface: { kind: "editor", editorKey: "/a" },
+			side: onTerminal,
+		});
+		expect(terminalSeam(WINDOW, full)).toBeUndefined();
+		expect(child(full, "side")).toMatchObject({
+			visible: true,
+			rect: surfaceRect(WINDOW, full),
+		});
+		const split = state({
+			surface: { kind: "split", editorKey: "/a", ratio: 0.5 },
+			side: onTerminal,
+		});
+		expect(terminalSeam(WINDOW, split)).toBeUndefined();
+		expect(terminalExtent(WINDOW, split)).toBeUndefined();
+		expect(child(split, "side")?.visible).toBe(false);
 	});
 
 	it("is the whole area for the content when hidden", () => {

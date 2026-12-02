@@ -25,6 +25,7 @@ import {
 	SHELL_ORIGIN,
 } from "./shellPageProtocol.js";
 import { electron } from "../electron.js";
+import { installWebFrames } from "./framesProtocol.js";
 import { pageIpc } from "../pageIpc.js";
 import {
 	beginQuit,
@@ -141,6 +142,8 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 	registerShellPageProtocol(join(APP_ROOT, "dist", "shell"), () =>
 		shellTheme().palette(),
 	);
+	// Extension pages' web frames (XT14), served by asking their page.
+	installWebFrames(() => shellTheme().palette());
 	// The window is created first — the controller is built around it, and it
 	// paints in the restored palette while the rest of startup happens — but
 	// its *pages* are not run until the runtimes they will ask for exist: the

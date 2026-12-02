@@ -138,6 +138,12 @@ describe("the registry itself", () => {
     // Its tabs by Command and their letter: レビュー and エディタ.
     expect(commandFor(bindings, "Cmd+r")).toBe("show_review");
     expect(commandFor(bindings, "Cmd+e")).toBe("show_editor");
+    // The other tabs are shown by commands the person binds; none toggles.
+    expect(commandById("show_terminal")?.defaultKeys).toEqual([]);
+    expect(commandById("show_browser")?.defaultKeys).toEqual([]);
+    expect(isCommandId("show_terminal")).toBe(true);
+    expect(isCommandId("toggle_terminal")).toBe(false);
+    expect(isCommandId("toggle_browser")).toBe(false);
     expect(commandFor(bindings, "e")).toBe("focus_editor");
     // `S` is unbound: the terminal split below went with the pane tree, and
     // `focus_sidebar` stays palette only.
@@ -146,6 +152,8 @@ describe("the registry itself", () => {
     expect(commandById("focus_sidebar")?.defaultKeys).toEqual([]);
     expect([...PALETTE_ONLY_COMMANDS]).toEqual([
       "focus_sidebar",
+      "show_terminal",
+      "show_browser",
       "open_log",
       "open_recently_closed",
       "preview_color_theme",

@@ -23,7 +23,13 @@ import {
 	type SideBridge,
 	type SideWire,
 } from "../ipc/contract.js";
-import { on, onCurrent, pageBridge, writeClipboard } from "./bridge.js";
+import {
+	on,
+	onCurrent,
+	pageBridge,
+	webFramesBridge,
+	writeClipboard,
+} from "./bridge.js";
 
 const api: SideBridge = {
 	...pageBridge(),
@@ -68,6 +74,7 @@ const api: SideBridge = {
 			},
 		),
 	writeClipboard,
+	frames: webFramesBridge(),
 };
 
 // A port cannot cross the context bridge: the area's end to the UI host is

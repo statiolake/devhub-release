@@ -18,13 +18,20 @@ export class ExtensionDiagnostics {
   /**
    * `editor.diagnostics(source).set(file, items)`: `items` replace the
    * source's for the file (none clears them). The source names each item
-   * that names none.
+   * that names none. Two extensions' sources of one name are apart
+   * (`extension`, XT15).
    */
-  set(source: string, file: string, items: readonly Diagnostic[]): void {
-    let files = this.#by.get(source);
+  set(
+    source: string,
+    file: string,
+    items: readonly Diagnostic[],
+    extension = "",
+  ): void {
+    const key = `${extension}\u0000${source}`;
+    let files = this.#by.get(key);
     if (files === undefined) {
       files = new Map();
-      this.#by.set(source, files);
+      this.#by.set(key, files);
     }
     if (items.length === 0) files.delete(file);
     else
@@ -32,6 +39,13 @@ export class ExtensionDiagnostics {
         file,
         items.map((one) => ({ source, ...one })),
       );
+    this.changed();
+  }
+
+  /** Every extension's, gone (a new broker gives its own again, XT15). */
+  clear(): void {
+    if (this.#by.size === 0) return;
+    this.#by.clear();
     this.changed();
   }
 

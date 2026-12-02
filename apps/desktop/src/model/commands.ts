@@ -55,6 +55,7 @@
  * | `Cmd+Q O`                   | `swap_split_focus` (the Orchestrator's halves too) |
  * | `Cmd+Q V`                   | `toggle_side_area`        |
  * | `Cmd+Q Cmd+V`               | `switch_side_tab`         |
+ * | (unbound)                   | `show_terminal` / `show_browser` |
  * | `Cmd+Q Cmd+R`               | `show_review`             |
  * | `Cmd+Q Cmd+E`               | `show_editor`             |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
@@ -454,6 +455,8 @@ export type CommandId =
   | "swap_split_focus"
   | "toggle_side_area"
   | "switch_side_tab"
+  | "show_terminal"
+  | "show_browser"
   | "show_review"
   | "show_editor"
   | "browser_take_over"
@@ -713,21 +716,38 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["Cmd+v"],
   },
   {
-    // The right area's レビュー tab, and back to the Agent: `R` with
-    // Command, as `Cmd+J` goes to its ターミナル. `r` (Refresh
-    // Repositories) and `R` (Restart Agent) keep their own.
+    // The right area's ターミナル and ブラウザ tabs: shown if the area is
+    // hidden, never hides it (`toggle_side_area` does). Unbound, the way
+    // an extension's `show_page:` is until the person binds it (palette only).
+    id: "show_terminal",
+    label: "Show the right area's Terminal tab",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: [],
+  },
+  {
+    id: "show_browser",
+    label: "Show the right area's Browser tab",
+    needs: "workspace",
+    category: "Terminal",
+    defaultKeys: [],
+  },
+  {
+    // The right area's レビュー tab, shown if the area is hidden; never
+    // hides: `R` with Command. `r` (Refresh Repositories) and `R`
+    // (Restart Agent) keep their own.
     id: "show_review",
-    label: "Go to the right area's Review tab, or back to the Agent",
+    label: "Show the right area's Review tab",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+r"],
   },
   {
-    // The right area's エディタ tab (`docs/editor.md`), and back to the
-    // Agent: `E` with Command, as `Cmd+R` goes to its レビュー. `E`
-    // (Focus Editor) keeps its own.
+    // The right area's エディタ tab (`docs/editor.md`), shown if the area
+    // is hidden; never hides: `E` with Command, as `Cmd+R` is its レビュー.
+    // `E` (Focus Editor) keeps its own.
     id: "show_editor",
-    label: "Go to the right area's Editor tab, or back to the Agent",
+    label: "Show the right area's Editor tab",
     needs: "workspace",
     category: "Terminal",
     defaultKeys: ["Cmd+e"],
@@ -1129,6 +1149,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
  */
 export const PALETTE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "focus_sidebar",
+  "show_terminal",
+  "show_browser",
   "open_log",
   "open_recently_closed",
   "preview_color_theme",
@@ -1163,23 +1185,23 @@ export function isCommandId(id: string): id is CommandId {
 }
 
 /**
- * An extension's page as a command (decision 13): `toggle_page:` and the
+ * An extension's page as a command (decision 13): `show_page:` and the
  * extension's `owner/repo`. Not in `COMMANDS` (a person's installs make
  * them), so a chord is bound to one in `[keybindings.chords]` by its text:
  * the table can say it before the extension is there, and a chord whose
  * extension has no page does nothing and says so when it is pressed.
  */
-export type PageCommandId = `toggle_page:${string}`;
+export type PageCommandId = `show_page:${string}`;
 
-const PAGE_COMMAND = /^toggle_page:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/;
+const PAGE_COMMAND = /^show_page:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/;
 
 export function isPageCommandId(id: string): id is PageCommandId {
   return PAGE_COMMAND.test(id);
 }
 
-/** The command that shows or hides `repository`'s page. */
+/** The command that shows `repository`'s page. */
 export function pageCommandId(repository: string): PageCommandId {
-  return `toggle_page:${repository}`;
+  return `show_page:${repository}`;
 }
 
 /** The extension a page command is about. */
@@ -1188,6 +1210,51 @@ export function pageCommandRepository(id: PageCommandId): string {
   if (match === null) throw new Error(`${id} is not a page command`);
   return match[1];
 }
+
+/**
+ * An extension's palette row (decision 15): one of its commands, or its
+ * management (`info`, `log`). Not a command a chord can be bound to: only
+ * the palette lists them, each as `ext:<owner/repo>:<what>`.
+ */
+export type ExtensionRowId = `ext:${string}`;
+
+export type ExtensionRowAction =
+  | { readonly kind: "run"; readonly id: string }
+  | { readonly kind: "info" }
+  | { readonly kind: "log" };
+
+const EXTENSION_ROW =
+  /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):(info|log|run:(.+))$/;
+
+export function extensionRowId(
+  repository: string,
+  action: ExtensionRowAction,
+): ExtensionRowId {
+  return `ext:${repository}:${action.kind === "run" ? `run:${action.id}` : action.kind}`;
+}
+
+export function isExtensionRowId(id: string): id is ExtensionRowId {
+  return EXTENSION_ROW.test(id);
+}
+
+export function parseExtensionRowId(id: ExtensionRowId): {
+  readonly repository: string;
+  readonly action: ExtensionRowAction;
+} {
+  const match = EXTENSION_ROW.exec(id);
+  if (match === null) throw new Error(`${id} is not an extension's row`);
+  const [, repository, what, run] = match;
+  return {
+    repository,
+    action:
+      run !== undefined
+        ? { kind: "run", id: run }
+        : { kind: what as "info" | "log" },
+  };
+}
+
+/** What the palette lists: what a chord can reach, and the extensions' rows. */
+export type PaletteCommandId = BoundCommandId | ExtensionRowId;
 
 /** What a chord can reach: DevHub's commands and the extensions' pages. */
 export type BoundCommandId = CommandId | PageCommandId;

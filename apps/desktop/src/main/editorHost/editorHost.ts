@@ -21,7 +21,7 @@
 import type {
 	EditorFileWriteWire,
 	EditorOpenWire,
-	EditorTogglePageWire,
+	EditorShowExtensionWire,
 	EditorOpensWire,
 	EditorSearchRequestWire,
 	EditorTreeWire,
@@ -32,7 +32,7 @@ import type {
 	ShellOutcomeWire,
 	ShellRequestWire,
 } from "../../ipc/contract.js";
-import type { ExtensionCommandWire } from "../../ipc/extensionBroker.js";
+import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
 import { CHANNELS } from "../../ipc/contract.js";
 import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { editorTheme } from "../../model/themes/monacoTheme.js";
@@ -77,8 +77,8 @@ export interface EditorHostPorts {
 	readClipboard(): string;
 	/** `[editor.options]`, as the settings have it now. */
 	options(): Readonly<Record<string, boolean | number | string>>;
-	/** The enabled extensions' ex commands (XT5): a page defines one `:Name` each. */
-	extensionCommands(): readonly ExtensionCommandWire[];
+	/** The enabled Editor extensions' ex commands (XT5, decision 15): a page defines one `:Name` each. */
+	extensionCommands(): readonly EditorCommandWire[];
 	/** A question in DevHub's quick pick (the file tree's): the row's index, the text, or -1. */
 	ask(request: QuickPickRequestWire): Promise<number | string>;
 	/**
@@ -383,26 +383,44 @@ export class EditorHost {
 	}
 
 	/**
-	 * `toggle_page` of an Editor extension (decision 13) to `workspaceId`'s
+	 * `show_page` of an Editor extension (decision 13) to `workspaceId`'s
 	 * Editor pages, once ready. A page not loaded yet is said: the tab was
 	 * just shown, and the chord can be pressed again.
 	 */
-	togglePage(
-		workspaceId: string,
-		extension: string,
-		title: string,
-		mode: EditorTogglePageWire["mode"],
-	): void {
+	showPage(workspaceId: string, extension: string, title: string): void {
 		let sent = false;
 		for (const contents of this.ports.editorPages()) {
 			if (contents.isDestroyed()) continue;
 			if (this.ports.editorOf(contents) !== workspaceId) continue;
-			contents.send(CHANNELS.editorTogglePage, { extension, title, mode });
+			contents.send(CHANNELS.editorShowPage, { extension, title });
 			sent = true;
 		}
 		if (!sent) {
 			throw new Error(
 				`the Editor of this Workspace is not ready to show ${extension}'s page; try again`,
+			);
+		}
+	}
+
+	/**
+	 * An extension's info or log (the palette, decision 15) in `workspaceId`'s
+	 * Editor pages, once ready.
+	 */
+	showExtension(
+		workspaceId: string,
+		extension: string,
+		what: EditorShowExtensionWire["what"],
+	): void {
+		let sent = false;
+		for (const contents of this.ports.editorPages()) {
+			if (contents.isDestroyed()) continue;
+			if (this.ports.editorOf(contents) !== workspaceId) continue;
+			contents.send(CHANNELS.editorShowExtension, { extension, what });
+			sent = true;
+		}
+		if (!sent) {
+			throw new Error(
+				`the Editor of this Workspace is not ready to show ${extension}'s ${what}; try again`,
 			);
 		}
 	}

@@ -12,6 +12,8 @@
  * Everything here is pure: a manifest is validated as data, never run.
  */
 
+import type { ExtensionCommandWire } from "./extensionBroker.js";
+
 // ---- versions, roles, capabilities ----------------------------------------------------
 
 /** The one extension API this DevHub has (`@devhub/api`'s `apiVersion`). No shims. */
@@ -299,14 +301,18 @@ export interface PageManifest {
 	 * `side`: a view of the right area's activity bar. `editor`: a split of
 	 * the Editor, only for an Editor extension (`ExtensionManifest.editor`).
 	 * Either way the person shows and hides it with the command
-	 * `toggle_page:<owner/repo>`; the manifest names no key (decision 13).
+	 * `show_page:<owner/repo>`; the manifest names no key (decision 13).
 	 */
 	readonly placement: "editor" | "side";
 }
 
 export interface CommandManifest {
-	/** The ex command, a Vim user command's name: an upper-case letter first. */
-	readonly ex: string;
+	/**
+	 * The ex command, a Vim user command's name: an upper-case letter first.
+	 * Only an Editor extension (`ExtensionManifest.editor`) may add one
+	 * (decision 15); every other extension's commands are `palette` entries.
+	 */
+	readonly ex?: string;
 	/** The part that registers the subcommands, which `command` activates. */
 	readonly part: PartRole;
 	readonly palette: readonly { readonly id: string; readonly title: string }[];
@@ -336,7 +342,7 @@ export type SettingManifest =
 	  };
 
 export interface ExtensionManifest {
-	/** Its name in `:ext open {name}`: lower case, digits and `-`. */
+	/** Its name in the palette's info and log rows: lower case, digits and `-`. */
 	readonly name: string;
 	readonly title: string;
 	readonly version: string;
@@ -912,12 +918,22 @@ export function validateManifest(value: unknown): ManifestResult {
 			"palette",
 		]);
 		if (commandRecord) {
-			const ex = checker.string(
-				commandRecord.ex,
-				"command.ex",
-				EX,
-				"an ex command's name: an upper-case letter, then letters and digits",
-			);
+			let ex: string | undefined;
+			if (commandRecord.ex !== undefined) {
+				ex = checker.string(
+					commandRecord.ex,
+					"command.ex",
+					EX,
+					"an ex command's name: an upper-case letter, then letters and digits",
+				);
+				if (ex !== undefined && !editor) {
+					checker.refuse(
+						"command.ex",
+						'only an Editor extension ("editor": true) may add an ex command; use command.palette',
+					);
+					ex = undefined;
+				}
+			}
 			const owner =
 				commandRecord.part ?? (has("ui") ? "ui" : PART_ROLES.find(has));
 			if (
@@ -953,11 +969,15 @@ export function validateManifest(value: unknown): ManifestResult {
 				}
 			}
 			if (
-				ex !== undefined &&
 				typeof owner === "string" &&
-				has(owner as PartRole)
+				has(owner as PartRole) &&
+				(commandRecord.ex === undefined || ex !== undefined)
 			) {
-				command = { ex, part: owner as PartRole, palette };
+				command = {
+					...(ex === undefined ? {} : { ex }),
+					part: owner as PartRole,
+					palette,
+				};
 			}
 		}
 	}
@@ -1305,5 +1325,20 @@ export function grantedAt(
 	return {
 		granted: false,
 		hostsLine: `${JSON.stringify(place.hostKey)} = [${JSON.stringify(capability)}]`,
+	};
+}
+
+/** An extension's commands as the broker and the shell list them (`ext/commands`, the palette): none without a `command`. */
+export function extensionCommandWire(extension: {
+	readonly repository: string;
+	readonly manifest: ExtensionManifest;
+}): ExtensionCommandWire | undefined {
+	const { command, name } = extension.manifest;
+	if (command === undefined) return undefined;
+	return {
+		repository: extension.repository,
+		name,
+		...(command.ex === undefined ? {} : { ex: command.ex }),
+		palette: command.palette,
 	};
 }

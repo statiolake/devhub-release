@@ -8,7 +8,7 @@ import {
 	directEnterMessage,
 	directLeaveMessage,
 	decidedMessage,
-	missingEscalationMessage,
+	taskHandlingMessage,
 	recommendationTakenMessage,
 	returnedMessage,
 	reviewCommentMessage,
@@ -39,7 +39,7 @@ const WORKER_BOUND: Record<string, readonly [string, string]> = {
 	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
 	missingEscalation: [
 		SYSTEM_NOTICE,
-		missingEscalationMessage({ id: 4, title: "完了確認" }),
+		taskHandlingMessage({ id: 4, title: "完了確認" }),
 	],
 	recommendationTaken: [
 		MASTER,

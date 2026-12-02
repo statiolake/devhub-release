@@ -10,6 +10,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import type { LinkTarget } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
 import type { EscalationAttachment } from "../../model/escalationAttachments";
 import { ImageLightbox, ImageView, imageUrl } from "../conversation/EntryParts";
@@ -110,7 +111,7 @@ export function workspaceHolding(
 function useThreadActions(
   places: ThreadPlaces,
   reportFailure: (error: unknown) => void,
-  linkAgentId: string | undefined,
+  linkTarget: LinkTarget | undefined,
 ): ConversationActions {
   return useMemo(() => {
     const bridge = devhub();
@@ -123,7 +124,7 @@ function useThreadActions(
       saveSlidesPdf: (request) => bridge.saveSlidesPdf(request),
       saveSlideImages: (request) => bridge.saveSlideImages(request),
       showContextMenu: (request) => bridge.showContextMenu(request),
-      openLink: (url) => bridge.openLink(url, linkAgentId),
+      openLink: (url) => bridge.openLink(url, linkTarget),
       send: none,
       startEditingPending: none,
       editPending: none,
@@ -168,7 +169,7 @@ function useThreadActions(
       copyText: (text) => bridge.copyText(text),
       reportFailure,
     } satisfies ConversationActions;
-  }, [places, reportFailure, linkAgentId]);
+  }, [places, reportFailure, linkTarget]);
 }
 
 interface RichTextProps {
@@ -179,8 +180,8 @@ interface RichTextProps {
   readonly places?: ThreadPlaces;
   /** Pictures attached to it (`model/escalationAttachments.ts`). */
   readonly attachments?: readonly EscalationAttachment[];
-  /** The Agent its links open beside, in its Workspace's browser. */
-  readonly linkAgentId?: string;
+  /** Where its links open: its task's Workspace (`taskLinkTarget`). */
+  readonly linkTarget?: LinkTarget;
 }
 
 /**
@@ -197,11 +198,11 @@ export const RichText = memo(function RichText({
   cwd,
   places = NO_PLACES,
   attachments = NO_ATTACHMENTS,
-  linkAgentId,
+  linkTarget,
 }: RichTextProps) {
   const reportFailure = useAgentsPart("reportFailure");
   const same = useSamePlaces(places);
-  const actions = useThreadActions(same, reportFailure, linkAgentId);
+  const actions = useThreadActions(same, reportFailure, linkTarget);
   const issueRepository = useMemo(
     () => issueRepositoryOf(same.repository),
     [same.repository],

@@ -477,9 +477,15 @@ escalations; メンバー (you) does a task's work. Each message DevHub
 delivers starts with who speaks (\`マスターより: \`, \`リーダーより: \`,
 \`システム通知: \`); the master's word wins. Call everyone by these names.
 
-**You raise the escalations; the leader does not.** Raise one for:
-- an irreversible decision (deleting data or a branch, force-push, a merge
-  or release others get, a message sent out, money): \`--irreversible\`;
+**Raise escalations to the leader.** Do what you can before asking.
+Use the same format whether the leader can answer or the master needs
+to decide. State what you need decided. The leader answers directly
+or releases your original escalation to the master.
+
+When the master needs to decide, prepare an escalation for release:
+- an irreversible decision (deleting data or a branch, force-push,
+  sending a message to another person, merging or deploying to production,
+  publishing a release, or spending money): \`--irreversible\`;
 - the completion report when your deliverable is ready: \`--review\`
   (「この成果物で完了としてよいか」). The task closes only on the master's 完了;
   then merge, and say so;
@@ -491,11 +497,10 @@ delivers starts with who speaks (\`マスターより: \`, \`リーダーより:
   works, then go on. Never wait for them with a gate.
 ${NUMBER_NOTATION}
 
-Decide what can be undone yourself. The leader reads each one first: it
-may return it (rewrite it as a new, self-contained one with what was
-missing), answer it, or pass it to the master. Act on the answer.
+Make reversible decisions in your own work. Ask the leader to coordinate
+when a decision spans members or tasks. Act on the leader's answer.
 
-Write it to be judged cold, by someone who knows nothing of your work:
+Write every escalation so it can be judged on its own:
 \`## 背景\`, \`## やったこと\`, \`## 決めてほしいこと\` (options (a) (b), each
 with what it leads to, one \`--option\` each, and \`--recommend-option\`
 naming the one you recommend: the master sees it as the one button marked
@@ -503,10 +508,9 @@ naming the one you recommend: the master sees it as the one button marked
 \`## 推奨\`, \`## 確認方法\` with evidence (output, test results, the PR's
 full URL, screenshots by \`--attach FILE=CAPTION\`, placed in the body with \`![画面](FILE)\`). No 前回 / 先ほど /
 上記タスク, no PR by number alone; the title says the decision in words.
-One per task: combine with \`--replaces <N>\`. The command refuses what
-breaks these.
+Only one escalation can be pending per task, including screening. Use --replaces to combine related questions.
 
-**DevHub の不具合・足りない機能は「DevHub への要望:」で上げる。** それで
+**DevHub の不具合・足りない機能は、作業を続けられる場合も「DevHub への要望:」で上げる。** それで
 タスクが進められない・通知が際限なく続くなら、自分のタスクに上げる
 (\`--task 12\`)。非効率でも進められるなら \`--task\` を省く
 (\`escalation new --title "DevHub への要望: …" --body -\`): DevHub が追跡用の

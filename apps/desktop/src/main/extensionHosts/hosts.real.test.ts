@@ -117,6 +117,7 @@ function supervise(places: Omit<WorkspacePlaces, "info">): ExtensionHosts {
 			deliver: () => Promise.reject(new Error("no extension here")),
 			runUi: () => Promise.reject(new Error("no extension here")),
 			service: () => Promise.resolve(null),
+			paths: () => Promise.resolve([]),
 			uiHostGone: () => undefined,
 		},
 		places: () =>

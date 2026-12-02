@@ -503,8 +503,8 @@ a reader that wants it should check `version`):
 Every colour is `#rrggbb`.
 
 A Neovim in a terminal follows the theme from these alone: the variables,
-or the file watched. devhub.nvim read the dropped `neovim` field; see its
-README.
+or the file watched ([themes.md](themes.md), "Programs in the terminal
+follow the theme").
 
 Three scopes survive underneath this, and they are about _subject_ rather than
 about routing: an Agent's own failure is drawn over that Agent's pane, a
@@ -689,7 +689,13 @@ Workspace whose area has been shown, kept like a terminal's view.
 
 **Its tab is per Workspace** (`side_tab` on the Workspace's record).
 `Cmd+Q Cmd+V` (`switch_side_tab`) goes between the two, showing the area
-if it is hidden; the strip's arrows do the same inside it. `Cmd+Q Cmd+J`
+if it is hidden; the strip's arrows do the same inside it. Each tab has a
+command that shows the area if it is hidden and switches to the tab, and
+never hides: `show_terminal`, `show_browser` (palette only, bindable),
+`show_review` (`Cmd+Q Cmd+R`), `show_editor` (`Cmd+Q Cmd+E`), and an
+extension's page `show_page:<owner/repo>`. Hiding is the one toggle of the
+whole area, `toggle_side_area`, as `toggle_sidebar` is the Sidebar's; there
+is no toggle per tab, so pages added by extensions need none. `Cmd+Q Cmd+J`
 (`toggle_workspace_agent`) on a full Agent goes into its terminal and back,
 showing the area if it is hidden — as the same chord does on the
 Orchestrator screen between ターミナル and グラフ.

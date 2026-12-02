@@ -49,6 +49,7 @@ import {
 import { bootstrapShell } from "./shell/bootstrapShell.js";
 import { appController } from "./shell/appController.js";
 import { shellWindowIfCreated } from "./shell/shellWindow.js";
+import { FRAME_SCHEME_PRIVILEGES } from "./shell/framesProtocol.js";
 import { activeProfile } from "../model/profile.js";
 
 const { app, protocol, Menu } = electron;
@@ -111,6 +112,8 @@ if (!app.requestSingleInstanceLock()) {
 				codeCache: true,
 			},
 		},
+		// Extension pages' web frames (XT14, shell/framesProtocol.ts).
+		FRAME_SCHEME_PRIVILEGES,
 	]);
 
 	// 5. macOS: a file dropped on a DevHub that is not running yet arrives as

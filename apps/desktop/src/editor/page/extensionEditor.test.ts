@@ -1,0 +1,187 @@
+/**
+ * The Editor page's half of an extension's `editor` (XT15), on a real
+ * session with fake models: documents and versions, an edit refused for
+ * another version and for a buffer not modifiable (E21), decorations' hovers
+ * and diagnostics joined, and a list buffer appended to and closed.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { WorkspaceEdit } from "../core/languageFeatures";
+import { appendList, updateBuffer } from "../session/buffers";
+import {
+  currentWindow,
+  emptySession,
+  ok,
+  type BufferNumber,
+  type Session,
+  type Step,
+} from "../session/model";
+import { openPath } from "../session/open";
+import { ExtensionDiagnostics } from "./diagnostics";
+import { ExtensionEditor } from "./extensionEditor";
+
+function world() {
+  let session: Session = emptySession("/work").session;
+  const apply = (step: Step) => {
+    expect(step.error).toBeUndefined();
+    session = step.session;
+  };
+  apply(openPath(session, { path: "src/a.rs" }));
+  const a = currentWindow(session).buffer;
+  const texts = new Map<BufferNumber, string>([[a, "fn a() {}\n"]]);
+  const versions = new Map<BufferNumber, number>([[a, 4]]);
+  const applied: WorkspaceEdit[] = [];
+  const appended: [BufferNumber, string][] = [];
+  let changed = 0;
+  const diagnostics = new ExtensionDiagnostics(() => (changed += 1));
+  const editor = new ExtensionEditor({
+    get session() {
+      return session;
+    },
+    apply,
+    text: (buffer) => {
+      const text = texts.get(buffer);
+      return text === undefined ? undefined : { text, languageId: "rust" };
+    },
+    version: (buffer) => versions.get(buffer),
+    applyEdit: (edit) => {
+      applied.push(edit);
+      return Promise.resolve(undefined);
+    },
+    diagnostics,
+    appendToList: (buffer, text) => {
+      appended.push([buffer, text]);
+      apply(ok(appendList(session, buffer, text)));
+    },
+    changed: () => (changed += 1),
+  });
+  return {
+    editor,
+    a,
+    applied,
+    appended,
+    diagnostics,
+    get session() {
+      return session;
+    },
+    setSession: (s: Session) => (session = s),
+    changes: () => changed,
+  };
+}
+
+const range = {
+  startLineNumber: 1,
+  startColumn: 1,
+  endLineNumber: 1,
+  endColumn: 3,
+};
+
+describe("an extension's editor on the page (XT15)", () => {
+  it("lists the buffers the hosts have, with their versions, and reads one", () => {
+    const { editor } = world();
+    expect(editor.documents()).toEqual([
+      {
+        file: "/work/src/a.rs",
+        languageId: "rust",
+        version: 4,
+        modified: false,
+      },
+    ]);
+    expect(editor.read("/work/src/a.rs")).toEqual({
+      text: "fn a() {}\n",
+      version: 4,
+    });
+    expect(editor.read("/work/src/b.rs")).toBeNull();
+  });
+
+  it("edits at the version through the edit applier, and refuses another version, no buffer, and E21", async () => {
+    const w = world();
+    const edits = [{ range, text: "pub fn" }];
+    await w.editor.edit("/work/src/a.rs", edits, 4);
+    expect(w.applied).toEqual([
+      [{ file: { on: "machine", path: "/work/src/a.rs" }, version: 4, edits }],
+    ]);
+    await expect(w.editor.edit("/work/src/a.rs", edits, 3)).rejects.toThrow(
+      "E: /work/src/a.rs changed since the edit was made (version 3, now 4): nothing was changed",
+    );
+    await expect(w.editor.edit("/work/src/b.rs", edits, 1)).rejects.toThrow(
+      "E: /work/src/b.rs is not open in the Editor",
+    );
+    w.setSession(updateBuffer(w.session, w.a, { readOnly: true }));
+    await expect(w.editor.edit("/work/src/a.rs", edits, 4)).rejects.toThrow(
+      "E21: Cannot make changes, 'modifiable' is off",
+    );
+    expect(w.applied).toHaveLength(1);
+  });
+
+  it("keeps each extension's decorations apart and answers their hovers at a position", () => {
+    const { editor } = world();
+    editor.setDecorations("me/one", "ns", "src/a.rs", [
+      { range, role: "added", hover: "new here" },
+    ]);
+    editor.setDecorations("me/two", "ns", "/work/src/a.rs", [
+      { range, role: "removed", after: "gone" },
+    ]);
+    expect(editor.decorationsOf("/work/src/a.rs")).toHaveLength(2);
+    expect(editor.hasHovers("/work/src/a.rs")).toBe(true);
+    expect(
+      editor.hoversAt("/work/src/a.rs", { lineNumber: 1, column: 2 }),
+    ).toEqual(["new here"]);
+    expect(
+      editor.hoversAt("/work/src/a.rs", { lineNumber: 2, column: 1 }),
+    ).toEqual([]);
+    editor.setDecorations("me/one", "ns", "/work/src/a.rs", []);
+    expect(editor.decorationsOf("/work/src/a.rs")).toEqual([
+      { range, role: "removed", after: "gone" },
+    ]);
+  });
+
+  it("joins an extension's diagnostics with the servers', two extensions' same source apart", () => {
+    const { editor, diagnostics } = world();
+    editor.setDiagnostics("me/one", "lint", "/work/src/a.rs", [
+      { range, severity: "warning", message: "one" },
+    ]);
+    editor.setDiagnostics("me/two", "lint", "/work/src/a.rs", [
+      { range, severity: "error", message: "two" },
+    ]);
+    expect(
+      diagnostics.join([], "/work/src/a.rs").map((d) => d.message),
+    ).toEqual(["two", "one"]);
+  });
+
+  it("shows a list buffer below the current window, appends to it and wipes it", () => {
+    const w = world();
+    const before = currentWindow(w.session).id;
+    w.editor.listBuffer({
+      id: "list-1",
+      title: "Logs",
+      text: "one\n",
+      language: "log",
+      follow: true,
+    });
+    const shown = currentWindow(w.session);
+    expect(shown.id).not.toBe(before);
+    const entry = w.session.buffers.get(shown.buffer);
+    expect(entry?.list).toMatchObject({
+      title: "Logs",
+      text: "one\n",
+      language: "log",
+      follow: true,
+    });
+    w.editor.documentChanged({ on: "machine", path: "/x" }, 1, []);
+    w.editor.closeList("list-1");
+    expect(w.session.buffers.has(shown.buffer)).toBe(false);
+    expect(() => w.editor.closeList("list-1")).toThrow("no list buffer list-1");
+  });
+});
+
+describe("appendList", () => {
+  it("adds text at a list buffer's end and leaves any other buffer", () => {
+    const w = world();
+    w.editor.listBuffer({ id: "l", title: "Logs", text: "one\n" });
+    const list = currentWindow(w.session).buffer;
+    const s = appendList(w.session, list, "two\n");
+    expect(s.buffers.get(list)?.list?.text).toBe("one\ntwo\n");
+    expect(appendList(s, w.a, "x")).toBe(s);
+  });
+});

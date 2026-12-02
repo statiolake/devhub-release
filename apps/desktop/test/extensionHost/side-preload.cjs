@@ -40,6 +40,21 @@ contextBridge.exposeInMainWorld("devhub", {
       ipcRenderer.removeListener(channels.editorThemeChanged, handler);
   },
   writeClipboard: (text) => ipcRenderer.invoke("side-test:clipboard", text),
+  // As `preload/bridge.ts`'s `webFramesBridge` (XT14).
+  frames: {
+    register: (token) => ipcRenderer.invoke(channels.frameRegister, token),
+    unregister: (token) => {
+      ipcRenderer.send(channels.frameUnregister, token);
+    },
+    onRead: (listener) => {
+      const handler = (_event, request) => listener(request);
+      ipcRenderer.on(channels.frameRead, handler);
+      return () => ipcRenderer.removeListener(channels.frameRead, handler);
+    },
+    answer: (answer) => {
+      ipcRenderer.send(channels.frameAnswer, answer);
+    },
+  },
 });
 
 ipcRenderer.on(channels.extensionHostPort, (event, end) => {

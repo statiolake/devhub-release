@@ -227,7 +227,7 @@ export interface ExtensionContext {
   readonly storage: Storage;
   /** The manifest's secret slots this part is named for (`secrets`). */
   readonly secrets: Secrets;
-  /** Subcommands of the manifest's ex command. */
+  /** The commands of the manifest's `command.palette` (each id one palette entry; decision 15). */
   readonly commands: Commands;
   /** The extension's page (`page`, a `ui` part's). */
   readonly pages: Pages;
@@ -288,8 +288,11 @@ export interface Secrets {
 
 export interface Commands {
   /**
-   * `:{Ex} {id} args…`. `complete` answers the arguments after the id, given
-   * those typed so far.
+   * A palette entry's command (`command.palette`, decision 15): run with no
+   * arguments; if it needs input it asks (`ui.input`, `ui.pick`), and the
+   * Editor's current file and cursor are `ui.active()`. An Editor extension's
+   * `:{Ex} {id} args…` passes the words after the id, and `complete` answers
+   * them, given those typed so far.
    */
   register(
     id: string,
@@ -576,7 +579,7 @@ export interface Page {
    * Where the page is shown: `side`, a view of the right area's activity bar,
    * or `editor`, a split of the Editor (an Editor extension only: the manifest's
    * `"editor": true`). The person shows and hides it with the command
-   * `toggle_page:<owner/repo>`; the manifest names no key.
+   * `show_page:<owner/repo>`; the manifest names no key.
    */
   readonly placement: "editor" | "side";
   /** Replaces the page's tree; DevHub diffs it. The regions are drawn top to bottom, `<Tab>` moves between them. */

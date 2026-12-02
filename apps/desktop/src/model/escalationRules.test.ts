@@ -121,10 +121,10 @@ describe("an escalation's recommendation and footprint", () => {
 });
 
 describe("independence of open escalations", () => {
-  it("refuses one that overlaps an open one: alternatives are one escalation, a dependent one waits after", () => {
+  it("refuses one that overlaps an open one", () => {
     const first = raise(fileWith(2), ask(1));
     expect(() => raise(first.file, ask(2, { about: [1] }))).toThrow(
-      /overlaps open !1.*%1.*make them one escalation.*--after !1/u,
+      /overlaps open !1.*%1.*Combine alternatives/u,
     );
     // Overlap by scope, through the tasks' own scopes.
     const scoped = raise(
@@ -144,9 +144,14 @@ describe("independence of open escalations", () => {
     expect(() => raise(first.file, ask(2))).not.toThrow();
   });
 
-  it("makes a dependent question wait, shown once the one it depends on is answered, its premise taken then", () => {
+  it("shows a queued DevHub escalation when the earlier question is answered and records its premise then", () => {
     const first = raise(fileWith(2), ask(1));
-    const second = raise(first.file, ask(2, { about: [1], after: [1] }), 20);
+    const second = raiseEscalation(
+      first.file,
+      ask(2, { about: [1], byDevhub: true }),
+      20,
+      { autoAfter: true },
+    );
     expect(escalationState(second.escalation)).toBe("waiting");
     expect(isOpen(second.escalation)).toBe(false);
     // A "yes" that reaches it early changes nothing.
@@ -163,7 +168,12 @@ describe("independence of open escalations", () => {
 
   it("withdraws a dependent question when the one it rests on is withdrawn", () => {
     const first = raise(fileWith(2), ask(1));
-    const second = raise(first.file, ask(2, { about: [1], after: [1] }));
+    const second = raiseEscalation(
+      first.file,
+      ask(2, { about: [1], byDevhub: true }),
+      20,
+      { autoAfter: true },
+    );
     const moved = {
       ...second.file,
       tasks: second.file.tasks.map((one) => editTask(one, { title: "x" }, 30)),
@@ -174,23 +184,17 @@ describe("independence of open escalations", () => {
     expect(escalationState(dependent)).toBe("withdrawn");
   });
 
-  it("lets an irreversible question overlap nothing, not even with --after", () => {
+  it("lets an irreversible question overlap nothing", () => {
     const first = raise(fileWith(2), ask(1));
     const irreversible = ask(2, {
       about: [1],
-      after: [1],
       recommendation: { text: "force-push する", reversible: false },
     });
     expect(() => raise(first.file, irreversible)).toThrow(
       /cannot be undone and it overlaps !1/u,
     );
-    const alone = raise(
-      fileWith(2),
-      irreversible.recommendation === undefined
-        ? ask(1)
-        : { ...irreversible, after: [] },
-    );
-    expect(() => raise(alone.file, ask(1, { about: [2], after: [1] }))).toThrow(
+    const alone = raise(fileWith(2), irreversible);
+    expect(() => raise(alone.file, ask(1, { about: [2] }))).toThrow(
       /!1 cannot be undone/u,
     );
   });
@@ -208,16 +212,17 @@ describe("independence of open escalations", () => {
       }),
     );
     expect(() =>
-      raise(
+      raiseEscalation(
         first.file,
         ask(2, {
-          after: [1],
           recommendation: {
             text: "1 を 2 の後に",
             reversible: true,
             action: { kind: "after", task: 1, after: "t2" },
           },
         }),
+        20,
+        { autoAfter: true },
       ),
     ).toThrow(/cannot both be carried out .* incompatible alternatives/u);
   });
@@ -227,15 +232,12 @@ describe("one escalation per task", () => {
   it("refuses a second on a task with one pending, naming it and saying to combine", () => {
     const first = raise(fileWith(2), ask(1, { title: "最初の問い" }));
     expect(() => raise(first.file, ask(1))).toThrow(
-      /%1 already has an open escalation: !1「最初の問い」.*combine them.*--option.*joint decision.*--replaces 1/u,
+      /%1 already has an open escalation: !1「最初の問い」.*combine them.*--replaces 1/u,
     );
-    // --after does not make a second one on it either.
-    expect(() => raise(first.file, ask(1, { after: [1] }))).toThrow(
-      /already has an open escalation: !1/u,
-    );
-    // A waiting or screening one counts.
     const screening = raise(fileWith(1), ask(1, { screeningBy: "w" }));
-    expect(() => raise(screening.file, ask(1))).toThrow(/!1/u);
+    expect(() => raise(screening.file, ask(1, { screeningBy: "w2" }))).toThrow(
+      /!1/u,
+    );
     // Another task, apart in footprint: fine, as before.
     expect(raise(first.file, ask(2)).escalation.id).toBe(2);
   });
@@ -548,8 +550,9 @@ describe("no gate goes before a task while its question is shown", () => {
     const first = raise(fileWith(2), ask(1)).file;
     const waiting = raiseEscalation(
       first,
-      ask(2, { title: "次", about: [1], after: [1] }),
+      ask(2, { title: "次", about: [1], byDevhub: true }),
       11,
+      { autoAfter: true },
     ).file;
     expect(escalationState(waiting.escalations[1]!)).toBe("waiting");
     expect(adding(waiting, gateOf(8, "Bob"), 2)).not.toThrow();
@@ -697,9 +700,6 @@ function generate(seed: number): Case {
       ...(next() < 0.3 ? { about: [other] } : {}),
       ...(next() < 0.3 ? { scopes: [pick(SCOPES)] } : {}),
       ...(next() < 0.3 ? { branches: [`${pick(BRANCHES)}@${SHA_A}`] } : {}),
-      ...(next() < 0.25 && index > 0
-        ? { after: [1 + Math.floor(next() * index)] }
-        : {}),
       recommendation: {
         text: "r",
         reversible: next() < 0.85,
@@ -952,18 +952,7 @@ function shrink(one: Case, fails: (candidate: Case) => boolean): Case {
     const candidates: Case[] = [
       ...current.requests.map((_, index) => ({
         ...current,
-        requests: current.requests
-          .filter((__, at) => at !== index)
-          .map((request) => ({
-            ...request,
-            ...(request.after === undefined
-              ? {}
-              : {
-                  after: request.after
-                    .filter((id) => id !== index + 1)
-                    .map((id) => (id > index + 1 ? id - 1 : id)),
-                }),
-          })),
+        requests: current.requests.filter((__, at) => at !== index),
       })),
       ...current.edges.map((_, index) => ({
         ...current,
@@ -1047,7 +1036,9 @@ describe("the invariant: yes to every open escalation, in any order, breaks noth
       moved: ["main"],
     };
     const withAction = (candidate: Case) =>
-      candidate.requests.some((one) => one.recommendation.action !== undefined);
+      candidate.requests.some(
+        (one) => one.recommendation?.action !== undefined,
+      );
     const small = shrink(big, withAction);
     expect(small).toEqual({
       tasks: 3,

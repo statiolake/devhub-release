@@ -57,6 +57,7 @@ import {
 	type BoundCommandId,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
+import type { BuiltinSideTab } from "../../model/sideArea.js";
 import { resolveChord, type ChordEffect } from "./chords.js";
 import {
 	defaultChordLayout,
@@ -114,14 +115,13 @@ export interface ChordHost {
 	toggleTerminal(agentId: string): void;
 	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
 	switchSideTab(agentId: string): void;
-	toggleSideReview(agentId: string): void;
+	/** Show the right area on `tab`, with the keyboard in it. Never hides. */
+	showSideTab(agentId: string, tab: BuiltinSideTab): void;
 	/**
-	 * `toggle_page:<owner/repo>` (decision 13): show that extension's page
+	 * `show_page:<owner/repo>` (decision 13): show that extension's page
 	 * beside the Agent, or hide it when it is the one on screen.
 	 */
-	togglePage(agentId: string, repository: string): void;
-	/** `Cmd+Q Cmd+E`: the right area's エディタ tab and back. */
-	toggleSideEditor(agentId: string): void;
+	showPage(agentId: string, repository: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
 	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
@@ -322,11 +322,8 @@ function perform(
 		case "switch-side-tab":
 			host.switchSideTab(effect.agentId);
 			return;
-		case "side-review":
-			host.toggleSideReview(effect.agentId);
-			return;
-		case "side-editor":
-			host.toggleSideEditor(effect.agentId);
+		case "show-side-tab":
+			host.showSideTab(effect.agentId, effect.tab);
 			return;
 		case "side-terminal":
 			host.toggleSideTerminal(effect.agentId);
@@ -497,8 +494,8 @@ export function runCommand(
 	if (isPageCommandId(commandId)) {
 		// Beside the Agent on screen, where レビュー's chord would go.
 		const effect = resolveChord("show_review", snapshot);
-		if (effect?.kind !== "side-review") return false;
-		host.togglePage(effect.agentId, pageCommandRepository(commandId));
+		if (effect?.kind !== "show-side-tab") return false;
+		host.showPage(effect.agentId, pageCommandRepository(commandId));
 		return true;
 	}
 	const effect = resolveChord(commandId, snapshot);

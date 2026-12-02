@@ -6,29 +6,30 @@
  * unloaded is closed; one in a window of the current tab page is shown
  * (`onDidShow`), the rest hidden.
  *
- * `:ext open {name}` opens one: the broker names the extension (its name or
- * repository, `ext/info`), and its page buffer goes in a vertical split at
- * the far left (`openPage`). `:ext` itself is here: `:ext info {name}` (a
- * table of its parts and where they run, from the broker) and `:ext log
- * {name}` (its call log, a list buffer in a split below, like `:lsp log`).
+ * The palette's `Extension: Show Info of …` and `Show Log of …` rows
+ * (decision 15) come here as `EditorController.showExtension`: the info as
+ * a table of the extension's parts and where they run (from the broker), the
+ * log as a list buffer in a split below, like `:lsp log`.
  *
- * Each installed extension's own command (`command.ex`, XT5) is one
- * `defineEx` made from the manifests main gave the page at start
- * (`extensionCommandEntries`): `:Docker stop api` runs its subcommand, the
- * broker starting the command's part if need be; `:Docker` alone opens its
- * page; Tab completes the subcommands and then the part's own answers.
+ * An Editor extension (`"editor": true`) may add an ex command
+ * (`command.ex`, XT5): one `defineEx` made from the manifests main gave the
+ * page at start (`extensionCommandEntries`): `:Docker stop api` runs its
+ * subcommand, the broker starting the command's part if need be; `:Docker`
+ * alone opens its page; Tab completes the subcommands and then the part's
+ * own answers. No other extension has an ex command.
  */
 
 import { DEADLINE_MS, type Pending } from "../../core/pending";
 import { defineEx, type ExEntry } from "../../core/registry";
 import type { BufferNumber, Session } from "../../session/model";
 import { addList } from "../../session/buffers";
-import { currentWindowId, isFailed } from "../../session/model";
+import { currentWindowId } from "../../session/model";
 import { openPage } from "../../session/open";
 import { splitWindow } from "../../session/windows";
 import type { ExContext } from "../../core/context";
+import type { Table } from "../../core/table";
 import type {
-  ExtensionCommandWire,
+  EditorCommandWire,
   ExtensionInfoWire,
 } from "../../../ipc/extensionBroker";
 import { PageSurface, type ExtensionPage } from "./surface";
@@ -78,9 +79,7 @@ function asking<T>(what: string, ask: () => Promise<T>): Pending<T> {
   };
 }
 
-const SUBCOMMANDS = ["open", "info", "log"] as const;
-
-/** An extension's page, in the Editor (`:ext open`, and its `:Name` alone). */
+/** An Editor extension's page, in the Editor (its `:Name` alone). */
 function showPage(after: ExContext, info: ExtensionInfoWire): void {
   if (info.page === null) {
     after.error(`${info.name} has no page`);
@@ -100,8 +99,11 @@ function showPage(after: ExContext, info: ExtensionInfoWire): void {
   );
 }
 
-/** `:ext info`: the extension's parts, where each runs and what it may do. */
-function showInfo(after: ExContext, info: ExtensionInfoWire): void {
+/** An extension's parts, where each runs and what it may do, as the info message. */
+export function extensionInfoMessage(info: ExtensionInfoWire): {
+  readonly table: Table;
+  readonly text: string;
+} {
   const rows = info.parts.flatMap((part) => {
     const approved =
       part.approved === null
@@ -136,8 +138,8 @@ function showInfo(after: ExContext, info: ExtensionInfoWire): void {
     "Approved",
     "Message",
   ];
-  after.table(
-    {
+  return {
+    table: {
       title,
       columns: header.map((label) => ({ label })),
       rows: rows.map((row) => ({
@@ -146,22 +148,21 @@ function showInfo(after: ExContext, info: ExtensionInfoWire): void {
         ),
       })),
     },
-    [
+    text: [
       title,
       header.join("  "),
       ...rows.map((row) => row.join("  ")),
       ...grants.map((g) => `grant ${g}`),
     ].join("\n"),
-  );
+  };
 }
 
-/** `:ext log`: the extension's call log, a list buffer below the current window. */
-function showLog(
-  after: ExContext,
+/** An extension's call log: a list buffer below the current window, or why it could not be shown. */
+export function extensionLogStep(
+  session: Session,
   name: string,
   lines: readonly string[],
-): void {
-  const session = after.session.state;
+) {
   const from = currentWindowId(session);
   const added = addList(session, {
     title: `Extension log: ${name}`,
@@ -169,60 +170,17 @@ function showLog(
       lines.length === 0 ? `(${name} has logged nothing)` : lines.join("\n"),
     from,
   });
-  const step = splitWindow(added.session, {
+  return splitWindow(added.session, {
     side: "below",
     window: from,
     buffer: added.buffer,
-  });
-  if (isFailed(step)) {
-    after.error(step.error ?? "the log could not be shown");
-    return;
-  }
-  after.session.apply(step);
-}
-
-/** `:ext open|info|log {name}`. */
-export function extCommand(pages: EditorPages): ExEntry {
-  return defineEx({
-    name: "ext",
-    bar: true,
-    args: "required",
-    run(ctx, command) {
-      const [sub, name, ...rest] = command.args.trim().split(/\s+/u);
-      if (!(SUBCOMMANDS as readonly (string | undefined)[]).includes(sub)) {
-        ctx.error(
-          `E492: Not an editor command: ext ${sub ?? ""} (open, info or log)`,
-        );
-        return;
-      }
-      if (name === undefined || rest.length > 0) {
-        ctx.error("E471: Argument required: the extension's name");
-        return;
-      }
-      const wait = { deadlineMs: DEADLINE_MS.short };
-      if (sub === "log") {
-        ctx.awaitResult(
-          asking("extension log", () => pages.surface.log(name)),
-          (after, lines) => {
-            showLog(after, name, lines);
-          },
-          wait,
-        );
-        return;
-      }
-      ctx.awaitResult(
-        asking("extension", () => pages.surface.info(name)),
-        sub === "info" ? showInfo : showPage,
-        wait,
-      );
-    },
   });
 }
 
 /** One `defineEx` per extension that has a command: `:Name sub args…`. */
 export function extensionCommandEntries(
   pages: EditorPages,
-  commands: readonly ExtensionCommandWire[],
+  commands: readonly EditorCommandWire[],
 ): ExEntry[] {
   return commands.map((one) =>
     defineEx({

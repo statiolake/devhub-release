@@ -122,6 +122,12 @@ export interface HostsExtensions {
 	runUi(repository: string, port: MeshPort): Promise<void>;
 	/** A member main answers the broker (`ext/service`; `extensions/services.ts`). */
 	service(params: MainServiceParams): Promise<JsonValue>;
+	/** A toolchain's paths named in the other place (`ext/paths`, XT15); `null` for one not under a mount. */
+	paths(
+		workspace: string,
+		paths: readonly string[],
+		to: "machine" | "place",
+	): Promise<(string | null)[]>;
 	/** The UI host went: every `ui` part's Worker ends with its port. */
 	uiHostGone(reason: string): void;
 }
@@ -602,6 +608,28 @@ export class ExtensionHosts {
 		return taken;
 	}
 
+	/**
+	 * A palette entry of an extension (decision 15): the broker runs its
+	 * command `id` for `workspace`, starting its part if need be; the part's
+	 * failure is the rejection.
+	 */
+	async runCommand(
+		workspace: string,
+		extension: string,
+		id: string,
+	): Promise<void> {
+		const control = this.#ui?.control;
+		if (control === undefined) {
+			throw new Error("the UI host is not running");
+		}
+		// The part may start, and its approval wait on the person.
+		await control.request(
+			"command/run",
+			{ workspace, extension, id },
+			10 * 60_000,
+		);
+	}
+
 	/** The theme changed: the broker tells `ui.onDidChangeTheme`. */
 	themeChanged(): void {
 		this.#ui?.control?.notify("broker/themeChanged", null);
@@ -659,6 +687,9 @@ export class ExtensionHosts {
 			return (known ?? (await this.#ports.places(workspace))).info;
 		});
 		control.handle("ext/service", (params) => extensions.service(params));
+		control.handle("ext/paths", async ({ workspace, paths, to }) => ({
+			paths: await extensions.paths(workspace, paths, to),
+		}));
 		control.handle("ext/deliver", async ({ repository, workspace, role }) => {
 			const record = this.#workspaces.get(workspace);
 			const places = record?.places;

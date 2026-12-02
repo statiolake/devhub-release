@@ -87,6 +87,7 @@ const MAIN_MEMBERS = [
   "agents.beside",
   "agents.send",
   "workspace.editor.open",
+  "workspace.attachContainer",
 ] as const satisfies readonly ApiMemberName[];
 
 /** Of these, the ones whose first argument is a Workspace's id. */
@@ -95,10 +96,30 @@ const WORKSPACE_MEMBERS: ReadonlySet<string> = new Set([
   "workspace.storage.get",
   "workspace.storage.set",
   "workspace.editor.open",
+  "workspace.attachContainer",
 ]);
 
 function refused(message: string): RpcError {
   return new RpcError({ code: RPC_ERRORS.refused, message });
+}
+
+/**
+ * The Workspace a Workspace's member names first: a part's own is always
+ * allowed; any other needs `workspaces`.
+ */
+export function workspaceIn(
+  broker: Pick<ServicesBroker, "authorize">,
+  caller: Caller,
+  member: ApiMemberName,
+  args: readonly JsonValue[],
+): string {
+  const id = args[0];
+  if (typeof id !== "string") {
+    throw refused(`${member} names its Workspace first`);
+  }
+  if (caller.role !== "ui" && id === caller.workspace) return id;
+  broker.authorize(caller, "workspaces.get");
+  return id;
 }
 
 export class BrokerServices {
@@ -203,19 +224,13 @@ export class BrokerServices {
     return name;
   }
 
-  /** A Workspace's member reaches its own Workspace, else needs `workspaces`. */
   #scope(
     caller: Caller,
     member: ApiMemberName,
     args: readonly JsonValue[],
   ): void {
-    if (!WORKSPACE_MEMBERS.has(member)) return;
-    const id = args[0];
-    if (typeof id !== "string") {
-      throw refused(`${member} names its Workspace first`);
-    }
-    if (caller.role !== "ui" && id === caller.workspace) return;
-    this.#broker.authorize(caller, "workspaces.get");
+    if (WORKSPACE_MEMBERS.has(member))
+      workspaceIn(this.#broker, caller, member, args);
   }
 
   /** `ui.active` for `role`: main maps the page's answer into that part's place. */

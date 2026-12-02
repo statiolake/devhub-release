@@ -426,17 +426,6 @@ export interface StateEvent {
 	 * ended with this still holding and nothing moved. Its line says so.
 	 */
 	readonly retry?: true;
-	/**
-	 * The seen ladder's second look (`OrchestratorService.#sweep`): the task
-	 * was seen once and is still 放置. Its line asks why nothing was started
-	 * or escalated, to recover, or to escalate why not (`PROMPTED_WORDS`).
-	 */
-	readonly prompted?: true;
-	/**
-	 * With `prompted`: the task's several active members (`agent=… (name)`),
-	 * for the leader to pick whom to nudge — one alone is nudged by DevHub.
-	 */
-	readonly members?: readonly string[];
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -483,6 +472,11 @@ export interface Breach {
 	 * and comes back too. Absent: the clause alone.
 	 */
 	readonly marks?: Readonly<Record<string, number>>;
+	/** Pull requests with checks or review threads that a member can address. */
+	readonly pullRequests?: {
+		readonly failingChecks: readonly string[];
+		readonly unresolvedThreads: readonly string[];
+	};
 	/**
 	 * Being worked on mechanically right now (`ci_failing`: CI runs on the
 	 * pull request's head): the ladder waits for the outcome.
@@ -716,19 +710,10 @@ export function retryWords(): string {
 	return injected("retry");
 }
 
-/** The seen ladder's second look, on its line (`StateEvent.prompted`). */
-export function promptedWords(): string {
-	return injected("prompted");
-}
-
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
-	const words =
-		event.prompted === true
-			? `${promptedWords()}。${event.members === undefined ? "" : `${injected("pick_member", { MEMBERS: event.members.join(", ") })}。`}${breachLine(event.breach)}`
-			: event.retry === true
-				? `${retryWords()}。${breachLine(event.breach)}`
-				: breachLine(event.breach);
+	const line = breachLine(event.breach);
+	const words = event.retry === true ? `${retryWords()}。${line}` : line;
 	// Several gates: each is named on its own line below.
 	if (event.type === "gate.check") return { head: [], summary: words };
 	return {

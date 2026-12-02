@@ -35,7 +35,7 @@
 import {
 	directEnterMessage,
 	directLeaveMessage,
-	missingEscalationMessage,
+	taskHandlingMessage,
 	answererOf,
 	decidedMessage,
 	returnedMessage,
@@ -54,7 +54,10 @@ import {
 	type NewDecision,
 } from "./decisions.js";
 import { withGrant } from "../../model/orchestratorPermissions.js";
-import { deliveryPurpose } from "../../model/orchestratorSettings.js";
+import {
+	deliveryPurpose,
+	eventAllowed,
+} from "../../model/orchestratorSettings.js";
 import { agentAtWork } from "../../model/domain.js";
 import { timed } from "./perfProbe.js";
 import type {
@@ -163,6 +166,7 @@ import {
 	eventJson,
 	type EventLogEntry,
 	type OrchestratorEvent,
+	type Breach,
 	clockAt,
 	isState,
 	isHumanInput,
@@ -351,11 +355,6 @@ export interface OrchestratorServicePorts {
 		| Promise<readonly PersonMessage[] | undefined>
 		| readonly PersonMessage[]
 		| undefined;
-	/**
-	 * The orchestrator agent `agentId`'s transcript, its last entries as
-	 * text: what the seen ladder's 「DevHub への要望」 carries. Absent or
-	 * undefined: none could be read.
-	 */
 	/** DevHub's version now (`product.json`); absent: not known (a dev build). */
 	readonly devhubVersion?: () => string | undefined;
 	readonly transcript?: (
@@ -498,8 +497,7 @@ export const PREMISE_READ_MS = 60_000;
 export const ADMIT_GRACE_MS = 120_000;
 
 /**
- * The periodic sweep's period (`#sweep`): 放置 is put into the event queue
- * at least this often, besides on every projection.
+ * How often to revisit task handling when no projection arrives.
  */
 export const SWEEP_INTERVAL_MS = 30_000;
 
@@ -713,17 +711,6 @@ export class OrchestratorService {
 	#usage: UsageLimitsWire = { clis: [] };
 	/** A look at the readout when the window that made saving resets. */
 	#resetTimer: { cancel(): void } | undefined;
-	/** Each task's seen ladder (`#sweep`); absent: 未見. */
-	readonly #seen = new Map<
-		number,
-		{
-			step: "unseen" | "seen" | "prompted" | "raised";
-			/** The orchestrator agents that looked at it last. */
-			handlers: readonly string[];
-			/** `raised`: the 放置 escalation; closed, the task is 未見 again. */
-			escalation?: number;
-		}
-	>();
 	/** The items as last read (`ports.invariant`): a task's PR rows read them. */
 	#items: readonly ItemFacts[] | undefined;
 	/** The cards read on demand (`readCards`), known before the first pass too. */
@@ -947,7 +934,10 @@ export class OrchestratorService {
 			},
 			pinned: (event) => this.#pinnedEvents([event]),
 			relevant: (event) => this.#relevant(event),
-			standing: () => this.#invariant.due(),
+			standing: () =>
+				this.#invariant
+					.due()
+					.filter((event) => event.type !== "task.needs_handling"),
 			delivered: (events) => {
 				this.#deliveredRead(events);
 			},
@@ -1153,14 +1143,7 @@ export class OrchestratorService {
 	#ladder(events: readonly OrchestratorEvent[]): void {
 		let retried = false;
 		for (const event of events) {
-			// 放置 alone (`not_blocked`, no other reason) is the seen ladder's
-			// (`#sweep`), the same in every mode.
-			if (
-				isState(event) &&
-				event.type === "task.needs_handling" &&
-				(event.breach.reasons ?? []).every((one) => one === "not_blocked")
-			)
-				continue;
+			if (event.type === "task.needs_handling") continue;
 			// A pinned task's goes as in full in every mode.
 			const mode = this.#pinnedEvents([event]) ? "full" : this.#mode.mode;
 			if (mode === "off") continue;
@@ -1214,9 +1197,6 @@ export class OrchestratorService {
 			title: `放置: ${text}`.slice(0, 200),
 			problem: [`${text}。`, `DevHub の言う状態: ${needsActionWords(event)}`],
 			retry: "この状態を新しいリーダーにもう一度配信する",
-			...(this.#seen.get(taskId)?.handlers.at(-1) === undefined
-				? {}
-				: { transcriptOf: this.#seen.get(taskId)!.handlers.at(-1)! }),
 		});
 	}
 
@@ -1362,7 +1342,8 @@ export class OrchestratorService {
 			this.#bugNoted.delete(rule);
 		}
 		if (rule === "purposes-exhausted") this.#forks?.pump();
-		this.#seen.delete(one.taskId);
+		if (rule.startsWith("task-needs-handling "))
+			this.#store().setNeedsHandling(one.taskId, undefined);
 		const due = this.#invariant
 			.due()
 			.filter((event) => eventTasks([event]).includes(one.taskId));
@@ -1373,7 +1354,11 @@ export class OrchestratorService {
 				: this.events.enqueue(
 						this.#invariant
 							.due()
-							.filter((event) => eventTasks([event]).includes(one.taskId)),
+							.filter(
+								(event) =>
+									event.type !== "task.needs_handling" &&
+									eventTasks([event]).includes(one.taskId),
+							),
 					);
 		this.ports.log?.(
 			`[devhub] !${String(one.id)} (${rule}) ${RETRY_OPTION}: ${String(added)} state(s) of %${String(one.taskId)} delivered again`,
@@ -1882,7 +1867,7 @@ export class OrchestratorService {
 	#bookFrom(plan: Plan, facts: AgentFacts): QueueBook {
 		const store = this.#store();
 		this.#pruneReserved(facts);
-		const queues = this.#queueFacts(true);
+		const queues = this.#queueFacts();
 		const order = store.planOrder;
 		const places = new Map(order.map((id, at) => [id, at]));
 		const rank = (id: number) => places.get(id) ?? order.length + id;
@@ -2108,11 +2093,19 @@ export class OrchestratorService {
 	 * but a pinned task's: they wait. One that fails leaves the task with no start and no agent,
 	 * which is `task.idle` again, and is logged.
 	 */
-	#startQueued(): void {
+	#startQueued(agents: readonly LiveAgent[]): void {
 		const start = this.ports.startQueued;
-		if (start === undefined) return;
+		if (
+			!this.#store()
+				.tasks()
+				.some((task) => task.queuedStart !== undefined)
+		)
+			return;
 		const plan = this.plan();
-		let run = this.#bookOf(plan, this.#agentFacts());
+		const facts = agentFactsOf(agents);
+		const idle = this.#idleMembers(agents);
+		const leader = this.#store().orchestratorAgentId;
+		let run = this.#bookOf(plan, facts);
 		// The start queue, in its order: each through the one gate (`admit`),
 		// whatever kind of start it is (a new agent, a resume, a send).
 		for (const id of run.startQueue) {
@@ -2120,15 +2113,32 @@ export class OrchestratorService {
 			const task = this.#store().task(id);
 			const queued = task?.queuedStart;
 			if (task === undefined || queued === undefined) continue;
+			if (
+				queued.needsHandling !== undefined &&
+				(run.states.get(id)?.kind === "processing" ||
+					!this.#validHandlingStart(task, queued, idle))
+			) {
+				this.#store().setQueuedStart(id, undefined);
+				continue;
+			}
+			if (
+				queued.needsHandling !== undefined &&
+				(leader === undefined || !facts.live.has(leader))
+			)
+				continue;
+			if (queued.needsHandling === undefined && start === undefined) continue;
 			if (this.#startHeld(task, plan, run) !== undefined) continue;
 			if (!this.#admit(id, `処理待ちの ${queued.verb}`, run)) continue;
 			this.#starting.add(id);
 			// Admitted: it holds a slot now, so the next reads a new book.
-			run = this.#bookOf(plan, this.#agentFacts());
+			run = this.#bookOf(plan, facts);
 			this.ports.log?.(
 				`[run.start] %${String(id)}: a slot is free and it is its turn: carrying out its queued ${queued.verb}`,
 			);
-			const begun = start(id, queued);
+			const begun =
+				queued.needsHandling === undefined
+					? start!(id, queued)
+					: this.#deliverQueuedHandling(task, queued);
 			void begun
 				.then(
 					(reply) => {
@@ -2887,7 +2897,12 @@ export class OrchestratorService {
 		}
 		this.#armReset();
 		// The plan's next moment, the review's among it, armed again.
-		if (changes.length > 0) this.#schedule(this.#now());
+		if (changes.length > 0) {
+			const agents = this.#agents();
+			this.#sweep(agents);
+			this.#startQueued(agents);
+			this.#schedule(this.#now());
+		}
 		if (changes.length > 0) {
 			const last = changes.at(-1)!;
 			this.ports.modeChanged?.(last, this.#mode.auto);
@@ -3304,18 +3319,19 @@ export class OrchestratorService {
 	 * bug escalation on its task would take its place).
 	 */
 	#screeningGivenUp(one: Escalation, tries: number): void {
+		const subject = `screening_stalled !${String(one.id)}`;
+		if (this.#bugNoted.has(subject)) return;
 		const why = `リーダーに ${String(tries)} 回送ったが判断がなかった (return / answer / release のどれもない): DevHub がマスターに直接渡した`;
 		try {
 			this.#store().release(one.id, "devhub", why, this.#now());
 		} catch (error: unknown) {
 			this.ports.log?.(
-				`[devhub] DevHub bug (screening_stalled) !${String(one.id)} could not be passed to the person: ${describeFailure(error)}`,
+				`[devhub] DevHub bug (screening_stalled) !${String(one.id)} held for the leader: ${describeFailure(error)}`,
 			);
-			if (this.#bugNoted.has(`screening_stalled !${String(one.id)}`)) return;
-			this.#bugNoted.add(`screening_stalled !${String(one.id)}`);
+			this.#bugNoted.add(subject);
 			this.#note({
 				type: "devhub.bug",
-				line: `[devhub.bug] DevHub の不具合: !${String(one.id)} はリーダーの確認で ${String(tries)} 回止まり、マスターにも渡せなかった: ${describeFailure(error)}`,
+				line: `[devhub.bug] DevHub の不具合: !${String(one.id)} は ${String(tries)} 回配信しても審査が終わらず、リーダーの確認待ちです`,
 				event: {
 					type: "devhub.bug",
 					kind: "screening_stalled",
@@ -4429,6 +4445,7 @@ export class OrchestratorService {
 		const task = this.#store().taskOfAgent(agent.id);
 		// The orchestrator's own: bound to an open task, or managed.
 		if (!byPerson || (task === undefined && !this.#managed(agent.id))) return;
+		if (task !== undefined) this.#store().setNeedsHandling(task.id, undefined);
 		this.#gatherDirect(agent.id, now);
 	}
 
@@ -4582,12 +4599,12 @@ export class OrchestratorService {
 		this.#releaseRequests();
 		this.#watchInvariant();
 		timed("sweep", () => {
-			this.#sweep();
+			this.#sweep(agents);
 		});
 		this.#watchBehind(now);
 		this.#announceReview(now);
 		this.#syncCommands();
-		this.#startQueued();
+		this.#startQueued(agents);
 		this.#watchOverrun();
 		this.#schedule(now);
 		// A worker's escalation never sits screening with its line lost.
@@ -4784,8 +4801,7 @@ export class OrchestratorService {
 		const plan = this.plan();
 		this.#planNeeds = this.#readPlan(now);
 		const run = this.#bookOf(plan, this.#agentFacts());
-		// Its own `task.needs_handling` line is not counted: it would silence itself.
-		const queues = this.#queueFacts(false);
+		const queues = this.#queueFacts();
 		const starts = this.#startOrder(run);
 		const running = new Set(run.running);
 		const escalations = escalationsByTask(this.#store().escalations());
@@ -5268,11 +5284,9 @@ export class OrchestratorService {
 	 * The event queue as the task states read it (`model/taskState.ts`):
 	 * the tasks a handler (a fork) is on now (確認中), and each
 	 * task's first place among the deliveries waiting (確認待ち N) — the
-	 * handlers' queue first, then what the dispatcher holds and the standing
-	 * lines due. `withOwnIdle` false leaves out each task's own `task.needs_handling` line,
-	 * as the invariant reads it (else the line would silence itself).
+	 * handlers' queue first, then what the dispatcher holds.
 	 */
-	#queueFacts(withOwnIdle: boolean): {
+	#queueFacts(): {
 		readonly handling: ReadonlySet<number>;
 		/** The tasks a handler still at it made (`#madeIn`). */
 		readonly made: ReadonlySet<number>;
@@ -5292,11 +5306,7 @@ export class OrchestratorService {
 				return task === undefined ? [] : [task];
 			});
 		const about = (events: readonly OrchestratorEvent[]) => [
-			...eventTasks(
-				withOwnIdle
-					? events
-					: events.filter((event) => event.type !== "task.needs_handling"),
-			),
+			...eventTasks(events),
 			...screened(events),
 		];
 		const deliveries = this.#forks?.deliveries() ?? {
@@ -5336,221 +5346,209 @@ export class OrchestratorService {
 		return new Map(run.startQueue.map((id, at) => [id, at + 1]));
 	}
 
-	/**
-	 * The periodic sweep (`docs/orchestrator.md`, "The sweep"): every task
-	 * in the plan order, front to back, and each one that is 放置 (in no
-	 * queue: `taskStateOf`) climbs its **seen ladder** (`#seen`), the same in
-	 * every mode (the mode is the queue's to apply: off holds the line, it
-	 * does not drop it). The walk has no priority of its own — the queue
-	 * ranks what it holds. Run on every projection and at least every
-	 * `SWEEP_INTERVAL_MS`.
-	 *
-	 * - 未見 (`unseen`): its `task.needs_handling` (`not_blocked`) goes into
-	 *   the queue; 一回見た.
-	 * - 一回見た (`seen`), still 放置: in again, its line asking why nothing
-	 *   was started or escalated, to recover, or to escalate why not
-	 *   (`StateEvent.prompted`); エスカレを促した.
-	 * - エスカレを促した (`prompted`), still 放置: not queued again. DevHub
-	 *   raises a rule-based escalation (推奨「リトライする」: its answer puts
-	 *   the task back to 未見) and 「DevHub への要望: この状況を調査して」
-	 *   with the last orchestrator transcript of the task; 上げた.
-	 *
-	 * A handler's delivery about the task (確認中) counts as a look. A start
-	 * queued, an escalation raised (回答待ち), an agent at work, a gate or
-	 * the task done puts it back to 未見.
-	 */
-	#sweep(): void {
-		if (this.orchestratorAgentId === undefined) return;
-		const states = this.taskStates();
-		this.#noteHandlers(states);
-		for (const [id, state] of states) {
-			let seen = this.#seen.get(id);
-			// Its escalation answered or closed (推奨「リトライする」): 未見.
-			// One never raised keeps it here until the task moves: no loop.
-			const raised =
-				seen?.escalation === undefined
-					? undefined
-					: this.#store()
-							.escalations()
-							.find((one) => one.id === seen!.escalation);
+	/** Route a standing task condition to its member or to a rule escalation. */
+	#sweep(agents: readonly LiveAgent[]): void {
+		const orchestrator = this.#store().orchestratorAgentId;
+		if (
+			orchestrator === undefined ||
+			!agents.some((agent) => agent.id === orchestrator) ||
+			!eventAllowed("task.needs_handling", this.ports.settings().events)
+		)
+			return;
+
+		const standing = this.#invariant.reading.tasks;
+		if (standing.size === 0) return;
+
+		const store = this.#store();
+		const idle = this.#idleMembers(agents);
+		const pending = escalationsByTask(store.escalations());
+		const tasks = new Map(store.tasks().map((task) => [task.id, task]));
+		const candidates = store.planOrder.flatMap((id) => {
+			const task = tasks.get(id);
+			const breach = standing.get(id);
 			if (
-				seen?.step === "raised" &&
-				seen.escalation !== undefined &&
-				(raised === undefined || !isOpen(raised))
-			) {
-				const { escalation: _gone, ...rest } = seen;
-				seen = { ...rest, step: "unseen" };
-				this.#seen.set(id, seen);
-				this.ports.log?.(
-					`[devhub] sweep: %${String(id)}'s 放置 escalation is closed: 未見 again`,
-				);
-			}
-			if (
-				state.kind === "queued" ||
-				state.kind === "answer" ||
-				state.kind === "processing" ||
-				state.kind === "waiting" ||
-				state.kind === "done"
-			) {
-				if (seen !== undefined && seen.step !== "unseen")
-					this.ports.log?.(
-						`[devhub] sweep: %${String(id)} moved (${state.kind}): 未見 again`,
-					);
-				this.#seen.delete(id);
-			} else if (
-				state.kind === "checking" &&
-				(seen === undefined || seen.step === "unseen")
+				task === undefined ||
+				breach === undefined ||
+				(this.#mode.mode === "off" && task.pinned !== true) ||
+				task.queuedStart !== undefined ||
+				this.#waitingForChecks(breach) ||
+				pending.get(id)?.some(held) === true
 			)
-				this.#seen.set(id, { ...(seen ?? { handlers: [] }), step: "seen" });
-		}
-		const neglected = this.#store().planOrder.filter(
-			(id) => states.get(id)?.kind === "neglected",
-		);
-		if (neglected.length === 0) return;
-		const standing = this.#invariant.due();
-		const enqueue: OrchestratorEvent[] = [];
-		for (const id of neglected) {
-			const seen = this.#seen.get(id) ?? { step: "unseen", handlers: [] };
-			if (seen.step === "raised") continue;
-			if (seen.step === "prompted") {
-				// A timer's scratch task never reaches the master: the leader
-				// was told twice, and closes it itself.
-				const escalation =
-					this.#store().task(id)?.ephemeral === true
-						? undefined
-						: this.#raiseNeglected(id, seen.handlers);
-				this.#seen.set(id, {
-					...seen,
-					step: "raised",
-					...(escalation === undefined ? {} : { escalation }),
-				});
+				return [];
+			const member = this.#handlingMember(task, idle);
+			if (member === undefined && !breach.reasons?.includes("start_failed"))
+				return [];
+			return [{ task, breach, member }];
+		});
+		if (candidates.length === 0) return;
+
+		const plan = this.plan();
+		const states = this.#bookOf(plan, agentFactsOf(agents)).states;
+		for (const { task, breach, member } of candidates) {
+			const id = task.id;
+			const state = states.get(id)?.kind;
+			if (
+				state === "processing" ||
+				state === "checking" ||
+				state === "pending" ||
+				state === "waiting" ||
+				state === "answer"
+			)
+				continue;
+
+			const fingerprint = this.#handlingFingerprint(task, member, breach);
+			const reason =
+				breach.reasons?.every((one) => one === "not_blocked") === true
+					? undefined
+					: breach.onset;
+			const previous =
+				task.lastNeedsHandling?.fingerprint === fingerprint
+					? task.lastNeedsHandling.outcome
+					: undefined;
+			if (previous === "escalated") continue;
+			if (member === undefined || previous === "prompted") {
+				this.#raiseHandling(
+					task,
+					fingerprint,
+					reason,
+					member === undefined
+						? "起動に失敗し、続行を頼める担当がいません。"
+						: "担当に対応を促したあとも、同じ状態が続いています。",
+				);
 				continue;
 			}
-			const event = standing.find(
-				(one) =>
-					one.type === "task.needs_handling" && eventTasks([one]).includes(id),
-			);
-			if (event === undefined || !isState(event)) continue;
-			const { retry: _retry, ...plain } = event;
-			if (seen.step === "unseen") {
-				this.#seen.set(id, { ...seen, step: "seen" });
-				enqueue.push(plain);
-			} else {
-				// Standing still with no escalation: the member that worked on
-				// it is nudged to raise one; several, the leader picks whom.
-				const members = this.#activeMembers(id);
-				const task = this.#store().task(id);
-				this.#seen.set(id, { ...seen, step: "prompted" });
-				// The nudge sets the member to work: through the one gate, so
-				// it holds the slot (処理中) until the member is at work.
-				if (
-					members.length === 1 &&
-					task !== undefined &&
-					this.admit(id, "DevHub's missing-escalation nudge")
-				) {
-					this.#deliver(members[0]!.agentId, missingEscalationMessage(task));
-					this.ports.log?.(
-						`[devhub] sweep: %${String(id)} 放置 again: its member agent=${shortId(members[0]!.agentId)} nudged to raise an escalation`,
-					);
-					continue;
-				}
-				enqueue.push({
-					...plain,
-					prompted: true,
-					...(members.length > 1
-						? {
-								members: members.map(
-									(one) => `agent=${shortId(one.agentId)} (${one.name})`,
-								),
-							}
-						: {}),
-				});
-			}
-		}
-		const due = enqueue.filter((one) => !this.#heldByDirect(one));
-		if (due.length === 0) return;
-		const added = this.events.enqueue(due);
-		if (added > 0)
-			this.ports.log?.(
-				`[devhub] sweep: ${String(added)} 放置 task(s) put into the event queue (${enqueue.flatMap((one) => eventTasks([one]).map((id) => `%${String(id)}${isState(one) && one.prompted === true ? " (prompted)" : ""}`)).join(", ")})`,
-			);
-	}
 
-	/**
-	 * A task's members that are running and have worked on it, the latest
-	 * worker first: who a missing escalation is asked of.
-	 */
-	#activeMembers(id: number): readonly TaskAgent[] {
-		const live = new Set(this.ports.agents().map((one) => one.id));
-		return (this.#store().task(id)?.agents ?? [])
-			.filter((one) => one.workedAt !== undefined && live.has(one.agentId))
-			.toSorted((a, b) => (b.workedAt ?? 0) - (a.workedAt ?? 0));
-	}
-
-	/**
-	 * Who looked at each task being handled now: its fork's agent, or the
-	 * router. The seen ladder's request escalation carries the last of them.
-	 */
-	#noteHandlers(states: ReadonlyMap<number, TaskState>): void {
-		const forks = this.#forks?.list() ?? [];
-		for (const [id, state] of states) {
-			if (state.kind !== "checking") continue;
-			const on = forks
-				.filter(
-					(one) =>
-						one.agentId !== undefined &&
-						one.tasks.includes(id) &&
-						(one.state === "working" || one.state === "starting"),
-				)
-				.map((one) => one.agentId!);
-			const who =
-				on.length > 0
-					? on
-					: this.orchestratorAgentId === undefined
-						? []
-						: [this.orchestratorAgentId];
-			const seen = this.#seen.get(id) ?? { step: "unseen", handlers: [] };
-			const handlers = [
-				...seen.handlers.filter((one) => !who.includes(one)),
-				...who,
-			].slice(-3);
-			this.#seen.set(id, { ...seen, handlers });
+			this.#queueHandling(task, member, fingerprint, breach);
 		}
 	}
 
-	/**
-	 * The seen ladder's last step: the task is still 放置 after a look and a
-	 * prompted one. A rule-based escalation to the person (推奨「リトライ
-	 * する」), and 「DevHub への要望: この状況を調査して」 with the last
-	 * orchestrator transcript(s) of the task. Neither raised: logged, and a
-	 * note on the board (`#anomaly`'s fallback).
-	 */
-	#raiseNeglected(
-		taskId: number,
-		handlers: readonly string[],
-	): number | undefined {
-		const task = this.#store().task(taskId);
-		if (task === undefined) return undefined;
-		const name = `%${String(taskId)}「${task.title}」`;
-		const text = `${name} が放置のまま: リーダーが一度見て、理由を問うてもう一度見ても、起動もエスカレーションもされなかった`;
-		const retry = this.#ruleEscalation({
-			rule: `devhub-bug neglected %${String(taskId)}`,
-			taskId,
-			title: `放置: ${text}`.slice(0, 200),
-			problem: [
-				`${text}。`,
-				"DevHub はこのタスクをこれ以上確認キューに入れない。",
-			],
-			retry: "未見に戻し、もう一度確認キューに入れる",
-			...(handlers.at(-1) === undefined
-				? {}
-				: { transcriptOf: handlers.at(-1)! }),
+	#queueHandling(
+		task: Task,
+		member: TaskAgent,
+		fingerprint: string,
+		breach: Breach,
+	): void {
+		const text = taskHandlingMessage(task, breach);
+		this.#store().setQueuedStart(task.id, {
+			at: this.#now(),
+			verb: "agent-send",
+			command: { verb: "agent-send", agent: member.agentId, text },
+			needsHandling: {
+				fingerprint,
+				revision: task.rev,
+				workedAt: member.workedAt!,
+			},
+			prompt: text.slice(0, 120),
 		});
-		if (retry === undefined)
-			this.ports.log?.(
-				`[devhub] sweep: ${text}; the escalation could not be raised`,
-			);
-		return retry?.id;
+	}
+
+	#handlingFingerprint(
+		task: Task,
+		member: TaskAgent | undefined,
+		breach?: Breach,
+	): string {
+		return JSON.stringify([
+			task.rev,
+			member === undefined ? [] : [member.agentId],
+			// Enqueueing itself clears not_blocked. The facts the member can
+			// act on must still match when a slot becomes available.
+			Object.entries(breach?.marks ?? {})
+				.filter(([key]) => key !== "not_blocked")
+				.sort(([a], [b]) => a.localeCompare(b)),
+		]);
+	}
+
+	#waitingForChecks(breach?: Breach): boolean {
+		return breach?.inFlight !== undefined && breach.pullRequests === undefined;
+	}
+
+	#validHandlingStart(
+		task: Task,
+		queued: QueuedStart,
+		idle: ReadonlySet<string>,
+	): boolean {
+		const { agent, text } = queued.command;
+		const breach = this.#invariant.reading.tasks.get(task.id);
+		const member = this.#handlingMember(task, idle);
+		return (
+			queued.needsHandling?.revision === task.rev &&
+			queued.needsHandling.fingerprint ===
+				this.#handlingFingerprint(task, member, breach) &&
+			!this.#waitingForChecks(breach) &&
+			eventAllowed("task.needs_handling", this.ports.settings().events) &&
+			typeof agent === "string" &&
+			typeof text === "string" &&
+			!this.#directTasks().has(task.id) &&
+			this.#store()
+				.escalationsOf(task.id)
+				.every((one) => !held(one)) &&
+			member?.agentId === agent &&
+			member.workedAt === queued.needsHandling.workedAt
+		);
+	}
+
+	async #deliverQueuedHandling(
+		task: Task,
+		queued: QueuedStart,
+	): Promise<string> {
+		const { agent, text } = queued.command;
+		const reminder = queued.needsHandling;
+		if (
+			reminder === undefined ||
+			typeof agent !== "string" ||
+			typeof text !== "string"
+		)
+			throw new Error("invalid queued task reminder");
+
+		this.#deliver(agent, text);
+		this.#store().setNeedsHandling(task.id, {
+			fingerprint: reminder.fingerprint,
+			outcome: "prompted",
+		});
+		return "asked the assigned member to handle the task";
+	}
+
+	#idleMembers(agents: readonly LiveAgent[]): ReadonlySet<string> {
+		return new Set(
+			agents
+				.filter((one) => !one.stopping && one.status === "idle")
+				.map((one) => one.id),
+		);
+	}
+
+	#handlingMember(
+		task: Task,
+		idle: ReadonlySet<string>,
+	): TaskAgent | undefined {
+		// A reminder continues the last work. Past escalation contacts can
+		// still have a different role when resolving an answer.
+		return pickTaskAgent(
+			task,
+			[],
+			(one) => one.workedAt !== undefined && idle.has(one.agentId),
+		)?.agent;
+	}
+
+	#raiseHandling(
+		task: Task,
+		fingerprint: string,
+		reason: string | undefined,
+		detail: string,
+	): void {
+		this.#store().transaction(() => {
+			this.#store().setNeedsHandling(task.id, {
+				fingerprint,
+				outcome: "escalated",
+			});
+			if (task.ephemeral === true) return;
+			this.#ruleEscalation({
+				rule: `task-needs-handling %${String(task.id)}`,
+				taskId: task.id,
+				title: `対応が必要: %${String(task.id)}「${task.title}」`.slice(0, 200),
+				problem: reason === undefined ? [detail] : [reason, detail],
+				retry: "現在の状態を読み直し、対応を試す",
+			});
+		});
 	}
 
 	/**

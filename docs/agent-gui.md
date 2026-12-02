@@ -953,13 +953,14 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   path of its `SKILL.md`), the protocol's way of handing Codex a skill. A
   skill added while the Agent runs is offered once the Agent is started again
   (`skills/changed` is not followed).
-- Permission modes are the terminal UI's presets: Read only, Auto and Full
-  access (an approval policy and sandbox pair each).
+- Read only routes approval requests to the user. Auto allows workspace
+  writes and routes approval requests to Codex's automatic reviewer. Full
+  access disables the sandbox and approval requests.
 - Not drawn:
   - the whole-turn diff (each file change shows its own);
   - the thread list, archive, rename, goals, queue, projects and environments;
   - hooks;
-  - automatic approval review;
+  - automatic approval review progress;
   - raw response events;
   - MCP server events and progress (their status is in the MCP panel, see
     [MCP servers](#mcp-servers-mcp));

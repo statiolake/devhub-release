@@ -1,6 +1,6 @@
 /**
  * The call log (`docs/editor-extensions.md`, "The call log"): per extension,
- * in memory, the last 2 MiB of lines, shown by `:ext log {name}`.
+ * in memory, the last 2 MiB of lines, shown by the palette's "Show Log of …" row.
  *
  * - **Arguments are summarized, never copied.** A member's arguments are
  *   logged by what each one is (`ARGUMENT_KINDS`): a file path, an id, a

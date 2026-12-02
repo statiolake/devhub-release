@@ -18,6 +18,9 @@ export interface InjectedText {
   readonly text: string;
 }
 
+const taskHandlingNextSteps =
+  "自分の担当分に続きがあれば進めてください。担当分が終わっていれば、成果と残作業をエスカレーションで伝えてください。タスク全体の成果物がそろっている場合は完了報告 (escalation new --review) として出してください。取り返しのつかない判断が要るときや、マスターしか持っていない認証情報・機密情報が要るとき (escalation new --secret) もエスカレーションしてください。";
+
 export const INJECTED_TEXTS = {
   master_prefix: {
     about: "the first words of the master's words to a member",
@@ -87,7 +90,12 @@ export const INJECTED_TEXTS = {
     about:
       "to the member that last worked on a task that stands still with no escalation",
     placeholders: ["TASK", "TITLE"],
-    text: "%{TASK}「{TITLE}」が止まったままで、エスカレーションが出ていません。成果物ができていれば完了報告 (escalation new --review)、取り返しのつかない判断が要るならそのエスカレーションを、マスターしか持っていない認証情報・機密情報が要るなら依頼 (escalation new --secret) を上げてください。続きがあれば続けてください。",
+    text: `%{TASK}「{TITLE}」が止まったままで、エスカレーションが出ていません。${taskHandlingNextSteps}`,
+  },
+  task_pr_handling: {
+    about: "to a member: a task's pull requests need attention",
+    placeholders: ["TASK", "TITLE", "ACTIONS"],
+    text: `%{TASK}「{TITLE}」のPRに対応が必要です。自分の担当に当たる項目を確認してください。\n{ACTIONS}\n${taskHandlingNextSteps}`,
   },
   screening: {
     about: "to the leader: a member raised an escalation",

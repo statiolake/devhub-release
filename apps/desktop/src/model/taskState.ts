@@ -118,7 +118,7 @@ export function taskStateOf(facts: TaskStateFacts): TaskState {
 
 /**
  * 放置: runnable and in no queue. The invariant says it (`not_blocked`),
- * and the sweep enqueues it.
+ * for the board and the handling rules.
  */
 export function isUnconfirmed(state: TaskState): boolean {
   return state.kind === "neglected";

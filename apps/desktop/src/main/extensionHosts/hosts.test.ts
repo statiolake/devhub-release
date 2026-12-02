@@ -176,6 +176,7 @@ const NO_EXTENSIONS: HostsExtensions = {
 	deliver: () => Promise.reject(new Error("no extension here")),
 	runUi: () => Promise.reject(new Error("no extension here")),
 	service: () => Promise.resolve(null),
+	paths: () => Promise.resolve([]),
 	uiHostGone: () => undefined,
 };
 
@@ -519,7 +520,10 @@ describe("activity (decision 16)", () => {
 		const broker: string[] = [];
 		const { hosts, failures } = setup(
 			() =>
-				Promise.resolve({ machine: machine.runtime, toolchain: machine.runtime }),
+				Promise.resolve({
+					machine: machine.runtime,
+					toolchain: machine.runtime,
+				}),
 			{
 				inactiveStopMs: 20,
 				speak: (main) => {
@@ -528,7 +532,9 @@ describe("activity (decision 16)", () => {
 					);
 					main.handle("broker/resume", ({ workspace }) => {
 						broker.push(`resume ${workspace}`);
-						return { failures: ["the toolchain part of Fixture did not start"] };
+						return {
+							failures: ["the toolchain part of Fixture did not start"],
+						};
 					});
 				},
 			},
@@ -538,7 +544,9 @@ describe("activity (decision 16)", () => {
 		hosts.attachPage("w1", page);
 		await expect.poll(() => machine.spawned.length).toBe(1);
 		const heard = speakAsHost(machine.spawned[0]!);
-		await expect.poll(() => page.last("machine+toolchain")?.state).toBe("running");
+		await expect
+			.poll(() => page.last("machine+toolchain")?.state)
+			.toBe("running");
 		hosts.sync(["w1"], new Set());
 		// Active again before the time: nothing stops.
 		hosts.sync(["w1"], new Set(["w1"]));

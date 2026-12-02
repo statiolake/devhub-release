@@ -1255,3 +1255,43 @@
   --devhub-page-danger: var(--devhub-editor-error);
   --devhub-page-warning: var(--devhub-editor-warn);
 }
+
+/* An extension's decorations (`editor.decorations`, XT15): the range's ink in
+   its role, `after` text in the UI font after it. */
+.devhub-role-error {
+  --devhub-role: var(--devhub-editor-role-error);
+}
+.devhub-role-warning {
+  --devhub-role: var(--devhub-editor-role-warning);
+}
+.devhub-role-info {
+  --devhub-role: var(--devhub-editor-role-info);
+}
+.devhub-role-hint {
+  --devhub-role: var(--devhub-editor-role-hint);
+}
+.devhub-role-added {
+  --devhub-role: var(--devhub-editor-role-added);
+}
+.devhub-role-removed {
+  --devhub-role: var(--devhub-editor-role-removed);
+}
+.devhub-role-changed {
+  --devhub-role: var(--devhub-editor-role-changed);
+}
+.devhub-role-accent {
+  --devhub-role: var(--devhub-editor-role-accent);
+}
+
+.devhub-role {
+  background: color-mix(in srgb, var(--devhub-role) 16%, transparent);
+  text-decoration: underline var(--devhub-role);
+  text-underline-offset: 3px;
+}
+
+.devhub-role-after {
+  margin-left: 1.5em;
+  color: var(--devhub-role);
+  font-family: var(--font-ui);
+  font-size: 0.9em;
+}

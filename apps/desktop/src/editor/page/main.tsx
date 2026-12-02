@@ -30,7 +30,7 @@ import { devhub } from "./client";
 import { EditorController } from "./controller";
 import { wearEditorTheme } from "../monaco/theme";
 import { followOpens } from "./opens";
-import { togglePage } from "../session/open";
+import { openPage } from "../session/open";
 import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
 import { PageWindows } from "./extensionPage/PageWindows";
@@ -143,6 +143,8 @@ async function start(): Promise<void> {
     removePath: (path) => bridge.deleteEditorPath(path),
   });
   started = controller;
+  // Web frames of the Editor's extension pages (XT14): main asks for their files.
+  controller.pages.surface.useFrames(bridge.frames);
   // The extension hosts (X4): the page's ends come as window messages from
   // its preload, the port transferred with each; then the page asks for
   // its Workspace's hosts, which ends any it had and starts new ones.
@@ -225,15 +227,18 @@ async function start(): Promise<void> {
       bridge.tellEditorClosed(path);
     },
   });
-  // `toggle_page` of an Editor extension's page (decision 13).
-  bridge.onEditorTogglePage((toggle) => {
+  // `show_page` of an Editor extension's page (decision 13).
+  bridge.onEditorShowPage((show) => {
     controller.apply(
-      togglePage(
-        controller.session,
-        { extension: toggle.extension, title: toggle.title },
-        toggle.mode,
-      ),
+      openPage(controller.session, {
+        extension: show.extension,
+        title: show.title,
+      }),
     );
+  });
+  // An extension's info or log, from the palette (decision 15).
+  bridge.onEditorShowExtension((show) => {
+    void controller.showExtension(show.extension, show.what);
   });
   // Quitting: what is not sent yet goes now (the page gets no pagehide).
   bridge.onEditorFlush(() => {

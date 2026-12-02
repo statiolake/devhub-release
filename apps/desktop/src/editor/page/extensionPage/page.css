@@ -40,6 +40,35 @@
   flex-direction: column;
 }
 
+/* A web frame (XT14): the region's whole room; the current one's border in
+   the accent, no gap. */
+.devhub-extension-page-region[data-type="frame"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.devhub-extension-page-frame {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.devhub-extension-page-frame iframe {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  border: 1px solid transparent;
+  background: var(--devhub-page-bg);
+}
+
+.devhub-extension-page-region[data-current]
+  .devhub-extension-page-frame
+  iframe {
+  border-color: var(--devhub-page-accent);
+}
+
 .devhub-extension-page-later {
   padding: 6px 16px;
   color: var(--devhub-page-dim);
@@ -741,4 +770,82 @@
 
 .devhub-view-message[data-error] {
   color: var(--devhub-editor-error);
+}
+
+/* `chart` (XT13): plain SVG in the page's roles. */
+.devhub-extension-page-region[data-type="chart"] {
+  flex: none;
+}
+
+.devhub-extension-page-chart {
+  margin: 0;
+  padding: 8px 16px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+}
+
+.devhub-extension-page-chart-frame {
+  max-width: 640px;
+  outline: none;
+  border: 1px solid transparent;
+}
+
+.devhub-extension-page-chart-frame:focus-visible {
+  border-color: var(--devhub-page-accent);
+}
+
+.devhub-extension-page-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: inherit;
+}
+
+.devhub-extension-page-chart .grid {
+  stroke: color-mix(in srgb, var(--devhub-page-fg) 14%, transparent);
+}
+
+.devhub-extension-page-chart .axis {
+  stroke: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-chart .tick,
+.devhub-extension-page-chart .label {
+  fill: var(--devhub-page-dim);
+  font-size: 11px;
+}
+
+.devhub-extension-page-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--devhub-page-fg);
+}
+
+.devhub-extension-page-chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.devhub-extension-page-chart-data {
+  margin-top: 4px;
+  color: var(--devhub-page-dim);
+}
+
+.devhub-extension-page-chart-data summary:focus-visible {
+  outline: 1px solid var(--devhub-page-accent);
+}
+
+.devhub-extension-page-chart-data table {
+  border-collapse: collapse;
+  color: var(--devhub-page-fg);
+}
+
+.devhub-extension-page-chart-data th,
+.devhub-extension-page-chart-data td {
+  padding: 2px 12px 2px 0;
+  text-align: left;
 }

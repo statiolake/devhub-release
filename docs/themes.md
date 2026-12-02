@@ -108,6 +108,29 @@ programs").
 **The Editor**: VS Code's workbench colours and TextMate token colours
 made from the theme (`model/themes/editorRoles.ts`), below.
 
+## Programs in the terminal follow the theme
+
+Every program in a DevHub terminal can see the theme, with no DevHub-specific
+support: DevHub names no editor and no colorscheme. tmux's own colours (the
+status line, pane borders) are ANSI colours of the terminal's palette, which
+is the theme's, so they follow with it.
+
+- **Environment**, for panes started after a change: stated in each DevHub
+  tmux server's global environment (`set-environment -g`): `DEVHUB_THEME`
+  (name), `DEVHUB_THEME_KIND` and `DEVHUB_THEME_BACKGROUND` (`dark`/`light`),
+  `DEVHUB_THEME_COLORS`, `DEVHUB_FZF_COLORS`, and `DEVHUB_THEME_FILE`.
+- **File**, for programs already running: `DEVHUB_THEME_FILE`
+  (`$XDG_STATE_HOME/devhub/theme.json`) holds one JSON object
+  (`version: 2`, `name`, `kind`, `background`, `temporary`, `colors` with
+  `background`, `foreground`, `ansi[0..15]`, ..., and `fzf`). It is rewritten
+  whole on every change by writing beside it and renaming into place, so it
+  is never half-written but its inode changes: **watch the directory (or
+  re-arm after each event), not the file's inode**.
+
+The exact variables and fields are in [window-and-pages.md](window-and-pages.md),
+"Terminal programs". Nerd Font icons draw in every pane: the grid puts its
+bundled Symbols font first in every font stack and fits each icon to its cell.
+
 ## The Editor's colours
 
 The Editor (`docs/editor.md`) is Monaco, which is themed the way VS Code is:

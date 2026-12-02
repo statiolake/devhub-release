@@ -19,6 +19,7 @@ import {
   type TokenColor,
 } from "./editorRoles.js";
 import type { Theme } from "./theme.js";
+import { extensionRoles } from "./extensionRoles.js";
 
 /** One Monaco token rule: colours without their `#`, as Monaco's token theme takes them. */
 export interface MonacoTokenRule {
@@ -287,6 +288,13 @@ export function editorTheme(theme: Theme): EditorTheme {
       "--devhub-editor-warn": c["editorWarning.foreground"],
       "--devhub-editor-diff-inserted": c["diffEditor.insertedLineBackground"],
       "--devhub-editor-diff-removed": c["diffEditor.removedLineBackground"],
+      // An extension's decorations (`editor.decorations`, XT15): `ui.theme()`'s roles.
+      ...Object.fromEntries(
+        Object.entries(extensionRoles(theme)).map(([role, color]) => [
+          `--devhub-editor-role-${role}`,
+          color,
+        ]),
+      ),
     },
   };
 }

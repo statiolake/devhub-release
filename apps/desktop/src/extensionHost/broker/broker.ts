@@ -52,6 +52,7 @@ import {
   API_MEMBERS,
   BROKER_MESSAGES,
   effectiveCapabilities,
+  extensionCommandWire,
   grantedAt,
   partPlace,
   partsForEvent,
@@ -67,7 +68,9 @@ import { RestartBudget } from "../restarts.js";
 import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
 import { BrokerPages } from "./pages.js";
 import { BrokerLanguages } from "./languages.js";
+import { BrokerEditor } from "./editor.js";
 import { BrokerServices } from "./services.js";
+import { BrokerFrames } from "./frames.js";
 
 /** Who called, as the broker knows it from the port. */
 export interface Caller {
@@ -87,18 +90,25 @@ export type Service = (
   subscription: string | undefined,
 ) => JsonValue | Promise<JsonValue>;
 
+/**
+ * A subscription's key: a part's ids are its own, so the same extension's
+ * part in two Workspaces (two connections) must not share one.
+ */
+function subscriptionKey(
+  connection: Connection,
+  extension: string,
+  role: PartRole,
+  id: string,
+): string {
+  const workspace = connection.kind === "host" ? connection.workspace : "";
+  return `${extension}\u0000${role}\u0000${workspace}\u0000${id}`;
+}
+
 /** The row that builds each member not built here. */
 const NOT_BUILT: readonly (readonly [string, string])[] = [
-  ["frames.", "XT14"],
-  ["frame.", "XT14"],
   ["secrets.", "XT11"],
   ["storage.", "XT11"],
   ["workspace.storage.", "XT11"],
-  ["workspace.editor.", "XT15"],
-  ["decorations.", "XT15"],
-  ["diagnostics.", "XT15"],
-  ["listBuffer.", "XT15"],
-  ["workspace.attachContainer", "XT16"],
 ];
 
 interface HostConnection {
@@ -204,6 +214,10 @@ export class Broker {
   readonly #servicesOf: BrokerServices;
   /** A part's messages to its own servers (decision 14). */
   readonly #languagesOf: BrokerLanguages;
+  /** A Workspace's `editor` on its Editor page (XT15). */
+  readonly #editorOf: BrokerEditor;
+  /** The directories parts serve to web frames (XT14). */
+  readonly #framesOf: BrokerFrames;
   readonly #instances = new Map<string, Instance>();
   readonly #approvals = new Map<string, Promise<void>>();
   readonly #subscriptions = new Map<string, Subscription>();
@@ -228,6 +242,12 @@ export class Broker {
 
   constructor(options: BrokerOptions) {
     this.#options = options;
+    this.#framesOf = new BrokerFrames({
+      serve: (member, service) => this.serve(member, service),
+      ask: (member, message, args, filter, what) =>
+        this.ask(member, message, args, filter, what),
+      suspended: (workspace) => this.#suspended.has(workspace),
+    });
     this.#pagesOf = new BrokerPages({
       serve: (member, service) => this.serve(member, service),
       publish: (member, args, filter) => this.publish(member, args, filter),
@@ -243,6 +263,8 @@ export class Broker {
           { workspace },
           PART_CALL_TIMEOUT_MS,
         ),
+      readServed: (repository, workspace, id, path) =>
+        this.#framesOf.read(repository, workspace, id, path),
     });
     this.#servicesOf = new BrokerServices({
       serve: (member, service) => this.serve(member, service),
@@ -265,6 +287,34 @@ export class Broker {
           PART_CALL_TIMEOUT_MS,
         ),
       redactions: this.redactions,
+    });
+    this.#editorOf = new BrokerEditor({
+      serve: (member, service) => this.serve(member, service),
+      publish: (member, args, filter) => this.publish(member, args, filter),
+      subscriptionsOf: (member, filter) => this.subscriptionsOf(member, filter),
+      authorize: (caller, member) => this.authorize(caller, member),
+      page: (workspace) => this.#pages.get(workspace),
+      paths: async (workspace, paths, to) =>
+        (
+          await this.#mainPeer().request(
+            "ext/paths",
+            { workspace, paths, to },
+            PART_CALL_TIMEOUT_MS,
+          )
+        ).paths,
+      main: (caller, member, args) =>
+        this.#mainPeer().request(
+          "ext/service",
+          {
+            repository: caller.extension.repository,
+            role: caller.role,
+            workspace: this.#workspaceOf(caller),
+            reach: [],
+            member,
+            args,
+          },
+          PART_CALL_TIMEOUT_MS,
+        ),
     });
     this.#languagesOf = new BrokerLanguages({
       serve: (member, service) => this.serve(member, service),
@@ -429,6 +479,9 @@ export class Broker {
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
     }));
+    rpc.handle("command/run", ({ workspace, extension, id }) =>
+      this.runCommand(workspace, extension, [id]),
+    );
     rpc.handle("link/file", async ({ workspace, file, line }) => ({
       taken: await this.#servicesOf.offerFile(workspace, file, line),
     }));
@@ -460,6 +513,10 @@ export class Broker {
         void this.#stopInstance(instance);
       }
     }
+    for (const repository of before.keys()) {
+      if (!this.#extensions.has(repository))
+        this.#editorOf.extensionGone(repository);
+    }
     for (const [repository, extension] of this.#extensions) {
       const then = before.get(repository);
       if (
@@ -477,11 +534,12 @@ export class Broker {
     for (const host of this.#hosts) void this.#startup(host);
   }
 
-  /** A Workspace's Editor page: its activation events, `:ext info`, `:ext log`, its pages. */
+  /** A Workspace's Editor page: its activation events, its pages, an Editor extension's ex command. */
   attachPage(rpc: RpcPeer, workspace: string): void {
     this.#pages.set(workspace, rpc);
     this.#pagesOf.attach(rpc, workspace, "editor");
     this.#servicesOf.pageAttached(workspace);
+    this.#editorOf.pageAttached(workspace, rpc);
     rpc.on("ui/active", ({ active }) =>
       this.#servicesOf.activeChanged(workspace, active),
     );
@@ -916,7 +974,7 @@ export class Broker {
     const instance = this.#instances.get(key);
     if (instance === undefined) return;
     const name = `the ${instance.role} part of ${this.#extension(instance.repository).manifest.name}`;
-    // Its output reaches `:ext info` and main's log: redacted like the log.
+    // Its output reaches the palette's info row and main's log: redacted like the log.
     const how = this.redactions.apply(said);
     instance.connection = undefined;
     this.#dropSubscriptions(
@@ -1021,7 +1079,12 @@ export class Broker {
       });
     });
     rpc.on("ext/unsubscribe", (params) => {
-      const key = `${params.extension}\u0000${params.role}\u0000${params.subscription}`;
+      const key = subscriptionKey(
+        connection,
+        params.extension,
+        params.role,
+        params.subscription,
+      );
       const subscription = this.#subscriptions.get(key);
       if (subscription?.connection !== connection) return;
       this.#subscriptions.delete(key);
@@ -1157,9 +1220,14 @@ export class Broker {
       line(`refused: ${error.message}`);
       throw error;
     }
-    const subscriptionKey = `${caller.extension.repository}\u0000${caller.role}\u0000${params.subscription ?? ""}`;
+    const key = subscriptionKey(
+      connection,
+      caller.extension.repository,
+      caller.role,
+      params.subscription ?? "",
+    );
     if (params.subscription !== undefined) {
-      this.#subscriptions.set(subscriptionKey, {
+      this.#subscriptions.set(key, {
         connection,
         repository: caller.extension.repository,
         role: caller.role,
@@ -1175,8 +1243,7 @@ export class Broker {
       return result;
     } catch (failure: unknown) {
       // A refused subscription is not held (the part forgets it too).
-      if (params.subscription !== undefined)
-        this.#subscriptions.delete(subscriptionKey);
+      if (params.subscription !== undefined) this.#subscriptions.delete(key);
       line(`failed: ${failureText(failure)}`);
       throw failure;
     }
@@ -1248,24 +1315,14 @@ export class Broker {
     }
   }
 
-  // --- :ext info, :ext log ------------------------------------------------------
+  // --- the palette's info and log, the commands ------------------------------------------------------
 
-  /** The ex commands of the enabled extensions (`Registry.with`, the palette). */
+  /** The enabled extensions' commands: palette entries, and an Editor extension's ex command (decision 15). */
   commands(): { readonly commands: readonly ExtensionCommandWire[] } {
     return {
-      commands: [...this.#extensions.values()].flatMap((extension) => {
-        const { command } = extension.manifest;
-        return command === undefined
-          ? []
-          : [
-              {
-                repository: extension.repository,
-                name: extension.manifest.name,
-                ex: command.ex,
-                palette: command.palette,
-              },
-            ];
-      }),
+      commands: [...this.#extensions.values()].flatMap(
+        (extension) => extensionCommandWire(extension) ?? [],
+      ),
     };
   }
 
@@ -1312,7 +1369,7 @@ export class Broker {
     const known = this.subscriptionsOf("commands.register", mine).map((s) =>
       String(s.args[0]),
     );
-    const name = extension.manifest.command?.ex ?? extension.manifest.name;
+    const name = extension.manifest.title;
     if (id === undefined) {
       throw refused(
         known.length === 0
@@ -1420,7 +1477,7 @@ export class Broker {
     };
   }
 
-  /** One extension's call log, as `:ext log` shows it. */
+  /** One extension's call log, as the palette's log row shows it. */
   logLines(repository: string): readonly string[] {
     return this.#logOf(repository).lines();
   }

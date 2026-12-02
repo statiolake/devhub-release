@@ -18,6 +18,7 @@
 
 import { injected } from "../../model/injectedTexts.js";
 import { commentText, type ReviewComment } from "../../model/review.js";
+import type { Breach } from "./events.js";
 
 export const MASTER = "マスター";
 export const LEADER = "リーダー";
@@ -142,19 +143,44 @@ export function returnedMessage(
 }
 
 /**
- * DevHub's nudge to the member that last worked on a task standing still
- * with no escalation: raise the completion report, or the question.
+ * DevHub's notice asking a member to address an outstanding task condition.
  */
-export function missingEscalationMessage(task: {
-	readonly id: number;
-	readonly title: string;
-}): string {
+export function taskHandlingMessage(
+	task: { readonly id: number; readonly title: string },
+	breach?: Breach,
+): string {
+	const pullRequests = breach?.pullRequests;
+	if (pullRequests !== undefined) {
+		const actions = [];
+		if (pullRequests.failingChecks.length > 0)
+			actions.push(
+				`- CI: ${pullRequests.failingChecks.join("、")} の失敗したチェックのログを確認し、原因を直してください。`,
+			);
+		if (pullRequests.unresolvedThreads.length > 0)
+			actions.push(
+				`- レビュー: ${pullRequests.unresolvedThreads.join("、")} の未解決スレッドを読み、必要な修正や返信をして解決してください。`,
+			);
+
+		return spoken(
+			SYSTEM_NOTICE,
+			injected("task_pr_handling", {
+				TASK: String(task.id),
+				TITLE: task.title,
+				ACTIONS: actions.join("\n"),
+			}),
+		);
+	}
+
+	const prompt = injected("missing_escalation", {
+		TASK: String(task.id),
+		TITLE: task.title,
+	});
+	const reason = breach?.reasons?.some((one) => one !== "not_blocked")
+		? breach.onset
+		: undefined;
 	return spoken(
 		SYSTEM_NOTICE,
-		injected("missing_escalation", {
-			TASK: String(task.id),
-			TITLE: task.title,
-		}),
+		reason === undefined ? prompt : `${prompt}\n確認された状態: ${reason}`,
 	);
 }
 

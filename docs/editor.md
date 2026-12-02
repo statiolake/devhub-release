@@ -86,8 +86,9 @@ other page:
 `"editor"` next to `terminal`, `browser` and `review` (`model/sideArea.ts`).
 The page is laid under the strip, as the terminal page is
 (`LayoutState.side`). `keyboardChild` gives it the keys while it is drawn.
-`Cmd+Q Cmd+E` (`show_editor`, which is free today) goes to the tab from a
-full Agent and back, as `Cmd+Q Cmd+R` does for Review. The Workspace's own
+`Cmd+Q Cmd+E` (`show_editor`) shows the tab from a full Agent (it never
+hides: `toggle_side_area`, `Cmd+Q V`, does), as `Cmd+Q Cmd+R`
+(`show_review`) does for Review. The Workspace's own
 editor area (its terminal) is not touched. That keeps the change
 additive, and it is where the Editor stays: it does not become the
 Workspace's editor area later.

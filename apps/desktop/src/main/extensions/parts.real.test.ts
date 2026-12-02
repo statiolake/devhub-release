@@ -357,6 +357,7 @@ function run(
 					: (await deliverExtension(place, sha256Of(tgz), tgz)).directory,
 			runUi,
 			service: () => Promise.resolve(null),
+			paths: () => Promise.resolve([]),
 			uiHostGone: () => undefined,
 		},
 		places: () =>

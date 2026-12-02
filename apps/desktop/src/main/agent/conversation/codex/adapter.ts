@@ -171,6 +171,7 @@ import type { InitializeParams } from "./protocol/InitializeParams.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
 import type { ServerNotification } from "./protocol/ServerNotification.js";
 import type { ServerRequest } from "./protocol/ServerRequest.js";
+import type { ApprovalsReviewer } from "./protocol/v2/ApprovalsReviewer.js";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.js";
 import type { CollabAgentStatus } from "./protocol/v2/CollabAgentStatus.js";
 import type { CommandExecutionRequestApprovalResponse } from "./protocol/v2/CommandExecutionRequestApprovalResponse.js";
@@ -220,12 +221,13 @@ export interface CodexAdapterOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Modes: Codex TUI's approval presets, as approval policy + sandbox pairs.
+// Modes: approval policy, reviewer and sandbox presets.
 
 interface Mode {
 	readonly id: string;
 	readonly label: string;
 	readonly approvalPolicy: AskForApproval;
+	readonly approvalsReviewer: ApprovalsReviewer;
 	readonly sandboxPolicy: SandboxPolicy;
 }
 
@@ -234,12 +236,14 @@ const MODES: readonly Mode[] = [
 		id: "read-only",
 		label: "Read only",
 		approvalPolicy: "on-request",
+		approvalsReviewer: "user",
 		sandboxPolicy: { type: "readOnly", networkAccess: false },
 	},
 	{
 		id: "auto",
 		label: "Auto",
 		approvalPolicy: "on-request",
+		approvalsReviewer: "auto_review",
 		sandboxPolicy: {
 			type: "workspaceWrite",
 			writableRoots: [],
@@ -252,6 +256,7 @@ const MODES: readonly Mode[] = [
 		id: "full-access",
 		label: "Full access",
 		approvalPolicy: "never",
+		approvalsReviewer: "user",
 		sandboxPolicy: { type: "dangerFullAccess" },
 	},
 ];
@@ -3338,10 +3343,16 @@ export class CodexAdapter implements ProtocolAdapter {
 			return;
 		}
 		const mode = MODES.find((candidate) => candidate.id === this.chosen.mode);
+		// The server's workspace-write default is shown as Auto. Route its
+		// approvals to the reviewer while preserving its configured sandbox.
+		const approvalsReviewer =
+			mode?.approvalsReviewer ??
+			(this.defaults?.mode === "auto" ? "auto_review" : undefined);
 		this.call("turn/start", {
 			threadId: this.mainThread,
 			input,
 			clientUserMessageId,
+			approvalsReviewer,
 			...(this.chosen.model === undefined ? {} : { model: this.chosen.model }),
 			...(this.chosen.effort === undefined
 				? {}
@@ -3534,13 +3545,13 @@ export class CodexAdapter implements ProtocolAdapter {
 		"turn/plan/updated": (params) => this.onPlanUpdated(params),
 		"item/started": (params) => this.onItemNotification(params, "started"),
 		"item/autoApprovalReview/started": unused(
-			"DevHub does not run automatic approval review",
+			"Codex handles automatic approval review",
 		),
 		"item/autoApprovalReview/completed": unused(
-			"DevHub does not run automatic approval review",
+			"Codex handles automatic approval review",
 		),
 		"autoApprovalReview/strictReviewRequired": unused(
-			"DevHub does not run automatic approval review",
+			"Codex handles automatic approval review",
 		),
 		"item/completed": (params) => this.onItemNotification(params, "completed"),
 		"rawResponseItem/completed": unused("DevHub does not ask for raw events"),

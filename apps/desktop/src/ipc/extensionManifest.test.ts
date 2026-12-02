@@ -31,7 +31,6 @@ function docker(): Record<string, unknown> {
 		apiVersion: 1,
 		activation: ["page", "command", "startup", "language:rust"],
 		command: {
-			ex: "Docker",
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
 		},
 		page: { title: "Docker", icon: "container" },
@@ -94,7 +93,6 @@ describe("validateManifest", () => {
 			placement: "side",
 		});
 		expect(manifest.command).toEqual({
-			ex: "Docker",
 			part: "ui",
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
 		});
@@ -110,6 +108,14 @@ describe("validateManifest", () => {
 			default: 5000,
 			description: "Poll while shown, ms",
 		});
+	});
+
+	it("takes an ex command from an Editor extension", () => {
+		const input = docker();
+		input.editor = true;
+		(input.command as Record<string, unknown>).ex = "Docker";
+		const manifest = valid(input);
+		expect(manifest.command?.ex).toBe("Docker");
 	});
 
 	it("takes the sample extension's manifest, all three roles", () => {
@@ -303,8 +309,17 @@ describe("validateManifest", () => {
 		],
 		[
 			"a lower-case ex command",
-			(m) => (m.command.ex = "docker"),
+			(m) => {
+				m.editor = true;
+				m.page.placement = "side";
+				m.command.ex = "docker";
+			},
 			"command.ex: must be an ex command's name",
+		],
+		[
+			"an ex command of an extension that is not an Editor extension",
+			(m) => (m.command.ex = "Docker"),
+			'command.ex: only an Editor extension ("editor": true) may add an ex command; use command.palette',
 		],
 		[
 			"a command part that is absent",

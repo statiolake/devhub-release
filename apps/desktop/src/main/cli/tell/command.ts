@@ -497,8 +497,6 @@ export type TellCommand =
 			readonly scopes?: readonly string[];
 			/** `--branch NAME@SHA`. */
 			readonly branches?: readonly string[];
-			/** `--after !X`: shown once those are answered. */
-			readonly after?: readonly number[];
 			/** `--replaces N`: withdraws !N, merged into this one, in the same step. */
 			readonly replaces?: number;
 			/** `--agent`: the task's agent the question is from, and the answer for. */
@@ -1368,98 +1366,45 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    questions
   task list                        the open tasks (DevHub keeps no other)
   escalation new --task <t> [--agent <a>] --title <t> --body <text>|-
-                 --recommend <what yes does> --reversible [--undo <how>] | --irreversible
+                 --recommend <what yes does> (--reversible [--undo <how>] | --irreversible)
                  [--recommend-option <option>] [--action deadline:<t>=<datetime>|after:<t>=<node>]
-                 [--about <t>]... [--scope <path>]... [--branch NAME@SHA]... [--after <esc>]
+                 [--about <t>]... [--scope <path>]... [--branch NAME@SHA]...
                  [--replaces <esc>]
                  [--link <url>[=<label>]]... [--attach <file>[=<caption>]]...
                  [--option <text>]... [--review | --secret]
-                                   ask the person one question about a
-                                   task (a member's: the leader's is
-                                   refused, and a member's goes to the
-                                   leader first, which returns, answers or
-                                   releases it); they read it cold (Markdown: code,
-                                   math, mermaid, svg - as the chat
-                                   renders). The body needs a '##
-                                   決めてほしいこと' and a '## マスターに聞く理由'
-                                   section (what cannot be undone or
-                                   reaches others, not 「念のため」),
-                                   and no PR/Issue by number alone; the
-                                   title says the decision in words, no
-                                   numbers. It warns of no '## 背景' or
-                                   '## 推奨', and of 前回 / 上記タスク
-                                   pointing outside it. --review: the
-                                   question is a review of a deliverable
-                                   (「この成果物で完了としてよいか」): its
-                                   reason may name the review, its options
-                                   are 完了 / 直してほしい unless given, and
-                                   it warns when there is no evidence (no
-                                   --attach, no code block, no '## 実行結果').
-                                   --secret: you need a credential or secret
-                                   only the person has (a CLI login, an API
-                                   key or token, an OAuth approval) - not a
-                                   test one, nor one they allowed you to
-                                   handle beforehand. Say what is needed,
-                                   where (which machine, which command) they
-                                   do what, and what goes on once done; never
-                                   ask for the secret itself in the answer.
-                                   Options are 済ませた / できない unless
-                                   given; on 済ませた, check it works, then go
-                                   on. Only the person answers it.
-                                   A --link is an
-                                   http(s) URL or a devhub: link ('link'
-                                   makes one), with what it is after '='
-                                   (or a space, when the URL has a '?').
-                                   --attach: a PNG, JPEG, GIF, WebP or SVG
-                                   on the machine you run this on; drawn
-                                   under the body. The task is 回答待ち until the
-                                   person answers; wait for the answer. A
-                                   follow-up is a new escalation.
-                                   "Yes" in any order must break nothing:
-                                   --recommend (what "yes" does, safe on
-                                   its own; with none, plan an
-                                   investigation instead) and whether it can
-                                   be undone are required; with --option,
-                                   --recommend-option names the one "yes"
-                                   is (a review's defaults to 完了, a
-                                   --secret's to 済ませた); --action is what
-                                   DevHub carries out itself on "yes". One
-                                   escalation per task: while one is open
-                                   on the task, a second is refused —
-                                   combine both questions into one (an
-                                   --option each, or one joint decision)
-                                   and raise it with --replaces <esc>,
-                                   which withdraws that one as merged
-                                   into the new one in the same step. One
-                                   that overlaps an open one (task, scope,
-                                   branch) is refused: alternatives are one
-                                   escalation with --option each, a question
-                                   that depends on another's answer is
-                                   --after !X (shown once X is answered).
-                                   An irreversible one overlaps nothing.
-                                   Its premise (the tasks' revisions,
-                                   --branch heads) is watched while it is
-                                   open: once it moves, DevHub withdraws it
-                                   before the person answers
-                                   (escalation.withdrawn). An answer that
-                                   came first carries nothing out and says
-                                   what moved. --agent: on a task with
-                                   agents, required — the one the question
-                                   is from and the answer is for (its pill
-                                   is the one the question shows); its
-                                   id, name or a 4+ character prefix.
-                                   A title starting 「DevHub への要望:」 asks
-                                   for a DevHub feature: anyone may raise
-                                   one, it goes straight to the person,
-                                   --recommend and --reversible may be left
-                                   out, and its option is 「DevHub を更新し
-                                   たので読み直してほしい」 unless given.
-                                   It alone may leave --task out: DevHub
-                                   makes a task 「DevHub の不具合/要望: …
-                                   を追跡」 and raises it there (for what
-                                   slows you but does not block your
-                                   task; on your task, --task, for what
-                                   blocks it or keeps notifying)
+                                   ask the leader one question about a task.
+                                   First finish any work you can already do.
+                                   The body needs a '## 決めてほしいこと' and
+                                   a '## マスターに聞く理由' section. For a
+                                   member, the reason can be why the leader
+                                   needs to decide. A recommendation and
+                                   reversibility are required.
+                                   With options, --recommend-option names
+                                   the recommended one. --action runs on
+                                   acceptance.
+                                   --irreversible includes sending messages
+                                   to other people and deploying to production.
+                                   --review asks the person to accept the
+                                   deliverable (完了 / 直してほしい by default).
+                                   --secret asks for a credential only they
+                                   can provide (済ませた / できない by default).
+                                   Say what to do without asking them to put
+                                   a secret in the answer.
+                                   One escalation per task, including while
+                                   the leader screens it. Overlapping pending
+                                   questions are refused. Release shows the
+                                   same escalation to the person and checks
+                                   whether its reason qualifies.
+                                   Use full URLs for PRs and Issues. --link
+                                   accepts http(s) or devhub: URLs, with an
+                                   optional label after '='. --attach accepts
+                                   PNG, JPEG, GIF, WebP or SVG.
+                                   --agent is the task's contact for replies
+                                   (defaults to the calling member).
+                                   --replaces replaces a pending report.
+                                   「DevHub への要望:」 goes directly to the
+                                   person and may omit --task to get a
+                                   separate tracking task.
   escalation show <id>             an open question (a closed one is gone:
                                    the master's answer is in decisions
                                    search)
@@ -2578,10 +2523,6 @@ function escalationRuleFlags(
 	const irreversible = flags.switches.has("--irreversible");
 	if (reversible && irreversible)
 		throw new Refusal("--reversible or --irreversible: one, not both.");
-	const after = (flags.values.get("--after") ?? [])
-		.flatMap((one) => one.split(","))
-		.filter((one) => one.trim() !== "")
-		.map((one) => escalationId(one));
 	const about = tasksFlag(flags, "--about");
 	const scopes = flags.values.get("--scope") ?? [];
 	const branches = flags.values.get("--branch") ?? [];
@@ -2598,7 +2539,6 @@ function escalationRuleFlags(
 		...(about.length === 0 ? {} : { about }),
 		...(scopes.length === 0 ? {} : { scopes }),
 		...(branches.length === 0 ? {} : { branches }),
-		...(after.length === 0 ? {} : { after }),
 		...(action === undefined ? {} : { action }),
 	};
 }
@@ -2623,7 +2563,6 @@ function parseEscalation(
 					"--about",
 					"--scope",
 					"--branch",
-					"--after",
 					"--replaces",
 					"--action",
 					"--agent",

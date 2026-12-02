@@ -146,7 +146,9 @@ export type PageEffect =
   /** A code or diff view's selection to the clipboard (`<D-c>`): its text, never the numbers. */
   | { readonly type: "copy"; readonly region: string }
   /** A key for a code or diff view's read-only Vim (XV1, `viewKeys.ts`). */
-  | { readonly type: "view"; readonly region: string; readonly key: PageKey };
+  | { readonly type: "view"; readonly region: string; readonly key: PageKey }
+  /** Into a web frame (XT14): it takes the keys until `<C-w>` or `<Esc><Esc>`. */
+  | { readonly type: "frame"; readonly region: string };
 
 /** A question for the quick pick: what is asked and what is chosen, each choice with its effect. */
 export interface Question {
@@ -588,6 +590,13 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
   }
   if (pending.join("") === "g?") {
     return step(c, [{ type: "ask", question: helpQuestion(c) }]);
+  }
+  // A web frame is entered by `<CR>` (or a click), never by being the
+  // region: `<Esc><Esc>` out of it leaves the keys here.
+  if (region?.node.type === "frame") {
+    return key === "<CR>" && pending.length === 1
+      ? step(c, [{ type: "frame", region: region.key }])
+      : beep(c);
   }
   if (region?.node.type === "list") {
     return listKey(c, region.key, region.node, pending, count);

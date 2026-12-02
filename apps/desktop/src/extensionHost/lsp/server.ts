@@ -533,15 +533,19 @@ export class LanguageServer {
     }
     this.#outboxDepth++;
     this.#outbox = this.#outbox.then(async () => {
+      let sent = params;
       try {
-        const sent = hooked
-          ? await this.#options.link!.hook("send", method, params)
-          : params;
-        void connection.notify(method, sent);
+        if (hooked)
+          sent = await this.#options.link!.hook("send", method, params);
       } catch (failure: unknown) {
+        // Sent as DevHub wrote it: a dropped `didChange` would leave the
+        // server's copy of the document behind for good.
         this.#log(
-          `[anomaly] ${method} was not sent: a part's hook failed: ${text(failure)}`,
+          `[anomaly] a part's hook on ${method} failed, so it was sent unhooked: ${text(failure)}`,
         );
+      }
+      try {
+        void connection.notify(method, sent);
       } finally {
         this.#outboxDepth--;
       }

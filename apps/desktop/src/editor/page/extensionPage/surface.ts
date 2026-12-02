@@ -10,10 +10,16 @@
 
 import type {
   ActionItem,
+  FrameSource,
+  Json,
   PageNode,
   RevealTarget,
 } from "../../../../../../packages/extension-api/devhub";
-import type { QuickPickRequestWire } from "../../../ipc/contract";
+import type {
+  QuickPickRequestWire,
+  WebFrameReadWire,
+  WebFramesBridge,
+} from "../../../ipc/contract";
 import type {
   ExtensionCommandWire,
   ExtensionInfoWire,
@@ -72,9 +78,22 @@ export interface PageView {
   key(key: PageKey): "done" | "beep" | "editor";
 }
 
+/** What a drawn web frame gives its page (XT14). */
+export interface PageFrame {
+  /** The `frame` node's id (`page.frame(id)`). */
+  readonly id: string;
+  /** Give it the keys (`<CR>` on its region). */
+  enter(): void;
+  /** A part's `frame.post`. */
+  post(message: Json): void;
+}
+
 export class ExtensionPage {
   #state: PageState;
   readonly #views = new Map<string, PageView>();
+  readonly #frames = new Map<string, PageFrame>();
+  /** Why a frame's file could not be had, by its token. */
+  readonly #frameFailures = new Map<string, string>();
   #status: PageStatus = { kind: "starting" };
   #badge: number | string | undefined;
   #shown = false;
@@ -203,6 +222,52 @@ export class ExtensionPage {
     };
   }
 
+  /** A web frame drawn in `region`; the result is its going. */
+  attachFrame(region: string, frame: PageFrame): () => void {
+    this.#frames.set(region, frame);
+    return () => {
+      if (this.#frames.get(region) === frame) this.#frames.delete(region);
+    };
+  }
+
+  /** A web frame's token, registered with main before its iframe loads. */
+  openFrame(source: FrameSource): Promise<string> {
+    return this.surface.openFrame(this, source);
+  }
+
+  closeFrame(token: string): void {
+    this.surface.closeFrame(token);
+    this.#frameFailures.delete(token);
+  }
+
+  /** Why a file of frame `token` could not be had, if one could not. */
+  frameFailure(token: string): string | undefined {
+    return this.#frameFailures.get(token);
+  }
+
+  frameFailed(token: string, message: string): void {
+    this.#frameFailures.set(token, message);
+    this.#changed();
+  }
+
+  /** A frame's `devhub.post`. */
+  frameMessage(frame: string, message: Json): void {
+    this.surface.frameMessage(this, frame, message);
+  }
+
+  /** A part's `frame.post`, to each drawn frame of that id. */
+  framePosted(frame: string, message: Json): void {
+    for (const one of this.#frames.values()) {
+      if (one.id === frame) one.post(message);
+    }
+  }
+
+  /** The frame gave the keys back (`<Esc><Esc>`, or `<C-w>` for the page). */
+  leaveFrame(region: string, key: PageKey | undefined): void {
+    this.clickView(region);
+    this.surface.onLeaveFrame(this, key);
+  }
+
   /** Text to the clipboard: a view's yank (XV1). */
   writeClipboard(text: string): void {
     void this.surface.writeClipboard(text);
@@ -281,6 +346,8 @@ export class ExtensionPage {
         const out = view === undefined ? "beep" : view.key(effect.key);
         if (out === "editor") engine.push(effect.key);
         else if (out === "beep") beep = true;
+      } else if (effect.type === "frame") {
+        this.#frames.get(effect.region)?.enter();
       }
       // `filter`: the view gives its field the keys, seeing `filtering`.
     }
@@ -323,6 +390,15 @@ export class ExtensionPage {
   }
 }
 
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
 /** A command waits for its part to start (the approval may wait on the person) and run. */
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 
@@ -330,7 +406,7 @@ export class PageSurface {
   readonly #options: SurfaceOptions;
   readonly #pages = new Map<string, ExtensionPage>();
   #rpc: RpcPeer | undefined;
-  /** Something wanted the UI host (`:ext open`) before its port came. */
+  /** Something wanted the UI host (a page, an Editor extension's command) before its port came. */
   #waiting: (() => void)[] = [];
   /**
    * DevHub's quick pick (a row's menu, `g?`): the Editor page's `askEditor`
@@ -346,6 +422,18 @@ export class PageSurface {
     Promise.reject(new Error("this surface cannot write the clipboard"));
   /** Revealed: the surface shows the page (the Editor its window, the area its tab). */
   onReveal: (page: ExtensionPage) => void = () => undefined;
+  /**
+   * A web frame gave the keys back (XT14): the surface takes them, and
+   * `key` (`<C-w>`) is given as if typed there. Set by the surface's owner.
+   */
+  onLeaveFrame: (page: ExtensionPage, key: PageKey | undefined) => void = () =>
+    undefined;
+  #frameBridge: WebFramesBridge | undefined;
+  /** Each frame's token: its page and source. */
+  readonly #frameTokens = new Map<
+    string,
+    { readonly page: ExtensionPage; readonly source: FrameSource }
+  >();
 
   constructor(options: SurfaceOptions) {
     this.#options = options;
@@ -360,6 +448,9 @@ export class PageSurface {
     rpc.on("page/badge", ({ pageId, badge }) => {
       this.#pages.get(pageId)?.setBadge(badge ?? undefined);
     });
+    rpc.on("frame/post", ({ pageId, frame, message }) => {
+      this.#pages.get(pageId)?.framePosted(frame, message as Json);
+    });
     rpc.on("page/reveal", ({ pageId, target }) => {
       const page = this.#pages.get(pageId);
       if (page === undefined) return;
@@ -368,6 +459,62 @@ export class PageSurface {
     });
     for (const page of this.#pages.values()) this.#open(page);
     for (const wake of this.#waiting.splice(0)) wake();
+  }
+
+  /** Main's side of the web frames (the page's bridge): the surface answers its reads. */
+  useFrames(bridge: WebFramesBridge): void {
+    this.#frameBridge = bridge;
+    bridge.onRead((request) => {
+      void this.#readFrame(bridge, request);
+    });
+  }
+
+  async openFrame(page: ExtensionPage, source: FrameSource): Promise<string> {
+    const bridge = this.#frameBridge;
+    if (bridge === undefined) {
+      throw new Error("this surface cannot draw web frames");
+    }
+    const token = crypto.randomUUID();
+    this.#frameTokens.set(token, { page, source });
+    await bridge.register(token);
+    return token;
+  }
+
+  closeFrame(token: string): void {
+    if (this.#frameTokens.delete(token)) this.#frameBridge?.unregister(token);
+  }
+
+  frameMessage(page: ExtensionPage, frame: string, message: Json): void {
+    const rpc = this.#rpc;
+    if (this.#pages.get(page.id) !== page || rpc === undefined || rpc.closed)
+      return;
+    rpc.notify("frame/message", {
+      pageId: page.id,
+      frame,
+      message: message as JsonValue,
+    });
+  }
+
+  async #readFrame(
+    bridge: WebFramesBridge,
+    { id, token, path }: WebFrameReadWire,
+  ): Promise<void> {
+    const frame = this.#frameTokens.get(token);
+    try {
+      if (frame === undefined) throw new Error(`frame ${token} is gone`);
+      const rpc = await this.#port();
+      const { bytes } = await rpc.request("frame/read", {
+        pageId: frame.page.id,
+        source: frame.source,
+        path,
+      });
+      bridge.answer({ id, bytes: fromBase64(bytes) });
+    } catch (failure: unknown) {
+      const message =
+        failure instanceof Error ? failure.message : String(failure);
+      frame?.page.frameFailed(token, message);
+      bridge.answer({ id, error: message });
+    }
   }
 
   get pages(): ReadonlyMap<string, ExtensionPage> {
@@ -398,13 +545,13 @@ export class PageSurface {
     this.#notify({ pageId: id, event: "close" });
   }
 
-  /** An extension's facts (`:ext open`), from the broker; waits for the port. */
+  /** An extension's facts (the palette's info, an Editor extension's command), from the broker; waits for the port. */
   async info(name: string): Promise<ExtensionInfoWire> {
     const rpc = await this.#port();
     return rpc.request("ext/info", { name });
   }
 
-  /** An extension's log lines (`:ext log`), from the broker. */
+  /** An extension's log lines (the palette's log row), from the broker. */
   async log(name: string): Promise<readonly string[]> {
     const rpc = await this.#port();
     return (await rpc.request("ext/log", { name })).lines;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PART_Z, iconBox, mixColors } from "./painter";
+import { ICON_FAMILY, PART_Z, fontOf, iconBox, mixColors } from "./painter";
 
 describe("a colour mixed into another", () => {
   it("goes that share of the way", () => {
@@ -50,5 +50,28 @@ describe("an icon's design box", () => {
       ascent: 5,
       descent: 1,
     });
+  });
+});
+
+describe("Nerd Font icons in every pane", () => {
+  it("lead every font stack of the grid, whatever the terminal font is", () => {
+    for (const family of ["", "Menlo", '"JetBrains Mono"']) {
+      expect(fontOf({ size: 13, family } as never)).toContain(
+        `13px ${ICON_FAMILY}, `,
+      );
+    }
+    expect(
+      fontOf({ size: 13, family: "Menlo" } as never, { bold: true } as never),
+    ).toContain(`bold 13px ${ICON_FAMILY}`);
+  });
+
+  it("are bundled and declared for the icon code points only", async () => {
+    const { readFile, access } = await import("node:fs/promises");
+    const css = await readFile(new URL("./grid.css", import.meta.url), "utf8");
+    expect(css).toContain(`font-family: "DevHub Nerd Symbols"`);
+    expect(css).toMatch(/unicode-range:[^;]*U\+E000-F8FF/);
+    await access(
+      new URL("./fonts/SymbolsNerdFontMono-Regular.ttf", import.meta.url),
+    );
   });
 });

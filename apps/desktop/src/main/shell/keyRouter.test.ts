@@ -355,16 +355,16 @@ describe("the arming, as the router reports it", () => {
 });
 
 describe("an extension's page as a bound command (decision 13)", () => {
-	it("runs toggle_page:<owner/repo> from the person's [keybindings.chords]", () => {
+	it("runs show_page:<owner/repo> from the person's [keybindings.chords]", () => {
 		const { prefix, bindings } = resolveBindings({
 			prefix: "Cmd+q",
-			chords: { "Cmd+y": "toggle_page:me/pager" },
+			chords: { "Cmd+y": "show_page:me/pager" },
 		});
 		const router = new KeyRouter({ prefix, table: bindings }, IGNORED);
 		router.route(commandQ);
 		expect(router.route(stroke("KeyY", { command: true }))).toEqual({
 			kind: "run",
-			commandId: "toggle_page:me/pager",
+			commandId: "show_page:me/pager",
 		});
 	});
 
@@ -373,9 +373,9 @@ describe("an extension's page as a bound command (decision 13)", () => {
 			checkKeybindings({
 				prefix: "Cmd+q",
 				chords: {
-					"Cmd+y": "toggle_page:me/pager",
-					"Shift+Cmd+y": "toggle_page:pager",
-					"cmd+Y": "toggle_page:me/other",
+					"Cmd+y": "show_page:me/pager",
+					"Shift+Cmd+y": "show_page:pager",
+					"cmd+Y": "show_page:me/other",
 				},
 			}).map((problem) => problem.code),
 		).toEqual(["unknown_command", "duplicate_key"]);

@@ -315,6 +315,8 @@ function startFakeUi(contents) {
   });
   rpc.on("page/event", (params) => fakeUi.events.push(params));
   rpc.on("ui/active", () => undefined);
+  // The broker hears every change the hosts are sent (`editor.onDidChange`, XT15).
+  rpc.on("editor/changed", () => undefined);
   contents.postMessage(
     CHANNELS.extensionHostPort,
     { generation: fakeUi.generation, peer: { kind: "ui" } },
@@ -4226,8 +4228,10 @@ async function main() {
     await type(":only");
     await key("Enter");
     const before = await probe("session()");
-    await type(":ext open pager");
-    await key("Enter");
+    win.webContents.send(CHANNELS.editorShowPage, {
+      extension: "me/pager",
+      title: "Pager",
+    });
     await until("the page's window", async () =>
       page(`!!document.querySelector(".devhub-extension-page")`),
     );
@@ -4313,8 +4317,10 @@ async function main() {
   await test("XT9: a codeView and an inline diffView in the theme, a thread and the composer placed, a copy without numbers", async () => {
     const failedBefore = failures.length;
     await key("Escape");
-    await type(":ext open pager");
-    await key("Enter");
+    win.webContents.send(CHANNELS.editorShowPage, {
+      extension: "me/pager",
+      title: "Pager",
+    });
     await until("the page's window again", async () =>
       page(`!!document.querySelector(".devhub-extension-page[data-keys]")`),
     );

@@ -80,6 +80,23 @@ export function addList(
 }
 
 /**
+ * `text` added at the end of list buffer `buffer`'s (an extension's
+ * `listBuffer.append`, XT15); the page puts it in the buffer's model.
+ */
+export function appendList(
+  session: Session,
+  buffer: BufferNumber,
+  text: string,
+): Session {
+  const entry = session.buffers.get(buffer);
+  if (entry?.list === undefined) return session;
+  return withBuffer(session, {
+    ...entry,
+    list: { ...entry.list, text: entry.list.text + text },
+  });
+}
+
+/**
  * The buffer of an extension's page (XT6): the one the session has (one
  * page buffer per extension), or a new one, read-only.
  */

@@ -17,6 +17,8 @@
     "../../src/main/runtime/local.ts",
     "../../src/ipc/extensionHost.ts",
     "../../src/main/shell/shellPageProtocol.ts",
+    "../../src/main/shell/framesProtocol.ts",
+    "../../src/main/shell/externalLinks.ts",
     "../../src/ipc/contract.ts",
     "../../src/model/themes/monacoTheme.ts",
     "../../src/model/themes/devhubThemes.ts"

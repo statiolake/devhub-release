@@ -146,20 +146,29 @@ closed Workspace's are dropped.
 board, a question or a gate, an Orchestrator popover, an Agent's
 conversation, the Sidebar, a notice, a terminal's hyperlink, a page's
 `target=_blank` — opens as a new tab in front, on the full session, in the
-browser of the link's Workspace (`AppController.openLink`): the Agent's it
-is about (a question's), else the right area's it was clicked in, else the
-selected Workspace's, else the one last selected. On the Orchestrator
-screen a link of a task or a question (its links, Issue and pull request
-rows, the text of its request and questions) names the task's Agent — the
-question's, else the one `%N` names, else the latest open (`taskLinkAgent`)
-— so it opens in that Agent's Workspace, not the last selected one; a task
-with no open Agent, and a link outside a task (the GitHub card's Project),
-fall to the last selected. The right area is shown on ブラウザ beside that
-Workspace's Agent, which is selected for it when another is on screen. A
-link with no Workspace to go to, or to one with no Agent to show its
-browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
-system's handler. `devhub:` links (a file: the editor, the レビュー tab) are
-DevHub's own and unchanged.
+browser of the link's Workspace (`AppController.openLink`, routed by
+`routeLink` in `main/shell/linkRoute.ts`): the Workspace it is about, else
+the right area's it was clicked in, else the selected Workspace's, else the
+one last selected. The browser belongs to the Workspace, not to an Agent,
+so a link is routed by Workspace. On the Orchestrator screen a link of a
+task or a question (its links and gate targets, Issue and pull request
+rows, in the popover and on the task's page, the text of its request and
+questions) names the task's Workspace (`taskLinkTarget`), whether or not
+an Agent of it is open: the Workspace of the question's Agent, else of the
+one `%N` names, else of the latest open, else of the latest bound (a
+stopped one's is the open Workspace at its folder); with none of those
+open, the one open Workspace of the repository its Issues and pull
+requests are in (several — worktrees — name none). It opens there, not in
+the last selected one, with the right area shown on ブラウザ beside the
+task's Agent when it is open there, else beside the Workspace's own Agent,
+which is selected for it when another is on screen; a Workspace with no
+Agent to show it beside is itself selected, its right area on ブラウザ.
+A task with no Workspace, and a link outside a task (a gate's own
+popover, the GitHub card's Project), fall to the last selected. A link
+with no Workspace to go to, or (untargeted) to one with no Agent to show
+its browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
+system's handler. `devhub:` links (a file: the editor, the レビュー tab)
+are DevHub's own and unchanged.
 
 **Zoom: per Workspace and site, DevHub's.** `Cmd+=` (or `Cmd+Shift+=`,
 `Cmd+Shift+-`) zooms the page in, `Cmd+-` out, `Cmd+0` back to 100 % (Ctrl

@@ -1392,6 +1392,45 @@ describe("the right area beside an Agent", () => {
 		});
 	});
 
+	it("shows a tab of the right area, never hides it, and says why not on the workbench or with no Agent", () => {
+		const snapshot = snapshotOf({
+			workspaces: [one],
+			context: { kind: "agent", agentId: "a1" },
+		});
+		for (const tab of ["terminal", "browser", "review", "editor"] as const) {
+			const command = `show_${tab}` as const;
+			// Shown or hidden, on that tab or another: the same effect.
+			expect(run(command, snapshot)).toEqual({
+				kind: "show-side-tab",
+				agentId: "a1",
+				tab,
+			});
+			expect(run(command, withSide(true))).toEqual({
+				kind: "show-side-tab",
+				agentId: "a1",
+				tab,
+			});
+			expect(
+				run(
+					command,
+					snapshotOf({
+						workspaces: [two],
+						context: { kind: "workspace", workspaceId: "two" },
+					}),
+				),
+			).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
+			expect(
+				run(
+					command,
+					snapshotOf({
+						workspaces: [empty],
+						context: { kind: "workspace", workspaceId: "empty" },
+					}),
+				),
+			).toEqual({ kind: "terminal-needs-agent", workspaceId: "empty" });
+		}
+	});
+
 	it("on the workbench or a split, says the right area is beside a full Agent", () => {
 		for (const presentation of ["full", "beside"] as const) {
 			expect(

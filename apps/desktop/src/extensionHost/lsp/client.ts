@@ -265,8 +265,8 @@ export class LspClient {
     if (this.#suspended || this.#disposed) return;
     this.#suspended = true;
     const servers = [...this.#servers.values()];
-    this.#suspending = Promise.all(servers.map((one) => one.stop())).then(
-      () => this.#serversChanged(),
+    this.#suspending = Promise.all(servers.map((one) => one.stop())).then(() =>
+      this.#serversChanged(),
     );
   }
 

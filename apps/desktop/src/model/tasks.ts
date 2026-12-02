@@ -205,6 +205,11 @@ export interface Task {
    * replaces it, `task unqueue` and `task done` drop it.
    */
   readonly queuedStart?: QueuedStart;
+  /** The last unresolved task condition DevHub acted on. */
+  readonly lastNeedsHandling?: {
+    readonly fingerprint: string;
+    readonly outcome: "prompted" | "escalated";
+  };
   /**
    * The start held for it failed when it was carried out (`QueuedStart`):
    * the reason, kept until the task's next start is held, an agent is
@@ -241,6 +246,12 @@ export interface QueuedStart {
   readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
   /** The `devhub --tell` command, parsed, every flag in it. */
   readonly command: Readonly<Record<string, unknown>>;
+  /** A reminder submitted by DevHub for a specific task revision. */
+  readonly needsHandling?: {
+    readonly fingerprint: string;
+    readonly revision: number;
+    readonly workedAt: number;
+  };
   /**
    * What the command settled when it was typed — the folder of an Issue's
    * branch, the Workspace of a new agent — so that only the agent's start
@@ -260,6 +271,19 @@ const QUEUED_VERBS = [
   "agent-resume",
   "agent-send",
 ] as const;
+
+function lastNeedsHandlingFrom(
+  value: unknown,
+): Pick<Task, "lastNeedsHandling"> {
+  if (!isRecord(value)) return {};
+  const { fingerprint, outcome } = value;
+  if (
+    typeof fingerprint !== "string" ||
+    (outcome !== "prompted" && outcome !== "escalated")
+  )
+    return {};
+  return { lastNeedsHandling: { fingerprint, outcome } };
+}
 
 /** A start failure read back; undefined when it does not read. */
 function startFailureFrom(value: unknown): { startFailure?: StartFailure } {
@@ -291,9 +315,24 @@ function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
     typeof at !== "number"
   )
     return {};
+  const handling = value["needsHandling"];
+  let needsHandling: QueuedStart["needsHandling"];
+  if (handling !== undefined) {
+    if (!isRecord(handling) || verb !== "agent-send") return {};
+    const { fingerprint, revision, workedAt } = handling;
+    if (
+      typeof fingerprint !== "string" ||
+      typeof revision !== "number" ||
+      typeof workedAt !== "number"
+    )
+      return {};
+    needsHandling = { fingerprint, revision, workedAt };
+  }
+
   return {
     queuedStart: {
       at,
+      ...(needsHandling === undefined ? {} : { needsHandling }),
       verb: verb as QueuedStart["verb"],
       command,
       ...(isRecord(value["prepared"]) ? { prepared: value["prepared"] } : {}),
@@ -1029,6 +1068,9 @@ function taskFrom(value: unknown, index: number): Task {
     ...lastReviewFrom(value["lastReview"]),
     ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
+    ...(isRecord(done)
+      ? {}
+      : lastNeedsHandlingFrom(value["lastNeedsHandling"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
       : {}),

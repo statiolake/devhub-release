@@ -14,16 +14,20 @@ import type {
 } from "../../ipc/extensionBroker.js";
 import type { QuickPickRequestWire } from "../../ipc/contract.js";
 import type { JsonValue } from "../../ipc/extensionHost.js";
+import type { ContainerRef } from "../../model/domain.js";
 import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { extensionRoles } from "../../model/themes/extensionRoles.js";
 import type { ExtensionSecrets } from "./secrets.js";
 import { workspaceKey, type ExtensionStorage } from "./storage.js";
 import { themeOfPublished } from "../editorHost/editorHost.js";
+import { MAX_FILE_BYTES } from "../editorHost/files.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 
 /** A Workspace's places, as `ExtensionHosts` has them (`WorkspacePlaces`). */
 export interface ServicePlaces {
 	readonly info: WorkspaceInfoWire;
+	/** The Workspace's machine: a file `editor.read` finds in no buffer is read there. */
+	readonly machine: ToolchainRuntime;
 	readonly toolchain: ToolchainRuntime;
 }
 
@@ -52,13 +56,19 @@ export interface ExtensionServicesPorts {
 	workspaceOfAgent(agent: string): string | undefined;
 	/** Queue `text` for the Agent as the master's words, sent without a review sheet; refuses when it cannot. */
 	sendToAgent(agent: string, text: string): void;
-	/** Hand `path` (the machine's) to the Workspace's Editor, showing its tab when `reveal`. */
+	/**
+	 * Hand `path` (the machine's) to the Workspace's Editor, showing its tab
+	 * when `reveal`, in a new split or tab page when `split` (XT15).
+	 */
 	openInEditor(
 		workspace: string,
 		path: string,
 		at: { readonly line: number; readonly column: number } | undefined,
 		reveal: boolean,
+		split?: "horizontal" | "vertical" | "tab",
 	): Promise<void>;
+	/** The Workspace's container attachment (`attachContainer`, CW3); refuses what it cannot find or what mounts nothing of the folder. */
+	attachContainer(workspace: string, ref: ContainerRef): Promise<void>;
 	writeClipboard(text: string): void;
 	readClipboard(): string;
 	openExternal(url: string): Promise<void>;
@@ -88,6 +98,27 @@ function record(
 		throw new Error(`${what} must be an object`);
 	}
 	return value as Record<string, JsonValue>;
+}
+
+/** A `ContainerRef` from its wire form, each way with the fields it needs. */
+function containerRef(ref: Record<string, JsonValue>): ContainerRef {
+	switch (ref["by"]) {
+		case "name":
+			return { by: "name", name: text(ref["name"], "the container's name") };
+		case "compose":
+			return {
+				by: "compose",
+				project: text(ref["project"], "the Compose project"),
+				service: text(ref["service"], "the Compose service"),
+			};
+		case "devcontainer":
+			return {
+				by: "devcontainer",
+				configFile: text(ref["configFile"], "the configuration file"),
+			};
+		default:
+			throw new Error("a container is named by name, compose or devcontainer");
+	}
 }
 
 export class ExtensionServices {
@@ -234,6 +265,17 @@ export class ExtensionServices {
 				});
 				return null;
 			}
+			case "workspace.attachContainer": {
+				const id = text(args[0], "the Workspace's id");
+				const ref = record(args[1], "the container's ref");
+				if (args[2] !== undefined && args[2] !== null) {
+					throw new Error(
+						"attachContainer's folder is not supported yet: it attaches the Workspace's own folder",
+					);
+				}
+				await ports.attachContainer(id, containerRef(ref));
+				return null;
+			}
 			case "agents.beside": {
 				const id = this.#reachable(params, args[0], "its Agents");
 				return ports.agentBeside(id) ?? null;
@@ -255,9 +297,16 @@ export class ExtensionServices {
 					args[2] === undefined || args[2] === null
 						? {}
 						: record(args[2], "the options");
-				if (options["split"] !== undefined) {
+				const split = options["split"];
+				if (
+					split !== undefined &&
+					split !== null &&
+					split !== "horizontal" &&
+					split !== "vertical" &&
+					split !== "tab"
+				) {
 					throw new Error(
-						"editor.open's split is not built yet (XT15): open without it",
+						"editor.open's split must be horizontal, vertical or tab",
 					);
 				}
 				const info = (await ports.places(id)).info;
@@ -280,8 +329,31 @@ export class ExtensionServices {
 								column: Number(at["column"]),
 							},
 					options["reveal"] === true,
+					...(split === undefined || split === null
+						? []
+						: [split as "horizontal" | "vertical" | "tab"]),
 				);
 				return null;
+			}
+			case "workspace.editor.read": {
+				// No buffer of it on the Editor page (the broker asked first): the disk's.
+				const id = text(args[0], "the Workspace's id");
+				const places = await ports.places(id);
+				const file = await this.#machinePath(
+					params,
+					places.info,
+					text(args[1], "the file"),
+				);
+				// `editor.read` is the Workspace's: its folder's files.
+				const folder = places.info.folder.replace(/\/+$/u, "");
+				if (!file.startsWith(`${folder}/`)) {
+					throw new Error(
+						`${file} is not in the Workspace's folder ${folder}, so editor.read cannot read it`,
+					);
+				}
+				return {
+					text: await places.machine.readTextFile(file, MAX_FILE_BYTES),
+				};
 			}
 			case "secrets.get":
 				return (await ports.secrets.get(args[0])) ?? null;
@@ -335,6 +407,25 @@ export class ExtensionServices {
 			);
 		}
 		return workspace;
+	}
+
+	/**
+	 * A toolchain part's `paths` as the machine names them (`to: "machine"`),
+	 * or the machine's as the toolchain does (`to: "place"`); `null` for one
+	 * not under a mount (`ext/paths`, XT15).
+	 */
+	async paths(
+		workspace: string,
+		paths: readonly string[],
+		to: "machine" | "place",
+	): Promise<(string | null)[]> {
+		const { toolchain } = await this.#ports.places(workspace);
+		return paths.map(
+			(path) =>
+				(to === "machine"
+					? toolchain.paths.toMachine(path)
+					: toolchain.paths.toToolchain(path)) ?? null,
+		);
 	}
 
 	/** `path` as the machine names it, from the caller's place. */

@@ -27,6 +27,7 @@ import {
 	type AgentProfilesBridge,
 	type AppearanceBridge,
 	type AssignmentBranchWire,
+	type LinkTarget,
 	type OriginFetchWire,
 	type BranchListWire,
 	type GitHubLoginWire,
@@ -57,6 +58,7 @@ import type {
 	AppSnapshot,
 	ReplayWire,
 } from "../ipc/appShell.js";
+import type { WebFrameReadWire, WebFramesBridge } from "../ipc/contract.js";
 import type {
 	OrchestratorBoardWire,
 	RepositoryStatusWire,
@@ -419,8 +421,8 @@ export function attachContainer(workspaceId: string): Promise<void> {
 	) as Promise<void>;
 }
 
-export function openLink(url: string, agentId?: string): Promise<void> {
-	return ipcRenderer.invoke(CHANNELS.openLink, url, agentId) as Promise<void>;
+export function openLink(url: string, target?: LinkTarget): Promise<void> {
+	return ipcRenderer.invoke(CHANNELS.openLink, url, target) as Promise<void>;
 }
 
 export function previewLayout(preview: LayoutPreviewWire): Promise<void> {
@@ -440,4 +442,19 @@ export function writeClipboardImage(png: Uint8Array): Promise<void> {
 /** Put text on the Mac's clipboard — OSC 52 from a pane. */
 export function writeClipboard(text: string): Promise<void> {
 	return ipcRenderer.invoke(CHANNELS.writeClipboard, text) as Promise<void>;
+}
+
+/** An extension page's web frames (XT14): the Editor page's and a right area's. */
+export function webFramesBridge(): WebFramesBridge {
+	return {
+		register: (token) =>
+			ipcRenderer.invoke(CHANNELS.frameRegister, token) as Promise<void>,
+		unregister: (token) => {
+			ipcRenderer.send(CHANNELS.frameUnregister, token);
+		},
+		onRead: (listener) => on<WebFrameReadWire>(CHANNELS.frameRead, listener),
+		answer: (answer) => {
+			ipcRenderer.send(CHANNELS.frameAnswer, answer);
+		},
+	};
 }

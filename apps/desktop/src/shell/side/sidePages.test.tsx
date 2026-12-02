@@ -33,6 +33,12 @@ beforeAll(() => {
     startSidePages: () => {
       started += 1;
     },
+    frames: {
+      register: () => Promise.resolve(),
+      unregister: () => undefined,
+      onRead: () => () => undefined,
+      answer: () => undefined,
+    },
   };
   globalThis.ResizeObserver ??= class {
     observe(): void {}

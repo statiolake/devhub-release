@@ -671,3 +671,24 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
     ]);
   });
 });
+
+describe("a web frame's region (XT14)", () => {
+  const frame: PageNode = {
+    type: "frame",
+    id: "vis",
+    source: { served: "f1", path: "index.html" },
+  };
+
+  it("is entered by <CR>, not by being the region; the Editor's keys stay the Editor's", () => {
+    const s = keys(page([files(tree), frame]), ["<Tab>"]).state;
+    expect(s.region).toBe("vis");
+    expect(pageKey(s, "<CR>").effects).toEqual([
+      { type: "frame", region: "vis" },
+    ]);
+    expect(pageKey(s, "j").beep).toBe(true);
+    expect(pageKey(s, "<C-w>").effects).toEqual([
+      { type: "engine", key: "<C-w>" },
+    ]);
+    expect(keys(s, ["<Tab>"]).state.region).toBe("files");
+  });
+});

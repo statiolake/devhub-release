@@ -3,34 +3,14 @@
  * escalation, in any order, nothing breaks** (`docs/orchestrator.md`,
  * "Escalations: yes in any order").
  *
- * - **The recommendation.** Every escalation carries one
- *   (`Recommendation`): "yes" means take it, so it is safe to carry out on
- *   its own. With no safe one the question is not ready; it is refused,
- *   and goes back to the plan as an investigation or a split.
- * - **Independence.** An escalation's **footprint** is the tasks it is
- *   about (its own, `--about`, what its action touches, and for a deadline
- *   every task before it, whose work the deadline rests on), the scopes
- *   (declared, and its tasks') and the branches (`--branch`). Two open
- *   escalations never share any of it: at registration one that would is
- *   refused — two incompatible alternatives are one escalation with both
- *   as options — or, when its question depends on the other's answer,
- *   waits after it (`--after !X`, `waiting`), shown once the other is
- *   closed and nothing open overlaps it. Together, their actions must be
- *   acyclic. An irreversible one (force-push, delete, publish) may not
- *   overlap any other pending escalation at all.
- * - **One per task.** At most one escalation is pending (shown, waiting
- *   or screening) **on** a task — whose own task (`taskId`) it is. A second
- *   question on it is refused: the two are combined into one, covering
- *   both (an --option each, or one joint decision), raised with
- *   `--replaces N` (N withdrawn as "merged into !M" in the same write).
- *   DevHub's direct-conversation and DevHub-bug ones (`supersede`)
- *   withdraw the pending ones on their task as stale ("superseded by
- *   !M") and take their place — a bug one waits behind a direct
- *   conversation or another bug instead; DevHub's other ones (`autoAfter`:
- *   a ladder's end, a deadline, a completion report) wait behind the one
- *   on their task. A file from before the rule may hold several on a
- *   task: kept, never withdrawn for it; what is raised there next follows
- *   the rule. Footprints still keep questions on different tasks apart.
+ * - **The recommendation.** Each escalation carries a safe recommendation.
+ * - **Independence.** An escalation's footprint is made of the tasks,
+ *   scopes and branches it touches. Registration checks overlap and
+ *   whether recommendations can be carried out together.
+ * - **One per task.** Pending includes screening as well as waiting
+ *   and shown. DevHub's own notices may wait for a question to close;
+ *   a direct conversation or DevHub bug may supersede pending
+ *   escalations on its task.
  * - **Revalidation.** Its premise — each footprint task's `premiseRev` (its
  *   substance: title, scope, links, completion; never the plan's
  *   bookkeeping) when it was
@@ -84,6 +64,7 @@ import {
   type NewEscalation,
   type ReleasedGate,
 } from "./escalations.js";
+import { briefProblems } from "./escalationBrief.js";
 import {
   conditionArg,
   conditionUrls,
@@ -293,11 +274,7 @@ export function supersededNote(by: number, rule: string | undefined): string {
   return `!${String(by)} に置き換えて DevHub が取り下げ (superseded by !${String(by)}${rule === undefined ? "" : `, ${rule}`})`;
 }
 
-/**
- * The pending escalations **on** task `taskId`: those whose own task it is.
- * At most one is pending per task (`raiseEscalation`); a file from before
- * the rule may hold more, kept as they are.
- */
+/** The task's own pending escalations, including internal reports. */
 export function pendingOnTask(
   file: TasksFile,
   taskId: number,
@@ -305,6 +282,46 @@ export function pendingOnTask(
   return file.escalations.filter(
     (one) => one.taskId === taskId && isPending(one),
   );
+}
+
+function escalationDependencies(
+  file: TasksFile,
+  made: Escalation,
+  footprint: EscalationFootprint,
+  autoAfter = false,
+): Set<number> {
+  const after = new Set<number>();
+  for (const other of file.escalations) {
+    if (other.id === made.id || !isPending(other)) continue;
+
+    if (other.taskId === made.taskId) {
+      if (autoAfter) {
+        after.add(other.id);
+        continue;
+      }
+      refuse(
+        isDirectModeRule(other.rule)
+          ? `%${String(made.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」 — the person is talking with its agent directly. One escalation per task: ask once they close it.`
+          : `%${String(made.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」. One escalation per task: combine them and use --replaces ${String(other.id)}, or resolve the open one first.`,
+      );
+    }
+
+    if (isDirectModeRule(made.rule) || isDirectModeRule(other.rule)) continue;
+    const shared = overlapWords(footprint, footprintOfEscalation(other));
+    if (shared.length === 0) continue;
+    if (irreversible(made) || irreversible(other))
+      refuse(
+        `${irreversible(made) ? "this one cannot be undone" : `!${String(other.id)} cannot be undone`} and it overlaps !${String(other.id)} (${shared.join(", ")}): an irreversible question stands alone. Ask it once !${String(other.id)} is closed, or fold both into one.`,
+      );
+    if (autoAfter) {
+      after.add(other.id);
+      continue;
+    }
+    refuse(
+      `it overlaps open !${String(other.id)}「${other.title}」 (${shared.join(", ")}). Combine alternatives into one escalation or resolve the open one first.`,
+    );
+  }
+  return after;
 }
 
 /** The file with escalation `request` registered (see the module), and it. */
@@ -378,52 +395,12 @@ export function raiseEscalation(
       isPending(given.escalations[index]!),
   );
   const footprint = footprintOf(file, request);
-  const after = new Set(made.after ?? []);
-  // One per task: a second question on a task with one pending is refused
-  // — the two are combined into one — or, DevHub's own (`autoAfter`),
-  // waits behind it. A file from before the rule may hold several: kept.
-  for (const other of pendingOnTask(file, request.taskId)) {
-    if (options.autoAfter === true) {
-      after.add(other.id);
-      continue;
-    }
-    refuse(
-      isDirectModeRule(other.rule)
-        ? `%${String(request.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」 — the person is talking with its agent directly. One escalation per task: ask once they close it.`
-        : `%${String(request.taskId)} already has an open escalation: !${String(other.id)}「${other.title}」. One escalation per task: combine them — one escalation that covers both questions (each with its own --option, or one joint decision). Raise it with --replaces ${String(other.id)} (withdraws !${String(other.id)} as merged into the new one, in the same step), or withdraw !${String(other.id)} first.`,
-    );
-  }
-  // One closed already (no longer held, its id given before: ids go in
-  // order) is answered or withdrawn: nothing to wait for, so it is
-  // satisfied — the question is asked on its own.
-  for (const id of [...after]) {
-    const dep = file.escalations.find((one) => one.id === id);
-    if (dep !== undefined && isPending(dep)) continue;
-    if (dep !== undefined || (id >= 1 && id < file.nextEscalation))
-      after.delete(id);
-    else refuse(`--after !${String(id)}: there is no such escalation.`);
-  }
-  // Direct mode's escalation decides nothing — the person talks with the
-  // agent meanwhile — so it overlaps no question, nor any it.
-  const holdsDirect = (rule: string | undefined) =>
-    rule?.startsWith("direct-mode ") === true;
-  for (const other of file.escalations.filter(isPending)) {
-    if (holdsDirect(made.rule) || holdsDirect(other.rule)) continue;
-    const shared = overlapWords(footprint, footprintOfEscalation(other));
-    if (shared.length === 0) continue;
-    if (irreversible(made) || irreversible(other))
-      refuse(
-        `${irreversible(made) ? "this one cannot be undone" : `!${String(other.id)} cannot be undone`} and it overlaps !${String(other.id)} (${shared.join(", ")}): an irreversible question stands alone. Ask it once !${String(other.id)} is closed, or fold both into one.`,
-      );
-    if (after.has(other.id) || escalationState(other) === "waiting") continue;
-    if (options.autoAfter === true) {
-      after.add(other.id);
-      continue;
-    }
-    refuse(
-      `it overlaps open !${String(other.id)}「${other.title}」 (${shared.join(", ")}), and "yes" to both in either order must break nothing: if they are alternatives, make them one escalation (withdraw !${String(other.id)}, then one escalation with each as an --option); if this question depends on its answer, add --after !${String(other.id)} (shown once that one is answered).`,
-    );
-  }
+  const after = escalationDependencies(
+    file,
+    made,
+    footprint,
+    options.autoAfter,
+  );
   checkActionsTogether(file, made.recommendation?.action, now);
   const branches = Object.fromEntries(
     (request.branches ?? []).map((one) => {
@@ -438,9 +415,8 @@ export function raiseEscalation(
     waiting || !holdsGatesOff(made)
       ? { file, released: [] }
       : releaseGates(file, made.taskId, now);
-  const { after: _asked, ...unordered } = made;
   const escalation: Escalation = {
-    ...unordered,
+    ...made,
     footprint,
     ...(after.size === 0 ? {} : { after: [...after].sort((a, b) => a - b) }),
     premise: {
@@ -478,6 +454,33 @@ export function releaseScreened(
   const was = file.escalations.find((one) => one.id === id);
   if (was === undefined) refuse(`there is no escalation #${String(id)}.`);
   const passed = screenEscalation(was, by, reason, now);
+  if (passed.recommendation === undefined)
+    refuse(
+      `!${String(id)} has no recommendation. Resolve it with the team or return it for a recommendation and a reversibility declaration.`,
+    );
+  if (
+    passed.recommendation.reversible &&
+    passed.review !== true &&
+    passed.secret !== true
+  )
+    refuse(
+      `!${String(id)} can be undone. Answer it for the person or return it. Release is for irreversible decisions, completion reviews, and requests for credentials or secrets.`,
+    );
+  const problems = briefProblems({
+    title: passed.title,
+    body: passed.question.markdown,
+    links: passed.links,
+    options: passed.question.options ?? [],
+    review: passed.review === true,
+  });
+  if (problems.length > 0)
+    refuse(
+      `!${String(id)} does not stand alone. Return it to the member. ${problems.join(" ")}`,
+    );
+  if ((passed.after ?? []).length === 0) {
+    escalationDependencies(file, passed, footprintOfEscalation(passed));
+    checkActionsTogether(file, passed.recommendation.action, now);
+  }
   let current: TasksFile = {
     ...file,
     escalations: file.escalations.map((one) => (one.id === id ? passed : one)),

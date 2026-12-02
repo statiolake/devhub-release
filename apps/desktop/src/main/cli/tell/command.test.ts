@@ -575,6 +575,26 @@ describe("devhub --tell link", () => {
 		expect(TELL_USAGE).toContain("link agent <a> | workspace <w> | file");
 	});
 
+	it("rejects --after for an escalation", () => {
+		expect(
+			parseTellArguments([
+				"escalation",
+				"new",
+				"--task",
+				"2",
+				"--title",
+				"報告",
+				"--body",
+				"検証を依頼",
+				"--after",
+				"1",
+			]),
+		).toMatchObject({
+			kind: "invalid",
+			message: expect.stringContaining("--after"),
+		});
+	});
+
 	it("takes --replaces on escalation new: the escalation it is merged with", () => {
 		expect(
 			told(

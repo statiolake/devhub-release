@@ -433,15 +433,13 @@ export interface NewEscalation {
   readonly links?: readonly string[];
   /** What each link is (`--link URL=LABEL`), by the link as given. */
   readonly linkLabels?: Readonly<Record<string, string>>;
-  /** Required: what "yes" does (`model/escalationRules.ts`). */
+  /** What "yes" does. */
   readonly recommendation: Recommendation;
   /** More tasks it is about, beside its own. */
   readonly about?: readonly number[];
   readonly scopes?: readonly string[];
   /** `NAME@SHA`: a branch it rests on, and its head now. */
   readonly branches?: readonly string[];
-  /** The escalations it depends on (`--after !X`). */
-  readonly after?: readonly number[];
   readonly byDevhub?: true;
   /** `--review`: a review of a deliverable. */
   readonly review?: true;
@@ -525,7 +523,7 @@ function withDefaultOption(
     : recommendation;
 }
 
-/** The orchestrator asks: born `open` (`waiting` with `after`). */
+/** Make an escalation, held for screening if a member raised it. */
 export function createEscalation(
   id: number,
   request: NewEscalation,
@@ -536,7 +534,6 @@ export function createEscalation(
     withDefaultOption(request, options),
     options,
   );
-  const after = [...new Set(request.after ?? [])];
   return {
     id,
     taskId: request.taskId,
@@ -549,7 +546,6 @@ export function createEscalation(
     ...checkLinks(request.links ?? [], request.linkLabels),
     createdAt: now,
     recommendation,
-    ...(after.length === 0 ? {} : { after }),
     ...(request.byDevhub === true ? { byDevhub: true as const } : {}),
     ...(request.review === true ? { review: true as const } : {}),
     ...(request.secret === true ? { secret: true as const } : {}),

@@ -62,6 +62,21 @@ describe("the Editor page's opens", () => {
     expect(target.focused).toBe(1);
   });
 
+  it("opens an extension's file in a split as `:sp`/`:vs` make it, or a tab page (XT15)", async () => {
+    const { target, send } = await started([
+      { path: "/work/a.ts", wait: false },
+    ]);
+    send({ path: "/work/b.ts", wait: false, split: "horizontal" });
+    send({ path: "/work/c.ts", wait: false, split: "vertical" });
+    let s = target.store.state;
+    expect(s.windows.size).toBe(3);
+    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/c.ts");
+    send({ path: "/work/d.ts", wait: false, split: "tab" });
+    s = target.store.state;
+    expect(s.tabPages).toHaveLength(2);
+    expect(bufferOf(s, currentWindow(s).buffer).path).toBe("/work/d.ts");
+  });
+
   it("opens one sent later the same way", async () => {
     const { target, send } = await started([]);
     send({ path: "/work/b.ts", wait: false });

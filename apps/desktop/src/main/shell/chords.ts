@@ -38,6 +38,7 @@ import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
+import type { BuiltinSideTab } from "../../model/sideArea.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	commandById,
@@ -154,9 +155,15 @@ export type ChordEffect =
 	| { readonly kind: "toggle-terminal"; readonly agentId: string }
 	| { readonly kind: "switch-side-tab"; readonly agentId: string }
 	| { readonly kind: "side-terminal"; readonly agentId: string }
-	/** `Cmd+Q Cmd+R`: the right area's レビュー tab and back. */
-	| { readonly kind: "side-review"; readonly agentId: string }
-	| { readonly kind: "side-editor"; readonly agentId: string }
+	/**
+	 * `show_terminal`, `show_browser`, `show_review`, `show_editor`: show the
+	 * right area if it is hidden and switch it to that tab. Never hides.
+	 */
+	| {
+			readonly kind: "show-side-tab";
+			readonly agentId: string;
+			readonly tab: BuiltinSideTab;
+	  }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
 	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
@@ -754,6 +761,8 @@ export function resolveChord(
 			return { kind: "browser-take-over", workspaceId: workspace.id };
 
 		case "switch_side_tab":
+		case "show_terminal":
+		case "show_browser":
 		case "show_review":
 		case "show_editor":
 		case "toggle_side_area": {
@@ -770,13 +779,15 @@ export function resolveChord(
 			if (snapshot.selection.presentation === "beside") {
 				return { kind: "terminal-needs-agent-view", workspaceId: workspace.id };
 			}
-			return commandId === "switch_side_tab"
-				? { kind: "switch-side-tab", agentId: agent.id }
-				: commandId === "show_review"
-					? { kind: "side-review", agentId: agent.id }
-					: commandId === "show_editor"
-						? { kind: "side-editor", agentId: agent.id }
-						: { kind: "toggle-terminal", agentId: agent.id };
+			if (commandId === "switch_side_tab")
+				return { kind: "switch-side-tab", agentId: agent.id };
+			if (commandId === "toggle_side_area")
+				return { kind: "toggle-terminal", agentId: agent.id };
+			return {
+				kind: "show-side-tab",
+				agentId: agent.id,
+				tab: commandId.slice("show_".length) as BuiltinSideTab,
+			};
 		}
 
 		case "toggle_scratch":

@@ -172,6 +172,7 @@ const rust = (name = "rust-analyzer"): LspServerInfo => ({
 
 function setup() {
   const said: string[] = [];
+  const told: unknown[] = [];
   const messages: string[] = [];
   let reconnects = 0;
   const hosts = new PageHosts({
@@ -187,6 +188,8 @@ function setup() {
       showDocument: () => Promise.resolve(true),
       applyEdit: () => Promise.resolve({ applied: false, failureReason: "no" }),
     },
+    documentChanged: (doc, file, version, changes) =>
+      told.push([doc, file.path, version, changes]),
   });
   let generation = 0;
   const attach = (roles: HostRole[] | "ui", servers: LspServerInfo[]) => {
@@ -201,7 +204,14 @@ function setup() {
     );
     return new FakeHost(far, servers);
   };
-  return { hosts, attach, said, messages, reconnects: () => reconnects };
+  return {
+    hosts,
+    attach,
+    said,
+    messages,
+    told,
+    reconnects: () => reconnects,
+  };
 }
 
 function doc(
@@ -267,6 +277,51 @@ describe("documents", () => {
     expect(host.text("/w/1.rs")).toBe(model.getValue());
     expect(hosts.version(1)).toBe(host.docs.get(host.id("/w/1.rs"))?.version);
     expect(said).toEqual([]);
+  });
+
+  it("tells each change with its version, a new model's whole text over the old text's extent (XT15)", () => {
+    const { hosts, told } = setup();
+    const model = createModel("ab\ncd");
+    const first = doc(1, model);
+    hosts.documents([first]);
+    edit(model, [[1, 1, 1, 1, "x"]]);
+    const reread = createModel("new");
+    hosts.documents([{ ...first, source: new MonacoBuffer(1, reread) }]);
+    expect(told).toEqual([
+      [
+        1,
+        "/w/1.rs",
+        2,
+        [
+          {
+            text: "x",
+            range: {
+              startLineNumber: 1,
+              startColumn: 1,
+              endLineNumber: 1,
+              endColumn: 1,
+            },
+          },
+        ],
+      ],
+      [
+        1,
+        "/w/1.rs",
+        3,
+        [
+          {
+            text: "new",
+            range: {
+              startLineNumber: 1,
+              startColumn: 1,
+              endLineNumber: 2,
+              endColumn: 3,
+            },
+          },
+        ],
+      ],
+    ]);
+    expect(hosts.version(1)).toBe(3);
   });
 
   it("closes a buffer that goes, reopens one whose language or name changes, sends a new model whole", async () => {

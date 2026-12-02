@@ -60,7 +60,13 @@ export async function followOpens(
     target.apply(
       openPath(target.store.state, {
         path: open.path,
-        ...(open.wait ? { tab: true } : {}),
+        ...(open.wait || open.split === "tab" ? { tab: true } : {}),
+        // As `:sp {file}` and `:vs {file}` (no 'splitbelow' / 'splitright').
+        ...(open.split === "horizontal"
+          ? { split: "above" as const }
+          : open.split === "vertical"
+            ? { split: "left" as const }
+            : {}),
         ...(open.line === undefined
           ? {}
           : {

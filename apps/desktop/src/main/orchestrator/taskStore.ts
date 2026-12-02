@@ -885,6 +885,22 @@ export class TaskStore {
 		this.#replace({ ...open, queuedStart: start });
 	}
 
+	/** Record the action taken for a task condition. */
+	setNeedsHandling(id: number, handling: Task["lastNeedsHandling"]): void {
+		const task = this.task(id);
+		if (task === undefined || task.done !== undefined) return;
+		if (
+			task.lastNeedsHandling?.fingerprint === handling?.fingerprint &&
+			task.lastNeedsHandling?.outcome === handling?.outcome
+		)
+			return;
+
+		const { lastNeedsHandling: _before, ...rest } = task;
+		this.#replace(
+			handling === undefined ? rest : { ...rest, lastNeedsHandling: handling },
+		);
+	}
+
 	/** A held start of task `id` failed to launch (`Task.startFailure`). */
 	setStartFailure(id: number, failure: StartFailure): void {
 		const task = this.requireTask(id);

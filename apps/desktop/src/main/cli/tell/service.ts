@@ -801,7 +801,6 @@ export interface TellNewEscalation {
 	readonly about?: readonly number[];
 	readonly scopes?: readonly string[];
 	readonly branches?: readonly string[];
-	readonly after?: readonly number[];
 	/** `--replaces N`: N withdrawn as merged into this one, in the same step. */
 	readonly replaces?: number;
 	/** `--agent`: the contact agent, by full id. */
@@ -1998,26 +1997,6 @@ export class TellService {
 					);
 				const verdict =
 					command.verb === "escalation-return" ? "return" : "release";
-				if (verdict === "release") {
-					const one = this.escalation(command.id);
-					const reversible = one.recommendation?.reversible === true;
-					if (reversible && one.review !== true && one.secret !== true)
-						throw new Error(
-							`!${String(one.id)} can be undone and is neither a completion review nor a request for a secret: answer it for the person (escalation answer, citing decisions search), or return it. Only an irreversible decision, a completion to accept or a credential or secret only they have goes to the person.`,
-						);
-					const problems = briefProblems({
-						title: one.title,
-						body: one.question.markdown,
-						links: one.links,
-						options: one.question.options ?? [],
-						review: one.review === true,
-						attachments: 0,
-					});
-					if (problems.length > 0)
-						throw new Error(
-							`!${String(one.id)} does not stand alone, so it is not passed to the person: return it instead (escalation return ${String(one.id)} --reason …). ${problems.join(" ")}`,
-						);
-				}
 				const done = this.ports.orchestrator.screen(
 					command.id,
 					verdict,
@@ -2027,7 +2006,14 @@ export class TellService {
 				return {
 					message:
 						verdict === "release"
-							? `#${String(done.id)} 「${done.title}」 is on the person's board now (${done.state}).`
+							? `#${String(done.id)} 「${done.title}」 is on the person's board now (${done.state}).` +
+								warningWords(
+									briefWarnings({
+										body: done.question.markdown,
+										links: done.links,
+										review: done.review === true,
+									}),
+								)
 							: `#${String(done.id)} 「${done.title}」 was returned to its worker with your reason; it never reached the person. It rewrites it as a new escalation.`,
 					data: done,
 				};
@@ -2965,7 +2951,6 @@ export class TellService {
 			attachments: command.attachments?.length ?? 0,
 			options: command.options,
 		};
-		refuseBrief(brief);
 		if (command.review === true && command.secret === true)
 			throw new Error(
 				"--review or --secret: one, not both. A completion report and a request for a credential are separate questions.",
@@ -2985,6 +2970,7 @@ export class TellService {
 		// sees it: it may also ask what can be undone (the router answers it).
 		const workerId =
 			context?.role === "worker" && !request ? this.caller?.agentId : undefined;
+		refuseBrief({ ...brief, forLeader: workerId !== undefined });
 		// No --task (a 「DevHub への要望:」 only): a task is made to track it,
 		// once the question passes every check below.
 		const task =
@@ -2999,12 +2985,10 @@ export class TellService {
 			);
 		if (
 			task === undefined &&
-			(command.replaces !== undefined ||
-				command.after !== undefined ||
-				command.agent !== undefined)
+			(command.replaces !== undefined || command.agent !== undefined)
 		)
 			throw new Error(
-				"a 「DevHub への要望:」 with no --task goes on a new task of its own: --replaces, --after and --agent name another escalation or a task's agent; give --task for those.",
+				"a 「DevHub への要望:」 with no --task goes on a new task of its own: give --task to use --replaces or --agent.",
 			);
 		if (command.recommend === undefined || command.recommend.trim() === "")
 			throw new Error(
@@ -3103,7 +3087,6 @@ export class TellService {
 			...(command.about === undefined ? {} : { about: command.about }),
 			...(command.scopes === undefined ? {} : { scopes: command.scopes }),
 			...(command.branches === undefined ? {} : { branches: command.branches }),
-			...(command.after === undefined ? {} : { after: command.after }),
 			...(command.replaces === undefined ? {} : { replaces: command.replaces }),
 			...(command.agent !== undefined
 				? { agentId: this.boundAgentId(task.id, command.agent) }
@@ -3130,7 +3113,7 @@ export class TellService {
 	): TellAnswer {
 		if (made.state === "screening")
 			return {
-				message: `Raised !${String(made.id)} 「${made.title}」 on %${String(task.id)}.${merged} It is not on the person's board yet: the router reads it first and returns it to you with a reason (rewrite it as a new escalation), answers it for the person, or passes it on. Wait for the verdict.`,
+				message: `Raised !${String(made.id)} 「${made.title}」 on %${String(task.id)}.${merged} The leader will handle it and decide whether it needs the person. Wait for the verdict.`,
 				data: made,
 			};
 		if (made.state === "waiting")

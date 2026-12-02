@@ -278,7 +278,7 @@ describe("the handshake", () => {
 				...(effort === "medium" ? { builtInDefault: true } : {}),
 			})),
 		});
-		// on-request + workspaceWrite is the TUI's "Auto" preset.
+		// DevHub presents the server's workspace-write default as Auto.
 		expect(session.mode.current).toBe("auto");
 		expect(session.mode.choices.map((choice) => choice.id)).toEqual([
 			"read-only",
@@ -634,6 +634,7 @@ describe("a turn", () => {
 			method: "turn/start",
 			params: {
 				threadId: MAIN,
+				approvalsReviewer: "auto_review",
 				input: [
 					{
 						type: "text",
@@ -928,7 +929,23 @@ describe("a turn", () => {
 				model: "gpt-5.5-mini",
 				effort: "low",
 				approvalPolicy: "on-request",
+				approvalsReviewer: "user",
 				sandboxPolicy: { type: "readOnly", networkAccess: false },
+			},
+		});
+	});
+
+	it("routes approvals to Codex's automatic reviewer when Auto is selected", () => {
+		const harness = ready();
+		harness.configure("mode", "read-only");
+		harness.configure("mode", "auto");
+		harness.command({ kind: "send", text: "go", images: [], origin: "person" });
+		expect(harness.lastWrite()).toMatchObject({
+			method: "turn/start",
+			params: {
+				approvalPolicy: "on-request",
+				approvalsReviewer: "auto_review",
+				sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
 			},
 		});
 	});
@@ -3091,7 +3108,7 @@ describe("going on with another thread (/resume)", () => {
 		});
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
-			params: { threadId: OTHER },
+			params: { threadId: OTHER, approvalsReviewer: "auto_review" },
 		});
 	});
 

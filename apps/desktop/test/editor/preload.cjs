@@ -31,6 +31,13 @@ contextBridge.exposeInMainWorld("devhub", {
   },
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
+  // An extension page's web frames (XT14): none in these tests.
+  frames: {
+    register: () => Promise.reject(new Error("no web frames in this test")),
+    unregister: () => undefined,
+    onRead: () => () => undefined,
+    answer: () => undefined,
+  },
   runShell: (id, requests) =>
     ipcRenderer.invoke(channels.runShell, id, requests),
   cancelShell: (id) => {
@@ -63,8 +70,13 @@ contextBridge.exposeInMainWorld("devhub", {
     ipcRenderer.on(channels.flushEditor, handler);
     return () => ipcRenderer.removeListener(channels.flushEditor, handler);
   },
-  // No main-process chord path here: nothing toggles a page from outside.
-  onEditorTogglePage: () => undefined,
+  // The test's main sends what the chord path would (`show_page`).
+  onEditorShowPage: (listener) => {
+    ipcRenderer.on(channels.editorShowPage, (_event, toggle) => {
+      listener(toggle);
+    });
+  },
+  onEditorShowExtension: () => undefined,
   editorFlushed: () => {
     ipcRenderer.send(channels.editorFlushed);
   },
