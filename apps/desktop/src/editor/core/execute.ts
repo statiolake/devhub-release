@@ -1002,11 +1002,12 @@ function jumpTo(ctx: Run, to: JumpLocation): void {
   let buffer = to.buffer;
   let session: Session | undefined;
   if (to.file !== undefined) {
-    if (to.file.on === "toolchain") {
-      ctx.error(`E: cannot open a container file yet: ${to.file.path}`);
-      return;
-    }
-    const added = addBuffer(ctx.session.state, to.file.path);
+    // A container file (CW6) opens as one: its own buffer, marked.
+    const added = addBuffer(
+      ctx.session.state,
+      to.file.path,
+      to.file.on === "toolchain" ? "toolchain" : undefined,
+    );
     buffer = added.buffer;
     session = added.session;
   }

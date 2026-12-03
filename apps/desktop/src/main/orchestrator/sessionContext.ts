@@ -22,7 +22,7 @@
 
 import type { TellCommand } from "../cli/tell/command.js";
 import { REQUEST_PREFIX } from "../../model/escalations.js";
-import type { OrchestratorEvent } from "./events.js";
+import { screeningIdOf, type OrchestratorEvent } from "./events.js";
 
 export const DEVHUB_CONTEXT = "DEVHUB_CONTEXT";
 
@@ -33,6 +33,8 @@ export type SessionRole = "worker" | "handler" | "gate-check" | "router";
 
 export interface SessionContext {
 	readonly role: SessionRole;
+	/** Escalations in a turn dedicated to screening. */
+	readonly screening?: readonly number[];
 	readonly task?: number;
 	readonly escalation?: number;
 	readonly gate?: number;
@@ -272,12 +274,15 @@ export function commandSubjects(command: TellCommand): {
 		gates.push(c["id"] as number);
 	else if (
 		command.verb === "escalation-edit" ||
+		command.verb === "escalation-revise" ||
+		command.verb === "escalation-recheck" ||
 		command.verb === "escalation-withdraw" ||
 		command.verb === "escalation-answer" ||
 		command.verb === "escalation-return" ||
 		command.verb === "escalation-release"
 	)
 		escalations.push(c["id"] as number);
+	else if (command.verb === "task-priority") tasks.push(...command.order);
 	else if (command.verb === "task-deps-set")
 		tasks.push(
 			...new Set(command.sets.flatMap((one) => [one.id, ...one.after])),
@@ -304,6 +309,19 @@ export function judge(
 	context: SessionContext,
 	command: TellCommand,
 ): Judgement {
+	if (context.screening !== undefined) {
+		const allowed =
+			command.verb === "escalation-show" ||
+			command.verb === "escalation-answer" ||
+			command.verb === "escalation-return" ||
+			command.verb === "escalation-release";
+		if (!allowed || !context.screening.includes(command.id))
+			return {
+				also: false,
+				refusal:
+					"During screening, use only escalation show and answer, return, or release for the assigned escalation. If the brief lacks evidence, return it to the member.",
+			};
+	}
 	if (isReadOnly(command)) return { also: false };
 	const subjects = commandSubjects(command);
 	const otherTasks = subjects.tasks.filter((one) => one !== context.task);
@@ -423,6 +441,14 @@ export function withContextDefaults(
 
 // --- a delivery's context ----------------------------------------------------
 
+export function screeningContext(
+	events: readonly OrchestratorEvent[],
+): readonly number[] | undefined {
+	if (events.length === 0) return undefined;
+	const ids = events.map(screeningIdOf);
+	return ids.every((id) => id !== undefined) ? ids : undefined;
+}
+
 /**
  * A handler's context, from its delivery's events: `gate-check` when every
  * event is a gate.check, else `handler`; each subject (task, escalation,
@@ -471,6 +497,7 @@ export function deliveryContext(
 	const item = only(items);
 	const checking =
 		events.length > 0 && events.every((one) => one.type === "gate.check");
+	const screening = screeningContext(events);
 	return {
 		role:
 			events.length > 0 && events.every((one) => one.type === "gate.check")
@@ -481,6 +508,7 @@ export function deliveryContext(
 		...(gate === undefined ? {} : { gate }),
 		...(checking && gates.size > 1 ? { gates: [...gates] } : {}),
 		...(item === undefined ? {} : { item }),
+		...(screening === undefined ? {} : { screening }),
 		delivery,
 		...(events.length > 0 && events.every((one) => one.type === "timer.elapsed")
 			? { timer: true as const }

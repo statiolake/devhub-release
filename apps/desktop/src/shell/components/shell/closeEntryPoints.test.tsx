@@ -98,6 +98,7 @@ function snapshotWith(row: Row): AppSnapshot {
         selectedPath: "/projects/widget",
         state: row.state,
         close: row.close,
+        pinned: true,
         canCreateAgent:
           row.state.kind === "available" && row.close.kind !== "running",
         agents: [],

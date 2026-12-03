@@ -1365,8 +1365,9 @@ export interface WorkspaceWire {
 	 */
 	readonly container?: ContainerAttachmentWire;
 	/**
-	 * The person opened it (`Workspace.pinned`): drawn among their rows until
-	 * it is closed, even when it is managed. Absent is not.
+	 * The person opened it explicitly (`Workspace.pinned`, prefix `f` or `i`):
+	 * the only Workspaces drawn among their rows, even when it is managed.
+	 * Absent is not.
 	 */
 	readonly pinned?: true;
 	/** Its right area is on ブラウザ (`model/sideArea.ts`); absent: ターミナル. */
@@ -1500,8 +1501,10 @@ export function sidebarWorkspaces<
 	 */
 	readonly managed: readonly W[];
 	/**
-	 * The person's: the rows below Scratch, and what the digits count. A
-	 * managed Workspace holding an agent of the person's own is among them
+	 * The person's: the rows below Scratch, and what the digits count. Only
+	 * a Workspace the person opened (`pinned`: prefix `f` or `i`) is one; one
+	 * the orchestrator opened by itself is not listed, though it exists and
+	 * works. A managed Workspace holding an agent of the person's own is among them
 	 * too, with those agents (`holdsOwnAgents`): one Workspace drawn in both
 	 * places, each with its own agents.
 	 */
@@ -1531,10 +1534,7 @@ export function sidebarWorkspaces<
 		orchestrator,
 		managed: rest.filter((workspace) => workspace.managed === true),
 		rows: rest.filter(
-			(workspace) =>
-				workspace.managed !== true ||
-				workspace.pinned === true ||
-				holdsOwnAgents(workspace),
+			(workspace) => workspace.pinned === true || holdsOwnAgents(workspace),
 		),
 	};
 }

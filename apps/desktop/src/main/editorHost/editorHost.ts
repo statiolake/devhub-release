@@ -6,7 +6,9 @@
  * answered for the page that asks, by its Workspace.
  *
  * Its files (`files.ts`): read, written and followed on the Workspace's
- * `Runtime`, one `EditorFiles` per page, closed with it. The page tells
+ * `Runtime`, one `EditorFiles` per page, closed with it; and its container
+ * files (CW6, a `FileRef` with `on: "toolchain"`) on a second one, through
+ * the Workspace's container toolchain (`containerFiles`). The page tells
  * which buffers are modified, for a Workspace close's question
  * (`unsaved`).
  *
@@ -20,6 +22,7 @@
 
 import type {
 	EditorFileWriteWire,
+	FileRef,
 	EditorOpenWire,
 	EditorShowExtensionWire,
 	EditorOpensWire,
@@ -38,7 +41,12 @@ import type { PublishedTheme } from "../../model/publishedTheme.js";
 import { editorTheme } from "../../model/themes/monacoTheme.js";
 import type { Theme } from "../../model/themes/theme.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
-import { EditorFiles } from "./files.js";
+import {
+	EditorFiles,
+	type FileChange,
+	type FilesRuntime,
+	type TreeRuntime,
+} from "./files.js";
 import { EditorOpens } from "./opens.js";
 import { EditorSearch } from "./search.js";
 import { EditorHotExit, hotExitBackup } from "./hotExit.js";
@@ -52,6 +60,12 @@ export interface EditorWorkspace {
 	readonly machine: string;
 	/** The machine's runtime, the files' way there. */
 	readonly runtime: Runtime;
+	/**
+	 * The attached container's name, as a buffer's breadcrumb shows it
+	 * (`api`); absent when none is attached, and container files are then
+	 * refused (CW6).
+	 */
+	readonly container?: string;
 }
 
 export interface EditorHostPorts {
@@ -109,8 +123,11 @@ export class EditorHost {
 	private readonly sessions: EditorSessions;
 	private readonly shells = new ShellJobs();
 	private readonly watched = new Set<number>();
-	/** Each Editor page's files, by its web contents' id. */
-	private readonly files = new Map<number, EditorFiles>();
+	/**
+	 * Each Editor page's files, by its web contents' id: the machine's, and
+	 * its container files (CW6), read through the toolchain.
+	 */
+	private readonly files = new Map<number, PageFiles>();
 	/** Each Editor page's search (`search.ts`), by its web contents' id. */
 	private readonly searches = new Map<number, EditorSearch>();
 	/** Each Workspace's modified buffers, as its page last told them. */
@@ -276,44 +293,64 @@ export class EditorHost {
 		});
 		handle(
 			CHANNELS.readEditorFile,
-			(event, path: unknown, large: unknown, atMost: unknown) =>
-				this.filesOf(event.sender).read(
-					absolute(path),
+			(event, file: unknown, large: unknown, atMost: unknown) => {
+				const ref = fileRef(file);
+				return this.sideOf(event.sender, ref).read(
+					ref.path,
 					large === true,
 					typeof atMost === "number" ? atMost : undefined,
-				),
+				);
+			},
 		);
-		handle(CHANNELS.writeEditorFile, (event, request: unknown) =>
-			this.filesOf(event.sender).write(writeRequest(request)),
+		handle(CHANNELS.writeEditorFile, (event, request: unknown) => {
+			const { file, ...write } = writeRequest(request);
+			return this.sideOf(event.sender, file).write({
+				...write,
+				path: file.path,
+			});
+		});
+		handle(
+			CHANNELS.getEditorContainer,
+			(event) => this.workspaceOf(event.sender).container ?? null,
 		);
-		listen(CHANNELS.watchEditorFiles, (event, paths: unknown) => {
-			if (!Array.isArray(paths))
+		listen(CHANNELS.watchEditorFiles, (event, files: unknown) => {
+			if (!Array.isArray(files))
 				throw new Error("the Editor's followed files are not a list");
-			this.filesOf(event.sender).watch(paths.map(absolute));
+			const refs = files.map(fileRef);
+			const page = this.filesOf(event.sender);
+			page.machine.watch(
+				refs.filter((ref) => ref.on === "machine").map((ref) => ref.path),
+			);
+			page.toolchain.watch(
+				refs.filter((ref) => ref.on === "toolchain").map((ref) => ref.path),
+			);
 		});
 		// The file tree (FT1): listings, create, rename, delete, the open
 		// directories followed, its questions and its place.
 		handle(CHANNELS.listEditorDirectory, (event, path: unknown) =>
-			this.filesOf(event.sender).list(absolute(path)),
+			this.filesOf(event.sender).machine.list(absolute(path)),
 		);
 		handle(
 			CHANNELS.createEditorPath,
 			(event, path: unknown, directory: unknown) => {
 				if (typeof directory !== "boolean")
 					throw new Error("the Editor's create does not say what it makes");
-				return this.filesOf(event.sender).create(absolute(path), directory);
+				return this.filesOf(event.sender).machine.create(
+					absolute(path),
+					directory,
+				);
 			},
 		);
 		handle(CHANNELS.renameEditorPath, (event, from: unknown, to: unknown) =>
-			this.filesOf(event.sender).rename(absolute(from), absolute(to)),
+			this.filesOf(event.sender).machine.rename(absolute(from), absolute(to)),
 		);
 		handle(CHANNELS.deleteEditorPath, (event, path: unknown) =>
-			this.filesOf(event.sender).remove(absolute(path)),
+			this.filesOf(event.sender).machine.remove(absolute(path)),
 		);
 		listen(CHANNELS.watchEditorDirectories, (event, paths: unknown) => {
 			if (!Array.isArray(paths))
 				throw new Error("the Editor's followed directories are not a list");
-			this.filesOf(event.sender).watchDirectories(paths.map(absolute));
+			this.filesOf(event.sender).machine.watchDirectories(paths.map(absolute));
 		});
 		handle(CHANNELS.askEditor, (event, request: unknown) => {
 			this.workspaceOf(event.sender);
@@ -527,23 +564,50 @@ export class EditorHost {
 		};
 	}
 
-	/** The page's files, made at its first ask and closed when it goes. */
-	private filesOf(contents: Electron.WebContents): EditorFiles {
+	/** The side of the page's files `file` is on. */
+	private sideOf(
+		contents: Electron.WebContents,
+		file: FileRef,
+	): EditorFiles<FilesRuntime> {
+		const page = this.filesOf(contents);
+		return file.on === "machine" ? page.machine : page.toolchain;
+	}
+
+	/**
+	 * The page's files, made at its first ask and closed when it goes. Its
+	 * container files are read, written and polled through the Workspace's
+	 * toolchain (`containerFiles`).
+	 */
+	private filesOf(contents: Electron.WebContents): PageFiles {
 		const kept = this.files.get(contents.id);
 		if (kept !== undefined) return kept;
 		const workspace = this.workspaceOf(contents);
+		const workspaceId = this.ports.editorOf(contents);
 		this.followPage(contents);
-		const files = new EditorFiles(workspace.runtime, {
-			local: workspace.machine === "local",
-			onChange: (change) => {
-				if (!contents.isDestroyed())
-					contents.send(CHANNELS.editorFileChanged, change);
-			},
-			onListing: (change) => {
-				if (!contents.isDestroyed())
-					contents.send(CHANNELS.editorDirectoryChanged, change);
-			},
-		});
+		const changed = (on: FileRef["on"]) => (change: FileChange) => {
+			if (!contents.isDestroyed())
+				contents.send(CHANNELS.editorFileChanged, {
+					file: { on, path: change.path },
+					read: change.read,
+				});
+		};
+		const pollMs = workspace.runtime.cadence.repositoryPollMs;
+		const machine = workspace.runtime;
+		const files: PageFiles = {
+			machine: new EditorFiles<TreeRuntime>(() => Promise.resolve(machine), {
+				local: workspace.machine === "local",
+				pollMs,
+				onChange: changed("machine"),
+				onListing: (change) => {
+					if (!contents.isDestroyed())
+						contents.send(CHANNELS.editorDirectoryChanged, change);
+				},
+			}),
+			toolchain: new EditorFiles<FilesRuntime>(
+				() => containerFiles(this.ports, workspaceId),
+				{ local: false, pollMs, onChange: changed("toolchain") },
+			),
+		};
 		this.files.set(contents.id, files);
 		return files;
 	}
@@ -578,7 +642,8 @@ export class EditorHost {
 		const id = contents.id;
 		contents.once("destroyed", () => {
 			this.followed.delete(id);
-			this.files.get(id)?.close();
+			this.files.get(id)?.machine.close();
+			this.files.get(id)?.toolchain.close();
 			this.files.delete(id);
 			this.searches.get(id)?.close();
 			this.searches.delete(id);
@@ -600,7 +665,49 @@ export class EditorHost {
 	}
 }
 
-/** A path the page sent: absolute on the Workspace's machine. */
+/** What a container file is refused with when no container is attached. */
+export const NO_CONTAINER = "this Workspace has no container";
+
+/**
+ * The Workspace's container's toolchain, where its container files are
+ * read (CW6): asked for at each look, since a rebuilt container is another
+ * toolchain, or why there is none. Without a container the toolchain is
+ * the machine, and `container:/etc/hosts` is not the machine's
+ * `/etc/hosts`: refused.
+ */
+export async function containerFiles(
+	ports: Pick<EditorHostPorts, "workspace" | "toolchain">,
+	workspaceId: string | undefined,
+): Promise<FilesRuntime> {
+	const workspace =
+		workspaceId === undefined ? undefined : ports.workspace(workspaceId);
+	if (workspaceId === undefined || workspace === undefined)
+		throw new Error("the Workspace is gone");
+	if (workspace.container === undefined) throw new Error(NO_CONTAINER);
+	const toolchain = ports.toolchain(workspaceId);
+	if (toolchain === undefined) throw new Error("the Workspace is gone");
+	return toolchain;
+}
+
+/** Both sides of an Editor page's files (CW6). */
+interface PageFiles {
+	readonly machine: EditorFiles<TreeRuntime>;
+	readonly toolchain: EditorFiles<FilesRuntime>;
+}
+
+/** A file the page named: a side and an absolute path on it. */
+function fileRef(file: unknown): FileRef {
+	const f = file as Partial<FileRef> | null;
+	if (
+		typeof f !== "object" ||
+		f === null ||
+		(f.on !== "machine" && f.on !== "toolchain")
+	)
+		throw new Error(`${JSON.stringify(file)} is not a file of the Workspace`);
+	return { on: f.on, path: absolute(f.path) };
+}
+
+/** A path the page sent: absolute (on the machine, or in the container for a container file). */
 function absolute(path: unknown): string {
 	if (typeof path !== "string" || !path.startsWith("/"))
 		throw new Error(`${JSON.stringify(path)} is not an absolute path`);
@@ -638,7 +745,7 @@ function writeRequest(request: unknown): EditorFileWriteWire {
 	)
 		throw new Error("the Editor's write is not a write");
 	return {
-		path: absolute(r.path),
+		file: fileRef(r.file),
 		text: r.text,
 		bom: r.bom,
 		hash: r.hash,

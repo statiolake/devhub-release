@@ -406,8 +406,8 @@ export interface ChangeContext extends MotionContext {
   /**
    * Jump to `to` as a deferred motion does (`MotionResult.defer`): one
    * cursor there, in this buffer or in the buffer of its file (opened when
-   * the session has none), the jump list told. A container file is refused
-   * (`E: cannot open a container file yet`).
+   * the session has none), the jump list told. A container file opens as
+   * one (CW6): its buffer is `on: "toolchain"`.
    */
   jumpTo(to: JumpLocation): void;
   /**

@@ -220,7 +220,7 @@ function TabStrip({
             className="devhub-editor-tab"
             role="tab"
             aria-selected={tab.current}
-            title={`${tab.label}${tab.windows > 1 ? ` (${String(tab.windows)} windows)` : ""}  ·  ${number}gt`}
+            title={`${tab.container ? "[container] " : ""}${tab.label}${tab.windows > 1 ? ` (${String(tab.windows)} windows)` : ""}  ·  ${number}gt`}
             data-modified={tab.modified ? "" : undefined}
             onClick={() => {
               controller.goToTabPage(tab.index);
@@ -232,6 +232,9 @@ function TabStrip({
             <span className="devhub-editor-tab-label">{base}</span>
             {folder !== "" && (bases.get(base) ?? 0) > 1 ? (
               <span className="devhub-editor-tab-detail">{folder}</span>
+            ) : null}
+            {tab.container ? (
+              <span className="devhub-editor-tab-detail">[container]</span>
             ) : null}
             {tab.windows > 1 ? (
               <span

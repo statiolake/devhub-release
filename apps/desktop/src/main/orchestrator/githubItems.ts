@@ -83,6 +83,10 @@ import { describeFailure } from "../../model/describeFailure.js";
 import type { GraphQlError } from "../shell/github.js";
 import type { EventItem } from "./events.js";
 import { issueUrlKey, type ItemFacts, type PullFacts } from "./invariant.js";
+import type {
+	ProjectWorkflows,
+	WorkflowPlacementChange,
+} from "../../model/projectWorkflow.js";
 
 // --- what is read --------------------------------------------------------------
 
@@ -101,7 +105,7 @@ export interface ItemBoard {
 	readonly title?: string;
 	/** The Status field's option; null when none is set. */
 	readonly lane: string | null;
-	/** That option's id: a lane renamed keeps it (quiet lanes match by it). */
+	/** That option's id: a lane renamed keeps it. */
 	readonly laneId?: string;
 }
 
@@ -209,6 +213,10 @@ export interface PullDetails {
 	/** Its diff, in lines: two scalar fields in the same query, free. */
 	readonly additions?: number;
 	readonly deletions?: number;
+	readonly base?: string;
+	readonly headBranch?: string;
+	readonly author?: string;
+	readonly commentMarkers?: readonly string[];
 }
 
 export interface RateLimit {
@@ -353,9 +361,13 @@ const ITEM_FIELDS = `__typename
       closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } }
       ${CONNECTED} ${BOARDS} }`;
 
-const PULL_DETAILS = `id state isDraft reviewDecision additions deletions
-  reviewThreads(first:100){ nodes{ isResolved } }
-  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
+function pullDetails(workflow: boolean): string {
+	const comments = workflow ? "comments(first:1){ nodes{ body } }" : "";
+	return `id state isDraft reviewDecision additions deletions
+    ${workflow ? "baseRefName headRefName author{ login }" : ""}
+    reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{ isResolved ${comments} } }
+    commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
+}
 
 /** What one request asks: any of the search's page, and the extras. */
 export interface GitHubAsk {
@@ -370,6 +382,7 @@ export interface GitHubAsk {
 	readonly linked?: readonly string[];
 	/** Pull request node ids, for their details. */
 	readonly pulls?: readonly string[];
+	readonly workflowPulls?: boolean;
 	/** GitHub refused `blockedBy` once: the Issues are read without it. */
 	readonly noBlockedBy?: true;
 }
@@ -414,7 +427,7 @@ export function githubQuery(ask: GitHubAsk): {
 		declarations.push("$pulls:[ID!]!");
 		variables["pulls"] = ask.pulls;
 		selections.push(
-			`pulls: nodes(ids:$pulls){ ... on PullRequest{ ${PULL_DETAILS} } }`,
+			`pulls: nodes(ids:$pulls){ ... on PullRequest{ ${pullDetails(ask.workflowPulls === true)} } }`,
 		);
 	}
 	const query = `query${declarations.length === 0 ? "" : `(${declarations.join(",")})`}{
@@ -625,14 +638,22 @@ export function parseDetails(node: Json): PullDetails | undefined {
 	if (id === undefined) return undefined;
 	const commit = record(nodes(node["commits"])[0]?.["commit"]);
 	const rollup = record(commit?.["statusCheckRollup"]);
+	const threads = record(node["reviewThreads"]);
+	const unresolved = nodes(threads).filter(
+		(one) => one["isResolved"] === false,
+	);
+	const bodies = unresolved.map((one) =>
+		str(nodes(one["comments"])[0]?.["body"]),
+	);
+	const base = str(node["baseRefName"]);
+	const headBranch = str(node["headRefName"]);
+	const author = str(record(node["author"])?.["login"]);
 	return {
 		id,
 		state: itemState(node["state"]),
 		draft: node["isDraft"] === true,
 		reviewDecision: str(node["reviewDecision"]) ?? null,
-		unresolved: nodes(node["reviewThreads"]).filter(
-			(one) => one["isResolved"] === false,
-		).length,
+		unresolved: unresolved.length,
 		checks: str(rollup?.["state"])?.toUpperCase() ?? null,
 		...(str(commit?.["oid"]) === undefined
 			? {}
@@ -643,6 +664,24 @@ export function parseDetails(node: Json): PullDetails | undefined {
 		...(typeof node["deletions"] === "number"
 			? { deletions: node["deletions"] }
 			: {}),
+		...(base === undefined ? {} : { base }),
+		...(headBranch === undefined ? {} : { headBranch }),
+		...(author === undefined ? {} : { author }),
+		...(base === undefined ||
+		record(threads?.["pageInfo"])?.["hasNextPage"] !== false ||
+		bodies.some((one) => one === undefined)
+			? {}
+			: {
+					commentMarkers: [
+						...new Set(
+							bodies.flatMap((body) =>
+								[
+									...(body ?? "").matchAll(/^\s*((?:\[[\w-]+\]\s*)+)/gmu),
+								].flatMap((line) => line[1]?.match(/\[[\w-]+\]/gu) ?? []),
+							),
+						),
+					],
+				}),
 	};
 }
 
@@ -905,6 +944,7 @@ export interface GitHubSourcePorts {
 	readonly settings: () => {
 		readonly projects: readonly string[];
 		readonly interval: string;
+		readonly workflows?: ProjectWorkflows;
 	};
 	/** The item URLs managed agents are linked to (meta `issue=`). */
 	readonly linked?: () => readonly string[];
@@ -968,8 +1008,6 @@ export class GitHubItemSource {
 	#askedLinked = new Set<string>();
 	#askedPulls = new Set<string>();
 	#titles = new Map<string, string>();
-	/** Each registered Project's lanes, as last looked at. */
-	#lanes = new Map<string, readonly LaneOption[]>();
 	#pulls = new Map<string, PullDetails>();
 	#problem: string | undefined;
 	/** When `#problem` was first said. */
@@ -1069,7 +1107,6 @@ export class GitHubItemSource {
 		this.#askedLinked = new Set();
 		this.#askedPulls = new Set();
 		this.#titles = new Map();
-		this.#lanes = new Map();
 		this.#pulls = new Map();
 		this.#offRead = new Map();
 		this.#linkedReadAt = new Map();
@@ -1166,27 +1203,6 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * The registered Projects with their lanes, as last looked at (the
-	 * settings' quiet-lane picker): undefined for a Project not looked at
-	 * yet, or with no Status field.
-	 */
-	lanes(): readonly {
-		readonly ref: string;
-		readonly title?: string;
-		readonly lanes?: readonly LaneOption[];
-	}[] {
-		return this.#boardRefs().map((ref) => {
-			const title = this.#titles.get(ref);
-			const lanes = this.#lanes.get(ref);
-			return {
-				ref,
-				...(title === undefined ? {} : { title }),
-				...(lanes === undefined ? {} : { lanes }),
-			};
-		});
-	}
-
-	/**
 	 * The population as last read — the open items assigned to the viewer on
 	 * a registered Project, with their lane on each and their pull request —
 	 * and the items managed agents are linked to outside it (closed,
@@ -1269,7 +1285,7 @@ export class GitHubItemSource {
 				...(item.boardsPartial === true
 					? { projectsPartial: true as const }
 					: {}),
-				...(pull === undefined ? {} : { pull: this.#pullFacts(pull) }),
+				...(pull === undefined ? {} : { pull: this.#pullFacts(pull, viewer) }),
 				nodeId: item.id,
 				...(item.blockedBy === undefined ? {} : { blockedBy: item.blockedBy }),
 			};
@@ -1336,7 +1352,7 @@ export class GitHubItemSource {
 		return [...out.values()];
 	}
 
-	#pullFacts(pull: ItemPull): PullFacts {
+	#pullFacts(pull: ItemPull, viewer: string): PullFacts {
 		const details = this.#pulls.get(pull.id);
 		const state = details?.state ?? pull.state;
 		return {
@@ -1361,6 +1377,16 @@ export class GitHubItemSource {
 			...(details?.deletions === undefined
 				? {}
 				: { deletions: details.deletions }),
+			...(details?.base === undefined ? {} : { base: details.base }),
+			...(details?.headBranch === undefined
+				? {}
+				: { headBranch: details.headBranch }),
+			...(details?.author === undefined
+				? {}
+				: { authoredByMe: same(details.author, viewer) }),
+			...(details?.commentMarkers === undefined
+				? {}
+				: { commentMarkers: details.commentMarkers }),
 		};
 	}
 
@@ -1642,6 +1668,195 @@ export class GitHubItemSource {
 		});
 	}
 
+	/** Reconcile a Project entry point without replacing another person's assignment. */
+	async changeWorkflowPlacement(
+		url: string,
+		project: string,
+		change: WorkflowPlacementChange,
+	): Promise<void> {
+		const ref = parseProjectRef(project);
+		if (ref === undefined)
+			throw new Error(`Invalid GitHub Project: ${project}`);
+		const credentials = await this.ports.token();
+		if ("problem" in credentials) throw new Error(credentials.problem);
+		const request = async (
+			query: string,
+			variables: Record<string, unknown>,
+		) => {
+			const answer = await this.ports.post(
+				{ query, variables },
+				credentials.token,
+			);
+			if ((answer.errors?.length ?? 0) > 0)
+				throw new Error(answer.errors?.map((one) => one.message).join("; "));
+			return record(answer.data);
+		};
+		const initial = await request(
+			`query($issue:URI!, $owner:String!, $number:Int!){
+			 viewer { id login }
+			 owner:repositoryOwner(login:$owner){... on ProjectV2Owner{
+			  projectV2(number:$number){
+			   id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
+			  }
+			 }}
+			 issue:resource(url:$issue){ ... on Issue{
+			  id state assignees(first:100){totalCount nodes{id login}}
+			  projectItems(first:100, includeArchived:false){pageInfo{hasNextPage} nodes{
+			   id project{id}
+			   status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}
+			  }}
+			 }}
+			}`,
+			{ issue: url, owner: ref.owner, number: ref.number },
+		);
+		const viewerRecord = record(initial?.["viewer"]);
+		const viewer = str(viewerRecord?.["id"]);
+		const login = str(viewerRecord?.["login"]);
+		const issue = record(initial?.["issue"]);
+		const issueId = str(issue?.["id"]);
+		const board = record(record(initial?.["owner"])?.["projectV2"]);
+		const projectId = str(board?.["id"]);
+		if (
+			issueId === undefined ||
+			issue?.["state"] !== "OPEN" ||
+			projectId === undefined
+		)
+			throw new Error(
+				`Could not read an open Issue and its Project (${project}).`,
+			);
+		const assignees = record(issue["assignees"]);
+		const assigned = nodes(assignees);
+		if (
+			viewer === undefined ||
+			login === undefined ||
+			assignees?.["totalCount"] !== assigned.length
+		)
+			throw new Error("The Issue's assignees could not be verified.");
+		const items = record(issue["projectItems"]);
+		const existing = nodes(items).find(
+			(one) => str(record(one["project"])?.["id"]) === projectId,
+		);
+		let item = str(existing?.["id"]);
+		if (
+			item === undefined &&
+			record(items?.["pageInfo"])?.["hasNextPage"] !== false
+		)
+			throw new Error("The Issue's Project membership could not be verified.");
+		const status = record(existing?.["status"]);
+		const lane = str(status?.["name"]) ?? null;
+		const byLogin = new Map(
+			assigned.flatMap((one) => {
+				const name = str(one["login"]);
+				const id = str(one["id"]);
+				return name === undefined || id === undefined
+					? []
+					: [[name.toLowerCase(), id] as const];
+			}),
+		);
+		if (byLogin.size !== assigned.length)
+			throw new Error("The Issue's assignees could not be verified.");
+		if (
+			(item !== undefined) !==
+				(change.kind === "restore" || change.onProject) ||
+			lane !== change.expected.lane ||
+			change.expected.assignees.length !== byLogin.size ||
+			change.expected.assignees.some((one) => !byLogin.has(one.toLowerCase()))
+		)
+			throw new Error(
+				"The Issue placement changed before the workflow update.",
+			);
+		if (
+			change.kind === "entry" &&
+			assigned.some((one) => str(one["id"]) !== viewer)
+		) {
+			throw new Error("The Issue is assigned to someone else.");
+		}
+		const wantedLane =
+			change.kind === "restore" ? change.start.lane : change.entry.lane;
+		const wanted =
+			change.kind === "restore"
+				? change.start.assignees
+				: change.entry.assign_to_me === true
+					? [login]
+					: [...byLogin.keys()];
+		const additions: string[] = [];
+		for (const name of wanted) {
+			if (byLogin.has(name.toLowerCase())) continue;
+			if (same(name, login)) {
+				additions.push(viewer);
+				continue;
+			}
+			const read = await request(
+				`query($login:String!){user(login:$login){id}}`,
+				{ login: name },
+			);
+			const id = str(record(read?.["user"])?.["id"]);
+			if (id === undefined)
+				throw new Error(`Could not verify assignee "${name}".`);
+			additions.push(id);
+		}
+		const removals = [...byLogin].flatMap(([name, id]) =>
+			wanted.some((one) => same(one, name)) ? [] : [id],
+		);
+		const field = record(board?.["field"]);
+		const fieldId = str(field?.["id"]);
+		const options = field?.["options"];
+		const option =
+			typeof wantedLane !== "string" || !Array.isArray(options)
+				? undefined
+				: options.map(record).filter((one) => one?.["name"] === wantedLane);
+		const optionId = option?.length === 1 ? str(option[0]?.["id"]) : undefined;
+		if (
+			wantedLane !== undefined &&
+			(fieldId === undefined || (wantedLane !== null && optionId === undefined))
+		)
+			throw new Error(`No unique Status option "${wantedLane}" in ${project}.`);
+		if (item === undefined) {
+			const added = await request(
+				`mutation($project:ID!, $issue:ID!){
+				 added:addProjectV2ItemById(input:{projectId:$project,contentId:$issue}){item{id}}
+				 }`,
+				{ project: projectId, issue: issueId },
+			);
+			item = str(record(record(added?.["added"])?.["item"])?.["id"]);
+			if (item === undefined)
+				throw new Error("GitHub did not return a Project item id.");
+		}
+		if (wantedLane !== undefined && wantedLane !== lane) {
+			if (wantedLane === null) {
+				await request(
+					`mutation($project:ID!, $item:ID!, $field:ID!){
+					 clearProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,
+					  fieldId:$field}){projectV2Item{id}}
+					 }`,
+					{ project: projectId, item, field: fieldId },
+				);
+			} else {
+				await request(
+					`mutation($project:ID!, $item:ID!, $field:ID!, $option:String!){
+					 updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,
+					  value:{singleSelectOptionId:$option}}){projectV2Item{id}}
+					 }`,
+					{ project: projectId, item, field: fieldId, option: optionId },
+				);
+			}
+		}
+		for (const [operation, ids] of [
+			["addAssigneesToAssignable", additions],
+			["removeAssigneesFromAssignable", removals],
+		] as const) {
+			if (ids.length === 0) continue;
+			await request(
+				`mutation($issue:ID!, $ids:[ID!]!){
+				 ${operation}(input:{assignableId:$issue,assigneeIds:$ids}){
+				  assignable{... on Issue{id}}
+				 }
+				 }`,
+				{ issue: issueId, ids },
+			);
+		}
+	}
+
 	/**
 	 * Why the Issues are read without their blockers, once GitHub refused
 	 * the field (an API without issue dependencies): the sync then has
@@ -1745,6 +1960,33 @@ export class GitHubItemSource {
 			throw new Error(
 				`GitHub answered as ${reading.viewer}, not ${this.#viewer}: the token changed`,
 			);
+		const pull = pullOf(item);
+		if (
+			pull !== undefined &&
+			Object.keys(this.ports.settings().workflows ?? {}).length > 0
+		) {
+			const detailAnswer = await this.ports.post(
+				githubQuery({ pulls: [pull.id], workflowPulls: true }),
+				credentials.token,
+			);
+			const details = parseReading(detailAnswer, {
+				search: false,
+				boards: [],
+				linked: [],
+			});
+			this.#rate = details.rateLimit ?? this.#rate;
+			if (!same(details.viewer, reading.viewer))
+				throw new Error(
+					"The GitHub viewer changed while reading pull request details.",
+				);
+			const detail = details.pulls.get(pull.id);
+			if (detail === undefined || details.problems.length > 0)
+				throw new Error(
+					details.problems.join("; ") ||
+						"GitHub did not return the current pull request details.",
+				);
+			this.#pulls.set(pull.id, detail);
+		}
 		const readAt = this.#now();
 		this.#onDemandViewer = reading.viewer;
 		this.#onDemand.set(key, item);
@@ -1804,6 +2046,8 @@ export class GitHubItemSource {
 			boards: registered.map((ref) => parseProjectRef(ref)!),
 			linked: this.#linkedToRead(),
 			pulls: this.#pullsToRead(),
+			workflowPulls:
+				Object.keys(this.ports.settings().workflows ?? {}).length > 0,
 		};
 		return this.#extrasDue ? extras : { search: { after: null }, ...extras };
 	}
@@ -1849,7 +2093,6 @@ export class GitHubItemSource {
 		if (extras) {
 			this.#extrasDue = false;
 			for (const [ref, title] of reading.titles) this.#titles.set(ref, title);
-			for (const [ref, lanes] of reading.lanes) this.#lanes.set(ref, lanes);
 			// The linked items read now are the latest word on them; the ones
 			// not asked this time keep what was last read (a fair share is read
 			// each pass: `#linkedToRead`). One linked no more is let go below.

@@ -101,7 +101,9 @@ async function fake(
 	filtered: readonly Fake[] = running,
 ): Promise<void> {
 	const rows = (list: readonly Fake[]) =>
-		list.map((each) => `${each.id}\t${each.name}\n`).join("");
+		list
+			.map((each) => `${JSON.stringify({ ID: each.id, Names: each.name })}\n`)
+			.join("");
 	await writeFile(join(state, "ps"), rows(running));
 	await writeFile(join(state, "psall"), rows(filtered));
 	for (const each of new Set([...running, ...all])) {

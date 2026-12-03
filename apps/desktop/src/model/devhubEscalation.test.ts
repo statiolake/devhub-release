@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { EntryId, TranscriptEntry } from "./conversation.js";
-import { transcriptExcerpt, transcriptSection } from "./devhubEscalation.js";
+import {
+  activityExcerpt,
+  transcriptExcerpt,
+  transcriptSection,
+} from "./devhubEscalation.js";
 
 const id = (text: string) => text as EntryId;
 
@@ -132,5 +136,42 @@ describe("transcriptExcerpt", () => {
     const section = transcriptSection("agent=a", transcriptExcerpt(entries)!);
     expect(section).toContain("[assistant] 最初の言葉");
     expect(section).toContain("[assistant] 最後の言葉");
+  });
+});
+
+describe("activityExcerpt", () => {
+  it("shows tool lines with foreground/background, status and age, and the background task list", () => {
+    const tool = {
+      kind: "tool",
+      id: "t1" as EntryId,
+      parent: null,
+      tool: "Bash",
+      title: "Bash: sleep 600",
+      input: { command: "sleep 600" },
+      status: "running",
+      output: undefined,
+      spawns: undefined,
+      background: undefined,
+      outsideSandbox: false,
+      plan: undefined,
+      change: undefined,
+    } as unknown as TranscriptEntry;
+    const text = activityExcerpt(
+      [tool],
+      [
+        {
+          id: "b1",
+          kind: "shell",
+          title: "dev server",
+          call: undefined,
+          startedAt: 0,
+          stoppable: true,
+        },
+      ],
+      15 * 60_000,
+      () => 9 * 60_000,
+    );
+    expect(text).toContain("[tool Bash] sleep 600 (foreground, running, 9min)");
+    expect(text).toContain("- shell: dev server (15min)");
   });
 });

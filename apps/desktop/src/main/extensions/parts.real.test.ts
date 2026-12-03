@@ -366,6 +366,7 @@ function run(
 				machine,
 				toolchain,
 			}),
+		uiNode: () => new LocalRuntime().nodeProgram(),
 		hostProgram: (place) =>
 			place.id === local
 				? Promise.resolve(fixture.script.path)

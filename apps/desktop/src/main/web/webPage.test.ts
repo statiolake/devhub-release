@@ -439,7 +439,10 @@ describe("the Orchestrator", () => {
 		expect(posted).toEqual([
 			{
 				path: "/api/orchestrator/escalations/143/answer",
-				body: { text: "はい (推奨どおり)\n\nLooks good on my phone" },
+				body: {
+					text: "はい (推奨どおり)\n\nLooks good on my phone",
+					choice: "はい (推奨どおり)",
+				},
 			},
 		]);
 		expect($("#toast")?.textContent).toBe("Answer sent");

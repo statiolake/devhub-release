@@ -67,10 +67,10 @@ import type {
 } from "../../ipc/extensionBroker.js";
 import type { Capability, PartRole } from "../../ipc/extensionManifest.js";
 import { failureText } from "../../model/wire.js";
-import type { ToolchainRuntime } from "../runtime/runtime.js";
+import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { LinkPort } from "../terminal/streamLink.js";
-import { partServersWire } from "./servers.js";
+import { partServersWire, uiServersWire } from "./servers.js";
 import { RestartBudget } from "../../extensionHost/restarts.js";
 
 /** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
@@ -151,6 +151,8 @@ export interface ExtensionHostsPorts {
 		roles: readonly HostRole[],
 		place: ToolchainRuntime,
 	): Promise<readonly LspServerConfigWire[]>;
+	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}` (LS14). */
+	uiNode(): Promise<NodeProgram>;
 	now(): number;
 	/** A line for main's log. */
 	log(line: string): void;
@@ -540,7 +542,11 @@ export class ExtensionHosts {
 			ui,
 			control.port1,
 			"the UI host",
-			UI_CONFIGURATION,
+			async () => ({
+				folder: null,
+				servers: await this.#uiServers(),
+				mounts: null,
+			}),
 			() => {
 				if (ui.process !== process) return;
 				ui.state = "running";
@@ -548,6 +554,11 @@ export class ExtensionHosts {
 			},
 		);
 		process.connect({ type: "connect", peer: { kind: "main" } }, control.port2);
+		ui.control.handle("host/folder", async ({ workspace }) => {
+			const record = this.#workspaces.get(workspace);
+			const places = record?.places ?? (await this.#ports.places(workspace));
+			return { folder: places.info.folder };
+		});
 		this.#serveBroker(ui.control);
 		this.#configure(ui.control);
 		for (const record of this.#workspaces.values()) {
@@ -635,10 +646,43 @@ export class ExtensionHosts {
 		this.#ui?.control?.notify("broker/themeChanged", null);
 	}
 
-	/** The extensions changed (settings, an install): the broker is told. */
+	/** The extensions changed (settings, an install): the broker is told, and the UI host its servers. */
 	reconfigure(): void {
 		const control = this.#ui?.control;
-		if (control !== undefined) this.#configure(control);
+		if (control !== undefined) {
+			this.#configure(control);
+			this.#tellUiServers(control);
+		}
+	}
+
+	/**
+	 * The servers `ui` parts declare (LS14), as the UI host runs them: read
+	 * at its start, and sent again (`host/servers`) at each change of the
+	 * extensions and after an approval.
+	 */
+	async #uiServers(): Promise<LspServerConfigWire[]> {
+		let config: BrokerConfig;
+		try {
+			config = this.#ports.extensions.config();
+		} catch (failure: unknown) {
+			this.#ports.log(`no ui part's server can run: ${text(failure)}`);
+			return [];
+		}
+		return uiServersWire(
+			config.extensions,
+			() => this.#ports.uiNode(),
+			(line) => {
+				this.#ports.log(line);
+				if (this.#ui !== undefined)
+					keep(this.#ui.log, { level: "warn", text: line });
+			},
+		);
+	}
+
+	#tellUiServers(control: RpcPeer): void {
+		void this.#uiServers().then((servers) => {
+			if (!control.closed) control.notify("host/servers", { servers });
+		});
 	}
 
 	#configure(control: RpcPeer): void {
@@ -656,9 +700,12 @@ export class ExtensionHosts {
 	/** What the broker asks main: approvals, deliveries, `ui` parts. */
 	#serveBroker(control: RpcPeer): void {
 		const { extensions } = this.#ports;
-		control.handle("ext/approve", async ({ repository }) => ({
-			approved: await extensions.approve(repository),
-		}));
+		control.handle("ext/approve", async ({ repository }) => {
+			const approved = await extensions.approve(repository);
+			// A `ui` part's servers run once it is approved (LS14).
+			this.#tellUiServers(control);
+			return { approved };
+		});
 		control.handle("part/runUi", async ({ repository }) => {
 			const ui = this.#ui;
 			if (ui?.control !== control || ui.process === undefined) {
@@ -1039,16 +1086,6 @@ export class ExtensionHosts {
 		return control;
 	}
 }
-
-/**
- * The UI host's configuration: no Workspace, and no servers until a `ui`
- * part declares one (LS14).
- */
-const UI_CONFIGURATION = (): HostConfiguration => ({
-	folder: null,
-	servers: [],
-	mounts: null,
-});
 
 /** A Workspace whose places could not be had, as its page shows it. */
 function placingState(message: string): ExtensionHostStateWire {

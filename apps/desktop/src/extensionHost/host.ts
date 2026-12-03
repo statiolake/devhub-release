@@ -96,6 +96,18 @@ export class ExtensionHost {
       now: options.now,
       env: options.env ?? process.env,
       log: (level, text) => this.log(level, text),
+      // The UI host's servers are DevHub's, fed by every page (LS14): each
+      // is told the folders of the Workspaces it serves, asked of main.
+      ...(options.roles.includes("ui")
+        ? {
+            folderOf: async (workspace: string) => {
+              const main = this.#main;
+              if (main === undefined || main.closed)
+                throw new Error("main's port is not there");
+              return (await main.request("host/folder", { workspace })).folder;
+            },
+          }
+        : {}),
     });
     this.#started = options.now();
     this.#identity = {
@@ -142,7 +154,7 @@ export class ExtensionHost {
       ),
     }));
     // The page's documents and requests: the LSP client's (LS1).
-    if (peer.kind === "page") this.#lsp.attachPage(rpc);
+    if (peer.kind === "page") this.#lsp.attachPage(rpc, peer.workspace);
     // A part's messages to its own servers, from the broker (decision 14).
     if (peer.kind === "ui") this.#lsp.attachBroker(rpc);
     this.#options.attach?.(peer, rpc, place);
@@ -151,6 +163,8 @@ export class ExtensionHost {
       // Its Workspace's activity (decision 16): the servers follow it.
       rpc.on("host/suspend", () => this.#lsp.suspend());
       rpc.on("host/resume", () => this.#lsp.resume());
+      // The UI host's servers again, after an install or an approval (LS14).
+      rpc.on("host/servers", ({ servers }) => this.#lsp.reconfigure(servers));
       rpc.notify("host/hello", this.#identity);
       for (const line of this.#early.splice(0)) rpc.notify("host/log", line);
       // Asked once: a change of the settings is the next host's.
@@ -161,6 +175,19 @@ export class ExtensionHost {
       );
       this.#configure = () => undefined;
     }
+  }
+
+  /**
+   * The UI host's own broker, in this process (LS14): a `ui` part's
+   * messages to its servers (decision 14) on `channel`, one end of an
+   * in-process pair (`localChannels`) whose other end the broker holds.
+   */
+  connectBroker(channel: RpcChannel): void {
+    const rpc = new RpcPeer(channel, {
+      name: "the broker",
+      anomaly: (text) => this.log("warn", text),
+    });
+    this.#lsp.attachBroker(rpc);
   }
 
   /** A line of the host's log, to main. */
@@ -207,4 +234,48 @@ export class ExtensionHost {
       };
     }
   }
+}
+
+/**
+ * Two ends of a port inside one process (LS14: the UI host's broker and
+ * its LSP client), so their messages are the same wire as between
+ * processes. A message is copied as a port would (JSON), delivered a turn
+ * later, and held until the other end listens; a close is both ends'.
+ */
+export function localChannels(): readonly [RpcChannel, RpcChannel] {
+  interface End {
+    onMessage: ((message: unknown) => void) | undefined;
+    onClose: (() => void) | undefined;
+    held: unknown[];
+  }
+  const ends: [End, End] = [
+    { onMessage: undefined, onClose: undefined, held: [] },
+    { onMessage: undefined, onClose: undefined, held: [] },
+  ];
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    queueMicrotask(() => {
+      for (const end of ends) end.onClose?.();
+    });
+  };
+  const channel = (mine: End, theirs: End): RpcChannel => ({
+    post: (message) => {
+      if (closed) return;
+      const copy: unknown = JSON.parse(JSON.stringify(message));
+      queueMicrotask(() => {
+        if (closed) return;
+        if (theirs.onMessage === undefined) theirs.held.push(copy);
+        else theirs.onMessage(copy);
+      });
+    },
+    listen: (onMessage, onClose) => {
+      mine.onMessage = onMessage;
+      mine.onClose = onClose;
+      for (const message of mine.held.splice(0)) onMessage(message);
+    },
+    close,
+  });
+  return [channel(ends[0], ends[1]), channel(ends[1], ends[0])];
 }

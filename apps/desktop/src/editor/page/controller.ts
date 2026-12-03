@@ -154,6 +154,8 @@ import type { Direction, Rect } from "../session/layout";
 import {
   bufferName,
   bufferOf,
+  fileRefOf,
+  machinePath,
   currentTabPage,
   currentWindow,
   currentWindowId,
@@ -180,6 +182,7 @@ import type {
   EditorListingWire,
   EditorPathDoneWire,
   EditorFileWriteWire,
+  FileRef,
   EditorFileWrittenWire,
   EditorBackupWire,
   EditorHotExitBufferWire,
@@ -191,6 +194,8 @@ import type {
 import {
   conflictMessage,
   externalChange,
+  fileKey,
+  fileOfKey,
   goneMessage,
   loadingFile,
   refusedMessage,
@@ -262,12 +267,17 @@ export interface EditorPagePorts {
   cancelShell(id: number): void;
   /** `:terminal`: a window of the Workspace's terminal in its container (main's `openContainerTerminal`). */
   openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
-  /** `large`: even past the large-file confirmation limit (the person said yes). */
-  readFile(path: string, large?: boolean): Promise<EditorFileReadWire>;
+  /**
+   * A file of the Workspace, on its machine or a container file (CW6).
+   * `large`: even past the large-file confirmation limit (the person said yes).
+   */
+  readFile(file: FileRef, large?: boolean): Promise<EditorFileReadWire>;
+  /** The attached container's name (`api`), for a container file's marks; `null` with none. */
+  containerName(): Promise<string | null>;
   /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
   ask(request: QuickPickRequestWire): Promise<number | string>;
   writeFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
-  watchFiles(paths: readonly string[]): void;
+  watchFiles(files: readonly FileRef[]): void;
   tellModified(names: readonly string[]): void;
   /** Hot exit: keep this modified buffer as it is now (`hotExit.ts`). */
   backup(backup: EditorBackupWire): void;
@@ -643,8 +653,8 @@ export class EditorController {
       for (const m of this.mounted.values()) this.applyWindowOptions(m);
     });
     this.size = { x: 0, y: 0, width: 0, height: 0 };
-    this.watched = new Told((paths) => {
-      this.ports.watchFiles(paths);
+    this.watched = new Told((keys) => {
+      this.ports.watchFiles(keys.map(fileOfKey));
     });
     this.modifiedNames = new Told((names) => {
       this.ports.tellModified(names);
@@ -914,8 +924,12 @@ export class EditorController {
   ): CompletionSource {
     const state = this.store.state;
     const win = currentWindow(state);
-    const pathOf = (n: number): string | undefined =>
-      state.buffers.get(n)?.path;
+    // `%` of a container file is `container:/…`, as the file commands read it.
+    const pathOf = (n: number): string | undefined => {
+      const entry = state.buffers.get(n);
+      if (entry?.path === undefined) return undefined;
+      return entry.on === "toolchain" ? bufferName(state, entry) : entry.path;
+    };
     return {
       registry: this.registry,
       names: {
@@ -1063,10 +1077,8 @@ export class EditorController {
   private shellHost(mountedNow: () => Mounted | undefined): ShellHost {
     return {
       cwd: this.store.state.root,
-      fileOf: (id) => {
-        const s = this.store.state;
-        return s.buffers.get(id)?.path;
-      },
+      // A container file has no machine path for `%` to name.
+      fileOf: (id) => machinePath(this.store.state.buffers.get(id)),
       start: (requests, done) => {
         const id = (this.shellSeq += 1);
         void this.ports.runShell(id, requests).then(
@@ -1598,7 +1610,7 @@ export class EditorController {
       this.target.handleKey("<C-y>");
     });
     const self: { m?: Mounted } = {};
-    const pathOf = () => this.store.state.buffers.get(win.buffer)?.path;
+    const pathOf = () => machinePath(this.store.state.buffers.get(win.buffer));
     const features = hostLanguageFeatures(
       this.hosts,
       win.buffer,
@@ -1995,11 +2007,33 @@ export class EditorController {
     return this.models.get(loaded.number) === loaded;
   }
 
-  private pathOf(buffer: BufferNumber): string {
-    const path = bufferOf(this.store.state, buffer).path;
-    if (path === undefined)
+  /**
+   * The attached container's name, for a container file's breadcrumb and
+   * status (`api:`): asked of main at each container file's read, since a
+   * container may be attached or detached while the page lives.
+   */
+  private containerName: string | undefined;
+
+  private askContainerName(): void {
+    void this.ports.containerName().then(
+      (name) => {
+        const now = name ?? undefined;
+        if (now === this.containerName) return;
+        this.containerName = now;
+        this.changed();
+      },
+      (error: unknown) => {
+        console.error("[devhub] the container's name was not told", error);
+      },
+    );
+  }
+
+  /** A file buffer's file: on the machine, or a container file (CW6). */
+  private fileOf(buffer: BufferNumber): FileRef {
+    const file = fileRefOf(bufferOf(this.store.state, buffer));
+    if (file === undefined)
       throw new Error(`editor page: buffer ${String(buffer)} has no file`);
-    return path;
+    return file;
   }
 
   /**
@@ -2009,7 +2043,9 @@ export class EditorController {
    * Anyway"; the buffer is loading meanwhile, so keys wait.
    */
   private readFile(loaded: Loaded, large = false): void {
-    void this.ports.readFile(this.pathOf(loaded.number), large).then(
+    const file = this.fileOf(loaded.number);
+    if (file.on === "toolchain") this.askContainerName();
+    void this.ports.readFile(file, large).then(
       (read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "large") void this.askLarge(loaded, read.bytes);
@@ -2209,7 +2245,7 @@ export class EditorController {
     };
     return this.ports
       .writeFile({
-        path: this.pathOf(buffer),
+        file: this.fileOf(buffer),
         text,
         bom: file.bom,
         hash: file.base,
@@ -2266,7 +2302,7 @@ export class EditorController {
     if (file.status === "loading") return;
     const name = this.nameOf(buffer);
     // A loaded buffer was opened already, large or not.
-    void this.ports.readFile(this.pathOf(buffer), true).then((read) => {
+    void this.ports.readFile(this.fileOf(buffer), true).then((read) => {
       if (!this.still(loaded)) return;
       if (read.kind === "absent") {
         this.say(goneMessage(name), true);
@@ -2297,7 +2333,14 @@ export class EditorController {
     for (const loaded of [...this.models.values()]) {
       const file = loaded.file;
       const entry = this.store.state.buffers.get(loaded.number);
-      if (!file || entry?.path !== change.path) continue;
+      const ref = entry === undefined ? undefined : fileRefOf(entry);
+      if (
+        !file ||
+        entry === undefined ||
+        ref?.path !== change.file.path ||
+        ref.on !== change.file.on
+      )
+        continue;
       const name = this.nameOf(loaded.number);
       const action = externalChange(
         file,
@@ -2601,7 +2644,7 @@ export class EditorController {
       this.afterFiles();
     };
     return this.ports
-      .readFile(e.path)
+      .readFile({ on: "machine", path: e.path })
       .then((read): Promise<boolean> | boolean => {
         if (!this.still(loaded)) return false;
         let out = text;
@@ -2652,7 +2695,13 @@ export class EditorController {
           }
         };
         return this.ports
-          .writeFile({ path: e.path, text: out, bom, hash, force: e.force })
+          .writeFile({
+            file: { on: "machine", path: e.path },
+            text: out,
+            bom,
+            hash,
+            force: e.force,
+          })
           .then(done, (error: unknown) =>
             done({ kind: "failed", reason: String(error) }),
           );
@@ -2664,79 +2713,82 @@ export class EditorController {
     const loaded = this.models.get(e.buffer);
     if (!loaded) return;
     const name = relativeTo(this.store.state.root, e.path);
-    void this.ports.readFile(e.path, true).then((read) => {
-      if (!this.still(loaded)) return;
-      if (read.kind === "absent") {
-        this.say(`E484: Can't open file ${name}`, true);
-      } else if (read.kind === "large") {
-        throw new Error("editor page: a read with large came back large");
-      } else if (read.kind === "refused") {
-        this.say(refusedMessage(name, read.reason), true);
-      } else {
-        const file = fileLines(read.text);
-        if (file.length > 0) {
-          const inserted = insertLines(
-            loaded.model.getLinesContent(),
-            e.after,
-            file,
-          );
-          const text = inserted.lines.join(loaded.model.getEOL());
-          if (!isLargeModel(loaded.model) && textClass(text) === "large") {
-            // Past Monaco's large-file threshold: a new model, in its
-            // large-file mode. Its undo starts here (`u` cannot go back
-            // across it), and it is modified until written.
-            this.retext(loaded, text);
-            loaded.savedAlt = DELETED;
-            // Said once its windows are on the new model.
-            this.afterFiles();
-            this.say(
-              `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; a large file now: undo starts here`,
-              false,
+    void this.ports
+      .readFile({ on: "machine", path: e.path }, true)
+      .then((read) => {
+        if (!this.still(loaded)) return;
+        if (read.kind === "absent") {
+          this.say(`E484: Can't open file ${name}`, true);
+        } else if (read.kind === "large") {
+          throw new Error("editor page: a read with large came back large");
+        } else if (read.kind === "refused") {
+          this.say(refusedMessage(name, read.reason), true);
+        } else {
+          const file = fileLines(read.text);
+          if (file.length > 0) {
+            const inserted = insertLines(
+              loaded.model.getLinesContent(),
+              e.after,
+              file,
             );
-            this.afterFiles();
-            return;
-          }
-          this.wrapFor(loaded, text);
-          const { edits, before } = this.applyText(loaded, text);
-          const here = currentWindowId(this.store.state);
-          for (const [m, set] of before) {
-            this.run(m, () => {
-              if (m.window !== here) {
-                m.engine.handleViewCursors(cursorsThrough(set, edits));
-                return;
-              }
-              const cursors = inserted.first.map((line) => {
-                const text = inserted.lines[line - 1];
-                const column = (/^\s*/u.exec(text)?.[0].length ?? 0) + 1;
-                const pos = { lineNumber: line, column };
-                return { head: pos, anchor: pos };
+            const text = inserted.lines.join(loaded.model.getEOL());
+            if (!isLargeModel(loaded.model) && textClass(text) === "large") {
+              // Past Monaco's large-file threshold: a new model, in its
+              // large-file mode. Its undo starts here (`u` cannot go back
+              // across it), and it is modified until written.
+              this.retext(loaded, text);
+              loaded.savedAlt = DELETED;
+              // Said once its windows are on the new model.
+              this.afterFiles();
+              this.say(
+                `"${name}" ${String(file.length)}L, ${String(read.text.length)}B; a large file now: undo starts here`,
+                false,
+              );
+              this.afterFiles();
+              return;
+            }
+            this.wrapFor(loaded, text);
+            const { edits, before } = this.applyText(loaded, text);
+            const here = currentWindowId(this.store.state);
+            for (const [m, set] of before) {
+              this.run(m, () => {
+                if (m.window !== here) {
+                  m.engine.handleViewCursors(cursorsThrough(set, edits));
+                  return;
+                }
+                const cursors = inserted.first.map((line) => {
+                  const text = inserted.lines[line - 1];
+                  const column = (/^\s*/u.exec(text)?.[0].length ?? 0) + 1;
+                  const pos = { lineNumber: line, column };
+                  return { head: pos, anchor: pos };
+                });
+                m.engine.handleViewCursors({
+                  cursors,
+                  primary: cursors.length - 1,
+                });
               });
-              m.engine.handleViewCursors({
-                cursors,
-                primary: cursors.length - 1,
-              });
-            });
+            }
           }
+          this.say(
+            `"${name}" ${String(file.length)}L, ${String(read.text.length)}B`,
+            false,
+          );
         }
-        this.say(
-          `"${name}" ${String(file.length)}L, ${String(read.text.length)}B`,
-          false,
-        );
-      }
-      this.afterFiles();
-    });
+        this.afterFiles();
+      });
   }
 
   /** Tell main which files to follow and which buffers are modified. */
   private tellMain(): void {
     const s = this.store.state;
-    const paths: string[] = [];
+    const keys: string[] = [];
     for (const loaded of this.models.values()) {
-      const path = s.buffers.get(loaded.number)?.path;
-      if (loaded.file?.status === "ready" && path !== undefined)
-        paths.push(path);
+      const entry = s.buffers.get(loaded.number);
+      const file = entry === undefined ? undefined : fileRefOf(entry);
+      if (loaded.file?.status === "ready" && file !== undefined)
+        keys.push(fileKey(file));
     }
-    this.watched.set(paths.sort());
+    this.watched.set(keys.sort());
     this.modifiedNames.set(
       [...s.buffers.values()]
         .filter((entry) => entry.modified)
@@ -2830,10 +2882,12 @@ export class EditorController {
     const m = this.mounted.get(currentWindowId(s));
     const entry = m === undefined ? undefined : s.buffers.get(m.buffer);
     let active: ActiveEditorWire | null = null;
-    if (m !== undefined && entry?.kind === "file" && entry.path !== undefined) {
+    const path = machinePath(entry);
+    // An extension's `ui.active` is a machine file: a container file is none.
+    if (m !== undefined && entry?.kind === "file" && path !== undefined) {
       const mode = m.engine.mode;
       active = {
-        file: entry.path,
+        file: path,
         languageId: m.model.getLanguageId(),
         // The hosts' version (`PageHosts.version`), the one `editor.edit`
         // is checked against; 0 for a buffer they do not have (large file).
@@ -2882,9 +2936,9 @@ export class EditorController {
       const docs: HostDocument[] = [];
       for (const loaded of this.models.values()) {
         const entry = s.buffers.get(loaded.number);
+        const file = entry === undefined ? undefined : fileRefOf(entry);
         if (
-          entry?.kind !== "file" ||
-          entry.path === undefined ||
+          file === undefined ||
           loaded.file?.status !== "ready" ||
           isLargeModel(loaded.model)
         )
@@ -2896,7 +2950,8 @@ export class EditorController {
         }
         docs.push({
           doc: loaded.number,
-          file: { on: "machine", path: entry.path },
+          // A container file is the server's own path (`convert.ts`).
+          file,
           language: loaded.model.getLanguageId(),
           source,
         });
@@ -2918,12 +2973,17 @@ export class EditorController {
       const primary = set.cursors[set.primary].head;
       status.set(
         frame.window,
-        statusLine(s, frame.window, {
-          mode: m.engine.mode,
-          cursors: set.cursors.length,
-          line: primary.lineNumber,
-          column: primary.column,
-        }),
+        statusLine(
+          s,
+          frame.window,
+          {
+            mode: m.engine.mode,
+            cursors: set.cursors.length,
+            line: primary.lineNumber,
+            column: primary.column,
+          },
+          this.containerName,
+        ),
       );
     }
     const current = this.mounted.get(currentWindowId(s));
@@ -3077,7 +3137,7 @@ export class EditorController {
   private diagnosticsOf(buffer: BufferNumber): readonly Diagnostic[] {
     return this.extensionDiagnostics.join(
       this.hosts.diagnostics(buffer),
-      this.store.state.buffers.get(buffer)?.path,
+      machinePath(this.store.state.buffers.get(buffer)),
     );
   }
 
@@ -3088,7 +3148,7 @@ export class EditorController {
       this.decorations.set(
         loaded.model,
         this.extensionEditor.decorationsOf(
-          this.store.state.buffers.get(loaded.number)?.path,
+          machinePath(this.store.state.buffers.get(loaded.number)),
         ),
       );
     }
@@ -3205,6 +3265,7 @@ export class EditorController {
       loaded.gen,
       loaded.model.getVersionId(),
       entry.path,
+      entry.on,
       loaded.file?.base,
       loaded.file?.bom,
     ]);

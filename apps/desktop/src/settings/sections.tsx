@@ -29,11 +29,9 @@
  */
 
 import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
-import { BLOCKING_LANES_HELP, QuietLanesRow } from "./QuietLanesRow";
 import { useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
-  QuietLaneOptionsWire,
   SettingsAgentProfileWire,
   SettingsConfig,
   SettingsKeybindingsWire,
@@ -208,14 +206,11 @@ export function GeneralSection({
   themes,
   voice,
   web,
-  quietLaneOptions,
 }: {
   /** Voice input's setup; absent in a harness without it. */
   readonly voice?: VoiceSetupApi;
   /** Phone sign-in; absent in a harness without it. */
   readonly web?: WebSignInApi;
-  /** The Projects' lanes, for the quiet lanes; absent in a harness. */
-  readonly quietLaneOptions?: () => Promise<QuietLaneOptionsWire>;
   /** The colour themes and the library; absent in a harness without them. */
   readonly themes?: ThemesClient;
   /** Absent while there is nothing to reset against yet. */
@@ -1122,32 +1117,6 @@ export function GeneralSection({
             }}
           />
         </Row>
-        <QuietLanesRow
-          lanes={config.orchestrator.githubQuietLanes}
-          {...(quietLaneOptions === undefined
-            ? {}
-            : { options: quietLaneOptions })}
-          onChange={(githubQuietLanes) => {
-            update({
-              ...config,
-              orchestrator: { ...config.orchestrator, githubQuietLanes },
-            });
-          }}
-        />
-        <QuietLanesRow
-          label="Blocking lanes"
-          help={BLOCKING_LANES_HELP}
-          lanes={config.orchestrator.githubBlockedLanes}
-          {...(quietLaneOptions === undefined
-            ? {}
-            : { options: quietLaneOptions })}
-          onChange={(githubBlockedLanes) => {
-            update({
-              ...config,
-              orchestrator: { ...config.orchestrator, githubBlockedLanes },
-            });
-          }}
-        />
         <Row
           label="Timers"
           help="Fixed timers, each sent as timer.elapsed with its name: name=interval, comma-separated (tick=5m, sweep=1h). devhub --tell orchestrator timer changes them for the session."

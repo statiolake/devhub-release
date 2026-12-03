@@ -375,8 +375,8 @@ export const BOTH_TYPES: readonly StateType[] = ["task.needs_handling"];
  *   of its tree (reopen the Issue, or relink the PR to another); while it
  *   stands an all-closed task is not asked for its completion report;
  * - `gate_overdue` — a mechanical gate before it is past its expected time;
- * - `blocked_no_gate` — its cards are blocked (every one in a blocked lane
- *   or closed) and nothing is recorded as waited on: no open gate before it.
+ * - `blocked_no_gate` — its Issue's workflow state is waiting
+ *   (`work = "waiting"`) and nothing is recorded as waited on: no open gate before it.
  *   The handler records a gate, or, if it is really not blocked, tells the worker to change the lane on GitHub. Not said while an agent of it is at work.
  *
  * - `start_failed` — a start held for a slot failed to launch (the process
@@ -397,6 +397,7 @@ export const NEEDS_HANDLING_REASONS = [
 	"gate_overdue",
 	"blocked_no_gate",
 	"start_failed",
+	"workflow_unmatched",
 ] as const;
 
 export type NeedsHandlingReason = (typeof NEEDS_HANDLING_REASONS)[number];
@@ -452,6 +453,11 @@ export function stateTypeOf(
 
 export interface Breach {
 	readonly clause: NeedsActionClause;
+	readonly workflow?: {
+		readonly name: string;
+		readonly instruction?: string | undefined;
+	};
+	readonly workflowNeedsLeader?: true;
 	/**
 	 * What it is about and what to do, as its line says it — whole, on its
 	 * own; not part of its edge (a detail moving is not said again).
@@ -813,7 +819,7 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 		case "timer.review_plan":
 			return {
 				head: [],
-				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの rev、期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、優先度を見直す (task priority T <値> | --before T2 | --after T2。待機・ブロック中のタスクが上に居座っていないか — 待っているものが上のままで正しいか)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。書き換えには読んだときの rev を --rev で渡す (その間に動いていれば CLI が断るので、読み直してやり直す)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く`,
+				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、優先度を見直す (task priority set T1 T2 … に開いている全タスクを高い順に渡す。待機・ブロック中のタスクが上に居座っていないか — 待っているものが上のままで正しいか)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く`,
 			};
 		case "timer.elapsed":
 			return {
@@ -922,7 +928,10 @@ export function screeningIdOf(event: OrchestratorEvent): number | undefined {
 /** The custom lines DevHub itself sends (`OrchestratorService`): never cut. */
 const DEVHUB_CUSTOM: ReadonlySet<string> = new Set([
 	"custom.escalation_screening",
+	"custom.escalation_recheck",
+	"custom.member_question",
 	"custom.gate_removed",
+	"custom.workflow_reset",
 ]);
 
 /** What every answer adds: the decision may settle the other open questions too. */
@@ -1250,7 +1259,7 @@ export class EventDispatcher {
 	/**
 	 * The event queue's part here, in the order it goes: the held events
 	 * (`held`), then each standing line that is due and not yet said — a
-	 * task that entered 放置 is 確認待ち from that instant.
+	 * task that entered 放置 is 確認中 from that instant.
 	 */
 	queued(): readonly OrchestratorEvent[] {
 		const held = this.held();

@@ -393,6 +393,13 @@ export class ConversationEngine {
 					ReturnType<ConversationHost["sentLog"]>
 				>,
 			journalSize: async () => (await host("journalSize")) as number,
+			lastActivity: async () =>
+				(await host("lastActivity")) as Awaited<
+					ReturnType<ConversationHost["lastActivity"]>
+				>,
+			markIdle: async (offset, agoSeconds) => {
+				await host("markIdle", offset, agoSeconds);
+			},
 		};
 	}
 

@@ -911,6 +911,12 @@ export interface LspServerConfigWire {
 	readonly settings: { readonly [key: string]: JsonValue };
 	/** `initializationOptions`. */
 	readonly initOptions: { readonly [key: string]: JsonValue };
+	/**
+	 * Set on top of the host's environment for this server: a `${node}`
+	 * command's Node (`NodeProgram.environment`, Electron's
+	 * `ELECTRON_RUN_AS_NODE` on this Mac; LS14).
+	 */
+	readonly env?: { readonly [name: string]: string };
 }
 
 /** One of `docker inspect`'s mounts: `main/runtime/pathMap.ts`'s `ContainerMount`. */
@@ -927,7 +933,11 @@ export interface PathMountWire {
 export interface HostConfiguration {
 	/** The Workspace's folder, on its machine; `null` for the UI host. */
 	readonly folder: string | null;
-	/** The servers this host runs: a toolchain host's; none for the others. */
+	/**
+	 * The servers this host runs: a toolchain host's (a `machine` part's on
+	 * a machine host), and the `ui` parts' on the UI host (LS14), which main
+	 * sends again as `host/servers` when they change.
+	 */
 	readonly servers: readonly LspServerConfigWire[];
 	/**
 	 * The toolchain's bind mounts when it is a container (the host maps
@@ -1036,6 +1046,15 @@ export interface RpcMethods {
 		readonly params: null;
 		readonly result: HostConfiguration;
 	};
+	/**
+	 * The UI host to main (LS14): a Workspace's folder on its machine, the
+	 * workspace folder its `ui` parts' servers are told of; `null` when it
+	 * has none.
+	 */
+	"host/folder": {
+		readonly params: { readonly workspace: string };
+		readonly result: { readonly folder: string | null };
+	};
 	/** The page to a host: `:lsp info`. */
 	"lsp/info": { readonly params: null; readonly result: LspInfo };
 	/** The page to a host: `:lsp restart [name]`. */
@@ -1059,6 +1078,12 @@ export interface RpcMethods {
 }
 
 export interface RpcNotifications {
+	/**
+	 * Main to the UI host (LS14): its servers, the `ui` parts', again,
+	 * after an install, a change of the extensions or an approval. The UI
+	 * host lives as long as DevHub, so it does not wait for its next start.
+	 */
+	"host/servers": { readonly servers: readonly LspServerConfigWire[] };
 	/** A host to the page: `window/showMessage`. */
 	"lsp/message": LspMessage;
 	/** A host to the page: `$/progress`. */

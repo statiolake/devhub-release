@@ -46,6 +46,8 @@ export function openPath(
   session: Session,
   args: {
     readonly path: string;
+    /** `toolchain`: `path` is a container file's (CW6, `:e container:/…`, a server's answer). */
+    readonly on?: "toolchain";
     readonly window?: WindowId;
     readonly split?: Side;
     readonly tab?: boolean;
@@ -55,7 +57,7 @@ export function openPath(
   },
 ): Step {
   const window = args.window ?? currentWindowId(session);
-  const existing = bufferForPath(session, args.path);
+  const existing = bufferForPath(session, args.path, args.on);
   const here = bufferOf(session, windowOf(session, window).buffer);
   let step: Step;
   if (
@@ -66,7 +68,10 @@ export function openPath(
     !here.modified &&
     windowsShowing(session, here.number).length === 1
   ) {
-    const path = normalisePath(session.root, args.path);
+    const path = normalisePath(
+      args.on === undefined ? session.root : "/",
+      args.path,
+    );
     const effects: Effect[] = here.loaded
       ? [{ type: "unloadBuffer", buffer: here.number, discard: false }]
       : [];
@@ -75,13 +80,14 @@ export function openPath(
       number: here.number,
       kind: "file",
       path,
+      ...(args.on === undefined ? {} : { on: args.on }),
       listed: true,
       loaded: true,
       modified: false,
     });
     step = ok(s, effects);
   } else {
-    const added = addBuffer(session, args.path);
+    const added = addBuffer(session, args.path, args.on);
     const s = added.session;
     if (args.tab === true) {
       step = tabNew(s, { buffer: added.buffer, at: args.tabAt });

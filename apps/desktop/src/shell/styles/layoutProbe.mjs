@@ -3,7 +3,7 @@
 // stylesheets, and samples (`[data-sample]`), each drawn in two or more
 // variants (`[data-variant]`) — at the device scale factor given, and prints
 // each variant's measured element (`[data-measure]`) as one JSON line: its
-// box, and each child's (`parts`). With LAYOUT_SHOT set, each
+// box, each child's (`parts`), and what scrolls inside it (`innerScrollers`). With LAYOUT_SHOT set, each
 // `[data-shot=NAME]` element is also captured to `$LAYOUT_SHOT-NAME.png`.
 //
 //   electron layoutProbe.mjs <page.html> <scale>
@@ -27,6 +27,17 @@ app.whenReady().then(async () => {
           width: el.getBoundingClientRect().width,
           scrollWidth: el.scrollWidth,
           clipped: el.scrollHeight > el.clientHeight + 0.5,
+          // What scrolls inside it, apart from it: each one's class. A text
+          // field scrolling what is typed in it is its own.
+          innerScrollers: [...el.querySelectorAll(":not(textarea)")]
+            .filter((one) => {
+              const y = getComputedStyle(one).overflowY;
+              return (
+                (y === "auto" || y === "scroll") &&
+                one.scrollHeight > one.clientHeight + 0.5
+              );
+            })
+            .map((one) => one.className || one.tagName),
           lineHeight: parseFloat(getComputedStyle(el).lineHeight) || 0,
           parentWidth: el.parentElement.getBoundingClientRect().width,
           parts: [...el.children].map((child) => {

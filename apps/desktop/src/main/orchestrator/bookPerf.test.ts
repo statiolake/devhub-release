@@ -323,7 +323,9 @@ describe("the narrow readings agree with the book", () => {
 					expect(
 						run.service.processingNow(task.id),
 						`round ${String(round)} step ${String(step)} task ${String(task.id)}`,
-					).toBe(book.states.get(task.id)?.kind === "processing");
+					).toBe(
+						book.running.includes(task.id) || book.startQueue.includes(task.id),
+					);
 			}
 		}
 	});

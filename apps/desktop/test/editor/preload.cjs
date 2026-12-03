@@ -43,12 +43,13 @@ contextBridge.exposeInMainWorld("devhub", {
   cancelShell: (id) => {
     ipcRenderer.send(channels.cancelShell, id);
   },
-  readEditorFile: (path, large, atMost) =>
-    ipcRenderer.invoke(channels.readEditorFile, path, large === true, atMost),
+  readEditorFile: (file, large, atMost) =>
+    ipcRenderer.invoke(channels.readEditorFile, file, large === true, atMost),
+  getEditorContainer: () => ipcRenderer.invoke(channels.getEditorContainer),
   writeEditorFile: (request) =>
     ipcRenderer.invoke(channels.writeEditorFile, request),
-  watchEditorFiles: (paths) => {
-    ipcRenderer.send(channels.watchEditorFiles, paths);
+  watchEditorFiles: (files) => {
+    ipcRenderer.send(channels.watchEditorFiles, files);
   },
   onEditorFileChanged: (listener) => {
     const handler = (_event, change) => listener(change);

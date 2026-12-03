@@ -119,7 +119,13 @@ describe("@devhub/api", { timeout: 60_000 }, () => {
     "has std modules that compile alone, with no Node or DOM types, resolved as %s",
     (_name, options) => {
       const modules = readdirSync(join(PACKAGE, "std"));
-      expect(modules.sort()).toEqual(["exec", "log", "pages", "watch"]);
+      expect(modules.sort()).toEqual([
+        "docker",
+        "exec",
+        "log",
+        "pages",
+        "watch",
+      ]);
       expect(
         diagnostics(
           modules.map((module) => join(PACKAGE, "std", module, "index.ts")),

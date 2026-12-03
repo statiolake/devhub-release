@@ -30,6 +30,7 @@ import {
 import {
 	baseName,
 	branchWorktreeDirectory,
+	namedWorktreeDirectory,
 	worktreeDirectory,
 	type WorkItem,
 } from "../../model/worktrees.js";
@@ -1110,6 +1111,13 @@ export interface WorktreeOptions {
 	 * nothing is there; an occupied path falls back to the usual name.
 	 */
 	readonly preferredDirectory?: string;
+	/**
+	 * The worktree's folder name, given by whoever asked (`--worktree-name`
+	 * from the orchestrator's side): the folder beside the clone, taken
+	 * exactly. Never falls back on another name: a folder there already, or
+	 * the branch checked out in another worktree, is refused.
+	 */
+	readonly folderName?: string;
 }
 
 /**
@@ -1171,6 +1179,14 @@ export async function ensureWorktree(
 		}),
 	);
 	const existing = worktrees.find((record) => record.branch === name);
+	const exact =
+		options.folderName === undefined
+			? undefined
+			: namedWorktreeDirectory(repository.mainWorktree, options.folderName);
+	if (existing && exact !== undefined && existing.path !== exact)
+		throw workspaceFailure(
+			`${name} is checked out in the worktree ${existing.path}, not in ${exact}. Pass --worktree-name ${baseName(existing.path)} to work there, or another branch.`,
+		);
 	if (existing) return existing.path;
 
 	// Somebody else's branch: bring it here before asking whether it is here.
@@ -1185,11 +1201,12 @@ export async function ensureWorktree(
 			: worktreeDirectory(repository.mainWorktree, work, name);
 	const preferred = options.preferredDirectory;
 	const target =
-		preferred !== undefined &&
+		exact ??
+		(preferred !== undefined &&
 		!worktrees.some((record) => record.path === preferred) &&
 		!(await exists(command.runtime, preferred))
 			? preferred
-			: named;
+			: named);
 	const occupant = worktrees.find((record) => record.path === target);
 	if (occupant) {
 		throw workspaceFailure(
@@ -1358,6 +1375,8 @@ export interface IssueCheckoutOptions {
 	readonly allowStaleBase?: boolean;
 	/** The fetch already made for this assignment; absent, it is made here. */
 	readonly origin?: OriginFetch;
+	/** The worktree's folder name, taken exactly (`WorktreeOptions.folderName`). */
+	readonly folderName?: string;
 }
 
 /**
@@ -1384,6 +1403,9 @@ export async function prepareIssueCheckout(
 	const terms: WorktreeOptions = {
 		allowStaleBase: options.allowStaleBase,
 		origin,
+		...(options.folderName === undefined
+			? {}
+			: { folderName: options.folderName }),
 	};
 	const path =
 		options.inRoot === true

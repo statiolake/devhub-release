@@ -5,8 +5,7 @@
  *
  * Everything is said about **tasks** (`model/tasks.ts`). Every open task
  * is in exactly one state, decided by one function (`taskStateOf`,
- * `model/taskState.ts`): 処理中, 確認中, 回答待ち, 処理待ち, 確認待ち,
- * 待機 or 放置. A task needs handling (`task.needs_handling`, one state)
+ * `model/taskState.ts`): 処理中, 確認中, 回答待ち, 待機 or 放置. A task needs handling (`task.needs_handling`, one state)
  * for every reason that holds: `not_blocked` (放置: its line says no agent
  * or agents stopped, the slots, what freed it — exempt while 待機 or with
  * an escalation open), `ci_failing` and `unresolved_comments` (its own
@@ -16,7 +15,7 @@
  * parked / not the person's) is 待機, so never `not_blocked` —
  * and only that (all cards closed is no hold: `not_blocked` says to raise
  * the completion report): `ci_failing`, `unresolved_comments`, `links_closed`,
- * `gate_overdue` hold whatever its state, and `blocked_no_gate` whatever it is but 処理中. Its delivery makes the task 確認待ち. Its own line does not count toward
+ * `gate_overdue` hold whatever its state, and `blocked_no_gate` whatever it is but 処理中. Its delivery makes the task 確認中. Its own line does not count toward
  * the queues here, or the line would silence itself.
  *
  * Work outside tasks is said so it gets one:
@@ -127,6 +126,10 @@ export interface PullFacts {
 	/** Its diff in lines, when read. */
 	readonly additions?: number;
 	readonly deletions?: number;
+	readonly base?: string;
+	readonly headBranch?: string;
+	readonly authoredByMe?: boolean;
+	readonly commentMarkers?: readonly string[];
 }
 
 /**
@@ -150,7 +153,7 @@ export interface ItemFacts {
 	readonly projects: readonly {
 		readonly project: string;
 		readonly lane: string | null;
-		/** The lane's option id: a quiet lane matches by it when it has one. */
+		/** The lane's option id: kept as read. */
 		readonly laneId?: string;
 	}[];
 	/**
@@ -212,6 +215,11 @@ export interface InvariantAgent {
 export interface InvariantTask {
 	readonly id: number;
 	readonly title: string;
+	readonly workflow?: {
+		readonly name: string;
+		readonly instruction?: string | undefined;
+	};
+	readonly workflowUnmatched?: true;
 	/** Derived: `answer` while an escalation on it is open. */
 	readonly status: Exclude<TaskStatus, "done">;
 	readonly links: readonly string[];
@@ -220,10 +228,11 @@ export interface InvariantTask {
 	/** Its open escalations, by id. */
 	readonly escalations: readonly number[];
 	/**
-	 * Its place in the agent start queue (`Task.queuedStart`), when a start
-	 * of it is queued: 処理待ち (`taskStateOf`).
+	 * A start or an instruction given for it, its agent not at work yet
+	 * (`Task.queuedStart`): 処理中, whether it waits for a slot or not
+	 * (`taskStateOf`).
 	 */
-	readonly startOrder?: number;
+	readonly startGiven?: boolean;
 	/** 処理中 by the queue book (an admitted start too); absent: read off its agents. */
 	readonly atWork?: boolean;
 	/**
@@ -234,10 +243,10 @@ export interface InvariantTask {
 	/** A handler made it and is still at it (`TaskStateFacts.made`). */
 	readonly made?: boolean;
 	/**
-	 * Its first delivery's place in the event queue, other than its own
-	 * `task.needs_handling` line: 確認待ち.
+	 * A delivery about it waits in the event queue, other than its own
+	 * `task.needs_handling` line: 確認中, whether it waits for a handler or not.
 	 */
-	readonly eventOrder?: number;
+	readonly delivery?: boolean;
 	/**
 	 * Gates before it whose satisfier is its own work (`Plan.selfHeld`),
 	 * which hold nothing: said on its line, so nobody waits for them.
@@ -293,15 +302,6 @@ export interface InvariantInput {
 	readonly tasks: readonly InvariantTask[];
 	/** The plan's subjects (`PlanNeed`). */
 	readonly plan?: readonly PlanNeed[];
-	/**
-	 * The run queue's head, as many as there are free slots
-	 * (`OrchestratorService.runQueue`): what the `task.needs_handling` line says —
-	 * its turn has come, or the slots are full and a start should be held
-	 * for it. Every runnable task with nobody on it is said either way.
-	 */
-	readonly scheduled?: ReadonlySet<number>;
-	/** The slots, for the line: how many run, of how many. */
-	readonly slots?: { readonly running: number; readonly limit: number };
 }
 
 /** The items, by URL key, as `parkedOnBoard` looks them up. */
@@ -488,7 +488,7 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		});
 		// The one function decides (`taskStateOf`): `not_blocked` is a task
 		// in no queue (no state) — nothing but its own line on it, which is
-		// queued in this same step, so it goes straight to 確認待ち. The other reasons hold whatever
+		// queued in this same step, so it goes straight to 確認中. The other reasons hold whatever
 		// the task waits on (a gate, a question): they are its own work's.
 		const state = taskStateOf({
 			done: false,
@@ -496,8 +496,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			handling: task.handling === true,
 			made: task.made === true,
 			answer: task.status === "answer",
-			...(task.startOrder === undefined ? {} : { startOrder: task.startOrder }),
-			...(task.eventOrder === undefined ? {} : { eventOrder: task.eventOrder }),
+			...(task.startGiven === true ? { startGiven: true } : {}),
+			...(task.delivery === true ? { delivery: true } : {}),
 			waiting: task.status === "waiting",
 			...(task.cards === undefined ? {} : { cards: task.cards.state }),
 		});
@@ -516,28 +516,16 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		) {
 			reasons.push("not_blocked");
 			marks["not_blocked"] = 1;
-			// Past the free slots it is said too: nobody moves a task by its
-			// waiting its turn. Queueing a start for it (`agent new --task`:
-			// 処理待ち) is what takes it out of 放置.
-			const pastSlots =
-				on.length === 0 &&
-				input.scheduled !== undefined &&
-				!input.scheduled.has(task.id);
-			const slots =
-				input.slots === undefined
-					? undefined
-					: `実行中 ${String(input.slots.running)}/${String(input.slots.limit)}`;
+			// The same line whether the run slots are free or full: the queue is
+			// transparent (`docs/orchestrator.md`). A start given for it
+			// (`agent new --task`) takes it out of 放置 either way: 処理中.
 			onset.push(
 				on.length === 0
 					? "担当のエージェントがいない"
 					: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}:${agent.stopping ? "stopping" : agent.status}`).join(", ")}) が止まった`,
-				slots === undefined
-					? "実行できる"
-					: on.length > 0
-						? `実行枠 ${slots}`
-						: pastSlots
-							? `実行できるが実行枠は埋まっている (${slots})。順番を待つだけでは誰も動かさない: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で起動を預ければ、枠が空き次第 DevHub が起動する (処理待ち)`
-							: `実行枠が空いていて、待ち行列でこのタスクの番になった (${slots})`,
+				on.length === 0
+					? `実行できる: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で担当を起動する (実行枠が埋まっていても断られず、DevHub が空き次第起動する)`
+					: "実行できる",
 			);
 			if (task.cards?.state.kind === "closed")
 				resolve.push(
@@ -565,8 +553,6 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		// Its own pull requests: every one of its cards (its lane set,
 		// whatever their class: only `not_blocked` is silenced by a held
 		// task's state), and its agents' (auto-linked).
-		const classOf = (key: string): CardClass | undefined =>
-			task.cards?.classes.get(key);
 		const pulls = new Map<string, { ref: string; pull: PullFacts }>();
 		for (const item of linkedItems(task))
 			if (
@@ -649,16 +635,13 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			);
 		}
 		if (task.blockedNoGate === true) {
-			const blocked = cardKeys(task).filter(
-				(key) => classOf(key) === "blocked",
-			);
 			reasons.push("blocked_no_gate");
 			marks["blocked_no_gate"] = 1;
 			onset.push(
-				`カードがブロックされたレーンにあるのに、何を待っているかが記録されていない (${blocked.join("、")})`,
+				`Issue のワークフロー工程が待ち (waiting) なのに、何を待っているかが記録されていない (工程「${task.workflow?.name ?? "?"}」)`,
 			);
 			resolve.push(
-				`blocked_no_gate: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当はブロックされていないなら、担当エージェントに GitHub でレーンを変えさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、カードがブロックされたレーンを出る`,
+				`blocked_no_gate: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当は待っていないなら、担当エージェントに GitHub で Issue を工程に合うように動かさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、Issue が待ちの工程を出る`,
 			);
 		}
 		if (task.overdueGates !== undefined && task.overdueGates.length > 0) {
@@ -674,12 +657,41 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 				),
 			);
 		}
+		if (task.workflowUnmatched === true) {
+			reasons.push("workflow_unmatched");
+			marks["workflow_unmatched"] = 1;
+			onset.push("現在の状態が Project のどの工程にも当てはまりません");
+			resolve.push(
+				`task show ${id} で事実を確認し、現在の状態を修正するか、設定された入口に task workflow enter ${id} で投入してください`,
+			);
+		}
 		if (reasons.length === 0) continue;
+		// Every live member it had gone: a mark of its own, so losing them is
+		// said again (who acts is the loop's: `OrchestratorService.#sweep`).
+		if (
+			on.length === 0 &&
+			task.agents.length > 0 &&
+			reasons.includes("not_blocked")
+		)
+			marks["lost_assignment"] = 1;
+		if (task.workflow !== undefined) {
+			marks[`workflow ${task.workflow.name}`] = 1;
+			onset.push(
+				`工程「${task.workflow.name}」${task.workflow.instruction === undefined ? "" : `。${task.workflow.instruction}`}`,
+			);
+		}
 		const breach: Breach = {
 			clause: "needs_handling",
 			reasons,
 			onset: onset.join("。"),
 			detail: `対応が必要 (${reasons.join(", ")})。${resolve.join("。")}`,
+			...(task.workflow === undefined ? {} : { workflow: task.workflow }),
+			...(task.workflowUnmatched === true ||
+			(task.workflow !== undefined &&
+				on.length === 0 &&
+				reasons.includes("not_blocked"))
+				? { workflowNeedsLeader: true as const }
+				: {}),
 			marks,
 			...(failing.length === 0 && unresolved.length === 0
 				? {}
@@ -837,7 +849,7 @@ export function eventOf(subject: NeedsActionSubject): StateEvent {
 }
 
 /** What the ladder does after a fruitless handler pass (`InvariantWatch.ladder`). */
-export type LadderStep = "retry" | "escalate";
+export type LadderStep = "retry";
 
 /** A subject's onset, as the watch keeps it. */
 interface Episode {
@@ -846,8 +858,8 @@ interface Episode {
 	edge: number;
 	/** What held at the last reading (`Breach.marks`). */
 	marks: Readonly<Record<string, number>>;
-	/** 0: onset said; 1: retried; 2: escalated — nothing more. */
-	step: 0 | 1 | 2;
+	/** 0: onset said; 1: retried, and again each time a pass ends fruitless. */
+	step: 0 | 1;
 }
 
 function marksOf(breach: Breach): Readonly<Record<string, number>> {
@@ -967,25 +979,24 @@ export class InvariantWatch {
 	/**
 	 * The ladder, after a handler's pass on `event` ended with its subject
 	 * still standing and nothing moved (no agent run or queued, no
-	 * escalation raised): `retry` once, at once, for a fresh handler; then
-	 * `escalate` — DevHub raises a rule-based escalation; then nothing until
-	 * the subject really changes (`observe`). Nothing while it is being
-	 * worked on mechanically (`Breach.inFlight`: the outcome decides) or
-	 * while an escalation is open on it (the person has it).
+	 * escalation raised): `retry` at once, for a fresh handler, and again
+	 * each time a pass ends fruitless, without limit — never while a
+	 * delivery is outstanding (the state is 確認中 then, so no pass has
+	 * ended) — and DevHub never raises an escalation for inactivity. Nothing while it is
+	 * being worked on mechanically (`Breach.inFlight`: the outcome decides)
+	 * or while an escalation is open on it (the person has it).
 	 */
 	ladder(event: OrchestratorEvent): LadderStep | undefined {
 		const one = this.#find(event);
 		if (one === undefined) return undefined;
 		const episode = this.#episodes.get(one.key);
-		if (episode === undefined || episode.step === 2) return undefined;
+		if (episode === undefined) return undefined;
 		if (one.breach.inFlight !== undefined || one.escalated === true)
 			return undefined;
-		if (episode.step === 0) {
-			episode.step = 1;
-			return "retry";
-		}
-		episode.step = 2;
-		return "escalate";
+		// Each repeat is a new edge: said again.
+		if (episode.step === 1) episode.edge += 1;
+		episode.step = 1;
+		return "retry";
 	}
 
 	/**

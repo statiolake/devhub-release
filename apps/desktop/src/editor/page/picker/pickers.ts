@@ -215,7 +215,16 @@ export class Pickers {
   /** `gO`: the buffer's symbols (`symbols.ts`), the current window's. */
   showSymbols(symbols: readonly DocumentSymbol[]): void {
     this.cancelSearch();
-    const path = currentBuffer(this.controller.session).path;
+    const here = currentBuffer(this.controller.session);
+    if (here.on === "toolchain") {
+      // The picker's rows open machine paths (left by CW6).
+      this.controller.say(
+        "E: the symbols of a container file are not listed yet",
+        true,
+      );
+      return;
+    }
+    const path = here.path;
     if (path === undefined) {
       this.controller.say(
         "E: this buffer has no file to list symbols of",
@@ -552,7 +561,8 @@ export function bufferItems(session: Session): PickerItem[] {
       kind: "buffer",
       number: b.number,
       name: bufferName(session, b),
-      ...(b.path === undefined ? {} : { path: b.path }),
+      // A container file has no machine path to preview.
+      ...(b.path === undefined || b.on !== undefined ? {} : { path: b.path }),
       modified: b.modified,
     }));
 }

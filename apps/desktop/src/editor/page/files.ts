@@ -11,12 +11,30 @@
  * | Modified   | Changed       | Conflict (W12): flagged; `:w` says E949, `:w!` overwrites |
  * | Either     | Deleted       | E211: kept and marked modified; `:w` writes it back       |
  * | Untitled   | —             | Not watched                                               |
+ *
+ * A container file (CW6, `FileRef.on = "toolchain"`) is the same: main
+ * reads, writes and polls it through the Workspace's toolchain.
  */
 
 import type {
   EditorFileReadWire,
   EditorFileWrittenWire,
+  FileRef,
 } from "../../ipc/contract";
+
+/** A `FileRef` as one string (`machine:/a`, `toolchain:/usr/lib/x.rs`), for a list told only when it changes. */
+export function fileKey(file: FileRef): string {
+  return `${file.on}:${file.path}`;
+}
+
+/** The `FileRef` a `fileKey` is of. */
+export function fileOfKey(key: string): FileRef {
+  const at = key.indexOf(":");
+  const on = key.slice(0, at);
+  if (on !== "machine" && on !== "toolchain")
+    throw new Error(`editor page: ${key} is not a file's key`);
+  return { on, path: key.slice(at + 1) };
+}
 
 /** What the page knows of a file buffer's disk version. */
 export interface FileState {

@@ -40,9 +40,9 @@ function newTab(ctx: ExContext, command: ExCommand): void {
     ctx.session.apply(tabNew(state, { at }));
     return;
   }
-  const path = fileArgument(ctx, arg);
-  if (path === undefined) return;
-  ctx.session.apply(openPath(state, { path, tab: true, tabAt: at }));
+  const file = fileArgument(ctx, arg);
+  if (file === undefined) return;
+  ctx.session.apply(openPath(state, { ...file, tab: true, tabAt: at }));
 }
 
 export const tabnew = defineEx({

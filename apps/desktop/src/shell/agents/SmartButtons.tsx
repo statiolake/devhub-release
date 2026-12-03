@@ -750,7 +750,7 @@ function useMetrics(
     const measure = () => {
       const paneRect = pane.getBoundingClientRect();
       const boxRect = box.getBoundingClientRect();
-      setMetrics({
+      const next: Metrics = {
         pane: paneRect,
         anchor: anchorBox(
           paneRect,
@@ -758,7 +758,17 @@ function useMetrics(
           SPACING[agent.presentation],
         ),
         box: { width: boxRect.width, height: boxRect.height },
-      });
+      };
+      // Only a change is set. The box is observed and `flushSync` lays it out
+      // in the observer's own pass: an unchanged measure would still render,
+      // and a render that resizes the box is the "ResizeObserver loop" notice.
+      setMetrics((was) =>
+        was !== undefined &&
+        was !== "waiting" &&
+        JSON.stringify(was) === JSON.stringify(next)
+          ? was
+          : next,
+      );
     };
     measure();
     // A resize is answered in the frame it is laid out in: set as an

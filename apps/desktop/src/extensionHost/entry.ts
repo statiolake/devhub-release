@@ -19,6 +19,7 @@
 import {
   channelOfPort,
   HOST_LINK_PORTS,
+  RpcPeer,
   type EventPort,
   type HostPeer,
   type UiHostConnect,
@@ -27,7 +28,7 @@ import { parseHostArguments } from "./args.js";
 import { Broker } from "./broker/broker.js";
 import { PartProcesses } from "./parts/processes.js";
 import { runPart } from "./parts/runner.js";
-import { ExtensionHost } from "./host.js";
+import { ExtensionHost, localChannels } from "./host.js";
 import { WriteGate } from "./lsp/writeGate.js";
 import { StdioLink } from "./stdioLink.js";
 
@@ -120,6 +121,18 @@ function main(): void {
   process.on("exit", () => host.endServers());
 
   if (parsed.kind === "ui") {
+    // The `ui` parts' servers are this process's own (LS14): the broker
+    // reaches its LSP client over an in-process port.
+    if (broker !== undefined) {
+      const [lsp, brokers] = localChannels();
+      host.connectBroker(lsp);
+      broker.attachUiServers(
+        new RpcPeer(brokers, {
+          name: "the UI host's language servers",
+          anomaly: (text) => host.log("warn", text),
+        }),
+      );
+    }
     const parentPort = (process as unknown as { parentPort?: ParentPort })
       .parentPort;
     if (parentPort === undefined) {

@@ -52,11 +52,12 @@ const api: AgentsBridge = {
 		on<void>(CHANNELS.closeLightbox, () => {
 			listener();
 		}),
-	answerEscalation: (id: number, markdown: string) =>
+	answerEscalation: (id: number, markdown: string, choice?: string) =>
 		ipcRenderer.invoke(
 			CHANNELS.answerEscalation,
 			id,
 			markdown,
+			choice,
 		) as Promise<void>,
 	setEscalationDrafts: (ids: readonly number[]) =>
 		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,

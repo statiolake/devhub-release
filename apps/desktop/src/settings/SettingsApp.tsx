@@ -749,9 +749,6 @@ export function SettingsApp({
             onReset={resetSection}
             runtime={snapshot.runtime}
             themes={transport.themes}
-            {...(transport.quietLaneOptions === undefined
-              ? {}
-              : { quietLaneOptions: transport.quietLaneOptions })}
             {...(transport.voice === undefined
               ? {}
               : { voice: transport.voice })}

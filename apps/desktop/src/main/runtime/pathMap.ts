@@ -33,20 +33,7 @@
  */
 
 import { posix } from "node:path";
-
-/** One entry of `docker inspect`'s `Mounts`, as much of it as the map reads. */
-export interface ContainerMount {
-	/**
-	 * Docker's `Type`: `bind` is a machine directory or file; anything else
-	 * (`volume`, `tmpfs`, `image`, …) is the container's own and only hides
-	 * what is beneath its destination.
-	 */
-	readonly type: string;
-	/** Absolute, on the machine; read for a `bind` alone. */
-	readonly source: string;
-	/** Absolute, in the container. */
-	readonly destination: string;
-}
+import type { ContainerMount } from "./dockerJson.js";
 
 /**
  * The table between a Workspace's machine and its toolchain.
@@ -174,39 +161,4 @@ export function pathMapFromMounts(mounts: readonly ContainerMount[]): PathMap {
 		return { type: mount.type, source, destination };
 	});
 	return new MountPathMap(clean);
-}
-
-/**
- * `docker inspect`'s `Mounts` as `ContainerMount`s: the value of
- * `docker inspect --format '{{json .Mounts}}' <id>`, parsed.
- *
- * `null` is no mounts (Docker writes `null` for an empty list). Anything else
- * that is not a list of objects with a string `Type` and `Destination` is
- * refused, naming what was wrong: an answer DevHub does not understand is not
- * a container with no mounts.
- */
-export function mountsFromInspect(value: unknown): ContainerMount[] {
-	if (value === null) return [];
-	if (!Array.isArray(value)) {
-		throw new Error("docker inspect's Mounts is not a list");
-	}
-	return value.map((entry: unknown, index) => {
-		if (typeof entry !== "object" || entry === null) {
-			throw new Error(`docker inspect's Mounts[${index}] is not an object`);
-		}
-		const record = entry as Record<string, unknown>;
-		const type = record["Type"];
-		const source = record["Source"] ?? "";
-		const destination = record["Destination"];
-		if (
-			typeof type !== "string" ||
-			typeof source !== "string" ||
-			typeof destination !== "string"
-		) {
-			throw new Error(
-				`docker inspect's Mounts[${index}] has no Type, Source or Destination`,
-			);
-		}
-		return { type, source, destination };
-	});
 }

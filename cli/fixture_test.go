@@ -46,6 +46,8 @@ func TestRequestFixture(t *testing.T) {
 	attach, _ := RequestFor(Command{Kind: KindTell, Args: []string{"escalation", "new", "--task", "1", "--title", "t", "--body", "b", "--attach", "shot.png"}}, "/srv/app", "/home/u", "", caller)
 	attach.Files = map[string]string{"/srv/app/shot.png": "iVBORw0KGgo="}
 	add(attach)
+	resume, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "resume", "%T", "--profile", "claude-fast"}}, "/srv/app", "/home/u", "", caller)
+	add(resume)
 	add(Request{Kind: "wait-ended", WaitMarkerPath: "/tmp/devhub-wait-0a/marker"})
 	add(Request{Kind: "ping"})
 	copied := "yanked\n"

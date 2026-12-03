@@ -46,9 +46,9 @@ function split(
   const arg = file.trim();
   let step: Step;
   if (arg !== "") {
-    const path = fileArgument(ctx, arg);
-    if (path === undefined) return;
-    step = openPath(state, { path, split: side });
+    const file = fileArgument(ctx, arg);
+    if (file === undefined) return;
+    step = openPath(state, { ...file, split: side });
   } else {
     step = splitWindow(state, {
       side,

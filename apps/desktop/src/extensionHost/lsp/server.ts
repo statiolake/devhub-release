@@ -44,6 +44,7 @@ import {
   DidChangeConfigurationNotification,
   DidChangeTextDocumentNotification,
   DidChangeWatchedFilesNotification,
+  DidChangeWorkspaceFoldersNotification,
   DidCloseTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DidSaveTextDocumentNotification,
@@ -165,6 +166,12 @@ export interface LanguageServerOptions {
   readonly env: NodeJS.ProcessEnv;
   /** A part's server's: its parts' hold on it, through the broker (decision 14). */
   readonly link?: PartLink;
+  /**
+   * Its workspace folders, as the server names them; `[root]` when not
+   * given. A `ui` part's server in the UI host is told each Workspace's
+   * that holds one of its documents (LS14, `setFolders`).
+   */
+  readonly folders?: readonly string[];
 }
 
 /** What the parts of a server's extension hear, answer and hook of it, by method. */
@@ -221,6 +228,9 @@ export class LanguageServer {
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #stderrTail = "";
   #saveText = false;
+  #folders: readonly string[];
+  /** It takes `workspace/didChangeWorkspaceFolders` (said in `initialize` or registered). */
+  #folderChanges = false;
   /** `TextDocumentSyncKind`: 0 none, 1 the whole text, 2 incremental. */
   #syncKind = 2;
   /** Set once DevHub stops it: its exit is nobody's news. */
@@ -239,6 +249,7 @@ export class LanguageServer {
     this.#options = options;
     this.config = options.config;
     this.root = options.root;
+    this.#folders = options.folders ?? [options.root];
     this.#command = options.config.command;
     this.#budget = new RestartBudget();
   }
@@ -313,7 +324,10 @@ export class LanguageServer {
     try {
       child = spawn(resolved.path, this.config.command.slice(1), {
         cwd: existsSync(this.root) ? this.root : undefined,
-        env: this.#options.env,
+        env:
+          this.config.env === undefined
+            ? this.#options.env
+            : { ...this.#options.env, ...this.config.env },
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (failure: unknown) {
@@ -370,6 +384,37 @@ export class LanguageServer {
       `started: ${this.#command.join(" ")} (pid ${String(child.pid)}) in ${this.root}`,
     );
     void this.#initialize(connection);
+  }
+
+  /**
+   * Its workspace folders now (LS14): a running server that takes
+   * `workspace/didChangeWorkspaceFolders` is told what was added and
+   * removed; one that does not keeps those of its `initialize`, said once
+   * in its log; either way a start again is given these.
+   */
+  setFolders(folders: readonly string[]): void {
+    const added = folders.filter((one) => !this.#folders.includes(one));
+    const removed = this.#folders.filter((one) => !folders.includes(one));
+    if (added.length + removed.length === 0) return;
+    this.#folders = [...folders];
+    if (this.#state !== "running") return;
+    if (!this.#folderChanges) {
+      this.#log(
+        `its workspace folders are now ${folders.join(", ") || "none"}; it does not take workspace/didChangeWorkspaceFolders, so it is told at its next start`,
+      );
+      return;
+    }
+    this.#notify(DidChangeWorkspaceFoldersNotification.method, {
+      event: {
+        added: added.map(folderOf),
+        removed: removed.map(folderOf),
+      },
+    });
+  }
+
+  /** Its workspace folders, as `initialize` and `workspace/workspaceFolders` give them. */
+  get folders(): readonly string[] {
+    return this.#folders;
   }
 
   /** A document of its language under its root. */
@@ -661,7 +706,7 @@ export class LanguageServer {
         clientInfo: { name: "DevHub" },
         rootPath: this.root,
         rootUri,
-        workspaceFolders: [{ uri: rootUri, name: basename(this.root) }],
+        workspaceFolders: this.#folders.map(folderOf),
         capabilities: CLIENT_CAPABILITIES,
         ...(Object.keys(this.config.initOptions).length === 0
           ? {}
@@ -704,6 +749,16 @@ export class LanguageServer {
           ? sync["change"]
           : undefined;
     this.#syncKind = kind === 0 || kind === 1 ? kind : 2;
+    const workspace = isObject(capabilities)
+      ? capabilities["workspace"]
+      : undefined;
+    const folders = isObject(workspace)
+      ? workspace["workspaceFolders"]
+      : undefined;
+    const changes = isObject(folders)
+      ? folders["changeNotifications"]
+      : undefined;
+    this.#folderChanges = changes === true || typeof changes === "string";
     this.#saveText = isObject(save) && save["includeText"] === true;
     void connection.notify(InitializedNotification.method, {});
     if (Object.keys(this.config.settings).length > 0)
@@ -861,9 +916,9 @@ export class LanguageServer {
         ),
       );
     });
-    connection.onRequest(WorkspaceFoldersRequest.method, () => [
-      { uri: pathToUri(this.root), name: basename(this.root) },
-    ]);
+    connection.onRequest(WorkspaceFoldersRequest.method, () =>
+      this.#folders.map(folderOf),
+    );
     connection.onRequest(RegistrationRequest.method, (params) => {
       const registrations =
         isObject(params) && Array.isArray(params["registrations"])
@@ -878,6 +933,10 @@ export class LanguageServer {
           continue;
         if (one["method"] === DidChangeWatchedFilesNotification.method) {
           this.#watch(one["id"], one["registerOptions"]);
+          continue;
+        }
+        if (one["method"] === DidChangeWorkspaceFoldersNotification.method) {
+          this.#folderChanges = true;
           continue;
         }
         const features = featuresOfRegistration(
@@ -1077,6 +1136,10 @@ export function resolveProgram(name: string, env: NodeJS.ProcessEnv): Resolved {
     }
   }
   return { kind: "missing", searched };
+}
+
+function folderOf(path: string): { uri: string; name: string } {
+  return { uri: pathToUri(path), name: basename(path) };
 }
 
 function basename(path: string): string {

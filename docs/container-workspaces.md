@@ -1,7 +1,8 @@
 # Containers: a toolchain layer on a Workspace's machine
 
 Status: **the seam (CW1), the container toolchain (CW2), attaching (CW3),
-the container terminal (CW4) and `Reopen in Container` (CW7) are built**.
+the container terminal (CW4), `Reopen in Container` (CW7) and container
+files in the Editor (CW6) are built**.
 `ToolchainRuntime`, `PathMap`, `toolchainFor`, the attachment in the state
 file, `FileRef` and `ContainerToolchain` are in (below, each marked "as
 built"). The tasks are "Container Workspaces"
@@ -163,6 +164,90 @@ container). Without a container it is the identity.
   other path is the machine's.
 - **No container.** With none attached, `container:` is
   `E: this Workspace has no container`.
+- **As built (CW6):**
+  - **The bridge takes `FileRef`.** `readEditorFile(file: FileRef, large?,
+    atMost?)`, `EditorFileWriteWire.file` (was `path`),
+    `watchEditorFiles(files: FileRef[])`, `EditorFileChangeWire.file` (was
+    `path`); new `getEditorContainer(): Promise<string | null>`
+    (`CHANNELS.getEditorContainer`), the attached container's name.
+  - **Main** (`main/editorHost/`): `EditorFiles<R>` takes a getter,
+    `runtime: () => Promise<R>`, asked at every act of the person's (a read,
+    a write, the tree's) and held for the polls and watches after it, which
+    never ask again: a toolchain asked for is a reconnect that starts a
+    stopped container (and records it in `startedId`), and a poll must not
+    start one the person stopped; and `pollMs` (now required: the machine's
+    `repositoryPollMs`). `R` is `FilesRuntime` (`exec`, `stat`,
+    `readTextFile`, `readdir` of `ToolchainRuntime`); the tree's create,
+    rename and delete take `this: EditorFiles<TreeRuntime>` (a machine's
+    `makeDirectory`/`removeTree` too), so only the machine side has them.
+    Each page has two: the machine's (`fs.watch` locally, else a poll) and
+    the container's, always a poll at the machine's cadence, through
+    `containerFiles(ports, workspace)`: the Workspace's `toolchain()` at
+    each act (a rebuilt container is another toolchain: one read is refused
+    with the old id's "No such container", the next reads the new one; a
+    stopped one, by CW2's rule, may be refused once and started by the
+    next),
+    refused with `this Workspace has no container` (`NO_CONTAINER`) when
+    nothing is attached, since `toolchainFor` would answer the machine.
+    `EditorWorkspace.container?: string` is the attached container's name
+    (`containerRefName(ref)`, `runtime/container.ts`: the name, a Compose
+    service, or the folder a `devcontainer.json` is for).
+  - **The session** (`session/model.ts`): `BufferEntry.on?: "toolchain"`
+    (absent: the machine's), `fileRefOf(entry)`, `machinePath(entry)`,
+    `CONTAINER_PREFIX`; `bufferName` is `container:/etc/hosts`.
+    `bufferForPath`, `addBuffer` and `openPath` take `on`: a machine path
+    and the same path in the container are two buffers. The session file is
+    version 2 (`on` kept; version 1 read; an older DevHub starts afresh
+    rather than open a container path on the machine).
+  - **Commands** (`core/ex/commands/files.ts`, the file named
+    `container:/…`, absolute, else `E: a container file is named by its
+    absolute path`): `:e`, `:sp`, `:vs`, `:tabe` open one (`fileArgument`
+    answers a `NamedFile`); its own `:w` writes it, `:w {machine file}`
+    copies it to the machine; `:[range]w` or `:w >>` to it, `:r`, `:sav`
+    and `:w container:…` of another buffer are refused by name. `%` of a
+    container buffer is `container:/…` (`:w %`, `:e! %`); for `:!` it is
+    no file (it has no machine path to map).
+  - **Answers** (`execute.ts` `jumpTo`, `CTRL-W ]`, `showDocument`): a
+    location outside every mount opens as a container file; the host
+    already names it as the server does (`convert.ts`), and the page now
+    syncs it with its `FileRef` (`syncHosts`), so the server sees it;
+    `PageHosts` sends a container file to a host with the `toolchain` role
+    alone (a machine host would read the path as the machine's).
+  - **The marks**: the tab's `[container]` (`TabLineItem.container`, its
+    label the path in the container), the window title's breadcrumb and
+    the status bar's name `api:/usr/lib/x.rs` (`statusLine(…, container)`,
+    the name asked of main at each container file's read), the status
+    flag `Container`; `:ls`'s sixth column `c` (only on a container file's
+    line, after Vim's five), `:ls c`, and the table's `container`.
+  - **Hot exit** keeps the `FileRef`: `EditorHotExitBufferWire.on`, the
+    backup header version 3 (`on`; version 2 read, a version-2 header with
+    `on` refused), `placeHotExit` placing by side and path.
+  - **Kept to the machine**: extensions' `ui.active`, documents, decorations
+    and diagnostics, the buffers picker's preview, `--wait`, the file tree
+    and the edit applier (LS6's refusal stands): none names a container
+    file. `gO` on one says `E: the symbols of a container file are not
+    listed yet`.
+  - **Checked** against the `docker` script (`fakeDocker.fixture.ts`, now
+    shared by `container.test.ts` and `editorHost/containerFiles.test.ts`):
+    read and write by `docker exec` keeping the mode, E949 and `!`, the poll
+    saying a change and a deletion, a rebuilt id, Docker's words with the
+    daemon down; and in Electron (`editor-under-electron.mjs`, the
+    harness's container a folder): `:tabe container:/etc/hosts` read,
+    marked, reloaded and written. **Not checked** (no daemon, no Mac):
+    Docker Desktop's `docker exec` latency against the poll cadence (each
+    poll is one `exec` per followed file); a distroless or thin image
+    without `sha256sum`/`shasum` or `wc` (the look fails, and the buffer
+    shows a conflict rather than a false "unchanged"); a root-owned file
+    written as the attached user (`E212` with the shell's words is
+    expected); a live daemon's stop mid-session (checked on the script: the
+    polls are refused, said as a conflict on the buffer, and never run
+    `docker start`; the next read or write reconnects).
+  - **Left**: `No container` is said as the read's refusal
+    (`"container:/etc/hosts" this Workspace has no container`), the buffer
+    kept read-only, so `:e!` reads it once one is attached; the page is not
+    told of an attach or detach (the name is asked again at the next
+    container read); a container rebuilt or stopped under a followed file
+    shows a conflict until the next read or write (`:e!`).
 
 ## The toolchain runtime
 

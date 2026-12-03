@@ -134,6 +134,8 @@ function supervise(places: Omit<WorkspacePlaces, "info">): ExtensionHosts {
 			place.id === local?.id
 				? Promise.resolve(script.path)
 				: deliverHostScript(place, script, ".devhub-server/extension-host"),
+		uiNode: () =>
+			Promise.resolve({ kind: "unavailable", reason: "not in this test" }),
 		languageServers: () => Promise.resolve([]),
 		now: () => Date.now(),
 		log: () => undefined,

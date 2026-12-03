@@ -6,7 +6,11 @@ import type { BrokerExtension } from "../../ipc/extensionBroker.js";
 import type { ExtensionManifest } from "../../ipc/extensionManifest.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
-import { languageServersWire, partServersWire } from "./servers.js";
+import {
+	languageServersWire,
+	partServersWire,
+	uiServersWire,
+} from "./servers.js";
 
 const container = {
 	where: " in box",
@@ -130,6 +134,60 @@ describe("the servers a host runs", () => {
 		expect(said).toEqual([
 			"the server ra of o/dup is not run: another server is named ra",
 			"the servers of o/far (far) are not run in box: it could not be delivered: ssh dropped",
+		]);
+	});
+
+	it("are a ui part's for the UI host: approved or bundled, ${root} and a taken name refused, said (LS14)", async () => {
+		const said: string[] = [];
+		const ui = (id: string, command: string[]) =>
+			({
+				main: "ui.js",
+				capabilities: [],
+				servers: [{ id, command, languages: ["*"] }],
+			}) as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>;
+		let asked = 0;
+		const servers = await uiServersWire(
+			[
+				extension(
+					"o/ghost",
+					{ ui: ui("ghost", ["ghost-ls", "${extension}/x"]) },
+					{
+						ui: ["host.exec"],
+					},
+				),
+				extension("o/unapproved", { ui: ui("nope", ["nope"]) }, null),
+				extension(
+					"o/rooted",
+					{ ui: ui("rooted", ["r", "${root}"]) },
+					{
+						ui: ["host.exec"],
+					},
+				),
+				extension(
+					"o/again",
+					{ ui: ui("ghost", ["${node}", "g.js"]) },
+					{
+						ui: ["host.exec"],
+					},
+				),
+			],
+			() => {
+				asked += 1;
+				return Promise.resolve({
+					kind: "resolved",
+					path: "/node",
+					environment: {},
+				});
+			},
+			(line) => said.push(line),
+		);
+		expect(servers.map((one) => [one.name, one.command])).toEqual([
+			["ghost", ["ghost-ls", "/mac/dir/x"]],
+		]);
+		expect(asked).toBe(0);
+		expect(said).toEqual([
+			"the server rooted of o/rooted is not run: a ui part's server serves every Workspace, so ${root} names nothing",
+			"the server ghost of o/again is not run: another server is named ghost",
 		]);
 	});
 });

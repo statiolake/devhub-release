@@ -25,7 +25,9 @@
 // - a part's own messages (decision 14): `fake/echo` answers
 //   `{ echo: params }`; `fake/ping` is answered by the notification
 //   `fake/pong` with its params, then the request `fake/ask` with them,
-//   whose answer it says in `fake/answered`.
+//   whose answer it says in `fake/answered`;
+// - with FAKE_FOLDERS=1 in its environment it takes
+//   `workspace/didChangeWorkspaceFolders` (LS14).
 import { Buffer } from "node:buffer";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
@@ -111,6 +113,13 @@ function handle(message) {
             executeCommandProvider: { commands: ["fake.apply"] },
             documentFormattingProvider: true,
             documentRangeFormattingProvider: true,
+            ...(process.env.FAKE_FOLDERS === "1"
+              ? {
+                  workspace: {
+                    workspaceFolders: { changeNotifications: true },
+                  },
+                }
+              : {}),
           },
         },
       });

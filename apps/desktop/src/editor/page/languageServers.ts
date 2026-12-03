@@ -5,10 +5,10 @@
  *
  * - `window/showMessage` is a message, an error's in the error colour.
  * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
- * - `window/showDocument`: a machine file opens in the current window at
- *   the selection's start; a container file and a URI for the browser are
- *   refused, said (a container file opens with CW6; the browser has no port
- *   from the Editor page yet).
+ * - `window/showDocument`: a file opens in the current window at the
+ *   selection's start, a container file as one (CW6); a URI for the
+ *   browser is refused, said (the browser has no port from the Editor page
+ *   yet).
  * - `workspace/applyEdit` goes to the edit applier (`workspaceEdit.ts`,
  *   LS6); a refusal is said, with the server's label for the edit.
  * - `:lsp log {name}` is a list buffer in a split below the current window,
@@ -70,15 +70,9 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
         );
         return Promise.resolve(false);
       }
-      if (shown.file.on === "toolchain") {
-        target.say(
-          `${server} asked to open ${shown.file.path} in the container, which the Editor cannot open yet`,
-          true,
-        );
-        return Promise.resolve(false);
-      }
       const step = openPath(target.session, {
         path: shown.file.path,
+        ...(shown.file.on === "toolchain" ? { on: "toolchain" as const } : {}),
         ...(selection === undefined
           ? {}
           : {

@@ -108,7 +108,11 @@ describe("the /devhub-orchestrator skill", () => {
 			"task priority",
 			"max_running",
 			"回答待ちでも作業中なら枠を取る",
-			"処理待ちとして DevHub が預かる",
+			"そうでなければ断られず DevHub が預かる",
+			"**待ち行列は透明**",
+			"エスカレーションが開いていても起動・指示は届く。止まるのは催促だけ",
+			"**待ち行列は透明**",
+			"エスカレーションが開いていても起動・指示は届く。止まるのは催促だけ",
 			"task unqueue T",
 			"auto_off",
 			"DevHub はエスカレーションを自動で閉じない",
@@ -116,7 +120,6 @@ describe("the /devhub-orchestrator skill", () => {
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",
-			"--rev",
 			"DevHub は取り下げない",
 			"前提が変わっていた",
 			"task gate wait G --note",
@@ -295,7 +298,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/作れない|断る/u);
 			expect(text).toContain("DevHub は対応できる担当に直接");
-			expect(text).toContain("--rev");
+			expect(text).not.toMatch(/--rev\b/u);
 			// A merge conflict is an ordinary task between the two.
 			expect(text).toContain("--after A --before B");
 			expect(text).not.toContain("task conflict");
@@ -334,7 +337,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).not.toContain("task-done");
 		}
 		expect(ORCHESTRATOR_CHARTER).toContain(
-			"状態は計画とキューから決まり、手で付けない",
+			"状態は計画と依頼から決まり、手で付けない",
 		);
 		expect(ORCHESTRATOR_CHARTER).toContain(
 			"安全な推奨がないなら、その質問はまだ早い",

@@ -50,8 +50,11 @@
 
 import {
   EscalationError,
+  acceptsReview,
   answerEscalation,
   createEscalation,
+  checkMarkdown,
+  checkTitle,
   escalationState,
   screenEscalation,
   isOpen,
@@ -247,6 +250,15 @@ function isDirectModeRule(rule: string | undefined): boolean {
   return rule?.startsWith("direct-mode ") === true;
 }
 
+/**
+ * A managed agent's permission prompt (`permission agent=… request=…`):
+ * it stands beside the task's other questions — the prompt holds the agent
+ * now — never after them, and none waits after it.
+ */
+export function isPermissionRule(rule: string | undefined): boolean {
+  return rule?.startsWith("permission ") === true;
+}
+
 function isBugRuleOf(rule: string | undefined): boolean {
   return rule?.startsWith("devhub-bug ") === true;
 }
@@ -258,6 +270,8 @@ function isBugRuleOf(rule: string | undefined): boolean {
  * another DevHub bug (it waits behind those).
  */
 function supersedes(rule: string | undefined, other: Escalation): boolean {
+  // A permission prompt holds its agent until it is answered: it stays.
+  if (isPermissionRule(other.rule)) return false;
   if (isDirectModeRule(rule)) return true;
   if (isBugRuleOf(rule))
     return !isDirectModeRule(other.rule) && !isBugRuleOf(other.rule);
@@ -292,7 +306,15 @@ function escalationDependencies(
 ): Set<number> {
   const after = new Set<number>();
   for (const other of file.escalations) {
-    if (other.id === made.id || !isPending(other)) continue;
+    if (other.id === made.id) continue;
+    if (isPermissionRule(made.rule) || isPermissionRule(other.rule)) continue;
+    if (
+      !isPending(other) &&
+      (autoAfter ||
+        other.taskId !== made.taskId ||
+        escalationState(other) !== "returned")
+    )
+      continue;
 
     if (other.taskId === made.taskId) {
       if (autoAfter) {
@@ -359,7 +381,10 @@ export function raiseEscalation(
   const replaced = new Map<number, string>();
   if (options.replaces !== undefined) {
     const old = file.escalations.find((one) => one.id === options.replaces);
-    if (old === undefined || !isPending(old))
+    if (
+      old === undefined ||
+      (!isPending(old) && escalationState(old) !== "returned")
+    )
       refuse(
         `--replaces !${String(options.replaces)}: there is no pending escalation with that id.`,
       );
@@ -436,6 +461,60 @@ export function raiseEscalation(
     },
     escalation,
     withdrawn,
+  };
+}
+
+/** Resubmit a returned escalation as a new question by its original member. */
+export function reviseEscalation(
+  file: TasksFile,
+  id: number,
+  member: string,
+  changes: { readonly markdown: string; readonly title?: string },
+  now: number,
+): { readonly file: TasksFile; readonly escalation: Escalation } {
+  const old = file.escalations.find((one) => one.id === id);
+  if (
+    old === undefined ||
+    escalationState(old) !== "returned" ||
+    old.returned?.member !== member
+  )
+    refuse(
+      `!${String(id)} can only be revised by the member it was returned to.`,
+    );
+  const task = file.tasks.find((one) => one.id === old.taskId);
+  if (
+    task === undefined ||
+    task.done !== undefined ||
+    !task.agents.some((agent) => agent.agentId === member)
+  )
+    refuse(`!${String(id)} must still belong to the member's open task.`);
+  const { returned: _returned, after: _after, ...rest } = old;
+  const escalation: Escalation = {
+    ...rest,
+    id: file.nextEscalation,
+    createdAt: now,
+    title: changes.title === undefined ? old.title : checkTitle(changes.title),
+    question: {
+      ...old.question,
+      at: now,
+      markdown: checkMarkdown(changes.markdown),
+    },
+    screening: { by: member },
+    premise: { tasks: {}, branches: old.premise?.branches ?? {}, at: now },
+  };
+  const next = {
+    ...file,
+    escalations: file.escalations.filter((one) => one.id !== id),
+  };
+  escalationDependencies(next, escalation, footprintOfEscalation(escalation));
+  checkActionsTogether(next, escalation.recommendation?.action, now);
+  return {
+    file: {
+      ...next,
+      nextEscalation: escalation.id + 1,
+      escalations: [...next.escalations, escalation],
+    },
+    escalation,
   };
 }
 
@@ -622,7 +701,10 @@ export function activateWaiting(file: TasksFile, now: number): TasksFile {
     // One no longer held was withdrawn: an answered one leaves `after`
     // as it closes (`withoutClosed`).
     const goneAt = deps.findIndex(
-      (dep) => dep === undefined || escalationState(dep) === "withdrawn",
+      (dep) =>
+        dep === undefined ||
+        dep.withdrawn !== undefined ||
+        dep.returned !== undefined,
     );
     if (goneAt >= 0) {
       escalations[index] = withdrawEscalation(
@@ -800,6 +882,7 @@ export function answerInFile(
   markdown: string,
   now: number,
   heads: BranchHeads,
+  choice?: string,
 ): {
   readonly file: TasksFile;
   readonly escalation: Escalation;
@@ -811,6 +894,8 @@ export function answerInFile(
       `there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
     );
   // The router answers a worker's question for the person before it is shown.
+  if (choice !== undefined && !isOpen(found))
+    refuse("A quick reply can only answer an open escalation.");
   if (found.screening !== undefined) {
     const { screening: _held, ...shown } = found;
     void _held;
@@ -840,9 +925,12 @@ export function answerInFile(
       },
       now,
     );
-  const yes = one.recommendation !== undefined && isYes(one, markdown);
+  const base = answerEscalation(one, markdown, now, choice);
+  const decision = choice ?? markdown;
+  const recommended = one.recommendation !== undefined && isYes(one, decision);
+  const yes = one.review === true ? acceptsReview(one, decision) : recommended;
   if (!yes) {
-    const answered = answerEscalation(one, markdown, now);
+    const answered = base;
     const moved = premiseProblems(file, one, heads);
     return {
       file: replace(file, answered),
@@ -855,7 +943,7 @@ export function answerInFile(
   }
   let reasons = premiseProblems(file, one, heads);
   let applied: { file: TasksFile; words?: string } = { file };
-  const action = one.recommendation?.action;
+  const action = recommended ? one.recommendation?.action : undefined;
   if (reasons.length === 0 && action !== undefined)
     try {
       applied = applyAction(file, action, now);
@@ -877,7 +965,6 @@ export function answerInFile(
       outcome: { kind: "stale", reasons },
     };
   }
-  const base = answerEscalation(one, markdown, now);
   const answered: Escalation = {
     ...base,
     answer: {

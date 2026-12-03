@@ -56,19 +56,25 @@ function random(seed: number): () => number {
 }
 
 describe("a runnable task nobody moves", () => {
-	it("is said past the free slots: waiting its turn moves nothing", () => {
+	it("is said the same with the run slots free or full: the queue is transparent", () => {
 		const reading = readInvariant({
 			items: [],
 			agents: [],
 			tasks: [task(1), task(2)],
-			scheduled: new Set([1]),
-			slots: { running: 3, limit: 3 },
 		});
 		const two = reading.needsAction.find((one) => one.key === "task 2")!;
 		expect(two.breach.reasons).toEqual(["not_blocked"]);
 		expect(two.breach.onset).toMatch(
-			/担当のエージェントがいない.*実行枠は埋まっている.*起動を預ければ/u,
+			/担当のエージェントがいない.*agent new --task 2/u,
 		);
+		expect(two.breach.onset).not.toMatch(/処理待ち|順番/u);
+		// A start given for it, slot or not, takes it out of 放置 (処理中).
+		const given = readInvariant({
+			items: [],
+			agents: [],
+			tasks: [task(1), task(2, { startGiven: true })],
+		});
+		expect(given.tasks.get(2)?.reasons ?? []).not.toContain("not_blocked");
 	});
 
 	it("is said with its agents stopped, errored, unknown, waiting on a prompt or on their way out", () => {
@@ -142,25 +148,16 @@ describe("a runnable task nobody moves", () => {
 					task(id, {
 						agents: bound,
 						status: pick(["in_progress", "in_progress", "answer", "waiting"]),
-						...(next() < 0.15
-							? { startOrder: 1 + Math.floor(next() * 3) }
-							: {}),
+						...(next() < 0.15 ? { startGiven: true } : {}),
 						...(next() < 0.15 ? { handling: true } : {}),
-						...(next() < 0.15
-							? { eventOrder: 1 + Math.floor(next() * 3) }
-							: {}),
+						...(next() < 0.15 ? { delivery: true } : {}),
 					}),
 				);
 			}
-			const scheduled = new Set(
-				tasks.filter(() => next() < 0.5).map((one) => one.id),
-			);
 			const reading = readInvariant({
 				items: [],
 				agents,
 				tasks,
-				scheduled,
-				slots: { running: 2, limit: 3 },
 			});
 			for (const one of tasks) {
 				const live = one.agents.flatMap((id) =>
@@ -174,40 +171,27 @@ describe("a runnable task nobody moves", () => {
 				const facts = {
 					done: false,
 					atWork,
+					startGiven: one.startGiven === true,
 					handling: one.handling === true,
+					delivery: one.delivery === true,
 					answer: one.status === "answer",
-					...(one.startOrder === undefined
-						? {}
-						: { startOrder: one.startOrder }),
-					...(one.eventOrder === undefined
-						? {}
-						: { eventOrder: one.eventOrder }),
 					waiting: one.status === "waiting",
 				};
 				// Exactly one state holds, by precedence; the conditions say
 				// which may.
 				const holds = [
-					atWork,
-					facts.handling,
+					atWork || facts.startGiven,
+					facts.handling || facts.delivery,
 					facts.answer,
-					facts.startOrder !== undefined,
-					facts.eventOrder !== undefined,
 					facts.waiting,
 				];
 				const state = taskStateOf(facts);
-				const kinds = [
-					"processing",
-					"checking",
-					"answer",
-					"queued",
-					"pending",
-					"waiting",
-				];
+				const kinds = ["processing", "checking", "answer", "waiting"];
 				const first = holds.indexOf(true);
 				expect(state.kind).toBe(first < 0 ? "neglected" : kinds[first]);
 				// Not unconfirmed once a delivery about it is queued (or handled):
 				// 確認待ち (確認中) or higher.
-				if (facts.eventOrder !== undefined || facts.handling)
+				if (facts.delivery || facts.handling)
 					expect(isUnconfirmed(state)).toBe(false);
 				// not_blocked is said exactly when it is in no queue (its own
 				// line left out); the PR reasons whatever the state.

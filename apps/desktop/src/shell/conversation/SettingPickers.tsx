@@ -27,8 +27,8 @@
  * default: DevHub's own `[agents.<cli>]` in `settings.toml` is changed, and
  * this session is left where it is. Option-Return does the same for the
  * highlighted row. When the profile's own arguments name the setting, they
- * win over `[agents.<cli>]`, and the mark and the button say so: a default
- * saved then is for the other profiles.
+ * win over `[agents.<cli>]`. The effort picker then only marks the profile
+ * default. The model picker still lets the user set a default for other profiles.
  */
 
 import {
@@ -122,8 +122,8 @@ interface DefaultOffer {
   readonly defaults: CliDefaults;
   /** This setting's. */
   readonly known: CliDefault;
-  /** Make the row `id` the default. */
-  readonly set: (id: string) => void;
+  /** Make the row `id` the default, when the picker offers that action. */
+  readonly set?: (id: string) => void;
 }
 
 /** What the composer holds a picker by: a command that changes a setting opens it. */
@@ -288,8 +288,7 @@ function ChoosableSetting({
   const byDefault =
     offer === undefined ? undefined : defaultRow(rows, offer.known);
   const makeDefault = (row: SettingChoice) => {
-    if (offer === undefined || row === byDefault) return;
-    offer.set(row.id);
+    if (row !== byDefault) offer?.set?.(row.id);
   };
 
   const show = () => setHighlighted(Math.max(currentIndex, 0));
@@ -324,6 +323,7 @@ function ChoosableSetting({
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (
       open &&
+      offer?.set !== undefined &&
       event.key === "Enter" &&
       event.altKey &&
       !event.metaKey &&
@@ -446,7 +446,7 @@ function ChoosableSetting({
                   >
                     Default
                   </span>
-                ) : (
+                ) : offer.set === undefined ? null : (
                   <span
                     role="button"
                     aria-label={`Make ${row.label} the default for new sessions`}
@@ -502,9 +502,12 @@ export function SettingPickers({
   }, [cliDefaults, reportFailure, changes]);
   const offer = (name: SettingName): DefaultOffer | undefined => {
     if (!hasDefault(name) || defaults === undefined) return undefined;
+    const known = defaults[name];
+    if (name === "effort" && known.source === "profile")
+      return { defaults, known };
     return {
       defaults,
-      known: defaults[name],
+      known,
       set: (id) => {
         setCliDefault(name, id).then(
           () => setChanges((count) => count + 1),

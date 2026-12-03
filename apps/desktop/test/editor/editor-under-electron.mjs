@@ -382,24 +382,27 @@ function answerTheEditorPage() {
       hash: hash(raw),
     };
   };
+  // Each followed file's hash, by `on:path`.
   const known = new Map();
-  ipcMain.handle(CHANNELS.readEditorFile, (_event, path, large) => {
+  ipcMain.handle(CHANNELS.readEditorFile, (_event, file, large) => {
     // A file named `*.asked` is past the large-file confirmation limit, as
     // main says of a file over 10 MB on another machine (`files.ts`).
-    if (path.endsWith(".asked") && large !== true)
+    if (file.path.endsWith(".asked") && large !== true)
       return { kind: "large", bytes: 12 * 1024 * 1024 };
-    const now = read(workPath(path));
-    known.set(path, now.kind === "text" ? now.hash : null);
+    const now = read(filePath(file));
+    known.set(fileKey(file), now.kind === "text" ? now.hash : null);
     return now;
   });
+  ipcMain.handle(CHANNELS.getEditorContainer, () => CONTAINER_NAME);
   ipcMain.handle(CHANNELS.writeEditorFile, async (_event, request) => {
     if (writeDelay > 0) await new Promise((r) => setTimeout(r, writeDelay));
-    const now = read(request.path);
+    const path = filePath(request.file);
+    const now = read(path);
     const was = now.kind === "text" ? now.hash : null;
     if (!request.force && was !== request.hash) return { kind: "changed" };
     const full = (request.bom ? "\uFEFF" : "") + request.text;
-    writeFileSync(request.path, full);
-    known.set(request.path, hash(full));
+    writeFileSync(path, full);
+    known.set(fileKey(request.file), hash(full));
     return {
       kind: "written",
       hash: hash(full),
@@ -408,8 +411,8 @@ function answerTheEditorPage() {
     };
   });
   let followed = [];
-  ipcMain.on(CHANNELS.watchEditorFiles, (event, paths) => {
-    followed = paths;
+  ipcMain.on(CHANNELS.watchEditorFiles, (event, files) => {
+    followed = files;
     fileEvents = event.sender;
   });
   ipcMain.on(CHANNELS.editorModified, (_event, names) => {
@@ -500,12 +503,12 @@ function answerTheEditorPage() {
   }, 100).unref();
   setInterval(() => {
     if (fileEvents === undefined || fileEvents.isDestroyed()) return;
-    for (const path of followed) {
-      const now = read(workPath(path));
+    for (const file of followed) {
+      const now = read(filePath(file));
       const h = now.kind === "text" ? now.hash : null;
-      if (known.has(path) && known.get(path) === h) continue;
-      known.set(path, h);
-      fileEvents.send(CHANNELS.editorFileChanged, { path, read: now });
+      if (known.has(fileKey(file)) && known.get(fileKey(file)) === h) continue;
+      known.set(fileKey(file), h);
+      fileEvents.send(CHANNELS.editorFileChanged, { file, read: now });
     }
   }, 100).unref();
 }
@@ -516,6 +519,13 @@ const workPath = (path) =>
   path.startsWith("/work/") && existsSync(join(WORK, path.slice(6)))
     ? join(WORK, path.slice(6))
     : path;
+// The attached container (CW6): its files are `CONTAINER`'s, by their path
+// in it (`container:/usr/lib/x.rs` is `CONTAINER/usr/lib/x.rs`).
+const CONTAINER = join(scratch, "container");
+const CONTAINER_NAME = "api";
+const filePath = (file) =>
+  file.on === "toolchain" ? join(CONTAINER, file.path) : workPath(file.path);
+const fileKey = (file) => `${file.on}:${file.path}`;
 function workFiles(dir = WORK) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -1526,6 +1536,50 @@ async function main() {
       () => existsSync(path) && readFileSync(path, "utf8") === "ne\ntwo\n",
     );
     assert.equal(await probe("outsideChanges()"), 0);
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
+  await test("a container file (CW6): :e container:/…, read, marked, followed and written in the container", async () => {
+    const inside = join(CONTAINER, "etc/hosts");
+    mkdirSync(join(CONTAINER, "etc"), { recursive: true });
+    writeFileSync(inside, "127.0.0.1 localhost\n");
+    // The machine's /etc/hosts is not it: nothing of it is read here.
+    const value = () => probe("value()");
+    const message = () => probe("message()");
+    await probe(`ex("tabe container:/etc/hosts")`);
+    await until(
+      "the container file's text",
+      async () => (await value()) === "127.0.0.1 localhost\n",
+    );
+    await until("the marks", async () =>
+      (await page(
+        `document.querySelector(".devhub-editor-statusbar-name")?.textContent`,
+      ))?.startsWith("api:/etc/hosts"),
+    );
+    const tab = await page(
+      `[...document.querySelectorAll(".devhub-editor-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
+    );
+    assert.match(tab, /hosts\[container\]/u);
+    assert.match(
+      await page(
+        `document.querySelector(".devhub-editor-statusbar-name").textContent`,
+      ),
+      /Container/u,
+    );
+    // Changed in the container: reloaded, as a machine file is.
+    writeFileSync(inside, "127.0.0.1 localhost api\n");
+    await until(
+      "the reload",
+      async () => (await value()) === "127.0.0.1 localhost api\n",
+    );
+    await probe(`key("x")`);
+    await probe(`ex("w")`);
+    await until(
+      "the write in the container",
+      () => readFileSync(inside, "utf8") === "27.0.0.1 localhost api\n",
+    );
+    assert.match(await message(), /^"container:\/etc\/hosts" 1L, 23B written$/u);
+    await probe(`ex("tabclose")`);
     assert.deepEqual(await probe("errors()"), []);
   });
 

@@ -69,20 +69,22 @@ const api: EditorBridge = {
 		ipcRenderer.invoke(
 			CHANNELS.openContainerTerminal,
 		) as Promise<OpenTerminalOutcomeWire>,
-	readEditorFile: (path, large, atMost) =>
+	readEditorFile: (file, large, atMost) =>
 		ipcRenderer.invoke(
 			CHANNELS.readEditorFile,
-			path,
+			file,
 			large === true,
 			atMost,
 		) as Promise<EditorFileReadWire>,
+	getEditorContainer: () =>
+		ipcRenderer.invoke(CHANNELS.getEditorContainer) as Promise<string | null>,
 	writeEditorFile: (request) =>
 		ipcRenderer.invoke(
 			CHANNELS.writeEditorFile,
 			request,
 		) as Promise<EditorFileWrittenWire>,
-	watchEditorFiles: (paths) => {
-		ipcRenderer.send(CHANNELS.watchEditorFiles, paths);
+	watchEditorFiles: (files) => {
+		ipcRenderer.send(CHANNELS.watchEditorFiles, files);
 	},
 	onEditorFileChanged: (listener) => {
 		const handler = (_event: unknown, change: EditorFileChangeWire) => {

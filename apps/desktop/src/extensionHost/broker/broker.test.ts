@@ -21,6 +21,7 @@ import {
   parseManifest,
   type ExtensionManifest,
 } from "../../ipc/extensionManifest.js";
+import { localChannels } from "../host.js";
 import { Broker } from "./broker.js";
 import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
 
@@ -1367,6 +1368,144 @@ describe("a part's own servers (decision 14)", () => {
         send: [],
         receive: [],
       });
+  });
+});
+
+describe("a ui part's own servers (LS14)", () => {
+  it("reaches the UI host's own server over its in-process port, and hears it back", async () => {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "ghost",
+        title: "Ghost",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { part: "ui", palette: [] },
+        parts: {
+          ui: {
+            main: "dist/ui.js",
+            capabilities: ["languages"],
+            servers: [{ id: "ghost", command: ["ghost"], languages: ["*"] }],
+          },
+          machine: {
+            main: "dist/machine.js",
+            capabilities: [],
+            servers: [{ id: "ra", command: ["ra"], languages: ["rust"] }],
+          },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    const broker = new Broker({ now: () => 0, log: () => undefined });
+    const [mainEnd, brokerMain] = pair();
+    const main = new RpcPeer(mainEnd, { name: "broker", anomaly });
+    let ui: RpcPeer | undefined;
+    const events: unknown[] = [];
+    main.handle("part/runUi", () => {
+      const [partEnd, brokerEnd] = pair();
+      ui = new RpcPeer(partEnd, { name: "broker", anomaly });
+      ui.handle("part/activate", () => null);
+      ui.handle("part/event", (event): JsonValue => {
+        events.push(event);
+        return { answered: event.args[0] ?? null };
+      });
+      broker.attachUiPart(
+        new RpcPeer(brokerEnd, { name: "ui part", anomaly }),
+        "me/ghost",
+      );
+      return null;
+    });
+    broker.attachMain(new RpcPeer(brokerMain, { name: "main", anomaly }));
+    main.notify("broker/configure", {
+      extensions: [
+        extension({
+          repository: "me/ghost",
+          manifest: parsed.manifest,
+          bundled: true,
+        }),
+      ],
+    });
+    const call = (member: string, args: JsonValue[], subscription?: string) =>
+      (ui as RpcPeer).request(
+        "ext/call",
+        {
+          extension: "me/ghost",
+          role: "ui",
+          member,
+          args,
+          ...(subscription === undefined ? {} : { subscription }),
+        },
+        1000,
+      );
+    const [pageEnd, brokerPage] = pair();
+    broker.attachPage(new RpcPeer(brokerPage, { name: "page", anomaly }), "w1");
+    await new RpcPeer(pageEnd, { name: "broker", anomaly }).request(
+      "ext/activate",
+      { event: "command" },
+    );
+    await expect.poll(() => ui).toBeDefined();
+    // No UI host LSP client yet: said, not hung.
+    await expect(
+      call("languages.sendRequest", ["ghost", "signIn", {}]),
+    ).rejects.toThrow("the UI host's language servers are not reachable");
+
+    const [lspEnd, brokerLsp] = localChannels();
+    const lsp = new RpcPeer(lspEnd, { name: "broker", anomaly });
+    broker.attachUiServers(
+      new RpcPeer(brokerLsp, { name: "the UI host's servers", anomaly }),
+    );
+    const sent: unknown[] = [];
+    lsp.handle("lsp/part/request", (message) => {
+      sent.push(message);
+      return { userCode: "ABCD" };
+    });
+    const hooks: unknown[] = [];
+    lsp.on("lsp/part/hooks", (set) => hooks.push(set));
+    await expect(
+      call("languages.sendRequest", ["ghost", "signIn", {}]),
+    ).resolves.toEqual({ userCode: "ABCD" });
+    expect(sent).toEqual([
+      { extension: "me/ghost", server: "ghost", method: "signIn", params: {} },
+    ]);
+    // The machine part's server is not the ui part's.
+    await expect(
+      call("languages.sendRequest", ["ra", "x", null]),
+    ).rejects.toThrow("ra is not a server the ui part of ghost declares");
+    await call("languages.onNotification", ["ghost", "didChangeStatus"], "s1");
+    await expect
+      .poll(() => hooks.at(-1))
+      .toEqual({
+        extension: "me/ghost",
+        server: "ghost",
+        notifications: ["didChangeStatus"],
+        requests: [],
+        send: [],
+        receive: [],
+      });
+    lsp.notify("lsp/part/notification", {
+      extension: "me/ghost",
+      server: "ghost",
+      method: "didChangeStatus",
+      params: { kind: "Normal" },
+    });
+    await expect
+      .poll(() => events)
+      .toContainEqual(
+        expect.objectContaining({
+          message: "languages.notification",
+          subscription: "s1",
+          args: [{ kind: "Normal" }],
+        }),
+      );
+    // The UI host's port speaks for no machine part's server.
+    await expect(
+      lsp.request("lsp/part/asked", {
+        extension: "me/ghost",
+        server: "ra",
+        method: "x/ask",
+        params: 1,
+      }),
+    ).rejects.toThrow("which no part it runs declares");
   });
 });
 

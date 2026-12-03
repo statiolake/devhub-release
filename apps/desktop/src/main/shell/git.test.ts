@@ -123,6 +123,32 @@ describe("the worktree for a branch", () => {
 		expect((await stat(path)).isDirectory()).toBe(true);
 	});
 
+	it("is the folder the caller names, exactly, whatever the branch or the Issue says (--worktree-name)", async () => {
+		const path = await ensureWorktree(
+			command,
+			repository,
+			ISSUE_128,
+			"feature/128-tidy",
+			{ folderName: "chosen" },
+		);
+		expect(path).toBe(join(parent, "chosen"));
+		await expect(stat(join(parent, "widget_128"))).rejects.toThrow();
+		// The branch already in another folder: refused, naming where it is.
+		await expect(
+			ensureWorktree(command, repository, ISSUE_128, "feature/128-tidy", {
+				folderName: "other",
+			}),
+		).rejects.toThrow(
+			/feature\/128-tidy is checked out in the worktree .*chosen, not in .*other\. Pass --worktree-name chosen/u,
+		);
+		// The folder taken by another branch: refused, never another name.
+		await expect(
+			ensureWorktree(command, repository, ISSUE_128, "feature/128-else", {
+				folderName: "chosen",
+			}),
+		).rejects.toThrow(/chosen is already the worktree of feature\/128-tidy/u);
+	});
+
 	it("links to its repository by a relative path when this git can", async () => {
 		// A relative link is what lets a dev container that mounts the worktree
 		// and the repository side by side read it (`worktreeMount.ts`); an

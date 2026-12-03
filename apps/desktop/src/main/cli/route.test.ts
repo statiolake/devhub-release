@@ -354,3 +354,60 @@ describe("where a file link in a GUI Agent's conversation opens", () => {
 		).toThrow(/not open/u);
 	});
 });
+
+describe("an open and the Workspace on screen", () => {
+	const alpha = workspace("alpha", "/work/alpha", "local", ["a1"]);
+	const beta = workspace("beta", "/work/beta", "local");
+	const open = [alpha, beta];
+
+	it("from a pane in another Workspace lands in the Workspace on screen", () => {
+		expect(
+			routeOpen("/work/alpha/f.ts", "local", open, "local\talpha\ta1", "beta"),
+		).toEqual({ kind: "workspace", reason: "active", workspace: beta });
+	});
+
+	it("from a pane of the Workspace on screen keeps the rule for its own pane", () => {
+		expect(
+			routeOpen("/work/beta/f.ts", "local", open, "local\talpha\ta1", "alpha"),
+		).toEqual({
+			kind: "workspace",
+			reason: "origin-agent",
+			workspace: alpha,
+			agentId: "a1",
+		});
+	});
+
+	it("from the anchor session's pane still lands in the Workspace on screen", () => {
+		expect(
+			routeOpen(
+				"/elsewhere/f.ts",
+				"local",
+				open,
+				"local\tscratch\tnone",
+				"beta",
+			),
+		).toEqual({ kind: "workspace", reason: "active", workspace: beta });
+	});
+
+	it("never crosses machines: a path on another computer is not the active one's", () => {
+		const remote = workspace("remote", "/srv/app", "ssh:build-host");
+		expect(
+			routeOpen(
+				"/work/alpha/f.ts",
+				"local",
+				[alpha, remote],
+				"local\talpha\tnone",
+				"remote",
+			),
+		).toEqual({ kind: "workspace", reason: "origin", workspace: alpha });
+	});
+
+	it("from outside DevHub (no origin) ignores the Workspace on screen and goes to the containing one", () => {
+		expect(
+			routeOpen("/work/alpha/f.ts", "local", open, undefined, "beta"),
+		).toEqual({ kind: "workspace", reason: "containing", workspace: alpha });
+		expect(
+			routeOpen("/elsewhere/f.ts", "local", open, undefined, "beta"),
+		).toEqual({ kind: "scratch", reason: "no-containing-workspace" });
+	});
+});

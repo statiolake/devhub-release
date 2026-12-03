@@ -26,6 +26,7 @@ import { createRequire, registerHooks } from "node:module";
 import { resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { PartModule } from "../../../../../packages/extension-api/devhub.js";
+import * as stdDocker from "../../../../../packages/extension-api/std/docker/index.js";
 import * as stdExec from "../../../../../packages/extension-api/std/exec/index.js";
 import * as stdLog from "../../../../../packages/extension-api/std/log/index.js";
 import * as stdPages from "../../../../../packages/extension-api/std/pages/index.js";
@@ -47,6 +48,7 @@ import { ipcChannel, PART_CALL_TIMEOUT_MS } from "./processes.js";
 /** The modules a part may import from DevHub, by specifier. */
 export const PROVIDED_MODULES: Readonly<Record<string, object>> = {
   "@devhub/api": api,
+  "@devhub/api/std/docker": stdDocker,
   "@devhub/api/std/exec": stdExec,
   "@devhub/api/std/log": stdLog,
   "@devhub/api/std/pages": stdPages,

@@ -1296,3 +1296,193 @@ describe("the LSP client", () => {
     60_000,
   );
 });
+
+describe("the UI host's servers (LS14)", () => {
+  /** A client as the UI host has it: DevHub's servers, fed by every page, each page's folder asked. */
+  function uiHost(
+    servers: LspServerConfigWire[],
+    folders: Record<string, string>,
+  ) {
+    const logs: string[] = [];
+    const client = new LspClient({
+      configuration: Promise.resolve({ folder: null, servers, mounts: null }),
+      outbound: NEVER_CONGESTED,
+      now: () => 0,
+      env: process.env,
+      log: (level, text) => logs.push(`${level}: ${text}`),
+      folderOf: (workspace) => Promise.resolve(folders[workspace] ?? null),
+    });
+    clients.push(client);
+    const pageOf = (workspace: string) => {
+      const { a, b } = pair();
+      client.attachPage(
+        new RpcPeer(a, { name: "host", anomaly: () => {} }),
+        workspace,
+      );
+      const page = new RpcPeer(b, { name: workspace, anomaly: () => {} });
+      const heard: Heard[] = [];
+      for (const method of ["lsp/serversChanged", "lsp/message"] as const)
+        page.on(method, (params) => heard.push({ method, params }));
+      return { page, heard };
+    };
+    return { client, logs, pageOf };
+  }
+
+  const open = (page: RpcPeer, doc: number, path: string, language: string) =>
+    page.notify("doc/open", {
+      doc,
+      file: { on: "machine", path },
+      language,
+      version: 1,
+      text: "hello\n",
+      eol: "\n",
+    });
+
+  it("runs one server for every page, the paths unchanged, each Workspace's folder told, one document per path", async () => {
+    const dir = scratch();
+    const record = join(dir, "record.jsonl");
+    const local = join(dir, "local");
+    mkdirSync(local);
+    const { pageOf } = uiHost(
+      [
+        fakeConfig(record, {
+          name: "ghost",
+          source: { kind: "part", extension: "o/copilot" },
+          languages: ["*"],
+          rootMarkers: [],
+          settings: {},
+          env: { FAKE_FOLDERS: "1" },
+        }),
+      ],
+      { w1: local, w2: "/home/someone/on-ssh" },
+    );
+    const one = pageOf("w1");
+    const two = pageOf("w2");
+    open(one.page, 1, join(local, "a.py"), "python");
+    await expect
+      .poll(
+        () => recorded(record).some((m) => m.method === "textDocument/didOpen"),
+        SLOW,
+      )
+      .toBe(true);
+    // An SSH Workspace's path, which this machine does not have, as it is.
+    open(two.page, 1, "/home/someone/on-ssh/b.rs", "rust");
+    // The same path from the other Workspace: refused, and said.
+    open(two.page, 2, join(local, "a.py"), "python");
+    await expect
+      .poll(
+        () =>
+          recorded(record).filter(
+            (m) => m.method === "workspace/didChangeWorkspaceFolders",
+          ).length,
+        SLOW,
+      )
+      .toBe(1);
+    await expect
+      .poll(() => two.heard.filter((h) => h.method === "lsp/message"), SLOW)
+      .toHaveLength(1);
+    const messages = recorded(record).filter((m) => m.method !== undefined);
+    expect(messages.filter((m) => m.method === "initialize")).toHaveLength(1);
+    const init = messages.find((m) => m.method === "initialize")!.params;
+    expect(init.rootUri).toBe(pathToUri(local));
+    expect(init.workspaceFolders).toEqual([
+      { uri: pathToUri(local), name: "local" },
+    ]);
+    expect(
+      messages
+        .filter((m) => m.method === "textDocument/didOpen")
+        .map((m) => m.params.textDocument.uri),
+    ).toEqual([
+      pathToUri(join(local, "a.py")),
+      pathToUri("/home/someone/on-ssh/b.rs"),
+    ]);
+    expect(
+      messages.find((m) => m.method === "workspace/didChangeWorkspaceFolders")!
+        .params,
+    ).toEqual({
+      event: {
+        added: [{ uri: pathToUri("/home/someone/on-ssh"), name: "on-ssh" }],
+        removed: [],
+      },
+    });
+    expect(
+      (
+        two.heard.find((h) => h.method === "lsp/message")!.params as {
+          text: string;
+        }
+      ).text,
+    ).toContain("open in another Workspace's Editor too");
+    // The SSH Workspace's page lets go: its folder is removed.
+    two.page.notify("doc/close", { doc: 1 });
+    await expect
+      .poll(
+        () =>
+          recorded(record).filter(
+            (m) => m.method === "workspace/didChangeWorkspaceFolders",
+          ).length,
+        SLOW,
+      )
+      .toBe(2);
+    expect(
+      recorded(record)
+        .filter((m) => m.method === "workspace/didChangeWorkspaceFolders")
+        .at(-1)!.params.event.removed,
+    ).toEqual([{ uri: pathToUri("/home/someone/on-ssh"), name: "on-ssh" }]);
+  }, 30_000);
+
+  it("takes its servers again live: a new one is given the documents already open, a gone one stops", async () => {
+    const dir = scratch();
+    const first = join(dir, "first.jsonl");
+    const late = join(dir, "late.jsonl");
+    const ghost = fakeConfig(first, {
+      name: "ghost",
+      source: { kind: "part", extension: "o/copilot" },
+      languages: ["*"],
+      rootMarkers: [],
+      settings: {},
+    });
+    const { client, pageOf } = uiHost([ghost], { w1: dir });
+    const one = pageOf("w1");
+    open(one.page, 1, join(dir, "a.py"), "python");
+    await expect
+      .poll(
+        () => recorded(first).some((m) => m.method === "textDocument/didOpen"),
+        SLOW,
+      )
+      .toBe(true);
+    const second = fakeConfig(late, {
+      name: "late",
+      source: { kind: "part", extension: "o/other" },
+      languages: ["python"],
+      rootMarkers: [],
+      settings: {},
+    });
+    client.reconfigure([second]);
+    await expect
+      .poll(
+        () =>
+          recorded(late)
+            .filter((m) => m.method === "textDocument/didOpen")
+            .map((m) => m.params.textDocument.uri),
+        SLOW,
+      )
+      .toEqual([pathToUri(join(dir, "a.py"))]);
+    await expect
+      .poll(() => recorded(first).some((m) => m.method === "shutdown"), SLOW)
+      .toBe(true);
+    await expect
+      .poll(
+        () =>
+          one.heard
+            .filter((h) => h.method === "lsp/serversChanged")
+            .map((h) =>
+              (h.params as { servers: { name: string }[] }).servers.map(
+                (s) => s.name,
+              ),
+            )
+            .at(-1),
+        SLOW,
+      )
+      .toEqual(["late"]);
+  }, 30_000);
+});

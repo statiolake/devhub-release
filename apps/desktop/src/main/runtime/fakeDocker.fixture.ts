@@ -1,0 +1,101 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/**
+ * A `docker` that is a script, over a state directory (`container.test.ts`,
+ * the Editor's container files' test): `ps` and `inspect` answer what a test
+ * wrote there, `start` clears a stopped container, and `exec -i [-u <user>]
+ * <id> /bin/sh -c <script>` runs the script on this machine, with the
+ * container's own `$HOME`. What Docker itself says was checked against a live
+ * Engine 29.9.3 and is written into the script's sentences.
+ *
+ * The state directory: `log` (every argv), `ps` (`docker ps`'s rows),
+ * `inspect-<id>.json`, and the markers `down` (no daemon), `stopped-<id>`
+ * and `gone-<id>`.
+ */
+
+/** `docker` on the machine, as a script over a state directory. */
+export function fakeDockerScript(state: string): string {
+	return `#!/bin/sh
+state='${state}'
+printf '%s\\n' "$*" >> "$state/log"
+if [ -f "$state/down" ]; then
+  echo 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory' >&2
+  exit 1
+fi
+command="$1"; shift
+case "$command" in
+  ps) cat "$state/ps" 2>/dev/null; exit 0;;
+  inspect)
+    id="$3"
+    [ -f "$state/inspect-$id.json" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
+    if [ -f "$state/stopped-$id" ]; then running=false; status=exited; else running=true; status=running; fi
+    sed -e "s/__RUNNING__/$running/" -e "s/__STATUS__/$status/" "$state/inspect-$id.json"
+    exit 0;;
+  start) rm -f "$state/stopped-$1"; echo "$1"; exit 0;;
+  exec)
+    user=''
+    while :; do case "$1" in -i) shift;; -u) user="$2"; shift 2;; *) break;; esac; done
+    id="$1"; shift
+    [ ! -f "$state/gone-$id" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
+    [ ! -f "$state/stopped-$id" ] || { echo "Error response from daemon: container $id is not running" >&2; exit 1; }
+    printf '%s\\n' "$user" > "$state/exec-user"
+    mkdir -p "$state/home"
+    HOME="$state/home" SHELL=/bin/sh exec "$@";;
+esac
+echo "fake docker: no $command" >&2
+exit 2
+`;
+}
+
+/** A container the fake `docker` answers for. */
+export interface FakeContainer {
+	readonly id: string;
+	readonly name: string;
+	readonly stopped?: boolean;
+	readonly user?: string;
+	readonly labels?: Record<string, string>;
+	readonly mounts?: readonly {
+		readonly Type: string;
+		readonly Source: string;
+		readonly Destination: string;
+	}[];
+}
+
+/**
+ * Write what the fake `docker` answers: `listed` in `docker ps`, and every
+ * one of `all` to `docker inspect` (a stopped one marked so).
+ */
+export async function fakeContainers(
+	state: string,
+	listed: readonly FakeContainer[],
+	all: readonly FakeContainer[] = listed,
+): Promise<void> {
+	await writeFile(
+		join(state, "ps"),
+		listed
+			.map((each) => `${JSON.stringify({ ID: each.id, Names: each.name })}\n`)
+			.join(""),
+	);
+	for (const each of all) {
+		await writeFile(
+			join(state, `inspect-${each.id}.json`),
+			JSON.stringify([
+				{
+					Id: each.id,
+					Name: `/${each.name}`,
+					State: {
+						Status: "__STATUS__",
+						Running: "__RUNNING__",
+						Paused: false,
+					},
+					Config: { User: each.user ?? "", Labels: each.labels ?? {} },
+					Mounts: each.mounts ?? [],
+				},
+			]).replace(/"__RUNNING__"/gu, "__RUNNING__"),
+		);
+		if (each.stopped === true) {
+			await writeFile(join(state, `stopped-${each.id}`), "");
+		}
+	}
+}

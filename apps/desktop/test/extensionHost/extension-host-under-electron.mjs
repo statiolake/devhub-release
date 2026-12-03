@@ -36,7 +36,14 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -664,6 +671,167 @@ exports.activate = (ctx) => ctx.log.info(
     } finally {
       hosts.dispose();
       meshRunner.dispose();
+    }
+  });
+
+  await test("LS14: a ui part's server in the real UI host, on Electron as Node by ${node}, fed by two Workspaces' pages", async () => {
+    await buildExtensionHost(HOST_DIRECTORY);
+    const local = new LocalRuntime();
+    const record = join(scratch, "ghost.jsonl");
+    const fake = new URL(
+      "../../src/extensionHost/lsp/fixtures/fakeServer.mjs",
+      import.meta.url,
+    ).pathname;
+    const folders = { w1: join(scratch, "one"), w2: "/home/someone/on-ssh" };
+    mkdirSync(folders.w1, { recursive: true });
+    const hosts = new ExtensionHosts({
+      channel: electronChannel,
+      launchUiHost: electronUiHost,
+      extensions: {
+        config: () => ({
+          extensions: [
+            {
+              repository: "me/ghost",
+              manifest: {
+                name: "ghost",
+                title: "Ghost",
+                version: "1.0.0",
+                apiVersion: 1,
+                activation: ["command"],
+                parts: {
+                  ui: {
+                    main: "dist/ui.js",
+                    capabilities: [],
+                    servers: [
+                      {
+                        id: "ghost",
+                        command: ["${node}", fake, record],
+                        languages: ["*"],
+                      },
+                    ],
+                  },
+                },
+                secrets: [],
+                settings: {},
+              },
+              tag: "v1",
+              bundled: true,
+              approved: null,
+              grants: [],
+              directory: scratch,
+              settings: {},
+            },
+          ],
+        }),
+        approve: () => Promise.reject(new Error("bundled")),
+        deliver: () => Promise.reject(new Error("not delivered here")),
+        runUi: () => Promise.reject(new Error("no ui part runs here")),
+        uiHostGone: () => undefined,
+      },
+      places: (workspace) =>
+        Promise.resolve({
+          info: {
+            id: workspace,
+            label: workspace,
+            folder: folders[workspace],
+            machine: { kind: "local" },
+          },
+          machine: local,
+          toolchain: local,
+        }),
+      hostProgram: hostProgramOn(local.id),
+      uiNode: () => local.nodeProgram(),
+      languageServers: () => Promise.resolve([]),
+      now: () => Date.now(),
+      log: (line) => console.log(`# ${line}`),
+    });
+    /** A page that hears what its UI host end says, and complains of nothing. */
+    const ghostPage = () => {
+      const page = testPage();
+      page.heard = [];
+      page.deliver = (end, port) => {
+        if (end.peer.kind !== "ui") return;
+        const rpc = new RpcPeer(channelOfPort(port), {
+          name: "ui",
+          anomaly: () => undefined,
+        });
+        for (const method of [
+          "lsp/serversChanged",
+          "lsp/provides",
+          "lsp/message",
+        ])
+          rpc.on(method, (params) => page.heard.push({ method, params }));
+        page.peers.set("ui", { generation: end.generation, rpc });
+      };
+      return page;
+    };
+    const read = () =>
+      (existsSync(record) ? readFileSync(record, "utf8") : "")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line));
+    try {
+      hosts.sync(["w1", "w2"], new Set(["w1", "w2"]));
+      const one = ghostPage();
+      const two = ghostPage();
+      hosts.attachPage("w1", one);
+      hosts.attachPage("w2", two);
+      await until(
+        "both pages' UI host ends",
+        () => one.peers.has("ui") && two.peers.has("ui"),
+      );
+      const { servers } = await one.peers
+        .get("ui")
+        .rpc.request("lsp/servers", null, 30_000);
+      assert.deepEqual(servers, [
+        { name: "ghost", languages: ["*"], state: "idle" },
+      ]);
+      const open = (page, path) =>
+        page.peers.get("ui").rpc.notify("doc/open", {
+          doc: 1,
+          file: { on: "machine", path },
+          language: "python",
+          version: 1,
+          text: "x = 1\n",
+          eol: "\n",
+        });
+      open(one, join(folders.w1, "a.py"));
+      await until("the server running", () =>
+        one.heard.some(
+          (h) => h.method === "lsp/provides" && h.params.servers.length > 0,
+        ),
+      );
+      open(two, "/home/someone/on-ssh/b.py");
+      await until(
+        "both documents opened in one server",
+        () =>
+          read().filter((m) => m.method === "textDocument/didOpen").length ===
+          2,
+      );
+      const messages = read().filter((m) => m.method !== undefined);
+      assert.equal(messages.filter((m) => m.method === "initialize").length, 1);
+      assert.deepEqual(
+        messages
+          .filter((m) => m.method === "textDocument/didOpen")
+          .map((m) => m.params.textDocument.uri),
+        [
+          `file://${join(folders.w1, "a.py")}`,
+          "file:///home/someone/on-ssh/b.py",
+        ],
+      );
+      // Its workspace folder is the first Workspace's; the fake server does
+      // not take changes, so the second is its next start's.
+      assert.deepEqual(
+        messages.find((m) => m.method === "initialize").params.workspaceFolders,
+        [{ uri: `file://${folders.w1}`, name: "one" }],
+      );
+      const { instances } = await two.peers
+        .get("ui")
+        .rpc.request("lsp/info", null, 30_000);
+      assert.equal(instances.length, 1);
+      assert.equal(instances[0].command[0], process.execPath);
+    } finally {
+      hosts.dispose();
     }
   });
 

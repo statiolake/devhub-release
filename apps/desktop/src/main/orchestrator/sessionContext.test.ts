@@ -216,8 +216,7 @@ describe("the rule table", () => {
 			judge(worker, cmd({ verb: "escalation-withdraw", id: 1 })).refusal,
 		).toMatch(/upkeep/u);
 		expect(
-			judge(worker, cmd({ verb: "task-priority", id: 12, place: { value: 1 } }))
-				.refusal,
+			judge(worker, cmd({ verb: "task-priority", order: [12, 1] })).refusal,
 		).toMatch(/upkeep/u);
 	});
 	it("the gate checker: met or not (pass / wait) only", () => {
@@ -253,10 +252,20 @@ describe("the rule table", () => {
 	});
 	it("the router: anything", () => {
 		expect(
-			judge(
-				{ role: "router" },
-				cmd({ verb: "task-priority", id: 1, place: { before: 2 } }),
-			),
+			judge({ role: "router" }, cmd({ verb: "task-priority", order: [1, 2] })),
 		).toEqual({ also: false });
 	});
+});
+
+it("limits a screening turn to the assigned escalation", () => {
+	const context = { role: "handler", screening: [12] } as const;
+	expect(
+		judge(context, cmd({ verb: "agent-read", agent: "member" })).refusal,
+	).toMatch(/return it to the member/u);
+	expect(
+		judge(context, cmd({ verb: "escalation-show", id: 13 })).refusal,
+	).toBeDefined();
+	expect(
+		judge(context, cmd({ verb: "escalation-show", id: 12 })).refusal,
+	).toBeUndefined();
 });

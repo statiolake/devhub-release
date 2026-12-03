@@ -102,6 +102,28 @@ describe("placing the kept buffers", () => {
     expect(step.session.next.buffer).toBe(6);
   });
 
+  it("a kept container file is that file again, never the machine's of its path (CW6)", () => {
+    let s = emptySession("/work").session;
+    s = must(openPath(s, { path: "/etc/hosts" }));
+    s = must(parseSession(serializeSession(s), "/work"));
+    const kept = file(1, "/etc/hosts", { on: "toolchain" });
+    const { step, placed } = placeHotExit(s, [kept]);
+    const [number] = [...placed.keys()];
+    expect(number).toBe(2);
+    expect(step.session.buffers.get(2)).toMatchObject({
+      path: "/etc/hosts",
+      on: "toolchain",
+      loaded: true,
+    });
+    expect(step.session.buffers.get(1)?.on).toBeUndefined();
+    // Its backup says its side.
+    const entry = step.session.buffers.get(2);
+    if (entry === undefined) throw new Error("not placed");
+    expect(hotExitBackup(entry, ["kept\n"], undefined, at(1, 1))).toMatchObject(
+      { path: "/etc/hosts", on: "toolchain" },
+    );
+  });
+
   it("an empty session (its file lost) takes every kept buffer as new", () => {
     const s = emptySession("/work").session;
     const { step, placed } = placeHotExit(s, [file(7, "/work/a")]);

@@ -13,8 +13,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type {
 	ExtensionHostEndWire,
 	ExtensionHostStateWire,
+	HostConfiguration,
 	UiHostConnect,
 } from "../../ipc/extensionHost.js";
+import type { BrokerExtension } from "../../ipc/extensionBroker.js";
+import { parseManifest } from "../../ipc/extensionManifest.js";
 import type {
 	ByteStream,
 	NodeProgram,
@@ -192,6 +195,7 @@ function setup(
 	options: {
 		inactiveStopMs?: number;
 		speak?: (main: RpcPeer) => void;
+		extensions?: HostsExtensions;
 	} = {},
 ) {
 	let now = 0;
@@ -208,9 +212,15 @@ function setup(
 			uis.push(ui);
 			return ui;
 		},
-		extensions: NO_EXTENSIONS,
+		extensions: options.extensions ?? NO_EXTENSIONS,
 		places: async () => ({ info: TEST_INFO, ...(await places()) }),
 		hostProgram: (place) => Promise.resolve(`/home/${place.id}/host.js`),
+		uiNode: () =>
+			Promise.resolve({
+				kind: "resolved",
+				path: "/app/Electron",
+				environment: { ELECTRON_RUN_AS_NODE: "1" },
+			}),
 		languageServers: () => Promise.resolve([]),
 		now: () => now,
 		log: (line) => log.push(line),
@@ -577,6 +587,98 @@ describe("activity (decision 16)", () => {
 		}
 		await expect.poll(() => failures.length).toBe(1);
 		expect(failures[0]).toContain("restarted as often as the rule allows");
+		hosts.dispose();
+	});
+});
+
+describe("the UI host's servers (LS14)", () => {
+	it("are the ui parts' approved servers, ${node} this Mac's, sent again after an approval and a change", async () => {
+		const machine = new FakePlace("local", "");
+		const manifest = parseManifest(
+			JSON.stringify({
+				name: "ghost",
+				title: "Ghost",
+				version: "1.0.0",
+				apiVersion: 1,
+				activation: ["startup"],
+				parts: {
+					ui: {
+						main: "dist/ui.js",
+						capabilities: ["languages"],
+						servers: [
+							{
+								id: "ghost",
+								command: ["${node}", "${extension}/server/main.js", "--stdio"],
+								languages: ["*"],
+							},
+						],
+					},
+				},
+			}),
+		);
+		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
+		let approved: BrokerExtension["approved"] = null;
+		const ghost = (): BrokerExtension => ({
+			repository: "o/ghost",
+			manifest: manifest.manifest,
+			tag: "v1",
+			bundled: false,
+			approved,
+			grants: [],
+			directory: "/mac/extensions/ghost",
+			settings: {},
+			secrets: {},
+		});
+		const told: unknown[] = [];
+		let configuration: Promise<HostConfiguration> | undefined;
+		let folder: Promise<{ folder: string | null }> | undefined;
+		const { hosts, uis } = setup(
+			() =>
+				Promise.resolve({
+					machine: machine.runtime,
+					toolchain: machine.runtime,
+				}),
+			{
+				extensions: {
+					...NO_EXTENSIONS,
+					config: () => ({ extensions: [ghost()] }),
+					approve: () => {
+						approved = { ui: ["languages", "host.exec"] };
+						return Promise.resolve({ ui: ["languages", "host.exec"] });
+					},
+				},
+				speak: (main) => {
+					main.on("host/servers", ({ servers }) => told.push(servers));
+					configuration = main.request("host/configuration", null);
+					folder = main.request("host/folder", { workspace: "w1" });
+				},
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => configuration).toBeDefined();
+		// Not approved yet: not run.
+		expect((await configuration!).servers).toEqual([]);
+		expect(await folder!).toEqual({ folder: "/work" });
+		hosts.reconfigure();
+		await expect.poll(() => told).toEqual([[]]);
+		await uis[0]!.main!.request("ext/approve", { repository: "o/ghost" });
+		await expect.poll(() => told.length).toBe(2);
+		expect(told[1]).toEqual([
+			{
+				name: "ghost",
+				source: { kind: "part", extension: "o/ghost" },
+				command: [
+					"/app/Electron",
+					"/mac/extensions/ghost/server/main.js",
+					"--stdio",
+				],
+				languages: ["*"],
+				rootMarkers: [],
+				settings: {},
+				initOptions: {},
+				env: { ELECTRON_RUN_AS_NODE: "1" },
+			},
+		]);
 		hosts.dispose();
 	});
 });

@@ -39,15 +39,45 @@ import { failureText } from "../../../model/wire.js";
 import { REAP_EXIT } from "../../terminal/processTree.js";
 
 /**
- * The seconds since `out` or `in.log` last changed, by this machine's clock;
- * nothing when there is no journal. GNU and busybox `stat -c`, BSD's `-f`.
+ * What a DevHub attaching again knows of how long the Agent has sat, by this
+ * machine's clock: on the first line, the seconds since `out` or `in.log`
+ * last changed; on a second, when DevHub left one, the `idle` record's
+ * journal offset and the seconds since the time it names. Nothing when there
+ * is no journal. GNU and busybox `stat -c`, BSD's `-f`.
  */
-const JOURNAL_AGE_SCRIPT = `[ -f "$1/out" ] || exit 0
+const LAST_ACTIVITY_SCRIPT = `[ -f "$1/out" ] || exit 0
 m() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+n=$(date +%s) || exit 1
 a=$(m "$1/out") || exit 1
 if [ -f "$1/in.log" ]; then b=$(m "$1/in.log") || exit 1; [ "$b" -le "$a" ] || a=$b; fi
-echo $(( $(date +%s) - a ))
+echo $(( n - a ))
+[ -f "$1/idle" ] || exit 0
+read -r o t <"$1/idle" || exit 1
+echo "$o $(( n - t ))"
 `;
+
+/**
+ * DevHub's record that the conversation became idle at journal offset `$2`,
+ * `$3` seconds ago, by this machine's clock: `idle`, replaced whole.
+ */
+const MARK_IDLE_SCRIPT = `t=$(( $(date +%s) - $3 )) || exit 1
+printf '%s %s\\n' "$2" "$t" >"$1/idle.new" || exit 1
+exec mv -f "$1/idle.new" "$1/idle"
+`;
+
+/**
+ * How long a GUI Agent has sat, as its host's files say (`HostLink.lastActivity`).
+ */
+export interface LastActivity {
+	/** Seconds since the journal or the input log last changed. */
+	readonly journalAge: number;
+	/**
+	 * DevHub's own record of when the conversation last became idle
+	 * (`HostLink.markIdle`): at which journal offset, and how many seconds
+	 * ago. Absent when no DevHub left one.
+	 */
+	readonly idle: { readonly offset: number; readonly age: number } | undefined;
+}
 
 /** Why the link to a host could not do what it was asked. */
 export type HostLinkFailureCode =
@@ -492,29 +522,60 @@ export class HostLink {
 	}
 
 	/**
-	 * How long ago, in seconds, the journal or the input log last changed, by
-	 * the host machine's own clock (so a remote host's clock being off does
-	 * not matter); undefined when there is no journal yet. What a DevHub
-	 * attaching again knows of how long the Agent has sat as it finds it.
+	 * How long the Agent has sat as a DevHub attaching again finds it, by the
+	 * host machine's own clock (so a remote host's clock being off does not
+	 * matter); undefined when there is no journal yet.
 	 */
-	async journalAge(): Promise<number | undefined> {
+	async lastActivity(): Promise<LastActivity | undefined> {
 		const result = await this.#read(
-			JOURNAL_AGE_SCRIPT,
+			LAST_ACTIVITY_SCRIPT,
 			[],
 			limits("the journal's age in", this.#directory),
 		);
 		this.#answered(result, "the journal's age");
 		const text = result.stdout.toString("utf8").trim();
 		if (text === "") return undefined;
-		const age = Number(text);
-		if (!Number.isSafeInteger(age)) {
-			throw new HostLinkFailure(
+		const [journal, idle, ...rest] = text.split("\n");
+		const unreadable = () =>
+			new HostLinkFailure(
 				"unreadable",
-				`the journal's age in ${this.#directory}${this.#runtime.where} is not a number of seconds: ${JSON.stringify(text)}`,
+				`the journal's age in ${this.#directory}${this.#runtime.where} is not what DevHub wrote: ${JSON.stringify(text)}`,
 				undefined,
 			);
-		}
-		return Math.max(0, age);
+		const journalAge = Number(journal);
+		if (!Number.isSafeInteger(journalAge) || rest.length > 0)
+			throw unreadable();
+		if (idle === undefined)
+			return { journalAge: Math.max(0, journalAge), idle: undefined };
+		const match = /^(\d+) (-?\d+)$/u.exec(idle);
+		if (match === null) throw unreadable();
+		return {
+			journalAge: Math.max(0, journalAge),
+			idle: {
+				offset: Number(match[1]),
+				age: Math.max(0, Number(match[2])),
+			},
+		};
+	}
+
+	/**
+	 * Record, by the host's clock, that the conversation became idle at journal
+	 * offset `offset`, `agoSeconds` ago: what `lastActivity` gives a DevHub
+	 * attaching again, which neither the CLI's later lines nor DevHub's own
+	 * writes move.
+	 */
+	async markIdle(offset: number, agoSeconds: number): Promise<void> {
+		const result = await this.#read(
+			MARK_IDLE_SCRIPT,
+			[String(offset), String(Math.max(0, Math.round(agoSeconds)))],
+			limits("the idle record in", this.#directory),
+		);
+		if (result.code === 0) return;
+		throw new HostLinkFailure(
+			"write_failed",
+			`DevHub could not record when the Agent became idle in ${this.#directory}${this.#runtime.where}: ${lastLine(result.stderr)}`,
+			undefined,
+		);
 	}
 
 	/** Every line DevHub has written to this host, in order, each with the offset it followed. */

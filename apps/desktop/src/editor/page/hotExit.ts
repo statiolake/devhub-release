@@ -8,8 +8,9 @@
  * this out on the text models.
  *
  * - **Placing** (`placeHotExit`): each kept buffer is the session's buffer
- *   of that number when it is the same buffer (kind and path), else the
- *   session's buffer of its path, else a new one. Every one is loaded,
+ *   of that number when it is the same buffer (kind, path and side: a
+ *   container file's `FileRef` is kept whole, CW6), else the session's
+ *   buffer of that file, else a new one. Every one is loaded,
  *   shown or not, so the next list sent still has it. Nothing kept is ever
  *   dropped here.
  * - **Restoring a file buffer** (`restoreFile`): once the disk has been
@@ -63,6 +64,7 @@ export function placeHotExit(
       const added = addEntry(s, {
         kind: record.kind,
         ...(record.path === undefined ? {} : { path: record.path }),
+        ...(record.on === undefined ? {} : { on: record.on }),
         lastCursor: record.cursor,
       });
       s = added.session;
@@ -88,11 +90,12 @@ function sameBuffer(
   if (
     entry !== undefined &&
     entry.kind === record.kind &&
-    entry.path === record.path
+    entry.path === record.path &&
+    entry.on === record.on
   )
     return entry.number;
   return record.kind === "file" && record.path !== undefined
-    ? bufferForPath(session, record.path)
+    ? bufferForPath(session, record.path, record.on)
     : undefined;
 }
 
@@ -157,6 +160,9 @@ export function hotExitBackup(
     kind: entry.kind,
     ...(entry.kind === "file" && entry.path !== undefined
       ? { path: entry.path }
+      : {}),
+    ...(entry.kind === "file" && entry.on !== undefined
+      ? { on: entry.on }
       : {}),
     chunks,
     base: file?.base ?? null,

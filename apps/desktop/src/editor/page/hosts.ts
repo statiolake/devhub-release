@@ -689,6 +689,13 @@ export class PageHosts {
   }
 
   #wants(connection: Connection, doc: HostDocument): boolean {
+    // A container file (CW6) is the toolchain's alone: a host on the
+    // machine would read its path as the machine's.
+    if (
+      doc.file.on === "toolchain" &&
+      !connection.key.split("+").includes("toolchain")
+    )
+      return false;
     return (connection.servers ?? []).some((server) =>
       takes(server, doc.language),
     );

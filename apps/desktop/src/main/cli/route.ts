@@ -7,6 +7,9 @@
  * different depending on where you happened to click a minute ago. DevHub
  * answers from facts the request carries:
  *
+ * > An open from a pane DevHub owns lands in the Workspace on screen (the
+ * > active one; its own pane's rules apply when that is the pane's Workspace).
+ * > An open from outside DevHub, or whose origin is stale, lands as follows:
  * > An open lands in the workbench the request came from. If the request did
  * > not say, it lands in the Workspace **on the machine the path is on** whose
  * > root contains it; if none does, in Scratch.
@@ -89,6 +92,11 @@ export type OpenReason =
 	 * it has taken away the half of the screen the request came from.
 	 */
 	| "origin-agent"
+	/**
+	 * The request came from a pane DevHub owns, in a Workspace other than the
+	 * one on screen: the open lands in the Workspace the person is looking at.
+	 */
+	| "active"
 	/** No origin, or a stale one; this Workspace's root contains the path. */
 	| "containing"
 	/** No origin, and no open Workspace on that machine contains the path. */
@@ -99,7 +107,7 @@ export type OpenDestination =
 	| {
 			readonly kind: "workspace";
 			readonly workspace: RoutableWorkspace;
-			readonly reason: "origin" | "containing";
+			readonly reason: "origin" | "containing" | "active";
 	  }
 	| {
 			readonly kind: "workspace";
@@ -158,9 +166,25 @@ export function routeOpen(
 	machine: string,
 	workspaces: readonly RoutableWorkspace[],
 	origin?: string,
+	activeWorkspaceId?: string,
 ): OpenDestination {
 	const asked = parseOrigin(origin);
 	if (asked) {
+		// A pane DevHub owns is typed in by someone looking at DevHub, and
+		// what they are looking at is the active Workspace: an open from any
+		// of its panes lands there, even from a pane of another Workspace
+		// running in the background. When the active one is the pane's own,
+		// the rules below answer as before (including beside the Agent). The
+		// machine still has to match, because a path is a path on one
+		// computer.
+		const active = workspaces.find(
+			(workspace) =>
+				workspace.workspaceId === activeWorkspaceId &&
+				workspace.machine === machine,
+		);
+		if (active && active.workspaceId !== asked.workspaceId) {
+			return { kind: "workspace", workspace: active, reason: "active" };
+		}
 		if (asked.workspaceId === SCRATCH_ORIGIN) {
 			return { kind: "scratch", reason: "origin" };
 		}

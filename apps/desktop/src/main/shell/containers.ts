@@ -26,12 +26,14 @@ import {
 	ContainerToolchain,
 	containerFilters,
 	locateContainer,
-	parseContainerList,
-	parseInspectedContainer,
-	PS_FORMAT,
 	type DockerOnMachine,
-	type InspectedContainer,
 } from "../runtime/container.js";
+import {
+	parseInspectedContainer,
+	parsePs,
+	PS_FORMAT,
+	type InspectedContainer,
+} from "../runtime/dockerJson.js";
 import { pathMapFromMounts } from "../runtime/pathMap.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { portFailure, type PortFailure } from "../terminal/ports.js";
@@ -80,9 +82,7 @@ export async function listAttachable(
 ): Promise<ContainerChoice[]> {
 	const listed = await docker.run(["ps", "--no-trunc", "--format", PS_FORMAT]);
 	if (listed.code !== 0) throw dockerFailed(docker, listed);
-	const ids = parseContainerList(listed.stdout.toString("utf8")).map(
-		(row) => row.id,
-	);
+	const ids = parsePs(listed.stdout.toString("utf8")).map((row) => row.id);
 	if (ids.length === 0) return [];
 	const inspected = await inspectAll(docker, ids);
 	const choices = await Promise.all(
@@ -155,7 +155,7 @@ async function namesOnly(
 		PS_FORMAT,
 	]);
 	if (found.code !== 0) throw dockerFailed(docker, found);
-	const only = parseContainerList(found.stdout.toString("utf8"));
+	const only = parsePs(found.stdout.toString("utf8"));
 	return only.length === 1 && only[0]?.id === choice.id;
 }
 

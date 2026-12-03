@@ -43,7 +43,6 @@ import {
 	containerFilters,
 	devContainerMetadata,
 	dockerRefusal,
-	parseContainerList,
 	withRemoteEnv,
 	type ContainerMachine,
 	type ContainerToolchain,
@@ -53,57 +52,15 @@ import { SshRuntime } from "./ssh.js";
 import { testChannel } from "./testPorts.js";
 import { FAKE_SSH } from "./fakeSsh.fixture.js";
 import type { HostTool, ToolDelivery } from "./toolDelivery.js";
+import {
+	fakeContainers,
+	fakeDockerScript,
+	type FakeContainer,
+} from "./fakeDocker.fixture.js";
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
 const OTHER = "c".repeat(64);
-
-/** `docker` on the machine, as a script over a state directory. */
-function fakeDockerScript(state: string): string {
-	return `#!/bin/sh
-state='${state}'
-printf '%s\\n' "$*" >> "$state/log"
-if [ -f "$state/down" ]; then
-  echo 'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory' >&2
-  exit 1
-fi
-command="$1"; shift
-case "$command" in
-  ps) cat "$state/ps" 2>/dev/null; exit 0;;
-  inspect)
-    id="$3"
-    [ -f "$state/inspect-$id.json" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
-    if [ -f "$state/stopped-$id" ]; then running=false; status=exited; else running=true; status=running; fi
-    sed -e "s/__RUNNING__/$running/" -e "s/__STATUS__/$status/" "$state/inspect-$id.json"
-    exit 0;;
-  start) rm -f "$state/stopped-$1"; echo "$1"; exit 0;;
-  exec)
-    user=''
-    while :; do case "$1" in -i) shift;; -u) user="$2"; shift 2;; *) break;; esac; done
-    id="$1"; shift
-    [ ! -f "$state/gone-$id" ] || { echo "Error response from daemon: No such container: $id" >&2; exit 1; }
-    [ ! -f "$state/stopped-$id" ] || { echo "Error response from daemon: container $id is not running" >&2; exit 1; }
-    printf '%s\\n' "$user" > "$state/exec-user"
-    mkdir -p "$state/home"
-    HOME="$state/home" SHELL=/bin/sh exec "$@";;
-esac
-echo "fake docker: no $command" >&2
-exit 2
-`;
-}
-
-interface FakeContainer {
-	readonly id: string;
-	readonly name: string;
-	readonly stopped?: boolean;
-	readonly user?: string;
-	readonly labels?: Record<string, string>;
-	readonly mounts?: readonly {
-		readonly Type: string;
-		readonly Source: string;
-		readonly Destination: string;
-	}[];
-}
 
 let bin: string;
 let sockets: string;
@@ -195,31 +152,7 @@ for (const machineCase of MACHINES) {
 			listed: readonly FakeContainer[],
 			all: readonly FakeContainer[] = listed,
 		): Promise<void> {
-			await writeFile(
-				join(state, "ps"),
-				listed.map((each) => `${each.id}\t${each.name}\n`).join(""),
-			);
-			for (const each of all) {
-				await writeFile(
-					join(state, `inspect-${each.id}.json`),
-					JSON.stringify([
-						{
-							Id: each.id,
-							Name: `/${each.name}`,
-							State: {
-								Status: "__STATUS__",
-								Running: "__RUNNING__",
-								Paused: false,
-							},
-							Config: { User: each.user ?? "", Labels: each.labels ?? {} },
-							Mounts: each.mounts ?? [],
-						},
-					]).replace(/"__RUNNING__"/gu, "__RUNNING__"),
-				);
-				if (each.stopped === true) {
-					await writeFile(join(state, `stopped-${each.id}`), "");
-				}
-			}
+			await fakeContainers(state, listed, all);
 		}
 
 		async function log(): Promise<string> {
@@ -572,13 +505,6 @@ describe("reading what docker says", () => {
 			"--filter",
 			"label=devcontainer.config_file=/f/.devcontainer/devcontainer.json",
 		]);
-	});
-
-	it("reads docker ps's rows and refuses one it cannot", () => {
-		expect(parseContainerList(`${ID}\tapi\n\n`)).toEqual([
-			{ id: ID, name: "api" },
-		]);
-		expect(() => parseContainerList("nonsense")).toThrow(/docker ps/u);
 	});
 
 	it("reads a dev container's user and remoteEnv from its label, later entries winning", () => {

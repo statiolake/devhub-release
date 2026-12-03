@@ -98,10 +98,6 @@ describe("a task's card tree", () => {
 });
 
 describe("card classes, and the task's state from them", () => {
-  const lanes = {
-    blocked: [{ project: "acme/7", status: "Blocked" }],
-    quiet: [{ project: "acme/7", status: "ほぼ完了" }],
-  };
   const card = (over: Partial<CardFacts> & { lane?: string }): CardFacts => ({
     state: "open",
     assignedToMe: true,
@@ -109,36 +105,31 @@ describe("card classes, and the task's state from them", () => {
     ...over,
   });
 
-  it("gives each card exactly one class: closed, blocked, parked, not mine, workable", () => {
-    expect(cardClassOf(card({ state: "merged", lane: "Blocked" }), lanes)).toBe(
+  it("gives each card exactly one class: closed, not mine, workable — a lane alone holds nothing", () => {
+    expect(cardClassOf(card({ state: "merged", lane: "Blocked" }))).toBe(
       "closed",
     );
-    expect(
-      cardClassOf(card({ lane: "Blocked", assignedToMe: false }), lanes),
-    ).toBe("blocked");
-    expect(cardClassOf(card({ lane: "ほぼ完了" }), lanes)).toBe("parked");
-    expect(cardClassOf(card({ assignedToMe: false }), lanes)).toBe("not_mine");
-    expect(cardClassOf(card({}), lanes)).toBe("workable");
-    expect(cardClassOf(undefined, lanes)).toBeUndefined();
+    expect(cardClassOf(card({ lane: "Blocked", assignedToMe: false }))).toBe(
+      "not_mine",
+    );
+    expect(cardClassOf(card({ lane: "ほぼ完了" }))).toBe("workable");
+    expect(cardClassOf(card({}))).toBe("workable");
+    expect(cardClassOf(undefined)).toBeUndefined();
   });
 
-  it("reads every row: blocked, workable, no cards, held", () => {
-    expect(cardsStateOf(["blocked", "closed"])).toEqual({ kind: "blocked" });
-    expect(cardsStateOf(["blocked", "workable"])).toEqual({ kind: "workable" });
-    expect(cardsStateOf(["parked", undefined])).toEqual({ kind: "unknown" });
+  it("reads every row: workable, unknown, no cards, closed, held", () => {
+    expect(cardsStateOf(["not_mine", "workable"])).toEqual({
+      kind: "workable",
+    });
+    expect(cardsStateOf(["not_mine", undefined])).toEqual({ kind: "unknown" });
     expect(cardsStateOf(["workable", undefined])).toEqual({ kind: "workable" });
-    expect(cardsStateOf(["blocked", undefined])).toEqual({ kind: "unknown" });
     expect(cardsStateOf([])).toEqual({ kind: "none" });
-    expect(cardsStateOf(["parked", "not_mine", "closed"])).toEqual({
+    expect(cardsStateOf(["not_mine", "closed"])).toEqual({
       kind: "held",
-      why: ["parked", "not_mine"],
+      why: ["not_mine"],
     });
     // Every card closed is no hold: the task is driven toward Done.
     expect(cardsStateOf(["closed", "closed"])).toEqual({ kind: "closed" });
-    expect(cardsStateOf(["blocked", "parked"])).toEqual({
-      kind: "held",
-      why: ["parked"],
-    });
   });
 
   it("makes a held or blocked task 待機 with its reason, and leaves a task with no cards as it was", () => {

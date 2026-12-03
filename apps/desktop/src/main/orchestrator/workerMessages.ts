@@ -150,6 +150,18 @@ export function taskHandlingMessage(
 	breach?: Breach,
 ): string {
 	const pullRequests = breach?.pullRequests;
+	const workflow = breach?.workflow;
+	if (workflow !== undefined)
+		return spoken(
+			SYSTEM_NOTICE,
+			injected("workflow_handling", {
+				TASK: String(task.id),
+				TITLE: task.title,
+				STATE: workflow.name,
+				INSTRUCTION:
+					workflow.instruction === undefined ? "" : `\n${workflow.instruction}`,
+			}),
+		);
 	if (pullRequests !== undefined) {
 		const actions = [];
 		if (pullRequests.failingChecks.length > 0)
@@ -181,6 +193,13 @@ export function taskHandlingMessage(
 	return spoken(
 		SYSTEM_NOTICE,
 		reason === undefined ? prompt : `${prompt}\n確認された状態: ${reason}`,
+	);
+}
+
+export function workflowCorrectionMessage(id: number, outcome: string): string {
+	return spoken(
+		SYSTEM_NOTICE,
+		injected("workflow_correction", { TASK: String(id), OUTCOME: outcome }),
 	);
 }
 

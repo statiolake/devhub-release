@@ -10,10 +10,12 @@ import {
  * (`docs/orchestrator.md`, "Task states"), said as short as they go:
  * `Needs answer 1  Member: ⟳ 2/2 of 4  Leader: ⟳ 1/3 of 5  Waiting 4`.
  * A queue is what runs of its limit (the spinner turns while something
- * does), `of` what it holds in all, waiting included: the task agents and
- * their queued starts; the orchestrator's handlers and the deliveries
- * waiting for one (not tasks; with `fork_deliveries` off, the tasks in
- * those states, and no limit). 放置 shows only when there is one: it lasts
+ * does), `of` what it holds in all, waiting included: the tasks holding a
+ * run slot, of all 処理中 (a start given past the slots is 処理中 too); the
+ * orchestrator's handlers and the deliveries waiting for one (not tasks;
+ * with `fork_deliveries` off, the 確認中 tasks, and no limit). These two
+ * global counts are the only place the queues show: no task's state says
+ * it waits in one (`docs/orchestrator.md`, "The queue is transparent"). 放置 shows only when there is one: it lasts
  * a moment at most, longer is a DevHub bug. Done tasks are not on the
  * board, so they are not counted.
  *
@@ -26,6 +28,8 @@ type Shown = Exclude<TaskStateKind, "done"> | "gate";
 
 interface Count {
   readonly state: Shown;
+  /** Its key among the counts, when two count one state (a queue's `of`). */
+  readonly key?: string;
   readonly label: string;
   readonly count: number;
   /** `1/5`: the running against the limit. */
@@ -63,13 +67,17 @@ export function summaryGroups(
     count: tally.get(state) ?? 0,
   });
   const run = board.plan.run;
-  const running = of("processing");
+  const processing = of("processing");
+  const slots = run?.running.length ?? processing.count;
   const answer = of("answer");
   const neglected = of("neglected");
   const checks = run?.checks;
-  const checking = checks?.running ?? of("checking").count;
-  const pending = checks?.waiting ?? of("pending").count;
-  const queued = of("queued");
+  // With no handlers' counts (`fork_deliveries` off): the 確認中 tasks, of
+  // which those whose delivery waits (the global count) are waiting.
+  const waitingTasks = run?.pending?.length ?? 0;
+  const checking =
+    checks?.running ?? Math.max(0, of("checking").count - waitingTasks);
+  const pending = checks?.waiting ?? waitingTasks;
   // `2/2` then `of 4`: what runs of its limit, and all the queue holds.
   const queue = (
     run: Omit<Count, "text" | "short" | "spins">,
@@ -82,7 +90,11 @@ export function summaryGroups(
         : `${String(run.count)}/${String(limit)}`;
     return [
       { ...run, text, short: text, spins: run.count > 0 },
-      { ...waiting, short: `of ${String(run.count + waiting.count)}` },
+      {
+        ...waiting,
+        key: `${waiting.state}-of`,
+        short: `of ${String(run.count + waiting.count)}`,
+      },
     ];
   };
   return [
@@ -95,7 +107,11 @@ export function summaryGroups(
       name: "Member",
       who: "Member:",
       title: "The task agents: running of the limit, of all running and queued",
-      counts: queue({ ...running, label: "Running" }, run?.limit, queued),
+      counts: queue(
+        { ...processing, label: "Running", count: slots },
+        run?.limit,
+        { ...processing, count: Math.max(0, processing.count - slots) },
+      ),
     },
     {
       name: "Leader",
@@ -103,7 +119,7 @@ export function summaryGroups(
       title:
         "The orchestrator: handlers running of the limit, of all running and waiting",
       counts: queue({ ...of("checking"), count: checking }, checks?.limit, {
-        ...of("pending"),
+        ...of("checking"),
         count: pending,
       }),
     },
@@ -178,7 +194,7 @@ export function GraphSummary({
             <span className="orchestrator-summary-who">{group.who}</span>
           )}
           {group.counts.map((one, at) => (
-            <Fragment key={one.state}>
+            <Fragment key={one.key ?? one.state}>
               {at > 0 || group.who !== undefined ? " " : null}
               <button
                 type="button"

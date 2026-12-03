@@ -177,8 +177,18 @@ export function subscribeToUnhandled(listener: UnhandledListener): () => void {
   };
 }
 
+const RESIZE_OBSERVER_DEFERRED =
+  "ResizeObserver loop completed with undelivered notifications.";
+
 export function installRootFailureHandler(): void {
   window.addEventListener("error", (event) => {
+    // Chromium's notice that a ResizeObserver delivered some notifications a
+    // frame later, because a callback changed an observed box. It carries no
+    // error object and nothing failed: the layout is right one frame on. The
+    // observers that cause it are fixed where they are; this exact message is
+    // not a failure to draw. Every other error is reported.
+    if (event.error == null && event.message === RESIZE_OBSERVER_DEFERRED)
+      return;
     reportUnhandled(event.error ?? event.message);
   });
   window.addEventListener("unhandledrejection", (event) => {

@@ -49,6 +49,7 @@ function workspace(close: WorkspaceCloseWire) {
     key: "/projects/widget",
     selectedPath: "/projects/widget",
     state: { kind: "available" },
+    pinned: true,
     close,
     // The model says a Workspace whose close is running cannot take a new
     // Agent. The row is given the truthful projection so the test exercises

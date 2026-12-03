@@ -503,6 +503,8 @@ export class AppCoordinator {
   private readonly unfocused = new Set<OperationId>();
   /** Opens the orchestrator's side asked for (`open_folder`'s `managed`). */
   private readonly orchestratorOpens = new Set<OperationId>();
+  /** Opens the person made explicitly (`open_folder`'s `byPerson`). */
+  private readonly personOpens = new Set<OperationId>();
   /**
    * The folder opens asked for with `reason: "explicit"`: the Workspace each
    * selects is a place in Back and Forward's history at once
@@ -747,9 +749,12 @@ export class AppCoordinator {
         if (intent.focus === "none") this.unfocused.add(id);
         else if (intent.reason === "explicit") this.explicitOpens.add(id);
         if (intent.managed === true) this.orchestratorOpens.add(id);
+        if (intent.byPerson === true) this.personOpens.add(id);
         return this.beginWorkspaceResolution(intent.location, id);
       case "new_window": {
         if (intent.path !== undefined) {
+          // A path given to a new window is the person's own open.
+          this.personOpens.add(id);
           return this.beginWorkspaceResolution(
             { kind: "local", path: intent.path },
             id,
@@ -1568,6 +1573,7 @@ export class AppCoordinator {
     this.unfocused.delete(id);
     this.explicitOpens.delete(id);
     this.orchestratorOpens.delete(id);
+    this.personOpens.delete(id);
     this.resolvedProfiles.delete(id);
     this.launchProfiles.delete(id);
     this.replacedByLaunch.delete(id);
@@ -1648,8 +1654,9 @@ export class AppCoordinator {
     // Only a Workspace this open adds is managed: one that was open already
     // stays as it was.
     const managed = this.orchestratorOpens.delete(token.operationId);
+    const byPerson = this.personOpens.delete(token.operationId);
     if (existing) {
-      if (!managed) this.model.pinWorkspace(existing.id);
+      if (byPerson) this.model.pinWorkspace(existing.id);
       const beforeRevision = this.model.snapshot().revision;
       const reason = this.openReason(token.operationId);
       if (!this.unfocused.delete(token.operationId))
@@ -1677,8 +1684,8 @@ export class AppCoordinator {
       AVAILABLE,
     );
     added.setManaged(managed);
-    // Opened by the person: drawn among their rows until it is closed.
-    added.setPinned(!managed);
+    // Opened by the person explicitly: listed among their rows until closed.
+    added.setPinned(byPerson);
     this.model.addWorkspace(added);
     // Opening a folder is choosing it, new or not — the branch above says the
     // same of one that was open already. Nothing else selects it: a workbench

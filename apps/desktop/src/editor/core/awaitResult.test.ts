@@ -7,9 +7,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { editBuffer } from "../session/buffers";
+import { bufferFlags, bufferForPath, editBuffer } from "../session/buffers";
 import { SessionStore } from "../session/host";
 import {
+  bufferName,
   currentBuffer,
   currentWindow,
   emptySession,
@@ -525,16 +526,33 @@ describe("a deferred motion", () => {
     expect(currentBuffer(s2.state).path).toBe("/work/src/c.ts");
   });
 
-  it("says a container file cannot be opened yet", async () => {
+  it("opens a definition outside every mount as a marked container file (CW6)", async () => {
     const s = store();
     const { v, server } = waitingVim("a|b", s);
     v.keys("gd");
     await server.last<JumpLocation>().answer({
-      file: { on: "toolchain", path: "/usr/lib/x.rs" },
-      pos: { lineNumber: 1, column: 1 },
+      file: { on: "toolchain", path: "/usr/lib/rustlib/src/lib.rs" },
+      pos: { lineNumber: 4, column: 3 },
     });
-    expect(said(v)).toBe("E: cannot open a container file yet: /usr/lib/x.rs");
-    expect(currentBuffer(s.state).number).toBe(1);
+    expect(said(v)).toBeUndefined();
+    const opened = currentBuffer(s.state);
+    expect(opened).toMatchObject({
+      kind: "file",
+      on: "toolchain",
+      path: "/usr/lib/rustlib/src/lib.rs",
+    });
+    expect(bufferName(s.state, opened)).toBe(
+      "container:/usr/lib/rustlib/src/lib.rs",
+    );
+    expect(bufferFlags(s.state, opened)).toBe(" %a  c");
+    expect(
+      currentWindow(s.state).cursorsByBuffer.get(opened.number)?.cursors[0]
+        .head,
+    ).toEqual({ lineNumber: 4, column: 3 });
+    // The machine's file of the same path is another buffer.
+    expect(bufferForPath(s.state, "/usr/lib/rustlib/src/lib.rs")).toBe(
+      undefined,
+    );
   });
 
   it("is a text search after an operator (its own answer); no defer there", () => {

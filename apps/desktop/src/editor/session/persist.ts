@@ -28,12 +28,18 @@ import {
   type WindowId,
 } from "./model";
 
-const VERSION = 1;
+/**
+ * 2: a container file's buffer says so (`on`, CW6). A version-1 session is
+ * read (it has none); an older DevHub starts afresh from a version-2 one
+ * rather than open a container's path on the machine.
+ */
+const VERSION = 2;
 
 interface StoredBuffer {
   readonly number: number;
   readonly kind: BufferEntry["kind"];
   readonly path?: string;
+  readonly on?: "toolchain";
   readonly listed: boolean;
   readonly lastCursor?: Pos;
   readonly list?: ListContent;
@@ -64,6 +70,7 @@ export function serializeSession(session: Session): string {
       number: b.number,
       kind: b.kind,
       ...(b.path !== undefined ? { path: b.path } : {}),
+      ...(b.on !== undefined ? { on: b.on } : {}),
       listed: b.listed,
       ...(b.lastCursor ? { lastCursor: b.lastCursor } : {}),
       ...(b.list ? { list: b.list } : {}),
@@ -196,7 +203,8 @@ export function parseSession(raw: string | undefined, root: string): Step {
     parsed = undefined;
   }
   const fresh = (after?: Session["next"]) => emptySession(root, after);
-  if (!isObject(parsed) || parsed.version !== VERSION) return fresh();
+  if (!isObject(parsed) || (parsed.version !== VERSION && parsed.version !== 1))
+    return fresh();
   const n = parsed.next;
   if (
     !isObject(n) ||
@@ -228,11 +236,14 @@ export function parseSession(raw: string | undefined, root: string): Step {
     ) {
       continue;
     }
+    if (b.on !== undefined && (b.on !== "toolchain" || kind !== "file"))
+      continue;
     const lastCursor = asPos(b.lastCursor);
     buffers.set(b.number, {
       number: b.number,
       kind,
       ...(typeof b.path === "string" ? { path: b.path } : {}),
+      ...(b.on === "toolchain" ? { on: "toolchain" as const } : {}),
       listed: b.listed !== false,
       loaded: false,
       modified: false,

@@ -25,6 +25,7 @@ import {
   viewModel,
   viewOptions,
 } from "./viewParts";
+import { layoutOnResize } from "../layoutOnResize";
 
 export default function CodeView({
   page,
@@ -73,9 +74,11 @@ export default function CodeView({
       sides: [{ editor: made }],
       selectedText: () => selected(made),
     });
+    const unlayout = layoutOnResize(made, host.current);
     setEditor(made);
     setKeys(viewKeys);
     return () => {
+      unlayout();
       viewKeys.dispose();
       setKeys(undefined);
       hover.dispose();

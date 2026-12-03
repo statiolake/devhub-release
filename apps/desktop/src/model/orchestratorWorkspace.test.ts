@@ -149,6 +149,8 @@ describe("a Workspace the person opened", () => {
   it("stays among the person's rows when it is managed, and under the Orchestrator row too", () => {
     const model = withRootOpen();
     model.setOrchestratorRoot(ROOT);
+    // Opened by the orchestrator: not the person's.
+    model.workspace(WS_APP)?.setPinned(false);
     model.setWorkspaceManaged(WS_APP, true);
     let sides = sidebarWorkspaces(model.snapshot());
     expect(sides.managed.map((one) => one.id)).toEqual([WS_APP]);

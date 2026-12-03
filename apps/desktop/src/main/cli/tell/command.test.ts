@@ -82,6 +82,25 @@ describe("devhub --tell's arguments", () => {
 		expect(
 			told("workspace", "open", ".", "--worktree", "12-fix-login"),
 		).toEqual({ verb: "workspace-open", path: ".", worktree: "12-fix-login" });
+		expect(
+			told(
+				"workspace",
+				"open",
+				".",
+				"--worktree",
+				"fix-login",
+				"--worktree-name",
+				"app_fix-login",
+			),
+		).toEqual({
+			verb: "workspace-open",
+			path: ".",
+			worktree: "fix-login",
+			worktreeName: "app_fix-login",
+		});
+		expect(refusal("workspace", "open", ".", "--worktree-name", "x")).toBe(
+			"--worktree-name names the folder of --worktree <branch>: give the branch too.",
+		);
 		expect(refusal("workspace", "remove", ".")).toBe(
 			"workspace takes: open, close, status, manage, unmanage.",
 		);
@@ -691,39 +710,18 @@ describe("devhub --tell task", () => {
 		expect(refusal("task", "conflict", "3", "4")).toMatch(
 			/^task takes: new, edit, deadline, after, before, priority, plan, gate, link,/u,
 		);
-		// Priority: a value (negative and fractional too), or next to a task.
-		expect(told("task", "priority", "7", "-2.5")).toEqual({
+		expect(told("task", "priority", "set", "7", "%3")).toEqual({
 			verb: "task-priority",
-			id: 7,
-			place: { value: -2.5 },
+			order: [7, 3],
 		});
-		expect(told("task", "priority", "7", "--before", "3")).toEqual({
-			verb: "task-priority",
-			id: 7,
-			place: { before: 3 },
-		});
-		expect(told("task", "priority", "7", "--after", "task=3")).toEqual({
-			verb: "task-priority",
-			id: 7,
-			place: { after: 3 },
-		});
-		expect(refusal("task", "priority", "7")).toMatch(
-			/^task priority takes <task> <value>/u,
+		expect(refusal("task", "priority", "7", "--before", "3")).toMatch(
+			/priority takes set/u,
 		);
-		expect(refusal("task", "priority", "7", "1", "--before", "3")).toMatch(
-			/^task priority takes/u,
+		expect(refusal("task", "priority", "set", "7", "--after", "3")).toContain(
+			"--after",
 		);
-		expect(refusal("task", "priority", "7", "high")).toMatch(
-			/a priority is a number/u,
-		);
+		expect(refusal("task", "after", "1", "2", "--rev", "4")).toContain("--rev");
 		expect(refusal("task", "order", "7")).toMatch(/^task takes:/u);
-		// A plan edit carries the revision it read.
-		expect(told("task", "after", "1", "2", "--rev", "4")).toMatchObject({
-			rev: 4,
-		});
-		expect(
-			refusal("task", "deadline", "1", "2026-12-01", "--rev", "x"),
-		).toMatch(/--rev is the task's revision/u);
 		// A question names its contact agent; edit changes it, and only it.
 		expect(
 			told(
@@ -792,15 +790,15 @@ describe("devhub --tell task", () => {
 			id: 3,
 			refs: ["t1", "g2"],
 		});
-		expect(told("task", "deps", "set", "%3@2=1,4", "5=")).toEqual({
+		expect(told("task", "deps", "set", "%3=1,4", "5=")).toEqual({
 			verb: "task-deps-set",
 			sets: [
-				{ id: 3, after: [1, 4], rev: 2 },
+				{ id: 3, after: [1, 4] },
 				{ id: 5, after: [] },
 			],
 		});
 		expect(refusal("task", "deps", "set", "3")).toMatch(
-			/task deps set takes <task>\[@<rev>\]=/u,
+			/task deps set takes <task>=/u,
 		);
 		expect(refusal("task", "deps", "set", "3=1", "%3=2")).toMatch(
 			/names %3 twice/u,
@@ -843,10 +841,9 @@ describe("devhub --tell task", () => {
 			id: 3,
 			note: "x",
 		});
-		expect(told("task", "drop", "3", "--rev", "2")).toEqual({
+		expect(told("task", "drop", "3")).toEqual({
 			verb: "task-drop",
 			id: 3,
-			rev: 2,
 		});
 		expect(told("task")).toEqual({ verb: "task-list" });
 		expect(refusal("task", "list", "--all")).toMatch(
@@ -863,6 +860,56 @@ describe("devhub --tell task", () => {
 		expect(refusal("task", "new")).toMatch(/--title is required/u);
 		expect(refusal("task", "link", "3")).toMatch(/<url>/u);
 		expect(refusal("task", "deadline", "3", "soon")).toMatch(/ISO date/u);
+	});
+
+	it("reads agent forward: a member's question onto the board", () => {
+		expect(told("agent", "forward", "a1", "q1", "--note", "n")).toEqual({
+			verb: "agent-forward",
+			agent: "a1",
+			request: "q1",
+			note: "n",
+		});
+	});
+
+	it("reads escalation recheck: one of --still, --changed --body, --gone --reason", () => {
+		expect(told("escalation", "recheck", "4", "--still")).toEqual({
+			verb: "escalation-recheck",
+			id: 4,
+			verdict: "still",
+		});
+		expect(
+			told(
+				"escalation",
+				"recheck",
+				"4",
+				"--changed",
+				"--body",
+				"-",
+				"--title",
+				"T",
+			),
+		).toEqual({
+			verb: "escalation-recheck",
+			id: 4,
+			verdict: "changed",
+			body: "-",
+			title: "T",
+		});
+		expect(
+			told("escalation", "recheck", "4", "--gone", "--reason", "済んだ"),
+		).toEqual({
+			verb: "escalation-recheck",
+			id: 4,
+			verdict: "gone",
+			reason: "済んだ",
+		});
+		expect(refusal("escalation", "recheck", "4")).toMatch(/one of --still/u);
+		expect(refusal("escalation", "recheck", "4", "--changed")).toMatch(
+			/needs --body/u,
+		);
+		expect(refusal("escalation", "recheck", "4", "--gone")).toMatch(
+			/needs --reason/u,
+		);
 	});
 
 	it("reads escalation withdraw and list by task", () => {

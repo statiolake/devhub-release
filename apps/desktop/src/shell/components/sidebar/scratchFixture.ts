@@ -21,6 +21,7 @@ export function scratchWorkspace(
     state: { kind: "available" },
     close: { kind: "idle" },
     canCreateAgent: true,
+    pinned: true,
     agents: [],
     ...overrides,
   } as unknown as WorkspaceSnapshot;

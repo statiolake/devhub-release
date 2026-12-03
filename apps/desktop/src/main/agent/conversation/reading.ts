@@ -15,6 +15,10 @@ import {
 	conversationStatus,
 	contextKey,
 	isMaintenanceTurn,
+	permissionAsk,
+	questionAsk,
+	type PermissionAsk,
+	type QuestionAsk,
 	type ConversationFailureCode,
 	type PromptCache,
 } from "../../../model/conversation.js";
@@ -34,12 +38,19 @@ export interface ConversationObservation {
 	readonly maintenance?: boolean;
 	/** Which context a message sent now lands in (`contextKey`). */
 	readonly contextKey?: string;
+	/** The permission prompt it waits on (`permissionAsk`), if any. */
+	readonly permission?: PermissionAsk;
+	/** The question it asks through its CLI's question tool (`questionAsk`). */
+	readonly question?: QuestionAsk;
 	readonly failure: AgentFailure | undefined;
 	/** Stopped at a usage limit (`limitStop`), with when it resets if the CLI said. */
 	readonly limitStop?: { readonly resetsAt: number | undefined };
 	/** The latest turn was refused for want of API credit (`creditStop`). */
 	readonly creditStop?: true;
 }
+
+/** What an Agent whose idle CLI DevHub stopped says it is doing (`ConversationReading.asleep`). */
+export const ASLEEP = "Asleep";
 
 const FAILURE_CODES: Readonly<
 	Record<ConversationFailureCode, AgentFailureCode>
@@ -95,12 +106,22 @@ export function observeConversation(
 	const { state } = transcript;
 	return {
 		status: conversationStatus(transcript),
-		activity: conversationActivity(transcript),
+		// Asleep, it has nothing going on to say; that it is asleep is the news.
+		activity:
+			reading.asleep === true ? ASLEEP : conversationActivity(transcript),
 		// Upkeep, or the past read again after a restart of DevHub: not work.
 		...(isMaintenanceTurn(transcript) || reading.restoring === true
 			? { maintenance: true }
 			: {}),
 		contextKey: contextKey(transcript),
+		...(() => {
+			const ask = permissionAsk(transcript);
+			return ask === undefined ? {} : { permission: ask };
+		})(),
+		...(() => {
+			const ask = questionAsk(transcript);
+			return ask === undefined ? {} : { question: ask };
+		})(),
 		...(() => {
 			const stop = limitStop(transcript);
 			return stop === undefined

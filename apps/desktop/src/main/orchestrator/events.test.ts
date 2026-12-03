@@ -263,7 +263,7 @@ describe("an event's line", () => {
 		);
 		expect(line).toContain("devhub --tell --json task plan");
 		expect(line).toContain("待機・ブロック中のタスクが上に居座っていないか");
-		expect(line).toContain("--rev");
+		expect(line).not.toContain("--rev");
 		expect(line).toContain(
 			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く",
 		);

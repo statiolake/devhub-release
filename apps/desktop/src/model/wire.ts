@@ -475,7 +475,7 @@ export function drawnWorkspaceOrder(
   repositoryOf: RepositoryOf,
   directOf: DirectOf,
 ): readonly WorkspaceId[] {
-  return sidebarOrder(
+  const listed = sidebarOrder(
     sidebarWorkspaces({
       workspaces: drawnWorkspaces(snapshot, repositoryOf).map((workspace) => ({
         ...workspace,
@@ -488,6 +488,15 @@ export function drawnWorkspaceOrder(
       orchestratorWorkspaceId: snapshot.orchestratorWorkspaceId,
     }),
   ).map((workspace) => workspace.id);
+  // The order names every open Workspace (`AppModel.tabs`): one nobody listed
+  // — the orchestrator opened it by itself — stands last, after the rows.
+  const shown = new Set(listed);
+  return [
+    ...listed,
+    ...drawnWorkspaces(snapshot, repositoryOf)
+      .map((workspace) => workspace.id)
+      .filter((id) => !shown.has(id)),
+  ];
 }
 
 export function snapshotWire(

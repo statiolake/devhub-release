@@ -592,7 +592,11 @@ export interface WorkspaceStateRecord {
    * (`hydrateModel`), so nothing needs migrating.
    */
   managed?: boolean;
-  /** The person opened it (`Workspace.pinned`); absent is not. */
+  /**
+   * The person opened it explicitly (`Workspace.pinned`): the one fact the
+   * Sidebar lists by. A record without it is from before it was kept for
+   * every Workspace: what was not managed was the person's.
+   */
   pinned?: boolean;
   /** Its toolchain's container (`Workspace.container`); absent: none. See version 14. */
   container?: ContainerAttachmentRecord;
@@ -1437,7 +1441,9 @@ export function hydrateModel(
         ),
     );
     workspace.setManaged(record.managed === true);
-    workspace.setPinned(record.pinned === true);
+    // A record from before the fact was kept for every Workspace has none:
+    // what was not managed was the person's.
+    workspace.setPinned(record.pinned ?? record.managed !== true);
     if (record.container !== undefined) {
       const container = record.container;
       workspace.setContainer(
@@ -1658,7 +1664,7 @@ export function stateFromSnapshot(
       repository_id: workspace.repositoryId,
       last_agent_id: workspace.lastAgentId,
       ...(workspace.managed ? { managed: true } : {}),
-      ...(workspace.pinned ? { pinned: true } : {}),
+      pinned: workspace.pinned,
       ...(workspace.container === undefined
         ? {}
         : { container: containerAttachmentRecord(workspace.container) }),

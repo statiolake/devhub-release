@@ -8,7 +8,8 @@
 import type { HostRole, LspServerConfigWire } from "../../ipc/extensionHost.js";
 import type { Config } from "../../model/config.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
-import type { ToolchainRuntime } from "../runtime/runtime.js";
+import type { ServerDeclaration } from "../../ipc/extensionManifest.js";
+import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 
 export function languageServersWire(
 	editor: Config["editor"],
@@ -81,21 +82,111 @@ export async function partServersWire(
 				);
 				continue;
 			}
+			const node = await nodeFor(server.command, () => place.nodeProgram());
+			if (node.kind === "unavailable") {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run${place.where}: its \${node} is not there: ${node.reason}`,
+				);
+				continue;
+			}
 			names.add(server.id);
-			out.push({
-				name: server.id,
-				source: { kind: "part", extension: extension.repository },
-				command: server.command.map((word) =>
+			out.push(
+				serverWire(extension.repository, server, node, (word) =>
 					word
 						.replaceAll("${extension}", directory)
 						.replaceAll("${root}", root),
 				),
-				languages: [...server.languages],
-				rootMarkers: [],
-				settings: {},
-				initOptions: {},
-			});
+			);
 		}
 	}
 	return out;
+}
+
+/**
+ * The servers `ui` parts declare (LS14), for the UI host on this Mac: each
+ * runnable extension's `ui` part, bundled or approved for `ui` (the
+ * approval shows the server as `host.exec` with its command). Its
+ * `command` has `${extension}` (the extension's directory here) and
+ * `${node}` (DevHub's Electron as Node, its environment the server's)
+ * resolved. Such a server serves every Workspace at once, so `${root}`
+ * names nothing: one that uses it is not run, and said; so is a name
+ * already taken.
+ */
+export async function uiServersWire(
+	extensions: BrokerConfig["extensions"],
+	node: () => Promise<NodeProgram>,
+	log: (line: string) => void,
+): Promise<LspServerConfigWire[]> {
+	const names = new Set<string>();
+	const out: LspServerConfigWire[] = [];
+	for (const extension of extensions) {
+		const part = extension.manifest.parts.ui;
+		if (part === undefined || part.servers.length === 0) continue;
+		if (!extension.bundled && extension.approved?.ui === undefined) continue;
+		for (const server of part.servers) {
+			if (server.command.some((word) => word.includes("${root}"))) {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run: a ui part's server serves every Workspace, so \${root} names nothing`,
+				);
+				continue;
+			}
+			if (names.has(server.id)) {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run: another server is named ${server.id}`,
+				);
+				continue;
+			}
+			const program = await nodeFor(server.command, node);
+			if (program.kind === "unavailable") {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run: its \${node} is not there: ${program.reason}`,
+				);
+				continue;
+			}
+			names.add(server.id);
+			out.push(
+				serverWire(extension.repository, server, program, (word) =>
+					word.replaceAll("${extension}", extension.directory),
+				),
+			);
+		}
+	}
+	return out;
+}
+
+/** The Node a command's `${node}` names, asked only when it names one. */
+async function nodeFor(
+	command: readonly string[],
+	node: () => Promise<NodeProgram>,
+): Promise<NodeProgram | { readonly kind: "none" }> {
+	if (!command.some((word) => word.includes("${node}")))
+		return { kind: "none" };
+	return node();
+}
+
+function serverWire(
+	repository: string,
+	server: ServerDeclaration,
+	node: NodeProgram | { readonly kind: "none" },
+	resolve: (word: string) => string,
+): LspServerConfigWire {
+	const resolved = node.kind === "resolved" ? node : undefined;
+	return {
+		name: server.id,
+		source: { kind: "part", extension: repository },
+		command: server.command.map((word) =>
+			resolve(
+				resolved === undefined
+					? word
+					: word.replaceAll("${node}", resolved.path),
+			),
+		),
+		languages: [...server.languages],
+		rootMarkers: [],
+		settings: {},
+		initOptions: {},
+		...(resolved === undefined || Object.keys(resolved.environment).length === 0
+			? {}
+			: { env: { ...resolved.environment } }),
+	};
 }

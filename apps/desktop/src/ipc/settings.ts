@@ -328,18 +328,6 @@ export interface SettingsConfigWire {
 		/** `[orchestrator.github]`. */
 		readonly githubProjects: readonly string[];
 		readonly githubInterval: string;
-		/** `quiet_lanes`: the lanes the person keeps quiet. */
-		readonly githubQuietLanes: readonly {
-			readonly project: string;
-			readonly status: string;
-			readonly option?: string;
-		}[];
-		/** `blocked_lanes`: the lanes a gate may wait in, per board. */
-		readonly githubBlockedLanes: readonly {
-			readonly project: string;
-			readonly status: string;
-			readonly option?: string;
-		}[];
 		/** `[[orchestrator.timers]]`. */
 		readonly timers: readonly {
 			readonly name: string;
@@ -706,23 +694,6 @@ export interface SettingsSocketPreflightWire {
 	readonly unknownSessionCount: number;
 }
 
-/** What the quiet-lane picker offers; `unavailable` says why there is nothing. */
-export type QuietLaneOptionsWire =
-	| {
-			readonly kind: "read";
-			readonly projects: readonly {
-				/** `OWNER/NUMBER`. */
-				readonly project: string;
-				readonly title?: string;
-				/** Undefined: not looked at yet, or no Status field. */
-				readonly lanes?: readonly {
-					readonly id: string;
-					readonly name: string;
-				}[];
-			}[];
-	  }
-	| { readonly kind: "unavailable"; readonly reason: string };
-
 export interface SettingsApi {
 	getSnapshot(): Promise<SettingsSnapshot>;
 	save(request: SettingsSaveRequestWire): Promise<SettingsSnapshot>;
@@ -743,12 +714,6 @@ export interface SettingsApi {
 	close(): Promise<void>;
 	onChanged(listener: (snapshot: SettingsSnapshot) => void): () => void;
 	themes(): Promise<SettingsThemesWire>;
-	/**
-	 * The registered Projects and their lanes (the Status field's options),
-	 * as the orchestrator's GitHub poll last looked at them: what the quiet
-	 * lanes are picked from.
-	 */
-	quietLaneOptions(): Promise<QuietLaneOptionsWire>;
 	/** Theme: Preview… in the main window. */
 	previewThemes(): Promise<void>;
 	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
@@ -774,6 +739,5 @@ export const SETTINGS_CHANNELS = {
 	close: "devhub-settings:close",
 	changed: "devhub-settings:changed",
 	themes: "devhub-settings:themes",
-	quietLaneOptions: "devhub-settings:quiet-lane-options",
 	previewThemes: "devhub-settings:preview-themes",
 } as const;

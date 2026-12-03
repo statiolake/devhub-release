@@ -581,7 +581,7 @@ export class Plan {
       if (cards.unread.length > 0)
         return `%${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
       if (cards.state.kind === "workable")
-        return `%${String(task)} has a workable card (open, assigned to the person, in no blocked or quiet lane): it is driven, not waited on`;
+        return `%${String(task)} has a workable card (open, assigned to the person, and no workflow state holds it): it is driven, not waited on`;
       if (cards.state.kind === "closed")
         return `%${String(task)}'s cards are all closed: it is not blocked — have its completion report raised (escalation new --review)`;
       if (cards.state.kind === "held")

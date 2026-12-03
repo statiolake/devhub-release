@@ -132,7 +132,7 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			expect(text).toContain("計画の見直し ([timer.review_plan]) で問う");
 			for (const words of [
-				"ゲートを付けられるのは、タスクが blocked (レーンセットのカードがすべて blocked_lanes のレーンか closed で、blocked が 1 つ以上) か、カードがないときだけ",
+				'ゲートを付けられるのは、タスクが blocked (Issue のワークフロー工程が work = "waiting" か "deferred") か、カードがないときだけ',
 				"devhub --tell sure <id>",
 			])
 				expect(text).toContain(words);
@@ -168,7 +168,6 @@ describe("the charter, by role", () => {
 				"DevHub が起票するエスカレーション",
 				"前回の処理で何も起動・キューイングされなかった",
 				"DevHub は対応できる担当に直接",
-				"--rev",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({
 					role,
@@ -195,7 +194,7 @@ describe("the charter, by role", () => {
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
 			"**完了報告 (escalation new --review) はそのメンバーが上げる**",
-			"カードが blocked のレーン (blocked_lanes) にある間は作業しない",
+			'Issue のワークフロー工程が待ち (work = "waiting") の間は作業しない',
 			"カードを合うレーンに動かす",
 		])
 			expect({ words, found: text.includes(words) }).toEqual({

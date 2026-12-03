@@ -8,6 +8,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   act,
   cleanup,
@@ -39,6 +40,7 @@ import {
   taskLinkTarget,
 } from "./OrchestratorScreen";
 import { popupOpen } from "../popups";
+import { LAYOUT_DIR, layOut, layoutCommand } from "../styles/layoutPage";
 
 const answerEscalation = vi.fn(() => Promise.resolve());
 /** The files an escalation's thread may draw, by absolute path. */
@@ -306,7 +308,7 @@ describe("the Orchestrator board", () => {
       ),
     ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "保留" }));
-    expect(answerEscalation).toHaveBeenCalledWith(1, "保留");
+    expect(answerEscalation).toHaveBeenCalledWith(1, "保留", "保留");
     await act(async () => {
       await Promise.resolve();
     });
@@ -636,6 +638,56 @@ describe("a question, drawn as the conversation draws a message", () => {
     // A press outside it, with no picture open, still closes it.
     fireEvent.mouseDown(boardSection());
     expect(popover()).toBeNull();
+  });
+
+  it("emphasizes only the node whose popover is open, among escalated ones", () => {
+    motion(true);
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 900,
+        bottom: 700,
+        width: 900,
+        height: 700,
+        toJSON: () => ({}),
+      });
+    try {
+      render(
+        <AgentsValueProvider
+          value={
+            {
+              board: { ...BOARD, answer: [TASK, askingTask(2)] },
+              dispatch: vi.fn().mockResolvedValue(undefined),
+              reportFailure,
+            } as unknown as AgentsValue
+          }
+        >
+          <OrchestratorBoard
+            snapshot={{ workspaces: WORKSPACES } as unknown as AppSnapshot}
+          />
+        </AgentsValueProvider>,
+      );
+      // The bold edge is drawn for `aria-expanded="true"` (orchestrator.css):
+      // an escalated node alone has none.
+      const emphasized = () =>
+        [...document.querySelectorAll("[data-task-id]")]
+          .filter((one) => one.getAttribute("aria-expanded") === "true")
+          .map((one) => one.getAttribute("data-task-id"));
+      expect(document.querySelector('[data-task-id="2"]')).not.toBeNull();
+      expect(emphasized()).toEqual([]);
+      fireEvent.click(document.querySelector('[data-task-id="9"]')!);
+      expect(emphasized()).toEqual(["9"]);
+      fireEvent.click(document.querySelector('[data-task-id="9"]')!);
+      expect(emphasized()).toEqual([]);
+      fireEvent.click(document.querySelector('[data-task-id="2"]')!);
+      expect(emphasized()).toEqual(["2"]);
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it("leaves the answer being typed alone when the board changes under its popover", () => {
@@ -2142,7 +2194,6 @@ describe("going to a Workspace from a task", () => {
     toGraph();
     fireEvent.click(screen.getByRole("button", { name: /%2 リトライ方針/u }));
     const popover = screen.getByRole("dialog");
-    expect(within(popover).getByText("Terminal").tagName).toBe("DT");
     const terminal = within(popover).getByRole("button", {
       name: "Terminal of payments (t)",
     });
@@ -2502,7 +2553,7 @@ describe("the グラフ tab", () => {
     fireEvent.click(count);
     expect(first).toHaveFocus();
     // A zero is focusable and goes nowhere.
-    const none = screen.getByRole("button", { name: "Queued 0" });
+    const none = screen.getByRole("button", { name: "In progress 0" });
     expect(none).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(none);
     expect(first).toHaveFocus();
@@ -2529,8 +2580,9 @@ describe("the グラフ tab", () => {
     ].map((one) => one.textContent);
     expect(groups).toEqual([
       "Needs answer 1",
-      "Member: 0/5 of 0",
-      "Leader: 0 of 1",
+      // The slots and the global count: no task's own state says it waits.
+      "Member:  1/5 of 1",
+      "Leader: 0 of 2",
       "Waiting 1 Gates 1",
     ]);
   });
@@ -2554,7 +2606,7 @@ describe("the グラフ tab", () => {
       screen.getByRole("button", { name: "Checking 1/3" }),
     ).not.toHaveAttribute("aria-disabled");
     expect(
-      screen.getByRole("button", { name: "Pending check 4" }),
+      screen.getByRole("button", { name: "Checking 4" }),
     ).toHaveTextContent("of 5");
   });
 
@@ -2565,7 +2617,7 @@ describe("the グラフ tab", () => {
     expect(
       node(/%1 本番マイグレーションの実行承認: Needs answer/u),
     ).toBeVisible();
-    expect(node(/%2 リトライ方針: Pending check 1/u)).toBeVisible();
+    expect(node(/%2 リトライ方針: Checking/u)).toBeVisible();
     expect(node(/%3 リリース: Waiting、Won't make it/u)).toHaveAttribute(
       "data-risk",
       "late",
@@ -2668,7 +2720,7 @@ describe("the グラフ tab", () => {
             after: [],
             before: ["t3"],
             queue: { position: 2, scheduled: false },
-            place: { kind: "pending", order: 1 },
+            place: { kind: "checking" },
           },
         }),
       ],
@@ -2676,7 +2728,7 @@ describe("the グラフ tab", () => {
     toGraph();
     dispatch.mockClear();
     const node = screen.getByRole("button", {
-      name: /%2 リトライ方針: Pending check 1/u,
+      name: /%2 リトライ方針: Checking/u,
     });
     expect(node).toHaveAttribute("aria-haspopup", "dialog");
     fireEvent.click(node);
@@ -2690,8 +2742,13 @@ describe("the グラフ tab", () => {
     const popover = screen.getByRole("dialog", { name: /%2 リトライ方針/u });
     // A popup: the board's view goes over every view laid over it.
     expect(popupOpen()).toBe(true);
-    expect(popover).toHaveTextContent("Pending check 1");
-    expect(popover).toHaveTextContent("StatePending check 1");
+    // Its state is the head's, said once.
+    expect(
+      popover.querySelector(
+        ".orchestrator-popover-head .orchestrator-node-state",
+      ),
+    ).toHaveTextContent("Checking");
+    expect(popover).not.toHaveTextContent("State");
     // Issues on rows of their own, above the pull requests; the rest chips.
     const lists = within(popover).getAllByRole("list", {
       name: /^(Issues|Pull requests)$/u,
@@ -2892,6 +2949,46 @@ describe("the グラフ tab", () => {
     expect(
       within(task).getByRole("button", { name: /Fix the login race/u }),
     ).toBeVisible();
+  });
+
+  it("shows the workflow step in the popover: its name, and a task in no step as an anomaly", () => {
+    const plan = (workflow: TaskWire["workflow"]): OrchestratorBoardWire => ({
+      ...BOARD,
+      waiting: [
+        taskWire({
+          id: 3,
+          title: "リリース",
+          status: "waiting",
+          plan: { state: "waiting", after: [] },
+          ...(workflow === undefined ? {} : { workflow }),
+        }),
+      ],
+    });
+    const open = (board: OrchestratorBoardWire) => {
+      mount(board);
+      toGraph();
+      fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
+      return screen.getByRole("dialog", { name: /%3 リリース/u });
+    };
+    const matched = open(
+      plan({ project: "acme/1", status: "matched", name: "Review" }),
+    );
+    // In the head, the one place it is said.
+    expect(
+      matched.querySelector(
+        ".orchestrator-popover-head .orchestrator-popover-step",
+      ),
+    ).toHaveTextContent("Step Review acme/1");
+    expect(matched.querySelectorAll(".orchestrator-popover-step")).toHaveLength(
+      1,
+    );
+    expect(matched.querySelector(".orchestrator-step-anomaly")).toBeNull();
+    cleanup();
+    const anomaly = open(plan({ project: "acme/1", status: "unmatched" }));
+    expect(anomaly).toHaveTextContent("Step in no step acme/1");
+    expect(anomaly.querySelector(".orchestrator-step-anomaly")).not.toBeNull();
+    cleanup();
+    expect(open(plan(undefined))).not.toHaveTextContent("Step");
   });
 
   it("falls back to the condition and the link's id when the title is unknown", () => {
@@ -3108,9 +3205,9 @@ describe("the グラフ tab", () => {
     );
     expect(screen.getByRole("dialog")).toBeVisible();
     fireEvent.click(
-      within(popover).getAllByRole("button", {
+      within(popover).getByRole("button", {
         name: /payments-migration/u,
-      })[0]!,
+      }),
     );
     expect(dispatch).toHaveBeenCalledWith({
       type: "select_context",
@@ -3137,10 +3234,10 @@ describe("the グラフ tab", () => {
         name: /%1 本番マイグレーションの実行承認: Needs answer/u,
       }),
     );
-    // The contact's pill, the first: the task's facts below have it too.
-    const pill = within(screen.getByRole("dialog")).getAllByRole("button", {
+    // The contact's pill, once: in the head, as who the question is for.
+    const pill = within(screen.getByRole("dialog")).getByRole("button", {
       name: /payments-migration/u,
-    })[0]!;
+    });
     expect(pill).toHaveTextContent("Stopped · resumable");
     fireEvent.click(pill);
     fireEvent.click(pill);
@@ -3166,10 +3263,10 @@ describe("the グラフ tab", () => {
         name: /%1 本番マイグレーションの実行承認: Needs answer/u,
       }),
     );
-    // The contact's pill, the first: the task's facts below have it too.
-    const pill = within(screen.getByRole("dialog")).getAllByRole("button", {
+    // The contact's pill, once: in the head, as who the question is for.
+    const pill = within(screen.getByRole("dialog")).getByRole("button", {
       name: /payments-migration/u,
-    })[0]!;
+    });
     await act(async () => {
       fireEvent.click(pill);
       await Promise.resolve();
@@ -3288,6 +3385,194 @@ describe("the グラフ tab", () => {
     );
   });
 
+  /** A question of a realistic length on a task with an Issue and PRs. */
+  function richQuestion(): OrchestratorBoardWire {
+    const board = contactPlan({ live: true });
+    const asking = board.answer[0]!;
+    const pull = (number: number) => ({
+      url: `https://github.com/acme/app/pull/${String(number)}`,
+      repo: "acme/app",
+      number,
+      title: `PR ${String(number)}`,
+      state: "open",
+    });
+    return {
+      ...board,
+      answer: [
+        {
+          ...asking,
+          links: [
+            "https://github.com/acme/app/issues/5",
+            "https://example.com/runbook",
+          ],
+          issues: [
+            {
+              url: "https://github.com/acme/app/issues/5",
+              repo: "acme/app",
+              number: 5,
+              title: "移行の Issue",
+              state: "open",
+            },
+          ],
+          pulls: [pull(11), pull(12), pull(13)],
+          escalations: asking.escalations.map((one) => ({
+            ...one,
+            question: {
+              ...one.question,
+              markdown: [
+                "## 背景",
+                "本番の `orders` テーブルに列を追加するマイグレーションを、今夜のメンテナンス枠で実行したい。",
+                "ステージングでは 3 回流して問題なし。所要は約 4 分、その間は書き込みが止まる。",
+                "## 選択肢",
+                "1. 今夜実行する（推奨）",
+                "2. 来週の枠まで待つ",
+                "## 影響",
+                ...Array.from(
+                  { length: 8 },
+                  (_, at) =>
+                    `- 影響 ${String(at + 1)}: 下流の集計ジョブは再実行が必要になる。`,
+                ),
+                "```sql",
+                "ALTER TABLE orders ADD COLUMN settled_at timestamptz;",
+                "```",
+              ].join("\n"),
+            },
+          })),
+          workflow: { project: "acme/1", status: "matched", name: "Review" },
+        },
+      ],
+    } as OrchestratorBoardWire;
+  }
+
+  it("reads a question's popover as one: head, body, answer, then the task's facts — each fact once, nothing scrolled apart", () => {
+    motion(true);
+    mount(richQuestion());
+    toGraph();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /%1 本番マイグレーションの実行承認/u,
+      }),
+    );
+    const popover = screen.getByRole("dialog");
+    // No toggle, and no box scrolled inside it: the popover scrolls as one.
+    expect(popover.querySelector("details")).toBeNull();
+    expect(popover.querySelector(".orchestrator-popover-scroll")).toBeNull();
+    // In the order it is decided in.
+    const head = popover.querySelector(".orchestrator-popover-head")!;
+    const body = within(popover).getByLabelText("!1 body");
+    const answer = within(popover).getByRole("textbox", {
+      name: "Your answer to !1",
+    });
+    const facts = within(popover).getByRole("region", { name: "Task %1" });
+    const order = [head, body, answer, facts];
+    for (const [at, one] of order.slice(1).entries())
+      expect(
+        order[at]!.compareDocumentPosition(one) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    // The head: the task, its Step, the question's kind, title and agent.
+    expect(head).toHaveTextContent("本番マイグレーション");
+    expect(head).toHaveTextContent("Step Review acme/1");
+    expect(head).toHaveTextContent("Question");
+    expect(head).toHaveTextContent("!1");
+    expect(
+      within(head as HTMLElement).getByRole("button", {
+        name: /payments-migration/u,
+      }),
+    ).toBeVisible();
+    // Each fact once: the Issue and the pull requests as the facts' rows,
+    // not chips too; the agent's pill in the head alone; the Step once.
+    expect(
+      within(popover).getAllByRole("list", { name: "Issues" }),
+    ).toHaveLength(1);
+    expect(
+      within(popover).getAllByRole("list", { name: "Pull requests" }),
+    ).toHaveLength(1);
+    expect(
+      within(popover).getAllByRole("button", { name: /payments-migration/u }),
+    ).toHaveLength(1);
+    expect(
+      within(popover).getAllByRole("button", { name: /acme\/app#5|app#5/u }),
+    ).toHaveLength(1);
+    expect(popover.querySelectorAll(".orchestrator-popover-step")).toHaveLength(
+      1,
+    );
+    // A link that is no row is a chip, once.
+    expect(within(popover).getAllByText(/example\.com/u)).toHaveLength(1);
+    // The keys start in the body.
+    expect(body).toHaveFocus();
+  });
+
+  it.skipIf(layoutCommand === undefined)(
+    "lays a question's popover out as one column that scrolls as one, in DevHub's own Electron",
+    async () => {
+      motion(true);
+      mount(richQuestion());
+      toGraph();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /%1 本番マイグレーションの実行承認/u,
+        }),
+      );
+      const popover = screen.getByRole("dialog").cloneNode(true) as HTMLElement;
+      popover.removeAttribute("data-full");
+      popover.setAttribute("data-measure", "");
+      const at = (width: number, height: number, shot: string) => {
+        popover.setAttribute(
+          "style",
+          `left:0;top:0;width:${String(width)}px;max-height:${String(height)}px`,
+        );
+        popover.setAttribute("data-shot", shot);
+        return `<div class="orchestrator-board" style="position:relative;height:${String(height + 20)}px">${popover.outerHTML}</div>`;
+      };
+      const { samples, log } = await layOut(
+        "question-popover",
+        [
+          "shell/styles/tokens.css",
+          "shell/styles/shell.css",
+          "shell/agents/agentsPage.css",
+          "shell/conversation/conversation.css",
+          "shell/agents/orchestrator.css",
+        ],
+        [
+          {
+            name: "question",
+            variants: {
+              roomy: at(600, 440, "roomy"),
+              small: at(320, 260, "small"),
+            },
+          },
+        ],
+        "1",
+        join(LAYOUT_DIR, "question-popover"),
+      );
+      expect(samples, log).toBeDefined();
+      for (const variant of Object.values(samples![0]!.variants)) {
+        // The popover itself scrolls (its question is longer than it)...
+        expect(variant.clipped).toBe(true);
+        // ...and nothing in it scrolls apart from it.
+        expect(variant.innerScrollers).toEqual([]);
+      }
+    },
+    90_000,
+  );
+
+  it("reads a task's popover as the same family: head, then its facts in their section", () => {
+    motion(true);
+    mount(PLAN);
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /%2 リトライ方針/u }));
+    const popover = screen.getByRole("dialog");
+    const head = popover.querySelector(".orchestrator-popover-head")!;
+    const facts = within(popover).getByRole("region", { name: "Task %2" });
+    expect(
+      head.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // No toggle, and no box scrolled inside it.
+    expect(popover.querySelector("details")).toBeNull();
+    expect(popover.querySelector(".orchestrator-popover-scroll")).toBeNull();
+  });
+
   it("answers from the popover, which closes once the answer went", async () => {
     motion(true);
     mount(PLAN);
@@ -3339,7 +3624,7 @@ describe("the グラフ tab", () => {
         risk: "late" as const,
         unplaced: true as const,
         queue: { position: 2, scheduled: false },
-        place: { kind: "queued" as const, order: 2 },
+        place: { kind: "processing" as const },
       },
     };
     mount({ ...PLAN, waiting: [stalled] });
@@ -3348,12 +3633,43 @@ describe("the グラフ tab", () => {
     const chips = [...node.querySelectorAll(".orchestrator-node-flag")].map(
       (one) => one.textContent,
     );
-    // Its state says its number; the deadline's risk stays a flag.
+    // Its state, never a place in a queue; the deadline's risk stays a flag.
     expect(chips).toEqual(["Won't make it", "Unplaced"]);
     expect(node.querySelector(".orchestrator-node-state")).toHaveTextContent(
-      "Queued 2",
+      /^In progress$/u,
     );
-    expect(node).toHaveAccessibleName(/Queued 2、Won't make it、Unplaced/u);
+    expect(node).toHaveAccessibleName(/In progress、Won't make it、Unplaced/u);
+  });
+
+  it("says a start given past the slots as the start it is, never as a place in a queue", () => {
+    const given = {
+      ...PLAN.waiting[0]!,
+      status: "in_progress" as const,
+      plan: {
+        ...PLAN.waiting[0]!.plan,
+        state: "runnable" as const,
+        place: { kind: "processing" as const },
+      },
+      queuedStart: {
+        at: 1,
+        verb: "agent-new" as const,
+        profile: "claude",
+        prompt: "リリースする",
+      },
+    };
+    mount({ ...PLAN, waiting: [], inProgress: [given] });
+    toGraph();
+    fireEvent.click(screen.getByRole("button", { name: /%3 リリース/u }));
+    const popover = screen.getByRole("dialog", { name: /%3 リリース/u });
+    expect(popover).toHaveTextContent(
+      "Startagent new (claude)「リリースする」",
+    );
+    expect(
+      popover.querySelector(
+        ".orchestrator-popover-head .orchestrator-node-state",
+      ),
+    ).toHaveTextContent("In progress");
+    expect(popover).not.toHaveTextContent(/Queued|Waiting:|run slot|Pending/u);
   });
 
   it("stacks the roots top to bottom in the plan order", () => {

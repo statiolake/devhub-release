@@ -308,3 +308,84 @@ describe(":e and :b are jumps", () => {
     ]);
   });
 });
+
+describe("container files (CW6)", () => {
+  /** Buffer 1 as the container file `/etc/hosts`. */
+  const inContainer = () =>
+    store(
+      false,
+      (now) => openPath(now, { path: "/etc/hosts", on: "toolchain" }).session,
+    );
+
+  it(":e container:/… opens one, apart from the machine's file of that path; :sp and :tabe too", () => {
+    const s = store();
+    const v = vim("a|bc", { session: s }).keys(
+      ":e container:/etc/../etc/hosts<CR>",
+    );
+    expect(v.engine.message).toBeUndefined();
+    expect(s.state.buffers.get(2)).toMatchObject({
+      kind: "file",
+      path: "/etc/hosts",
+      on: "toolchain",
+    });
+    v.keys(":e /etc/hosts<CR>");
+    expect(s.state.buffers.get(3)).toMatchObject({ path: "/etc/hosts" });
+    expect(s.state.buffers.get(3)?.on).toBeUndefined();
+    v.keys(":sp container:/etc/hosts<CR>:tabe container:/etc/passwd<CR>");
+    expect(s.state.buffers.size).toBe(4);
+    expect(s.state.buffers.get(4)).toMatchObject({
+      path: "/etc/passwd",
+      on: "toolchain",
+    });
+  });
+
+  it("names it absolute; its own :e and :w are its own, %-expanded too", () => {
+    const s = inContainer();
+    const v = vim("a|bc", { session: s }).keys(":e container:etc/hosts<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: a container file is named by its absolute path: container:etc/hosts",
+    );
+    v.keys(":w<CR>:w %<CR>:e! %<CR>");
+    expect(effects(s)).toEqual([
+      { type: "writeBuffer", buffer: 1, force: false },
+      { type: "writeBuffer", buffer: 1, force: false },
+      { type: "reloadBuffer", buffer: 1 },
+    ]);
+  });
+
+  it("is written whole: :w to a machine file copies it, :r, :sav and a part are refused", () => {
+    const s = inContainer();
+    const v = vim("a\n|b", { session: s }).keys(":w /work/copy<CR>");
+    expect(effects(s)).toEqual([
+      {
+        type: "writeFile",
+        buffer: 1,
+        path: "/work/copy",
+        append: false,
+        force: false,
+        rename: false,
+      },
+    ]);
+    v.keys(":1w! %<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: a container file is written whole, by :w",
+    );
+    v.keys(":r<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: :r takes a file on the machine, not container:/etc/hosts",
+    );
+    v.keys(":r container:/etc/passwd<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: :r takes a file on the machine, not container:/etc/passwd",
+    );
+    v.keys(":sav container:/tmp/x<CR>");
+    expect(v.engine.message?.text).toBe(
+      "E: :sav takes a file on the machine, not container:/tmp/x",
+    );
+    const u = vim("a|bc", { session: store() }).keys(":w container:/x<CR>");
+    expect(u.engine.message?.text).toBe(
+      "E: :w takes a file on the machine, not container:/x",
+    );
+    expect(effects(s)).toHaveLength(1);
+  });
+});

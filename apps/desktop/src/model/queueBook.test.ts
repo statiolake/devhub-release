@@ -24,7 +24,7 @@ function random(seed: number): () => number {
 }
 
 describe("the queue book", () => {
-  it("counts a slot for exactly the 処理中 tasks, whatever else holds (one count, by construction)", () => {
+  it("counts a slot for exactly the tasks at work or admitted, whatever else holds (one count, by construction)", () => {
     const next = random(11);
     for (let round = 0; round < 500; round++) {
       const tasks = Array.from(
@@ -47,7 +47,19 @@ describe("the queue book", () => {
       const processing = [...book.states]
         .filter(([, state]) => state.kind === "processing")
         .map(([id]) => id);
-      expect(book.running).toEqual(processing);
+      expect(book.processing).toEqual(processing);
+      // The slots: exactly the tasks at work or admitted, all 処理中; a
+      // start given past them is 処理中 too, holding none.
+      expect(book.running).toEqual(
+        tasks
+          .filter((one) => !one.done && (one.atWork || one.reserved))
+          .map((one) => one.id),
+      );
+      for (const id of book.running) expect(processing).toContain(id);
+      for (const id of processing)
+        expect(book.running.includes(id) || book.startQueue.includes(id)).toBe(
+          true,
+        );
       // An agent at work on a task awaiting an answer holds a slot too.
       for (const one of tasks)
         if (!one.done && (one.atWork || one.reserved))
@@ -55,11 +67,9 @@ describe("the queue book", () => {
       expect(book.over).toBe(book.running.length > 2);
       // Every open task in exactly one list.
       const lists = [
-        book.running,
+        book.processing,
         book.checking,
         book.answer,
-        book.startQueue.filter((id) => book.states.get(id)?.kind === "queued"),
-        book.pending,
         book.waiting,
         book.neglected,
       ].flat();
@@ -107,7 +117,7 @@ describe("the queue book", () => {
     expect(book.free).toBe(2);
     expect(admitOf(book, 9, false)).toEqual({
       ok: false,
-      why: "not its turn in the run queue: the free slots are for %5, %7 (処理中 0/2)",
+      why: "not its turn in the run queue: the free slots are for %5, %7 (実行枠 0/2)",
     });
   });
 

@@ -123,15 +123,23 @@ export interface TabLineItem {
   /** Some window of the tab page shows a modified buffer. */
   readonly modified: boolean;
   readonly current: boolean;
+  /** Its current window shows a container file (CW6): `[container]`. */
+  readonly container: boolean;
 }
 
 /** The tab strip's tabs, one per tab page (drawn with one tab page too, as VS Code's). */
 export function tabLineItems(session: Session): readonly TabLineItem[] {
   return session.tabPages.map((tab, index) => {
     const windows = windowsOf(tab.layout);
+    const shown = session.buffers.get(windowOf(session, tab.current).buffer);
     return {
       index,
-      label: tabLabel(session, tab),
+      container: shown?.on === "toolchain",
+      // A container file by its path in the container; marked beside it.
+      label:
+        shown?.on === "toolchain" && shown.path !== undefined
+          ? shown.path
+          : tabLabel(session, tab),
       windows: windows.length,
       modified: windows.some(
         (w) => bufferOf(session, windowOf(session, w).buffer).modified,
@@ -151,10 +159,13 @@ export interface WindowState {
 }
 
 export interface StatusLine {
-  /** The buffer's name (`src/a.ts`, `[No Name]`). */
+  /**
+   * The buffer's name (`src/a.ts`, `[No Name]`); a container file's is its
+   * path after the container's name (`api:/usr/lib/x.rs`, CW6).
+   */
   readonly name: string;
   readonly modified: boolean;
-  /** What else is true of it, in words: `Read-only`, `Conflict`. */
+  /** What else is true of it, in words: `Read-only`, `Conflict`, `Container`. */
   readonly flags: readonly string[];
   /** The mode's name (`Normal`, `Insert`, `Visual Line`). */
   readonly mode: string;
@@ -178,14 +189,20 @@ export function statusLine(
   session: Session,
   window: WindowId,
   state: WindowState,
+  /** The attached container's name (`api`), for a container file's marks; `container` until it is known. */
+  container?: string,
 ): StatusLine {
   const entry = bufferOf(session, windowOf(session, window).buffer);
+  const inContainer = entry.on === "toolchain" && entry.path !== undefined;
   const flags = [
     ...(entry.readOnly === true ? ["Read-only"] : []),
     ...(entry.conflict ? ["Conflict"] : []),
+    ...(inContainer ? ["Container"] : []),
   ];
   return {
-    name: bufferName(session, entry),
+    name: inContainer
+      ? `${container ?? "container"}:${entry.path ?? ""}`
+      : bufferName(session, entry),
     modified: entry.modified,
     flags,
     mode: MODE_NAMES[state.mode],

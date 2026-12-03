@@ -83,7 +83,8 @@ any other.
 
 | Entrance                                  | Where it opens                                  |
 | ----------------------------------------- | ----------------------------------------------- |
-| `devhub <file>` on this Mac               | the containing Workspace's Editor, or Scratch's |
+| `devhub <file>` from outside DevHub       | the containing Workspace's Editor, or Scratch's; that Workspace selected |
+| `devhub <file>` from a pane DevHub owns   | the active Workspace's Editor (same machine), else as from outside |
 | `devhub -g <file>:<line>:<col>`           | caret at the position                           |
 | `devhub --wait <file>`                    | a tab page of its own, until the file is closed |
 | `devhub <folder>`                         | the Workspace selected                          |

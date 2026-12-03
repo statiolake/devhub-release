@@ -1010,7 +1010,7 @@ function questionCard(question) {
       submit.textContent = "Sending…";
       error.hidden = true;
       try {
-        await api("/api/orchestrator/escalations/" + question.id + "/answer", { text });
+        await api("/api/orchestrator/escalations/" + question.id + "/answer", { text, choice: mine.option || undefined });
         delete state.answers[question.id];
         state.questionsKey = "";
         say("Answer sent");

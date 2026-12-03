@@ -108,6 +108,7 @@ describe("the tab strip", () => {
         windows: 1,
         modified: false,
         current: true,
+        container: false,
       },
     ]);
   });
@@ -124,6 +125,7 @@ describe("the tab strip", () => {
         windows: 2,
         modified: true,
         current: false,
+        container: false,
       },
       {
         index: 1,
@@ -131,8 +133,37 @@ describe("the tab strip", () => {
         windows: 1,
         modified: false,
         current: true,
+        container: false,
       },
     ]);
+  });
+});
+
+describe("a container file's marks (CW6)", () => {
+  it("is `[container]` in its tab, `api:` before its path and `Container` in the status", () => {
+    const s = openPath(start(), {
+      path: "/usr/lib/rustlib/src/lib.rs",
+      on: "toolchain",
+    }).session;
+    expect(tabLineItems(s)).toEqual([
+      {
+        index: 0,
+        label: "/usr/lib/rustlib/src/lib.rs",
+        windows: 1,
+        modified: false,
+        current: true,
+        container: true,
+      },
+    ]);
+    const state = { mode: "normal", cursors: 1, line: 1, column: 1 } as const;
+    expect(statusLine(s, 1, state, "api")).toMatchObject({
+      name: "api:/usr/lib/rustlib/src/lib.rs",
+      flags: ["Container"],
+    });
+    // Before main has said the container's name.
+    expect(statusLine(s, 1, state).name).toBe(
+      "container:/usr/lib/rustlib/src/lib.rs",
+    );
   });
 });
 

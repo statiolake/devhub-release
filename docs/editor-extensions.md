@@ -631,8 +631,8 @@ awaits it (`DEADLINE_MS.short`) and jumps with one cursor: the jump list,
 and `jumpToBuffer` for another buffer or file. `JumpLocation` (`pending.ts`)
 is `{ pos, file?: { on, path }, buffer? }`, `file` structurally `FileRef`:
 the motion maps X3's `Location` to it (its range's start). A machine path
-opens through `addBuffer`; a container file says `E: cannot open a
-container file yet: <path>` until the container-file buffers exist. With
+opens through `addBuffer`; a container file opens as its own marked buffer
+(`addBuffer(…, "toolchain")`, CW6). With
 several cursors the primary's request is awaited and the others
 cancelled. S2's `gd` and
 `gD` use it when `provides("definition")` / `"declaration"` is true. They
@@ -765,7 +765,7 @@ As built (LS1):
   taken (settings first) is not run, and said in main's log and the
   host's; so is a part whose extension could not be delivered. The host
   waits up to 10 minutes for the answer (a delivery over ssh). The UI host
-  gets none (LS14 gives it its `ui` parts'). Every page message waits for the answer, in order, so
+  gets the `ui` parts' (LS14, "As built (LS14)"). Every page message waits for the answer, in order, so
   `lsp/servers` lists each configured server `idle` before any starts.
 - **Roots.** The nearest ancestor of the file (as the server names it)
   holding a `root_markers` entry, looked for in the host's own file
@@ -824,9 +824,9 @@ As built (LS1):
   error's in the error colour); `$/progress` → `lsp/progress` (the status
   item: `rust-analyzer: Indexing 40%`, until it ends);
   `window/showMessageRequest` → `lsp/ask` (DevHub's quick pick, the
-  actions as rows); `window/showDocument` → `lsp/showDocument` (a machine
-  file opens in the current window at the selection; a container file and
-  a browser URI are refused, said: CW6 and a browser port are later);
+  actions as rows); `window/showDocument` → `lsp/showDocument` (a file
+  opens in the current window at the selection, a container file as one
+  since CW6; a browser URI is refused, said: a browser port is later);
   `workspace/applyEdit` → `lsp/applyEdit`, converted as an answer's edit,
   carried out by the page's edit applier (LS6);
   `workspace/configuration` from `settings` by dotted section;
@@ -879,6 +879,87 @@ As built (LS1):
   tree (a `target/` or `node_modules` included) and can meet the inotify
   limit; a failure is said in the server's log and the watch ends.
 
+**As built (LS14).** A `ui` part's servers, in the UI host on this Mac:
+
+- **Which.** Main's `uiServersWire` (`main/extensionHosts/servers.ts`):
+  each runnable extension's `parts.ui.servers`, bundled or approved for
+  `ui` (the approval shows each as `host.exec` with its command), `source`
+  `part`, no root markers, settings or init options. `${extension}` is the
+  extension's directory here, `${node}` this Mac's Node
+  (`ExtensionHostsPorts.uiNode()`, `localRuntime().nodeProgram()`: the
+  app's Electron, `{ ELECTRON_RUN_AS_NODE: "1" }`); a command using
+  `${root}`, or a name already taken, is not run, and said in main's log
+  and the UI host's. `partServersWire` resolves `${node}` too, with the
+  place's `nodeProgram()`; a Node unavailable there is said and the server
+  not run. `LspServerConfigWire.env` carries the program's environment,
+  set on top of the host's for that server only (the host still deletes
+  `ELECTRON_RUN_AS_NODE` from its own). The UI host's `host/configuration`
+  is `{ folder: null, servers, mounts: null }` (`UI_CONFIGURATION` is
+  gone).
+- **Live.** The UI host lives as long as DevHub, so its servers are not
+  "the next host start's": main sends `host/servers` (main → the UI host)
+  after `reconfigure()` (an install, a change of the extensions) and after
+  each `ext/approve`. `LspClient.reconfigure(servers)`: a server no longer
+  named, or named with another command, is stopped and forgotten
+  (`#retire`); a new one is given every open document of its languages;
+  the pages hear `lsp/serversChanged` and open or close their documents as
+  they do for any host.
+- **DevHub's servers, not a Workspace's.** The UI host's client is given
+  `folderOf` (`LspClientOptions`): its servers are one per name (not per
+  root), fed by every Editor page (`attachPage(rpc, workspace)`), the
+  paths as each page has them (`mounts` `null`: no `PathMap`; an SSH
+  Workspace's paths reach it unchanged though this Mac has no such file).
+  Each page's messages wait, in order, for its Workspace's folder, asked of
+  main (`host/folder { workspace }` → `{ folder }`, the Workspace's on its
+  machine; a failure is said and the folder taken as none). The root is
+  the folder of the first Workspace that gives the server a document;
+  `workspaceFolders` (in `initialize` and `workspace/workspaceFolders`) are
+  the folders of the Workspaces holding one of its documents, in the order
+  they came (`LanguageServer.setFolders`, `folders`). A server that says
+  `workspace.workspaceFolders.changeNotifications` (or registers
+  `workspace/didChangeWorkspaceFolders`) is sent the change; one that does
+  not keeps its `initialize`'s, said in its log, and gets the list at its
+  next start. They do not follow a Workspace's activity (decision 16): they
+  are DevHub's, as a page's `ui` part is, and run on through
+  `broker/suspend`. A server's `window/showMessage` and progress go to the
+  pages holding its documents (every page when it holds none).
+- **One path, one document.** Two Workspaces may hold the same path (two
+  machines, or the same folder twice). A server is sent one `didOpen` per
+  URI: the second page's document is not given to it, and that page is
+  told (`lsp/message`, a warning) and the server's log says so.
+- **A part's messages to them** (decision 14). The broker is in the UI
+  host, so there is no port between it and the UI host's client: `entry.ts`
+  makes an in-process pair (`localChannels()` in `host.ts`: JSON-copied
+  messages a turn later, held until the other end listens),
+  `ExtensionHost.connectBroker` gives one end to `LspClient.attachBroker`
+  and `Broker.attachUiServers` the other to `BrokerLanguages.attachUi`. So
+  `lsp/part/*` is one wire for every host. A `ui` part's `sendRequest`,
+  `sendNotification`, `onRequest`, `onNotification` and `middleware` go
+  there (refused, saying so, when it is not attached); its subscriptions'
+  Workspace is `null`; the UI host's port speaks for `ui` parts' servers
+  alone, and a Workspace's host for its `machine`/`toolchain` parts' alone.
+  A ui part's server, one per name, is never ambiguous.
+- **The page** needs nothing new: X4's `PageHosts` already sends each
+  buffer to every host with a server taking its language, the UI host's
+  included, and merges the UI host's answers last.
+- **Tests.** `lsp/client.test.ts` ("the UI host's servers (LS14)": one fake
+  server fed by two pages, an SSH Workspace's path unchanged, the second
+  Workspace's folder sent as a change and removed when its document
+  closes, the same path from two pages refused and said; servers taken
+  again live, a new one given the open document, a gone one stopped);
+  `broker.test.ts` (a `ui` part's request, subscription and notification
+  over the in-process port; refused before it is attached; a machine
+  part's server not the ui part's); `servers.test.ts` (approved or bundled,
+  `${root}` and a taken name refused); `hosts.test.ts` (the UI host's
+  configuration, `host/folder`, `host/servers` after `reconfigure` and an
+  approval, `${node}` this Mac's); the Electron test (`test/extensionHost`):
+  the real UI host running the fake server by `${node}` on Electron as Node,
+  fed by two Workspaces' pages, one `initialize`, both paths as given.
+- **Left.** A Workspace's folder that changes while its page is attached
+  is not followed (its pages are attached again with a new UI host or
+  page). Copilot's own messages (sign-in, status, `didFocus`) are CP2's,
+  through `ctx.languages`.
+
 **As built (LS3).** The jumps over `LanguageFeatures`:
 
 - `gd` (`definition`) and `gD` (`declaration`) are deferred motions
@@ -896,7 +977,8 @@ As built (LS1):
   something can read them.
 - New: `ChangeContext.jumpTo(JumpLocation)` (a deferred motion's jump, for
   an action's answer) and `core/locations.ts`, which LS5 reuses.
-- A container file (`on: "toolchain"`) is refused, as for a deferred motion.
+- A container file (`on: "toolchain"`) opens as its own marked buffer
+  (CW6), as for a deferred motion.
 
 **As built (LS5).** `grr` and `gO`:
 
@@ -1511,7 +1593,12 @@ Notes on the manifest:
     refused;
   - `servers` per part (`id` unique across parts, `command` argv,
     `languages`); `languages` needs a server; a `ui` part's server counts
-    as `host.exec` (`effectiveCapabilities`);
+    as `host.exec` (`effectiveCapabilities`). In `command`, `${extension}`
+    is the extension's directory in the part's place, `${root}` the
+    Workspace's folder there (not for a `ui` part's server, which serves
+    every Workspace: such a server is not run, and said), and `${node}`
+    the place's Node (`nodeProgram()`; on this Mac DevHub's Electron as
+    Node, its `ELECTRON_RUN_AS_NODE` given to that server alone; LS14);
   - a secret slot names a part that declares `secrets`, and `secrets` needs
     a slot; `settings` are `{ type: string|integer|number|boolean,
     default, description }`;
@@ -1985,6 +2072,47 @@ module's own files, bundled as esbuild does.
   nothing. **For RV1**: a linked worktree's git directory and common
   directory are in the main checkout's `.git`, outside `${root}`; RV1
   grants them with `${git}` in `fs.read` (XT1's manifest, As built).
+- **`std/docker`** (As built, XS3): `std/docker/{index,parse}.ts`. `parse.ts`
+  is **pure** (no imports, no Node or DOM types) and is also main's:
+  `apps/desktop/src/main/runtime/dockerJson.ts` is a symlink to it, because
+  main is emitted with `rootDir: src` and cannot name `packages/` (`tsc` and
+  `tsgo` keep the symlink's path, so `out/` holds a plain copy;
+  `extensionHost/purity.test.ts` lists it as a pure `main/` module).
+  `main/runtime/container.ts`, `pathMap.ts`, `devcontainer.ts` and
+  `shell/containers.ts` import from it: `PS_FORMAT`, `parsePs`,
+  `parseInspectedContainer` (now also `image`, `created`, `ports`),
+  `mountsFromInspect`, `ContainerMount`, `dockerRefusal` (on strings;
+  `container.ts` keeps a wrapper over `ExecResult`'s buffers). **`docker ps`
+  is asked `--format '{{json .}}'`**, one object per line, not the tab
+  format main used before (`--format json` is the same on a new Docker and
+  `{{json .}}` also works on old ones). `parse.ts` also reads `compose ls`
+  (an array), `compose ps` (an array before Compose 2.21, a line each
+  since), `images`, `volume ls`, `network ls` and `system df`; a label list
+  `a=b,c=d` whose values hold commas (Compose's `config_files`) is split at
+  the next `key=`. An answer it cannot read is thrown naming the line.
+  `index.ts` takes `ctx` first and `{ program?, cwd?, env?, signal? }`:
+  `docker(ctx, args)`, `ping`, `ps({ all?, filters? })`, `composePs(project,
+  service?)` (by Compose's labels), `inspect(ids)` (count checked), `logs(id,
+  { tail?, follow?, timestamps? })` (a `LineStream`, **stdout and stderr
+  together**, since Docker writes a container's stderr to its own: it runs
+  docker's resolved path as `/bin/sh -c 'exec "$0" "$@" 2>&1'`, the argv as
+  arguments), `act(start|stop|restart|pause|unpause|kill, ids)`, `remove(ids,
+  { force?, volumes? })`, `composeProjects`, `composeServices`,
+  `composeAct(start|stop|restart, target)`, `composeRebuild(target)` (`up
+  --detach --build`), `composeDown(target, { volumes? })` with `target`
+  `{ project, configFiles?, workingDir?, service? }` (`-p`, `--project-directory`,
+  `-f`: stop, start, restart and down need no files, rebuild does),
+  `images`, `volumes`, `networks`, `diskUsage`, `prune(containers|images|
+  volumes|networks)`. **A failure** Docker words is a `DockerError`
+  (`refusal.kind` `daemon`, `gone`, `stopped`, `paused`; the daemon's message
+  is `Docker is not answering: <Docker's last line>`), a missing program
+  `std/exec`'s `ProgramUnavailable`, anything else an `ExecError`. The hosts
+  provide it (`parts/runner.ts`); a `ui` part has no `std/docker` (it needs
+  Node). Tests: `test/extensionApi/stdDocker.test.ts` against a `docker` that
+  is a script (every call's argv, every parse, a missing daemon, a gone
+  container, a missing docker, a log follow cancelled). **Not checked against
+  a real daemon** (none here): the exact `--format` fields of the Docker
+  versions in use, `compose ps`'s line format across Compose versions.
 - **`std/log`**: `logger(ctx, { level, scope })` with `debug`, `info`,
   `warn`, `error` and `child(scope)` (scopes joined with `/`). A line is
   `<level> [<scope>] <text>` and each detail (an `Error` whole with its
@@ -2332,8 +2460,8 @@ failed), and the time taken.
   is refused naming its row (XT5 commands, XT6 pages, XT10 `ui`/clipboard/
   browser/`workspaces`/terminal, XT11 secrets and storage, XT12 agents,
   links and `editor.open`, XT15 the rest of the Editor, XT14 frames (built, "As built (XT14)"), XT16
-  `attachContainer` (built; the `folder` argument is refused for now), LS14 `languages` for a `ui` part's servers; a
-  `machine` or `toolchain` part's are decision 14's); `host.*` names no row yet. Rows
+  `attachContainer` (built; the `folder` argument is refused for now); `languages`
+  is decision 14's, a `ui` part's servers LS14's (built); `host.*` names no row yet. Rows
   add theirs with `Broker.serve(member, service)` and send events with
   `Broker.publish(member, args, filter)`. Built here: `part.call`,
   `log.*`, `settings.onDidChange` (sent when `broker/configure` changes an
@@ -3960,8 +4088,9 @@ The wire is Microsoft's; everything above it is still DevHub's.
 `ctx.languages` (`languages`) reaches the servers **the calling part's own
 manifest entry declares** (`parts.<role>.servers`, by `id`), in its own
 Workspace, on the host that runs both the part and the server. A `ui`
-part's servers are LS14's (refused naming it); another part's, another
-extension's and the settings' servers are refused.
+part's servers are the UI host's own, DevHub's rather than a Workspace's
+(LS14: the broker reaches them over an in-process port, the same wire);
+another part's, another extension's and the settings' servers are refused.
 
 - **`sendRequest`, `sendNotification`**: a message to the server as given,
   no conversion (paths are the part's place's, which are the server's). The

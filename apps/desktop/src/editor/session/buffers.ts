@@ -35,31 +35,41 @@ import {
 } from "./model";
 import { closeWindow } from "./windows";
 
-/** The buffer of `path`, if the session has one. */
+/**
+ * The buffer of `path`, if the session has one: the machine's file, or
+ * with `on` a container file's (CW6). A machine path and the same path in
+ * the container are two buffers.
+ */
 export function bufferForPath(
   session: Session,
   path: string,
+  on?: "toolchain",
 ): BufferNumber | undefined {
-  const full = normalisePath(session.root, path);
+  const full = normalisePath(on === undefined ? session.root : "/", path);
   for (const entry of session.buffers.values()) {
-    if (entry.kind === "file" && entry.path === full) return entry.number;
+    if (entry.kind === "file" && entry.path === full && entry.on === on)
+      return entry.number;
   }
   return undefined;
 }
 
 /**
- * The buffer of `path`: the one the session has (the same path is always
- * the same buffer), or a new one, listed and not loaded.
+ * The buffer of `path` (with `on`, a container file's): the one the session
+ * has (the same file is always the same buffer), or a new one, listed and
+ * not loaded. A container path is absolute; a machine one may be relative
+ * to the root.
  */
 export function addBuffer(
   session: Session,
   path: string,
+  on?: "toolchain",
 ): { readonly session: Session; readonly buffer: BufferNumber } {
-  const found = bufferForPath(session, path);
+  const found = bufferForPath(session, path, on);
   if (found !== undefined) return { session, buffer: found };
   return addEntry(session, {
     kind: "file",
-    path: normalisePath(session.root, path),
+    path: normalisePath(on === undefined ? session.root : "/", path),
+    ...(on === undefined ? {} : { on }),
   });
 }
 
@@ -225,7 +235,10 @@ export function editAlternate(
 
 // ---- the list ------------------------------------------------------------------------------
 
-/** The five flag columns of one `:ls` line (`:help :ls`): u, %/#, a/h, -, +. */
+/**
+ * The five flag columns of one `:ls` line (`:help :ls`): u, %/#, a/h, -, +;
+ * and a sixth, `c`, for a container file alone (CW6).
+ */
 export function bufferFlags(session: Session, entry: BufferEntry): string {
   const win = currentWindow(session);
   return (
@@ -237,7 +250,8 @@ export function bufferFlags(session: Session, entry: BufferEntry): string {
         : " ") +
     (isShown(session, entry.number) ? "a" : entry.loaded ? "h" : " ") +
     (entry.readOnly === true ? "-" : " ") +
-    (entry.modified ? "+" : " ")
+    (entry.modified ? "+" : " ") +
+    (entry.on === "toolchain" ? "c" : "")
   );
 }
 
@@ -270,6 +284,7 @@ function bufferState(session: Session, entry: BufferEntry): string {
         : undefined,
     entry.modified ? "modified" : undefined,
     entry.readOnly === true ? "read-only" : undefined,
+    entry.on === "toolchain" ? "container" : undefined,
     entry.listed ? undefined : "unlisted",
   ]
     .filter((word) => word !== undefined)
@@ -311,7 +326,7 @@ export function bufferTable(
  * `:ls[!] [flags]`: the buffers in number order, the unlisted ones only
  * with `!`; `flags` keep the buffers that have every one of them (`+`
  * modified, `-` `=` not modifiable, `a` shown, `h` hidden, `u` unlisted,
- * `%` current, `#` alternate).
+ * `%` current, `#` alternate, `c` a container file).
  */
 export function listBuffers(
   session: Session,
@@ -340,6 +355,8 @@ export function listBuffers(
               return b.number === win.buffer;
             case "#":
               return b.number === win.alternate;
+            case "c":
+              return b.on === "toolchain";
             default:
               return true;
           }

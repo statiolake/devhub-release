@@ -7,7 +7,7 @@
  * why nothing did. It goes as a `timer.review_plan` event
  * (`orchestratorService.ts`, `#announceReview`), a fork of its own that
  * holds nothing else back: what it writes is guarded by the tasks'
- * revisions (`--rev`). An agent does not re-plan by itself; this is the
+ * current plan. An agent does not re-plan by itself; this is the
  * one clock of DevHub's own. Counted from the last review — kept in the
  * tasks file across launches — or from the orchestrator's start (its
  * `init` has it read the board). `off`: never. Never while the mode is

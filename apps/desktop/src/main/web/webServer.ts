@@ -34,7 +34,7 @@ import type {
 	TaskWire,
 } from "../../ipc/contract.js";
 import { splitAttachments } from "../../model/escalationAttachments.js";
-import { YES_REPLY } from "../../model/escalations.js";
+import { escalationQuickReplies, YES_REPLY } from "../../model/escalations.js";
 import type { AnswerPart, TellCommand } from "../cli/tell/command.js";
 import { RENEW_WARNING_MS, type WebSessions } from "./webSessions.js";
 import { WEB_APP_CSS, WEB_APP_JS, WEB_INDEX_HTML } from "./webPage.js";
@@ -63,7 +63,7 @@ const MAX_TEXT_CHARS = 20_000;
 export interface WebOrchestrator {
 	/** Absent while DevHub has no Orchestrator yet. */
 	board(): OrchestratorBoardWire | undefined;
-	answer(id: number, markdown: string): Promise<void>;
+	answer(id: number, markdown: string, choice?: string): Promise<void>;
 	/** Where each escalation's pictures are copied: `<root>/<id>/`. */
 	readonly attachmentsRoot: string;
 }
@@ -304,11 +304,7 @@ function escalationRow(escalation: EscalationWire, task: TaskWire): unknown {
 	const { body, attachments } = splitAttachments(escalation.question.markdown);
 	const recommended = escalation.recommendation;
 	const options =
-		escalation.state !== "open"
-			? []
-			: recommended !== undefined && recommended.option === undefined
-				? [YES_REPLY, ...(escalation.question.options ?? [])]
-				: [...(escalation.question.options ?? [])];
+		escalation.state === "open" ? escalationQuickReplies(escalation) : [];
 	return {
 		id: escalation.id,
 		taskId: task.id,
@@ -500,6 +496,7 @@ async function orchestratorRoute(
 		const id = positive(answer[1], "question");
 		const body = record(await readJson(request));
 		const text = body["text"];
+		const choice = body["choice"];
 		if (typeof text !== "string" || text.trim() === "") {
 			throw new HttpError(400, "Choose an answer or write one.");
 		}
@@ -514,7 +511,16 @@ async function orchestratorRoute(
 					: "This question was withdrawn.",
 			);
 		}
-		await (orchestrator as WebOrchestrator).answer(id, text);
+		if (
+			choice !== undefined &&
+			(typeof choice !== "string" ||
+				!escalationQuickReplies(found.escalation).includes(choice))
+		)
+			throw new HttpError(
+				400,
+				"Choose one of the quick replies on this question.",
+			);
+		await (orchestrator as WebOrchestrator).answer(id, text, choice);
 		json(response, 200, { ok: true });
 		return;
 	}

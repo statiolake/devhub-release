@@ -47,6 +47,7 @@ function workspace(n: number) {
     key: `/home/example/${name}`,
     selectedPath: `/home/example/${name}`,
     state: { kind: "available" },
+    pinned: true,
     close: { kind: "idle" },
     canCreateAgent: true,
     agents: [],

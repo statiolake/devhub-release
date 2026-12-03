@@ -41,7 +41,6 @@ import {
 	type SettingsSnapshotWire,
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
-	type QuietLaneOptionsWire,
 } from "../../ipc/settings.js";
 import {
 	ConfigError,
@@ -93,7 +92,6 @@ interface SettingsHost {
 	/** The colour themes; see `themeSettings.ts`. */
 	readonly themes?: SettingsThemesHost;
 	/** The Projects' lanes, for the quiet-lane picker. */
-	quietLaneOptions?(): QuietLaneOptionsWire;
 	/** Workspace trust's remembered decisions (`agent/folderTrust.ts`). */
 	readonly trust?: SettingsTrustHost;
 	/** The extensions: what is installed, and installing a tag (`main/extensions/service.ts`). */
@@ -338,8 +336,6 @@ function toWireConfig(config: Config): SettingsConfigWire {
 			autoOff: { ...config.orchestrator.auto_off },
 			githubProjects: config.orchestrator.github.projects,
 			githubInterval: config.orchestrator.github.interval,
-			githubQuietLanes: config.orchestrator.github.quiet_lanes,
-			githubBlockedLanes: config.orchestrator.github.blocked_lanes,
 			timers: config.orchestrator.timers,
 		},
 		agents: {
@@ -524,8 +520,6 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			github: {
 				projects: wire.orchestrator.githubProjects,
 				interval: wire.orchestrator.githubInterval,
-				quiet_lanes: wire.orchestrator.githubQuietLanes,
-				blocked_lanes: wire.orchestrator.githubBlockedLanes,
 			},
 			timers: wire.orchestrator.timers,
 		},
@@ -802,14 +796,6 @@ function registerIpc(): void {
 	});
 
 	handle(SETTINGS_CHANNELS.themes, () => requireThemes().themes());
-	handle(
-		SETTINGS_CHANNELS.quietLaneOptions,
-		(): QuietLaneOptionsWire =>
-			requireHost().quietLaneOptions?.() ?? {
-				kind: "unavailable",
-				reason: "DevHub reads no Projects here.",
-			},
-	);
 	handle(EXTENSION_CHANNELS.status, (_event, refresh: unknown) =>
 		requireExtensions().status(refresh === true),
 	);

@@ -16,7 +16,10 @@
 
 import { createDraftOwnerWatch } from "../orchestrator/draftOwner.js";
 import { startPerfProbe } from "../orchestrator/perfProbe.js";
-import { transcriptExcerpt } from "../../model/devhubEscalation.js";
+import {
+	activityExcerpt,
+	transcriptExcerpt,
+} from "../../model/devhubEscalation.js";
 import {
 	formatContext,
 	type SessionContext,
@@ -205,9 +208,10 @@ import {
 import { closingDeletesWorktree } from "../../model/worktrees.js";
 import { orchestratorItems } from "../../ipc/orchestratorLanes.js";
 import { DecisionLog } from "../orchestrator/decisions.js";
-import type {
-	ContainerStarted,
-	DockerOnMachine,
+import {
+	containerRefName,
+	type ContainerStarted,
+	type DockerOnMachine,
 } from "../runtime/container.js";
 import {
 	applyShutdownAction,
@@ -470,7 +474,6 @@ import {
 } from "../orchestrator/attachments.js";
 import { workspaceToken } from "../orchestrator/events.js";
 import { GitHubItemSource } from "../orchestrator/githubItems.js";
-import type { QuietLaneOptionsWire } from "../../ipc/settings.js";
 import {
 	ISSUE_LINK_KEY,
 	startRefusal,
@@ -1356,10 +1359,14 @@ export class AppController {
 				);
 				if (workspace === undefined) return undefined;
 				const machine = runtimeIdFor(workspace.location);
+				const container = workspace.container;
 				return {
 					root: workspace.root,
 					machine,
 					runtime: runtimeById(machine),
+					...(container === undefined
+						? {}
+						: { container: containerRefName(container.ref) }),
 				};
 			},
 			runtime: (workspaceId) => {
@@ -1518,6 +1525,7 @@ export class AppController {
 				};
 			},
 			hostProgram: hostProgramOn(localRuntime().id),
+			uiNode: () => localRuntime().nodeProgram(),
 			languageServers: (_workspace, roles) =>
 				Promise.resolve(languageServersWire(this.config.editor, roles)),
 			now: () => Date.now(),
@@ -5499,6 +5507,9 @@ export class AppController {
 	 * first usable profile, on `quick_text` alone (no fallback); undefined:
 	 * none usable.
 	 */
+	/** When each running tool call was first seen running (`activity`). */
+	private toolSeen = new Map<string, number>();
+
 	private async quickText(prompt: string): Promise<string | undefined> {
 		const pick = pickPurposeProfile(
 			this.config.orchestrator.purposes,
@@ -8620,6 +8631,8 @@ export class AppController {
 		withAgent?: AgentLaunchWire,
 		placement: WorkspacePlacement = "automatic",
 		opening: "explicit" | "for-agent" = "explicit",
+		/** The person's own open (prefix `f`, `i`): the Workspace is listed. */
+		byPerson: boolean = opening === "explicit",
 	): Promise<AppOutcomeWire> {
 		// Opening a folder is going there, keyboard and all: the selection it
 		// makes is where the keys land, the Sidebar it may have been asked
@@ -8636,6 +8649,7 @@ export class AppController {
 		const opened = await this.dispatchAwaiting({
 			type: "open_folder",
 			location,
+			...(byPerson ? { byPerson: true as const } : {}),
 			...(opening === "explicit" && withAgent === undefined
 				? { reason: "explicit" as const }
 				: {}),
@@ -9117,6 +9131,7 @@ export class AppController {
 			machine,
 			this.routableWorkspaces(),
 			request.origin,
+			this.coordinator.model.selectedWorkspaceId(),
 		);
 		return this.openRouted(
 			destination,
@@ -9923,6 +9938,94 @@ export class AppController {
 		},
 	});
 
+	/**
+	 * 完了 on the board (docs/orchestrator.md "Completion: by rule"): the
+	 * task's worktrees — managed Workspaces that are a worktree and hold only
+	 * the task's agents, never the person's own folders — checked first (one
+	 * with uncommitted files or unpushed commits refuses it all, saying
+	 * which and what), then the task's other agents stopped, then those
+	 * Workspaces closed with their worktrees removed (their agents stopped
+	 * with them). The steps done, in words; a step that fails throws.
+	 */
+	private async finishTaskWork(
+		agentIds: readonly string[],
+	): Promise<readonly string[]> {
+		const model = this.coordinator.model;
+		const ours = new Set(agentIds);
+		const live = agentIds.flatMap((id) => {
+			const agent = model.agent(parseAgentId(id));
+			const workspace =
+				agent === undefined ? undefined : model.workspaceForAgent(agent.id);
+			return agent === undefined || workspace === undefined
+				? []
+				: [{ agent, workspace }];
+		});
+		const worktrees = new Map<string, (typeof live)[number]["workspace"]>();
+		for (const { workspace } of live) {
+			const repository = this.lastRepositoryStatus.workspaces.find(
+				(entry) => entry.workspaceId === workspace.id,
+			);
+			if (
+				workspace.managed &&
+				workspace.id !== model.scratchWorkspaceId &&
+				workspace.id !== model.orchestratorWorkspaceId &&
+				closingDeletesWorktree(repository, workspace.root) &&
+				workspace.agents.every((one) => ours.has(one.id))
+			)
+				worktrees.set(workspace.id, workspace);
+		}
+		// 1. Nothing is stopped while a worktree holds work not pushed.
+		const problems: string[] = [];
+		for (const workspace of worktrees.values()) {
+			const git = await this.gitCommand(runtimeFor(workspace.location));
+			const dirty = (
+				await runGit(git, ["status", "--porcelain"], { cwd: workspace.root })
+			)
+				.split("\n")
+				.filter((line) => line.trim().length > 0)
+				.map((line) => line.slice(3));
+			const ahead = this.lastRepositoryStatus.workspaces.find(
+				(entry) => entry.workspaceId === workspace.id,
+			)?.ahead;
+			if (dirty.length > 0)
+				problems.push(
+					`${workspace.root} にコミットしていない変更がある (${dirty.slice(0, 10).join(", ")}${dirty.length > 10 ? ` ほか ${String(dirty.length - 10)} 件` : ""})`,
+				);
+			if (ahead !== undefined && ahead > 0)
+				problems.push(
+					`${workspace.root} に push していないコミットが ${String(ahead)} 件ある`,
+				);
+		}
+		if (problems.length > 0)
+			throw new Error(
+				`タスクの worktree に残っている作業がある: ${problems.join("; ")}。コミットして push する (要らないなら捨てる) か、エージェントに頼んでから、もう一度「完了」`,
+			);
+		const steps: string[] = [];
+		// 2. Its agents elsewhere stopped (those in its worktrees go with them).
+		for (const { agent, workspace } of live) {
+			if (worktrees.has(workspace.id)) continue;
+			await stopAsTheRowDoes(this.cliAgent(agent.id), (intent) =>
+				this.dispatchAwaiting(intent),
+			);
+			steps.push(`エージェント ${agent.id} を止めた`);
+		}
+		// 3. Its worktrees removed, their Workspaces closed.
+		for (const workspace of worktrees.values()) {
+			const closed = await this.closeWorkspaceFromCli(workspace.id, {
+				worktree: "remove",
+				agents: "stop",
+				terminals: "close",
+				discardUnsaved: false,
+			});
+			if (closed.kind !== "closed")
+				throw new Error(
+					`${workspace.root} を閉じられなかった: ${closed.questions.map((one) => one.why).join("; ")}${steps.length === 0 ? "" : ` (済み: ${steps.join("、")})`}`,
+				);
+			steps.push(`worktree ${workspace.root} を削除し、ワークスペースを閉じた`);
+		}
+		return steps;
+	}
+
 	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
 	private doneWorkspaces(): readonly DoneWorkspace[] {
 		const board = this.lastBoard;
@@ -10712,6 +10815,22 @@ export class AppController {
 				);
 			},
 			forks: this.orchestratorForkPorts(),
+			finishTaskWork: (task) => this.finishTaskWork(task.agentIds),
+			// A managed agent's permission prompt or question, answered on the board: the
+			// same command the person's answer in its conversation sends.
+			answerRequest: async (agentId, request, answer) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined)
+					throw new Error("DevHub's agents are not running yet");
+				const conversation = await wiring.conversations.of(
+					parseAgentId(agentId),
+				);
+				await conversation.command({
+					kind: "answer",
+					request: requestId(request),
+					answer,
+				});
+			},
 			deliver: (agentId, text) => {
 				const queued = agents()?.queueInjection(
 					parseAgentId(agentId),
@@ -10827,6 +10946,8 @@ export class AppController {
 					throw new Error("no usable quick_text profile");
 				return reply;
 			},
+			changeWorkflowPlacement: (url, project, change) =>
+				this.githubItems.changeWorkflowPlacement(url, project, change),
 			relatedEscalations: async (answer, candidates) => {
 				const reply = await this.quickText(relatedPrompt(answer, candidates));
 				return reply === undefined ? undefined : relatedIds(reply, candidates);
@@ -10927,6 +11048,31 @@ export class AppController {
 				const conversation = await this.tellPorts().conversation(agentId);
 				return transcriptExcerpt(conversation?.entries() ?? []);
 			},
+			// What a working member is doing (tool lines and the CLI's
+			// background tasks), for the check of whether it waits.
+			activity: async (agentId) => {
+				const wiring = this.agentWiring;
+				if (wiring === undefined) return undefined;
+				const conversation = await wiring.conversations.of(
+					parseAgentId(agentId),
+				);
+				const { transcript } = await conversation.snapshot();
+				const now = Date.now();
+				const running = new Map<string, number>();
+				for (const entry of transcript.entries)
+					if (entry.kind === "tool" && entry.status === "running")
+						running.set(entry.id, this.toolSeen.get(entry.id) ?? now);
+				this.toolSeen = running;
+				return activityExcerpt(
+					transcript.entries,
+					transcript.backgroundTasks,
+					now,
+					(entry) => {
+						const since = running.get(entry.id);
+						return since === undefined ? undefined : now - since;
+					},
+				);
+			},
 			// An answer delivered in its event is read: `agent wait --any`
 			// (the orchestrator's `TellMemory`) stops reporting it.
 			acknowledged: (agentId, id) => {
@@ -10984,8 +11130,8 @@ export class AppController {
 	webOrchestrator(userDataPath: string): WebOrchestrator {
 		return {
 			board: () => this.orchestrator?.wire(),
-			answer: async (id, markdown) => {
-				await this.requireOrchestrator().answer(id, markdown);
+			answer: async (id, markdown, choice) => {
+				await this.requireOrchestrator().answer(id, markdown, choice);
 			},
 			attachmentsRoot: join(userDataPath, "devhub", "escalations"),
 		};
@@ -11051,6 +11197,10 @@ export class AppController {
 			...(agent.contextKey === undefined
 				? {}
 				: { contextKey: agent.contextKey }),
+			...(agent.permission === undefined
+				? {}
+				: { permission: agent.permission }),
+			...(agent.question === undefined ? {} : { question: agent.question }),
 		}));
 	}
 
@@ -11531,11 +11681,6 @@ export class AppController {
 		);
 	}
 
-	/**
-	 * The registered Projects and their lanes, as the GitHub poll last looked
-	 * at them (cached by it; nothing is asked for this): what the settings'
-	 * quiet lanes are picked from, or why there is nothing to pick.
-	 */
 	/** Settings ▸ Trust: what is remembered, and revoking it. */
 	trustSettings(): SettingsTrustHost {
 		return {
@@ -11596,30 +11741,6 @@ export class AppController {
 		return found[1];
 	}
 
-	quietLaneOptions(): QuietLaneOptionsWire {
-		const projects = this.githubItems.lanes();
-		if (projects.length === 0)
-			return {
-				kind: "unavailable",
-				reason:
-					"No Project is registered: add one to GitHub Projects above first.",
-			};
-		if (projects.every((one) => one.lanes === undefined))
-			return {
-				kind: "unavailable",
-				reason:
-					"The Projects' lanes have not been read: DevHub reads them while an orchestrator runs, and only Projects the token can see (a lane can still be written by name in settings.toml).",
-			};
-		return {
-			kind: "read",
-			projects: projects.map((one) => ({
-				project: one.ref,
-				...(one.title === undefined ? {} : { title: one.title }),
-				...(one.lanes === undefined ? {} : { lanes: one.lanes }),
-			})),
-		};
-	}
-
 	/** What `--tell` keeps between calls: who has read what, since when. */
 	private readonly tellMemory = new TellMemory();
 
@@ -11664,9 +11785,8 @@ export class AppController {
 					return o.gateWire(o.newGate(request));
 				},
 				dryRun: (fn) => orchestrator().dryRun(fn),
-				readCards: async (request) => {
-					await this.orchestrator?.readCards(request);
-				},
+				readCards: async (request) =>
+					(await this.orchestrator?.readCards(request)) ?? [],
 				passGate: (id, note) => {
 					const o = orchestrator();
 					return o.gateWire(o.passGate(id, note));
@@ -11679,7 +11799,9 @@ export class AppController {
 					orchestrator().removeGate(id);
 				},
 				placementProblem: (request) => orchestrator().placementProblem(request),
-				setPriority: (id, place) => orchestrator().setPriority(id, place),
+				setPriorityOrder: (order) => orchestrator().setPriorityOrder(order),
+				enterWorkflow: (id, state, project) =>
+					orchestrator().enterWorkflow(id, state, project),
 				queueStart: (task, start) => orchestrator().queueStart(task, start),
 				unqueueStart: (task) => orchestrator().unqueueStart(task),
 				admit: (task, via) => orchestrator().admit(task, via),
@@ -11691,9 +11813,9 @@ export class AppController {
 					const o = orchestrator();
 					return o.taskWire(o.linkTask(id, links, labels, place));
 				},
-				unlinkTask: (id, links) => {
+				unlinkTask: (id, links, unreadable) => {
 					const o = orchestrator();
-					return o.taskWire(o.unlinkTask(id, links));
+					return o.taskWire(o.unlinkTask(id, links, unreadable));
 				},
 				bindTask: (id, agentIds) => {
 					const o = orchestrator();
@@ -11770,6 +11892,8 @@ export class AppController {
 						}),
 					);
 				},
+				reviseEscalation: (id, member, changes) =>
+					escalationWire(orchestrator().reviseEscalation(id, member, changes)),
 				screen: (id, verdict, by, reason) =>
 					escalationWire(orchestrator().screen(id, verdict, by, reason)),
 				answerFor: async (id, markdown, by) => {
@@ -11790,6 +11914,12 @@ export class AppController {
 					escalationWire(orchestrator().editEscalation(id, change)),
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
+				forwardQuestion: (agentId, request, note) =>
+					escalationWire(
+						orchestrator().forwardQuestion(agentId, request, note),
+					),
+				recheck: (id, by, verdict) =>
+					escalationWire(orchestrator().recheckAnswer(id, by, verdict)),
 				planReview: () => ({
 					...(orchestrator().lastReviewAt === undefined
 						? {}
@@ -11904,17 +12034,23 @@ export class AppController {
 						label: action.display_name,
 						template: action.template,
 					})),
-			openWorkspace: async (path, machine, worktree, managed) => {
+			openWorkspace: async (path, machine, worktree, managed, folderName) => {
 				const place: WorkspacePlaceWire = machine.startsWith("ssh:")
 					? { kind: "ssh", host: machine.slice("ssh:".length), path }
 					: { kind: "local", path };
 				let target = place;
 				if (worktree !== undefined) {
-					// A branch that names an Issue is that Issue's work, in its
-					// folder; one that names none is work with no Issue yet (the
-					// investigation an Issue is written from), in a folder named for
-					// the branch — the picker's New Branch row, made the same way.
-					const number = issueNumberFromBranch(worktree);
+					// A folder named by the caller (`--worktree-name`, required from
+					// the orchestrator's side) is taken exactly, whatever the branch
+					// says. Otherwise a branch that names an Issue is that Issue's
+					// work, in its folder; one that names none is work with no Issue
+					// yet (the investigation an Issue is written from), in a folder
+					// named for the branch — the picker's New Branch row, made the
+					// same way.
+					const number =
+						folderName === undefined
+							? issueNumberFromBranch(worktree)
+							: undefined;
 					target = {
 						...place,
 						path: await ensureWorktree(
@@ -11924,6 +12060,7 @@ export class AppController {
 								? { kind: "branch", create: true }
 								: { kind: "issue", number },
 							worktree,
+							folderName === undefined ? {} : { folderName },
 						),
 					};
 				}
@@ -12599,14 +12736,17 @@ export class AppController {
 		// `origin` is fetched once, first, inside: a fetch that fails stops
 		// here with git's reason unless `--offline` said to go on from the copy
 		// on disk — the window's "Start from the copy on this machine".
-		const { place, origin } = await this.issueFolder({
-			issueUrl: request.url,
-			place: clone,
-			...(request.branch === undefined
-				? {}
-				: { branch: request.branch, inRoot: request.place === "root" }),
-			...(request.offline ? { allowStaleBase: true } : {}),
-		});
+		const { place, origin } = await this.issueFolder(
+			{
+				issueUrl: request.url,
+				place: clone,
+				...(request.branch === undefined
+					? {}
+					: { branch: request.branch, inRoot: request.place === "root" }),
+				...(request.offline ? { allowStaleBase: true } : {}),
+			},
+			request.worktreeName,
+		);
 		return { place, origin };
 	}
 
@@ -13094,7 +13234,10 @@ export class AppController {
 	 * and hands the result in, which is then all there is. The clone as it
 	 * stands asks nothing of the remote, so it fetches nothing.
 	 */
-	private async issueFolder(request: IssueFolderRequest): Promise<{
+	private async issueFolder(
+		request: IssueFolderRequest,
+		folderName?: string,
+	): Promise<{
 		readonly place: WorkspacePlaceWire;
 		readonly origin: "fetched" | "on-disk" | undefined;
 	}> {
@@ -13117,6 +13260,7 @@ export class AppController {
 				inRoot: request.inRoot === true,
 				allowStaleBase: request.allowStaleBase,
 				origin: request.origin,
+				...(folderName === undefined ? {} : { folderName }),
 			},
 		);
 		// A worktree of a repository on a host is beside it, on that host: git
@@ -13181,7 +13325,8 @@ export class AppController {
 				how.managed,
 			);
 		} else {
-			await this.openFolder(opening, undefined, "automatic", "for-agent");
+			// The window's own Assign Issue (prefix `i`): the person's open.
+			await this.openFolder(opening, undefined, "automatic", "for-agent", true);
 			workspaceId = this.openedWorkspaceId(opening);
 		}
 		// Not `openFolder(opening, withAgent)`: this flow has more to do around
@@ -13839,11 +13984,15 @@ export class AppController {
 		// only `OrchestratorService.answerFor`, DevHub answering for them.
 		handle(
 			CHANNELS.answerEscalation,
-			async (_event, id: unknown, markdown: unknown) => {
+			async (_event, id: unknown, markdown: unknown, choice: unknown) => {
 				try {
-					if (typeof id !== "number" || typeof markdown !== "string")
+					if (
+						typeof id !== "number" ||
+						typeof markdown !== "string" ||
+						(choice !== undefined && typeof choice !== "string")
+					)
 						throw new Error("an answer names an escalation and has words");
-					await this.requireOrchestrator().answer(id, markdown);
+					await this.requireOrchestrator().answer(id, markdown, choice);
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}
@@ -14408,6 +14557,8 @@ function because(reason: OpenReason): string {
 			return "it is the window this terminal belongs to.";
 		case "origin-agent":
 			return "it is the Agent this terminal belongs to.";
+		case "active":
+			return "it is the workspace on screen.";
 		case "containing":
 			return "it is the open workspace that contains it.";
 		case "no-containing-workspace":

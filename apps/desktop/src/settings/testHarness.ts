@@ -57,8 +57,6 @@ export function testConfig(
       forkDeliveries: true,
       githubProjects: [],
       githubInterval: "90s",
-      githubQuietLanes: [],
-      githubBlockedLanes: [],
       timers: [],
     },
     terminal: { macOptionIsMeta: false, remoteClipboardRead: true },

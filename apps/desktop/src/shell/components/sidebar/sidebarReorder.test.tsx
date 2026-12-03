@@ -92,6 +92,7 @@ function workspace(
     groupKey,
     selectedPath: `/projects/${label}`,
     state: { kind: "available" },
+    pinned: true,
     close: { kind: "idle" },
     canCreateAgent: true,
     agents,

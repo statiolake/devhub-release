@@ -64,7 +64,11 @@ import {
   type TerminalZoomDirection,
 } from "./terminalZoom.js";
 import { ORCHESTRATOR_NAME, SCRATCH_NAME } from "../ipc/windowTitles.js";
-import type { PromptCache } from "./conversation.js";
+import type {
+  PermissionAsk,
+  PromptCache,
+  QuestionAsk,
+} from "./conversation.js";
 import type {
   TerminalActivity,
   WorkspaceTerminalObservation,
@@ -472,6 +476,10 @@ export interface RosterAgent {
   readonly queued: number;
   readonly maintenance: boolean;
   readonly contextKey?: string;
+  /** The permission prompt it waits on (`permissionAsk`); GUI only. */
+  readonly permission?: PermissionAsk;
+  /** The question it asks through its CLI's question tool; GUI only. */
+  readonly question?: QuestionAsk;
 }
 
 export class AppModel {
@@ -723,6 +731,10 @@ export class AppModel {
     }
     const id = existing?.id ?? day.id;
     if (id === this.scratchId) return false;
+    // Yesterday's Scratch stays in the Sidebar as an ordinary row.
+    this.workspaceList
+      .find((one) => one.id === this.scratchId)
+      ?.setPinned(true);
     this.scratchId = id;
     this.bumpRevision();
     return true;
@@ -1048,6 +1060,10 @@ export class AppModel {
         ...(agent.contextKey === undefined
           ? {}
           : { contextKey: agent.contextKey }),
+        ...(agent.permission === undefined
+          ? {}
+          : { permission: agent.permission }),
+        ...(agent.question === undefined ? {} : { question: agent.question }),
       }));
     });
   }
@@ -1713,6 +1729,20 @@ export class AppModel {
       this.requireAgent(observation.agentId).setContextKey(
         observation.contextKey,
       );
+      // The orchestrator raises it on the board: a new prompt is news even
+      // when the status stays `waiting`.
+      if (
+        this.requireAgent(observation.agentId).setPermission(
+          observation.permission,
+        )
+      ) {
+        this.bumpRevision();
+      }
+      if (
+        this.requireAgent(observation.agentId).setQuestion(observation.question)
+      ) {
+        this.bumpRevision();
+      }
       this.setAgentInjection(observation.agentId, observation.injection);
       this.setAgentRuntimeHealth(
         observation.agentId,

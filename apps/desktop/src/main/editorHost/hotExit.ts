@@ -52,14 +52,19 @@ import type {
 export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
 const SUFFIX = ".backup";
 
-/** A backup's first line. */
+/**
+ * A backup's first line. Version 3 may say `on` (a container file's, CW6);
+ * a version-2 backup is read (it has none), and an older DevHub sets a
+ * version-3 one aside rather than restore a container's path on the machine.
+ */
 interface Header {
-	readonly version: 2;
+	readonly version: 2 | 3;
 	/** The Workspace's `sessionKey`. */
 	readonly key: string;
 	readonly number: number;
 	readonly kind: "file" | "untitled";
 	readonly path?: string;
+	readonly on?: "toolchain";
 	readonly base: string | null;
 	readonly bom: boolean;
 	readonly cursor: { readonly lineNumber: number; readonly column: number };
@@ -154,11 +159,12 @@ export class EditorHotExit {
 		const folder = this.folderOf(key);
 		mkdirSync(folder, { recursive: true, mode: 0o700 });
 		const header: Header = {
-			version: 2,
+			version: 3,
 			key,
 			number: record.number,
 			kind: record.kind,
 			...(record.path === undefined ? {} : { path: record.path }),
+			...(record.on === undefined ? {} : { on: record.on }),
 			base: record.base,
 			bom: record.bom,
 			cursor: record.cursor,
@@ -288,11 +294,12 @@ function parseBackup(raw: string): {
 	if (
 		typeof h !== "object" ||
 		h === null ||
-		h.version !== 2 ||
+		(h.version !== 2 && h.version !== 3) ||
+		(h.version === 2 && h.on !== undefined) ||
 		typeof h.key !== "string" ||
 		typeof h.length !== "number"
 	)
-		throw new Error("it is not version 2 of an Editor backup");
+		throw new Error("it is not version 2 or 3 of an Editor backup");
 	const text = raw.slice(end + 1);
 	if (text.length !== h.length)
 		throw new Error("its text is not as long as its header says");
@@ -361,6 +368,7 @@ export function hotExitBuffers(value: unknown): EditorHotExitBufferWire[] {
 			(r.kind === "file"
 				? typeof r.path !== "string" || !r.path.startsWith("/")
 				: r.path !== undefined) ||
+			(r.on !== undefined && (r.on !== "toolchain" || r.kind !== "file")) ||
 			typeof r.text !== "string" ||
 			(r.base !== null && typeof r.base !== "string") ||
 			typeof r.bom !== "boolean" ||
@@ -376,6 +384,7 @@ export function hotExitBuffers(value: unknown): EditorHotExitBufferWire[] {
 			number: r.number,
 			kind: r.kind,
 			...(r.kind === "file" ? { path: r.path } : {}),
+			...(r.on === "toolchain" ? { on: r.on } : {}),
 			text: r.text,
 			base: r.base,
 			bom: r.bom,

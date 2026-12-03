@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addBuffer,
+  bufferTable,
   bufferFlags,
   deleteBuffers,
   editAlternate,
@@ -124,6 +125,24 @@ describe("session buffers: numbers and names", () => {
         bufferOf(outside.session, outside.buffer),
       ),
     ).toBe('  7      "/etc/hosts"                   line 0');
+  });
+
+  it(":ls marks a container file `c` (a sixth column), names it `container:/…` and keeps it with `:ls c` (CW6)", () => {
+    const s = theList();
+    const added = addBuffer(s, "/etc/hosts", "toolchain");
+    const t = added.session;
+    const entry = bufferOf(t, added.buffer);
+    expect(formatBufferLine(t, entry)).toBe(
+      '  7     c "container:/etc/hosts"        line 0',
+    );
+    expect(listBuffers(t, { flags: "c" }).map((b) => b.number)).toEqual([7]);
+    expect(bufferTable(t, [entry]).rows[0].cells[2]).toEqual({
+      text: "container",
+      dim: true,
+    });
+    // The machine's /etc/hosts is another buffer; the container's is found again.
+    expect(addBuffer(t, "/etc/hosts").buffer).toBe(8);
+    expect(addBuffer(t, "/etc/hosts", "toolchain").buffer).toBe(7);
   });
 
   it(":ls {flags} keeps the buffers that have them all", () => {

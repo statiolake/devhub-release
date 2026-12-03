@@ -71,8 +71,17 @@ export interface BufferEntry {
    * (`PageContent`), read-only, drawn by its `ui` part, not by Monaco.
    */
   readonly kind: "file" | "untitled" | "page" | "list";
-  /** A file's absolute path on the Workspace's machine, normalised (`normalisePath`). */
+  /**
+   * A file's absolute path, normalised (`normalisePath`): on the
+   * Workspace's machine, or in its container with `on`.
+   */
   readonly path?: string;
+  /**
+   * `toolchain`: a **container file** (CW6, `container-workspaces.md` "Path
+   * mapping"), read, written and polled through the Workspace's toolchain:
+   * `FileRef.on`. Absent: the machine's, as every other file is.
+   */
+  readonly on?: "toolchain";
   /** In the buffer list (`:ls`); `:bd` unlists. */
   readonly listed: boolean;
   /** It has a text model. Every buffer some window shows is loaded. */
@@ -374,11 +383,34 @@ export function normalisePath(root: string, path: string): string {
   return `/${parts.join("/")}`;
 }
 
-/** The name `:ls` shows and `:b {name}` matches: a file relative to the root when it is under it. */
+/** How a container file is named: `:e container:/etc/hosts`, and its buffer's name. */
+export const CONTAINER_PREFIX = "container:";
+
+/** A file buffer's `FileRef`: its side and its path. */
+export function fileRefOf(
+  entry: BufferEntry,
+): { readonly on: "machine" | "toolchain"; readonly path: string } | undefined {
+  if (entry.kind !== "file" || entry.path === undefined) return undefined;
+  return { on: entry.on ?? "machine", path: entry.path };
+}
+
+/** A file buffer's path when it is the machine's: what has no meaning for a container file (the tree, extensions, `--wait`). */
+export function machinePath(
+  entry: BufferEntry | undefined,
+): string | undefined {
+  return entry?.on === undefined ? entry?.path : undefined;
+}
+
+/**
+ * The name `:ls` shows and `:b {name}` matches: a file relative to the root
+ * when it is under it; a container file as `:e` takes it,
+ * `container:/etc/hosts`.
+ */
 export function bufferName(session: Session, entry: BufferEntry): string {
   if (entry.list !== undefined) return entry.list.title;
   if (entry.page !== undefined) return entry.page.title;
   if (entry.path === undefined) return NO_NAME;
+  if (entry.on === "toolchain") return `${CONTAINER_PREFIX}${entry.path}`;
   const root = normalisePath("/", session.root);
   const prefix = root === "/" ? "/" : `${root}/`;
   return entry.path.startsWith(prefix)

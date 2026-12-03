@@ -84,6 +84,7 @@ function workspace(
 		groupKey: `/workspaces/${id}`,
 		selectedPath: `/workspaces/${id}`,
 		state: { kind: "available" },
+		pinned: true,
 		close: { kind: "idle" },
 		...extra,
 	};
@@ -1186,13 +1187,13 @@ describe("the order every cycle walks", () => {
 			[ZEBRA, "/src/zebra"],
 			[MIDDLE, "/src/middle"],
 		] as const) {
-			model.addWorkspace(
-				new Workspace(
-					workspace,
-					workspaceLocation({ kind: "local", path }),
-					displayPath(path),
-				),
+			const opened = new Workspace(
+				workspace,
+				workspaceLocation({ kind: "local", path }),
+				displayPath(path),
 			);
+			opened.setPinned(true);
+			model.addWorkspace(opened);
 		}
 		model.addAgent(ZEBRA, agentOf("4000b1"), codex, "tui");
 		model.addAgent(ZEBRA_WT, agentOf("4000b2"), codex, "tui");

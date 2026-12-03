@@ -9,11 +9,13 @@
  */
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-export const SRC = fileURLToPath(new URL("../..", import.meta.url));
+// From the module's own path, not a `URL`: a page test's jsdom puts its own
+// `URL` in the global one's place, which `fileURLToPath` refuses.
+export const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const APP = join(SRC, "..");
 const REPO = join(APP, "..", "..");
 /** Where a layout test's pages and captures go. */
@@ -45,6 +47,8 @@ export interface Measured {
   readonly width: number;
   readonly scrollWidth: number;
   readonly clipped: boolean;
+  /** What scrolls inside it, apart from it: each one's class. */
+  readonly innerScrollers: readonly string[];
   /** The measured element's line height, in px (0: `normal`). */
   readonly lineHeight: number;
   readonly parentWidth: number;

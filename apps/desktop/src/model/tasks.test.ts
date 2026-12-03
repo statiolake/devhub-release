@@ -21,6 +21,7 @@ import {
   taskStatus,
   tasksFromJson,
   unbindAgent,
+  autoLinkTask,
   unlinkTask,
   type Task,
 } from "./tasks.js";
@@ -85,6 +86,30 @@ describe("what a task holds", () => {
     expect(back.links).toEqual([]);
     expect(back.linkLabels).toBeUndefined();
     expect(() => unlinkTask(back, [ISSUE], 130)).toThrow(/has no link/u);
+  });
+
+  it("links a pull request only to a task with its controlling Issue; any number of them", () => {
+    const PR1 = "https://github.com/acme/app/pull/1";
+    const PR2 = "https://github.com/acme/app/pull/2";
+    expect(() => linkTask(made(), [PR1], undefined, 110)).toThrow(
+      /no controlling Issue.*link the Issue first \(task link/u,
+    );
+    // The Issue in the same call counts; made with a pull request alone does not.
+    const linked = linkTask(made(), [ISSUE, PR1], undefined, 110);
+    expect(linkTask(linked, [PR2], undefined, 120).links).toEqual([
+      ISSUE,
+      PR1,
+      PR2,
+    ]);
+    expect(() =>
+      createTask(2, { title: "PR だけ", links: [PR1] }, 100),
+    ).toThrow(/controlling Issue/u);
+    expect(
+      createTask(2, { title: "両方", links: [ISSUE, PR1] }, 100).links,
+    ).toEqual([ISSUE, PR1]);
+    // DevHub's own link leaves a task with no Issue alone.
+    expect(autoLinkTask(made(), [PR1]).links).toEqual([]);
+    expect(autoLinkTask(linked, [PR2]).links).toEqual([ISSUE, PR1, PR2]);
   });
 
   it("a title: edited", () => {
@@ -391,17 +416,17 @@ describe("one Issue per task", () => {
   const OTHER = "https://github.com/acme/app/issues/129";
   const PR = "https://github.com/acme/app/pull/130";
 
-  it("refuses a second Issue, saying to split the work, and keeps pull requests", () => {
+  it("refuses a second Issue, naming the one the task links, saying to split the work, and keeps pull requests", () => {
     const task = linkTask(made(), [ISSUE, PR], undefined, 2);
     expect(() => linkTask(task, [OTHER], undefined, 3)).toThrow(
-      /%1 would link 2 Issues .*a task links one Issue \(its pull requests go under it\)\. Split the work: one task per Issue/u,
+      `%1 already links the Issue ${ISSUE}, and a task links one Issue: ${OTHER} would be a second. Its pull requests go under that Issue, as many as there are. Split the work: one task per Issue`,
     );
     expect(() => made({ links: [ISSUE, OTHER] })).toThrow(
-      /a task would link 2 Issues/u,
+      `a task links one Issue, and this one would link ${ISSUE} and also ${OTHER}`,
     );
     // --under an Issue that is not the task's is a second Issue too.
     expect(() => linkTask(task, [PR], undefined, 3, { under: OTHER })).toThrow(
-      /would link 2 Issues/u,
+      `%1 already links the Issue ${ISSUE}`,
     );
     // The same Issue again, and its pull requests, are fine.
     expect(

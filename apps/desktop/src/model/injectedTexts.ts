@@ -18,10 +18,35 @@ export interface InjectedText {
   readonly text: string;
 }
 
+const taskHandlingBugReport =
+  'DevHubの不具合で作業を進められない場合や、対応済みの通知が繰り返される場合は、通知の内容と実際に確認した状態を添え、devhub --tell escalation new --task {TASK} --title "DevHub への要望: …" --body - で報告してください。';
+const taskHandlingNoParking =
+  "バックグラウンドのタスク (開発サーバー、watcher、長いビルド) を待つために番を終えないでください。バックグラウンドで動いているだけでは進捗になりません。必要なものはフォアグラウンドで待つか、ほかの作業を進めるか、エスカレーションしてください。";
+const waitWays =
+  "次のどれかにしてください。\n1. 必要なものがあるなら、進捗が見える形でフォアグラウンドで待つ。\n2. ほかの作業を進める。\n3. 進められない・マスターの判断が要るなら、エスカレーションを上げる: devhub --tell escalation new --task {TASK} --title … --body - --recommend …。DevHub の不具合なら報告する: " +
+  taskHandlingBugReport;
 const taskHandlingNextSteps =
-  "自分の担当分に続きがあれば進めてください。担当分が終わっていれば、成果と残作業をエスカレーションで伝えてください。タスク全体の成果物がそろっている場合は完了報告 (escalation new --review) として出してください。取り返しのつかない判断が要るときや、マスターしか持っていない認証情報・機密情報が要るとき (escalation new --secret) もエスカレーションしてください。";
+  "この通知が繰り返し届くあいだ、次のどれかを選んでください。\n" +
+  "1. 担当分に続きがあれば、作業を続ける。担当分が終わっていれば成果と残作業をエスカレーションで伝え、タスク全体の成果物がそろっていれば完了報告 (escalation new --review) として出す。\n" +
+  "2. 進められない・マスターの判断が要るなら、マスターへのエスカレーションを上げる: devhub --tell escalation new --task {TASK} --title … --body - --recommend … (取り返しのつかない判断や、マスターしか持っていない認証情報・機密情報 (--secret) が要るときも同じ)。\n" +
+  "3. DevHub の不具合なら報告する。" +
+  taskHandlingBugReport +
+  "\n" +
+  taskHandlingNoParking;
 
 export const INJECTED_TEXTS = {
+  illegal_wait_background: {
+    about:
+      "to a member found ending its turns only to wait on a background task ({TASK}: its task)",
+    placeholders: ["TASK"],
+    text: `— DevHub より: あなたはバックグラウンドのタスク (開発サーバー、watcher、長いビルドなど) を待つためだけに番を止めているように見えます。番を終えてバックグラウンドを待たないでください。バックグラウンドで動いているだけでは進捗になりません。${waitWays}`,
+  },
+  illegal_wait_foreground: {
+    about:
+      "to a member found sitting in a blocking sleep or poll ({TASK}: its task)",
+    placeholders: ["TASK"],
+    text: `— DevHub より: あなたは進捗のない sleep・ポーリング・監視のループで待っているように見えます。その待ちをやめ、実際の状態を一度だけ確認してから続けてください。${waitWays}`,
+  },
   master_prefix: {
     about: "the first words of the master's words to a member",
     placeholders: [],
@@ -67,7 +92,7 @@ export const INJECTED_TEXTS = {
   returned: {
     about: "to a member: the leader sent its escalation back",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: "!{ID}「{TITLE}」は差し戻します (マスターには上げていません)。理由: {WHY}\n足りないものを補い、経緯を知らない人が単独で読んで判断できるように escalation new で書き直してください。",
+    text: "!{ID}「{TITLE}」は差し戻します (マスターには上げていません)。理由: {WHY}\nescalation show {ID} --body で元の Markdown を取り出し、指摘された箇所を直して escalation revise {ID} --body - に渡してください。",
   },
   review_comment: {
     about:
@@ -97,10 +122,21 @@ export const INJECTED_TEXTS = {
     placeholders: ["TASK", "TITLE", "ACTIONS"],
     text: `%{TASK}「{TITLE}」のPRに対応が必要です。自分の担当に当たる項目を確認してください。\n{ACTIONS}\n${taskHandlingNextSteps}`,
   },
+  workflow_handling: {
+    about: "to a member: the task's Project workflow state and work required",
+    placeholders: ["TASK", "TITLE", "STATE", "INSTRUCTION"],
+    text: `%{TASK}「{TITLE}」の現在の工程は「{STATE}」です。{INSTRUCTION}\n${taskHandlingBugReport}\n${taskHandlingNoParking}`,
+  },
+  workflow_correction: {
+    about:
+      "to a member: check and correct the task's Project workflow after a turn",
+    placeholders: ["TASK", "OUTCOME"],
+    text: `%{TASK} のターン終了時にワークフローを確認しました。{OUTCOME}\ntask show {TASK} と GitHub の状態を読み、条件を満たす工程になるよう更新してください。\n${taskHandlingBugReport}`,
+  },
   screening: {
     about: "to the leader: a member raised an escalation",
     placeholders: ["ID", "TITLE", "TASK", "BY"],
-    text: "メンバー ({BY}) が !{ID}「{TITLE}」(%{TASK}) を起票した (マスターのボードにはまだない)。escalation show {ID} で読み、憲章 (マスターの代わりに判断する) どおり return / answer / release する。",
+    text: "メンバー ({BY}) が !{ID}「{TITLE}」(%{TASK}) を起票した (マスターのボードにはまだない)。escalation show {ID} に書かれた内容だけで審査する。自分で調べたり、メンバーのトランスクリプトを読んだりしない。不足があれば修正箇所を指定して return する。判断できれば answer / release。",
   },
   retry: {
     about: "to the leader, before a state line re-sent once",

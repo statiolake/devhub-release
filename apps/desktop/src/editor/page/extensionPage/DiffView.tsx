@@ -48,6 +48,7 @@ import {
   type ComposerField,
   type ZoneSpec,
 } from "./viewParts";
+import { layoutOnResize } from "../layoutOnResize";
 
 type Side = "old" | "new";
 
@@ -210,9 +211,11 @@ function InlineDiff({ page, region, node, oldText, newText }: Props) {
         focusRef.current();
       },
     });
+    const unlayout = layoutOnResize(made, host.current);
     setEditor(made);
     setKeys(viewKeys);
     return () => {
+      unlayout();
       viewKeys.dispose();
       setKeys(undefined);
       hover.dispose();
@@ -361,9 +364,11 @@ function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
         focusRef.current();
       },
     });
+    const unlayout = layoutOnResize(made, host.current);
     setDiff(made);
     setKeys(viewKeys);
     return () => {
+      unlayout();
       viewKeys.dispose();
       setKeys(undefined);
       for (const one of listening) one.dispose();

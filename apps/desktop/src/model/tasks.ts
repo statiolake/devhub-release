@@ -196,7 +196,12 @@ export interface Task {
   readonly lastReview?: {
     readonly escalation: number;
     readonly accepted: boolean;
+    readonly approvedByButton?: true;
+    readonly premiseRev?: number;
+    readonly heads?: readonly string[];
   };
+  /** Condition descriptions whose gates have been met for this task. */
+  readonly metWaits?: readonly string[];
   /**
    * A start the orchestrator asked for while every running slot was taken
    * (`agent new --task`, `issue assign --task`, `agent resume task=`):
@@ -205,10 +210,15 @@ export interface Task {
    * replaces it, `task unqueue` and `task done` drop it.
    */
   readonly queuedStart?: QueuedStart;
-  /** The last unresolved task condition DevHub acted on. */
+  /**
+   * The last unresolved task condition DevHub reminded its member of, and
+   * the member's last turn then (`workedAt`): the next reminder waits for a
+   * turn of the member in between — one wake outstanding at a time. Absent
+   * `workedAt`: DevHub's own rule escalation for a failed start.
+   */
   readonly lastNeedsHandling?: {
     readonly fingerprint: string;
-    readonly outcome: "prompted" | "escalated";
+    readonly workedAt?: number;
   };
   /**
    * The start held for it failed when it was carried out (`QueuedStart`):
@@ -276,13 +286,14 @@ function lastNeedsHandlingFrom(
   value: unknown,
 ): Pick<Task, "lastNeedsHandling"> {
   if (!isRecord(value)) return {};
-  const { fingerprint, outcome } = value;
-  if (
-    typeof fingerprint !== "string" ||
-    (outcome !== "prompted" && outcome !== "escalated")
-  )
-    return {};
-  return { lastNeedsHandling: { fingerprint, outcome } };
+  const { fingerprint, workedAt } = value;
+  if (typeof fingerprint !== "string") return {};
+  return {
+    lastNeedsHandling: {
+      fingerprint,
+      ...(typeof workedAt === "number" ? { workedAt } : {}),
+    },
+  };
 }
 
 /** A start failure read back; undefined when it does not read. */
@@ -462,15 +473,39 @@ export function checkOneIssue(links: readonly string[], id?: number): void {
     ),
   ];
   if (issues.length < 2) return;
-  const who = id === undefined ? "a task" : `%${String(id)}`;
+  const [first, ...more] = issues;
+  const said =
+    id === undefined
+      ? `a task links one Issue, and this one would link ${first!} and also ${more.join(", ")}`
+      : `%${String(id)} already links the Issue ${first!}, and a task links one Issue: ${more.join(", ")} would be a second`;
   refuse(
-    `${who} would link ${String(issues.length)} Issues (${issues.join(", ")}): a task links one Issue (its pull requests go under it). Split the work: one task per Issue (task new --title … --link <Issue>), ordered with task deps set / task after when one waits on the other.`,
+    `${said}. Its pull requests go under that Issue, as many as there are. Split the work: one task per Issue (task new --title … --link <Issue>), ordered with task deps set / task after when one waits on the other.`,
+  );
+}
+
+/**
+ * A pull request is linked to a task that has its controlling Issue
+ * (`checkOneIssue`'s one Issue): a task with no Issue is not tracked (no
+ * workflow, lane or review rules), so work to be tracked or reviewed names
+ * its Issue first. `id`: the task, when it exists.
+ */
+export function checkControllingIssue(
+  links: readonly string[],
+  id?: number,
+): void {
+  const keys = links.flatMap((one) => cardKey(one) ?? []);
+  if (!keys.some(isPullKey) || keys.some((one) => !isPullKey(one))) return;
+  refuse(
+    id === undefined
+      ? "a pull request is tracked under its controlling Issue: link the Issue too (task new --link <Issue> --link <pull request>), or make the task with the Issue first."
+      : `%${String(id)} has no controlling Issue, and a pull request is tracked under one: link the Issue first (task link ${String(id)} <Issue>). A task with no Issue is not tracked (no workflow, lane or review rules).`,
   );
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
   checkOneIssue(request.links ?? []);
+  checkControllingIssue(request.links ?? []);
   return {
     id,
     title: checkTitle(request.title, "a task"),
@@ -624,6 +659,7 @@ export function linkTask(
   }
   next = { ...next, ...checkLinks(links, labels, next) };
   checkOneIssue(next.links, task.id);
+  checkControllingIssue(next.links, task.id);
   return substantive(next, now);
 }
 
@@ -636,6 +672,13 @@ export function linkTask(
 export function autoLinkTask(task: Task, links: readonly string[]): Task {
   const added = links.filter((one) => !task.links.includes(one));
   if (added.length === 0 || task.done !== undefined) return task;
+  // Untracked without its Issue: DevHub links no pull request to such a task.
+  if (
+    !task.links.some(
+      (one) => cardKey(one) !== undefined && !isPullKey(cardKey(one)!),
+    )
+  )
+    return task;
   return { ...task, ...checkLinks(added, undefined, task) };
 }
 
@@ -1066,6 +1109,13 @@ function taskFrom(value: unknown, index: number): Task {
         }
       : {}),
     ...lastReviewFrom(value["lastReview"]),
+    ...(Array.isArray(value["metWaits"])
+      ? {
+          metWaits: value["metWaits"].filter(
+            (one): one is string => typeof one === "string",
+          ),
+        }
+      : {}),
     ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
     ...(isRecord(done)
@@ -1084,7 +1134,7 @@ function taskFrom(value: unknown, index: number): Task {
 
 /** A task's `lastReview`, read back; one that does not read is left out. */
 function lastReviewFrom(value: unknown): {
-  lastReview?: { escalation: number; accepted: boolean };
+  lastReview?: Task["lastReview"];
 } {
   return isRecord(value) &&
     typeof value["escalation"] === "number" &&
@@ -1093,6 +1143,19 @@ function lastReviewFrom(value: unknown): {
         lastReview: {
           escalation: value["escalation"],
           accepted: value["accepted"],
+          ...(value["approvedByButton"] === true
+            ? { approvedByButton: true as const }
+            : {}),
+          ...(typeof value["premiseRev"] === "number"
+            ? { premiseRev: value["premiseRev"] }
+            : {}),
+          ...(Array.isArray(value["heads"])
+            ? {
+                heads: value["heads"].filter(
+                  (head): head is string => typeof head === "string",
+                ),
+              }
+            : {}),
         },
       }
     : {};
@@ -1404,9 +1467,14 @@ export function withGateMet(
     ...file,
     gates: file.gates.filter((one) => one.id !== id),
     edges: file.edges.filter((edge) => edge.from !== ref && edge.to !== ref),
-    tasks: file.tasks.map((one) =>
-      after.has(one.id) && count ? bumped(one, now) : one,
-    ),
+    tasks: file.tasks.map((one) => {
+      if (!after.has(one.id)) return one;
+      const task = count ? bumped(one, now) : one;
+      return {
+        ...task,
+        metWaits: [...new Set([...(one.metWaits ?? []), record.words])],
+      };
+    }),
     emptiedGates: [...(file.emptiedGates ?? []), record].slice(
       -EMPTIED_GATES_MAX,
     ),

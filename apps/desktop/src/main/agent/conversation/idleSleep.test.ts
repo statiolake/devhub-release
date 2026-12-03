@@ -21,6 +21,7 @@ import {
 	rmSync,
 	statSync,
 	utimesSync,
+	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,6 +192,22 @@ function childrenOf(at: ReturnType<typeof host>): number[] {
 	return pids;
 }
 
+/**
+ * `seconds` pass on the host while no DevHub follows it: the journal, the
+ * input log and DevHub's idle record (`idle`, offset and epoch seconds) all
+ * say it was that much longer ago.
+ */
+function elapse(at: ReturnType<typeof host>, seconds: number): void {
+	for (const file of ["out", "in.log"]) {
+		const path = join(at.directory, file);
+		const then = statSync(path).mtimeMs / 1000 - seconds;
+		utimesSync(path, then, then);
+	}
+	const idle = join(at.directory, "idle");
+	const [offset, time] = readFileSync(idle, "utf8").trim().split(" ");
+	writeFileSync(idle, `${offset} ${String(Number(time) - seconds)}\n`);
+}
+
 const journal = (at: ReturnType<typeof host>) =>
 	readFileSync(join(at.directory, "out"), "utf8").split("\n");
 
@@ -247,9 +264,7 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 		// changes it for two hours.
 		await quiet(join(at.directory, "out"));
 		const [child] = childrenOf(at);
-		const twoHoursAgo = Date.now() / 1000 - 7200;
-		for (const file of ["out", "in.log"])
-			utimesSync(join(at.directory, file), twoHoursAgo, twoHoursAgo);
+		elapse(at, 7200);
 
 		const clock = new HandClock(Date.now());
 		const again = follow(at, clock, IDLE);
@@ -266,5 +281,39 @@ describe("a Codex GUI Agent left idle past the limit", () => {
 			journal(at).includes(SLEEP_MARK),
 		);
 		await until("its child is gone", () => !running(child!));
+	}, 30_000);
+
+	it("leaves the rest of the hour to a DevHub that attaches again sooner, though the journal changed since", async () => {
+		const at = host();
+		const first = follow(at, new HandClock(Date.now()), IDLE);
+		await until("the handshake is done", () =>
+			settled(first.reading().transcript),
+		);
+		await until("its idle time is recorded on the host", () => {
+			try {
+				return readFileSync(join(at.directory, "idle"), "utf8").length > 0;
+			} catch {
+				return false;
+			}
+		});
+		await first.stop();
+		await quiet(join(at.directory, "out"));
+		// Forty minutes on; the journal changed a moment ago all the same.
+		elapse(at, 40 * 60);
+		const now = Date.now() / 1000;
+		utimesSync(join(at.directory, "out"), now, now);
+
+		const clock = new HandClock(Date.now());
+		const again = follow(at, clock, IDLE);
+		await until(
+			"it is read again",
+			() =>
+				settled(again.reading().transcript) &&
+				again.reading().restoring !== true &&
+				again.sleepDueAt() !== undefined,
+		);
+		const due = again.sleepDueAt()! - clock.now();
+		expect(due).toBeGreaterThan(20 * 60_000 - 10_000);
+		expect(due).toBeLessThanOrEqual(20 * 60_000);
 	}, 30_000);
 });

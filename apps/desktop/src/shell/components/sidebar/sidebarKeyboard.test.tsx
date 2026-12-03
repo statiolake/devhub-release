@@ -104,6 +104,7 @@ function snapshotOn(context: AppSnapshot["selection"]["context"]): AppSnapshot {
         key: "/projects/widget",
         selectedPath: "/projects/widget",
         state: { kind: "available" },
+        pinned: true,
         close: { kind: "idle" },
         canCreateAgent: true,
         agents: [agent("a-1", "w-1", 0)],

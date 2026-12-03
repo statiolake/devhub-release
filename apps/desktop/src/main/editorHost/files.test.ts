@@ -118,7 +118,8 @@ for (const [name, local, make] of runtimes) {
 			dir = await mkdtemp(join(tmpdir(), "devhub-editor-files-"));
 			changes.length = 0;
 			listings.length = 0;
-			files = new EditorFiles(make(), {
+			const runtime = make();
+			files = new EditorFiles(() => Promise.resolve(runtime), {
 				local,
 				pollMs: 50,
 				onChange: (change) => changes.push(change),
@@ -166,8 +167,10 @@ for (const [name, local, make] of runtimes) {
 		});
 
 		it("says a file past the confirmation limit is large, reads it when told to, and refuses one past 256 MiB", async () => {
-			files = new EditorFiles(make(), {
+			const runtime = make();
+			files = new EditorFiles(() => Promise.resolve(runtime), {
 				local,
+				pollMs: 50,
 				confirmBytes: 8,
 				onChange: () => undefined,
 			});
@@ -464,7 +467,7 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 			},
 		});
 		const changes: FileChange[] = [];
-		const files = new EditorFiles(runtime, {
+		const files = new EditorFiles(() => Promise.resolve(runtime), {
 			local: false,
 			pollMs: 60_000,
 			onChange: (change) => changes.push(change),
@@ -476,7 +479,8 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 			files.watch([path]);
 			holding = true;
 			const looking = files.check(path);
-			expect(holding).toBe(false);
+			// The look's hash is asked for (after the runtime is).
+			await until("the look's exec", () => !holding);
 			const written = await files.write({
 				path,
 				text: "two\n",

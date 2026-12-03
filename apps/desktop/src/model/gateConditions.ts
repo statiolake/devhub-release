@@ -226,7 +226,7 @@ export function parseGateCondition(
   }
   if (kind === "lane-left")
     refuse(
-      `--until ${JSON.stringify(text)}: lane-left: is gone. A task whose cards are in a blocked lane waits on its gates; one whose cards are parked in a quiet lane is waiting by itself, with no gate. ${GATE_LANE_KINDS}`,
+      `--until ${JSON.stringify(text)}: lane-left: is gone. A task whose Issue's workflow state is waiting (work = "waiting") waits on its gates; one in a paused state is waiting by itself, with no gate. ${GATE_LANE_KINDS}`,
     );
   if (kind === "changed") {
     if (rest.trim() === "")

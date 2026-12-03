@@ -105,7 +105,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			unknown
 		>;
 		expect(header).toMatchObject({
-			version: 2,
+			version: 3,
 			key: A,
 			number: 1,
 			kind: "file",
@@ -118,6 +118,43 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(typeof header.savedAt).toBe("number");
 		expect(raw.slice(raw.indexOf("\n") + 1)).toBe(notes.text);
 		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
+	});
+
+	it("keeps a container file's side (CW6), reads version 2, and refuses a version-2 header that names one", () => {
+		const container: EditorHotExitBufferWire = {
+			...notes,
+			number: 3,
+			path: "/usr/lib/rustlib/src/lib.rs",
+			on: "toolchain",
+		};
+		const kept = new EditorHotExit(dir);
+		kept.backup(A, sent(notes));
+		kept.backup(A, sent(container));
+		expect(new EditorHotExit(dir).get(A)).toEqual([notes, container]);
+		// A version-2 backup (before CW6) is read as it is.
+		const one = join(folderOf(A), "1.backup");
+		const raw = readFileSync(one, "utf8");
+		const end = raw.indexOf("\n");
+		const header = JSON.parse(raw.slice(0, end)) as Record<string, unknown>;
+		writeFileSync(
+			one,
+			`${JSON.stringify({ ...header, version: 2 })}${raw.slice(end)}`,
+		);
+		// A version-2 header cannot name a container file.
+		const three = join(folderOf(A), "3.backup");
+		const raw3 = readFileSync(three, "utf8");
+		const end3 = raw3.indexOf("\n");
+		const header3 = JSON.parse(raw3.slice(0, end3)) as Record<string, unknown>;
+		writeFileSync(
+			three,
+			`${JSON.stringify({ ...header3, version: 2 })}${raw3.slice(end3)}`,
+		);
+		const again = new EditorHotExit(dir);
+		expect(again.get(A)).toEqual([notes]);
+		expect(again.refused).toMatch(/not version 2 or 3/u);
+		expect(() => hotExitBackup({ ...sent(untitled), on: "toolchain" })).toThrow(
+			/is not one/u,
+		);
 	});
 
 	it("rewrites only the buffer that changed, and removes one discarded", () => {

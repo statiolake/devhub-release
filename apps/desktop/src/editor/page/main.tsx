@@ -120,11 +120,12 @@ async function start(): Promise<void> {
     },
     openContainerTerminal: () => bridge.openContainerTerminal(),
     listDirectory: (path) => bridge.listEditorDirectory(path),
-    readFile: (path, large) => bridge.readEditorFile(path, large),
+    readFile: (file, large) => bridge.readEditorFile(file, large),
+    containerName: () => bridge.getEditorContainer(),
     ask: (request) => bridge.askEditor(request),
     writeFile: (request) => bridge.writeEditorFile(request),
-    watchFiles: (paths) => {
-      bridge.watchEditorFiles(paths);
+    watchFiles: (files) => {
+      bridge.watchEditorFiles(files);
     },
     tellModified: (names) => {
       bridge.tellEditorModified(names);
@@ -198,7 +199,8 @@ async function start(): Promise<void> {
     cancelSearch: (id) => {
       bridge.cancelEditorSearch(id);
     },
-    readFile: (path, atMost) => bridge.readEditorFile(path, false, atMost),
+    readFile: (path, atMost) =>
+      bridge.readEditorFile({ on: "machine", path }, false, atMost),
   };
   const pickers = new Pickers(controller, pickerPorts);
   bridge.onEditorSearch((event) => {

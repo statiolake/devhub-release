@@ -129,7 +129,7 @@ describe("the plan review's schedule", () => {
 		expect(head).toContain("計画の見直しの時期 (開いているタスク 1 件)");
 		expect(head).toContain("前回から: 前回の見直しがない (起動後の最初)");
 		expect(head).toContain("devhub --tell --json task plan で計画全体を読む");
-		expect(head).toContain("task priority T <値> | --before T2 | --after T2");
+		expect(head).toContain("task priority set T1 T2");
 		expect(head).toContain("「計画: 変更なし — <短い理由>」と、優先度順を書く");
 	});
 

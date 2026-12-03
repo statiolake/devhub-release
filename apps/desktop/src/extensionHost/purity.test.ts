@@ -55,7 +55,11 @@ const PACKAGES = new Set([
 ]);
 
 /** `main/` modules the host may import: pure, importing nothing but `node:`. */
-const MAIN_PURE = ["main/runtime/pathMap.ts"].map((file) => join(SRC, file));
+const MAIN_PURE = [
+  "main/runtime/pathMap.ts",
+  // The symlink to `std/docker/parse.ts`: no import at all.
+  "main/runtime/dockerJson.ts",
+].map((file) => join(SRC, file));
 
 function sources(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

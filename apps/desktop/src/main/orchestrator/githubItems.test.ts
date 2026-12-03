@@ -1329,6 +1329,77 @@ describe("reading every capped list fairly (no starvation)", () => {
 });
 
 describe("reading one card on demand (readNow)", () => {
+	it("refreshes associated PR observations before publishing a workflow Issue", async () => {
+		const card = url(500, "issues");
+		const requests: string[] = [];
+		const source = new GitHubItemSource({
+			settings: () => ({
+				projects: ["acme/7"],
+				interval: "90s",
+				workflows: { "acme/7": [{ name: "work", work: "active", when: [] }] },
+			}),
+			token: async () => ({ token: "fake" }),
+			post: async ({ query }) => {
+				requests.push(query);
+				const viewer = { login: ME };
+				if (query.includes("pulls:")) {
+					return {
+						data: {
+							viewer,
+							pulls: [
+								{
+									id: "PR1",
+									state: "OPEN",
+									isDraft: true,
+									baseRefName: "integration",
+									headRefName: "work/example",
+									author: { login: ME },
+									reviewThreads: {
+										pageInfo: { hasNextPage: false },
+										nodes: [
+											{
+												isResolved: false,
+												comments: {
+													nodes: [
+														{ body: "[consider] Could this be simpler?" },
+													],
+												},
+											},
+											{
+												isResolved: true,
+												comments: { nodes: [{ body: "[fix] Done." }] },
+											},
+										],
+									},
+								},
+							],
+						},
+					};
+				}
+				return {
+					data: {
+						viewer,
+						l0: node({
+							kind: "Issue",
+							id: "I500",
+							number: 500,
+							linked: [{ id: "PR1", number: 1 }],
+						}),
+					},
+				};
+			},
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		const read = await source.readNow(card);
+		expect(requests).toHaveLength(2);
+		expect(read?.pull).toMatchObject({
+			state: "draft",
+			base: "integration",
+			authoredByMe: true,
+			commentMarkers: ["[consider]"],
+		});
+	});
+
 	it("reads the one card, keeps it like a linked read, and shares one request among concurrent calls", async () => {
 		const card = url(500, "issues");
 		const github: GitHub = {
@@ -1426,5 +1497,87 @@ describe("readNow, whatever the polling does", () => {
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await expect(source.readNow(card)).rejects.toThrow(/no GitHub token/u);
+	});
+});
+
+describe("Project workflow placement", () => {
+	const card = url(123, "issues");
+	const snapshot = {
+		viewer: { id: "alice-id", login: "alice" },
+		owner: {
+			projectV2: {
+				id: "board-id",
+				field: {
+					id: "field-id",
+					options: [
+						{ id: "red", name: "Unmatched" },
+						{ id: "blue", name: "Queue" },
+					],
+				},
+			},
+		},
+		issue: {
+			id: "issue-id",
+			state: "OPEN",
+			assignees: { totalCount: 1, nodes: [{ id: "bob-id", login: "bob" }] },
+			projectItems: {
+				pageInfo: { hasNextPage: false },
+				nodes: [
+					{
+						id: "card-id",
+						project: { id: "board-id" },
+						status: { name: "Unmatched", optionId: "red" },
+					},
+				],
+			},
+		},
+	};
+	const restore = {
+		kind: "restore",
+		expected: { lane: "Unmatched", assignees: ["bob"] },
+		start: { lane: "Queue", assignees: ["alice"] },
+	} as const;
+
+	it("restores the observed lane and the original assignees via targeted writes", async () => {
+		const writes: unknown[] = [];
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async ({ query, variables }) => {
+				if (query.startsWith("query")) return { data: snapshot };
+				writes.push(variables);
+				return { data: {} };
+			},
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await source.changeWorkflowPlacement(card, "acme/7", restore);
+		expect(writes).toEqual([
+			{
+				project: "board-id",
+				item: "card-id",
+				field: "field-id",
+				option: "blue",
+			},
+			{ issue: "issue-id", ids: ["alice-id"] },
+			{ issue: "issue-id", ids: ["bob-id"] },
+		]);
+	});
+
+	it("refuses placement writes if another actor already changed the Issue", async () => {
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async ({ query }) => {
+				expect(query).toMatch(/^query/u);
+				return { data: snapshot };
+			},
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await expect(
+			source.changeWorkflowPlacement(card, "acme/7", {
+				...restore,
+				expected: { lane: "Some other lane", assignees: ["bob"] },
+			}),
+		).rejects.toThrow(/placement changed/u);
 	});
 });

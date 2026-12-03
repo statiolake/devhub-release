@@ -67,7 +67,7 @@ describe("session persistence", () => {
   });
 
   it("junk is dropped: no file, nonsense, a bad version give the empty editor", () => {
-    for (const raw of [undefined, "nonsense", "[]", '{"version": 2}']) {
+    for (const raw of [undefined, "nonsense", "[]", '{"version": 3}']) {
       const step = parseSession(raw, "/work");
       expect(step.session.tabPages).toHaveLength(1);
       expect(step.session.next).toEqual({ buffer: 2, window: 2, tab: 2 });
@@ -109,6 +109,44 @@ describe("session persistence", () => {
       "untitled",
     ]);
     expect(empty.buffers.has(5)).toBe(true); // the next number, not 1 again
+  });
+});
+
+describe("a container file's buffer (CW6)", () => {
+  it("keeps its side across a round trip, apart from the machine's file of its path; version 1 still reads", () => {
+    let s = emptySession("/work").session;
+    s = must(openPath(s, { path: "/usr/lib/x.rs", on: "toolchain" }));
+    s = must(openPath(s, { path: "/usr/lib/x.rs", split: "right" }));
+    const raw = serializeSession(s);
+    const r = parseSession(raw, "/work").session;
+    expect(
+      [...r.buffers.values()].map((b) => [b.number, b.path, b.on]),
+    ).toEqual([
+      [1, "/usr/lib/x.rs", "toolchain"],
+      [2, "/usr/lib/x.rs", undefined],
+    ]);
+    const stored = JSON.parse(raw) as {
+      version: number;
+      buffers: { on?: string }[];
+    };
+    expect(stored.version).toBe(2);
+    // A version-1 session (before CW6) is read as it was.
+    const { on: _on, ...machine } = stored.buffers[0];
+    const one = parseSession(
+      JSON.stringify({
+        ...stored,
+        version: 1,
+        buffers: [machine, ...stored.buffers.slice(1)],
+      }),
+      "/work",
+    ).session;
+    expect(one.buffers.get(1)?.path).toBe("/usr/lib/x.rs");
+    expect(one.buffers.get(1)?.on).toBeUndefined();
+    // A side that is not one drops the buffer.
+    stored.buffers[0].on = "elsewhere";
+    expect(
+      parseSession(JSON.stringify(stored), "/work").session.buffers.get(1),
+    ).toBeUndefined();
   });
 });
 

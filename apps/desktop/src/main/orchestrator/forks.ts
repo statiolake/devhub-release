@@ -23,7 +23,7 @@
  *   delivery about a task a running fork is on waits for it; different
  *   tasks go in parallel. The plan review is a subject of its own (`plan
  *   review`): it holds nothing else back — what it writes is guarded by the
- *   tasks' revisions (`--rev`), not by a lock. The queue is first come, first served,
+ *   the current task state, not by a lock. The queue is first come, first served,
  *   but **the person's words go ahead** of everything else waiting (their
  *   answers, their direct words, their requests, an agent handed over or
  *   taken back), still behind a fork on the same subject.
@@ -1086,7 +1086,7 @@ export class ForkPool {
 
 	/**
 	 * The deliveries a handler is on now (`running`) and those waiting, in
-	 * the order they start: what a task's 確認中 / 確認待ち N are read from.
+	 * the order they start: what makes a task 確認中 (a handler on it or not).
 	 */
 	deliveries(): {
 		readonly running: readonly (readonly OrchestratorEvent[])[];

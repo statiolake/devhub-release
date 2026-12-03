@@ -21,6 +21,7 @@ import {
 	HostLinkFailure,
 	type HostRuntime,
 	type JournalLine,
+	type LastActivity,
 	type SentRecord,
 } from "../agent/conversation/hostLink.js";
 import type { StreamEnd, StreamRequest } from "../runtime/runtime.js";
@@ -188,6 +189,22 @@ class ScriptedHost implements ConversationHost {
 
 	async journalSize(): Promise<number> {
 		return this.#size;
+	}
+
+	/** Each `markIdle` main was asked for: the journal offset, and how long ago. */
+	readonly marks: { offset: number; ago: number }[] = [];
+
+	async lastActivity(): Promise<LastActivity | undefined> {
+		const mark = this.marks.at(-1);
+		return {
+			journalAge: 0,
+			idle:
+				mark === undefined ? undefined : { offset: mark.offset, age: mark.ago },
+		};
+	}
+
+	async markIdle(offset: number, ago: number): Promise<void> {
+		this.marks.push({ offset, ago });
 	}
 }
 
@@ -364,6 +381,16 @@ describe("a conversation in the engine", () => {
 		);
 		// What reached main from the engine: no events, no entries.
 		expect(engines).toHaveLength(1);
+	});
+
+	it("records on main's host of another machine when it became idle, and reads it back there", async () => {
+		const { open, hosts } = wired();
+		open();
+		await settle();
+		expect(hosts[0]!.marks).toEqual([{ offset: expect.any(Number), ago: 0 }]);
+		expect(await hosts[0]!.lastActivity()).toMatchObject({
+			idle: { offset: hosts[0]!.marks[0]!.offset },
+		});
 	});
 
 	it("reads the journal's bytes from their own port, none of them passing main", async () => {

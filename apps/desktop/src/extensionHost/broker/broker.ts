@@ -613,6 +613,14 @@ export class Broker {
   }
 
   /**
+   * The UI host's own LSP client (LS14), on an in-process port: the `ui`
+   * parts' messages to their servers and what those servers send them.
+   */
+  attachUiServers(rpc: RpcPeer): void {
+    this.#languagesOf.attachUi(rpc);
+  }
+
+  /**
    * A `ui` part's Worker in the runner (XT4): its port is who it is. The
    * runner says why it ended a Worker (`part/exited`) and closes the port;
    * a port that closes while its part runs is a crash, restarted under the

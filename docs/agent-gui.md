@@ -1173,7 +1173,7 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    at or focused draws out its own, and its edge turns the accent — one
    line, no ring); a node awaiting an answer glows and ripples outward
    (static under Reduce Motion); each node's state
-   (処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 —
+   (処理中, 確認中, 回答待ち, 待機, 放置 —
    `docs/orchestrator.md`, "Task states" —, a gate with its satisfier — or, for one
    DevHub cannot check, its last check and next) and flags (予定超過, 遅れ気味,
    間に合わない, 期限超過, 未配置) at a glance, with no coloured edges: the
@@ -1181,9 +1181,16 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    full (every condition uncut, its note), a task in full (state, flags,
    queue place or 実行中, deadline and risk, agents, Issue and pull
    request rows, what is before and after it as links that move the
-   popover, its recent history), or a 回答待ち node's question in full
-   (its whole body scrolled, the composer pinned under it, the task's
-   facts folded below), answerable there; 開く opens the full view, and
+   popover, its recent history), or a 回答待ち node's question in full,
+   answerable there. A task's popover and a question's are one family,
+   one column that scrolls as one (nothing in it scrolls apart): the head
+   (the task's title and number, its state and flags, its workflow Step;
+   for a question, then its kind, title, who raised it, for which agent,
+   when, and what DevHub recorded about it), the question's whole body
+   (the keys start there and scroll the popover), the choices and the
+   composer, and last the task's facts as a secondary section — its Issue
+   and pull request rows, its agents, its other links, pin, queue,
+   deadline, before and after — each fact once; 開く opens the full view, and
    Back returns to the popover. **Popovers are places in Back and
    Forward**: Back closes one, or returns to the one it was reached from;
    Forward opens it again; Escape, a click outside or the node again
@@ -2239,19 +2246,31 @@ and once the CLI has ended, stops what is still running of the tree
 server it set going detached. A CLI that ignores SIGTERM is killed the same
 way. The host then runs `sleep` in the CLI's place, with
 `{"type":"devhub_sleep"}` in the journal. The row, transcript and session
-stay. Whatever needs the CLI next (a message, a command, Restart Session)
-starts it again on the session as Restart Session does, and a message waits
-until it is ready. It happens at the first of:
+stay, the row saying _Asleep_ after its status until the CLI is started
+again, and nothing the stopped CLI ran is drawn as running.
+Whatever needs the CLI next (a message, a command, Restart Session) starts it
+again on the session as Restart Session does, and a message waits until it is
+ready. It happens at the first of:
 
 - **The limit.** `[agents] sleep_idle_after_seconds` (default 3600, an hour;
   0 never) after the Agent last became idle, whatever the CLI (Claude, Codex,
   OpenCode), however small the context, whatever the cache, whether its last
-  turn succeeded or failed, managed or not, focused or never. A DevHub
-  attaching again (after a restart of DevHub) counts from the journal's last
-  change, by the host's own clock (`HostLink.journalAge`), so a restart does
-  not start the hour again; one past the limit falls asleep at once. A timer
-  that comes late (the Mac slept) acts when it comes. An Agent started again
-  for something that took no turn falls asleep again an hour later.
+  turn succeeded or failed, managed or not, focused or never, on this Mac or
+  another machine. Every GUI Agent DevHub finds running is followed by the
+  round whether or not it was ever shown, so its hour runs from the start.
+  When it becomes idle, DevHub records on the host, by the host's own clock,
+  the journal offset it became idle at and when (`idle` in the state
+  directory, `HostLink.markIdle`). A DevHub attaching again (after a restart
+  of DevHub) reads the journal to that offset and counts from the record
+  (`HostLink.lastActivity`), so neither the restart nor anything that changed
+  the journal since — the CLI's own lines, what DevHub writes on attaching —
+  starts the hour again; one past the limit falls asleep at once. With no
+  record of that idle period (a DevHub that ended before writing it) it
+  counts from the journal's last change, which is never earlier, and records
+  that. The timer is set for a minute at a time and the clock decides, so a
+  Mac that slept through the hour (whose timers do not count it) puts it to
+  sleep within a minute of waking. An Agent started again for something that
+  took no turn falls asleep again an hour later.
 - **DevHub's compaction before the cache expires.** A Claude GUI Agent left
   idle is compacted by DevHub just before its prompt cache goes cold
   (`[agents] auto_compact_before_cache_expiry`, on by default:
@@ -2270,7 +2289,12 @@ until it is ready. It happens at the first of:
 An Agent waiting on the person (a question, a permission prompt) or running
 something in the background is not idle: stopping it would lose the prompt or
 the work. It stays up, and reads as waiting or in the background, never as
-idle; its hour starts once that is over.
+idle; its hour starts once that is over. What runs in the background is the
+one list the row and the composer show (`Transcript.backgroundTasks`: Claude's
+own `background_tasks_changed` and its teammates at work, Codex's subagents
+running), never what a call still says of a task: a call drawn _In the
+background_ whose task the CLI dropped from its list without a notification,
+or a subagent that sits idle, keeps nothing up.
 
 A sleep that could not be done is never let go: the Agent shows _Idle CLI
 still running_ (`conversation_release_failed`) with why — the host could not

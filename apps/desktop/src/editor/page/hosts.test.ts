@@ -279,6 +279,24 @@ describe("documents", () => {
     expect(said).toEqual([]);
   });
 
+  it("sends a container file to the toolchain's host alone, never the machine's (CW6)", async () => {
+    const { hosts, attach } = setup();
+    const machine = attach(["machine"], [rust()]);
+    const toolchain = attach(["toolchain"], [rust()]);
+    await settle();
+    const model = createModel("fn x() {}\n", { language: "rust" } as never);
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([
+      { ...doc(1, model), file: { on: "toolchain", path: "/usr/lib/x.rs" } },
+    ]);
+    await settle();
+    expect(machine.log).toEqual([]);
+    expect(toolchain.log).toEqual(["open 1 rust v1"]);
+    expect(
+      toolchain.docs.get(toolchain.id("/usr/lib/x.rs"))?.open.file,
+    ).toEqual({ on: "toolchain", path: "/usr/lib/x.rs" });
+  });
+
   it("tells each change with its version, a new model's whole text over the old text's extent (XT15)", () => {
     const { hosts, told } = setup();
     const model = createModel("ab\ncd");

@@ -131,7 +131,13 @@ export class ExtensionEditor {
   }[] {
     const out = [];
     for (const entry of this.target.session.buffers.values()) {
-      if (entry.kind !== "file" || entry.path === undefined) continue;
+      // An extension sees the machine's files: a container file is none.
+      if (
+        entry.kind !== "file" ||
+        entry.path === undefined ||
+        entry.on !== undefined
+      )
+        continue;
       const version = this.target.version(entry.number);
       const loaded = this.target.text(entry.number);
       if (version === undefined || loaded === undefined) continue;

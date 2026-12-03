@@ -1573,6 +1573,18 @@
   --node-glow: 0 0 14px color-mix(in srgb, var(--node-call) 30%, transparent);
 }
 
+/* The node whose popover is open: the bold edge (an inset shadow, so the
+   box and its padding stay as they are), gone when the popover closes. A
+   pin keeps its own colour. */
+.orchestrator-node[aria-expanded="true"] {
+  --node-edge: var(--status-waiting);
+  --node-edge-width: 2px;
+}
+
+.orchestrator-node[aria-expanded="true"][data-pinned] {
+  --node-edge: var(--pinned);
+}
+
 .orchestrator-node[data-state="answer"]::after {
   position: absolute;
   inset: 0;
@@ -1933,10 +1945,10 @@
   color: var(--danger);
 }
 
-/* A node's details over the diagram (a gate's, or the question it awaits):
-   a card beside the node, absolutely placed so nothing moves, scrolled
-   inside when tall, arriving as a popover does. Its edge is one line, no
-   ring and no coloured bar. */
+/* A node's details over the diagram (a gate's, a task's, or the question
+   it awaits): a card beside the node, absolutely placed so nothing moves,
+   arriving as a popover does. It is the one thing in it that scrolls: what
+   it holds runs in one column, never in a scrolled box of its own. */
 .orchestrator-graph-popover {
   position: absolute;
   /* Over the sticky counts bar (`.orchestrator-summary`, 4), which its
@@ -1958,7 +1970,6 @@
   animation: conversation-popover-in var(--motion-base) var(--ease-enter);
 }
 
-/* A question: the body scrolls, the answer stays under it. */
 /* An area smaller than its least size: it fills the area under the counts
    bar, edge to edge, and scrolls inside (`GraphPopover`). */
 .orchestrator-graph-popover[data-full] {
@@ -1966,12 +1977,8 @@
   box-shadow: inset 0 1px 0 var(--line);
 }
 
-.orchestrator-graph-popover:has(.orchestrator-popover-question) {
-  overflow: hidden;
-}
-
-/* What scrolls in a popover — its body, a question's text, the answer box,
-   a long condition or command — stops at its own ends: a wheel that reaches
+/* What scrolls in a popover — the popover, the answer box, a long
+   condition or command — stops at its own ends: a wheel that reaches
    the bottom does not go on to scroll anything behind it. */
 .orchestrator-graph-popover,
 .orchestrator-graph-popover * {
@@ -1981,52 +1988,99 @@
 /* But not what lies inside the question's text — a code snippet, a table,
    a long line scrolling sideways: a wheel over it that it cannot use itself
    goes on to the body around it, which holds the end. */
-.orchestrator-popover-scroll * {
+.orchestrator-popover-text * {
   overscroll-behavior: auto;
 }
 
-.orchestrator-popover-question {
+.orchestrator-popover-body {
   display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
+  flex: none;
   flex-direction: column;
   gap: 8px;
 }
 
-.orchestrator-popover-scroll {
+/* A task popover's head (`PopoverHead`), and a question's under it. */
+.orchestrator-popover-head {
   display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
-  overflow: auto;
-  padding: 6px 8px;
+  gap: 4px;
+}
+
+.orchestrator-popover-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* What the person is asked for: Question, Review, Secret. */
+.orchestrator-popover-kind {
+  flex: none;
+  padding: 0 6px;
   border-radius: var(--radius-control);
-  scrollbar-gutter: stable;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.orchestrator-popover-scroll:focus {
+.orchestrator-popover-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+}
+
+.orchestrator-popover-step {
+  white-space: nowrap;
+}
+
+/* The question's text: where the keys go first. It does not scroll (the
+   popover does), so its edge is only the focus ring's, set off the words. */
+.orchestrator-popover-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+}
+
+.orchestrator-popover-text:focus {
   outline: none;
 }
 
-.orchestrator-popover-scroll:focus-visible {
+.orchestrator-popover-text:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 .orchestrator-popover-answer {
   display: flex;
-  flex: none;
   flex-direction: column;
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
 }
 
-.orchestrator-popover-body {
+/* The task's facts under a popover's head or its answer: secondary, compact. */
+.orchestrator-popover-context {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+
+.orchestrator-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .orchestrator-popover-title {
@@ -2106,16 +2160,6 @@
 
 .orchestrator-popover-node:hover {
   background: var(--wash);
-}
-
-.orchestrator-popover-task > summary {
-  color: var(--secondary);
-}
-
-.orchestrator-popover-task[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .orchestrator-popover-facts {
@@ -2262,4 +2306,10 @@
 .orchestrator-instruction-composer {
   flex-basis: 100%;
   min-width: 0;
+}
+
+/* A task in a workflow that matches no step: an anomaly, said outright. */
+.orchestrator-step-anomaly {
+  color: var(--danger);
+  font-weight: 600;
 }

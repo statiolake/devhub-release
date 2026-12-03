@@ -384,6 +384,12 @@ export type UserIntent =
        */
       readonly managed?: true;
       /**
+       * The person opened it explicitly (prefix `f` or `i`): the Workspace is
+       * pinned (`Workspace.pinned`), the one fact the Sidebar lists by. Set by
+       * no other path; one that was open already is pinned by it too.
+       */
+      readonly byPerson?: true;
+      /**
        * `"explicit"`: the Workspace it selects is a place for Back and
        * Forward at once (`NavigationReason`). Meaningless with `focus: "none"`,
        * which selects nothing.

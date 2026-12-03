@@ -55,6 +55,10 @@
  *            itself says where the one ended and the other began. The host
  *            removes `again` and renames the mark `again.now` when it starts
  *            the CLI again, and removes that once the mark is in `out`.
+ * - `idle`   written (atomically) by DevHub, never by the host: the journal
+ *            offset at which the conversation last became idle and when, in
+ *            the host's epoch seconds (`HostLink.markIdle`), which a DevHub
+ *            attaching again counts its idle time from.
  * - `exit`   written (atomically) once, when the host is over (the CLI ended
  *            with no `again` waiting): the CLI's exit status as a decimal (128 + n for a signal, as `sh` reports it),
  *            or the word `host` when the host itself could not start the CLI

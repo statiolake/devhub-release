@@ -18,6 +18,10 @@ import {
   permissionProblem,
 } from "./orchestratorPermissions.js";
 import type { TomlValue } from "./tomlDocument.js";
+import {
+  projectWorkflowsDocument,
+  type ProjectWorkflows,
+} from "./projectWorkflow.js";
 
 export interface OrchestratorConfig {
   /**
@@ -307,99 +311,18 @@ export interface OrchestratorGitHubConfig {
    * The GitHub Projects (v2) boards the orchestrator's population is read
    * from, as `OWNER/NUMBER` (`my-org/7`): their open Issue and pull request
    * cards assigned to you, each with its lane (`Status`). None: the
-   * population is empty. Read only; DevHub never moves a card.
+   * population is empty. Project workflow entry and correction can change
+   * the placement of a task's Issue.
    */
   readonly projects: readonly string[];
   /** The base poll interval (`90s`, `2m`); it only ever backs off from here. */
   readonly interval: string;
-  /**
-   * The person's quiet lanes, where they park cards: a card in one is
-   * parked (`model/cardTree.ts`), and a task whose cards are only parked
-   * (or not theirs, or closed) waits by itself, never nudged by
-   * `not_blocked` (`quietLaneOf`). Picked by lane name in
-   * the settings; matched by the option's id when stored, so a lane renamed
-   * on GitHub still matches, else by name.
-   */
-  readonly quiet_lanes: readonly ProjectLane[];
-  /**
-   * The blocked lanes: a card in one is blocked (`model/cardTree.ts`). A
-   * task whose cards are all blocked or closed (one blocked) waits on its
-   * gates, and only such a task (or one with no card) may be given one
-   * (`Plan.gateRefusal`). Per board, matched as `quiet_lanes` is
-   * (`laneOf`). Default none.
-   */
-  readonly blocked_lanes: readonly ProjectLane[];
+  readonly workflows?: ProjectWorkflows;
 }
-
-/**
- * A lane of a registered Project: what `quiet_lanes` and `blocked_lanes`
- * each list.
- */
-export interface ProjectLane {
-  /** The Project, as `projects` names it: `OWNER/NUMBER`. */
-  readonly project: string;
-  /** The lane's name, as the board shows it (`ほぼ完了`). */
-  readonly status: string;
-  /** Its option's id in the Status field, when known: survives a rename. */
-  readonly option?: string;
-}
-
-/** A lane the person keeps quiet (`quiet_lanes`). */
-export type QuietLane = ProjectLane;
 
 /** The same Project, as `OWNER/NUMBER` ignoring case. */
 export function sameProject(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
-}
-
-/**
- * Whether one board's lane (`lane`, its option id `laneId` when read) is
- * `want`: by the option's id when both have one, else by name, exactly.
- */
-export function isLane(
-  lane: string,
-  laneId: string | null | undefined,
-  want: ProjectLane,
-): boolean {
-  return want.option !== undefined && laneId !== undefined && laneId !== null
-    ? want.option === laneId
-    : want.status === lane;
-}
-
-/**
- * The listed lane an item's card is in, if any: its lane on a Project with
- * an entry of `lanes`, matched by `isLane`. Undefined: in none. The one
- * matching of `quiet_lanes` and `blocked_lanes`.
- */
-export function laneOf(
-  projects: readonly {
-    readonly project: string;
-    readonly lane: string | null;
-    readonly laneId?: string | null;
-  }[],
-  lanes: readonly ProjectLane[],
-): ProjectLane | undefined {
-  for (const one of projects) {
-    const lane = one.lane;
-    if (lane === null) continue;
-    const found = lanes.find(
-      (want) =>
-        sameProject(want.project, one.project) &&
-        isLane(lane, one.laneId, want),
-    );
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
-/** The quiet lane an item's card is in, if any (`laneOf`). */
-export const quietLaneOf = laneOf;
-
-/** `my-org/7: 「Blocked」`, each of `lanes`; `none` for none. */
-export function laneWords(lanes: readonly ProjectLane[]): string {
-  return (
-    lanes.map((one) => `${one.project}: 「${one.status}」`).join(", ") || "none"
-  );
 }
 
 export interface OrchestratorAutoOffConfig {
@@ -697,8 +620,6 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   github: {
     projects: [],
     interval: DEFAULT_GITHUB_INTERVAL,
-    quiet_lanes: [],
-    blocked_lanes: [],
   },
   auto_off: DEFAULT_AUTO_OFF,
   timers: [],
@@ -728,18 +649,7 @@ export const ORCHESTRATOR_KEYS = [
 export const ORCHESTRATOR_GITHUB_KEYS = [
   "projects",
   "interval",
-  "quiet_lanes",
-  "blocked_lanes",
-] as const;
-/** The lists of `ProjectLane` under `[orchestrator.github]`. */
-export const ORCHESTRATOR_LANE_LISTS = [
-  "quiet_lanes",
-  "blocked_lanes",
-] as const;
-export const ORCHESTRATOR_QUIET_LANE_KEYS = [
-  "project",
-  "status",
-  "option",
+  "workflows",
 ] as const;
 export const ORCHESTRATOR_TIMER_KEYS = ["name", "interval"] as const;
 
@@ -783,10 +693,17 @@ export function orchestratorProblem(
     return "github.projects";
   if (intervalProblem(config.github.interval, MIN_GITHUB_INTERVAL_MS))
     return "github.interval";
-  for (const list of ORCHESTRATOR_LANE_LISTS)
-    for (const [index, lane] of config.github[list].entries())
-      if (projectRefProblem(lane.project) || lane.status.trim() === "")
-        return `github.${list}[${String(index)}]`;
+  const workflowProjects = new Set<string>();
+  for (const project of Object.keys(config.github.workflows ?? {})) {
+    if (
+      !config.github.projects.some((registered) =>
+        sameProject(registered, project),
+      ) ||
+      workflowProjects.has(project.trim().toLowerCase())
+    )
+      return `github.workflows.${project}`;
+    workflowProjects.add(project.trim().toLowerCase());
+  }
   const autoOff = autoOffProblem(config.auto_off);
   if (autoOff !== undefined) return autoOff;
   const names = new Set<string>();
@@ -990,7 +907,7 @@ export function formatInterval(ms: number): string {
 export const ORCHESTRATOR_EVENTS_RULE =
   "orchestrator.events lists event types (task.needs_handling), families (escalation.*) or *, each optionally after ! to exclude it.";
 
-export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s; each entry of orchestrator.github.quiet_lanes and blocked_lanes is { project = "OWNER/NUMBER", status = "<lane>", option? = "<id>" }.`;
+export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s; a lane means something only through orchestrator.github.workflows.`;
 
 export const ORCHESTRATOR_TIMER_RULE = `Each [[orchestrator.timers]] has a name (letters, digits, - and _; each once) and an interval like 5m or 1h, at least ${String(MIN_TIMER_INTERVAL_MS / 1000)}s.`;
 
@@ -1105,13 +1022,8 @@ export function orchestratorDocument(
     github["projects"] = [...config.github.projects];
   if (config.github.interval !== DEFAULT_GITHUB_INTERVAL)
     github["interval"] = config.github.interval;
-  for (const list of ORCHESTRATOR_LANE_LISTS)
-    if (config.github[list].length > 0)
-      github[list] = config.github[list].map((lane) => ({
-        project: lane.project,
-        status: lane.status,
-        ...(lane.option === undefined ? {} : { option: lane.option }),
-      }));
+  if (config.github.workflows !== undefined)
+    github["workflows"] = projectWorkflowsDocument(config.github.workflows);
   if (Object.keys(github).length > 0) document["github"] = github;
   const autoOff: Record<string, TomlValue> = {};
   if (config.auto_off.enabled !== DEFAULT_AUTO_OFF.enabled)

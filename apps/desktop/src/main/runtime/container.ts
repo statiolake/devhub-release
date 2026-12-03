@@ -42,11 +42,15 @@ import { CancellationToken, portFailure } from "../terminal/ports.js";
 import type { Pty } from "../terminal/pty.js";
 import type { StreamLaunch } from "./byteStream.js";
 import {
-	mountsFromInspect,
-	pathMapFromMounts,
+	dockerRefusal as dockerRefusalOf,
+	parseInspectedContainer,
+	parsePs,
+	PS_FORMAT,
 	type ContainerMount,
-	type PathMap,
-} from "./pathMap.js";
+	type DockerRefusal,
+	type InspectedContainer,
+} from "./dockerJson.js";
+import { pathMapFromMounts, type PathMap } from "./pathMap.js";
 import { shellQuote } from "./quote.js";
 import {
 	describeFailure,
@@ -138,47 +142,39 @@ export class DockerOnMachine {
 	}
 }
 
-/** What stopped a `docker` command before the container ran anything. */
-export interface DockerRefusal {
-	readonly kind: "daemon" | "gone" | "stopped" | "paused";
-	/** Docker's own last line. */
-	readonly said: string;
-}
-
 /**
- * Whether a `docker` command's ending is Docker refusing rather than the
- * program in the container answering.
- *
- * Read from Docker's own words, because the exit code cannot say it:
- * `docker exec` exits 1 for a missing container, a stopped one and a daemon
- * that is not there (checked against Engine 29.9.3), and 1 is also what half
- * the commands DevHub runs return for ordinary reasons. So only a failure
- * that wrote nothing to stdout and whose last stderr line is one of Docker's
- * sentences counts: `Error response from daemon: …` for the container, and
- * the client's own for a daemon it could not reach (`failed to connect to the
- * docker API` since 29, `Cannot connect to the Docker daemon` before, `error
- * during connect` on a remote context).
+ * Whether a finished `docker` command is Docker refusing (the shared reader's
+ * rule, `std/docker`'s): the result's buffers are read as text.
  */
 export function dockerRefusal(result: {
 	readonly code: number | null;
 	readonly stdout?: Buffer;
 	readonly stderr: Buffer;
 }): DockerRefusal | undefined {
-	if (result.code === 0 || result.code === null) return undefined;
-	if (result.stdout !== undefined && result.stdout.length > 0) return undefined;
-	const said = lastLine(result.stderr.toString("utf8"));
-	if (
-		/^(failed to connect to the docker API|Cannot connect to the Docker daemon|error during connect)/iu.test(
-			said,
-		)
-	) {
-		return { kind: "daemon", said };
+	return dockerRefusalOf({
+		code: result.code,
+		stdout: result.stdout?.toString("utf8"),
+		stderr: result.stderr.toString("utf8"),
+	});
+}
+
+/**
+ * A ref's own name, short, as the Editor marks a container file with it
+ * (`api:`, CW6): the container's name, a Compose service's, or for a dev
+ * container the folder its `devcontainer.json` is for.
+ */
+export function containerRefName(ref: ContainerRef): string {
+	switch (ref.by) {
+		case "name":
+			return ref.name;
+		case "compose":
+			return ref.service;
+		case "devcontainer": {
+			const parts = ref.configFile.split("/").filter((part) => part !== "");
+			const at = parts.lastIndexOf(".devcontainer");
+			return (at > 0 ? parts[at - 1] : parts.at(-2)) ?? "dev container";
+		}
 	}
-	if (!said.startsWith("Error response from daemon:")) return undefined;
-	if (/No such container/iu.test(said)) return { kind: "gone", said };
-	if (/is not running/u.test(said)) return { kind: "stopped", said };
-	if (/is paused/u.test(said)) return { kind: "paused", said };
-	return undefined;
 }
 
 /** How a ref reads in a sentence. */
@@ -222,82 +218,6 @@ export function containerFilters(
 	}
 }
 
-/** The `--format` `listContainers` asks `docker ps` for. */
-export const PS_FORMAT = "{{.ID}}\t{{.Names}}";
-
-/** One row of `docker ps --format PS_FORMAT --no-trunc`. */
-export interface ListedContainer {
-	readonly id: string;
-	readonly name: string;
-}
-
-export function parseContainerList(stdout: string): ListedContainer[] {
-	return stdout
-		.split("\n")
-		.filter((line) => line.trim().length > 0)
-		.map((line) => {
-			const tab = line.indexOf("\t");
-			if (tab === -1) {
-				throw new Error(
-					`docker ps answered a line DevHub cannot read: ${line}`,
-				);
-			}
-			return { id: line.slice(0, tab), name: line.slice(tab + 1) };
-		});
-}
-
-/** What DevHub reads of one `docker inspect --type container`. */
-export interface InspectedContainer {
-	/** The full id. */
-	readonly id: string;
-	/** Without Docker's leading `/`. */
-	readonly name: string;
-	readonly running: boolean;
-	readonly paused: boolean;
-	/** `State.Status`, for a sentence. */
-	readonly status: string;
-	/** `Config.User`; empty is the image's default, root. */
-	readonly user: string;
-	readonly labels: Readonly<Record<string, string>>;
-	readonly mounts: readonly ContainerMount[];
-}
-
-function field(value: unknown, key: string): unknown {
-	return typeof value === "object" && value !== null
-		? (value as Record<string, unknown>)[key]
-		: undefined;
-}
-
-/** One element of `docker inspect`'s array, read. */
-export function parseInspectedContainer(value: unknown): InspectedContainer {
-	const id = field(value, "Id");
-	const name = field(value, "Name");
-	const state = field(value, "State");
-	const config = field(value, "Config");
-	if (typeof id !== "string" || typeof name !== "string") {
-		throw new Error("docker inspect answered a container with no Id or Name");
-	}
-	const labels: Record<string, string> = {};
-	const rawLabels = field(config, "Labels");
-	if (typeof rawLabels === "object" && rawLabels !== null) {
-		for (const [key, label] of Object.entries(rawLabels)) {
-			if (typeof label === "string") labels[key] = label;
-		}
-	}
-	const user = field(config, "User");
-	const status = field(state, "Status");
-	return {
-		id,
-		name: name.replace(/^\//u, ""),
-		running: field(state, "Running") === true,
-		paused: field(state, "Paused") === true,
-		status: typeof status === "string" ? status : "unknown",
-		user: typeof user === "string" ? user : "",
-		labels,
-		mounts: mountsFromInspect(field(value, "Mounts") ?? null),
-	};
-}
-
 /** What a dev container's definition says about who and in what environment. */
 export interface DevContainerMetadata {
 	readonly remoteUser?: string;
@@ -310,6 +230,12 @@ export interface DevContainerMetadata {
 	readonly shutdownAction?: string;
 	/** `null` unsets the variable (the spec's own meaning). */
 	readonly remoteEnv: Readonly<Record<string, string | null>>;
+}
+
+function field(value: unknown, key: string): unknown {
+	return typeof value === "object" && value !== null
+		? (value as Record<string, unknown>)[key]
+		: undefined;
 }
 
 /**
@@ -440,7 +366,7 @@ export async function findContainer(
 		PS_FORMAT,
 	]);
 	if (listed.code !== 0) throw dockerFailure(docker, listed);
-	const found = parseContainerList(listed.stdout.toString("utf8"));
+	const found = parsePs(listed.stdout.toString("utf8"));
 	const [only, second] = found;
 	if (only === undefined) return undefined;
 	if (second !== undefined) {

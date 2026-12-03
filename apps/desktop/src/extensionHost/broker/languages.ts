@@ -4,10 +4,13 @@
  * has checked the capability; what is here is the rest:
  *
  * - **Whose server.** Only one the calling part's own manifest entry
- *   declares (`parts.<role>.servers`, by `id`); a `ui` part's are LS14's.
- *   The server runs in the host that runs the part (a part's servers are
- *   given to the host of its role), so that host is where a message goes,
- *   and that host checks again that the server is the extension's.
+ *   declares (`parts.<role>.servers`, by `id`). The server runs in the host
+ *   that runs the part (a part's servers are given to the host of its
+ *   role), so that host is where a message goes, and that host checks
+ *   again that the server is the extension's. A `ui` part's servers are
+ *   the UI host's own (LS14), DevHub's rather than a Workspace's: its
+ *   messages go to this process's LSP client over an in-process port
+ *   (`attachUi`), the same wire.
  * - **What the host is told.** Which methods the parts hear (`onNotification`),
  *   answer (`onRequest`) and hook (`middleware`) of each server, the whole
  *   set each time a subscription comes or goes (`lsp/part/hooks`).
@@ -79,6 +82,8 @@ function strings(value: JsonValue | undefined): string[] {
 
 export class BrokerLanguages {
   readonly #broker: LanguagesBroker;
+  /** The UI host's own LSP client: the `ui` parts' servers (LS14). */
+  #ui: RpcPeer | undefined;
 
   constructor(broker: LanguagesBroker) {
     this.#broker = broker;
@@ -117,7 +122,7 @@ export class BrokerLanguages {
         this.#push(
           caller.extension.repository,
           caller.role,
-          caller.workspace!,
+          caller.workspace,
           server as string,
         );
         return null;
@@ -129,6 +134,29 @@ export class BrokerLanguages {
   attachHost(
     rpc: RpcPeer,
     workspace: string,
+    started: (repository: string, role: PartRole) => boolean,
+  ): void {
+    this.#listen(rpc, workspace, (repository, role) =>
+      role === "ui" ? false : started(repository, role),
+    );
+  }
+
+  /**
+   * The UI host's own LSP client (LS14), on an in-process port: what the
+   * `ui` parts' servers send to them. Those servers are DevHub's, so a
+   * subscription's Workspace is `null`, as a `ui` part's is.
+   */
+  attachUi(rpc: RpcPeer): void {
+    this.#ui = rpc;
+    rpc.onClose(() => {
+      if (this.#ui === rpc) this.#ui = undefined;
+    });
+    this.#listen(rpc, null, (_repository, role) => role === "ui");
+  }
+
+  #listen(
+    rpc: RpcPeer,
+    workspace: string | null,
     started: (repository: string, role: PartRole) => boolean,
   ): void {
     const roleOf = (message: LspPartMessage): PartRole => {
@@ -202,7 +230,7 @@ export class BrokerLanguages {
   changed(subscription: SubscriptionView & { member: string }): void {
     if (
       !(HOOK_MEMBERS as readonly string[]).includes(subscription.member) ||
-      subscription.workspace === null ||
+      (subscription.workspace === null) !== (subscription.role === "ui") ||
       typeof subscription.args[0] !== "string"
     )
       return;
@@ -217,12 +245,15 @@ export class BrokerLanguages {
   #push(
     repository: string,
     role: PartRole,
-    workspace: string,
+    workspace: string | null,
     server: string,
   ): void {
     // By the role it serves, not the parts it runs: a part that ended
     // takes its hooks with it, told to the host it ran on.
-    const host = this.#broker.hostServing(role, workspace);
+    const host =
+      role === "ui" || workspace === null
+        ? this.#ui
+        : this.#broker.hostServing(role, workspace);
     if (host === undefined || host.closed) return;
     const of = (member: ApiMemberName): readonly SubscriptionView[] =>
       this.#broker.subscriptionsOf(
@@ -261,7 +292,7 @@ export class BrokerLanguages {
   #declaring(repository: string, server: string): PartRole | undefined {
     const manifest = this.#broker.extension(repository)?.manifest;
     if (manifest === undefined) return undefined;
-    return (["machine", "toolchain"] as const).find((role) =>
+    return (["ui", "machine", "toolchain"] as const).find((role) =>
       manifest.parts[role]?.servers.some((one) => one.id === server),
     );
   }
@@ -274,10 +305,12 @@ export class BrokerLanguages {
     const who = `the ${caller.role} part of ${caller.extension.manifest.name}`;
     if (part === undefined || !part.servers.some((one) => one.id === server))
       throw refused(`${server} is not a server ${who} declares`);
-    if (caller.role === "ui" || caller.workspace === null)
-      throw refused(
-        `a ui part's servers are not built in this DevHub yet (LS14)`,
-      );
+    if (caller.role === "ui" || caller.workspace === null) {
+      const ui = this.#ui;
+      if (ui === undefined || ui.closed)
+        throw refused(`the UI host's language servers are not reachable`);
+      return ui;
+    }
     const host = this.#broker.hostOf(
       caller.extension.repository,
       caller.role,

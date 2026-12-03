@@ -425,8 +425,8 @@ describe("the watch: said once per onset, again only on a real change", () => {
 	});
 });
 
-describe("the ladder: onset, one retry, one rule-based escalation, then nothing", () => {
-	it("retries once, then escalates, then sends nothing until the state really changes", () => {
+describe("the ladder: onset, then a retry each time a pass ends fruitless, never an escalation", () => {
+	it("retries at once, and again each time a pass ends fruitless, without limit", () => {
 		const watch = new InvariantWatch({
 			now: () => 0,
 		});
@@ -439,10 +439,12 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 		expect(watch.due()[0]).toMatchObject({ retry: true });
 		const retry = watch.edge(line);
 		expect(retry).not.toBe(onset);
-		expect(watch.ladder(line)).toBe("escalate");
-		expect(watch.edge(line)).toBe(retry);
-		expect(watch.ladder(line)).toBeUndefined();
-		expect(watch.ladder(line)).toBeUndefined();
+		for (let count = 0; count < 8; count += 1) {
+			const before = watch.edge(line);
+			expect(watch.ladder(line)).toBe("retry");
+			// Each repeat is a new edge: said again.
+			expect(watch.edge(line)).not.toBe(before);
+		}
 		// A real change: the ladder starts over, from a new onset.
 		watch.observe(read("b"));
 		expect(watch.due()[0]).not.toHaveProperty("retry");
@@ -491,9 +493,9 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 		expect(watch.ladder(line)).toBeUndefined();
 	});
 
-	it("bounds what one onset sends: at most the onset and one retry, whatever the passes", () => {
+	it("sends nothing new while an escalation is open or CI is in flight, whatever the passes", () => {
 		// A property: any sequence of fruitless passes and same-state readings
-		// gives at most two edges (deliveries) and one escalation per onset.
+		// gives no edge past the onset when an escalation is open or CI runs.
 		for (let seed = 1; seed <= 200; seed++) {
 			let x = seed;
 			const rand = () => {
@@ -519,14 +521,12 @@ describe("the ladder: onset, one retry, one rule-based escalation, then nothing"
 			watch.observe(read());
 			const line = watch.due()[0]!;
 			const edges = new Set([watch.edge(line)]);
-			let escalations = 0;
 			for (let step = 0; step < 30; step++) {
 				if (rand() < 0.5) watch.observe(read());
-				if (watch.ladder(line) === "escalate") escalations += 1;
+				watch.ladder(line);
 				edges.add(watch.edge(line));
 			}
-			expect(edges.size).toBeLessThanOrEqual(escalated || inFlight ? 1 : 2);
-			expect(escalations).toBeLessThanOrEqual(escalated || inFlight ? 0 : 1);
+			if (escalated || inFlight) expect(edges.size).toBe(1);
 		}
 	});
 });

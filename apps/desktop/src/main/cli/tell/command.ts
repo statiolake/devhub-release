@@ -133,6 +133,11 @@ export type TellCommand =
 			readonly path: string;
 			/** A branch to open a worktree of, made if it is not there yet. */
 			readonly worktree?: string;
+			/**
+			 * `--worktree-name`: the worktree's folder beside the clone, taken
+			 * exactly. Required from the orchestrator's side with `--worktree`.
+			 */
+			readonly worktreeName?: string;
 	  }
 	| {
 			/**
@@ -200,6 +205,13 @@ export type TellCommand =
 			readonly task?: number;
 			/** `--model`: the model over the profile's own (`model/agentModel.ts`). */
 			readonly model?: string;
+			/**
+			 * `--branch` / `--worktree-name`: the worktree an agent the
+			 * orchestrator's side starts in a clone's main checkout works in
+			 * (both required there, refused elsewhere).
+			 */
+			readonly branch?: string;
+			readonly worktreeName?: string;
 	  }
 	| {
 			/** `agent manage` / `agent unmanage`: the orchestrator's managed flag. */
@@ -222,6 +234,11 @@ export type TellCommand =
 			readonly workspace?: string;
 			/** Required unless `place` is `root` (then: the clone as it is). */
 			readonly branch?: string;
+			/**
+			 * `--worktree-name`: the worktree's folder beside the clone, taken
+			 * exactly. Required from the orchestrator's side (not with --root).
+			 */
+			readonly worktreeName?: string;
 			/** `--root`: the clone itself; otherwise a worktree of `branch`. */
 			readonly place: "worktree" | "root";
 			readonly profile?: string;
@@ -267,6 +284,16 @@ export type TellCommand =
 	  }
 	| { readonly verb: "agent-interrupt"; readonly agent: string }
 	| { readonly verb: "agent-requests"; readonly agent: string }
+	| {
+			/**
+			 * The leader passes a managed member's question to the master, on
+			 * the board (docs/orchestrator.md "A member's question").
+			 */
+			readonly verb: "agent-forward";
+			readonly agent: string;
+			readonly request: string;
+			readonly note?: string;
+	  }
 	| {
 			readonly verb: "agent-answer";
 			readonly agent: string;
@@ -514,10 +541,20 @@ export type TellCommand =
 						readonly after: string;
 				  };
 	  }
-	| { readonly verb: "escalation-show"; readonly id: number }
+	| {
+			readonly verb: "escalation-show";
+			readonly id: number;
+			readonly body?: true;
+	  }
+	| {
+			readonly verb: "escalation-revise";
+			readonly id: number;
+			readonly body: string;
+			readonly title?: string;
+	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "screening" | "waiting" | "open";
+			readonly state?: "screening" | "returned" | "waiting" | "open";
 			readonly task?: number;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
@@ -548,6 +585,19 @@ export type TellCommand =
 			readonly verb: "escalation-release";
 			readonly id: number;
 			readonly reason: string;
+	  }
+	| {
+			/**
+			 * The answer to DevHub's hourly re-check of an open question
+			 * (docs/orchestrator.md "Re-checked every hour"): `--still`,
+			 * `--changed --body` (its words now), or `--gone --reason`.
+			 */
+			readonly verb: "escalation-recheck";
+			readonly id: number;
+			readonly verdict: "still" | "changed" | "gone";
+			readonly body?: string;
+			readonly title?: string;
+			readonly reason?: string;
 	  }
 	| {
 			/** The question no longer stands: taken back, with why. */
@@ -581,15 +631,12 @@ export type TellCommand =
 			readonly estimate?: string;
 			/** Replaces the scope (`--no-scope`: `[]`). */
 			readonly scope?: readonly string[];
-			/** `--rev N`: refused unless the task is still at it. */
-			readonly rev?: number;
 	  }
 	| {
 			/** Its own deadline (`--clear`: taken away). */
 			readonly verb: "task-deadline";
 			readonly id: number;
 			readonly at?: number;
-			readonly rev?: number;
 	  }
 	| {
 			/** `task after T A,B`: T after them; `before`: they after T. */
@@ -597,7 +644,6 @@ export type TellCommand =
 			readonly id: number;
 			readonly refs: readonly NodeRef[];
 			readonly remove?: true;
-			readonly rev?: number;
 	  }
 	| {
 			/**
@@ -608,7 +654,6 @@ export type TellCommand =
 			readonly sets: readonly {
 				readonly id: number;
 				readonly after: readonly number[];
-				readonly rev?: number;
 			}[];
 	  }
 	| { readonly verb: "task-plan" }
@@ -629,10 +674,9 @@ export type TellCommand =
 			readonly note?: string;
 	  }
 	| {
-			/** `task priority T V | --before T2 | --after T2`: T's priority. */
+			/** Every open task, in descending priority. */
 			readonly verb: "task-priority";
-			readonly id: number;
-			readonly place: PriorityPlace;
+			readonly order: readonly number[];
 	  }
 	| {
 			/** `decisions search <words>`: the decision log, newest first. */
@@ -699,10 +743,15 @@ export type TellCommand =
 			readonly verb: "task-done";
 			readonly id: number;
 			readonly note?: string;
-			readonly rev?: number;
 	  }
-	| { readonly verb: "task-drop"; readonly id: number; readonly rev?: number }
+	| { readonly verb: "task-drop"; readonly id: number }
 	| { readonly verb: "task-show"; readonly id: number }
+	| {
+			readonly verb: "task-workflow-enter";
+			readonly id: number;
+			readonly state?: string;
+			readonly project?: string;
+	  }
 	| { readonly verb: "task-list" }
 	/** The lanes. */
 	| { readonly verb: "board" }
@@ -812,7 +861,7 @@ workspaces
                                    Projects lanes), pull request (draft,
                                    review decision), unresolved
                                    conversations, CI counts, and as of when
-  workspace open <path> [--worktree <branch>]
+  workspace open <path> [--worktree <branch> [--worktree-name <folder>]]
                                    open a folder as a workspace (Cmd+Q f);
                                    with --worktree, open (making it if needed)
                                    the worktree of <branch> in the clone at
@@ -822,8 +871,13 @@ workspaces
                                    the Issue's folder, <repo>_123; one that
                                    names none (investigate-api-500s: work
                                    with no Issue yet) in <repo>_<branch>.
-                                   Without it, <path> itself: nothing here
-                                   reads a setting
+                                   --worktree-name puts it in the folder
+                                   <folder> beside the clone, exactly, and
+                                   is required from the orchestrator's side
+                                   (the orchestrator, a fork, a managed
+                                   agent): nothing is derived there.
+                                   Without --worktree, <path> itself:
+                                   nothing here reads a setting
   workspace manage <w>             put a workspace under the orchestrator's
   workspace unmanage <w>           management (the Sidebar draws it under the
                                    Orchestrator row), or take it and its
@@ -873,6 +927,7 @@ agents
             --managed|--unmanaged
             [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]... [--task <t>]
             [--model haiku|sonnet|opus|<id>]
+            [--branch <b> --worktree-name <folder>]
                                    start an agent (Cmd+Q c) and, with
                                    --prompt, tell it something once it is up
                                    (without: an idle agent). --managed puts
@@ -892,9 +947,14 @@ agents
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
                                    issue assign <url> --task T, which links
-                                   it and makes its worktree), and a clone's
-                                   main checkout as --workspace is replaced
-                                   by a worktree of its own (task-<t>-<title>).
+                                   it and makes its worktree), --name is
+                                   required, and a clone's main checkout as
+                                   --workspace is replaced by a worktree of
+                                   --branch in the folder --worktree-name
+                                   beside the clone (both required there,
+                                   refused in any other Workspace; DevHub
+                                   names nothing itself). The person may
+                                   give both for a main checkout too.
                                    --model runs it on that model in place of
                                    any --model in the profile's arguments
                                    (Claude profiles only; an alias or a full
@@ -940,6 +1000,11 @@ agents
                                    several for a multi-select one) and/or
                                    its own words (--text, where it takes
                                    Other). Every question must be answered
+  agent forward <a> <request> [--note <why>]
+                                   the leader passes a managed member's
+                                   question to the master, on the board
+                                   (only what only the master can decide);
+                                   the master's answer goes to the question
   agent wait <a> [--until idle|waiting|any] [--timeout <seconds>]
                                    return when the agent is idle, waiting on
                                    somebody, or either (default: any)
@@ -985,14 +1050,17 @@ agents
                                    sessions, 180 days each
   agent resume <session> [--workspace <w> | --folder <path>] [--profile <p>]
                [--name <n>] [--prompt <text>|-] [--model <m>]
-  agent resume %<t>|<agent> [--prompt <text>|-] [--model <m>]
+  agent resume %<t>|<agent> [--profile <p>] [--prompt <text>|-] [--model <m>]
                                    bring back the latest agent bound to a
                                    task (%12) or a task's stopped agent
                                    by its id or name, on its latest session,
                                    in its folder (an SSH host's too), with
                                    its name, metadata and management, bound
                                    to the task again; --prompt is its first
-                                   message.
+                                   message. --profile: it goes on under that
+                                   profile, not the one it ran as; refused by
+                                   name when unknown, and when it runs another
+                                   CLI than the session's (Claude <-> Codex).
                                    Refused, saying so, when no agent worked
                                    on it or the session cannot be resumed
                                    (start a new agent then).
@@ -1031,7 +1099,7 @@ agents
 issues
   issue actions                    the Issue actions Assign Issue offers: id,
                                    label and its wording
-  issue assign <url> --branch <name>|--root
+  issue assign <url> --branch <name>|--root [--worktree-name <folder>]
                --profile <p>|--purpose <u> --gui|--tui --action <id>|none
                --managed|--unmanaged [--repo <github-url>] [--workspace <w>]
                [--name <n>] [--prompt <text>|-] [--meta KEY=VALUE]...
@@ -1064,7 +1132,14 @@ issues
                                    is sent as the agent's first message (no
                                    review sheet); none tells it nothing.
                                    --managed / --unmanaged and --model as
-                                   'agent new'. The agent is bound to --task, else to
+                                   'agent new'. --worktree-name puts the
+                                   worktree in the folder <folder> beside
+                                   the clone, exactly (without it: <repo>_<N>
+                                   from the Issue). From the orchestrator's
+                                   side --branch, --worktree-name (not with
+                                   --root) and --name are required: DevHub
+                                   derives no name there.
+                                   The agent is bound to --task, else to
                                    the open task that links the item, else
                                    to a new task linked to it (said in the
                                    answer); its meta issue=<URL> names the
@@ -1232,45 +1307,30 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    edges: <t> after each node (after), or
                                    each node after <t> (before). Refused on
                                    a cycle
-  task deps set <t>[@<rev>]=[<t2>,...]...
-                                   the dependencies between tasks as one
-                                   change: each <t> comes after exactly the
-                                   tasks listed (none: after none), its
-                                   gates untouched. Checked as a whole (a
-                                   cycle, a task not there) and written at
-                                   once, so nothing is told of a step in
-                                   between; use it for more than one edge
-                                   --rev <n> on task edit, deadline, after,
-                                   before and done (@<rev> in deps set): the task's revision as
-                                   you read it (task show / task plan: rev
-                                   3); refused if it moved since — read it
-                                   again and redo the change
-  task priority <t> <v> | <t> --before <t2> | <t> --after <t2>
-                                   its priority: a real number, unique
-                                   among open tasks (a taken one is refused,
-                                   naming free ones next to it); --before /
-                                   --after: just above / below t2. Higher
-                                   goes first everywhere: the run queue,
-                                   the checks, the lists, the graph's roots.
+  task deps set <t>=[<t2>,...]...
+                                   replace the listed tasks' dependencies
+                                   in one change; their gates stay.
+  task priority set <t> <t2> ...   every open task, highest priority first.
+                                   Updates the entire order in one change.
                                    The runnable tasks with nobody on them
                                    wait in it; at most max_running run at
                                    once (5; saving and off: 2), a task
                                    waiting for the person's answer taking no
                                    slot. agent new / issue assign / agent
                                    resume --task on a task beyond the free
-                                   slots is not refused: the start is held
-                                   (queued: 処理待ち) and DevHub carries it
-                                   out, as asked, when a slot frees and it
-                                   is the task's turn; the task is
-                                   処理待ち from then on. One per task: a
+                                   slots is not refused: the start is kept
+                                   and DevHub carries it out, as given,
+                                   when a slot frees and it is the task's
+                                   turn; the task is 処理中 from then on,
+                                   as with a slot free. One per task: a
                                    new start replaces it
-  task unqueue <t>                 drop the start held for <t>'s slot
-  task plan                        the plan as text: 処理中 n/m · 処理待ち k
-                                   · 確認待ち j and the run queue,
+  task unqueue <t>                 drop the start kept for <t>
+  task plan                        the plan as text: 実行枠 n/m · 枠待ちの
+                                   起動 k · 配信待ち j and the run queue,
                                    each tree of the DAG with each task's
-                                   state (処理中, 確認中, 回答待ち, 処理待ち
-                                   N, 確認待ち N, 待機), gates (◇)
-                                   with who satisfies them, deadlines and
+                                   state (処理中, 確認中, 回答待ち, 待機),
+                                   gates (◇) with who satisfies them,
+                                   deadlines and
                                    their risk, unplaced tasks and stalled
                                    gates (--all: done ones too). --json
                                    (before the subcommand): tasks with rev,
@@ -1292,12 +1352,10 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    merged meets it at once. checks-*: and
                                    lane-left: are gone (refused).
                                    Added only before a task that is
-                                   blocked — every card of its lane set
-                                   (its Issues and pull requests and what
-                                   they reach) in a blocked lane
-                                   ([orchestrator.github] blocked_lanes)
-                                   or closed, one blocked — or that has no
-                                   card at all. A gate on a task no longer
+                                   blocked — its Issue's Project workflow
+                                   state is work = "waiting" or
+                                   "deferred" — or that has no card at
+                                   all. A gate on a task no longer
                                    blocked is removed by DevHub, and so is
                                    one with checks-*:/lane-left:, a changed:
                                    on what became the task's own card, or a
@@ -1405,10 +1463,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    「DevHub への要望:」 goes directly to the
                                    person and may omit --task to get a
                                    separate tracking task.
-  escalation show <id>             an open question (a closed one is gone:
-                                   the master's answer is in decisions
-                                   search)
-  escalation list [--state screening|waiting|open] [--task <t>]
+  escalation show <id> [--body]    the question (--body: Markdown only)
+  escalation revise <id> --body <text>|- [--title <title>]
+                                   resubmit your returned question using its
+                                   existing settings and a new body
+  escalation list [--state screening|returned|waiting|open] [--task <t>]
                 [--cause <kind>]   every one kept, its state shown (screening:
                                    still with the leader, on no board yet)
                                    unless --state; --cause: raised in that
@@ -1444,8 +1503,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    again what failed
   escalation return <id> --reason "<why>"
                                    the leader sends a member's question back
-                                   unread by the person: the worker rewrites
-                                   it (a new escalation) from the reason
+                                   before it reaches the person. The member
+                                   can edit and resubmit it.
   escalation release <id> --reason "<why>"
                                    the leader passes a member's question to
                                    the person: only an irreversible
@@ -1455,6 +1514,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back
+  escalation recheck <id> --still | --changed --body <Markdown>|- [--title <t>] | --gone --reason "<why>"
+                                   answer DevHub's hourly re-check of an
+                                   open question you raised: it still
+                                   stands, its words now, or no longer
+                                   needed (withdrawn)
   orchestrator start --root <path> [--gui] [--prompt <text>|-]
                                    open <path> as a workspace, start the
                                    orchestrator agent in it unfocused, and
@@ -1838,13 +1902,22 @@ function parseVerb(args: readonly string[]): TellCommand {
 				throw new Refusal(
 					"workspace takes: open, close, status, manage, unmanage.",
 				);
-			const flags = readFlags(rest, { values: ["--worktree"], switches: [] });
+			const flags = readFlags(rest, {
+				values: ["--worktree", "--worktree-name"],
+				switches: [],
+			});
 			const [path] = positionals(flags, ["<path>"]);
 			const worktree = one(flags, "--worktree");
+			const worktreeName = one(flags, "--worktree-name");
+			if (worktreeName !== undefined && worktree === undefined)
+				throw new Refusal(
+					"--worktree-name names the folder of --worktree <branch>: give the branch too.",
+				);
 			return {
 				verb: "workspace-open",
 				path: path!,
 				...(worktree === undefined ? {} : { worktree }),
+				...(worktreeName === undefined ? {} : { worktreeName }),
 			};
 		}
 		case "agents": {
@@ -1903,6 +1976,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 					"--repo",
 					"--workspace",
 					"--branch",
+					"--worktree-name",
 					"--profile",
 					"--purpose",
 					"--action",
@@ -1932,6 +2006,7 @@ function parseVerb(args: readonly string[]): TellCommand {
 				repo: one(flags, "--repo"),
 				workspace: one(flags, "--workspace"),
 				branch: one(flags, "--branch"),
+				worktreeName: one(flags, "--worktree-name"),
 				profile: one(flags, "--profile"),
 				purpose: purposeFlag(flags),
 				action: one(flags, "--action"),
@@ -2266,20 +2341,6 @@ function expectFlag(flags: Flags): {
 	return { expectAt: isoTime(value, "--expect") };
 }
 
-/**
- * `--rev N`: the task's revision the edit was made on (as `task show` /
- * `task plan` gave it); the edit is refused if the task moved since.
- */
-function revFlag(flags: Flags): { readonly rev?: number } {
-	const value = one(flags, "--rev");
-	if (value === undefined) return {};
-	if (!/^\d{1,9}$/u.test(value.trim()) || Number(value) < 1)
-		throw new Refusal(
-			`--rev is the task's revision as task show / task plan gave it (rev 3), not ${JSON.stringify(value)}.`,
-		);
-	return { rev: Number(value) };
-}
-
 /** Each `--until` of a gate (any of); refused with the kinds it takes. */
 function gateConditions(flags: Flags): GateCondition[] {
 	return (flags.values.get("--until") ?? []).map((text) => {
@@ -2605,8 +2666,29 @@ function parseEscalation(
 			return { verb: "escalation-edit", id: escalationId(id), agent };
 		}
 		case "show": {
-			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<id>"]);
-			return { verb: "escalation-show", id: escalationId(id) };
+			const flags = readFlags(rest, { values: [], switches: ["--body"] });
+			const [id] = positionals(flags, ["<id>"]);
+			return {
+				verb: "escalation-show",
+				id: escalationId(id),
+				...(flags.switches.has("--body") ? { body: true as const } : {}),
+			};
+		}
+		case "revise": {
+			const flags = readFlags(rest, {
+				values: ["--body", "--title"],
+				switches: [],
+			});
+			const [id] = positionals(flags, ["<id>"]);
+			const body = one(flags, "--body");
+			if (body === undefined)
+				throw new Refusal("escalation revise needs --body <Markdown>|-.");
+			return {
+				verb: "escalation-revise",
+				id: escalationId(id),
+				body,
+				...defined({ title: one(flags, "--title") }),
+			};
 		}
 		case "list": {
 			const flags = readFlags(rest, {
@@ -2625,11 +2707,43 @@ function parseEscalation(
 					cause: one(flags, "--cause"),
 					state: oneOf(flags, "--state", [
 						"screening",
+						"returned",
 						"waiting",
 						"open",
 					] as const),
 					task: taskFlag(flags),
 				}),
+			};
+		}
+		case "recheck": {
+			const flags = readFlags(rest, {
+				values: ["--body", "--title", "--reason"],
+				switches: ["--still", "--changed", "--gone"],
+			});
+			const [id] = positionals(flags, ["<id>"]);
+			const verdicts = (["still", "changed", "gone"] as const).filter((one) =>
+				flags.switches.has(`--${one}`),
+			);
+			if (verdicts.length !== 1)
+				throw new Refusal(
+					"escalation recheck takes one of --still, --changed --body <Markdown>|-, --gone --reason <why>.",
+				);
+			const verdict = verdicts[0]!;
+			const body = one(flags, "--body");
+			const reason = one(flags, "--reason");
+			if (verdict === "changed" && body === undefined)
+				throw new Refusal(
+					"escalation recheck --changed needs --body <Markdown>|-: the question as it stands now, whole.",
+				);
+			if (verdict === "gone" && (reason === undefined || reason.trim() === ""))
+				throw new Refusal(
+					"escalation recheck --gone needs --reason <why>: why it is no longer needed.",
+				);
+			return {
+				verb: "escalation-recheck",
+				id: escalationId(id),
+				verdict,
+				...defined({ body, title: one(flags, "--title"), reason }),
 			};
 		}
 		case "withdraw": {
@@ -2649,7 +2763,7 @@ function parseEscalation(
 			if (reason === undefined || reason.trim() === "")
 				throw new Refusal(
 					sub === "return"
-						? '--reason "<what to write again>" is required: the worker rewrites it from this alone.'
+						? '--reason "<what to write again>" is required: give the member the changes needed.'
 						: '--reason "<why the person decides>" is required: what cannot be undone, or the completion to accept.',
 				);
 			return {
@@ -2751,7 +2865,7 @@ function parseTask(
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--title", "--estimate", "--scope", "--rev"],
+				values: ["--title", "--estimate", "--scope"],
 				switches: ["--no-scope"],
 			});
 			const [id] = positionals(flags, ["<task>"]);
@@ -2773,11 +2887,11 @@ function parseTask(
 				throw new Refusal(
 					"task edit takes --title, --estimate S|M|L, or --scope <path>... (or --no-scope).",
 				);
-			return { verb: "task-edit", id: taskId(id), ...edit, ...revFlag(flags) };
+			return { verb: "task-edit", id: taskId(id), ...edit };
 		}
 		case "deadline": {
 			const flags = readFlags(rest, {
-				values: ["--rev"],
+				values: [],
 				switches: ["--clear"],
 			});
 			const [id, at] = flags.positional;
@@ -2792,31 +2906,28 @@ function parseTask(
 				verb: "task-deadline",
 				id: taskId(id),
 				...(at === undefined ? {} : { at: isoTime(at, "task deadline") }),
-				...revFlag(flags),
 			};
 		}
 		case "deps": {
 			const [verb, ...words] = rest;
 			if (verb !== "set")
 				throw new Refusal(
-					"task deps takes set <task>[@<rev>]=[<task>,...]...: each task's whole set of tasks it comes after, as one change.",
+					"task deps takes set <task>=[<task>,...]...: each task's whole set of tasks it comes after, as one change.",
 				);
 			const flags = readFlags(words, NO_FLAGS);
 			if (flags.positional.length === 0)
 				throw new Refusal(
-					"task deps set names at least one <task>[@<rev>]=[<task>,...] (12=7,9 or %12@3=7; 12= takes every task off before 12).",
+					"task deps set names at least one <task>=[<task>,...] (12=7,9 or %12=7; 12= takes every task off before 12).",
 				);
 			const seen = new Set<number>();
 			const sets = flags.positional.map((word) => {
 				const at = word.indexOf("=");
 				const head = at < 0 ? undefined : word.slice(0, at);
-				const match =
-					head === undefined ? null : /^([^@]+)(?:@(\d{1,9}))?$/u.exec(head);
-				if (match === null)
+				if (head === undefined)
 					throw new Refusal(
-						`task deps set takes <task>[@<rev>]=[<task>,...], not ${JSON.stringify(word)}.`,
+						`task deps set takes <task>=[<task>,...], not ${JSON.stringify(word)}.`,
 					);
-				const id = taskId(match[1]);
+				const id = taskId(head);
 				if (seen.has(id))
 					throw new Refusal(
 						`task deps set names %${String(id)} twice: give its whole set once.`,
@@ -2831,7 +2942,6 @@ function parseTask(
 				return {
 					id,
 					after: [...new Set(after)],
-					...(match[2] === undefined ? {} : { rev: Number(match[2]) }),
 				};
 			});
 			return { verb: "task-deps-set", sets };
@@ -2839,7 +2949,7 @@ function parseTask(
 		case "after":
 		case "before": {
 			const flags = readFlags(rest, {
-				values: ["--rev"],
+				values: [],
 				switches: ["--remove"],
 			});
 			const [id, ...refs] = flags.positional;
@@ -2857,7 +2967,6 @@ function parseTask(
 					.filter((one) => one.trim() !== "")
 					.map((one) => nodeRef(one, `task ${sub}`)),
 				...(flags.switches.has("--remove") ? { remove: true as const } : {}),
-				...revFlag(flags),
 			};
 		}
 		case "plan": {
@@ -2871,24 +2980,14 @@ function parseTask(
 		case "gate":
 			return parseGate(rest[0], rest.slice(1));
 		case "priority": {
-			const usage =
-				"task priority takes <task> <value>, or <task> --before <task> / --after <task> (just above / below it): higher goes first.";
-			const flags = readFlags(rest, {
-				values: ["--before", "--after"],
-				switches: [],
-			});
-			const [id, value, ...extra] = flags.positional;
-			if (id === undefined || extra.length > 0) throw new Refusal(usage);
-			const near = priorityFlags(flags, undefined, {
-				before: "--before",
-				after: "--after",
-			});
-			if ((value === undefined) === (near === undefined))
-				throw new Refusal(usage);
+			const [verb, ...words] = rest;
+			if (verb !== "set" || words.length === 0)
+				throw new Refusal(
+					"task priority takes set <task> <task>...: every open task once, highest priority first.",
+				);
 			return {
 				verb: "task-priority",
-				id: taskId(id),
-				place: near ?? { value: priorityValue(value!) },
+				order: readFlags(words, NO_FLAGS).positional.map(taskId),
 			};
 		}
 		case "unqueue": {
@@ -2952,7 +3051,7 @@ function parseTask(
 		}
 		case "done": {
 			const flags = readFlags(rest, {
-				values: ["--note", "--rev"],
+				values: ["--note"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<task>"]);
@@ -2960,17 +3059,34 @@ function parseTask(
 				verb: "task-done",
 				id: taskId(id),
 				...defined({ note: one(flags, "--note") }),
-				...revFlag(flags),
 			};
 		}
 		case "drop": {
-			const flags = readFlags(rest, { values: ["--rev"], switches: [] });
+			const flags = readFlags(rest, { values: [], switches: [] });
 			const [id] = positionals(flags, ["<task>"]);
-			return { verb: "task-drop", id: taskId(id), ...revFlag(flags) };
+			return { verb: "task-drop", id: taskId(id) };
 		}
 		case "show": {
 			const [id] = positionals(readFlags(rest, NO_FLAGS), ["<task>"]);
 			return { verb: "task-show", id: taskId(id) };
+		}
+		case "workflow": {
+			if (rest[0] !== "enter")
+				throw new Refusal(
+					"task workflow takes: enter <task> [state] [--project OWNER/NUMBER].",
+				);
+			const flags = readFlags(rest.slice(1), {
+				values: ["--project"],
+				switches: [],
+			});
+			const [id, state, extra] = flags.positional;
+			if (extra !== undefined)
+				throw new Refusal("task workflow enter takes <task> [state].");
+			return {
+				verb: "task-workflow-enter",
+				id: taskId(id),
+				...defined({ state, project: one(flags, "--project") }),
+			};
 		}
 		case "list":
 		case undefined: {
@@ -2983,7 +3099,7 @@ function parseTask(
 		}
 		default:
 			throw new Refusal(
-				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, unlink, bind, unbind, done, show, list.",
+				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, unlink, bind, unbind, done, show, list, workflow.",
 			);
 	}
 }
@@ -3254,6 +3370,8 @@ function parseAgent(
 					"--meta",
 					"--task",
 					"--model",
+					"--branch",
+					"--worktree-name",
 				],
 				switches: ["--gui", "--tui", "--managed", "--unmanaged"],
 			});
@@ -3271,6 +3389,8 @@ function parseAgent(
 					managed: managedFlag(flags),
 					task: taskFlag(flags),
 					model: modelFlag(flags),
+					branch: one(flags, "--branch"),
+					worktreeName: one(flags, "--worktree-name"),
 				}),
 			};
 		}
@@ -3389,6 +3509,16 @@ function parseAgent(
 					prompt: one(flags, "--prompt"),
 					model: modelFlag(flags),
 				}),
+			};
+		}
+		case "forward": {
+			const flags = readFlags(rest, { values: ["--note"], switches: [] });
+			const [agent, request] = positionals(flags, ["<agent>", "<request>"]);
+			return {
+				verb: "agent-forward",
+				agent: agent!,
+				request: request!,
+				...defined({ note: one(flags, "--note") }),
 			};
 		}
 		case "answer": {

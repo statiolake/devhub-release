@@ -3,6 +3,8 @@ import {
   baseName,
   branchWorktreeDirectory,
   closingDeletesWorktree,
+  namedWorktreeDirectory,
+  worktreeNameProblem,
   worktreeSiblingPrefix,
   worktreeDirectory,
   worktreeNumber,
@@ -139,5 +141,23 @@ describe("the worktree for a branch picked by name", () => {
       ),
     ).toBe(true);
     expect(worktreeSiblingPrefix("/widget")).toBe("/widget_");
+  });
+});
+
+describe("a worktree named by its caller (--worktree-name)", () => {
+  it("is that folder beside the main worktree, nothing derived", () => {
+    expect(namedWorktreeDirectory("/src/app", "app_login")).toBe(
+      "/src/app_login",
+    );
+    expect(namedWorktreeDirectory("/app", "x")).toBe("/x");
+  });
+
+  it("is one folder name", () => {
+    expect(worktreeNameProblem("app_login")).toBeUndefined();
+    expect(worktreeNameProblem("a/b")).toMatch(/no \/ in it/u);
+    expect(worktreeNameProblem("..")).toMatch(/not a folder name/u);
+    expect(worktreeNameProblem("-x")).toMatch(/not a folder name/u);
+    expect(worktreeNameProblem(" x")).toMatch(/spaces around it/u);
+    expect(worktreeNameProblem("")).toMatch(/needs a folder name/u);
   });
 });

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	IDENTITY_PATH_MAP,
-	mountsFromInspect,
-	pathMapFromMounts,
-	type ContainerMount,
-} from "./pathMap.js";
+import { mountsFromInspect, type ContainerMount } from "./dockerJson.js";
+import { IDENTITY_PATH_MAP, pathMapFromMounts } from "./pathMap.js";
 
 const bind = (source: string, destination: string): ContainerMount => ({
 	type: "bind",

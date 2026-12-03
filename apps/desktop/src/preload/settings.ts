@@ -23,7 +23,6 @@ import {
 	type SettingsSnapshot,
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
-	type QuietLaneOptionsWire,
 } from "../ipc/settings.js";
 import { on, pageBridge } from "./bridge.js";
 import { voiceSetupApi } from "./voice.js";
@@ -88,10 +87,6 @@ const devhubSettings: SettingsApi = {
 		on<SettingsSnapshot>(SETTINGS_CHANNELS.changed, listener),
 	themes: () =>
 		ipcRenderer.invoke(SETTINGS_CHANNELS.themes) as Promise<SettingsThemesWire>,
-	quietLaneOptions: () =>
-		ipcRenderer.invoke(
-			SETTINGS_CHANNELS.quietLaneOptions,
-		) as Promise<QuietLaneOptionsWire>,
 	previewThemes: () =>
 		ipcRenderer.invoke(SETTINGS_CHANNELS.previewThemes) as Promise<void>,
 	voice: voiceSetupApi,

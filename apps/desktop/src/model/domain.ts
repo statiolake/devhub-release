@@ -1,5 +1,9 @@
 import { checkedMeta, NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
-import type { PromptCache } from "./conversation.js";
+import type {
+  PermissionAsk,
+  PromptCache,
+  QuestionAsk,
+} from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
 
 /**
@@ -1180,6 +1184,10 @@ export interface AgentObservation {
    * (`contextKey` in `conversation.ts`); absent for a terminal Agent.
    */
   readonly contextKey?: string;
+  /** The permission prompt a GUI Agent waits on (`permissionAsk`). */
+  readonly permission?: PermissionAsk;
+  /** The question a GUI Agent asks through its CLI's question tool. */
+  readonly question?: QuestionAsk;
   /** What DevHub is holding for this Agent, and why it has not gone yet. */
   readonly injection: AgentInjection;
   /**
@@ -1342,6 +1350,8 @@ export class Agent {
   private promptCacheValue: PromptCache | undefined;
   private maintenanceValue = false;
   private contextKeyValue: string | undefined;
+  private permissionValue: PermissionAsk | undefined;
+  private questionValue: QuestionAsk | undefined;
   private injectionValue: AgentInjection = NO_INJECTION;
   /**
    * The ids of the actions a person ticked as automatic for this Agent: sent
@@ -1476,6 +1486,8 @@ export class Agent {
     copy.promptCacheValue = this.promptCacheValue;
     copy.maintenanceValue = this.maintenanceValue;
     copy.contextKeyValue = this.contextKeyValue;
+    copy.permissionValue = this.permissionValue;
+    copy.questionValue = this.questionValue;
     copy.injectionValue = this.injectionValue;
     copy.automaticActionsValue = this.automaticActionsValue;
     copy.metaValue = this.metaValue;
@@ -1552,6 +1564,29 @@ export class Agent {
   /** Which context a message sent now lands in (`contextKey`), if known. */
   get contextKey(): string | undefined {
     return this.contextKeyValue;
+  }
+
+  /** The permission prompt it waits on (`permissionAsk`), if any. */
+  get permission(): PermissionAsk | undefined {
+    return this.permissionValue;
+  }
+
+  /** A prompt is one request: the same id, the same prompt. */
+  setPermission(ask: PermissionAsk | undefined): boolean {
+    if (this.permissionValue?.request === ask?.request) return false;
+    this.permissionValue = ask;
+    return true;
+  }
+
+  /** The question it asks through its CLI's question tool, if any. */
+  get question(): QuestionAsk | undefined {
+    return this.questionValue;
+  }
+
+  setQuestion(ask: QuestionAsk | undefined): boolean {
+    if (this.questionValue?.request === ask?.request) return false;
+    this.questionValue = ask;
+    return true;
   }
 
   setContextKey(key: string | undefined): boolean {

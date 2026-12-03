@@ -1,4 +1,9 @@
-import type { ToolEntry, ToolOutput, TranscriptEntry } from "./conversation.js";
+import type {
+  RunningTask,
+  ToolEntry,
+  ToolOutput,
+  TranscriptEntry,
+} from "./conversation.js";
 
 /**
  * The one shape of every escalation DevHub raises by a rule (`Escalation.rule`:
@@ -144,4 +149,84 @@ export function transcriptSection(who: string, text: string): string {
     tail.replace(/```/gu, "ʼʼʼ"),
     "```",
   ].join("\n");
+}
+
+/** How many of the latest entries a member's activity excerpt reads. */
+export const ACTIVITY_ENTRIES = 30;
+/** The most of one tool's command or output an activity line keeps. */
+export const ACTIVITY_FIELD_CHARS = 240;
+
+/**
+ * What a member is doing, for the check of whether it waits
+ * (`OrchestratorService`, `waitWatch.ts`): its latest `ACTIVITY_ENTRIES`
+ * entries — its words, and each tool call compactly: the name, the command
+ * it runs, foreground or background, its status and how long it has run
+ * (`runningFor`, ms; undefined when not known) — and the CLI's own list of
+ * background tasks. Long fields are cut. Undefined: nothing to read.
+ */
+export function activityExcerpt(
+  entries: readonly TranscriptEntry[],
+  backgroundTasks: readonly RunningTask[],
+  now: number,
+  runningFor: (entry: ToolEntry) => number | undefined,
+): string | undefined {
+  const cut = (text: string): string => {
+    const line = text.trim().replace(/\s+/gu, " ");
+    return line.length > ACTIVITY_FIELD_CHARS
+      ? `${line.slice(0, ACTIVITY_FIELD_CHARS)}…`
+      : line;
+  };
+  const minutes = (ms: number): string =>
+    ms < 60_000
+      ? `${String(Math.round(ms / 1000))}s`
+      : `${String(Math.round(ms / 60_000))}min`;
+  const main = entries
+    .filter((one) => !("parent" in one) || one.parent === null)
+    .slice(-ACTIVITY_ENTRIES);
+  const lines = main.flatMap((one): string[] => {
+    if (one.kind === "assistant") {
+      const text = one.blocks
+        .flatMap((block) =>
+          block.kind === "text" ? [block.markdown.trim()] : [],
+        )
+        .filter((each) => each !== "")
+        .join(" ");
+      return text === "" ? [] : [`[assistant] ${cut(text)}`];
+    }
+    if (one.kind === "user") return [`[user] ${cut(one.text)}`];
+    if (one.kind !== "tool") return [];
+    const input = isJsonObject(one.input) ? one.input : {};
+    const command =
+      typeof input["command"] === "string" ? input["command"] : one.title;
+    const background =
+      one.background !== undefined || input["run_in_background"] === true;
+    const ran = runningFor(one);
+    const output = (one.output ?? []).flatMap((part) =>
+      part.kind === "command"
+        ? [part.output]
+        : part.kind === "text"
+          ? [part.text]
+          : [],
+    )[0];
+    return [
+      `[tool ${one.tool}] ${cut(command)} (${background ? "background" : "foreground"}, ${one.status}${one.status === "running" && ran !== undefined ? `, ${minutes(ran)}` : ""})${output === undefined || one.status === "running" ? "" : ` → ${cut(output)}`}`,
+    ];
+  });
+  const tasks = backgroundTasks.map(
+    (task) =>
+      `- ${task.kind}: ${cut(task.title)}${task.startedAt === undefined ? "" : ` (${minutes(now - task.startedAt)})`}`,
+  );
+  if (lines.length === 0 && tasks.length === 0) return undefined;
+  return [
+    ...lines,
+    ...(tasks.length === 0
+      ? ["[background tasks] none"]
+      : ["[background tasks]", ...tasks]),
+  ].join("\n");
+}
+
+function isJsonObject(
+  value: unknown,
+): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

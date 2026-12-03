@@ -20,7 +20,11 @@ import {
 } from "../agent/conversation/claude/sdkBackend.js";
 import { DEVHUB_CONTEXT } from "../orchestrator/sessionContext.js";
 import { randomUUID } from "node:crypto";
-import type { PromptCache } from "../../model/conversation.js";
+import type {
+	PermissionAsk,
+	PromptCache,
+	QuestionAsk,
+} from "../../model/conversation.js";
 
 import { AgentActivityReader } from "../agent/activity.js";
 import { AgentStatusDetector } from "../agent/detect/detector.js";
@@ -1026,6 +1030,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				promptCache?: PromptCache | undefined;
 				maintenance?: boolean;
 				contextKey?: string;
+				permission?: PermissionAsk;
+				question?: QuestionAsk;
 				injection: AgentInjection;
 				failure: AgentFailure | undefined;
 			}[] = [];
@@ -1063,6 +1069,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly promptCache?: PromptCache | undefined;
 					readonly maintenance?: boolean;
 					readonly contextKey?: string;
+					readonly permission?: PermissionAsk;
+					readonly question?: QuestionAsk;
 					readonly failure: AgentFailure | undefined;
 				};
 				let send: (text: string, interrupts: boolean) => Promise<void>;
@@ -1129,6 +1137,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					...(reading.contextKey === undefined
 						? {}
 						: { contextKey: reading.contextKey }),
+					...(reading.permission === undefined
+						? {}
+						: { permission: reading.permission }),
+					...(reading.question === undefined
+						? {}
+						: { question: reading.question }),
 					runtimeHealth: health,
 					injection: injections.state(id, reading.status),
 					failure: reading.failure,

@@ -113,7 +113,7 @@ function workspace(id: string, agents: readonly unknown[], managed = false) {
     root: `/src/${id}`,
     key: `/src/${id}`,
     agents: agents as never,
-    ...(managed ? { managed: true } : {}),
+    ...(managed ? ({ managed: true, pinned: false } as object) : {}),
   });
 }
 

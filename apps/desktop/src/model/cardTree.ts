@@ -23,18 +23,18 @@
  *   refusal or which items start a task. Per-PR checks on the work itself
  *   (`ci_failing`, `unresolved_comments`) still read it.
  * - **Card classes.** Each card is exactly one of: closed (closed or
- *   merged), blocked (open, in a `blocked_lanes` lane), parked (open, in a
- *   `quiet_lanes` lane), not mine (open, not assigned to the person) or
- *   workable (open, none of those).
- * - **The task's standing from its cards** (`cardsStateOf`): blocked when
- *   every card is blocked or closed and one is blocked; workable when one
+ *   merged), not mine (open, not assigned to the person) or workable (open,
+ *   assigned). No lane makes a card blocked or parked: a task is held by
+ *   its lane only through its Project workflow (`work = "waiting"` reads
+ *   blocked, `"paused"` parked; `OrchestratorService.#workflowCardsState`).
+ * - **The task's standing from its cards** (`cardsStateOf`; blocked and
+ *   parked come only from a workflow state): workable when one
  *   is workable; unknown when none is workable and one is not read from
  *   GitHub (waiting, never nudged: DevHub says why it is unread, as a
  *   DevHub problem); none with no card (a plain task); closed when every
  *   card is closed (not a hold: the work is done but the task is not, so it
- *   is driven toward its completion report); otherwise held (only parked,
- *   not-mine or closed cards, one parked or not mine): waiting, never
- *   nudged.
+ *   is driven toward its completion report); otherwise held (only
+ *   not-mine or closed cards, one not mine): waiting, never nudged.
  * - **An open pull request under a closed Issue** (`openPrsUnderClosedIssues`)
  *   is an inconsistency the roots alone do not show: it is said
  *   (`pr_under_closed_issue`) and, while it stands, an all-closed task is
@@ -42,8 +42,6 @@
  *
  * Pure.
  */
-
-import { laneOf, type ProjectLane } from "./orchestratorSettings.js";
 
 /** An Issue's or pull request's key: its URL, lower case, nothing after its number. */
 export function cardKey(link: string): string | undefined {
@@ -174,28 +172,14 @@ export interface CardFacts {
   }[];
 }
 
-export type CardClass =
-  | "closed"
-  | "blocked"
-  | "parked"
-  | "not_mine"
-  | "workable";
-
-/** The lanes the classes read: `[orchestrator.github]` `blocked_lanes`, `quiet_lanes`. */
-export interface CardLanes {
-  readonly blocked: readonly ProjectLane[];
-  readonly quiet: readonly ProjectLane[];
-}
+export type CardClass = "closed" | "not_mine" | "workable";
 
 /** A card's class, exactly one; undefined: not read. */
 export function cardClassOf(
   facts: CardFacts | undefined,
-  lanes: CardLanes,
 ): CardClass | undefined {
   if (facts === undefined) return undefined;
   if (facts.state !== "open") return "closed";
-  if (laneOf(facts.projects, lanes.blocked) !== undefined) return "blocked";
-  if (laneOf(facts.projects, lanes.quiet) !== undefined) return "parked";
   if (!facts.assignedToMe) return "not_mine";
   return "workable";
 }
@@ -227,15 +211,8 @@ export function cardsStateOf(
   // A card not read (DevHub's own limits: not yet, the cap, the rate limit)
   // is neither workable nor blocked: the task's standing is not known.
   if (classes.some((one) => one === undefined)) return { kind: "unknown" };
-  if (classes.some((one) => one === "blocked")) {
-    if (classes.every((one) => one === "blocked" || one === "closed"))
-      return { kind: "blocked" };
-  }
   if (classes.every((one) => one === "closed")) return { kind: "closed" };
-  const why = (["parked", "not_mine"] as const).filter((one) =>
-    classes.includes(one),
-  );
-  return { kind: "held", why };
+  return { kind: "held", why: ["not_mine"] };
 }
 
 /** An open pull request `pr` under the closed Issue `issue`, by key. */
@@ -282,8 +259,6 @@ export function heldWords(why: readonly HeldWhy[]): string {
 /** The words of each class, as a tree row says it. */
 export const CARD_CLASS_WORDS: Readonly<Record<CardClass, string>> = {
   closed: "closed",
-  blocked: "blocked",
-  parked: "parked",
   not_mine: "not mine",
   workable: "workable",
 };

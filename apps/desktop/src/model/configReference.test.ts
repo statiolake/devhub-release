@@ -62,6 +62,8 @@ function contextFor(key: string): {
         : { id: "f", type: "filesystem", path: "~/src" };
   else if (/^orchestrator\.github\.(quiet|blocked)_lanes\[\]\./u.test(key))
     base = { project: "o/1", status: "Parked" };
+  else if (key === "orchestrator.github.workflows")
+    base = { projects: ["my-org/7"] };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
   return { path, base };
@@ -189,61 +191,38 @@ describe("the /devhub-config reference", () => {
     expect(text).toContain('"/x/bin/devhub" --tell settings check');
   });
 
-  it("explains blocked_lanes in full: what it does, matching, where the names come from, an example, and the lane rule", () => {
-    const text = configSkillText("/x/bin/devhub");
-    const line = text
-      .split("\n")
-      .find((one) => one.startsWith("- `blocked_lanes = "))!;
-    expect(line).toBeDefined();
-    expect(line).toContain(
-      "A gate (task gate new) may be added only for a blocked task or one with no card",
-    );
-    expect(line).toContain("blocked_no_gate");
-    expect(line).toContain("Matched as quiet_lanes is");
-    expect(line).toContain("Status on a GitHub Project");
-    expect(line).toContain("copy the column titles");
-    expect(line).toContain(
-      'Example: blocked_lanes = [{ project = "my-org/7", status = "Blocked" }].',
-    );
-    expect(line).toContain("renamed from blocking_lanes, which is refused");
-    expect(
-      checkSettingsText(
-        'version = 4\n[orchestrator.github]\nblocked_lanes = [{ project = "my-org/7", status = "Blocked" }]\n',
-      ).ok,
-    ).toBe(true);
-    expect(
-      checkSettingsText(
-        'version = 4\n[orchestrator.github]\nblocked_lanes = ["Blocked"]\n',
-      ).ok,
-    ).toBe(false);
-  });
-
-  it("shows the two lane lists together in one example block under [orchestrator.github], one the check passes", () => {
+  it("shows the lane lists' replacement, workflow states, in one example block the check passes", () => {
     const text = configSkillText("/x/bin/devhub");
     const block = /```toml\n(\[orchestrator\.github\][\s\S]*?)```/u.exec(
       text,
     )?.[1];
     expect(block).toBeDefined();
-    for (const list of ["quiet_lanes", "blocked_lanes"])
-      expect(block).toContain(`${list} = [`);
-    expect(checkSettingsText(`version = 4\n${block!}`).ok).toBe(true);
+    expect(block).toContain('work = "waiting"');
+    expect(block).toContain('work = "paused"');
+    expect(block).not.toContain("_lanes");
+    expect(checkSettingsText(`version = 4\n${block!}`)).toMatchObject({
+      ok: true,
+    });
   });
 
-  it("refuses the old keys in the check, saying where they moved", () => {
-    expect(
-      checkSettingsText(
-        'version = 4\n[orchestrator]\nblocking_lanes = ["Blocked"]\n',
-      ).problem,
-    ).toMatch(
-      /unknown_key at orchestrator\.blocking_lanes: moved to \[orchestrator\.github\] blocked_lanes/u,
-    );
-    expect(
-      checkSettingsText(
-        'version = 4\n[orchestrator.github]\nblocking_lanes = [{ project = "my-org/7", status = "Blocked" }]\n',
-      ).problem,
-    ).toMatch(
-      /unknown_key at orchestrator\.github\.blocking_lanes: renamed to blocked_lanes/u,
-    );
+  it("refuses the lane lists in the check, naming the workflow state that replaces each", () => {
+    for (const [key, place, work] of [
+      ["blocked_lanes", "orchestrator.github", "waiting"],
+      ["quiet_lanes", "orchestrator.github", "paused"],
+      ["blocking_lanes", "orchestrator.github", "waiting"],
+      ["blocked_lanes", "orchestrator", "waiting"],
+      ["blocking_lanes", "orchestrator", "waiting"],
+    ] as const)
+      expect(
+        checkSettingsText(
+          `version = 4\n[${place}]\n${key} = [{ project = "my-org/7", status = "Blocked" }]\n`,
+        ).problem,
+      ).toMatch(
+        new RegExp(
+          `unknown_key at ${place.replace(".", "\\.")}\\.${key}: replaced by Project workflows: .*work = "${work}"`,
+          "u",
+        ),
+      );
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',

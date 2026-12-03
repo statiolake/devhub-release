@@ -13,6 +13,7 @@
 
 import type { EditorFileReadWire } from "../../../ipc/contract";
 import { monaco } from "../../monaco/load";
+import { layoutOnResize } from "../layoutOnResize";
 import { editorOptions, wrappingFor } from "../../monaco/options";
 import { languageForPath } from "../../monaco/languageConfig";
 import { THEME_NAME } from "../../monaco/theme";
@@ -48,6 +49,7 @@ export class Preview {
   private readonly decorations: monaco.editor.IEditorDecorationsCollection;
   private shown: string | undefined;
   private disposed = false;
+  private readonly unlayout: () => void;
 
   constructor(
     host: HTMLElement,
@@ -65,11 +67,11 @@ export class Preview {
       lineNumbers: "on",
       lineNumbersMinChars: 3,
       renderLineHighlight: "none",
-      automaticLayout: true,
       scrollBeyondLastLine: false,
       model: null,
     });
     this.decorations = this.editor.createDecorationsCollection();
+    this.unlayout = layoutOnResize(this.editor, host);
   }
 
   show(target: PreviewTarget | undefined): void {
@@ -106,6 +108,7 @@ export class Preview {
 
   dispose(): void {
     this.disposed = true;
+    this.unlayout();
     this.editor.dispose();
     for (const read of this.own.values()) {
       void read.then((r) => {

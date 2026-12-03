@@ -74,14 +74,14 @@ function go(ctx: ChangeContext, feature: Jumping, options: Options): void {
   );
 }
 
-/** `CTRL-W ]`: a window above shows the location (a container file is refused). */
+/** `CTRL-W ]`: a window above shows the location (a container file as its own marked buffer, CW6). */
 function jumpInSplit(ctx: ExContext, location: Location): void {
-  if (location.file.on === "toolchain") {
-    ctx.error(`E: cannot open a container file yet: ${location.file.path}`);
-    return;
-  }
   const session = ctx.session;
-  const added = addBuffer(session.state, location.file.path);
+  const added = addBuffer(
+    session.state,
+    location.file.path,
+    location.file.on === "toolchain" ? "toolchain" : undefined,
+  );
   if (
     !session.apply(
       splitWindow(added.session, { side: "above", buffer: added.buffer }),

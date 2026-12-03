@@ -387,19 +387,31 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			]);
 		}, 20_000);
 
-		it("says how long ago the journal last changed, by the host's clock", async () => {
+		it("says how long ago the journal last changed, and when DevHub recorded it idle, by the host's clock", async () => {
 			const directory = stateDirectory();
 			const link = new HostLink(make(), directory, TEST_POLL);
-			expect(await link.journalAge()).toBeUndefined();
+			expect(await link.lastActivity()).toBeUndefined();
 			startHost(directory);
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (seen) => seen.length === 1);
-			expect(await link.journalAge()).toBeLessThan(5);
+			const fresh = await link.lastActivity();
+			expect(fresh?.journalAge).toBeLessThan(5);
+			expect(fresh?.idle).toBeUndefined();
 			const twoHoursAgo = Date.now() / 1000 - 7200;
 			utimesSync(join(directory, "out"), twoHoursAgo, twoHoursAgo);
-			const age = await link.journalAge();
-			expect(age).toBeGreaterThanOrEqual(7195);
-			expect(age).toBeLessThan(7300);
+			// Became idle at offset 42 ten minutes ago, as DevHub recorded it.
+			await link.markIdle(42, 600);
+			const read = await link.lastActivity();
+			expect(read?.journalAge).toBeGreaterThanOrEqual(7195);
+			expect(read?.journalAge).toBeLessThan(7300);
+			expect(read?.idle?.offset).toBe(42);
+			expect(read?.idle?.age).toBeGreaterThanOrEqual(600);
+			expect(read?.idle?.age).toBeLessThan(700);
+			// The record is DevHub's own: the journal's change does not move it.
+			await link.write('{"type":"ping"}', 0);
+			expect((await link.lastActivity())?.idle?.age).toBeGreaterThanOrEqual(
+				600,
+			);
 		}, 20_000);
 
 		it("puts a mark of many lines in the journal whole, in order, before the CLI started again", async () => {

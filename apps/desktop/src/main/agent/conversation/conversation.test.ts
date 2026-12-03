@@ -36,7 +36,7 @@ import {
 import { CancellationToken } from "../../terminal/ports.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { ProtocolMismatch, RESTART_MARK } from "./protocolAdapter.js";
-import { observeConversation } from "./reading.js";
+import { ASLEEP, observeConversation } from "./reading.js";
 import {
 	HandClock,
 	memoryRecords,
@@ -47,6 +47,7 @@ import {
 import {
 	RESET_MARGIN_MS,
 	SOONEST_MS,
+	type LimitResumeClock,
 	type LimitResumeSettings,
 } from "./limitResume.js";
 import {
@@ -59,6 +60,7 @@ import type { CacheKeepSettings } from "./cacheKeeper.js";
 import {
 	HostLinkFailure,
 	type JournalLine,
+	type LastActivity,
 	type SentRecord,
 } from "./hostLink.js";
 
@@ -174,7 +176,7 @@ class FakeHost implements ConversationHost {
 	refuseSleep = false;
 	/** The next sleep stops the CLI, but says something it started is still running. */
 	leaveRunning = false;
-	/** What `journalAge` answers, in seconds. */
+	/** How long ago, in seconds, the journal last changed (`lastActivity`). */
 	age: number | undefined;
 
 	async sleep(mark: readonly string[]): Promise<void> {
@@ -199,8 +201,33 @@ class FakeHost implements ConversationHost {
 		}
 	}
 
-	async journalAge(): Promise<number | undefined> {
-		return this.age;
+	/**
+	 * DevHub's idle record as the host keeps it (`markIdle`): the offset, and
+	 * how many seconds ago it names. `elapse` ages it with the journal.
+	 */
+	idle: { offset: number; age: number } | undefined;
+	/** Each `markIdle`: the journal offset, and how long ago. */
+	readonly marks: { offset: number; ago: number }[] = [];
+
+	async lastActivity(): Promise<LastActivity | undefined> {
+		if (this.journal.length === 0) return undefined;
+		return { journalAge: this.age ?? 0, idle: this.idle };
+	}
+
+	async markIdle(offset: number, ago: number): Promise<void> {
+		await Promise.resolve();
+		this.marks.push({ offset, ago });
+		this.idle = { offset, age: ago };
+	}
+
+	/**
+	 * `seconds` pass on the host while no DevHub follows it: its records age,
+	 * and so does the journal, unless something wrote to it since (`age`).
+	 */
+	elapse(seconds: number): void {
+		this.age = (this.age ?? 0) + seconds;
+		if (this.idle !== undefined)
+			this.idle = { ...this.idle, age: this.idle.age + seconds };
 	}
 
 	async sentLog(): Promise<readonly SentRecord[]> {
@@ -1803,6 +1830,51 @@ describe("asleep after the compaction before the cache expires", () => {
 	});
 });
 
+/**
+ * A clock whose timers count only the time the machine was awake, as a Mac's
+ * do: `sleep` moves the time of day on and no timer with it.
+ */
+class AwakeClock implements LimitResumeClock {
+	#now: number;
+	#awake = 0;
+	#timers: { at: number; then: () => void; off: boolean }[] = [];
+
+	constructor(now: number) {
+		this.#now = now;
+	}
+
+	now(): number {
+		return this.#now;
+	}
+
+	after(ms: number, then: () => void): () => void {
+		const timer = { at: this.#awake + ms, then, off: false };
+		this.#timers.push(timer);
+		return () => {
+			timer.off = true;
+		};
+	}
+
+	/** The machine sleeps for `ms`. */
+	sleep(ms: number): void {
+		this.#now += ms;
+	}
+
+	/** The machine is awake for `ms`, calling every timer that comes due. */
+	advance(ms: number): void {
+		this.#now += ms;
+		this.#awake += ms;
+		for (;;) {
+			const due = this.#timers
+				.filter((each) => !each.off && each.at <= this.#awake)
+				.sort((a, b) => a.at - b.at)[0];
+			if (due === undefined) return;
+			due.off = true;
+			due.then();
+		}
+	}
+}
+
 describe("asleep after sitting idle for the limit", () => {
 	// No compaction at all: the limit alone releases the CLI.
 	const IDLE: CacheKeepSettings = {
@@ -1815,7 +1887,7 @@ describe("asleep after sitting idle for the limit", () => {
 
 	async function following(
 		host: FakeHost,
-		clock: HandClock,
+		clock: LimitResumeClock,
 		settings: CacheKeepSettings = IDLE,
 	) {
 		const conversation = new AgentConversation(
@@ -1832,7 +1904,9 @@ describe("asleep after sitting idle for the limit", () => {
 	}
 
 	/** One answered turn, no cache usage at all (a small context): never compacted. */
-	async function answered(clock = new HandClock(Date.now())) {
+	async function answered<Clock extends LimitResumeClock = HandClock>(
+		clock: Clock = new HandClock(Date.now()) as unknown as Clock,
+	) {
 		const host = new FakeHost();
 		const cli = answeringCli(host);
 		const conversation = await following(host, clock);
@@ -1841,7 +1915,7 @@ describe("asleep after sitting idle for the limit", () => {
 		return { host, cli, clock, conversation };
 	}
 
-	const later = async (clock: HandClock, ms: number) => {
+	const later = async (clock: { advance(ms: number): void }, ms: number) => {
 		clock.advance(ms);
 		await settle();
 	};
@@ -1959,7 +2033,7 @@ describe("asleep after sitting idle for the limit", () => {
 
 		// Idle for two hours when DevHub comes back: asleep at once.
 		const host = first.host;
-		host.age = 2 * 3600;
+		host.elapse(2 * 3600);
 		const clock = new HandClock(Date.now());
 		const again = await following(host, clock);
 		await later(clock, 0);
@@ -1971,7 +2045,7 @@ describe("asleep after sitting idle for the limit", () => {
 		const first = await answered();
 		await first.conversation.stop();
 		const host = first.host;
-		host.age = 600;
+		host.elapse(600);
 		const clock = new HandClock(Date.now());
 		const again = await following(host, clock);
 		await later(clock, HOUR - 600_000 - 1000);
@@ -2013,6 +2087,207 @@ describe("asleep after sitting idle for the limit", () => {
 				"DevHub stopped this Agent's CLI, but not everything it started: these processes it started are still running after SIGKILL: 4242",
 		});
 		await conversation.stop();
+	});
+
+	it("counts from when it became idle across restarts of DevHub before the hour, whatever moved the journal since", async () => {
+		const first = await answered();
+		await first.conversation.stop();
+		const host = first.host;
+		// DevHub away for 30 minutes; the CLI's own lines and what DevHub
+		// wrote on attaching moved the journal meanwhile.
+		host.elapse(30 * 60);
+		host.age = 0;
+		const second = new HandClock(Date.now());
+		const again = await following(host, second);
+		await later(second, 10 * 60_000);
+		expect(host.sleeps).toEqual([]);
+		await again.stop();
+		// Away 10 more minutes, the journal moved again: 20 minutes are left.
+		host.elapse(10 * 60);
+		host.age = 0;
+		const third = new HandClock(Date.now());
+		const last = await following(host, third);
+		await later(third, 20 * 60_000 - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(third, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await last.stop();
+	});
+
+	it("is put to sleep at once by a DevHub restarted after the hour, attached again and never shown, though the journal moved since", async () => {
+		const first = await answered();
+		await first.conversation.stop();
+		const host = first.host;
+		host.elapse(2 * 3600);
+		host.age = 0;
+		// Followed as the round follows every GUI Agent it finds: no page,
+		// no message, nothing asked of it.
+		const clock = new HandClock(Date.now());
+		const again = await following(host, clock);
+		await later(clock, 0);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		expect(observeConversation(again.reading())).toMatchObject({
+			status: "idle",
+			activity: ASLEEP,
+		});
+		await again.stop();
+	});
+
+	it("records when it became idle on the host, once per idle period, for a DevHub attaching later", async () => {
+		const { host, conversation } = await answered();
+		const end = host.journal.findIndex((each) =>
+			each.line.includes('"type":"result"'),
+		);
+		expect(host.marks).toEqual([
+			// Never sent a message: idle once the greeting was answered.
+			{ offset: expect.any(Number), ago: 0 },
+			// Then from the line that ended its turn.
+			{ offset: host.journal[end - 1]!.offset, ago: 0 },
+		]);
+		await conversation.stop();
+	});
+
+	it("falls back on the journal's last change, and records it, when no DevHub recorded this idle period", async () => {
+		const first = await answered();
+		await first.conversation.stop();
+		const host = first.host;
+		// An idle record of an earlier period, from before this turn.
+		host.idle = { offset: 0, age: 5 * 3600 };
+		host.age = 20 * 60;
+		const clock = new HandClock(Date.now());
+		const again = await following(host, clock);
+		expect(host.marks.at(-1)).toEqual({
+			offset: host.idle.offset,
+			ago: 20 * 60,
+		});
+		await later(clock, 40 * 60_000 - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await again.stop();
+	});
+
+	it("is put to sleep by the clock, though its timer did not count the time the Mac slept", async () => {
+		const clock = new AwakeClock(Date.now());
+		const { host, conversation } = await answered(clock);
+		clock.sleep(3 * HOUR);
+		await later(clock, 60_000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("keeps up a CLI the CLI's own list has working in the background, and stops it an hour after the list empties, whatever its call still says", async () => {
+		const host = new FakeHost();
+		const cli = answeringCli(host);
+		const clock = new HandClock(Date.now());
+		const conversation = await following(host, clock);
+		cli.hold = true;
+		await conversation.submit("Start the dev server", []);
+		await settle();
+		const print = (value: unknown) => host.print(JSON.stringify(value));
+		print({
+			type: "assistant",
+			message: {
+				id: "msg_bg",
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_bg",
+						name: "Bash",
+						input: { command: "npm run dev", run_in_background: true },
+					},
+				],
+			},
+			parent_tool_use_id: null,
+			session_id: "s-1",
+			uuid: "a-bg",
+		});
+		const listed = (tasks: unknown[]) =>
+			print({
+				type: "system",
+				subtype: "background_tasks_changed",
+				session_id: "s-1",
+				uuid: `l-${String(tasks.length)}`,
+				tasks,
+			});
+		listed([
+			{
+				task_id: "b1",
+				task_type: "local_bash",
+				description: "Start the dev server",
+			},
+		]);
+		print({
+			type: "user",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "toolu_bg",
+						content: "Command running in background with ID: b1",
+						is_error: false,
+					},
+				],
+			},
+			parent_tool_use_id: null,
+			session_id: "s-1",
+			uuid: "u-bg",
+			tool_use_result: {
+				stdout: "",
+				stderr: "",
+				interrupted: false,
+				backgroundTaskId: "b1",
+			},
+		});
+		print({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			duration_ms: 100,
+			result: "started",
+			session_id: "s-1",
+		});
+		await settle();
+		expect(observeConversation(conversation.reading()).status).toBe(
+			"background",
+		);
+		await later(clock, 3 * HOUR);
+		expect(host.sleeps).toEqual([]);
+		// The task ended, and the CLI said so only in its list: no
+		// notification ever came for the call.
+		listed([]);
+		await settle();
+		expect(
+			conversation
+				.reading()
+				.transcript.entries.find((each) => each.id === "tool:toolu_bg"),
+		).toMatchObject({ background: { state: "running" } });
+		expect(observeConversation(conversation.reading()).status).toBe("idle");
+		await later(clock, HOUR - 1000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 1000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		// Asleep, nothing the stopped CLI ran is drawn as running, here and
+		// for a DevHub that reads the journal again.
+		const call = (reading: { transcript: { entries: readonly unknown[] } }) =>
+			reading.transcript.entries.find(
+				(each) => (each as { id: string }).id === "tool:toolu_bg",
+			);
+		expect(call(conversation.reading())).toMatchObject({
+			background: { state: "unknown" },
+		});
+		await conversation.stop();
+		const again = await following(host, new HandClock(Date.now()));
+		expect(call(again.reading())).toMatchObject({
+			background: { state: "unknown" },
+		});
+		expect(observeConversation(again.reading())).toMatchObject({
+			status: "idle",
+			activity: ASLEEP,
+		});
+		await again.stop();
 	});
 
 	it("never stops it with the limit at 0", async () => {

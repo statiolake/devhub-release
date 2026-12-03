@@ -11,7 +11,11 @@
  * and `:e!`. What the session can tell at once fails the command here.
  *
  * File names are `core/fileNames.ts`'s: relative to the Workspace's
- * folder, `~`, `%` and `#` with modifiers. `:w !cmd`, `:r !cmd` and `:r!`
+ * folder, `~`, `%` and `#` with modifiers. `container:/etc/hosts` is a
+ * **container file** (CW6, `container-workspaces.md` "Path mapping"): `:e`,
+ * `:sp`, `:tabe` open one, and its buffer's own `:w` writes it; `:r`,
+ * `:sav` and `:w {file}` take machine files alone (a container file's
+ * buffer may be written to one), and say so. `:w !cmd`, `:r !cmd` and `:r!`
  * are E6's (`shell.ts`), which these commands hand over to. `++enc=` and the
  * like are not supported (UTF-8 only, decision 5): E474.
  *
@@ -25,15 +29,19 @@ import {
   editBuffer,
 } from "../../../session/buffers";
 import {
+  CONTAINER_PREFIX,
+  bufferName,
   bufferOf,
   currentWindow,
+  normalisePath,
   ok,
+  type BufferEntry,
   type Effect,
   type Session,
 } from "../../../session/model";
 import { openPath } from "../../../session/open";
 import { MODIFIABLE_OFF, type ExCommand, type ExContext } from "../../context";
-import { machineHome, resolveFileName, type NameEnv } from "../../fileNames";
+import { expandFileName, machineHome, type NameEnv } from "../../fileNames";
 import { defineAction, defineEx } from "../../registry";
 import { exSpans } from "../dispatch";
 import {
@@ -44,11 +52,15 @@ import {
   writeToShell,
 } from "./shell";
 
-/** The names a command's argument can refer to. */
+/** The names a command's argument can refer to (`%` of a container file is `container:/…`). */
 function nameEnv(ctx: ExContext): NameEnv {
   const state = ctx.session.state;
   const win = currentWindow(state);
-  const pathOf = (n: number): string | undefined => state.buffers.get(n)?.path;
+  const pathOf = (n: number): string | undefined => {
+    const entry = state.buffers.get(n);
+    if (entry?.path === undefined) return undefined;
+    return entry.on === "toolchain" ? bufferName(state, entry) : entry.path;
+  };
   return {
     root: state.root,
     home: ctx.get(machineHome),
@@ -58,14 +70,54 @@ function nameEnv(ctx: ExContext): NameEnv {
   };
 }
 
-/** The absolute path `arg` names, or the command fails. */
-function pathFor(ctx: ExContext, arg: string): string | undefined {
-  const named = resolveFileName(arg, nameEnv(ctx));
-  if ("error" in named) {
-    ctx.error(named.error);
+/** A file a command names: an absolute path on the machine, or with `on` in the container. */
+export interface NamedFile {
+  readonly path: string;
+  readonly on?: "toolchain";
+}
+
+/** The file `arg` names, or the command fails. */
+function fileFor(ctx: ExContext, arg: string): NamedFile | undefined {
+  const env = nameEnv(ctx);
+  const expanded = expandFileName(arg.trim(), env);
+  if ("error" in expanded) {
+    ctx.error(expanded.error);
     return undefined;
   }
-  return named.text;
+  const text = expanded.text;
+  if (text === "") {
+    ctx.error("E32: No file name");
+    return undefined;
+  }
+  if (!text.startsWith(CONTAINER_PREFIX))
+    return { path: normalisePath(env.root, text) };
+  const inside = text.slice(CONTAINER_PREFIX.length);
+  if (!inside.startsWith("/")) {
+    ctx.error(`E: a container file is named by its absolute path: ${text}`);
+    return undefined;
+  }
+  return { path: normalisePath("/", inside), on: "toolchain" };
+}
+
+/** The machine file `arg` names; a container file fails the command (`:r`, `:sav`, `:w {file}`). */
+function pathFor(
+  ctx: ExContext,
+  arg: string,
+  command: string,
+): string | undefined {
+  const file = fileFor(ctx, arg);
+  if (file?.on === "toolchain") {
+    ctx.error(`E: ${command} takes a file on the machine, not ${arg.trim()}`);
+    return undefined;
+  }
+  return file?.path;
+}
+
+/** `entry` is the file `file` names. */
+function isFileOf(entry: BufferEntry, file: NamedFile): boolean {
+  return (
+    entry.kind === "file" && entry.path === file.path && entry.on === file.on
+  );
 }
 
 /** A `++opt` word a file argument may not start with here. */
@@ -79,12 +131,15 @@ function badArgument(ctx: ExContext, arg: string): boolean {
 
 /**
  * The file another command names (`:sp {file}`, `:tabe {file}`), with
- * `%`, `#` and `~` expanded: its absolute path, or the command fails (a
- * `++opt`, E32, E499, E194).
+ * `%`, `#` and `~` expanded: its absolute path, a container file's with
+ * `on`, or the command fails (a `++opt`, E32, E499, E194).
  */
-export function fileArgument(ctx: ExContext, arg: string): string | undefined {
+export function fileArgument(
+  ctx: ExContext,
+  arg: string,
+): NamedFile | undefined {
   if (badArgument(ctx, arg)) return undefined;
-  return pathFor(ctx, arg);
+  return fileFor(ctx, arg);
 }
 
 /** `:w`, `:up`: write the buffer, or a part of it, to its file or another. */
@@ -102,23 +157,35 @@ function write(ctx: ExContext, command: ExCommand): void {
   const append = arg.startsWith(">>");
   const typed = (append ? arg.slice(2) : arg).trim();
   const own = entry.kind === "file" ? entry.path : undefined;
+  const container = entry.on === "toolchain";
   let path: string | undefined;
+  let toOwn: boolean;
   if (typed === "") {
     if (own === undefined) {
       ctx.error("E32: No file name");
       return;
     }
     path = own;
+    toOwn = true;
   } else {
-    path = pathFor(ctx, typed);
-    if (path === undefined) return;
+    const file = fileFor(ctx, typed);
+    if (file === undefined) return;
+    toOwn = isFileOf(entry, file);
+    if (file.on === "toolchain" && !toOwn) {
+      ctx.error(`E: :w takes a file on the machine, not ${typed}`);
+      return;
+    }
+    path = file.path;
   }
   const spans = command.spans;
   const last = ctx.buffer.getLineCount();
   const partial =
     spans !== undefined &&
     !(spans.length === 1 && spans[0].start <= 1 && spans[0].end >= last);
-  const toOwn = path === own;
+  if (toOwn && container && (partial || append)) {
+    ctx.error("E: a container file is written whole, by :w");
+    return;
+  }
   if (toOwn && partial && !append && !command.bang) {
     ctx.error("E140: Use ! to write partial buffer");
     return;
@@ -224,7 +291,7 @@ export const saveAs = defineEx({
     const state = ctx.session.state;
     const arg = command.args.trim();
     if (badArgument(ctx, arg)) return;
-    const path = pathFor(ctx, arg);
+    const path = pathFor(ctx, arg, ":sav");
     if (path === undefined) return;
     const other = bufferForPath(state, path);
     if (other !== undefined && other !== ctx.buffer.id) {
@@ -273,13 +340,20 @@ export const read = defineEx({
     if (badArgument(ctx, arg)) return;
     let path: string | undefined;
     if (arg === "") {
-      path = bufferOf(state, ctx.buffer.id).path;
+      const here = bufferOf(state, ctx.buffer.id);
+      path = here.path;
       if (path === undefined) {
         ctx.error("E32: No file name");
         return;
       }
+      if (here.on === "toolchain") {
+        ctx.error(
+          `E: :r takes a file on the machine, not ${bufferName(state, here)}`,
+        );
+        return;
+      }
     } else {
-      path = pathFor(ctx, arg);
+      path = pathFor(ctx, arg, ":r");
       if (path === undefined) return;
     }
     const after = exSpans(ctx, command, ".").map((span) => span.end);
@@ -324,15 +398,15 @@ export const edit = defineEx({
       return;
     }
     if (badArgument(ctx, arg)) return;
-    const path = pathFor(ctx, arg);
-    if (path === undefined) return;
-    if (path === bufferOf(state, ctx.buffer.id).path) {
+    const file = fileFor(ctx, arg);
+    if (file === undefined) return;
+    if (isFileOf(bufferOf(state, ctx.buffer.id), file)) {
       reedit(ctx, command, state);
       return;
     }
     // A jump (Vim's setpcmark): `CTRL-O` comes back.
     ctx.markJump();
-    ctx.session.apply(openPath(state, { path }));
+    ctx.session.apply(openPath(state, file));
   },
 });
 

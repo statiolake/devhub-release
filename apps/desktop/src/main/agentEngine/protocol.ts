@@ -107,7 +107,9 @@ export type HostMethod =
 	| "restart"
 	| "sleep"
 	| "sentLog"
-	| "journalSize";
+	| "journalSize"
+	| "lastActivity"
+	| "markIdle";
 
 /** Where the journal of an Agent on another machine is: main's answer to `journal`. */
 export interface JournalPlace {

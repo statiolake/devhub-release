@@ -39,8 +39,8 @@ import {
 	locateContainer,
 	startIfStopped,
 	type DockerOnMachine,
-	type InspectedContainer,
 } from "./container.js";
+import type { InspectedContainer } from "./dockerJson.js";
 import { describeFailure, lastLine } from "./remoteShellRuntime.js";
 import type { ExecLimits, ExecResult, Runtime } from "./runtime.js";
 import {

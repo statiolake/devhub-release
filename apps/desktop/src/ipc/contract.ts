@@ -667,7 +667,13 @@ export interface EscalationWire {
 	 * `waiting`: asked after others it depends on, not shown yet.
 	 * `screening`: a worker's, with the router to judge; not on the board.
 	 */
-	readonly state: "screening" | "waiting" | "open" | "answered" | "withdrawn";
+	readonly state:
+		| "screening"
+		| "returned"
+		| "waiting"
+		| "open"
+		| "answered"
+		| "withdrawn";
 	/** The router passed it on, or sent it back: who and why. */
 	readonly screened?: { readonly by: string; readonly reason: string };
 	/** The task's agent it is from and the answer is for: the one pill it shows. */
@@ -713,6 +719,12 @@ export interface EscalationWire {
 			readonly undo?: string;
 		};
 	};
+	readonly returned?: {
+		readonly at: number;
+		readonly by: string;
+		readonly reason: string;
+		readonly member: string;
+	};
 	readonly withdrawn?: {
 		readonly at: number;
 		readonly note?: string;
@@ -743,8 +755,14 @@ export interface EscalationWire {
 	readonly review?: true;
 	/** `--secret`: a request for a credential or secret only the person has. */
 	readonly secret?: true;
-	/** The DevHub rule that raised it (`direct agent=…`, `ladder %7 …`). */
+	/** The DevHub rule that raised it (`direct agent=…`). */
 	readonly rule?: string;
+	/** Its hourly re-check: confirmed at, asked of whom, or not re-checked. */
+	readonly recheck?: {
+		readonly checkedAt?: number;
+		readonly asked?: { readonly at: number; readonly of: string };
+		readonly missedAt?: number;
+	};
 	readonly createdAt: number;
 }
 
@@ -795,9 +813,10 @@ export interface TaskPlanWire {
 	readonly queue?: { readonly position: number; readonly scheduled: boolean };
 	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
-	 * 処理中, 確認中, 回答待ち, 処理待ち N, 確認待ち N, 待機, 放置 (完了 for a
-	 * done task, not drawn). What every view says; total: a runnable task
-	 * nothing holds (in no queue) is 放置, which the sweep enqueues.
+	 * 処理中, 確認中, 回答待ち, 待機, 放置 (完了 for a done task, not drawn).
+	 * What every view says; total: a runnable task nothing holds is 放置,
+	 * which the sweep takes out. No state says a task is in a queue (the
+	 * queue is transparent: `docs/orchestrator.md`).
 	 */
 	readonly place?: TaskState;
 	/** Its predecessors. */
@@ -955,6 +974,14 @@ export interface TaskIssueWire {
 }
 
 export interface TaskWire {
+	readonly workflow?: {
+		readonly project: string;
+		readonly status: "matched" | "unmatched" | "unread" | "ambiguous";
+		readonly name?: string;
+		readonly work?: string;
+		readonly instruction?: string;
+		readonly candidates?: readonly string[];
+	};
 	readonly id: number;
 	readonly title: string;
 	/**
@@ -978,16 +1005,17 @@ export interface TaskWire {
 	 */
 	readonly pickedAgentId?: string;
 	/**
-	 * A start held for a slot (`Task.queuedStart`): DevHub starts it when a
-	 * slot frees and it is its turn. Its profile, and its prompt's start.
+	 * A start or an instruction given for it whose agent is not at work yet
+	 * (`Task.queuedStart`): DevHub carries it out as soon as the one
+	 * admission lets it (a run slot). Its profile, and its prompt's start.
+	 * Whether it waits for a slot is not said per task: the header's `n/m of
+	 * k` says how full the slots are.
 	 */
 	readonly queuedStart?: {
 		readonly at: number;
 		readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
 		readonly profile?: string;
 		readonly prompt?: string;
-		/** Why it is not carried out now (no slot free, not its turn behind %N, off, …). */
-		readonly held?: string;
 	};
 	/**
 	 * Pinned by the person (`Task.pinned`): it goes as in full whatever the
@@ -1286,13 +1314,19 @@ export interface OrchestratorBoardWire {
 		 * the limit in this mode (`max_running`; saving and off: 2).
 		 */
 		readonly run?: {
-			/** The tasks 処理中 (`TaskPlanWire.place`): each holds a slot. */
+			/** The tasks holding a run slot (an agent at work, a start admitted). */
 			readonly running: readonly number[];
 			readonly queue: readonly number[];
 			readonly limit: number;
-			/** The tasks 処理待ち: a start queued, counted apart from the slots. */
+			/**
+			 * The tasks whose start waits for a slot (処理中 all the same): the
+			 * global capacity count, never a per-task state.
+			 */
 			readonly queued?: readonly number[];
-			/** The tasks 確認待ち: a delivery about each waits in the event queue. */
+			/**
+			 * The tasks a delivery about which waits for a handler (確認中 all the
+			 * same): the global count, never a per-task state.
+			 */
 			readonly pending?: readonly number[];
 			/** The tasks 放置: in no queue (a moment at most; longer, a DevHub bug). */
 			readonly neglected?: readonly number[];
@@ -1377,7 +1411,11 @@ export interface OrchestratorActionsBridge {
 	 * The person's answer to an escalation. **The only way an answer is
 	 * written**: no `devhub --tell` command reaches it.
 	 */
-	answerEscalation(id: number, markdown: string): Promise<void>;
+	answerEscalation(
+		id: number,
+		markdown: string,
+		choice?: string,
+	): Promise<void>;
 	/**
 	 * The escalations the person has an unsent answer for (every composer's
 	 * draft), as the whole set each time. While one is in it, nothing
@@ -3339,8 +3377,10 @@ export type EditorPathDoneWire =
 export interface EditorHotExitBufferWire {
 	readonly number: number;
 	readonly kind: "file" | "untitled";
-	/** A file's absolute path on the Workspace's machine. */
+	/** A file's absolute path: on the Workspace's machine, or in its container with `on`. */
 	readonly path?: string;
+	/** A container file's (`FileRef.on`); absent: the machine's. */
+	readonly on?: "toolchain";
 	/** Without the BOM; line ends as the buffer has them. */
 	readonly text: string;
 	/** The hash the buffer was read or last written at; `null`: not on disk then. */
@@ -3401,7 +3441,7 @@ export type EditorFileReadWire =
 
 /** `:w`: the text, and the hash the buffer was read at (`null`: the file was not there). */
 export interface EditorFileWriteWire {
-	readonly path: string;
+	readonly file: FileRef;
 	/** Without the BOM; its line ends are written as they are. */
 	readonly text: string;
 	readonly bom: boolean;
@@ -3425,7 +3465,7 @@ export type EditorFileWrittenWire =
 
 /** A watched file changed on disk: what it reads now (`absent`: deleted). */
 export interface EditorFileChangeWire {
-	readonly path: string;
+	readonly file: FileRef;
 	readonly read: EditorFileReadWire;
 }
 
@@ -3582,21 +3622,27 @@ export interface EditorBridge extends PageBridge {
 	 * (`main/shell/containers.ts`); an error without one.
 	 */
 	openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
-	/** A file on the Workspace's machine, by its absolute path (`docs/editor.md` "Files"). */
 	/**
-	 * `large`: read it even past the large-file confirmation limit (the
-	 * person said so). `atMost`: a file of more bytes is said to be large,
-	 * not read (the picker's preview).
+	 * A file of the Workspace (`docs/editor.md` "Files"): on its machine, or
+	 * a container file through its toolchain (CW6; refused without a
+	 * container). `large`: read it even past the large-file confirmation
+	 * limit (the person said so). `atMost`: a file of more bytes is said to
+	 * be large, not read (the picker's preview).
 	 */
 	readEditorFile(
-		path: string,
+		file: FileRef,
 		large?: boolean,
 		atMost?: number,
 	): Promise<EditorFileReadWire>;
+	/**
+	 * The attached container's name (`api`), for a container file's
+	 * breadcrumb; `null` with none attached (CW6).
+	 */
+	getEditorContainer(): Promise<string | null>;
 	/** Write a buffer, checked against the hash it was read at unless `force`. */
 	writeEditorFile(request: EditorFileWriteWire): Promise<EditorFileWrittenWire>;
 	/** Follow exactly these files (the loaded file buffers) for changes on disk. */
-	watchEditorFiles(paths: readonly string[]): void;
+	watchEditorFiles(files: readonly FileRef[]): void;
 	/** Every change on disk to a followed file. */
 	onEditorFileChanged(
 		listener: (change: EditorFileChangeWire) => void,
@@ -3833,6 +3879,7 @@ export const CHANNELS = {
 	getEditorTheme: "devhub:editor:get-theme",
 	editorThemeChanged: "devhub:editor:theme-changed",
 	readEditorFile: "devhub:editor:read-file",
+	getEditorContainer: "devhub:editor:get-container",
 	writeEditorFile: "devhub:editor:write-file",
 	watchEditorFiles: "devhub:editor:watch-files",
 	editorFileChanged: "devhub:editor:file-changed",

@@ -58,8 +58,6 @@ import {
   ORCHESTRATOR_AUTO_OFF_KEYS,
   ORCHESTRATOR_GITHUB_KEYS,
   ORCHESTRATOR_KEYS,
-  ORCHESTRATOR_QUIET_LANE_KEYS,
-  type ProjectLane,
   PURPOSES,
   isPurpose,
   type Purpose,
@@ -78,6 +76,7 @@ import {
   type CliName,
   type CliStart,
 } from "./cliDefaults.js";
+import { parseProjectWorkflows } from "./projectWorkflow.js";
 import { isValidFontFamily } from "./fontFamily.js";
 import {
   DEFAULT_MAC_OPTION_IS_META,
@@ -1371,11 +1370,20 @@ export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
  * ignored, it would silently stop doing what it did), the refusal saying
  * where it went.
  */
+/** What `primary_entry_point` must be, said when it is not. */
+export const PRIMARY_ENTRY_POINT_RULE =
+  'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "The primary entry point")';
+
+const BLOCKED_LANES_MOVED =
+  'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "waiting" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "From the lane lists")';
+
 export const MOVED_KEYS: Readonly<Record<string, string>> = {
-  "orchestrator.blocking_lanes":
-    'moved to [orchestrator.github] blocked_lanes, per board as quiet_lanes is: blocked_lanes = [{ project = "OWNER/NUMBER", status = "Blocked" }]',
-  "orchestrator.github.blocking_lanes":
-    'renamed to blocked_lanes, same shape: blocked_lanes = [{ project = "OWNER/NUMBER", status = "Blocked" }] — a task whose open cards are all in one (or closed) is blocked and waits on its gates',
+  "orchestrator.blocking_lanes": BLOCKED_LANES_MOVED,
+  "orchestrator.blocked_lanes": BLOCKED_LANES_MOVED,
+  "orchestrator.github.blocking_lanes": BLOCKED_LANES_MOVED,
+  "orchestrator.github.blocked_lanes": BLOCKED_LANES_MOVED,
+  "orchestrator.github.quiet_lanes":
+    'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "From the lane lists")',
 };
 
 /**
@@ -2778,24 +2786,6 @@ export function interpretConfig(document: unknown): Config {
     ORCHESTRATOR_GITHUB_KEYS,
     "orchestrator.github",
   );
-  const laneList = (list: string): ProjectLane[] => {
-    const value = orchestratorGitHub[list] ?? [];
-    if (!Array.isArray(value))
-      fail("invalid_type", `orchestrator.github.${list}`);
-    return (value as unknown[]).map((entry, index) => {
-      const path = `orchestrator.github.${list}[${String(index)}]`;
-      const lane = requireTable(entry, path);
-      checkKeys(lane, ORCHESTRATOR_QUIET_LANE_KEYS, path);
-      const option = lane["option"];
-      if (option !== undefined && typeof option !== "string")
-        fail("invalid_type", `${path}.option`);
-      return {
-        project: requiredString(lane, "project", path),
-        status: requiredString(lane, "status", path),
-        ...(option === undefined ? {} : { option }),
-      };
-    });
-  };
   const purposesTable = requireTable(
     orchestratorTable["purposes"] ?? {},
     "orchestrator.purposes",
@@ -3289,8 +3279,26 @@ export function interpretConfig(document: unknown): Config {
           "orchestrator.github",
           DEFAULT_ORCHESTRATOR.github.interval,
         ),
-        quiet_lanes: laneList("quiet_lanes"),
-        blocked_lanes: laneList("blocked_lanes"),
+        ...(orchestratorGitHub["workflows"] === undefined
+          ? {}
+          : {
+              workflows: parseProjectWorkflows(
+                orchestratorGitHub["workflows"],
+                (path) => {
+                  const at =
+                    path === ""
+                      ? "orchestrator.github.workflows"
+                      : `orchestrator.github.workflows.${path}`;
+                  if (path.endsWith(".primary_entry_point"))
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint: PRIMARY_ENTRY_POINT_RULE,
+                    });
+                  return fail("invalid_type", at);
+                },
+              ),
+            }),
       },
       auto_off: {
         enabled: optionalBoolean(

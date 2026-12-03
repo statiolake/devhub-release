@@ -626,5 +626,9 @@ function hostCall(
 			return host.sentLog();
 		case "journalSize":
 			return host.journalSize?.() ?? Promise.resolve(0);
+		case "lastActivity":
+			return host.lastActivity();
+		case "markIdle":
+			return host.markIdle(args[0] as number, args[1] as number);
 	}
 }

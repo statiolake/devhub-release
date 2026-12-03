@@ -81,6 +81,7 @@ const SNAPSHOT = {
 			root: "/workspaces/widget",
 			selectedPath: "/workspaces/widget",
 			state: { kind: "available" },
+			pinned: true,
 			canCreateAgent: true,
 			agents: [
 				{

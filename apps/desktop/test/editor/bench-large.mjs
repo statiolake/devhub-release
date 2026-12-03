@@ -168,28 +168,34 @@ const bin = join(scratch, "bin");
 mkdirSync(bin, { recursive: true });
 writeFileSync(join(bin, "ssh"), FAKE_SSH, { mode: 0o700 });
 
+const local = new LocalRuntime();
+const ssh = new SshRuntime({
+  host: "bench.example.com",
+  controlDirectory: join(scratch, "ssh"),
+  sshPath: join(bin, "ssh"),
+  localEnvironment: { ...process.env, SHELL: "/bin/sh" },
+  tmux: {
+    tool: "tmux",
+    version: "3.7c",
+    directory: ".devhub-server/tmux",
+    tarball: () => Promise.reject(new Error("no tmux in the bench")),
+  },
+});
 let fileEvents;
 const runtimes = {
-  local: new EditorFiles(new LocalRuntime(), {
+  local: new EditorFiles(() => Promise.resolve(local), {
     local: true,
+    pollMs: 60_000,
     onChange: (change) => {
       if (fileEvents !== undefined && !fileEvents.isDestroyed())
-        fileEvents.send(CHANNELS.editorFileChanged, change);
+        fileEvents.send(CHANNELS.editorFileChanged, {
+          file: { on: "machine", path: change.path },
+          read: change.read,
+        });
     },
   }),
   ssh: new EditorFiles(
-    new SshRuntime({
-      host: "bench.example.com",
-      controlDirectory: join(scratch, "ssh"),
-      sshPath: join(bin, "ssh"),
-      localEnvironment: { ...process.env, SHELL: "/bin/sh" },
-      tmux: {
-        tool: "tmux",
-        version: "3.7c",
-        directory: ".devhub-server/tmux",
-        tarball: () => Promise.reject(new Error("no tmux in the bench")),
-      },
-    }),
+    () => Promise.resolve(ssh),
     { local: false, pollMs: 60_000, onChange: () => undefined },
   ),
 };
@@ -220,21 +226,22 @@ function answerTheEditorPage() {
   ipcMain.on(CHANNELS.saveEditorSession, () => undefined);
   ipcMain.handle(CHANNELS.readClipboard, () => "");
   ipcMain.handle(CHANNELS.writeClipboard, () => undefined);
-  ipcMain.handle(CHANNELS.readEditorFile, async (_event, path, ...rest) => {
+  ipcMain.handle(CHANNELS.readEditorFile, async (_event, file, ...rest) => {
     const t0 = performance.now();
-    const read = await runtimes[on].read(path, rest[0] === true);
+    const read = await runtimes[on].read(file.path, rest[0] === true);
     mainTime.read = performance.now() - t0;
     return read;
   });
   ipcMain.handle(CHANNELS.writeEditorFile, async (_event, request) => {
     const t0 = performance.now();
-    const written = await runtimes[on].write(request);
+    const { file, ...write } = request;
+    const written = await runtimes[on].write({ ...write, path: file.path });
     mainTime.write = performance.now() - t0;
     return written;
   });
-  ipcMain.on(CHANNELS.watchEditorFiles, (event, paths) => {
+  ipcMain.on(CHANNELS.watchEditorFiles, (event, files) => {
     fileEvents = event.sender;
-    runtimes[on].watch(paths);
+    runtimes[on].watch(files.map((file) => file.path));
   });
   ipcMain.on(CHANNELS.editorModified, () => undefined);
   // Hot exit, whichever way the page sends it (the whole list before

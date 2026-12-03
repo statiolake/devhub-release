@@ -416,8 +416,10 @@ export interface Host {
  * This part's own declared language servers (its manifest entry's
  * `servers`, by `id`), in its Workspace: custom messages both ways, and a
  * hook on DevHub's own traffic with them (`docs/editor-extensions.md`, "A
- * part talks to its own servers"). Every member needs `languages`. A
- * server that is not running is refused with its state.
+ * part talks to its own servers"). A `ui` part's servers run in DevHub on
+ * this Mac, one per `id`, fed by every Workspace's Editor. Every member
+ * needs `languages`. A server that is not running is refused with its
+ * state.
  */
 export interface Languages {
   /** A request to the server, its params as given (rust-analyzer's `rust-analyzer/expandMacro`). */

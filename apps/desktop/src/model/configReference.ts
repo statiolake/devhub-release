@@ -1019,7 +1019,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   },
   {
     header: "[orchestrator.github]",
-    note: 'The two lane lists share one shape and one matching (per board; by the option id when given, else by name exactly):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\nquiet_lanes = [{ project = "my-org/7", status = "ほぼ完了" }]\nblocked_lanes = [\n  { project = "my-org/7", status = "Waiting on review" },\n  { project = "my-org/7", status = "Blocked", option = "f75ad846" },\n]\n```',
+    note: 'A lane means something only through a Project workflow: blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Blocked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Parked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\nwork = "complete"\nwhen = [{ fact = "issue.state", equals = "closed" }]\n```',
     keys: [
       {
         key: "orchestrator.github.projects",
@@ -1037,57 +1037,12 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '"3m"',
       },
       {
-        key: "orchestrator.github.quiet_lanes",
-        type: "array of { project, status, option? }",
-        default: "[]",
+        key: "orchestrator.github.workflows",
+        type: "table of Project references to arrays of workflow states",
         means:
-          "Lanes where the person parks cards. A card (an Issue or pull request of a task's card tree) in one is parked. A task whose open cards are only parked or not assigned to the person waits by itself (one whose cards are all closed does not: it is driven toward its completion report): no not_blocked nudge and no run-queue place, shown as 寝かせ中 / 担当が他の人; its other notices (failing checks, unresolved threads, all closed, an overdue gate) still come. One workable card (open, assigned to the person, in no blocked or quiet lane) and it is driven as before.",
-        example: '[{ project = "my-org/7", status = "ほぼ完了" }]',
-      },
-      {
-        key: "orchestrator.github.quiet_lanes[].project",
-        type: 'string "OWNER/NUMBER" (required)',
-        means: "The board.",
-        example: '"my-org/7"',
-      },
-      {
-        key: "orchestrator.github.quiet_lanes[].status",
-        type: "string (required)",
-        means: "The Status option's name.",
-        example: '"Parked"',
-      },
-      {
-        key: "orchestrator.github.quiet_lanes[].option",
-        type: "string",
-        means: "The option's id, when picked in Settings.",
-        example: '"f75ad846"',
-      },
-      {
-        key: "orchestrator.github.blocked_lanes",
-        type: "array of { project, status, option? }",
-        default: "[]",
-        means:
-          'The blocked lanes, per board, in the same shape as quiet_lanes (renamed from blocking_lanes, which is refused). A card in one is blocked. A task is blocked when every card of its lane set (its Issues and pull requests, and the ones GitHub relates to them) is blocked or closed and one is blocked: it waits on its gates. A gate (task gate new) may be added only for a blocked task or one with no card; it takes cmd:, external:, time: or changed: (changed: only on an Issue or pull request outside the task\'s own cards), and --expect. Kept on every reading: a blocked task with no open gate is said to the orchestrator (blocked_no_gate), and a task no longer blocked has its gates taken off (as is any gate the rule no longer allows), logged and notified. DevHub never moves a card (a lane is changed on GitHub), and the agents of a blocked task start and run as on any other; while one is at work the task is 処理中 and blocked_no_gate is not said. A lane is the item\'s Status on a GitHub Project (the column it sits in on the board), as DevHub reads it for the Projects in projects; pick them in Settings, or copy the column titles. Matched as quiet_lanes is: on that board only, by the option id when both have one, else by name exactly. Example: blocked_lanes = [{ project = "my-org/7", status = "Blocked" }].',
-        example: '[{ project = "my-org/7", status = "Blocked" }]',
-      },
-      {
-        key: "orchestrator.github.blocked_lanes[].project",
-        type: 'string "OWNER/NUMBER" (required)',
-        means: "The board, as projects names it.",
-        example: '"my-org/7"',
-      },
-      {
-        key: "orchestrator.github.blocked_lanes[].status",
-        type: "string (required)",
-        means: "The Status option's name, exactly as the board shows it.",
-        example: '"Blocked"',
-      },
-      {
-        key: "orchestrator.github.blocked_lanes[].option",
-        type: "string",
-        means:
-          "The option's id, when picked in Settings: matched first, so a renamed lane still matches.",
-        example: '"f75ad846"',
+          "Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub's start every task whose Issue matches no state is entered there (logged, and the leader told). See Project workflows in docs/orchestrator.md.",
+        example:
+          '{ "my-org/7" = [{ name = "open", work = "active", primary_entry_point = true, entry = { assign_to_me = true }, when = [{ fact = "issue.state", equals = "open" }] }, { name = "closed", work = "complete", when = [{ fact = "issue.state", equals = "closed" }] }] }',
       },
     ],
   },

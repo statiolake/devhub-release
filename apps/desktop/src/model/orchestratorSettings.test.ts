@@ -16,7 +16,6 @@ import {
   PURPOSE_FALLBACK,
   WORKER_PURPOSES,
   autoOffDue,
-  laneOf,
   nextAutoOffAt,
   DEFAULT_ORCHESTRATOR_EVENTS,
   eventAllowed,
@@ -357,68 +356,21 @@ describe("[orchestrator] settings", () => {
     });
   });
 
-  it("reads blocked_lanes under [orchestrator.github], per board as quiet_lanes, and writes them back", () => {
-    expect(defaultConfig().orchestrator.github.blocked_lanes).toEqual([]);
-    const blocking = [
-      { project: "my-org/7", status: "Blocked", option: "o_b" },
-      { project: "my-org/8", status: "Waiting on review" },
-    ];
-    const config = interpretConfig({
-      orchestrator: {
-        github: {
-          projects: ["my-org/7"],
-          blocked_lanes: blocking,
-        },
-      },
-    });
-    expect(config.orchestrator.github.blocked_lanes).toEqual(blocking);
-    expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
-    expect(configDocument(config)["orchestrator"]).toMatchObject({
-      github: { blocked_lanes: blocking },
-    });
-    for (const list of ["blocked_lanes"]) {
-      expect(() =>
-        interpretConfig({ orchestrator: { github: { [list]: "Blocked" } } }),
-      ).toThrow(/invalid_type/u);
-      expect(() =>
-        interpretConfig({
-          orchestrator: { github: { [list]: [{ project: "a/1" }] } },
-        }),
-      ).toThrow(/missing_required_field/u);
-      expect(() =>
-        interpretConfig({
-          orchestrator: {
-            github: { [list]: [{ project: "a/1", status: "x", lane: "y" }] },
-          },
-        }),
-      ).toThrow(/unknown_key/u);
-      expect(() =>
-        interpretConfig({
-          orchestrator: {
-            github: { [list]: [{ project: "no-number", status: "x" }] },
-          },
-        }),
-      ).toThrow(`invalid_orchestrator at orchestrator.github.${list}[0]`);
-    }
-  });
-
-  it("refuses the old blocking_lanes (both places) and in_progress_lane as unknown, saying where they went", () => {
-    expect(() =>
-      interpretConfig({ orchestrator: { blocking_lanes: ["Blocked"] } }),
-    ).toThrow(
-      /unknown_key at orchestrator\.blocking_lanes: moved to \[orchestrator\.github\] blocked_lanes/u,
-    );
-    expect(() =>
-      interpretConfig({
-        orchestrator: {
-          github: {
-            blocking_lanes: [{ project: "my-org/7", status: "Blocked" }],
-          },
-        },
-      }),
-    ).toThrow(
-      /unknown_key at orchestrator\.github\.blocking_lanes: renamed to blocked_lanes/u,
-    );
+  it("refuses blocked_lanes and quiet_lanes (and the older blocking_lanes) as unknown, naming the workflow state that replaces each", () => {
+    const lane = [{ project: "my-org/7", status: "Blocked" }];
+    for (const [key, at, work] of [
+      ["blocked_lanes", { github: { blocked_lanes: lane } }, "waiting"],
+      ["quiet_lanes", { github: { quiet_lanes: lane } }, "paused"],
+      ["blocking_lanes", { github: { blocking_lanes: lane } }, "waiting"],
+      ["blocked_lanes", { blocked_lanes: ["Blocked"] }, "waiting"],
+      ["blocking_lanes", { blocking_lanes: ["Blocked"] }, "waiting"],
+    ] as const)
+      expect(() => interpretConfig({ orchestrator: at })).toThrow(
+        new RegExp(
+          `unknown_key at orchestrator\\.(github\\.)?${key}: replaced by Project workflows: .*work = "${work}".*From the lane lists`,
+          "u",
+        ),
+      );
     expect(() =>
       interpretConfig({ orchestrator: { in_progress_lane: "In Progress" } }),
     ).toThrow(
@@ -448,60 +400,6 @@ describe("[orchestrator] settings", () => {
     );
   });
 
-  it("matches every lane list as quiet_lanes: per board, by option id when both have one, else by name exactly", () => {
-    const lanes = [
-      { project: "my-org/7", status: "Blocked", option: "o_b" },
-      { project: "my-org/8", status: "Waiting" },
-    ];
-    const on = (project: string, lane: string, laneId?: string) =>
-      laneOf([{ project, lane, laneId: laneId ?? null }], lanes);
-    expect(on("My-Org/7", "Renamed", "o_b")).toBe(lanes[0]);
-    expect(on("my-org/7", "Blocked", "o_other")).toBeUndefined();
-    expect(on("my-org/7", "Blocked")).toBe(lanes[0]);
-    expect(on("my-org/8", "Waiting", "o_w")).toBe(lanes[1]);
-    expect(on("my-org/8", "waiting")).toBeUndefined();
-    expect(on("my-org/9", "Waiting")).toBeUndefined();
-  });
-
-  it("reads the quiet lanes, by name or with the option's id, and writes them back as they were", () => {
-    const lanes = [
-      { project: "my-org/7", status: "ほぼ完了" },
-      { project: "my-org/7", status: "Blocked", option: "f75ad846" },
-    ];
-    const config = interpretConfig({
-      orchestrator: {
-        github: { projects: ["my-org/7"], quiet_lanes: lanes },
-      },
-    });
-    expect(config.orchestrator.github.quiet_lanes).toEqual(lanes);
-    expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
-    expect(configDocument(config)["orchestrator"]).toMatchObject({
-      github: { projects: ["my-org/7"], quiet_lanes: lanes },
-    });
-    // What does not read is refused, by the key it is about.
-    expect(() =>
-      interpretConfig({
-        orchestrator: { github: { quiet_lanes: [{ project: "my-org/7" }] } },
-      }),
-    ).toThrow();
-    expect(() =>
-      interpretConfig({
-        orchestrator: {
-          github: { quiet_lanes: [{ project: "a/1", status: "x", lane: "y" }] },
-        },
-      }),
-    ).toThrow();
-    expect(
-      orchestratorProblem({
-        ...DEFAULT_ORCHESTRATOR,
-        github: {
-          ...DEFAULT_ORCHESTRATOR.github,
-          quiet_lanes: [{ project: "no-number", status: "x" }],
-        },
-      }),
-    ).toBe("github.quiet_lanes[0]");
-  });
-
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
@@ -518,8 +416,6 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.github).toEqual({
       projects: ["my-org/7"],
       interval: "2m",
-      quiet_lanes: [],
-      blocked_lanes: [],
     });
     expect(config.orchestrator.timers).toEqual([
       { name: "tick", interval: "5m" },

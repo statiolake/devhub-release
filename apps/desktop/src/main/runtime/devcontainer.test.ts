@@ -56,7 +56,7 @@ case "$1" in
       exit 1
     fi
     id=$(cat "$state/built-id")
-    printf '%s\\t%s\\n' "$id" built > "$state/psall"
+    printf '{"ID":"%s","Names":"built"}\\n' "$id" > "$state/psall"
     cp "$state/built.json" "$state/inspect-$id.json"
     printf '{"outcome":"success","containerId":"%s","remoteUser":"node"}\\n' "$id"
     exit 0;;
@@ -117,7 +117,10 @@ function inspected(
 }
 
 async function existing(id: string, running = true): Promise<void> {
-	await writeFile(join(state, "psall"), `${id}\teager_turing\n`);
+	await writeFile(
+		join(state, "psall"),
+		`${JSON.stringify({ ID: id, Names: "eager_turing" })}\n`,
+	);
 	await writeFile(
 		join(state, `inspect-${id}.json`),
 		inspected(id, { running }),
@@ -415,7 +418,10 @@ describe("shutdownAction", () => {
 	});
 
 	it("leaves running a container another open Workspace uses", async () => {
-		await writeFile(join(state, "psall"), `${A}\teager_turing\n`);
+		await writeFile(
+			join(state, "psall"),
+			`${JSON.stringify({ ID: A, Names: "eager_turing" })}\n`,
+		);
 		await writeFile(
 			join(state, `inspect-${A}.json`),
 			inspected(A, { labels: { "devcontainer.metadata": "[{}]" } }),
@@ -439,7 +445,10 @@ describe("shutdownAction", () => {
 	});
 
 	it("stops a Compose definition's project", async () => {
-		await writeFile(join(state, "psall"), `${A}\teager_turing\n`);
+		await writeFile(
+			join(state, "psall"),
+			`${JSON.stringify({ ID: A, Names: "eager_turing" })}\n`,
+		);
 		await writeFile(
 			join(state, `inspect-${A}.json`),
 			inspected(A, {

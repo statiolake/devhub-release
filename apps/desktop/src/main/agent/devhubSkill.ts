@@ -313,7 +313,8 @@ names an agent, yourself included.
   on an SSH host. When there are several, or none, the call is refused
   with each clone and the Workspace open on it: pick one with
   \`--workspace W\` (any machine; it must be in that repository), opening it
-  first with \`workspace open <path>\` if no Workspace is. \`--branch\` makes (or opens) a worktree of the branch;
+  first with \`workspace open <path>\` if no Workspace is. \`--branch\` makes (or opens) a worktree of the branch,
+  in the folder \`--worktree-name <folder>\` beside the clone;
   \`--root\` works in the clone itself instead (with \`--branch\`: switched
   to it; alone: as it is).
 - \`--action\` is one of \`issue actions\` (or \`none\`: the agent is told
@@ -323,6 +324,10 @@ names an agent, yourself included.
   \`--repo\` and \`--workspace\` only) opens the editor without an agent.
 - \`--name "..."\` names the new agent from the start, as \`agent new
   --name\` (left out: DevHub's own label).
+- From the orchestrator's side (a managed agent, the leader) DevHub names
+  nothing: \`--branch\`, \`--worktree-name\` (not with \`--root\`) and
+  \`--name\` are required, and \`agent new\` in a clone's main checkout
+  needs \`--branch\` and \`--worktree-name\` too. You choose every name.
 - With \`--branch\`, \`origin\` is fetched once, first. If that fetch fails
   the call stops with git's reason; add \`--offline\` only when the master
   agreed to work from the copy on this machine.
@@ -331,13 +336,15 @@ Then tell the master which agent took it (id, workspace, branch).
 
 ## Work with no Issue yet (e.g. investigating logs to write one)
 
-    devhub --tell workspace open ~/src/REPO --worktree investigate-api-500s
+    devhub --tell workspace open ~/src/REPO --worktree investigate-api-500s --worktree-name REPO_investigate-api-500s
     devhub --tell task new --title "API 500 エラーの調査" --scope src/api/     # prints its id, 12 here
     devhub --tell agent new --workspace ~/src/REPO_investigate-api-500s --profile claude --gui --managed --task 12 --name "API 500s" --prompt "..."
 
 \`--worktree\` makes the branch (from origin's default) and its worktree,
-\`<repo>_<branch>\`, when they are not there yet. Name it for the work,
-with no Issue number in it: \`investigate-<a-few-words>\`. Once the Issue
+in the folder \`--worktree-name\` names beside the clone (required from the
+orchestrator's side; the person's own default is \`<repo>_<branch>\`), when
+they are not there yet. Name it for the work, with no Issue number in it:
+\`investigate-<a-few-words>\`. Once the Issue
 is filed, \`task link 12 <its URL>\`.
 
 ## Monitor other agents
@@ -366,6 +373,12 @@ idle; reading, interrupting and answering need a GUI agent.
     devhub --tell agent answer A REQUEST_ID --option 2
     devhub --tell agent answer A REQUEST_ID --text "Use PostgreSQL"
     devhub --tell agent answer A REQUEST_ID --q 1 --option 2 --q 2 --option 1 --option 3 --q 3 --text "Use PostgreSQL"
+    devhub --tell agent forward A REQUEST_ID --note "only the master can decide"   # the leader: a managed member's question onto the master's board
+
+As the orchestrator's leader you get each managed member's question as a
+\`[member.question]\` line: answer it with \`agent answer\`, or forward it
+when only the master can decide (the master's answer goes to the question).
+Never leave it: a turn that ends without either brings it back.
 
 One request can carry several questions (Claude asks up to four at once):
 \`agent requests\` lists each as \`--q N\` with its options numbered within it
@@ -517,10 +530,32 @@ Only one escalation can be pending per task, including screening. Use --replaces
 タスク (「DevHub の不具合/要望: … を追跡」) を作ってそこに上げるので、自分の
 タスクの完了報告を妨げない (1 タスクに開けるエスカレーションは 1 つ)。
 
+**Never end a turn just to wait for a background task** (a dev server, a
+watcher, a long build): DevHub counts an Agent with only background tasks as
+idle, and reminds it again and again. A background task is not progress. Wait
+in the foreground for what you need, keep working on something else, or
+escalate (\`escalation new --task 12 …\`) when you cannot go on.
+
+If the leader returns an escalation, export its body, edit the requested
+parts, and resubmit. The existing options, links and recommendation are
+carried forward.
+
+    devhub --tell escalation show 12 --body > escalation.md
+    devhub --tell escalation revise 12 --body - < escalation.md
+
+An open escalation the master has not answered for an hour is re-checked:
+DevHub asks you (\`[escalation.recheck] !12 …\`) whether it still stands.
+Answer at once with one of these (no answer leaves it marked 未再確認 on the
+board, asked again an hour later):
+
+    devhub --tell escalation recheck 12 --still                          # unchanged: kept, its check time shown
+    devhub --tell escalation recheck 12 --changed --body - [--title T]   # the situation moved: the question as it stands now, whole
+    devhub --tell escalation recheck 12 --gone --reason WHY              # no longer needed: withdrawn, the reason shown
+
     devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT... --recommend-option TEXT] [--attach FILE=CAPTION]
-    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report: its options are 完了 (recommended) / 直してほしい
+    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report: its options are 完了 (recommended) / 直してほしい. Refused while your task's Issue is open: close it first (merge the PR that closes it; in a Project workflow, reach its completion state). On 完了 DevHub stops you and removes your worktree, so commit and push everything before you report.
     devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --reversible --secret   # a login / key only the master has
-    devhub --tell task link 12 URL=LABEL       # link your PR / Issue to your task (12: your task)
+    devhub --tell task link 12 URL=LABEL       # link your Issue, then your PRs, to your task (12: your task); a PR needs the task's Issue first
     devhub --tell task show 12                 # your task, read-only
 
 A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
@@ -528,7 +563,7 @@ A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
 \`issue assign\`) default from it, and you act on your own task only:
 another task's edits, the plan order, escalation edit / withdraw and the
 leader's controls are refused. A task with no link is work with no Issue
-yet: once you file it (\`gh issue create\`), \`task link 12 <its URL>\`; rename
+yet and is not tracked: once you file it (\`gh issue create\`), \`task link 12 <its URL>\` — a PR can be linked only after that; rename
 the branch yourself (\`git branch -m\`) before you push if the team names
 branches by Issue. Your terminal is /devhub-terminal; the browser is
 /devhub-browser.

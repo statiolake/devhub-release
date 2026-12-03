@@ -95,6 +95,7 @@ const REMOTE = {
   key: "ssh://build.example.com/srv/api",
   selectedPath: "/srv/api",
   state: { kind: "available" },
+  pinned: true,
   close: { kind: "idle" },
   canCreateAgent: true,
   agents: [],

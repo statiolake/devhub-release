@@ -74,6 +74,7 @@ const SNAPSHOT = {
       groupKey: "/tmp/folderA",
       selectedPath: "/tmp/folderA",
       state: { kind: "available" },
+      pinned: true,
       close: { kind: "idle" },
       canCreateAgent: true,
       agents: [

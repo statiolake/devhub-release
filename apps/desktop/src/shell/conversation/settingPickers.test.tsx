@@ -416,6 +416,18 @@ describe("the defaults for new sessions", () => {
     expect(setCliDefault).toHaveBeenCalledWith("model", "haiku");
   });
 
+  it("marks profile effort without offering to change its default", async () => {
+    const { setCliDefault } = drawn({
+      ...SETTINGS,
+      effort: { value: "max", source: "profile" },
+    });
+    const rows = openSetting("Effort");
+    await waitFor(() => expect(marks(rows)).toEqual(["", "", "Default"]));
+    key("Effort", "Home");
+    fireEvent.keyDown(settingPicker("Effort"), { key: "Enter", altKey: true });
+    expect(setCliDefault).not.toHaveBeenCalled();
+  });
+
   it("says when the profile's own arguments name the setting", async () => {
     const { cliDefaults } = drawn({
       ...SETTINGS,

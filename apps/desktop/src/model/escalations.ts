@@ -37,6 +37,7 @@ import { SECRET_OPTIONS } from "./escalationBrief.js";
 
 export type EscalationState =
   | "screening"
+  | "returned"
   | "waiting"
   | "open"
   | "answered"
@@ -44,6 +45,7 @@ export type EscalationState =
 
 export const ESCALATION_STATES: readonly EscalationState[] = [
   "screening",
+  "returned",
   "waiting",
   "open",
   "answered",
@@ -102,6 +104,8 @@ export interface EscalationAnswer {
   readonly at: number;
   /** The quick reply it is, when the person picked one. */
   readonly option?: string;
+  /** The option was explicitly selected in the approval UI. */
+  readonly quickReply?: true;
   /** "Yes": the recommendation taken, its premise found unchanged. */
   readonly accepted?: true;
   /** What DevHub carried out of it itself (its action), in words. */
@@ -166,7 +170,7 @@ export interface Escalation {
     readonly note?: string;
     /**
      * The router sent it back to its worker (`escalation return`): why,
-     * and who. The worker writes it again as a new escalation.
+     * and who. The member can revise and resubmit it.
      */
     readonly returned?: { readonly by: string; readonly reason: string };
     /**
@@ -174,6 +178,13 @@ export interface Escalation {
      * open, and withdraws it before the person answers), how.
      */
     readonly stale?: readonly string[];
+  };
+  /** A draft the leader returned to its member for revision. */
+  readonly returned?: {
+    readonly at: number;
+    readonly by: string;
+    readonly reason: string;
+    readonly member: string;
   };
   /** What "yes" means; absent only on one kept from before recommendations. */
   readonly recommendation?: Recommendation;
@@ -225,6 +236,57 @@ export interface Escalation {
   readonly gatesReleased?: readonly ReleasedGate[];
   /** What it was raised in (`EscalationCause`): recorded by DevHub. */
   readonly cause?: EscalationCause;
+  /** Its hourly re-check (`EscalationRecheck`); absent: never re-checked. */
+  readonly recheck?: EscalationRecheck;
+}
+
+/**
+ * An open escalation is re-checked every `RECHECK_MS` unanswered
+ * (docs/orchestrator.md "Re-checked every hour"): who raised it says
+ * whether it still stands. Kept in the file, so a restart counts on.
+ */
+export interface EscalationRecheck {
+  /** When it was last confirmed still standing, or its words brought up to date. */
+  readonly checkedAt?: number;
+  /** A re-check asked and not answered yet: when, and of which agent. */
+  readonly asked?: { readonly at: number; readonly of: string };
+  /** The last ask went unanswered: when it was asked ("not re-checked"). */
+  readonly missedAt?: number;
+}
+
+/** How long an open escalation goes unanswered before it is re-checked. */
+export const RECHECK_MS = 60 * 60_000;
+
+/** The moment its next re-check counts from: its raise, or its last re-check. */
+export function recheckBase(escalation: Escalation): number {
+  return Math.max(
+    escalation.activatedAt ?? escalation.createdAt,
+    escalation.screened?.at ?? 0,
+    escalation.recheck?.checkedAt ?? 0,
+    escalation.recheck?.missedAt ?? 0,
+  );
+}
+
+function recheckFrom(value: unknown): Pick<Escalation, "recheck"> {
+  if (!isRecord(value)) return {};
+  const time = (one: unknown) =>
+    typeof one === "number" && Number.isFinite(one) ? one : undefined;
+  const checkedAt = time(value["checkedAt"]);
+  const missedAt = time(value["missedAt"]);
+  const asked = value["asked"];
+  const askedAt = isRecord(asked) ? time(asked["at"]) : undefined;
+  const of =
+    isRecord(asked) && typeof asked["of"] === "string"
+      ? asked["of"]
+      : undefined;
+  const recheck: EscalationRecheck = {
+    ...(checkedAt === undefined ? {} : { checkedAt }),
+    ...(askedAt === undefined || of === undefined
+      ? {}
+      : { asked: { at: askedAt, of } }),
+    ...(missedAt === undefined ? {} : { missedAt }),
+  };
+  return Object.keys(recheck).length === 0 ? {} : { recheck };
 }
 
 /**
@@ -285,6 +347,7 @@ function refuse(message: string): never {
 export function escalationState(escalation: Escalation): EscalationState {
   if (escalation.answer !== undefined) return "answered";
   if (escalation.withdrawn !== undefined) return "withdrawn";
+  if (escalation.returned !== undefined) return "returned";
   if (escalation.screening !== undefined) return "screening";
   if (
     (escalation.after ?? []).length > 0 &&
@@ -579,7 +642,7 @@ export function screenEscalation(
   return { ...rest, screened: { at: now, by, reason: checked } };
 }
 
-/** The router sends it back to its worker: closed, never shown. */
+/** Return a screened escalation to its member as an editable draft. */
 export function returnEscalation(
   escalation: Escalation,
   by: string,
@@ -595,11 +658,7 @@ export function returnEscalation(
   void _screening;
   return {
     ...rest,
-    withdrawn: {
-      at: now,
-      note: `差し戻し: ${checked}`,
-      returned: { by, reason: checked },
-    },
+    returned: { at: now, by, reason: checked, member: escalation.screening.by },
   };
 }
 
@@ -631,23 +690,40 @@ export function answerEscalation(
   escalation: Escalation,
   markdown: string,
   now: number,
+  choice?: string,
 ): Escalation {
   if (!isOpen(escalation))
     refuse(
       `!${String(escalation.id)} is ${escalationState(escalation)}: a follow-up is a new escalation.`,
     );
   const text = checkMarkdown(markdown, "the answer");
-  const option = escalation.question.options?.find(
-    (one) => one === text.trim(),
-  );
+  if (
+    choice !== undefined &&
+    !escalationQuickReplies(escalation).includes(choice)
+  )
+    refuse("The selected answer is not a quick reply on this escalation.");
+  const option =
+    choice ?? escalation.question.options?.find((one) => one === text.trim());
   return {
     ...escalation,
     answer: {
       markdown: text,
       at: now,
       ...(option === undefined ? {} : { option }),
+      ...(choice === undefined ? {} : { quickReply: true as const }),
     },
   };
+}
+
+export function escalationQuickReplies(escalation: {
+  readonly question: { readonly options?: readonly string[] };
+  readonly recommendation?: { readonly option?: string };
+}): readonly string[] {
+  const options = escalation.question.options ?? [];
+  return escalation.recommendation !== undefined &&
+    escalation.recommendation.option === undefined
+    ? [YES_REPLY, ...options]
+    : options;
 }
 
 /** The orchestrator takes it back: the question no longer stands. */
@@ -657,7 +733,7 @@ export function withdrawEscalation(
   now: number,
   stale?: readonly string[],
 ): Escalation {
-  if (!isPending(escalation))
+  if (!isPending(escalation) && escalationState(escalation) !== "returned")
     refuse(
       `!${String(escalation.id)} is ${escalationState(escalation)} already.`,
     );
@@ -755,6 +831,9 @@ export function escalationFrom(value: unknown, where: string): Escalation {
               ? { option: answer["option"] }
               : {}),
             ...(answer["accepted"] === true ? { accepted: true as const } : {}),
+            ...(answer["quickReply"] === true
+              ? { quickReply: true as const }
+              : {}),
             ...(typeof answer["executed"] === "string"
               ? { executed: answer["executed"] }
               : {}),
@@ -789,8 +868,24 @@ export function escalationFrom(value: unknown, where: string): Escalation {
               : {}),
           },
         }),
+    ...returnedFrom(value["returned"]),
     ...ruleFieldsFrom(value),
+    ...recheckFrom(value["recheck"]),
   };
+}
+
+function returnedFrom(value: unknown): Pick<Escalation, "returned"> {
+  if (!isRecord(value)) return {};
+  const { at, by, reason, member } = value;
+  if (
+    typeof at !== "number" ||
+    !Number.isFinite(at) ||
+    typeof by !== "string" ||
+    typeof reason !== "string" ||
+    typeof member !== "string"
+  )
+    return {};
+  return { returned: { at, by, reason, member } };
 }
 
 function numbers(value: unknown): number[] {
@@ -1030,6 +1125,7 @@ export function acceptsReview(
   const done = escalation.recommendation?.action?.kind === "done";
   if (escalation.review !== true && !done) return false;
   if (said === REVIEW_DONE) return true;
+  if (said === REVIEW_REDO) return false;
   return isYes(escalation, said);
 }
 

@@ -22,11 +22,14 @@ export function localWorkspace(
   path: string,
   id: string = randomUUID(),
 ): Workspace {
-  return new Workspace(
+  const workspace = new Workspace(
     workspaceId(id),
     workspaceLocation({ kind: "local", path }),
     displayPath(path),
   );
+  // The person's, as a Workspace they opened with prefix f: listed.
+  workspace.setPinned(true);
+  return workspace;
 }
 
 export function scratchWorkspace(path: string = SCRATCH_PATH): Workspace {

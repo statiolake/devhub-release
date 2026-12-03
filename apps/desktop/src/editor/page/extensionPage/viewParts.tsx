@@ -116,7 +116,6 @@ export function viewOptions(
     lineDecorationsWidth: 6,
     renderLineHighlight: "none",
     scrollBeyondLastLine: false,
-    automaticLayout: true,
     // A page's view scrolls as VS Code's editors do.
     scrollbar: {
       vertical: "auto",

@@ -419,7 +419,6 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 			};
 		},
 		changeSocket: (name) => controller.changeTerminalSocket(name),
-		quietLaneOptions: () => controller.quietLaneOptions(),
 		trust: controller.trustSettings(),
 		extensions: extensionService,
 		themes: themeSettings({

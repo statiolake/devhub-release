@@ -1885,6 +1885,97 @@ export function lastTurnFailed(transcript: Transcript): boolean {
 }
 
 /**
+ * A permission prompt the Agent's CLI waits on, as the orchestrator's board
+ * shows it (docs/orchestrator.md "A managed agent's permission prompt"):
+ * the request to answer, what is asked in Markdown, and the CLI's choices.
+ */
+export interface PermissionAsk {
+  readonly request: string;
+  /** What is asked: the tool, the command, the files, the CLI's reason. */
+  readonly what: string;
+  readonly choices: readonly RequestChoice[];
+}
+
+/** The most an asked command, input or diff takes on the board. */
+const ASK_LIMIT = 4000;
+
+function cut(text: string): string {
+  return text.length <= ASK_LIMIT
+    ? text
+    : `${text.slice(0, ASK_LIMIT)}\n… (${String(text.length - ASK_LIMIT)} 文字省略)`;
+}
+
+function fenced(text: string, lang = ""): string {
+  const ticks = /`{3,}/u.test(text) ? "~~~~" : "```";
+  return `${ticks}${lang}\n${cut(text)}\n${ticks}`;
+}
+
+/**
+ * A question the Agent asks through its CLI's question tool (Claude's
+ * AskUserQuestion, Codex's requestUserInput): for a managed member, its
+ * task's leader answers it (docs/orchestrator.md "A member's question").
+ */
+export interface QuestionAsk {
+  readonly request: string;
+  readonly questions: readonly Question[];
+}
+
+/** The first open request that is a question (never a permission prompt). */
+export function questionAsk(
+  transcript: Pick<Transcript, "requests">,
+): QuestionAsk | undefined {
+  for (const one of transcript.requests)
+    if (one.subject.kind === "question")
+      return { request: one.id, questions: one.subject.questions };
+  return undefined;
+}
+
+/**
+ * The first open request that is a permission prompt — a tool call, a
+ * command or a file change; never a question or an MCP form.
+ */
+export function permissionAsk(
+  transcript: Pick<Transcript, "requests">,
+): PermissionAsk | undefined {
+  const request = transcript.requests.find(
+    (one) =>
+      one.subject.kind === "tool" ||
+      one.subject.kind === "command" ||
+      one.subject.kind === "file-change",
+  );
+  if (request === undefined) return undefined;
+  const { subject } = request;
+  const lines: string[] = [];
+  switch (subject.kind) {
+    case "tool":
+      lines.push(`ツール: \`${subject.tool}\` — ${subject.title}`);
+      lines.push(fenced(JSON.stringify(subject.input, null, 2), "json"));
+      if (subject.reason !== undefined) lines.push(`理由: ${subject.reason}`);
+      break;
+    case "command":
+      lines.push(`コマンド (\`${subject.cwd}\` で):`);
+      lines.push(fenced(subject.command, "sh"));
+      if (subject.reason !== undefined) lines.push(`理由: ${subject.reason}`);
+      break;
+    case "file-change":
+      lines.push(
+        `ファイルの変更: ${subject.files.map((one) => `\`${one.path}\``).join(", ")}`,
+      );
+      lines.push(
+        fenced(subject.files.map((one) => one.unifiedDiff).join("\n"), "diff"),
+      );
+      break;
+    default:
+      return undefined;
+  }
+  return {
+    request: request.id,
+    what: lines.join("\n\n"),
+    choices: request.choices,
+  };
+}
+
+/**
  * The Agent's status, read off its conversation. A failed turn stays `error`
  * until the next turn starts; a pending request is `waiting` even mid-turn,
  * because somebody has to answer it before the turn goes anywhere.

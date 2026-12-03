@@ -35,6 +35,12 @@
  *   that it is gone. A path being written is
  *   not looked at until the write is done.
  *
+ * **Container files** (CW6, `docs/container-workspaces.md` "Path
+ * mapping") are read, written and polled the same way, through the
+ * Workspace's container toolchain: `EditorFiles` asks for its runtime at
+ * every look, so a rebuilt container (another toolchain) is read anew, and
+ * a container's side has no tree operations (`TreeRuntime`).
+ *
  * The file tree (Wave P, FT1) works here too:
  *
  * - **Listing** a directory (`list`): `runtime.readdir`, every entry, dot
@@ -71,7 +77,7 @@ import type {
 } from "../../ipc/contract.js";
 import { failureText } from "../../model/wire.js";
 import { PROBE_LIMITS } from "../runtime/remoteShellRuntime.js";
-import type { Runtime } from "../runtime/runtime.js";
+import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
 
@@ -105,17 +111,24 @@ const READ_TRIES = 3;
 const BOM = "﻿";
 
 export type FileRead = EditorFileReadWire;
-export type FileWriteRequest = EditorFileWriteWire;
+/** A write, by its path on the side this `EditorFiles` works on. */
+export type FileWriteRequest = Omit<EditorFileWriteWire, "file"> & {
+	readonly path: string;
+};
 export type FileWritten = EditorFileWrittenWire;
-export type FileChange = EditorFileChangeWire;
+/** A followed file changed, by its path on this side (`EditorFileChangeWire` names the side). */
+export interface FileChange {
+	readonly path: string;
+	readonly read: EditorFileChangeWire["read"];
+}
 
 export interface EditorFilesOptions {
 	/** `fs.watch` here (the Workspace is on this machine); otherwise a poll. */
 	readonly local: boolean;
 	/** Above this size a read asks first (`kind: "large"`); VS Code's limit for the machine by default. */
 	readonly confirmBytes?: number;
-	/** The poll's interval; the machine's cadence by default. */
-	readonly pollMs?: number;
+	/** The poll's interval: the machine's cadence (`repositoryPollMs`). */
+	readonly pollMs: number;
 	onChange(change: FileChange): void;
 	/** A followed directory's entries changed (`watchDirectories`). */
 	onListing?(change: EditorDirectoryChangeWire): void;
@@ -129,13 +142,28 @@ export function hashText(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export class EditorFiles {
+/**
+ * What reading, writing and following files needs of where they are: a
+ * `ToolchainRuntime` has it, so a container's files are read and written
+ * the same way (CW6).
+ */
+export type FilesRuntime = Pick<
+	ToolchainRuntime,
+	"exec" | "stat" | "readTextFile" | "readdir"
+>;
+/** What the file tree's create, rename and delete need too: a machine's `Runtime`. */
+export type TreeRuntime = FilesRuntime &
+	Pick<Runtime, "makeDirectory" | "removeTree">;
+
+export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	/**
 	 * Each watched path's hash as its machine takes it (`fingerprint`), as it
 	 * was last read or written; `null`: not there.
 	 */
 	private readonly known = new Map<string, string | null>();
 	private watched = new Set<string>();
+	/** Where the last read, write or tree act found the files (`resolve`). */
+	private held: Promise<R> | undefined;
 	private readonly writing = new Set<string>();
 	/**
 	 * How many writes of DevHub's own each path has had begun: a look that
@@ -157,8 +185,13 @@ export class EditorFiles {
 		ReturnType<typeof setTimeout>
 	>();
 
+	/**
+	 * `runtime` is asked at every look, read and write, never kept: a
+	 * container's toolchain is made again when it is rebuilt (another id),
+	 * and the old one refuses everything (`container.ts`).
+	 */
 	constructor(
-		private readonly runtime: Runtime,
+		private readonly runtime: () => Promise<R>,
 		private readonly options: EditorFilesOptions,
 	) {}
 
@@ -167,20 +200,45 @@ export class EditorFiles {
 	 * said yes), and one over `atMost` bytes never (it is said to be large).
 	 */
 	async read(path: string, large = false, atMost?: number): Promise<FileRead> {
-		const read = await this.look(path, large, atMost);
-		await this.know(path, read);
+		const read = await this.look(this.resolve, path, large, atMost);
+		await this.know(this.resolve, path, read);
 		return read;
 	}
+
+	/**
+	 * Where the files are, asked of `runtime` for an act of the person's (a
+	 * read, a write, the tree's), and held for the polls and watches after
+	 * it.
+	 */
+	private readonly resolve = (): Promise<R> => {
+		const runtime = this.runtime();
+		this.held = runtime;
+		return runtime;
+	};
+
+	/**
+	 * Where a poll or a watch looks: where the last act found the files,
+	 * never asked again. A container's toolchain asked for is a reconnect,
+	 * which starts a stopped container (`container.ts`); a poll must not
+	 * start one the person stopped. Until the next act it is refused, and
+	 * said as a conflict.
+	 */
+	private readonly polled = (): Promise<R> =>
+		this.held ?? Promise.reject(new Error("nothing was read here yet"));
 
 	async write(request: FileWriteRequest): Promise<FileWritten> {
 		const { path } = request;
 		this.writing.add(path);
 		this.writes.set(path, (this.writes.get(path) ?? 0) + 1);
 		try {
-			const kind = await this.runtime.stat(path);
+			const runtime = await this.resolve();
+			const kind = await runtime.stat(path);
 			if (kind === "directory")
 				return { kind: "failed", reason: "is a directory" };
-			const now = kind === "absent" ? null : await this.fingerprint(path);
+			const now =
+				kind === "absent"
+					? null
+					: await this.fingerprint(() => Promise.resolve(runtime), path);
 			if (!request.force && now?.startsWith("failed:"))
 				return {
 					kind: "failed",
@@ -189,7 +247,7 @@ export class EditorFiles {
 			if (!request.force && now !== request.hash) return { kind: "changed" };
 			const full = (request.bom ? BOM : "") + request.text;
 			const bytes = Buffer.from(full, "utf8");
-			const result = await this.runtime.exec({
+			const result = await runtime.exec({
 				argv: ["/bin/sh", "-c", 'cat > "$1"', "sh", path],
 				stdin: bytes,
 				deadline: OperationDeadline.in(writeDeadlineMs(bytes.length)),
@@ -249,7 +307,7 @@ export class EditorFiles {
 		} else if (this.poll === undefined) {
 			this.poll = setInterval(() => {
 				void this.pollRound();
-			}, this.options.pollMs ?? this.runtime.cadence.repositoryPollMs);
+			}, this.options.pollMs);
 		}
 	}
 
@@ -261,14 +319,19 @@ export class EditorFiles {
 	}
 
 	/** Make `path`, a directory or an empty file, and the directories on the way. */
-	async create(path: string, directory: boolean): Promise<EditorPathDoneWire> {
+	async create(
+		this: EditorFiles<TreeRuntime>,
+		path: string,
+		directory: boolean,
+	): Promise<EditorPathDoneWire> {
 		try {
-			if ((await this.runtime.stat(path)) !== "absent")
+			const runtime = await this.resolve();
+			if ((await runtime.stat(path)) !== "absent")
 				return {
 					kind: "failed",
 					reason: `${posix.basename(path)} already exists`,
 				};
-			await this.runtime.makeDirectory(directory ? path : posix.dirname(path));
+			await runtime.makeDirectory(directory ? path : posix.dirname(path));
 			if (directory) return { kind: "done" };
 			return await this.shell(['set -C; : > "$1"', path]);
 		} catch (error: unknown) {
@@ -277,16 +340,21 @@ export class EditorFiles {
 	}
 
 	/** Move `from` to `to` (the directories on the way made); refused when `to` is taken. */
-	async rename(from: string, to: string): Promise<EditorPathDoneWire> {
+	async rename(
+		this: EditorFiles<TreeRuntime>,
+		from: string,
+		to: string,
+	): Promise<EditorPathDoneWire> {
 		try {
-			if ((await this.runtime.stat(from)) === "absent")
+			const runtime = await this.resolve();
+			if ((await runtime.stat(from)) === "absent")
 				return { kind: "failed", reason: `${posix.basename(from)} is gone` };
-			if ((await this.runtime.stat(to)) !== "absent")
+			if ((await runtime.stat(to)) !== "absent")
 				return {
 					kind: "failed",
 					reason: `${posix.basename(to)} already exists`,
 				};
-			await this.runtime.makeDirectory(posix.dirname(to));
+			await runtime.makeDirectory(posix.dirname(to));
 			const done = await this.shell(['mv -- "$1" "$2"', from, to]);
 			if (done.kind === "done") this.forget(from);
 			return done;
@@ -296,9 +364,12 @@ export class EditorFiles {
 	}
 
 	/** Delete `path`, and everything in it. */
-	async remove(path: string): Promise<EditorPathDoneWire> {
+	async remove(
+		this: EditorFiles<TreeRuntime>,
+		path: string,
+	): Promise<EditorPathDoneWire> {
 		try {
-			await this.runtime.removeTree(path);
+			await (await this.resolve()).removeTree(path);
 			return { kind: "done" };
 		} catch (error: unknown) {
 			return { kind: "failed", reason: failureText(error) };
@@ -335,7 +406,7 @@ export class EditorFiles {
 
 	private async listNow(directory: string): Promise<EditorListingWire> {
 		try {
-			const entries = await this.runtime.readdir(directory);
+			const entries = await (await this.resolve()).readdir(directory);
 			return {
 				kind: "entries",
 				entries: entries.map((entry) => ({
@@ -353,7 +424,9 @@ export class EditorFiles {
 		script,
 		...args
 	]: readonly string[]): Promise<EditorPathDoneWire> {
-		const result = await this.runtime.exec({
+		const result = await (
+			await this.resolve()
+		).exec({
 			argv: ["/bin/sh", "-c", script, "sh", ...args],
 			deadline: OperationDeadline.in(PATH_DEADLINE_MS),
 			cancel: new CancellationToken(),
@@ -443,7 +516,7 @@ export class EditorFiles {
 		if (away()) return;
 		// Its hash first, taken where the file is: only a file that changed
 		// is read (on another machine, the whole file over the link).
-		const now = await this.fingerprint(path);
+		const now = await this.fingerprint(this.polled, path);
 		if (away()) return;
 		const was = this.known.get(path);
 		if (was === undefined) {
@@ -452,9 +525,9 @@ export class EditorFiles {
 		}
 		if (was === now) return;
 		// A watched path is a loaded buffer: it was opened, large or not.
-		const read = await this.look(path, true);
+		const read = await this.look(this.polled, path, true);
 		if (away()) return;
-		await this.know(path, read);
+		await this.know(this.polled, path, read);
 		this.options.onChange({ path, read });
 	}
 
@@ -463,10 +536,15 @@ export class EditorFiles {
 	 * read's `hash` is, for every file that opens), `null` when nothing is
 	 * there, `directory` for one, and `failed:…` when it cannot be taken.
 	 */
-	private async fingerprint(path: string): Promise<string | null> {
+	private async fingerprint(
+		at: () => Promise<R>,
+		path: string,
+	): Promise<string | null> {
 		let result;
 		try {
-			result = await this.runtime.exec({
+			result = await (
+				await at()
+			).exec({
 				argv: [
 					"/bin/sh",
 					"-c",
@@ -494,8 +572,8 @@ export class EditorFiles {
 	}
 
 	/** The file's size in bytes, on its machine. */
-	private async sizeOf(path: string): Promise<number> {
-		const result = await this.runtime.exec({
+	private async sizeOf(runtime: FilesRuntime, path: string): Promise<number> {
+		const result = await runtime.exec({
 			argv: ["/bin/sh", "-c", 'wc -c < "$1"', "sh", path],
 			deadline: OperationDeadline.in(PROBE_DEADLINE_MS),
 			cancel: new CancellationToken(),
@@ -520,17 +598,19 @@ export class EditorFiles {
 	}
 
 	private async look(
+		at: () => Promise<R>,
 		path: string,
 		large: boolean,
 		atMost?: number,
 	): Promise<FileRead> {
 		try {
-			const kind = await this.runtime.stat(path);
+			const runtime = await at();
+			const kind = await runtime.stat(path);
 			if (kind === "absent") return { kind: "absent" };
 			if (kind === "directory")
 				return { kind: "refused", reason: "is a directory" };
 			for (let tries = 1; ; tries++) {
-				const size = await this.sizeOf(path);
+				const size = await this.sizeOf(runtime, path);
 				if (size > MAX_FILE_BYTES) return tooLarge();
 				if (
 					(!large && size > this.confirmBytes) ||
@@ -538,7 +618,7 @@ export class EditorFiles {
 				)
 					return { kind: "large", bytes: size };
 				// A little more than its size, to tell a file that grew meanwhile.
-				const raw = await this.runtime.readTextFile(path, size + 4096);
+				const raw = await runtime.readTextFile(path, size + 4096);
 				if (raw.includes("\0") || raw.includes("�"))
 					return {
 						kind: "refused",
@@ -566,7 +646,11 @@ export class EditorFiles {
 	}
 
 	/** What `path` is now known as, after `read`: its hash; the machine's for a file that did not open. */
-	private async know(path: string, read: FileRead): Promise<void> {
+	private async know(
+		at: () => Promise<R>,
+		path: string,
+		read: FileRead,
+	): Promise<void> {
 		switch (read.kind) {
 			case "text":
 				this.known.set(path, hashText((read.bom ? BOM : "") + read.text));
@@ -576,7 +660,7 @@ export class EditorFiles {
 				return;
 			case "large":
 			case "refused":
-				this.known.set(path, await this.fingerprint(path));
+				this.known.set(path, await this.fingerprint(at, path));
 		}
 	}
 

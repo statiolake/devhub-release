@@ -42,6 +42,35 @@ export function worktreeNumber(work: WorkItem, branch: string): number {
     : (issueNumberFromBranch(branch) ?? work.number);
 }
 
+/**
+ * Why `name` cannot be a worktree's folder name as given (`--worktree-name`),
+ * or undefined: one path segment, not `.` or `..`, not starting with `-`.
+ */
+export function worktreeNameProblem(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") return "--worktree-name needs a folder name";
+  if (trimmed !== name)
+    return `--worktree-name ${JSON.stringify(name)} has spaces around it`;
+  if (name.includes("/") || name.includes("\\"))
+    return `--worktree-name ${JSON.stringify(name)} is one folder name, beside the clone: no / in it`;
+  if (name === "." || name === ".." || name.startsWith("-"))
+    return `--worktree-name ${JSON.stringify(name)} is not a folder name to make`;
+  return undefined;
+}
+
+/**
+ * Where a worktree named by its caller goes (`--worktree-name`): the folder
+ * `name` beside the main worktree, exactly. Nothing is derived from the
+ * branch or the Issue.
+ */
+export function namedWorktreeDirectory(
+  mainWorktree: string,
+  name: string,
+): string {
+  const parent = parentDirectory(mainWorktree);
+  return parent === "/" ? `/${name}` : `${parent}/${name}`;
+}
+
 /** The directory part of a path, with no trailing separator. */
 function parentDirectory(path: string): string {
   const trimmed = path.replace(/\/+$/u, "");

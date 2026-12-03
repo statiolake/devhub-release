@@ -80,6 +80,7 @@ function snapshotWithAgent(
         key: "/projects/widget",
         selectedPath: "/projects/widget",
         state: { kind: "available" },
+        pinned: true,
         close: { kind: "idle" },
         canCreateAgent: true,
         agents: [

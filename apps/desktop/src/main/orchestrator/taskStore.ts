@@ -45,10 +45,12 @@ import { itemLinkKey } from "./invariant.js";
 import {
 	acceptsReview,
 	EscalationError,
+	escalationState,
 	isPending,
 	returnEscalation,
 	withdrawEscalation,
 	type Escalation,
+	type EscalationRecheck,
 	type EscalationAnsweredBy,
 	type NewEscalation,
 } from "../../model/escalations.js";
@@ -120,6 +122,7 @@ import {
 import {
 	activateWaiting,
 	releaseScreened,
+	reviseEscalation,
 	answerInFile,
 	raiseEscalation,
 	refuseGatesOnAsked,
@@ -247,7 +250,7 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 export function gateRuleWords(id: number, why: string): string {
-	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (every card of its lane set — its Issues and pull requests, and what they reach — in a blocked lane ([orchestrator.github] blocked_lanes) or closed, at least one blocked) or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible or needs a credential or secret only the person has (--secret). Nothing was changed.`;
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (its Issue's Project workflow state is work = "waiting" or "deferred") or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible or needs a credential or secret only the person has (--secret). Nothing was changed.`;
 }
 
 /** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
@@ -312,7 +315,13 @@ export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
 	readonly closed: readonly Escalation[];
 } {
-	const closed = file.escalations.filter((one) => !isPending(one));
+	const openTasks = new Set(
+		file.tasks.filter((task) => task.done === undefined).map((task) => task.id),
+	);
+	const kept = (one: Escalation) =>
+		isPending(one) ||
+		(escalationState(one) === "returned" && openTasks.has(one.taskId));
+	const closed = file.escalations.filter((one) => !kept(one));
 	if (closed.length === 0) return { file, closed };
 	const answered = new Set(
 		closed.filter((one) => one.answer !== undefined).map((one) => one.id),
@@ -339,12 +348,30 @@ export function withoutClosed(file: TasksFile): {
 										...task,
 										lastReview: {
 											escalation: review.id,
-											accepted: acceptsReview(review, review.answer!.markdown),
+											accepted: acceptsReview(
+												review,
+												review.answer!.quickReply === true
+													? (review.answer!.option ?? review.answer!.markdown)
+													: review.answer!.markdown,
+											),
+											...(review.answer!.quickReply === true &&
+											review.answer!.accepted === true &&
+											review.answer!.by === undefined
+												? { approvedByButton: true as const }
+												: {}),
+											...(review.premise?.tasks[String(task.id)] === undefined
+												? {}
+												: {
+														premiseRev: review.premise.tasks[String(task.id)],
+													}),
+											...(review.premise === undefined
+												? {}
+												: { heads: Object.values(review.premise.branches) }),
 										},
 									};
 						}),
 			escalations: file.escalations
-				.filter(isPending)
+				.filter(kept)
 				.map((one) =>
 					one.after === undefined || !one.after.some((id) => answered.has(id))
 						? one
@@ -477,7 +504,7 @@ export class TaskStore {
 					};
 					changed = true;
 					said.push(
-						`lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose cards are parked in a quiet lane waits by itself now, with no gate.`,
+						`lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose Issue's workflow state is paused waits by itself now, with no gate.`,
 					);
 				}
 			}
@@ -505,7 +532,7 @@ export class TaskStore {
 			// Done tasks and closed questions kept from before leave now.
 			if (
 				file.tasks.some((one) => one.done !== undefined) ||
-				file.escalations.some((one) => !isPending(one))
+				withoutClosed(file).closed.length > 0
 			)
 				store.#commit(file);
 			return { store, refused: undefined };
@@ -632,7 +659,8 @@ export class TaskStore {
 					{
 						...this.#file,
 						escalations: this.#file.escalations.map((one) =>
-							gone.has(one.taskId) && isPending(one)
+							gone.has(one.taskId) &&
+							(isPending(one) || escalationState(one) === "returned")
 								? withdrawEscalation(one, why, now)
 								: one,
 						),
@@ -669,7 +697,7 @@ export class TaskStore {
 			Number.isInteger(id) &&
 			id >= 1 &&
 			id < this.#file.nextEscalation &&
-			!this.#file.escalations.some((one) => one.id === id && isPending(one))
+			this.escalation(id) === undefined
 		);
 	}
 
@@ -737,23 +765,27 @@ export class TaskStore {
 		return priorityOrder(this.#file.tasks);
 	}
 
-	/**
-	 * `task priority T V` (or `--before` / `--after` an open task): task
-	 * `id`'s priority set; refused on a done task or a value another open
-	 * task holds (naming free ones next to it). The value set.
-	 */
-	setPriority(id: number, place: PriorityPlace): number {
-		const task = this.requireTask(id);
-		if (task.done !== undefined)
-			throw new PlanError(`%${String(id)} is done: it has no priority.`);
-		const value = this.#priority(id, place);
+	setPriorityOrder(order: readonly number[]): void {
+		const open = this.planOrder;
+		const priorities = new Map(
+			order.map((id, index) => [id, order.length - index]),
+		);
+		if (
+			priorities.size !== order.length ||
+			open.length !== order.length ||
+			open.some((id) => !priorities.has(id))
+		)
+			throw new PlanError(
+				"Give every open task exactly once. Read task plan and try again.",
+			);
+		if (open.every((id, index) => id === order[index])) return;
 		this.#commit({
 			...this.#file,
-			tasks: this.#file.tasks.map((one) =>
-				one.id === id ? { ...one, priority: value } : one,
-			),
+			tasks: this.#file.tasks.map((task) => {
+				const priority = priorities.get(task.id);
+				return priority === undefined ? task : { ...task, priority };
+			}),
 		});
-		return value;
 	}
 
 	#priority(id: number | undefined, place: PriorityPlace): number {
@@ -891,7 +923,7 @@ export class TaskStore {
 		if (task === undefined || task.done !== undefined) return;
 		if (
 			task.lastNeedsHandling?.fingerprint === handling?.fingerprint &&
-			task.lastNeedsHandling?.outcome === handling?.outcome
+			task.lastNeedsHandling?.workedAt === handling?.workedAt
 		)
 			return;
 
@@ -1457,9 +1489,10 @@ export class TaskStore {
 		heads: BranchHeads = () => undefined,
 		/** Answered by DevHub's handler or router for the person: recorded on it. */
 		by?: EscalationAnsweredBy,
+		choice?: string,
 	): { readonly escalation: Escalation; readonly outcome: AnswerOutcome } {
 		this.requireEscalation(id);
-		const result = answerInFile(this.#file, id, markdown, now, heads);
+		const result = answerInFile(this.#file, id, markdown, now, heads, choice);
 		if (result.outcome.kind === "unchanged")
 			return { escalation: result.escalation, outcome: result.outcome };
 		let { file, escalation } = result;
@@ -1526,6 +1559,35 @@ export class TaskStore {
 		return next;
 	}
 
+	/**
+	 * Its re-check (`EscalationRecheck`) replaced; `words`: its question
+	 * brought up to date by the one who raised it (a re-check's "changed").
+	 */
+	setRecheck(
+		id: number,
+		recheck: EscalationRecheck | undefined,
+		words?: { readonly markdown: string; readonly title?: string },
+	): Escalation {
+		const { recheck: _old, ...rest } = this.requireEscalation(id);
+		const next: Escalation = {
+			...rest,
+			...(recheck === undefined ? {} : { recheck }),
+			...(words === undefined
+				? {}
+				: {
+						title: words.title ?? rest.title,
+						question: { ...rest.question, markdown: words.markdown },
+					}),
+		};
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? next : one,
+			),
+		});
+		return next;
+	}
+
 	setEscalationAgent(id: number, agentId: string): Escalation {
 		const next = { ...this.requireEscalation(id), agentId };
 		this.#commit({
@@ -1564,6 +1626,17 @@ export class TaskStore {
 			),
 		);
 		return returned;
+	}
+
+	revise(
+		id: number,
+		member: string,
+		changes: { readonly markdown: string; readonly title?: string },
+		now: number,
+	): Escalation {
+		const result = reviseEscalation(this.#file, id, member, changes, now);
+		this.#commit(result.file);
+		return result.escalation;
 	}
 
 	withdraw(id: number, note: string | undefined, now: number): Escalation {
