@@ -49,7 +49,7 @@ export function FileTreePane({ tree }: { readonly tree: Tree }) {
       ?.scrollIntoView({ block: "nearest" });
   }, [view.cursor, view.rows]);
 
-  if (!view.open) return null;
+  if (!view.open || view.width === 0) return null;
 
   const selected = view.rows[view.cursor];
   // The folder the cursor is in: its guide is drawn firmer (VS Code's active guide).

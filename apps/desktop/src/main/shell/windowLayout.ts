@@ -249,7 +249,8 @@ export interface LayoutState {
 	 * The pages with a popup open on them — a popover, a menu, a picture
 	 * opened large (`shell/popups.ts`). A popup is the top of the content
 	 * while it is open: its page's view is stacked over every other view of
-	 * the content, under the layers, because another view laid over that
+	 * the content — the floating Sidebar excepted, which is over it — and
+	 * under the layers, because another view laid over that
 	 * page (the Orchestrator's Terminal tab over the board's body, the
 	 * conversation right of the board) would otherwise be drawn over it. The
 	 * pages' to say, like the floating Sidebar; absent is none.
@@ -569,7 +570,8 @@ function within(
  * left half. Either way the seam is as wide as the editor/Agent split's
  * own, for the same reason: a seam is the strip no view covers, which is the
  * only place the window's own page can draw a divider the pointer can grab.
- * The editor alone has no Agent and so no terminal. With nothing in the
+ * The Workspace's own view (the editor surface) is its pages, filling the
+ * whole of it: no seam. With nothing in the
  * content area — starting, an editor being rebuilt, a folder that is gone —
  * the page's own state fills the whole of it, and the terminal waits hidden
  * rather than framing an empty room.
@@ -1088,10 +1090,13 @@ function layer(
  *
  * The order *is* the z-order, lowest first: the window's own page, the
  * Sidebar, then every editor area with the one on screen last among them,
- * then the Agents, then the notices, then the questions, then the tooltip. A
- * notice about the application is above the thing it is about, a question is
- * above the notice, and the tooltip is above all of them because it is the
- * only child that neither takes a click nor hides anything. Nothing in this
+ * then the Agents, then the questions, then the notices, then the tooltip. A
+ * question is over everything that is the content's, a notice about the
+ * application is over the question too — it is never missed for a sheet
+ * being up, and it covers only its corner — and the tooltip is above all of
+ * them because it is the only child that neither takes a click nor hides
+ * anything. Pages stack inside themselves in the same order (`--z-*`,
+ * `tokens.css`). Nothing in this
  * list is conditional on anything but content, and not even that decides who
  * is *in* it: `toasts`, `picker` and `tooltip` are layers, always in it, over
  * the window exactly when they have something to draw and parked otherwise —
@@ -1105,7 +1110,10 @@ function layer(
  * Sidebar is moved from the bottom of the stack to just under the layers.
  * The other is a page with a popup open on it (`state.popups`): a popup is
  * the top of the content, so for as long as one is open its page's view is
- * moved to just under the layers too, above the floating Sidebar.
+ * moved up too — under the floating Sidebar, which the person summoned over
+ * everything that is the content's, a popover included. The whole order, in
+ * the window and inside a page, is `docs/rendering-layers.md`, "One stacking
+ * order".
  */
 export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 	const { windowSize, state } = input;
@@ -1265,10 +1273,20 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 			visible: shown || onTheBoard,
 		});
 	}
-	if (overlay) children.push(sidebar);
-	// A page with a popup open: over everything that is the window's own, the
-	// floating Sidebar included, and under the layers.
+	// A page with a popup open: over everything that is the window's own,
+	// under the floating Sidebar and the layers.
 	children.push(...lifted(children, state.popups ?? []));
+	// The floating Sidebar over that: the person reached for the Sidebar, so it
+	// is what is in front. A popover it covers stays open where it is, and is
+	// seen again as the card folds away (`docs/rendering-layers.md`, "One
+	// stacking order").
+	if (overlay) children.push(sidebar);
+	// A question is the application asking, and covers the window.
+	children.push(
+		layer({ kind: "picker" }, windowSize, input.picker ? shellRect : undefined),
+	);
+	// Over the question: a notice is never hidden by a sheet, and covers
+	// only its corner of it.
 	children.push(
 		layer(
 			{ kind: "toasts" },
@@ -1277,10 +1295,6 @@ export function windowLayout(input: LayoutInput): readonly LayoutChild[] {
 				? toastsRect(windowSize, input.toasts)
 				: undefined,
 		),
-	);
-	// A question is the application asking, and covers the window.
-	children.push(
-		layer({ kind: "picker" }, windowSize, input.picker ? shellRect : undefined),
 	);
 	// Above everything, the questions included. Not because a tooltip may
 	// stand over a modal — it may not, and in practice cannot: a question

@@ -10,10 +10,13 @@
  * the board's header opened under the terminal. The window's stacking can
  * lift it (`LayoutState.popups` in `main/shell/windowLayout.ts`): while a
  * popup is open on a page, main stacks that page's view over every other
- * view of the content, under the layers.
+ * view of the content, under the floating Sidebar and the layers.
  *
  * The one rule, for every popup on every page: a popup is the top of the
- * content while it is open. A popup does not choose whether it is lifted;
+ * content while it is open. The one thing over it is compact mode's floating
+ * Sidebar, which the person summoned over the content: the popup stays open
+ * under the card, where it was, and is seen again as the card folds away
+ * (`docs/rendering-layers.md`, "One stacking order"). A popup does not choose whether it is lifted;
  * it says it is open (`usePopup`), and the page says so to main
  * (`reportPopups`) when the first one opens and when the last one closes.
  *

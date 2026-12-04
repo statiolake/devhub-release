@@ -16,6 +16,7 @@ describe("the control surface's stacking order", () => {
     // A prompt raised from a shell in a popup is over the popup.
     expect(z.menu).toBeLessThan(z.prompt);
     expect(z.prompt).toBeLessThan(z.completion);
+    expect(z.completion).toBeLessThan(z.state);
   });
 
   it("is the only stacking order the surface's CSS states", async () => {

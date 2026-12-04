@@ -41,7 +41,8 @@ import {
   type VoiceLanguage,
 } from "../../ipc/voice";
 import { needsSpace } from "../../model/spokenText";
-import { UserFacingFailure } from "../failure";
+import { failureWords, UserFacingFailure } from "../failure";
+import { displayKeys } from "../../model/keyNotation";
 
 export const MICROPHONE_DENIED_TITLE = "Microphone access is denied.";
 export const VOICE_FAILED_TITLE = "Voice input failed.";
@@ -59,7 +60,7 @@ export function dictationFailure(
   stage: "permission" | "open" | "transcribe",
   error: unknown,
 ): UserFacingFailure {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = failureWords(error);
   const denied =
     stage === "permission" ||
     (stage === "open" &&
@@ -84,7 +85,7 @@ export function dictationFailure(
 }
 
 /** How the shortcut is written wherever the composer names it. */
-export const DICTATION_KEY = "⌘⇧M";
+export const DICTATION_KEY = displayKeys("⌘⇧M");
 
 /** Whether a key press is the dictation shortcut. `code`, so a layout or an input method cannot move it. */
 export function isDictationKey(event: {

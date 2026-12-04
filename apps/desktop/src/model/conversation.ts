@@ -128,16 +128,34 @@ export type TranscriptEntry =
   | TurnEndEntry;
 
 /**
- * Whom DevHub wrote a user message for: the person (at the composer), a
- * template (an injection), or the person again, by DevHub on their behalf,
- * once a usage limit that stopped the Agent had reset (`after-limit`, see
- * `LimitResume`), or DevHub compacting an idle conversation before its
- * prompt cache went cold (`auto-compact`). Written into the line itself, so
- * a replay says the same.
+ * Who had DevHub queue a message for an Agent (`AgentInjectionQueue`):
+ * a template (`injection`, the configured agent actions), a `devhub --tell`
+ * command (`command`: `agent send`, a start's `--prompt`), the Review tab's
+ * send (`review`), an extension (`extension`), the orchestrator agent's
+ * fork request (`orchestrator`), or DevHub's orchestrator loop delivering
+ * its events (`event`).
+ */
+export const INJECTED_ORIGINS = [
+  "injection",
+  "command",
+  "review",
+  "extension",
+  "orchestrator",
+  "event",
+] as const;
+export type InjectedOrigin = (typeof INJECTED_ORIGINS)[number];
+
+/**
+ * Whom DevHub wrote a user message for: the person (at the composer), one
+ * of the queued senders (`INJECTED_ORIGINS`), or the person again, by
+ * DevHub on their behalf, once a usage limit that stopped the Agent had
+ * reset (`after-limit`, see `LimitResume`), or DevHub compacting an idle
+ * conversation before its prompt cache went cold (`auto-compact`). Written
+ * into the line itself, so a replay says the same.
  */
 export const SENT_ORIGINS = [
   "person",
-  "injection",
+  ...INJECTED_ORIGINS,
   "after-limit",
   "auto-compact",
 ] as const;
@@ -880,9 +898,9 @@ export interface Usage {
   readonly contextWindow: number | undefined;
   readonly costUsd: number | undefined;
   /**
-   * Every rate-limit window the CLI has reported — Claude's five-hour and
-   * seven-day, Codex's primary and secondary — one entry per window, each
-   * as last reported.
+   * Every rate-limit window the CLI has reported — Claude's five-hour,
+   * seven-day and per-model weeks, whichever the plan has, Codex's primary
+   * and secondary — one entry per window, each as last reported.
    */
   readonly rateLimits: readonly RateLimit[] | undefined;
   /**
@@ -1886,7 +1904,7 @@ export function lastTurnFailed(transcript: Transcript): boolean {
 
 /**
  * A permission prompt the Agent's CLI waits on, as the orchestrator's board
- * shows it (docs/orchestrator.md "A managed agent's permission prompt"):
+ * shows it (docs/orchestrator.md "DevHub's own kinds"):
  * the request to answer, what is asked in Markdown, and the CLI's choices.
  */
 export interface PermissionAsk {
@@ -1913,7 +1931,7 @@ function fenced(text: string, lang = ""): string {
 /**
  * A question the Agent asks through its CLI's question tool (Claude's
  * AskUserQuestion, Codex's requestUserInput): for a managed member, its
- * task's leader answers it (docs/orchestrator.md "A member's question").
+ * task's leader answers it (docs/orchestrator.md "DevHub's own kinds").
  */
 export interface QuestionAsk {
   readonly request: string;

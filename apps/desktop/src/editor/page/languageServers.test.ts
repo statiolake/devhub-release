@@ -48,8 +48,9 @@ describe("the page's side of the LSP client", () => {
     ]);
   });
 
-  it("gives a server's edit to the applier, saying a refusal with its label; refuses a URI for the browser", async () => {
+  it("gives a server's edit to the applier, saying a refusal with its label; opens a URI as a link, a failure said", async () => {
     const said: string[] = [];
+    const opened: string[] = [];
     const ports = pageServerPorts({
       get session(): never {
         throw new Error("not read");
@@ -62,6 +63,12 @@ describe("the page's side of the LSP client", () => {
         Promise.resolve(
           (edit as unknown[]).length === 0 ? undefined : "E: moved",
         ),
+      openLink: (url) => {
+        opened.push(url);
+        return url === "https://x"
+          ? Promise.resolve()
+          : Promise.reject(new Error("no Workspace to show it in"));
+      },
     });
     expect(await ports.applyEdit({ server: "ra", edit: [] })).toEqual({
       applied: true,
@@ -75,7 +82,15 @@ describe("the page's side of the LSP client", () => {
         target: { kind: "external", uri: "https://x" },
         takeFocus: true,
       }),
+    ).toBe(true);
+    expect(
+      await ports.showDocument({
+        server: "copilot",
+        target: { kind: "external", uri: "https://y" },
+        takeFocus: true,
+      }),
     ).toBe(false);
+    expect(opened).toEqual(["https://x", "https://y"]);
     expect(
       await ports.ask({
         server: "ra",
@@ -86,7 +101,7 @@ describe("the page's side of the LSP client", () => {
     ).toBeNull();
     expect(said).toEqual([
       "ra (Fix): E: moved",
-      "ra asked to open https://x, which the Editor cannot open",
+      "copilot asked to open https://y: no Workspace to show it in",
     ]);
   });
 });

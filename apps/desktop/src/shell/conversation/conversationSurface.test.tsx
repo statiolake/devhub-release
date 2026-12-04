@@ -86,6 +86,18 @@ describe("every entry kind", () => {
     expect(entry("u2")).toHaveTextContent("Sent by a template");
   });
 
+  it("labels a message by who had it sent, a devhub command's not as a template's", () => {
+    draw(
+      transcriptOf([
+        put(user("c1", "pick up %3", "command")),
+        put(user("r1", "fix these comments", "review")),
+      ]),
+    );
+    expect(entry("c1")).toHaveTextContent("Sent with the devhub command");
+    expect(entry("c1")).not.toHaveTextContent("Sent by a template");
+    expect(entry("r1")).toHaveTextContent("Sent from the Review tab");
+  });
+
   it("draws the message DevHub sent after a usage limit as the person's, saying so", () => {
     draw(
       transcriptOf([

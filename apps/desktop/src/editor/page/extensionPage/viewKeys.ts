@@ -46,7 +46,7 @@ import { MonacoBuffer } from "../../monaco/buffer";
 import type { monaco } from "../../monaco/load";
 import { listenMouse } from "../../monaco/mouse";
 import { MonacoView } from "../../monaco/view";
-import type { MergedLine } from "./diffModel";
+import type { MergedLine } from "../../../model/lineDiff";
 import { isEditorKey, type Choice, type PageKey } from "./model";
 import type { ExtensionPage, PageView } from "./surface";
 

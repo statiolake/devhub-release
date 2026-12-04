@@ -69,7 +69,7 @@ describe("semantic tokens (LS12)", () => {
     const data = [
       0, 0, 4, 0, 0b011, 0, 5, 3, 1, 0, 0, 4, 2, 2, 0b100, 2, 4, 1, 2, 0,
     ];
-    expect(answer("semanticTokens", { data }, identity, legend)).toEqual({
+    expect(answer("semanticTokensRange", { data }, identity, legend)).toEqual({
       data: [
         // function: type 12 in DevHub's; declaration is bit 2.
         0,
@@ -91,27 +91,47 @@ describe("semantic tokens (LS12)", () => {
       ],
     });
   });
-  it("are provided by a server with the whole-document request alone", () => {
+  it("are provided whole and by range, each as the server offers it", () => {
     expect(
       featuresOf({ semanticTokensProvider: { legend, full: { delta: true } } }),
     ).toContain("semanticTokens");
     expect(
+      featuresOf({ semanticTokensProvider: { legend, full: { delta: true } } }),
+    ).not.toContain("semanticTokensRange");
+    expect(
       featuresOf({ semanticTokensProvider: { legend, range: true } }),
     ).not.toContain("semanticTokens");
+    expect(
+      featuresOf({ semanticTokensProvider: { legend, range: true } }),
+    ).toContain("semanticTokensRange");
     expect(
       featuresOfRegistration("textDocument/semanticTokens", {
         legend,
         range: true,
       }),
-    ).toEqual([]);
+    ).toEqual(["semanticTokensRange"]);
+    expect(
+      featuresOfRegistration("textDocument/semanticTokens", {
+        legend,
+        full: true,
+        range: {},
+      }),
+    ).toEqual(["semanticTokens", "semanticTokensRange"]);
+  });
+  it("of the whole document are the store's, not a plain answer", () => {
+    expect(() =>
+      answer("semanticTokens", { data: [] }, identity, legend),
+    ).toThrow(/SemanticTokenStore/u);
   });
   it("are none for a null answer, and refused without a legend", () => {
-    expect(answer("semanticTokens", null, identity, legend)).toEqual({
+    expect(answer("semanticTokensRange", null, identity, legend)).toEqual({
       data: [],
     });
-    expect(() => answer("semanticTokens", { data: [] })).toThrow(/legend/u);
+    expect(() => answer("semanticTokensRange", { data: [] })).toThrow(
+      /legend/u,
+    );
     expect(() =>
-      answer("semanticTokens", { data: [1, 2] }, identity, legend),
+      answer("semanticTokensRange", { data: [1, 2] }, identity, legend),
     ).toThrow(/not LSP/u);
   });
 });
@@ -478,6 +498,71 @@ describe("requests", () => {
         triggerCharacters: [":"],
       }),
     ).toEqual({});
+  });
+});
+
+describe("inline completions (CP1)", () => {
+  it("are asked with the version, how they were asked, and the buffer's indent", () => {
+    const at = {
+      pos: { lineNumber: 3, column: 5 },
+      invoked: false,
+      tabSize: 2,
+      insertSpaces: true,
+    };
+    expect(requestParams("inlineCompletion", "file:///a", at, [], 7)).toEqual({
+      textDocument: { uri: "file:///a", version: 7 },
+      position: { line: 2, character: 4 },
+      context: { triggerKind: 2 },
+      formattingOptions: { tabSize: 2, insertSpaces: true },
+    });
+    expect(
+      requestParams(
+        "inlineCompletion",
+        "file:///a",
+        { ...at, invoked: true },
+        [],
+        7,
+      ),
+    ).toMatchObject({ context: { triggerKind: 1 } });
+    expect(() =>
+      requestParams(
+        "inlineCompletion",
+        "file:///a",
+        { pos: at.pos, invoked: false },
+        [],
+        7,
+      ),
+    ).toThrow("inlineCompletion was asked without its indent options");
+    expect([...featuresOf({ inlineCompletionProvider: {} })]).toContain(
+      "inlineCompletion",
+    );
+  });
+
+  it("answer each item's text, range and command, and the item as sent", () => {
+    const item = {
+      insertText: "42;",
+      range: R,
+      command: { title: "", command: "accepted", arguments: [{ id: 1 }] },
+    };
+    expect(answer("inlineCompletion", { items: [item] })).toEqual({
+      items: [
+        {
+          insertText: "42;",
+          range: DR,
+          command: { title: "", command: "accepted", arguments: [{ id: 1 }] },
+          source: item,
+        },
+      ],
+    });
+    expect(answer("inlineCompletion", [{ insertText: "x" }])).toEqual({
+      items: [{ insertText: "x", source: { insertText: "x" } }],
+    });
+    expect(answer("inlineCompletion", null)).toEqual({ items: [] });
+    expect(() =>
+      answer("inlineCompletion", [
+        { insertText: { kind: "snippet", value: "$1" } },
+      ]),
+    ).toThrow("DevHub asks for no snippets");
   });
 });
 

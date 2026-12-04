@@ -22,7 +22,7 @@
   --completion-inset: var(--float-band-inset);
 
   position: absolute;
-  z-index: 450;
+  z-index: var(--z-menu);
   box-sizing: border-box;
   min-width: calc(var(--completion-cell) * 20);
   max-width: 480px;

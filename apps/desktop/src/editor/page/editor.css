@@ -18,6 +18,16 @@
 .devhub-editor-window {
   position: absolute;
   overflow: hidden;
+  /* Monaco's own z-indexes, and an extension's page over it, stay inside
+     the window, under the page's chrome (`tokens.css`, "One stacking
+     order"). */
+  isolation: isolate;
+}
+
+/* Monaco keeps its internal order; the extension's page
+   (`--z-raised`) is over all of it. */
+.devhub-editor-window > .monaco-editor {
+  isolation: isolate;
 }
 
 /* Focus is the status line's, never a ring (`docs/editor.md`). */
@@ -299,7 +309,17 @@
   text-autospace: no-autospace;
 }
 
+/* The file's name gives way, with an ellipsis, before it runs into the
+   message beside it: a flex item cannot ellipsise its own text, so the name
+   is a span of its own, and its flags keep their size. */
+.devhub-editor-statusbar-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .devhub-editor-statusbar-flag {
+  flex: none;
   opacity: 0.75;
 }
 
@@ -316,14 +336,18 @@
   color: var(--devhub-editor-error);
 }
 
-/* The language item's servers (X4), and a host that dropped. */
+/* The language item's servers (X4), and a host that dropped; a part's word on its server in its tone (CP2). */
 .devhub-editor-statusbar-servers {
   opacity: 0.75;
 }
 
-.devhub-editor-statusbar-servers[data-warn],
+.devhub-editor-statusbar-servers[data-tone="warning"],
 .devhub-editor-statusbar-hosts {
   color: var(--devhub-editor-warn);
+}
+
+.devhub-editor-statusbar-servers[data-tone="error"] {
+  color: var(--devhub-editor-error);
 }
 
 .devhub-editor-statusbar-message {
@@ -347,7 +371,7 @@
   border: 1px solid var(--devhub-editor-border);
   border-radius: 6px;
   box-shadow: var(--shadow-dialog);
-  z-index: 5;
+  z-index: var(--z-popover);
 }
 
 .devhub-editor-cmdline-field {
@@ -407,7 +431,7 @@
   border: 1px solid var(--devhub-editor-border);
   border-radius: 6px;
   box-shadow: var(--shadow-dialog);
-  z-index: 4;
+  z-index: var(--z-toast);
 }
 
 .devhub-editor-notification-icon {
@@ -481,7 +505,7 @@
   box-shadow:
     inset 0 1px 0 var(--devhub-editor-border),
     0 -4px 12px color-mix(in srgb, #000 12%, transparent);
-  z-index: 3;
+  z-index: var(--z-chrome);
 }
 
 .devhub-editor-panel-header {
@@ -1132,7 +1156,7 @@
   border: 1px solid var(--devhub-editor-border);
   border-radius: 4px;
   box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
-  z-index: 10;
+  z-index: var(--z-menu);
 }
 
 .devhub-editor-suggest-row {
@@ -1155,6 +1179,41 @@
    widget, sized for monospace, has room for them. */
 .devhub-editor-page .suggest-widget .monaco-list-row > .contents > .main {
   font-family: var(--font-ui) !important;
+}
+
+/* The widget is sized for its longest label, up to Monaco's 430px default
+   and more once a detail is shown: a short list in a wide window was a
+   bar across it. Capped to what a label and its detail need, and never wider
+   than the window. */
+.devhub-editor-page .monaco-editor .suggest-widget {
+  width: auto !important;
+  min-width: 200px;
+  max-width: min(360px, 100%) !important;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  > .contents
+  > .main {
+  gap: 12px;
+}
+
+/* The detail is its own column at the row's right, dim, cut with an ellipsis
+   before the label is. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list-row
+  .details-label {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 50%;
+  margin-left: auto;
+  color: var(--devhub-editor-status-ink-inactive);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .devhub-editor-suggest-icon {
@@ -1192,7 +1251,10 @@
 .devhub-editor-float {
   position: absolute;
   box-sizing: border-box;
-  overflow: auto;
+  /* Text wraps (below), so nothing needs a horizontal scrollbar; a tall one
+     scrolls up and down. */
+  overflow-x: hidden;
+  overflow-y: auto;
   font-size: 13px;
   line-height: 1.5;
   outline: none;
@@ -1201,7 +1263,7 @@
   border: 1px solid var(--devhub-editor-border);
   border-radius: 4px;
   box-shadow: 0 2px 8px color-mix(in srgb, #000 36%, transparent);
-  z-index: 10;
+  z-index: var(--z-popover);
 }
 
 /* Focused: the border is the accent, flush, as the focused widgets' are. */
@@ -1212,7 +1274,9 @@
 .devhub-editor-float-content {
   box-sizing: border-box;
   width: max-content;
-  max-width: 500px;
+  /* Never wider than the float itself, which is narrower than 500px in a
+     narrow area: the text wraps there instead of being cut off. */
+  max-width: min(500px, 100%);
   padding: 4px 8px;
   display: flex;
   flex-direction: column;
@@ -1239,7 +1303,9 @@
   font-family: var(--devhub-editor-font);
   font-size: 12px;
   line-height: 1.5;
-  white-space: pre;
+  /* A long signature wraps at the float's width instead of scrolling. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   text-autospace: no-autospace;
   user-select: text;
 }

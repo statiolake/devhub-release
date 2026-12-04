@@ -29,8 +29,11 @@ import { FLOAT_INPUT } from "./Float";
 import { devhub } from "./client";
 import { EditorController } from "./controller";
 import { wearEditorTheme } from "../monaco/theme";
+import { ignoreMonacoCancellations } from "../monaco/load";
 import { followOpens } from "./opens";
 import { openPage } from "../session/open";
+import { windowsOf } from "../session/layout";
+import { currentTabPage } from "../session/model";
 import { FileTreePane, TREE_FILTER_INPUT } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
 import { PageWindows } from "./extensionPage/PageWindows";
@@ -58,6 +61,9 @@ window.addEventListener("error", (event) => {
   errors.push(String(event.error?.stack ?? event.message));
 });
 
+// Monaco's own cancellations it leaves unhandled are not failures
+// (`isMonacoCancellation`); dropped before the root handler hears them.
+ignoreMonacoCancellations(window);
 installRootFailureHandler();
 const bridge = devhub();
 subscribeToUnhandled((error) => {
@@ -119,6 +125,7 @@ async function start(): Promise<void> {
       bridge.cancelShell(id);
     },
     openContainerTerminal: () => bridge.openContainerTerminal(),
+    openLink: (url) => bridge.openEditorLink(url),
     listDirectory: (path) => bridge.listEditorDirectory(path),
     readFile: (file, large) => bridge.readEditorFile(file, large),
     containerName: () => bridge.getEditorContainer(),
@@ -242,24 +249,27 @@ async function start(): Promise<void> {
   bridge.onEditorShowExtension((show) => {
     void controller.showExtension(show.extension, show.what);
   });
-  // Quitting: what is not sent yet goes now (the page gets no pagehide).
+  // Quitting, or this page about to be discarded: what is not sent yet
+  // goes now (the page gets no pagehide), and where each window is.
   bridge.onEditorFlush(() => {
     controller.flushSave();
-    bridge.editorFlushed();
+    bridge.editorFlushed(controller.viewStates());
   });
   let laid = "";
   const measure = () => {
     const width = page.clientWidth;
     const height = page.clientHeight;
-    const left = tree.paneWidth(width);
-    const key = `${String(width)}x${String(height)}+${String(left)}`;
+    const windows = windowsOf(currentTabPage(controller.session).layout).length;
+    const left = tree.paneWidth(width, windows);
+    const key = `${String(width)}x${String(height)}+${String(left)}/${String(windows)}`;
     if (key === laid) return;
     laid = key;
-    tree.setPageWidth(width);
+    tree.setPageWidth(width, windows);
     controller.resize({ x: left, y: 0, width: width - left, height });
   };
   new ResizeObserver(measure).observe(page);
   tree.subscribe(measure);
+  controller.subscribe(measure);
   measure();
 
   // A drop types through the current window's view, as an IME commit does.

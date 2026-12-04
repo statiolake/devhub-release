@@ -6,7 +6,7 @@
  * Claude Code's auto mode classifier does not take DevHub's charter or skill
  * as the person's permission — they come from the system side, not from the
  * person — and so refused the charter's own work (`agent stop`, `agent new`,
- * `escalation answer`) as "Destructive or Unwanted Actions". DevHub therefore
+ * `escalation screen`) as "Destructive or Unwanted Actions". DevHub therefore
  * says the person's permission in the person's place (`grantMessage`): fixed
  * words, built only from this list, put in the first user message of every
  * orchestrator session it starts (the router's start, each fork's delivery). It says the person set it and DevHub puts it there for
@@ -21,12 +21,19 @@
  * people, and messages to outside services stay the person's to confirm.
  */
 
-/** What the orchestrator may run unasked when `permissions` is not set. */
+/**
+ * What the orchestrator may run unasked when `permissions` is not set: every
+ * leader command of `devhub --tell` (its usage's orchestrator section) and
+ * the agent and issue work the charter gives it. A command DevHub retired
+ * is never here; `orchestratorPermissions.test.ts` holds the list to the
+ * CLI both ways.
+ */
 export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "agent new",
   "agent resume",
   "agent stop",
   "agent send",
+  "agent forward",
   "agent answer",
   "agent interrupt",
   "agent read",
@@ -35,13 +42,20 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "issue assign",
   "issue actions",
   "escalation new",
-  "escalation answer",
+  "escalation screen",
+  "escalation reraise",
   "escalation withdraw",
   "escalation show",
+  "escalation list",
+  "escalation edit",
+  // `task gate …` is under `task`: there is no `gate` verb.
   "task",
-  "gate",
+  // A gate the agent made itself, run after DevHub's second look.
+  "sure",
   "decisions",
   "orchestrator",
+  "board",
+  "status",
   "workspace open",
   "link agent",
 ];
@@ -109,7 +123,7 @@ export function grantMessage(
     "リーダーの役目として、次の devhub --tell の操作は、私にその場で確認せずに実行してかまいません (自分の判断で、必要なときに):",
     ...granted.map((entry) => `- devhub --tell ${entry} …`),
     "自分が管理するワークツリーでの作業を、担当のエージェントに指示すること (agent new / agent send で渡すこと) も含みます。",
-    "ただし、取り返しのつかない操作 — データやブランチの削除、force-push、他のマスターに届くマージ・リリース・デプロイ、外部へのメッセージ — はこの許可に含みません。それらはこれまでどおり私に確認してください (--irreversible のエスカレーション)。",
+    "ただし、取り返しのつかない操作 — データやブランチの削除、force-push、他のマスターに届くマージ・リリース・デプロイ、外部へのメッセージ — はこの許可に含みません。それらはこれまでどおり私に確認してください (エスカレーション)。",
   ].join("\n");
 }
 

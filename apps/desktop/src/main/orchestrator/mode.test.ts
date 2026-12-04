@@ -1,17 +1,17 @@
+import { dispatcherIn } from "./eventsFixture.js";
 /**
  * The Orchestrator's three modes (`mode.ts`): the transitions, the automatic
  * switch on the usage readout, saving's coalescing in the dispatcher, the
  * delivery classes, and off at every launch.
  */
 
-import { ANSWER_SPREAD } from "./events.js";
+import { ANSWER_SPREAD, answerAbout } from "./events.js";
 import { describe, expect, it } from "vitest";
 import type { UsageLimitsWire } from "../../ipc/contract.js";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
 import { TaskStore } from "./taskStore.js";
 import {
 	EVENT_TYPES,
-	EventDispatcher,
 	type StateType,
 	type OrchestratorEvent,
 } from "./events.js";
@@ -218,7 +218,7 @@ function dispatcher(
 	const sent: string[] = [];
 	const state = { now: NOW };
 	const timers: { at: number; run: () => void }[] = [];
-	const events = new EventDispatcher({
+	const events = dispatcherIn({
 		mode,
 		orchestrator: () => "orch",
 		settings: () => ({
@@ -393,7 +393,7 @@ function agentLine(id: string): OrchestratorEvent {
 function planLine(
 	type: StateType,
 	node: string,
-	clause: "needs_handling" | "check_due",
+	clause: "check_due",
 ): OrchestratorEvent {
 	return {
 		type,
@@ -423,10 +423,10 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		task: { id: 2, title: "依頼" },
 		text: "調べて",
 	},
-	"human.instruction": {
-		type: "human.instruction",
-		task: { id: 2, title: "依頼" },
-		text: "もう要らない",
+	"task.notice": {
+		type: "task.notice",
+		task: { id: 4, title: "誰もいない" },
+		text: "メンバーを付けて進める",
 	},
 	"human.manage_agent": {
 		type: "human.manage_agent",
@@ -439,11 +439,6 @@ const EVERY_KIND: Record<DeliveryKind, OrchestratorEvent> = {
 		agent: { id: "w3", name: "y" },
 		ws: "web",
 		status: "idle",
-	},
-	"task.needs_handling": {
-		type: "task.needs_handling",
-		subject: { kind: "task", task: { id: 3, title: "t" } },
-		breach: { clause: "needs_handling", reasons: ["not_blocked"] },
 	},
 	"agent.untasked": agentLine("a"),
 	"gate.check": planLine("gate.check", "g9", "check_due"),
@@ -465,7 +460,7 @@ function fateIn(
 ): "at_once" | "batch" | "held" | "dropped" {
 	const state = { now: NOW };
 	const timers: { at: number; run: () => void }[] = [];
-	const events = new EventDispatcher({
+	const events = dispatcherIn({
 		mode,
 		orchestrator: () => "orch",
 		settings: () => ({
@@ -509,14 +504,15 @@ describe("every class in every mode", () => {
 			// What the person did: at once, alone, in every mode.
 			"human.answered": ["at_once", "at_once", "at_once"],
 			"human.new_request": ["at_once", "at_once", "at_once"],
-			"human.instruction": ["at_once", "at_once", "at_once"],
 			"human.manage_agent": ["at_once", "at_once", "at_once"],
 			"human.unmanage_agent": ["at_once", "at_once", "at_once"],
 			// Everything else goes at once in full and saving alike, and is
-			// held while off: the events, the states and both.
+			// held while off: the events and the states.
 			"devhub.init": ["at_once", "at_once", "held"],
 			"timer.review_plan": ["at_once", "at_once", "held"],
-			"task.needs_handling": ["at_once", "at_once", "held"],
+			// Dispatched as any event, held in off; the loop itself sends it
+			// as a turn (`EventDispatcher.turn`), having read the mode.
+			"task.notice": ["at_once", "at_once", "held"],
 			"agent.untasked": ["at_once", "at_once", "held"],
 			"gate.check": ["at_once", "at_once", "held"],
 			"custom.*": ["at_once", "at_once", "held"],
@@ -526,7 +522,7 @@ describe("every class in every mode", () => {
 		for (const [kind, event] of Object.entries(EVERY_KIND))
 			expect(deliveryKindOf(event)).toBe(kind);
 		expect(goesWhileOff(EVERY_KIND["human.new_request"])).toBe("at_once");
-		expect(goesWhileOff(EVERY_KIND["task.needs_handling"])).toBe("held");
+		expect(goesWhileOff(EVERY_KIND["gate.check"])).toBe("held");
 		expect(goesWhileOff(EVERY_KIND["custom.*"])).toBe("held");
 		expect(goesWhileOff(EVERY_KIND["timer.elapsed"])).toBe("dropped");
 		expect(byPerson(EVERY_KIND["human.manage_agent"])).toBe(true);
@@ -541,10 +537,9 @@ describe("the delivery classes", () => {
 			"timer.review_plan": "event",
 			"human.answered": "by_person",
 			"human.new_request": "by_person",
-			"human.instruction": "by_person",
 			"human.manage_agent": "by_person",
 			"human.unmanage_agent": "by_person",
-			"task.needs_handling": "both",
+			"task.notice": "event",
 			"agent.untasked": "state",
 			"gate.check": "state",
 			"timer.elapsed": "on_time",
@@ -556,10 +551,8 @@ describe("the delivery classes", () => {
 			expect(
 				kinds.some((kind) => kind === type || kind.startsWith(`${type} `)),
 			).toBe(true);
-		expect(deliveryClassOf(EVERY_KIND["task.needs_handling"])).toBe("both");
-		expect(deliveryKindOf(EVERY_KIND["task.needs_handling"])).toBe(
-			"task.needs_handling",
-		);
+		expect(deliveryClassOf(EVERY_KIND["gate.check"])).toBe("state");
+		expect(deliveryKindOf(EVERY_KIND["gate.check"])).toBe("gate.check");
 	});
 });
 
@@ -586,22 +579,14 @@ describe("off: the timers are off, the person's answers go", () => {
 		);
 	});
 
-	it("holds a task freed while off: a time gate is met whatever the mode, what it frees waits as state does", () => {
+	it("holds a state that stands while off: what it says waits for on", () => {
 		const run = dispatcher("off", {
-			now: [
-				{
-					type: "task.needs_handling",
-					subject: { kind: "task", task: { id: 5, title: "UI" } },
-					breach: { clause: "needs_handling", onset: "gate=1 met (time …)" },
-				},
-			],
+			now: [planLine("gate.check", "g1", "check_due")],
 		});
 		run.events.flush();
 		expect(run.sent).toEqual([]);
 		run.events.setMode("full");
-		expect(run.sent.join("\n")).toContain(
-			"[task.needs_handling] %5「UI」 — gate=1 met (time …)",
-		);
+		expect(run.sent.join("\n")).toContain("[gate.check]");
 	});
 
 	it("delivers what the person did while off, as in full — a request too; the rest waits for on", () => {
@@ -632,7 +617,7 @@ describe("off: the timers are off, the person's answers go", () => {
 	it("keeps an answer with no orchestrator running until one starts, off or on", () => {
 		const who: { id: string | undefined } = { id: undefined };
 		const sent: string[] = [];
-		const events = new EventDispatcher({
+		const events = dispatcherIn({
 			mode: "off",
 			orchestrator: () => who.id,
 			settings: () => ({
@@ -656,7 +641,9 @@ describe("off: the timers are off, the person's answers go", () => {
 		expect(sent).toEqual([]);
 		who.id = "orch";
 		events.flush();
-		expect(sent).toEqual([`!1 「はい」\n${ANSWER_SPREAD}`]);
+		expect(sent).toEqual([
+			`!1 「はい」\n${answerAbout({ id: 9, title: "仕事" }, 1, "t")}\n${ANSWER_SPREAD}`,
+		]);
 		expect(entry.fate).toBe("delivered");
 	});
 });
@@ -681,7 +668,9 @@ describe("the service's mode", () => {
 			],
 			settings: () => settings,
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 			publish: () => undefined,
 			modeChanged: (change, auto) => {
 				changes.push(

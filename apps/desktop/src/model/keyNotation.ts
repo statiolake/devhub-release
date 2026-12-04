@@ -21,6 +21,9 @@
  * - **A sequence is its keys apart by a space**: `<C-w>v` is `⌃W v`; a list
  *   already apart (`<C-j> <C-k>`, `j/k`) keeps its separators.
  *
+ * That is the notation DevHub keeps keys in. What a person reads on a machine
+ * that is not a Mac is `displayKeys`'s rewriting of it (`Super+Q`, `Ctrl+J`).
+ *
  * Anything that is not a key in one of those notations is left as written,
  * so the function is safe on text already in this notation (`⌃V` is `⌃V`)
  * and on a hint that is a word (`:write`).
@@ -236,4 +239,82 @@ export function formatKeys(text: string): string {
       return vimSequence(word)?.join(" ") ?? word;
     })
     .join("");
+}
+
+/**
+ * Which keyboard a person is reading hints for. DevHub keeps every key in
+ * the Mac's notation above, and `displayKeys` writes it for the machine it is
+ * shown on, so this is the one place that knows the two apart.
+ */
+export type KeyPlatform = "mac" | "other";
+
+/**
+ * The platform this code runs on: the renderer's user agent. Main has no
+ * user agent worth reading (Node's own `navigator` says `Node.js`), so there
+ * `process.platform` decides.
+ */
+export function hostKeyPlatform(): KeyPlatform {
+  const host = (
+    globalThis as { process?: { platform?: string; type?: string } }
+  ).process;
+  if (host?.type === "browser")
+    return host.platform === "darwin" ? "mac" : "other";
+  const agent =
+    typeof navigator === "undefined" ? undefined : navigator.userAgent;
+  if (agent !== undefined && agent !== "")
+    return agent.includes("Mac") ? "mac" : "other";
+  return host?.platform === "darwin" ? "mac" : "other";
+}
+
+/**
+ * What Electron's `meta`, `alt` and `control` are called off the Mac, where
+ * the chord table's Command is the Super (Windows) key — `input.meta` — and
+ * Option is Alt. In the order a PC writes them.
+ */
+const PC_MODIFIER: Readonly<Record<string, string>> = {
+  "⌃": "Ctrl",
+  "⌥": "Alt",
+  "⇧": "Shift",
+  "⌘": "Super",
+};
+
+const PC_KEY: Readonly<Record<string, string>> = {
+  "↩": "Enter",
+  "⎋": "Esc",
+  "⇥": "Tab",
+  "⌫": "Backspace",
+  "⌦": "Delete",
+  "⇞": "PageUp",
+  "⇟": "PageDown",
+  "↖": "Home",
+  "↘": "End",
+};
+
+/**
+ * Keys in the Mac's notation (`⌘↩`, `⌘Q ⇧N`, `⌃J`), written for the machine
+ * they are shown on: unchanged on a Mac, and elsewhere as the names printed on
+ * the keys, `Super+Enter`, `Super+Q Shift+N`, `Ctrl+J`. Text that is not keys
+ * passes through; sentences may be given whole.
+ */
+export function displayKeys(
+  text: string,
+  platform: KeyPlatform = hostKeyPlatform(),
+): string {
+  if (platform === "mac") return text;
+  // Hints written in words (`Cmd+Q`, `Command-Return`) name the same Command key.
+  text = text
+    .replace(/\bCommand-Return\b/gu, "Super+Enter")
+    .replace(/\bCmd\+Enter\b/gu, "Super+Enter")
+    .replace(/\bCmd\+/gu, "Super+");
+  return text.replace(
+    /([⌃⌥⇧⌘]+)(\S)|[↩⎋⇥⌫⌦⇞⇟↖↘]/gu,
+    (whole, mods: string | undefined, key: string | undefined) => {
+      if (mods === undefined || key === undefined)
+        return PC_KEY[whole] ?? whole;
+      const names = (["⌃", "⌥", "⇧", "⌘"] as const)
+        .filter((m) => mods.includes(m))
+        .map((m) => PC_MODIFIER[m]);
+      return [...names, PC_KEY[key] ?? key].join("+");
+    },
+  );
 }

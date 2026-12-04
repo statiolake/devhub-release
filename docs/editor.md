@@ -79,16 +79,19 @@ other page:
 - `src/preload/editor.ts`, a `build-preloads.mjs` entry, and an `EditorBridge`
   interface in `ipc/contract.ts`. As on every other page, the preload is
   what enforces the contract (`docs/window-and-pages.md`, "The pages").
-- One view per Workspace whose Editor has been shown, loaded as
-  `editor.html#<workspace id>` and kept like a terminal page's view.
+- One view per Workspace whose Editor was shown most recently, loaded as
+  `editor.html#<workspace id>` and kept like a terminal page's view while it
+  lives ([Pages kept](#pages-kept)).
 
 **The slot: the right area, as a fourth tab** (decision 1). `SideTab` gets
 `"editor"` next to `terminal`, `browser` and `review` (`model/sideArea.ts`).
+The right area's tabs are **the Workspace's pages**: the same pages beside
+a full Agent or filling the Workspace's own view (the Workspace selected).
 The page is laid under the strip, as the terminal page is
 (`LayoutState.side`). `keyboardChild` gives it the keys while it is drawn.
-`Cmd+Q Cmd+E` (`show_editor`) shows the tab from a full Agent (it never
-hides: `toggle_side_area`, `Cmd+Q V`, does), as `Cmd+Q Cmd+R`
-(`show_review`) does for Review. The Workspace's own
+`Cmd+Q Cmd+E` (`show_editor`) shows the tab (it never hides:
+`toggle_side_area`, `Cmd+Q V`, does beside an Agent), as `Cmd+Q Cmd+R`
+(`show_review`) does for Review, with or without an Agent. The Workspace's own
 editor area (its terminal) is not touched. That keeps the change
 additive, and it is where the Editor stays: it does not become the
 Workspace's editor area later.
@@ -96,17 +99,22 @@ Workspace's editor area later.
 ### Opening a file from outside
 
 Main hands a file to a Workspace's Editor; it never edits the page's
-session. `AppController.showEditorOf` puts the Editor on screen and
+session. `AppController.showWorkspacePage` puts the Editor on screen and
 `handToEditor` hands the file over (`main/editorHost/opens.ts`,
 `editor/page/opens.ts`):
 
-- **Where.** The right area's エディタ tab beside an Agent, that Agent full,
-  the keys in the Editor: the Agent whose open it is (a `devhub <file>` from
-  its pane, a link in its conversation), the one beside the Review tab, else
-  the Workspace's paired Agent (`pairedAgentIn`, the one `Cmd+Q Cmd+E`
-  shows it beside). The Editor is only on screen beside an Agent (decision
-  1), so a Workspace with none — Scratch, usually — is refused with a
-  sentence that says so, rather than opened into a page nobody sees. The
+- **Where.** The Workspace's エディタ page, the keys in the Editor, where
+  every Workspace page is shown (`routePage`, `main/shell/pageRoute.ts`,
+  the one rule): where the Workspace's pages are on screen already (beside
+  its full Agent, or in its own view); else beside the Agent whose open it
+  is (a `devhub <file>` from its pane, a link in its conversation, the
+  Review tab's), that Agent selected full; else beside the Workspace's
+  paired Agent (`pairedAgentIn`); else in the Workspace's own view, the
+  Workspace selected. A Workspace with no Agent — Scratch, usually — opens
+  its file in its own view; nothing is refused for want of an Agent (this
+  supersedes the first reading of decision 1, "only beside an Agent",
+  which predates the Workspace view). The reply says which: "beside the
+  Agent …" or "in its Workspace view". The
   one Workspace shown elsewhere is the Orchestrator row's: its files open
   in the board's Editor tab, the same page laid over the board's body
   (`showOrchestratorEditor`, `docs/orchestrator.md`, "Editor: the
@@ -858,8 +866,10 @@ window and quitting", "Buffers", "Tab pages"; commits `ab986cc8`,
   mode `CTRL-W` deletes a word.
 - **Tab pages** support `:tabnew [file]`, `:tabe`, `gt` / `{N}gt` / `gT`,
   `:tabn` / `:tabp`, `:tabfir` / `:tabl`, `:tabc[!] [N]`, `:tabo`, `:tabm`
-  and `:tabs`. The tab strip is always drawn, one tab per tab page, as VS
-  Code draws its tabs. `:tabnew` opens an empty untitled buffer.
+  and `:tabs`. The tab strip is drawn by `'showtabline'` (`stal`, as Vim's: 0 never,
+  1 only with two or more tab pages, the default, 2 always), one tab per tab
+  page, as VS Code draws its tabs; the windows take its row while it is
+  hidden. `:tabnew` opens an empty untitled buffer.
 
 **What Monaco changes here.** devhubVim's tab pages were VS Code editor
 working sets. Switching pages closed and reopened editors, and some editors
@@ -890,8 +900,10 @@ Monospace is only for buffer text, quoted buffer text (a register's
 contents, a line in `:marks`) and terminal output (`:!`). The layout is
 `page/frames.ts`; the components are `page/Chrome.tsx` and its neighbours.
 
-- **The tab strip** (`Chrome.tsx` `TabStrip`): always drawn along the top,
-  one tab per tab page (Vim's model), labelled by the base name of its
+- **The tab strip** (`Chrome.tsx` `TabStrip`): drawn along the top when
+  `'showtabline'` says (`:set stal=N`: 0 never, 1 with two or more tab
+  pages, the default, 2 always; hidden, the windows take its row), one tab
+  per tab page (Vim's model), labelled by the base name of its
   current window's buffer (its folder too when two tabs share a base
   name, and the number of windows when it is split). A modified tab page
   shows a dot where its close button is. A press on a tab goes to that tab
@@ -1094,6 +1106,24 @@ composition arriving as `Process` / `keyCode 229` in insert mode and never
 being `preventDefault`ed, so the IME still starts; dead keys in insert mode
 (Option+e then e gives é).
 
+**Scrolling while composing is Monaco's.** A composition is typed into the
+model by Monaco, not by the engine, so while it lasts the window scrolls by
+Monaco's rules (`TextAreaEditContext`: a `revealRange` as the composition
+starts, then the cursor kept in view as it grows), which keep
+`cursorSurroundingLines` ('scrolloff') rows each side as the engine's own
+reveal does. On a soft-wrapped line, a composition that pushes the line onto
+a new row scrolls by that row only when the row would fall below the
+window's last line, or into its 'scrolloff' rows; the engine reveals again
+only at the commit. Checked in Chromium on Linux on Monaco 0.58 with these
+options and a synthetic composition (`Input.imeSetComposition`): textarea
+and EditContext alike, `wrappingIndent` `same` or `none`,
+`wrappingStrategy` `advanced` or `simple`, the line ending anywhere along a
+wrapped row and the host nested in `overflow: hidden` boxes as on the page,
+it scrolls as plain typing does and not at all mid-window; no box around
+the editor moved. A real macOS input method has not been checked. VS Code
+runs the same code (`vs/editor/browser/controller/editContext/textArea/`
+`textAreaEditContext.ts`).
+
 ## The view: Monaco
 
 **The engine works on model (logical) positions only.** Wrapping, folding
@@ -1251,10 +1281,12 @@ patched.
 **Bundling**: `monaco-editor/editor/editor.api.js` (in 0.58 the
 package's `exports` maps `./*` to `esm/vs/*`), plus the Monarch grammars that
 are wanted (`monaco-editor/languages/definitions/<id>/register.js`; at first
-ts, js, md, css, html, py, go, rust, sh, yaml). 0.58 has no Monarch grammar
-for json (only the language service in `monaco-editor/language/json`, which
-brings a worker of its own) and none for toml, so those are plain text until
-a grammar or a language server is added. It also needs
+ts, js, md, css, html, py, go, rust, sh, yaml; since LS16 every one Monaco
+ships, `editor-extensions.md` "Languages, roots and feature switches (LS16)"). 0.58 has no Monarch
+grammar for json (only the language service in
+`monaco-editor/languages/features/json`, which brings a worker of its own)
+and none for toml or nim: DevHub has small grammars of its own for those
+(LS16). It also needs
 `editor.worker.js?worker` and
 `self.MonacoEnvironment = { getWorker: () => new EditorWorker() }`. No
 language service workers (ts, json, css, html) are loaded, since language
@@ -1317,6 +1349,23 @@ host:
   try to be a lock. `:w {file}`, `:w >>`, `:[range]w`, `:sav` and `:r` keep
   devhubVim's semantics ("Writing and reading files", `E13`, `E140`,
   `E484`), and so does the message `"name" [New] 3L, 42B written`.
+- **The final line end** is Vim's ('eol', 'fixeol';
+  `page/files.ts` `bufferText`, `writtenText`): it ends the last line, it
+  is not a line of its own. A file `a\nb\n` is a buffer of two lines, `G`
+  lands on `b`, and `:w` writes `a\nb\n` back; `o` and text then `:w`
+  adds one ended line. A file read without one ('noeol') is written with
+  one, as Vim's default 'fixeol' does, and without one under `:set
+  nofixeol` (`[noeol]` in the message). A buffer read as no lines (an empty
+  file, or none) and left empty writes nothing; a file of one line end
+  alone (`\n`) is one empty line and is written back as it was. The one
+  difference from Vim: Monaco cannot tell a buffer of no lines from one of
+  one empty line, so deleting every line of a file that had text writes one
+  line end, where Vim writes nothing. The language servers and extensions
+  are given the text as `:w` writes it, every line ended (`hosts.ts`
+  `asFileText`), so a server that checks the final line end is told the
+  truth; an edit a server makes through that final line end is the
+  buffer's end (`core/buffer.ts` `fromDocument`, for formatting and
+  workspace edits).
   `readTextFile` decodes as UTF-8 with U+FFFD for what is not, so a file
   holding a U+FFFD is refused as not UTF-8 (rare; refusing is the safe
   side), and the hash is of the text as UTF-8, which is the file's bytes
@@ -1418,6 +1467,33 @@ effect, which the controller carries out last (`location.reload()`); the page
 sends what it has not sent on `pagehide`, and main gives the reloaded page
 the session and the kept buffers from memory, so nothing more is needed.
 
+### Pages kept
+
+A page is a renderer with Monaco and a model per buffer, so one per
+Workspace ever shown grew with every Workspace looked at. Only the pages of
+the Workspaces whose エディタ was shown most recently live,
+`LIVE_EDITOR_PAGES` (3) of them, plus every one on screen (the right area's
+tab, the Orchestrator's Editor tab) whatever the count
+(`main/shell/editorPages.ts`, followed by `AppController.followEditorPages`).
+
+An older page is discarded only once it has sent everything
+(`EditorHost.retire`): main asks it to flush as before a quit, and it sends
+its session, every modified buffer's backup and each window's view (Monaco's
+view state: scroll, and the cursors the session also has) and says so
+(`editorFlushed`). One running a command (`:!`, `:make`) or that does not
+answer within 5 s is kept, the latter said in the log; one wanted again
+meanwhile is kept. Its going is not its Workspace's: its modified buffers
+are still the Workspace's (a close asks about them, hot exit keeps them),
+its `--wait`s go on, and an open meanwhile is held for the page made again.
+
+Shown again, the page is made again as `:restart` makes it: the session,
+the kept buffers, and each window's view (`EditorStartWire.views`, taken by
+the window that mounts first on the same buffer). What is not carried is
+what a restart does not carry: each buffer's undo history before the
+discard (its kept text is one undo step on the disk's, as above), whatever
+else the page held only in memory and not in the session, and the language
+servers' state, which they build again.
+
 ### Large files
 
 The Editor opens large files as VS Code does:
@@ -1509,7 +1585,8 @@ and `bomb`, and the window options `wrap`, `number`, `relativenumber`,
 `list`, `cursorline` and `scrolloff`, which map to Monaco options of that
 window's editor, and the global `scrollanimation` (DevHub's: whether scrolls
 animate, [The view: Monaco](#the-view-monaco)), given to every editor as
-`smoothScrolling`. Startup values come from DevHub's config, as an
+`smoothScrolling`, and the global `invisibles` ([Invisible
+characters](#invisible-characters)). Startup values come from DevHub's config, as an
 `[editor.options]` table (`model/config.ts`). `[editor] autopairs` (Monaco's
 autoclosing brackets) is off by default, to match Vim (decision 4).
 
@@ -1530,6 +1607,11 @@ line ends) and `bomb` (the file's BOM as it was read, which the page
 provides) are information options (`info`): `:set ff?` shows them, and
 setting them, by `:set` or `[editor.options]`, is refused: the file is
 written back with the line ends and BOM it was read with.
+
+`endofline` (`eol`) and `fixendofline` (`fixeol`, on) are buffer options
+(`core/options/eol.ts`): `eol` is the file's, bound to how it was read, and
+`:set noeol` changes how it is written, as in Vim ("The final line end",
+above).
 
 `filetype` (`ft`, buffer, `core/options/filetype.ts`) is the text model's
 language id (`rust`, `plaintext`): the page binds it to the model
@@ -1559,6 +1641,40 @@ created, `applyStartup`). Names the Editor does not know and values an
 option refuses are each said (`E518`, `E474`, ...) as an error
 notification, or in the panel when there are several; the rest apply. The settings window keeps
 the table as the file has it. Changing it takes a new Editor page.
+
+### Invisible characters
+
+Characters that cannot be seen, or are taken for another, are marked, as Vim's
+`'list'` (`nbsp`) and VS Code's `unicodeHighlight.invisibleCharacters` do
+(`monaco/invisibles.ts`: a pure `scanLine`, and the decorations of the model,
+refreshed once per burst of edits; none past 100 000 lines). Monaco's own
+highlighter is not loaded, and its tables would not do (NBSP is "invisible"
+there only in some locales), so `editorOptions` also turns its
+`unicodeHighlight` off (`invisibleCharacters`, `ambiguousCharacters`,
+`nonBasicASCII`) should it ever be.
+
+| Characters | Mark |
+| --- | --- |
+| NBSP U+00A0 | the space's width kept, a warning-colour background and underline (the strongest) |
+| U+2000-U+200A, U+202F, U+205F | the same, fainter |
+| Zero-width and formatting: U+00AD, U+034F, U+061C, U+115F-1160, U+180E, U+200B-U+200F, U+2028-U+202E, U+2060-U+2064, U+2066-U+206F, U+3164, U+FEFF, U+FFA0 | a small box with the code point, `200B`, in place |
+| DEL and the C1 controls (U+007F, U+0080-U+009F) | the same box |
+| C0 controls | Monaco's `renderControlCharacters` (their pictures, `␛`) |
+| Trailing whitespace, tabs, spaces | `'list'` (Monaco's `renderWhitespace: all`) |
+
+The set is the global option `invisibles` (DevHub's; default **on**, as
+`[editor.options] invisibles = false` or `:set noinvisibles` turns it off).
+Vim marks `nbsp` only under `'list'`, with a `'listchars'` character; DevHub
+has no `'listchars'` (the marks keep the text's own characters, so a copy
+still yields the real ones), and `'list'` is a superset: with it, all whitespace
+is drawn too.
+
+**U+3000 (the ideographic space) is not marked by default.** It is how
+Japanese prose is indented and spaced, so flagging it would colour every
+paragraph. Only under `'list'` it is drawn, as a faint hairline box, and
+never as a warning. Likewise **ambiguous-character highlighting is off**:
+Monaco's check flags full-width punctuation and the long vowel mark `ー`
+in ordinary Japanese. A real NBSP in Japanese text is still marked.
 
 ## Later: language servers, extensions, Copilot
 
@@ -1642,7 +1758,11 @@ built from `editor.html` and served by main's `shellPageProtocol.ts`:
 The design's open questions, as the master answered them:
 
 1. **Placement**: the right area's エディタ tab (`Cmd+Q Cmd+E`), and that
-   stays the placement for good.
+   stays the placement for good. **Superseded in part**: it was read as
+   "the Editor is only on screen beside an Agent", and a Workspace without
+   one refused its opens. The right area's tabs are the Workspace's pages,
+   shown beside its Agent or in the Workspace's own view, so a Workspace
+   with no Agent opens its files in its own view (`routePage`).
 2. **`:qa`** returns to an empty editor and never closes the Workspace.
    Restarting the Editor (and later its language servers) is `:restart`.
 3. **After a block insert** the N cursors stay after `<Esc>`; a further

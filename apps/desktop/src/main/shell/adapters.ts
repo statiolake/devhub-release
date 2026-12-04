@@ -26,6 +26,7 @@
  * of the behaviour, and it said "could not verify" every time.
  */
 
+import type { InjectedOrigin } from "../../model/conversation.js";
 import type { RuntimeId } from "../runtime/runtime.js";
 import type {
 	AgentId,
@@ -49,6 +50,11 @@ export interface AgentAdapter {
 		profile: AgentProfile,
 		presentation: AgentPresentation,
 		workspaceRoot: string,
+		/**
+		 * What the Agent will be called (the launch runs before it is in the
+		 * model): the name its trust question asks for it by.
+		 */
+		name: string,
 	): Promise<AgentLaunchResult>;
 	stop(agentId: AgentId): Promise<AgentStopResult>;
 	terminate(agentId: AgentId): Promise<AgentStopResult>;
@@ -84,8 +90,17 @@ export interface AgentAdapter {
 	queueInjection(
 		agentId: AgentId,
 		text: string,
+		/** Who is having it said, as the conversation labels it. */
+		origin: InjectedOrigin,
 		review: boolean,
 		interrupts?: boolean,
+		/** Told once what became of it: sent (its CLI took it), or not (cancelled, the agent ended). */
+		settled?: (sent: boolean) => void,
+		/**
+		 * The person's pictures with the words (`orchestrator/personPictures.ts`):
+		 * read when it is sent, as the message's image blocks.
+		 */
+		pictures?: readonly string[],
 	): string;
 	/** The wording as the person settled on it. False if it is no longer there. */
 	confirmInjection(

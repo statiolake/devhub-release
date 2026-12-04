@@ -18,6 +18,7 @@ import type {
   WebStatusWire,
 } from "../ipc/web";
 import { Group, Row } from "./controls";
+import { failureWords } from "../shell/failure";
 
 function when(ms: number): string {
   return new Date(ms).toLocaleString([], {
@@ -25,11 +26,12 @@ function when(ms: number): string {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
   });
 }
 
 function reasonOf(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
+  return failureWords(failure);
 }
 
 /** The QR code, drawn as one path of squares on a white field. */
@@ -86,8 +88,10 @@ export function PhoneGroup({ client }: { readonly client: WebSignInApi }) {
     setCodeError(undefined);
     void client.showCode().then(
       (result: WebResult<WebCodeWire>) => {
-        if (result.ok) setCode(result.value);
-        else {
+        if (result.ok) {
+          setNow(Date.now());
+          setCode(result.value);
+        } else {
           setCode(undefined);
           setCodeError(result.reason);
         }

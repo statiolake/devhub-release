@@ -17,7 +17,6 @@
  */
 
 import type { BrowserMode } from "../../model/config.js";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
 	CHANNELS,
@@ -28,6 +27,11 @@ import {
 } from "../../ipc/contract.js";
 import type { SideTab } from "../../model/sideArea.js";
 import { electron } from "../electron.js";
+import {
+	JsonShapeRefused,
+	readJsonFile,
+	writeFileAtomic,
+} from "../storage/jsonFile.js";
 import { AuditLog } from "./audit.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
 import { NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
@@ -58,8 +62,8 @@ export interface BrowserHostPorts {
 	shell(): BrowserHostShell | undefined;
 	/** Which tab a Workspace's right area is on (the model's). */
 	sideTab(workspaceId: string): SideTab;
-	/** The right area's extension tabs (XT6). */
-	sidePages(): readonly SidePageWire[];
+	/** A Workspace's right area's extension tabs (XT6): those whose `when` holds there. */
+	sidePages(workspaceId: string): readonly SidePageWire[];
 	/** Show a Workspace's right area on a tab, the keys in it on `focus`. */
 	showSide(workspaceId: string, tab: SideTab, focus: boolean): void;
 	/** The keys into the browser's page (`chrome` false) or its toolbar. */
@@ -157,6 +161,8 @@ export class BrowserHost {
 	private readonly audit: AuditLog;
 	private readonly storePath: string;
 	private stored: Stored;
+	/** Why `browser.json` was set aside at start, for the person (`read`). */
+	readonly refused: string | undefined;
 	/** Each Workspace's browser as its Agents see it (`AgentBrowser`). */
 	private readonly agentViews = new Map<string, AgentBrowser>();
 	private nextPrompt = 1;
@@ -169,7 +175,9 @@ export class BrowserHost {
 	constructor(ports: BrowserHostPorts) {
 		this.ports = ports;
 		this.storePath = join(ports.userData, "browser.json");
-		this.stored = this.read();
+		const read = this.read();
+		this.stored = read.stored;
+		this.refused = read.refused;
 		this.audit = new AuditLog(join(ports.userData, "browser-audit.jsonl"));
 		electron.app?.once("before-quit", () => {
 			this.quitting = true;
@@ -559,8 +567,26 @@ export class BrowserHost {
 			this.publish(workspaceId);
 	}
 
+	private readonly listeners = new Set<
+		(workspaceId: string, chrome: BrowserChromeWire) => void
+	>();
+
+	/** Hear every Workspace's browser as it is published (the phone's). */
+	onChanged(
+		listener: (workspaceId: string, chrome: BrowserChromeWire) => void,
+	): () => void {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
 	/** Tell one right area's page what it draws, if it has a page. */
 	publish(workspaceId: string): void {
+		if (this.listeners.size > 0) {
+			const chrome = this.chrome(workspaceId);
+			for (const listener of this.listeners) listener(workspaceId, chrome);
+		}
 		const contents = this.ports.shell()?.sideContents(workspaceId);
 		if (contents === undefined || contents.isDestroyed()) return;
 		// The area shows ブラウザ for a Workspace whose browser kept tabs from
@@ -581,13 +607,14 @@ export class BrowserHost {
 		return {
 			workspaceId,
 			tab: this.ports.sideTab(workspaceId),
-			pages: this.ports.sidePages(),
+			pages: this.ports.sidePages(workspaceId),
 			terminal: true,
 			browser: this.chrome(workspaceId),
 		};
 	}
 
-	private chrome(workspaceId: string): BrowserChromeWire {
+	/** A Workspace's browser as its toolbar draws it: never made by asking. */
+	chrome(workspaceId: string): BrowserChromeWire {
 		const browser = this.browsers.get(workspaceId);
 		if (browser === undefined) {
 			return {
@@ -763,14 +790,15 @@ export class BrowserHost {
 	}
 
 	/**
-	 * A link clicked somewhere in DevHub, opened in this Workspace's browser:
-	 * a new tab, in front, on the full session (`docs/browser.md`). Only a
-	 * web page: any other scheme is the system's (`opensInTheBrowser`).
+	 * A link clicked somewhere in DevHub, opened in this Workspace's browser,
+	 * on the full session: the tab already showing the page brought to the
+	 * front, else a new tab in front (`openOrActivate`, `docs/browser.md`).
+	 * Only a web page: any other scheme is the system's (`opensInTheBrowser`).
 	 */
 	async openLink(workspaceId: string, url: string): Promise<void> {
 		if (!opensInTheBrowser(url))
 			throw new Error(`${url} is not a web page DevHub's browser can open.`);
-		await this.browser(workspaceId).openTab(url, { container: FULL_SESSION });
+		await this.browser(workspaceId).openOrActivate(url, FULL_SESSION);
 		this.publish(workspaceId);
 	}
 
@@ -1041,42 +1069,57 @@ export class BrowserHost {
 
 	// ------------------------------------------------------------ the file
 
-	private read(): Stored {
-		if (!existsSync(this.storePath)) return {};
-		try {
-			const value = JSON.parse(readFileSync(this.storePath, "utf8")) as unknown;
-			if (typeof value !== "object" || value === null) return {};
-			// Only what is kept: an old `agentsOn` is dropped, since Agents'
-			// access is per Workspace and off at every start.
-			const { permissions, tabs, zoom } = value as Stored;
-			const kept: Record<string, KeptTabs> = {};
-			for (const [workspaceId, one] of Object.entries(tabs ?? {})) {
-				const read = readKept(one);
-				if (read !== undefined) kept[workspaceId] = read;
-			}
-			return {
-				...(permissions === undefined ? {} : { permissions }),
-				...(Object.keys(kept).length === 0 ? {} : { tabs: kept }),
-				...(Object.keys(readKeptZoom(zoom)).length === 0
-					? {}
-					: { zoom: readKeptZoom(zoom) }),
-			};
-		} catch {
-			return {};
-		}
+	/**
+	 * `browser.json`, or nothing: one that does not read is set aside, never
+	 * written over, and `refused` says so (`storage/jsonFile.ts`).
+	 */
+	private read(): { stored: Stored; refused: string | undefined } {
+		const read = readJsonFile(
+			this.storePath,
+			decodeStored,
+			"the browser's site permissions, kept tabs and zoom start empty",
+		);
+		return { stored: read.value ?? {}, refused: read.refused };
 	}
 
 	private write(): void {
 		try {
-			mkdirSync(this.ports.userData, { recursive: true });
-			writeFileSync(
+			writeFileAtomic(
 				this.storePath,
 				`${JSON.stringify(this.stored, null, 2)}\n`,
-				{ mode: 0o600 },
 			);
-		} catch {
-			// The switch still holds for this run.
+		} catch (error: unknown) {
+			// The switch still holds for this run; the file did not keep it.
+			console.error(
+				`[devhub] browser: could not write ${this.storePath}: ${String(error)}`,
+			);
 		}
+	}
+}
+
+/** What `browser.json` keeps, read: what is not kept any more is dropped. */
+function decodeStored(value: unknown): Stored {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		throw new JsonShapeRefused("it is not an object");
+	try {
+		// Only what is kept: an old `agentsOn` is dropped, since Agents'
+		// access is per Workspace and off at every start.
+		const { permissions, tabs, zoom } = value as Stored;
+		const kept: Record<string, KeptTabs> = {};
+		for (const [workspaceId, one] of Object.entries(tabs ?? {})) {
+			const read = readKept(one);
+			if (read !== undefined) kept[workspaceId] = read;
+		}
+		return {
+			...(permissions === undefined ? {} : { permissions }),
+			...(Object.keys(kept).length === 0 ? {} : { tabs: kept }),
+			...(Object.keys(readKeptZoom(zoom)).length === 0
+				? {}
+				: { zoom: readKeptZoom(zoom) }),
+		};
+	} catch (error: unknown) {
+		if (!(error instanceof TypeError)) throw error;
+		throw new JsonShapeRefused(error.message);
 	}
 }
 

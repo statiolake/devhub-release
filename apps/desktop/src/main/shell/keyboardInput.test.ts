@@ -132,8 +132,6 @@ function host(zoomActs = true) {
 		setAgentManaged: record("setAgentManaged"),
 		cyclePaneFocus: record("cyclePaneFocus"),
 		toggleTerminal: record("toggleTerminal"),
-		terminalNeedsAgent: record("terminalNeedsAgent"),
-		terminalNeedsAgentView: record("terminalNeedsAgentView"),
 		switchSideTab: record("switchSideTab"),
 		showSideTab: record("showSideTab"),
 		showPage: record("showPage"),

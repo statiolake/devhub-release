@@ -1,7 +1,7 @@
 /**
  * DevHub forks the orchestrator's session itself for each delivery
  * (`[orchestrator] fork_deliveries`, `docs/orchestrator.md`, "Forked
- * deliveries").
+ * turns").
  *
  * The router rule asked the orchestrator to hand each delivery to a
  * background fork subagent (the Agent tool's `subagent_type: "fork"`) and
@@ -56,6 +56,8 @@ import {
 import {
 	isState,
 	isHumanInput,
+	isScreening,
+	picturesOf,
 	subjectOf,
 	type OrchestratorEvent,
 } from "./events.js";
@@ -167,11 +169,6 @@ export function forkSubject(events: readonly OrchestratorEvent[]): {
 					key: `%${String(only.task.id)}`,
 					label: `%${String(only.task.id)} の依頼の対応`,
 				};
-			case "human.instruction":
-				return {
-					key: `%${String(only.task.id)}`,
-					label: `%${String(only.task.id)} の指示の対応`,
-				};
 			case "human.manage_agent":
 				return {
 					key: `agent=${shortAgent(only.agent.id)}`,
@@ -204,8 +201,8 @@ function shortAgent(id: string): string {
 }
 
 /**
- * What a delivery is about, for one-fork-per-subject: its tasks (`task N`,
- * a task's `task.obsolete` included), its agents and items with no task,
+ * What a delivery is about, for one-fork-per-subject: its tasks (`task N`),
+ * its agents and items with no task,
  * the gates a `gate.check` names as one subject, and the plan review
  * as its own (`plan review`): it holds nothing back.
  */
@@ -228,7 +225,7 @@ export function forkSubjects(
 }
 
 /**
- * A delivery of one state line (`task.needs_handling` of a task, …): its
+ * A delivery of one state line (`gate.check`, `agent.untasked` of an agent): its
  * type and subject — what a newer line of the same state replaces while it
  * waits. Anything else (the person's words, a notice): undefined.
  */
@@ -264,6 +261,15 @@ export function forkMessage(
 /** Whether a delivery goes to the gate checker, not a fork (`gate_checker`). */
 export function isGateCheck(purpose: string | undefined): boolean {
 	return purpose === "gate_checker";
+}
+
+/**
+ * Whether a delivery is a short fresh session of its own (the gate
+ * checker), not a fork of the router: it waits for no router session, and
+ * its end tells the router nothing.
+ */
+export function isFreshSession(purpose: string | undefined): boolean {
+	return isGateCheck(purpose);
 }
 
 /**
@@ -367,6 +373,11 @@ export interface ForkPorts {
 		readonly label: string;
 		readonly text: string;
 		/**
+		 * The person's pictures the delivery carries (`picturesOf`), sent as
+		 * the first message's image blocks. Empty: none.
+		 */
+		readonly pictures: readonly string[];
+		/**
 		 * The purpose it runs on (`deliveryPurpose`): absent, a fork on the
 		 * router's own model; `gate_checker`, a fresh gate-check session on
 		 * that purpose's first usable profile (`[orchestrator.purposes]`).
@@ -397,22 +408,14 @@ export interface ForkPorts {
 	 * fork that could not start).
 	 */
 	readonly needsSession?: (orchestratorId: string) => void;
-	/**
-	 * What a delivery's subjects stand as now, as one string (`fingerprint`),
-	 * taken when its fork starts and again when its turn ends: equal, and
-	 * nothing the fork did — nor the person meanwhile — moved them.
-	 */
-	readonly fingerprint?: (events: readonly OrchestratorEvent[]) => string;
-	/**
-	 * A handler's pass ended and its subjects' fingerprint did not move
-	 * (nothing run, queued or asked): the service runs the ladder (a
-	 * retry goes to a fresh handler, never into the same session).
-	 */
-	readonly passEnded?: (events: readonly OrchestratorEvent[]) => void;
 	/** The person, or a command, dropped a delivery: logged as `dropped`, `person`. */
 	readonly droppedByPerson?: (events: readonly OrchestratorEvent[]) => void;
-	/** The fork's last message, once its turn ended; refused: it failed. */
-	readonly finished: (forkId: string) => Promise<string | undefined>;
+	/**
+	 * The fork's turn on its delivery, as its conversation says it
+	 * (`forkTurnOf`): not over yet, or over with its last words; refused: it
+	 * failed.
+	 */
+	readonly finished: (forkId: string) => Promise<ForkTurn>;
 	/** Close the fork's row (its turn is over and its summary taken). */
 	readonly close: (forkId: string) => void;
 	/**
@@ -420,8 +423,15 @@ export interface ForkPorts {
 	 * or the last line it wrote. Absent: not said.
 	 */
 	readonly activity?: (forkId: string) => Promise<string | undefined>;
-	/** Queue `text` for the router itself, as today's delivery does. */
-	readonly deliver: (agentId: string, text: string) => void;
+	/**
+	 * Queue `text` for the router itself, as today's delivery does, with the
+	 * person's pictures as its image blocks.
+	 */
+	readonly deliver: (
+		agentId: string,
+		text: string,
+		pictures?: readonly string[],
+	) => void;
 	/** A failed fork's delivery went to the router itself: it handles these now. */
 	readonly routed?: (events: readonly OrchestratorEvent[]) => void;
 	readonly now?: () => number;
@@ -476,11 +486,81 @@ function isNoRouterSession(failure: unknown): boolean {
 /** How many inits in a row DevHub asks for before it stops waiting on one. */
 export const SESSION_INIT_TRIES = 2;
 
+/**
+ * How long what waits for a router's init turn is held at most when that
+ * turn is never seen to end (too short to be seen): then it is tried again.
+ */
+export const INIT_WAIT_MS = 3 * 60_000;
+
+/** A router's init turn, sent and not seen over (`ForkPool`). */
+interface InitTurn {
+	/** When the init was sent. */
+	readonly at: number;
+	/** Seen at it: at work, or its init still queued for it. */
+	seenWorking: boolean;
+}
+
 /** A fork's agent as a projection shows it. */
 export interface ForkAgentNow {
 	readonly id: string;
 	readonly status: string;
+	/** A message to it waits to be sent (its first, while it starts). */
+	readonly sending?: boolean;
 }
+
+/**
+ * A fork's turn on its delivery, as its conversation says it: not over
+ * (nothing ended since its last message — it has not run it yet, or is at
+ * it), or over, with its last words after that message (undefined: none).
+ */
+export interface ForkTurn {
+	readonly over: boolean;
+	/** Its last words after its message so far (undefined: none). */
+	readonly text: string | undefined;
+}
+
+/**
+ * The fork's turn from its transcript (`ForkTurn`): over once a turn ended
+ * after its last top-level message (words, or a command line such as
+ * `/make-progress …`) — the delivery, or what was added to it — and its words are the assistant's text after that message only, never
+ * the router's conversation it was forked from.
+ */
+export function forkTurnOf(entries: readonly TranscriptEntry[]): ForkTurn {
+	// Its message: words, or — `/make-progress …` — the command line the
+	// CLI records it as. A session's past carries no turn's end (those are
+	// the live stream's), so one after it is this fork's own.
+	const asked = entries.findLastIndex(
+		(entry) =>
+			(entry.kind === "user" || entry.kind === "command") &&
+			entry.parent === null,
+	);
+	if (asked < 0) return { over: false, text: undefined };
+	const after = entries.slice(asked + 1);
+	const last = after.findLast(
+		(entry) =>
+			entry.kind === "assistant" &&
+			entry.parent === null &&
+			entry.blocks.some((block) => block.kind === "text"),
+	);
+	return {
+		over: after.some((entry) => entry.kind === "turn-end"),
+		text:
+			last?.kind === "assistant"
+				? last.blocks
+						.flatMap((block) => (block.kind === "text" ? [block.markdown] : []))
+						.join("\n")
+				: undefined,
+	};
+}
+
+/**
+ * How long a fork may sit idle with nothing queued and no turn over in its
+ * conversation (`ForkTurn`) before it is taken as broken: its delivery is
+ * held for the person, then goes to the router, and it is a DevHub bug.
+ */
+export const FORK_TURN_WAIT_MS = 5 * 60_000;
+/** The most often an idle fork's conversation is read for its turn's end. */
+export const FORK_TURN_EVERY_MS = 2_000;
 
 /** How long a fork that broke holds its delivery for the person before the router gets it. */
 export const FAILED_HOLD_MS = 5 * 60_000;
@@ -514,10 +594,13 @@ interface Running extends Waiting {
 	worked: boolean;
 	/** Its summary is being read. */
 	reading: boolean;
+	/**
+	 * Idle with nothing queued, its conversation read and no turn over
+	 * since its message (`ForkTurn`): since when, and when last read.
+	 */
+	idle?: { readonly since: number; readAt: number };
 	activity: string | undefined;
 	activityAt: number | undefined;
-	/** Its subjects as they stood when it started (`ForkPorts.fingerprint`). */
-	fingerprint: string | undefined;
 	/** The follow-up it was sent, once: what it said first. */
 	/** Added to its delivery while it was starting: sent once it has. */
 	later?: string[];
@@ -586,7 +669,15 @@ export class ForkPool {
 	 * until their turn on the init ends (`seenWorking`), with how many inits
 	 * were asked in a row.
 	 */
-	readonly #sessionless = new Map<string, { seenWorking: boolean }>();
+	readonly #sessionless = new Map<string, InitTurn>();
+	/**
+	 * Each router's init sent and its turn not seen over (`initSent`, and
+	 * the ones a refusal asked for): a fork refused for want of a session
+	 * meanwhile waits for that turn instead of asking for another init
+	 * (F2: `devhub.init` was sent twice, at the start and again for the
+	 * first fork).
+	 */
+	readonly #inits = new Map<string, InitTurn>();
 	/** Inits asked in a row per router, none of which made a session yet. */
 	readonly #initTries = new Map<string, number>();
 	readonly #running: Running[] = [];
@@ -814,9 +905,9 @@ export class ForkPool {
 			return "its task is 処理中 (an agent of it at work, or the person talking to it): it goes once they stop";
 		if (blocked.some((subjects) => overlaps(subjects, next.subjects)))
 			return "a delivery about the same subject is ahead of it";
-		// A gate check forks nothing: it waits for no router session.
+		// A gate check or a screening forks nothing: it waits for no router session.
 		if (
-			!isGateCheck(next.purpose) &&
+			!isFreshSession(next.purpose) &&
 			this.#sessionless.has(next.orchestratorId)
 		)
 			return "the main leader has no session to fork yet: its init goes first";
@@ -845,7 +936,6 @@ export class ForkPool {
 			reading: false,
 			activity: undefined,
 			activityAt: undefined,
-			fingerprint: this.ports.fingerprint?.(waiting.delivery.events),
 		};
 		this.#running.push(running);
 		const text = isGateCheck(waiting.purpose)
@@ -856,6 +946,9 @@ export class ForkPool {
 				orchestratorId: waiting.orchestratorId,
 				label: waiting.label,
 				text,
+				pictures: isGateCheck(waiting.purpose)
+					? []
+					: picturesOf(waiting.delivery.events),
 				...(waiting.purpose === undefined ? {} : { purpose: waiting.purpose }),
 				context: deliveryContext(waiting.key, waiting.delivery.events),
 			})
@@ -904,15 +997,26 @@ export class ForkPool {
 		this.#drop(running);
 		const id = running.orchestratorId;
 		if (!this.#sessionless.has(id)) {
-			const tries = (this.#initTries.get(id) ?? 0) + 1;
-			if (tries > SESSION_INIT_TRIES || this.ports.needsSession === undefined)
-				return false;
-			this.#initTries.set(id, tries);
-			this.#sessionless.set(id, { seenWorking: false });
-			this.ports.log?.(
-				`[devhub] the orchestrator has no session to fork yet: init goes to it first, and ${running.label} waits for it`,
-			);
-			this.ports.needsSession(id);
+			const sent = this.#inits.get(id);
+			if (sent !== undefined) {
+				// Its init is on its way already: that turn makes the session.
+				this.#sessionless.set(id, sent);
+				this.ports.log?.(
+					`[devhub] the orchestrator has no session to fork yet: its init is on its way, and ${running.label} waits for it`,
+				);
+			} else {
+				const tries = (this.#initTries.get(id) ?? 0) + 1;
+				if (tries > SESSION_INIT_TRIES || this.ports.needsSession === undefined)
+					return false;
+				this.#initTries.set(id, tries);
+				const turn: InitTurn = { at: this.#now(), seenWorking: false };
+				this.#sessionless.set(id, turn);
+				this.#inits.set(id, turn);
+				this.ports.log?.(
+					`[devhub] the orchestrator has no session to fork yet: init goes to it first, and ${running.label} waits for it`,
+				);
+				this.ports.needsSession(id);
+			}
 		}
 		this.#putBack(running);
 		this.ports.changed?.();
@@ -968,7 +1072,7 @@ export class ForkPool {
 	 * The orchestrator is restarted (再起動 or クリーン再起動): every handler
 	 * at work is closed and its delivery goes back to its place in the queue,
 	 * as one refused for want of a session is (`#awaitSession`) — not a
-	 * failure, no ladder (`passEnded` is not asked), nothing sent to the
+	 * failure, nothing sent to the
 	 * router — to be handled again from the restarted orchestrator. One whose
 	 * summary is being read has finished, and is left to. How many went back.
 	 */
@@ -994,8 +1098,21 @@ export class ForkPool {
 	retarget(orchestratorId: string): void {
 		for (const [at, one] of this.#queue.entries())
 			this.#queue[at] = { ...one, orchestratorId };
+		// What waited for another router's session waits for this one's
+		// now (F23: held for ever on a router that had gone).
+		for (const id of [...this.#sessionless.keys()])
+			if (id !== orchestratorId) this.#sessionless.delete(id);
 		this.pump();
 		this.ports.changed?.();
+	}
+
+	/**
+	 * `devhub.init` was sent to router `orchestratorId` (its start): a fork
+	 * refused for want of a session waits for that turn rather than asking
+	 * for another init.
+	 */
+	initSent(orchestratorId: string): void {
+		this.#inits.set(orchestratorId, { at: this.#now(), seenWorking: false });
 	}
 
 	/**
@@ -1140,12 +1257,36 @@ export class ForkPool {
 		// A router asked for its init: its turn on it over, the session is
 		// made — what waited for it may start (tried again; refused again,
 		// another init, up to `SESSION_INIT_TRIES`).
-		for (const [id, waiting] of [...this.#sessionless]) {
-			const status = byId.get(id)?.status;
-			if (status === "working" || status === "background")
-				waiting.seenWorking = true;
-			else if (waiting.seenWorking && status === "idle")
-				this.#sessionless.delete(id);
+		// Level-triggered on what is seen now: at it (working, or its init
+		// still queued), then idle with nothing queued is its turn over; one
+		// never seen at it is let go after `INIT_WAIT_MS`, logged, so what
+		// waits is tried again rather than held for ever (F23).
+		const now = this.#now();
+		for (const id of new Set([
+			...this.#inits.keys(),
+			...this.#sessionless.keys(),
+		])) {
+			const turn = (this.#sessionless.get(id) ?? this.#inits.get(id))!;
+			const agent = byId.get(id);
+			const status = agent?.status;
+			if (
+				status === "working" ||
+				status === "background" ||
+				status === "waiting" ||
+				agent?.sending === true
+			) {
+				turn.seenWorking = true;
+				continue;
+			}
+			const over = turn.seenWorking && status === "idle";
+			const late = now - turn.at >= INIT_WAIT_MS;
+			if (!over && !late) continue;
+			if (!over)
+				this.ports.log?.(
+					`[devhub] orchestrator ${id}: its init turn was ${agent === undefined ? "lost (the agent is gone)" : "never seen to end"}: what waited for it is tried again`,
+				);
+			this.#inits.delete(id);
+			this.#sessionless.delete(id);
 		}
 		const router =
 			this.#pendingFor === undefined ? undefined : byId.get(this.#pendingFor);
@@ -1168,10 +1309,24 @@ export class ForkPool {
 				agent.status === "waiting"
 			) {
 				running.worked = true;
+				delete running.idle;
 				this.#readActivity(running);
 				continue;
 			}
-			if (agent.status === "idle" && running.worked) this.#finish(running);
+			// Idle after its turn (seen at work), or with nothing left to send
+			// it: its conversation says whether its turn on the delivery ended
+			// (`#finish`). Idle and not sending alone is not it: right after
+			// its message is typed the CLI is still idle before it starts — a
+			// fork closed there summarised nothing (「(要約なし)」), and a
+			// screening was sent again for ever. A turn too short to be seen
+			// working is still over by its conversation (F7).
+			if (
+				agent.status === "idle" &&
+				(running.worked || agent.sending !== true) &&
+				(running.idle === undefined ||
+					now - running.idle.readAt >= FORK_TURN_EVERY_MS)
+			)
+				this.#finish(running);
 		}
 		this.pump();
 	}
@@ -1198,12 +1353,26 @@ export class ForkPool {
 		);
 	}
 
-	#finish(running: Running): void {
+	/** Its turn read (`ForkTurn`): closed once over — or now, `force`d (`endStalled`). */
+	#finish(running: Running, force = false): void {
 		const id = running.id!;
 		running.reading = true;
 		this.ports.finished(id).then(
-			(text) => {
-				this.#passEnded(running);
+			(turn) => {
+				if (!turn.over && !force) {
+					running.reading = false;
+					const now = this.#now();
+					running.idle ??= { since: now, readAt: now };
+					running.idle.readAt = now;
+					if (now - running.idle.since >= FORK_TURN_WAIT_MS)
+						this.#fail(
+							running,
+							`idle for ${String(Math.round(FORK_TURN_WAIT_MS / 60_000))} min with nothing queued, and no turn on its delivery ended in its conversation`,
+							false,
+						);
+					return;
+				}
+				const text = turn.text;
 				this.#drop(running);
 				this.ports.close(id);
 				const line = summaryLine(running.subject, text);
@@ -1213,8 +1382,12 @@ export class ForkPool {
 					endedAt: this.#now(),
 					outcome: { kind: "done", summary: line },
 				});
-				// A gate check's answers are on the gates: the router is not told.
-				if (isGateCheck(running.purpose)) {
+				// A gate check's answers are on the gates, a screening's on its
+				// escalation: the router is not told.
+				if (
+					isFreshSession(running.purpose) ||
+					running.delivery.events.every(isScreening)
+				) {
 					this.pump();
 					this.ports.changed?.();
 					return;
@@ -1234,19 +1407,6 @@ export class ForkPool {
 				);
 			},
 		);
-	}
-
-	/**
-	 * Its turn ended with its subjects as they stood when it started —
-	 * nothing the fork, nor the person, moved: the ladder (`passEnded`).
-	 */
-	#passEnded(running: Running): void {
-		if (
-			running.fingerprint === undefined ||
-			this.ports.fingerprint?.(running.delivery.events) !== running.fingerprint
-		)
-			return;
-		this.ports.passEnded?.(running.delivery.events);
 	}
 
 	/**
@@ -1305,8 +1465,15 @@ export class ForkPool {
 			`[devhub] the orchestrator itself is sent what fork ${ended.key} (${ended.label}) did not finish`,
 		);
 		this.flushSummaries(ended.orchestratorId);
-		for (const text of ended.delivery.texts)
-			this.ports.deliver(ended.orchestratorId, text);
+		// The person's pictures go with the first message: its words name them.
+		const pictures = picturesOf(ended.delivery.events);
+		ended.delivery.texts.forEach((text, index) => {
+			this.ports.deliver(
+				ended.orchestratorId,
+				text,
+				index === 0 ? pictures : [],
+			);
+		});
 		this.ports.routed?.(ended.delivery.events);
 		this.ports.changed?.();
 	}
@@ -1333,8 +1500,7 @@ export class ForkPool {
 	/**
 	 * DevHub ends a handler's pass that sat waiting on its own background
 	 * work (`backgroundWait.ts`): as if its turn had ended — its last message
-	 * is its summary, its row closed, its slot freed, and the ladder when
-	 * nothing moved (`passEnded`). Whether one was running.
+	 * is its summary, its row closed, its slot freed. Whether one was running.
 	 */
 	endStalled(agentId: string): boolean {
 		const running = this.#running.find((one) => one.id === agentId);
@@ -1342,7 +1508,7 @@ export class ForkPool {
 		this.ports.log?.(
 			`[devhub] orchestrator fork ${agentId} (${running.label}) waited on its background work after DevHub's nudge: its pass is ended`,
 		);
-		this.#finish(running);
+		this.#finish(running, true);
 		return true;
 	}
 
@@ -1467,8 +1633,8 @@ export function subjectTasks(subjects: ReadonlySet<string>): readonly number[] {
 
 /**
  * Whether a line queued at `queuedAt` was handled by a handler while it
- * waited, so starting it would do the work twice: a task's state
- * (`task.needs_handling`, …) after a handler acted on that task (nudged
+ * waited, so starting it would do the work twice: the loop's ask for a
+ * task's member (`task.notice`) after a handler acted on that task (nudged
  * its agent, replanned it), or the person's answer after a handler
  * answered, withdrew or edited that escalation. `handledAt` is when a
  * handler last acted on a subject (`task 7`, `escalation 5`).
@@ -1482,7 +1648,7 @@ export function handledWhileQueued(
 		(handledAt(key) ?? Number.NEGATIVE_INFINITY) > queuedAt;
 	if (event.type === "human.answered")
 		return since(`escalation ${String(event.escalationId)}`);
-	if (isState(event) && event.subject.kind === "task")
-		return since(`task ${String(event.subject.task.id)}`);
+	if (event.type === "task.notice")
+		return since(`task ${String(event.task.id)}`);
 	return false;
 }

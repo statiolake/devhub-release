@@ -98,7 +98,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "retired_orchestrator_delivery":
       return "orchestrator.delivery is gone: delivery is always a fork of the leader's session now (it shares the leader's context, charter and kind). Delete the key; orchestrator.model and orchestrator.effort are what the forks run on.";
     case "retired_orchestrator_handler":
-      return "orchestrator.purposes.handler is gone: every handler is a fork of the leader, on orchestrator.model and orchestrator.effort. Delete the key (move its model there if you want it).";
+      return "orchestrator.purposes.handler and orchestrator.purposes.screener are gone: every leader turn — the screening of a member's escalation included — is a fork of the leader, on orchestrator.model and orchestrator.effort. Delete the key (move its model there if you want it).";
     case "retired_orchestrator_review":
       return "orchestrator.review is gone: every fork returns its summary to the main leader, and nothing reviews it. Delete the key.";
     case "invalid_orchestrator_purpose":
@@ -134,7 +134,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_mac_option_is_meta":
       return 'Option is Meta in DevHub\'s terminals with `true`, the left Option only with `"left"`, or never with `false`.';
     case "invalid_language_server":
-      return "`[editor.language_servers.<name>]`: the name is letters, digits, `.`, `_` and `-`; `command` is the program and its arguments, `languages` at least one Monaco language id, and `root_markers` file names.";
+      return "`[editor.language_servers.<name>]`: the name is letters, digits, `.`, `_` and `-`; `command` is the program and its arguments (with `package`, a mason-registry package name, it may be left out, and `version` is the package's version without spaces), `languages` at least one language id, `root_markers` file names or globs of one name (no `/`), `root_required` needs `root_markers`, and `disable` names each LSP feature once (`semanticTokens`, `inlayHint`, `codeLens`, `documentHighlight`, …).";
     case "invalid_extension":
       return '`[extensions."owner/repo"]` is named for its GitHub repository; `version` is a release tag without spaces; each `secrets` entry is a slot and the name of a secret in DevHub\'s store (lower case letters, digits, `.`, `_`, `-`); `hosts` names each host with the capabilities granted there.';
     case "invalid_voice_model":

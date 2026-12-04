@@ -131,8 +131,8 @@ describe("the child list", () => {
 			"workspaceTerminal",
 			"agents",
 			"conversations",
-			"toasts",
 			"picker",
+			"toasts",
 			"tooltip",
 		]);
 	});
@@ -214,8 +214,8 @@ describe("the child list", () => {
 				"workspaceTerminal",
 				"agents",
 				"conversations",
-				"toasts",
 				"picker",
+				"toasts",
 				"tooltip",
 			]);
 			for (const kind of ["toasts", "picker", "tooltip"] as const) {
@@ -227,7 +227,7 @@ describe("the child list", () => {
 		}
 	});
 
-	it("keeps the z-order picker > toasts > editors > shell in every arrangement", () => {
+	it("keeps the z-order toasts > picker > editors > shell in every arrangement", () => {
 		const arrangements: readonly LayoutInput[] = [
 			input(),
 			input({ picker: true, toasts: { width: 300, height: 80 } }),
@@ -246,8 +246,8 @@ describe("the child list", () => {
 				side: 5,
 				browserPage: 5,
 				editor: 5,
-				toasts: 6,
-				picker: 7,
+				picker: 6,
+				toasts: 7,
 				tooltip: 8,
 			} as const;
 			expect(order[0]).toBe("shell");
@@ -453,7 +453,7 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		);
 		const conversations = child(children, "conversations");
 		expect(children.indexOf(conversations)).toBe(
-			children.indexOf(child(children, "toasts")) - 1,
+			children.indexOf(child(children, "picker")) - 1,
 		);
 	});
 
@@ -473,14 +473,14 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		expect(kindsAt.slice(-5)).toEqual([
 			"agents",
 			"conversations",
-			"toasts",
 			"picker",
+			"toasts",
 			"tooltip",
 		]);
 		expect(kindsAt.filter((kind) => kind === "agents")).toHaveLength(1);
 	});
 
-	it("goes over the floating Sidebar while a popup is open, and under it otherwise", () => {
+	it("stays under the floating Sidebar while a popup is open, over the rest of the content", () => {
 		const floating = (popups?: readonly ("agents" | "conversations")[]) =>
 			windowLayout(
 				input({
@@ -495,8 +495,15 @@ describe("a GUI Agent's conversation, in a view of its own", () => {
 		const closed = floating();
 		expect(closed.indexOf("sidebar")).toBeGreaterThan(closed.indexOf("agents"));
 		const open = floating(["agents"]);
-		expect(open.indexOf("agents")).toBeGreaterThan(open.indexOf("sidebar"));
-		expect(open.indexOf("agents")).toBeLessThan(open.indexOf("toasts"));
+		// The Sidebar's hover card is over a board popover…
+		expect(open.indexOf("sidebar")).toBeGreaterThan(open.indexOf("agents"));
+		// …and the lifted page still over every other view of the content:
+		// only the Sidebar is between it and the layers.
+		expect(
+			open.slice(open.indexOf("agents") + 1, open.indexOf("picker")),
+		).toEqual(["sidebar"]);
+		// Both under the layers.
+		expect(open.indexOf("sidebar")).toBeLessThan(open.indexOf("picker"));
 	});
 
 	it("says the board's width as its stylesheet does: its share (72% by default), never under 380, always 320 left for the conversation", () => {
@@ -792,8 +799,8 @@ describe("where a tooltip goes", () => {
 			"workspaceTerminal",
 			"agents",
 			"conversations",
-			"toasts",
 			"picker",
+			"toasts",
 			"tooltip",
 		]);
 	});
@@ -1494,8 +1501,8 @@ describe("the Orchestrator's Terminal tab", () => {
 		);
 		expect(terminalPage(open, "/b")).toEqual(terminalPage(closed, "/b"));
 		expect(open.map((one) => one.identity.kind).slice(-3)).toEqual([
-			"toasts",
 			"picker",
+			"toasts",
 			"tooltip",
 		]);
 	});

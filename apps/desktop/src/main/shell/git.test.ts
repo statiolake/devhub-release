@@ -38,8 +38,10 @@ import {
 	remoteForRepository,
 	worktreeForBranch,
 	parseWorktrees,
+	readAhead,
 	readRepository,
 	runGit,
+	unlockWorktree,
 	type GitCommand,
 } from "./git.js";
 
@@ -582,8 +584,18 @@ describe("git worktree list", () => {
 				].join("\n"),
 			),
 		).toEqual([
-			{ path: "/projects/widget", branch: "main", unborn: false },
-			{ path: "/projects/widget_detached", branch: undefined, unborn: false },
+			{
+				path: "/projects/widget",
+				branch: "main",
+				unborn: false,
+				locked: false,
+			},
+			{
+				path: "/projects/widget_detached",
+				branch: undefined,
+				unborn: false,
+				locked: false,
+			},
 		]);
 	});
 
@@ -599,7 +611,9 @@ describe("git worktree list", () => {
 					"",
 				].join("\n"),
 			),
-		).toEqual([{ path: "/projects/fresh", branch: "main", unborn: true }]);
+		).toEqual([
+			{ path: "/projects/fresh", branch: "main", unborn: true, locked: false },
+		]);
 	});
 });
 
@@ -1361,7 +1375,11 @@ describe("the environment git runs in", () => {
 	it("puts the machine and command in a failed fetch's question, as git_fetch_failed", async () => {
 		const { runtime, seen } = host((request) =>
 			request.argv[1] === "remote"
-				? ok("https://github.com/someone/devhub.git\n")
+				? ok(
+						request.argv[2] === "get-url"
+							? "https://github.com/someone/devhub.git\n"
+							: "origin\n",
+					)
 				: refused(`${NO_USERNAME}\n`),
 		);
 		const failure = await fetchOriginFirst(
@@ -1375,5 +1393,92 @@ describe("the environment git runs in", () => {
 		});
 		// Every git of the fetch ran in the host's environment.
 		for (const request of seen) expect(request.env?.["HOME"]).toBe("/home/u");
+	});
+});
+
+/**
+ * "Not a repository" and "nothing to compare" are quiet answers; git that
+ * cannot run in the repository is a failure, and is never read as one of
+ * them (`ask`).
+ */
+describe("a quiet answer is not a swallowed failure", () => {
+	const broken: GitCommand = { ...command, git: "/nonexistent/git" };
+
+	async function cloneWithOrigin(): Promise<string> {
+		const clone = join(parent, "clone");
+		await runGit(command, ["clone", "-q", repository, clone]);
+		return clone;
+	}
+
+	it("counts what is ahead of the upstream, and is level at 0", async () => {
+		const clone = await cloneWithOrigin();
+		expect(await readAhead(command, clone, "main")).toBe(0);
+		await runGit(command, ["commit", "--allow-empty", "-m", "two"], {
+			cwd: clone,
+		});
+		expect(await readAhead(command, clone, "main")).toBe(1);
+	});
+
+	it("answers nothing for no upstream, a gone upstream, a detached HEAD and a plain folder", async () => {
+		expect(await readAhead(command, repository, "main")).toBeUndefined();
+		const clone = await cloneWithOrigin();
+		// The upstream's branch deleted with its pull request: tracked, not there.
+		await runGit(command, ["update-ref", "-d", "refs/remotes/origin/main"], {
+			cwd: clone,
+		});
+		expect(await readAhead(command, clone, "main")).toBeUndefined();
+		expect(await readAhead(command, repository, "HEAD")).toBeUndefined();
+		expect(await readAhead(command, repository, undefined)).toBeUndefined();
+		// A branch with no commit yet lists nothing.
+		expect(await readAhead(command, repository, "unborn")).toBeUndefined();
+		const plain = join(parent, "plain");
+		await mkdir(plain);
+		expect(await readAhead(command, plain, "main")).toBeUndefined();
+	});
+
+	it("throws when git cannot run, instead of reading it as no upstream", async () => {
+		await expect(readAhead(broken, repository, "main")).rejects.toThrow();
+		await expect(readRepository(broken, repository)).rejects.toThrow();
+	});
+
+	it("reads a repository with no remotes and no origin HEAD as having none", async () => {
+		const facts = await readRepository(command, repository);
+		expect(facts?.remote).toBeUndefined();
+		expect(facts?.defaultBranch).toBeUndefined();
+		const clone = await readRepository(command, await cloneWithOrigin());
+		expect(clone?.defaultBranch).toBe("main");
+	});
+
+	it("throws for a repository git refuses to read, not 'no origin'", async () => {
+		await writeFile(join(repository, ".git", "config"), "[core\nbroken");
+		await expect(readRepository(command, repository)).rejects.toThrow(
+			NamedFailure,
+		);
+	});
+
+	it("unlocks a locked worktree, and leaves an unlocked or missing one alone", async () => {
+		const other = join(parent, "other");
+		await runGit(command, ["worktree", "add", "-q", "-b", "other", other], {
+			cwd: repository,
+		});
+		await unlockWorktree(command, repository, other);
+		await runGit(command, ["worktree", "lock", other], { cwd: repository });
+		expect(
+			parseWorktrees(
+				await runGit(command, ["worktree", "list", "--porcelain"], {
+					cwd: repository,
+				}),
+			).find((one) => one.path === other)?.locked,
+		).toBe(true);
+		await unlockWorktree(command, repository, other);
+		expect(
+			parseWorktrees(
+				await runGit(command, ["worktree", "list", "--porcelain"], {
+					cwd: repository,
+				}),
+			).find((one) => one.path === other)?.locked,
+		).toBe(false);
+		await unlockWorktree(command, repository, join(parent, "never-made"));
+		await expect(unlockWorktree(broken, repository, other)).rejects.toThrow();
 	});
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  middleSplit,
   parseRevision,
   reviewEntries,
   viewedState,
@@ -116,5 +117,24 @@ describe("the incremental review's pieces", () => {
     expect(() => parseRevision("a..b")).toThrow(/range/u);
     expect(() => parseRevision("--cached")).toThrow(/not a revision/u);
     expect(() => parseRevision("")).toThrow(/name a revision/u);
+  });
+});
+
+describe("middleSplit", () => {
+  it("keeps a path's base name whole and gives way in its folders", () => {
+    expect(middleSplit("src/deep/dir/test_calc.py")).toEqual({
+      head: "src/deep/dir/",
+      tail: "test_calc.py",
+    });
+    expect(middleSplit("src/main")).toEqual({ head: "src/", tail: "main" });
+  });
+
+  it("keeps a name's extension and the characters before it", () => {
+    expect(middleSplit("test_calc.py")).toEqual({
+      head: "test_",
+      tail: "calc.py",
+    });
+    expect(middleSplit("calc.py")).toEqual({ head: "", tail: "calc.py" });
+    expect(middleSplit("Makefile")).toEqual({ head: "Make", tail: "file" });
   });
 });

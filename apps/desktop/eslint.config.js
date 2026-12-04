@@ -46,11 +46,13 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    // The app harness (test/harness/*.mjs), the load harness and the app
-    // tests on it, and the extension hosts' Electron test (a main process,
-    // no page): Node drivers.
+    // The app harness (test/harness/*.mjs), the fake GitHub it is pointed
+    // at, the load harness and the app tests on it, and the extension hosts'
+    // Electron test (a main process, no page): Node drivers.
     files: [
       "test/harness/**/*.mjs",
+      "test/fakeGitHub/**/*.mjs",
+      "test/sim/**/*.mjs",
       "test/perf/**/*.mjs",
       "test/app/**/*.mjs",
       "test/extensionHost/**/*.mjs",
@@ -64,6 +66,7 @@ export default tseslint.config(
       "test/browser/**/*.mjs",
       "test/editor/**/*.mjs",
       "test/settings/**/*.mjs",
+      "test/titleBar/**/*.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },

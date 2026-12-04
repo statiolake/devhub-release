@@ -152,6 +152,22 @@ export function spokenFailure(error: unknown): AppError | undefined {
 }
 
 /**
+ * A failure as one line of text for a page that shows it in place: a failure
+ * main worded (`spokenFailure`) as its title and detail, never as the wire it
+ * crossed IPC in, and anything else as its own message.
+ */
+export function failureWords(error: unknown): string {
+  const spoken = spokenFailure(error);
+  if (spoken !== undefined)
+    return spoken.detail === undefined ||
+      spoken.detail === null ||
+      spoken.detail === ""
+      ? spoken.summary
+      : `${spoken.summary} ${spoken.detail}`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
  * The root handler.
  *
  * Nothing in the App Shell catches its own errors to explain them. A render

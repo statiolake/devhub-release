@@ -1,12 +1,13 @@
 /**
- * Where the time from an action to its first frame goes, stage by stage, for
- * the stability suite's startup scenario (`test/stability/startup.mjs`).
+ * Where main's startup time goes, stage by stage.
  *
  * Off unless DevHub was started with `DEVHUB_STARTUP_TRACE=1`, and then each
- * stage is one line on stderr — `[startup-trace] <epoch ms> <label>` — which
- * the harness reads from the app's log and lines up with the pages'
- * `performance` marks (`shell/startupMarks.ts`) on the same clock. Off, a
- * call is one comparison.
+ * stage is one line on stderr — `[startup-trace] <epoch ms> <label>` — on the
+ * same clock as the pages' `performance` marks (`shell/startupMarks.ts`). The
+ * load harness (`test/perf/load.mjs`) starts DevHub with it on and reports the
+ * stages from its log, in ms from the first; by hand, start DevHub through
+ * `test/harness/app.mjs` with the variable and read the lines from its log.
+ * Off, a call is one comparison.
  */
 
 const enabled = process.env.DEVHUB_STARTUP_TRACE === "1";

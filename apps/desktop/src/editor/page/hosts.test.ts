@@ -93,6 +93,8 @@ class FakeHost {
   readonly log: string[] = [];
   readonly requests: LspRequest[] = [];
   readonly cancelled: number[] = [];
+  /** The inline completion events it was told (CP1). */
+  readonly inline: unknown[] = [];
   answer: (request: LspRequest) => JsonValue | Promise<JsonValue> = () => null;
 
   constructor(
@@ -111,6 +113,7 @@ class FakeHost {
       return this.answer(request);
     });
     this.rpc.on("lsp/cancel", ({ token }) => this.cancelled.push(token));
+    this.rpc.on("lsp/inline", (event) => this.inline.push(event));
     this.rpc.on("doc/open", (open) => {
       expect(this.docs.has(open.doc)).toBe(false);
       this.docs.set(open.doc, { open, text: open.text, version: open.version });
@@ -572,6 +575,43 @@ describe("features", () => {
     ).toThrow("gone does not serve");
   });
 
+  it("joins every server's ghost text, each item naming its server, and tells an item's events to its host (CP1)", async () => {
+    const { hosts, toolchain, ui } = await two();
+    toolchain.provide("/w/1.rs", "rust-analyzer", ["inlineCompletion"]);
+    ui.provide("/w/1.rs", "copilot", ["inlineCompletion"]);
+    await settle();
+    toolchain.answer = () => ({ items: [{ insertText: "a", source: 1 }] });
+    ui.answer = () => ({ items: [{ insertText: "b", source: 2 }] });
+    const answer = await hosts.request(1, "inlineCompletion", {
+      pos: { lineNumber: 1, column: 1 },
+      invoked: false,
+      tabSize: 4,
+      insertSpaces: true,
+    }).settled;
+    expect(answer.items.map((one) => [one.insertText, one.server])).toEqual([
+      ["a", "rust-analyzer"],
+      ["b", "copilot"],
+    ]);
+    hosts.inlineEvent(1, "copilot", {
+      kind: "partiallyAccepted",
+      item: 2,
+      acceptedLength: 1,
+    });
+    // A server that no longer serves the buffer: nobody to tell.
+    hosts.inlineEvent(1, "gone", { kind: "shown", item: 3 });
+    await settle();
+    expect(ui.inline).toEqual([
+      {
+        doc: ui.id("/w/1.rs"),
+        server: "copilot",
+        kind: "partiallyAccepted",
+        item: 2,
+        acceptedLength: 1,
+      },
+    ]);
+    expect(toolchain.inline).toEqual([]);
+  });
+
   it("fails only when every server does, and cancels each", async () => {
     const { hosts, toolchain, ui } = await two();
     toolchain.answer = () => {
@@ -645,11 +685,36 @@ describe("features", () => {
     await settle();
     const status = hosts.status("rust");
     expect(status.servers?.label).toBe("rust-analyzer, clippy-ls: failed");
-    expect(status.servers?.failed).toBe(true);
+    expect(status.servers?.tone).toBe("warning");
     expect(status.servers?.detail).toContain(
       "clippy-ls (failed, in the machine+toolchain host of this Workspace): not found",
     );
     expect(hosts.status("python").servers).toBeUndefined();
+  });
+
+  it("says a part's word on its server beside its name, in its tone (CP2)", async () => {
+    const { hosts, attach } = setup();
+    attach("ui", [
+      {
+        name: "copilot",
+        languages: ["*"],
+        state: "running",
+        status: {
+          text: "Not signed in",
+          tone: "error",
+          detail: "You are not signed into GitHub.",
+          serving: false,
+        },
+      },
+    ]);
+    attach(["machine", "toolchain"], [rust()]);
+    await settle();
+    const status = hosts.status("rust");
+    expect(status.servers?.label).toBe("rust-analyzer, copilot: Not signed in");
+    expect(status.servers?.tone).toBe("error");
+    expect(status.servers?.detail).toContain(
+      "  Not signed in: You are not signed into GitHub.",
+    );
   });
 });
 

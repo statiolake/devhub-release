@@ -89,7 +89,13 @@ export interface TreeEditor {
 export const DEFAULT_WIDTH = 240;
 export const MIN_WIDTH = 120;
 /** The windows keep at least this much of the page. */
-export const MIN_EDITOR_WIDTH = 200;
+export const MIN_EDITOR_WIDTH = 320;
+/**
+ * Each window of the tab page keeps at least this much (some 25 columns):
+ * narrower, its lines wrap every few characters. The tree gives way first —
+ * it narrows, then folds away — so the windows keep it.
+ */
+export const MIN_WINDOW_WIDTH = 200;
 
 /** What the pane draws. */
 export interface TreeView {
@@ -114,6 +120,8 @@ export class FileTree {
   private openNow: boolean;
   private widthNow: number;
   private pageWidth = Number.POSITIVE_INFINITY;
+  /** Windows in the tab page now: each wants `MIN_WINDOW_WIDTH`. */
+  private windowsNow = 1;
   private focusedNow = false;
   private filteringNow = false;
   private viewNow: TreeView | undefined;
@@ -160,10 +168,18 @@ export class FileTree {
   }
 
   /** The pane's width in a page `pageWidth` wide: 0 while closed. */
-  paneWidth(pageWidth: number): number {
+  paneWidth(pageWidth: number, windows = this.windowsNow): number {
     if (!this.openNow) return 0;
-    const most = Math.max(MIN_WIDTH, pageWidth - MIN_EDITOR_WIDTH);
-    return Math.min(most, Math.max(MIN_WIDTH, this.widthNow));
+    const need = Math.max(MIN_EDITOR_WIDTH, MIN_WINDOW_WIDTH * windows);
+    // Too narrow to have both: the windows keep the page, the pane folds
+    // away (it is still open, and shows again when there is room).
+    if (pageWidth - MIN_WIDTH < need) return 0;
+    return Math.min(pageWidth - need, Math.max(MIN_WIDTH, this.widthNow));
+  }
+
+  /** Whether the pane is open but folded away for want of room. */
+  get folded(): boolean {
+    return this.openNow && this.paneWidth(this.pageWidth) === 0;
   }
 
   /** Make `directory` the root (listed now when the tree is open, else when it opens). */
@@ -178,9 +194,10 @@ export class FileTree {
   }
 
   /** The page's width (its layout, `page/main.tsx`). */
-  setPageWidth(width: number): void {
-    if (width === this.pageWidth) return;
+  setPageWidth(width: number, windows = 1): void {
+    if (width === this.pageWidth && windows === this.windowsNow) return;
     this.pageWidth = width;
+    this.windowsNow = windows;
     this.changed();
   }
 
@@ -188,6 +205,7 @@ export class FileTree {
 
   /** `<C-b>` from the editor: open the tree, or give it the keys when it is open. */
   fromEditor(): void {
+    if (this.folded) return;
     if (!this.openNow) {
       this.openNow = true;
       this.ensureRoot();
@@ -199,7 +217,7 @@ export class FileTree {
 
   /** `CTRL-W h` at the windows' left edge: the keys to the tree when it is open. */
   takeFocus(): boolean {
-    if (!this.openNow) return false;
+    if (!this.openNow || this.folded) return false;
     this.focus();
     return true;
   }

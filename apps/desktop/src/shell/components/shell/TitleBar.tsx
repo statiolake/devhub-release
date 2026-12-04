@@ -61,8 +61,11 @@
  * It starts off at every launch.
  */
 
+import { displayKeys } from "../../../model/keyNotation";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useShellPage } from "../../ShellPageContext";
 import type { AppIntent } from "../../../ipc/appShell";
+import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -166,8 +169,69 @@ function ChevronMark({
  * (`main/shell/historyKeys.ts`), answered over DevHub's own pages; over an
  * editor those keys are VS Code's, and so is its Back and Forward.
  */
-export const BACK_TITLE = "Back (Cmd+[)";
-export const FORWARD_TITLE = "Forward (Cmd+])";
+export const BACK_TITLE = displayKeys("Back (Cmd+[)");
+export const FORWARD_TITLE = displayKeys("Forward (Cmd+])");
+
+/**
+ * The window's name, in the room the controls leave. Cut with an ellipsis when
+ * it does not fit, and then the whole of it is the element's `title` (a
+ * tooltip) — the text itself stays whole in the page for a screen reader.
+ */
+function TitleName({ text }: { readonly text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  // What identifies the window — the Workspace and DevHub, the last two
+  // segments — is never the part that is cut; the element before it is.
+  const { head, tail } = splitTitle(text);
+  useLayoutEffect(() => {
+    const element = headRef.current ?? ref.current;
+    if (element === null) return;
+    const measure = () => {
+      setCut(element.scrollWidth > element.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (ref.current !== null) observer.observe(ref.current);
+    return () => {
+      observer.disconnect();
+    };
+  }, [text]);
+  return (
+    <div
+      ref={ref}
+      className="title-bar-name"
+      title={text === "" ? undefined : text}
+      {...(cut ? { "data-cut": "" } : {})}
+    >
+      {head === "" ? null : (
+        <span ref={headRef} className="title-bar-name-head">
+          {head}
+        </span>
+      )}
+      <span className="title-bar-name-tail">{tail}</span>
+    </div>
+  );
+}
+
+/**
+ * `{element} — {workspace} — DevHub` as the part that gives way and the part
+ * that stays (`shellWindowTitle`): the last two segments are the tail, so an
+ * element with a ` — ` of its own is still all head.
+ */
+export function splitTitle(text: string): {
+  readonly head: string;
+  readonly tail: string;
+} {
+  const parts = text.split(TITLE_SEPARATOR);
+  if (parts.length < 3) return { head: "", tail: text };
+  return {
+    head: parts.slice(0, -2).join(TITLE_SEPARATOR),
+    tail: `${TITLE_SEPARATOR}${parts.slice(-2).join(TITLE_SEPARATOR)}`,
+  };
+}
 
 export function TitleBar({
   sidebarCollapsed,
@@ -190,7 +254,7 @@ export function TitleBar({
           className="title-bar-button"
           aria-label="Toggle Sidebar"
           aria-pressed={!sidebarCollapsed}
-          title="Toggle Sidebar (Cmd+Q B)"
+          title={displayKeys("Toggle Sidebar (Cmd+Q B)")}
           onClick={() => {
             onDispatch({ type: "toggle_sidebar" });
           }}
@@ -223,12 +287,12 @@ export function TitleBar({
         </button>
       </div>
       {/*
-        Centred in the window rather than in the room left over, which is what
-        macOS does: the leading and trailing insets are the same token, so what
-        is between them is centred on the window's middle whatever is in it.
-        Inert to the pointer, so the band under it stays a drag handle.
+        In the room between the two ends, cut with an ellipsis there: a long
+        title (an Agent's running command) never reaches a control or the
+        lights. Inert to the pointer, so the band under it stays a drag handle,
+        until it is cut and its full text is a tooltip.
       */}
-      <div className="title-bar-name">{windowTitle}</div>
+      <TitleName text={windowTitle} />
       <div className="title-bar-trailing">
         <button
           type="button"
@@ -257,8 +321,8 @@ export function TitleBar({
           disabled={!sideAvailable}
           title={
             sideAvailable
-              ? "Toggle Right Area: terminal and browser (Cmd+Q V)"
-              : "The right area (terminal and browser) is beside an Agent"
+              ? displayKeys("Toggle Right Area: terminal and browser (Cmd+Q V)")
+              : "The right area is shown or hidden beside an Agent; a Workspace's own view always shows its pages"
           }
           onClick={() => {
             onDispatch({ type: "side_area_shown", shown: !sideShown });

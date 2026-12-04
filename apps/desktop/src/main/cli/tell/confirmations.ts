@@ -1,7 +1,7 @@
 /**
  * Pending confirmations: a risky command an agent asked for, held instead
  * of run, until the same agent says `devhub --tell sure <id>`
- * (`docs/orchestrator.md`, "Gates: a second look").
+ * (`docs/orchestrator.md`, "Gates").
  *
  * Generic: a registry of operations by a random id, each with the agent it
  * was given to. In memory only — a restart clears it — and an agent's ids

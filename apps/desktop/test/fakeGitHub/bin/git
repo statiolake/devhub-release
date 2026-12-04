@@ -1,0 +1,14 @@
+#!/bin/bash
+# A `git` in front of the real one for the isolated DevHub: `git remote get-url
+# NAME` prints the remote's configured URL as written. The scratch HOME's
+# gitconfig routes https://github.com/<owner>/<repo>.git to a local bare
+# repository with url.<bare>.insteadOf, which get-url would otherwise show, and
+# DevHub reads the GitHub repository off that URL.
+real=${FAKE_GITHUB_REAL_GIT:-/usr/bin/git}
+args=("$@")
+for i in "${!args[@]}"; do
+  if [ "${args[$i]}" = remote ] && [ "${args[$((i + 1))]}" = get-url ]; then
+    exec "$real" "${args[@]:0:$i}" config "remote.${args[-1]}.url"
+  fi
+done
+exec "$real" "$@"

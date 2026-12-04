@@ -26,9 +26,8 @@ function extension(
 ): BrokerExtension {
 	return {
 		repository,
-		manifest: { parts } as unknown as ExtensionManifest,
+		manifest: { parts, version: "0.3.0" } as unknown as ExtensionManifest,
 		tag: "v1",
-		bundled: false,
 		approved,
 		grants: [],
 		directory: "/mac/dir",
@@ -41,11 +40,19 @@ const part = (id: string, command: string[]) =>
 	({
 		main: "p.js",
 		capabilities: [],
-		servers: [{ id, command, languages: ["pahcer"] }],
+		servers: [
+			{
+				id,
+				command,
+				languages: ["pahcer"],
+				initializationOptions: {},
+				settings: {},
+			},
+		],
 	}) as unknown as NonNullable<ExtensionManifest["parts"]["toolchain"]>;
 
 describe("the servers a host runs", () => {
-	it("are the settings' for a toolchain host alone", () => {
+	it("are the settings' for a toolchain host alone, a package's resolved by the packages", async () => {
 		const editor = {
 			options: {},
 			languageServers: {
@@ -53,22 +60,178 @@ describe("the servers a host runs", () => {
 					command: ["rust-analyzer"],
 					languages: ["rust"],
 					rootMarkers: ["Cargo.toml"],
-					settings: { a: 1 },
+					rootRequired: false,
+					disable: [],
+					initOptions: {},
+				},
+				lua: {
+					command: [],
+					package: "lua-language-server",
+					languages: ["lua"],
+					rootMarkers: [],
+					rootRequired: false,
+					disable: [],
 					initOptions: {},
 				},
 			},
 		} as never;
-		expect(languageServersWire(editor, ["machine"])).toEqual([]);
-		expect(languageServersWire(editor, ["toolchain"])).toEqual([
+		const place = { where: " on box" } as never;
+		const asked: string[] = [];
+		const packages = {
+			serverWire: (name: string, server: { package: string }) => {
+				asked.push(`${name}:${server.package}`);
+				return Promise.resolve({
+					name,
+					source: { kind: "settings" as const },
+					command: ["/home/x/.devhub-server/language-servers/abc/bin/lua"],
+					languages: ["lua"],
+					rootMarkers: [],
+					rootRequired: false,
+					disable: [],
+					settings: {},
+					initOptions: {},
+				});
+			},
+		};
+		expect(
+			await languageServersWire(editor, ["machine"], place, packages),
+		).toEqual([]);
+		expect(asked).toEqual([]);
+		expect(
+			await languageServersWire(editor, ["toolchain"], place, packages),
+		).toEqual([
 			{
 				name: "ra",
 				source: { kind: "settings" },
 				command: ["rust-analyzer"],
 				languages: ["rust"],
 				rootMarkers: ["Cargo.toml"],
-				settings: { a: 1 },
+				rootRequired: false,
+				disable: [],
+				// The settings tree's alone (decision 24): no defaults of its own.
+				settings: {},
 				initOptions: {},
 			},
+			{
+				name: "lua",
+				source: { kind: "settings" },
+				command: ["/home/x/.devhub-server/language-servers/abc/bin/lua"],
+				languages: ["lua"],
+				rootMarkers: [],
+				rootRequired: false,
+				disable: [],
+				settings: {},
+				initOptions: {},
+			},
+		]);
+		expect(asked).toEqual(["lua:lua-language-server"]);
+	});
+
+	it("resolve a part's server's package as a settings server's, the part its source (decision 23)", async () => {
+		const asked: unknown[] = [];
+		const said: string[] = [];
+		const source = {
+			config: () => ({
+				extensions: [
+					extension(
+						"o/python",
+						{
+							toolchain: {
+								main: "p.js",
+								capabilities: [],
+								servers: [
+									{
+										id: "ruff",
+										package: "ruff",
+										version: "0.17.6",
+										command: ["ruff", "server", "--config=${root}/ruff.toml"],
+										languages: ["python"],
+										initOptionsSection: "ruff",
+										initializationOptions: { editor: "${devhub.version}" },
+										settings: { ruff: { nullable: null } },
+									},
+								],
+							},
+						} as unknown as ExtensionManifest["parts"],
+						{ toolchain: [] },
+					),
+				],
+			}),
+			deliver: () => Promise.resolve("/ext"),
+		};
+		const packages = {
+			serverWire: (
+				name: string,
+				server: unknown,
+				_place: unknown,
+				from: unknown,
+			) => {
+				asked.push({ name, server, from });
+				return Promise.resolve({
+					name,
+					source: from as never,
+					command: ["/delivered/ruff", "server"],
+					languages: ["python"],
+					rootMarkers: [],
+					rootRequired: false,
+					disable: [],
+					settings: {},
+					initOptions: {},
+					initOptionsSection: "ruff",
+				});
+			},
+		};
+		const servers = await partServersWire(
+			source,
+			["toolchain"],
+			container,
+			"/Users/me/w",
+			new Set(),
+			"9.9.9",
+			(line) => said.push(line),
+			packages,
+		);
+		expect(servers).toEqual([
+			expect.objectContaining({
+				name: "ruff",
+				source: { kind: "part", extension: "o/python" },
+				command: ["/delivered/ruff", "server"],
+				// The manifest's own options, filled, reach the wire (CP2's).
+				initOptions: { editor: "9.9.9" },
+				settings: { ruff: { nullable: null } },
+			}),
+		]);
+		expect(asked).toEqual([
+			{
+				name: "ruff",
+				server: {
+					command: ["ruff", "server", "--config=/workspaces/w/ruff.toml"],
+					package: "ruff",
+					version: "0.17.6",
+					languages: ["python"],
+					rootMarkers: [],
+					rootRequired: false,
+					disable: [],
+					initOptions: {},
+					initOptionsSection: "ruff",
+				},
+				from: { kind: "part", extension: "o/python" },
+			},
+		]);
+		// No packages to install with: not run, and said.
+		expect(
+			await partServersWire(
+				source,
+				["toolchain"],
+				container,
+				"/Users/me/w",
+				new Set(),
+				"9.9.9",
+				(line) => said.push(line),
+			),
+		).toEqual([]);
+		expect(said).toEqual([
+			"the server ruff of o/python is not run in box: it names the package ruff, and no package can be installed here",
 		]);
 	});
 
@@ -114,6 +277,7 @@ describe("the servers a host runs", () => {
 			container,
 			"/Users/me/w",
 			new Set(["ra"]),
+			"9.9.9",
 			(line) => said.push(line),
 		);
 		expect(servers).toEqual([
@@ -126,6 +290,8 @@ describe("the servers a host runs", () => {
 				],
 				languages: ["pahcer"],
 				rootMarkers: [],
+				rootRequired: false,
+				disable: [],
 				settings: {},
 				initOptions: {},
 			},
@@ -137,13 +303,21 @@ describe("the servers a host runs", () => {
 		]);
 	});
 
-	it("are a ui part's for the UI host: approved or bundled, ${root} and a taken name refused, said (LS14)", async () => {
+	it("are a ui part's for the UI host: approved, ${root} and a taken name refused, said (LS14)", async () => {
 		const said: string[] = [];
 		const ui = (id: string, command: string[]) =>
 			({
 				main: "ui.js",
 				capabilities: [],
-				servers: [{ id, command, languages: ["*"] }],
+				servers: [
+					{
+						id,
+						command,
+						languages: ["*"],
+						initializationOptions: {},
+						settings: {},
+					},
+				],
 			}) as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>;
 		let asked = 0;
 		const servers = await uiServersWire(
@@ -179,6 +353,7 @@ describe("the servers a host runs", () => {
 					environment: {},
 				});
 			},
+			"9.9.9",
 			(line) => said.push(line),
 		);
 		expect(servers.map((one) => [one.name, one.command])).toEqual([
@@ -188,6 +363,57 @@ describe("the servers a host runs", () => {
 		expect(said).toEqual([
 			"the server rooted of o/rooted is not run: a ui part's server serves every Workspace, so ${root} names nothing",
 			"the server ghost of o/again is not run: another server is named ghost",
+		]);
+	});
+	it("carry a part's initializationOptions and settings, DevHub's and the extension's versions filled (CP2)", async () => {
+		const servers = await uiServersWire(
+			[
+				extension(
+					"o/copilot",
+					{
+						ui: {
+							main: "ui.js",
+							capabilities: [],
+							servers: [
+								{
+									id: "copilot",
+									command: ["${node}", "${extension}/server/ls.js"],
+									languages: ["*"],
+									initializationOptions: {
+										editorInfo: {
+											name: "DevHub",
+											version: "${devhub.version}",
+										},
+										editorPluginInfo: {
+											name: "copilot.devhub",
+											version: "v${extension.version}",
+										},
+										list: ["${devhub.version}", 1, true, null],
+									},
+									settings: { http: { proxy: "" } },
+								},
+							],
+						} as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>,
+					},
+					{ ui: ["host.exec"] },
+				),
+			],
+			() =>
+				Promise.resolve({ kind: "resolved", path: "/node", environment: {} }),
+			"9.9.9",
+			() => {
+				throw new Error("nothing to say");
+			},
+		);
+		expect(servers.map((one) => [one.initOptions, one.settings])).toEqual([
+			[
+				{
+					editorInfo: { name: "DevHub", version: "9.9.9" },
+					editorPluginInfo: { name: "copilot.devhub", version: "v0.3.0" },
+					list: ["9.9.9", 1, true, null],
+				},
+				{ http: { proxy: "" } },
+			],
 		]);
 	});
 });

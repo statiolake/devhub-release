@@ -169,7 +169,8 @@ describe("<Tab> and the ghost text", () => {
       .is("\tx\n|x");
     inline.text = "shown now";
     v.keys(".").is("\tx\n|\tx");
-    expect(inline.done).toEqual([]);
+    // Not accepted; the replay's <Esc> leaves insert mode, which dismisses it (CP1).
+    expect(inline.done).toEqual(["dismiss"]);
   });
 
   it("types a tab in a macro: fed keys see none shown", () => {
@@ -180,7 +181,7 @@ describe("<Tab> and the ghost text", () => {
     }).keys("qqI<Tab><Esc>jq");
     inline.text = "shown now";
     v.keys("@q").is("\tx\n|\tx");
-    expect(inline.done).toEqual([]);
+    expect(inline.done).toEqual(["dismiss"]);
   });
 });
 

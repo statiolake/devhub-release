@@ -7,8 +7,7 @@
  * version that asks for more than was approved asks again.
  *
  * What is approved is each part's `effectiveCapabilities` (a `ui` part's
- * server counts as `host.exec`), the set the broker checks. A bundled
- * extension is never asked (XT2: DevHub pins it).
+ * server counts as `host.exec`), the set the broker checks.
  */
 
 import type { QuickPickRequestWire } from "../../ipc/contract.js";

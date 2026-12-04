@@ -199,6 +199,15 @@ export interface TrustReviewEntryWire {
 export interface TrustReviewWire {
 	readonly batchId: string;
 	readonly entries: readonly TrustReviewEntryWire[];
+	/** This computer's name, for the rows that are on it (`localMachineLabel`). */
+	readonly hostname?: string;
+}
+
+/** What this computer is called wherever trust names a machine: one spelling. */
+export function localMachineLabel(hostname: string | undefined): string {
+	return hostname === undefined || hostname === ""
+		? "This computer"
+		: `This computer (${hostname})`;
 }
 
 /**

@@ -129,7 +129,13 @@ describe("validateManifest", () => {
 			placement: "side",
 		});
 		expect(manifest.parts.toolchain?.servers).toEqual([
-			{ id: "rust-analyzer", command: ["rust-analyzer"], languages: ["rust"] },
+			{
+				id: "rust-analyzer",
+				command: ["rust-analyzer"],
+				languages: ["rust"],
+				initializationOptions: {},
+				settings: {},
+			},
 		]);
 		expect(manifest.parts.toolchain?.node?.worker).toBe(true);
 	});
@@ -382,6 +388,32 @@ describe("validateManifest", () => {
 			`parts.machine.servers: server "ra" is declared by the ui part too`,
 		],
 		[
+			"a server's options naming an unknown variable",
+			(m) =>
+				(m.parts.ui.servers = [
+					{
+						id: "copilot",
+						command: ["copilot"],
+						languages: ["*"],
+						initializationOptions: { editorInfo: { version: "${version}" } },
+					},
+				]),
+			"parts.ui.servers[0].initializationOptions.editorInfo.version: names ${version}; only ${devhub.version} and ${extension.version} are known",
+		],
+		[
+			"a server's settings not an object",
+			(m) =>
+				(m.parts.ui.servers = [
+					{
+						id: "copilot",
+						command: ["copilot"],
+						languages: ["*"],
+						settings: [],
+					},
+				]),
+			"parts.ui.servers[0].settings: must be an object",
+		],
+		[
 			"host.fs with nothing declared",
 			(m) => m.parts.ui.capabilities.push("host.fs"),
 			`parts.ui.host.fs: "host.fs" reaches only what is declared here, and nothing is`,
@@ -607,5 +639,91 @@ describe("the API as messages", () => {
 				expect(answered.has(name as never), name).toBe(true);
 			}
 		}
+	});
+});
+
+describe("file kinds and when", () => {
+	const kinds = {
+		openapi: {
+			glob: ["**/*.yaml", "**/*.json"],
+			keys: ["openapi", "swagger"],
+		},
+		dockerfile: { glob: ["**/Dockerfile"] },
+	};
+
+	it("takes files, and a when on the page and on a palette entry", () => {
+		const manifest = valid({
+			...docker(),
+			files: kinds,
+			page: {
+				title: "Docker",
+				icon: "container",
+				when: { workspaceHas: "dockerfile" },
+			},
+			command: {
+				palette: [
+					{
+						id: "open",
+						title: "Docker: Show Containers",
+						when: { workspaceHas: "openapi" },
+					},
+				],
+			},
+		});
+		expect(manifest.files).toEqual(kinds);
+		expect(manifest.page?.when).toEqual({ workspaceHas: "dockerfile" });
+		expect(manifest.command?.palette[0]?.when).toEqual({
+			workspaceHas: "openapi",
+		});
+	});
+
+	it("has no kinds and no when when the manifest names none", () => {
+		const manifest = valid(docker());
+		expect(manifest.files).toEqual({});
+		expect(manifest.page?.when).toBeUndefined();
+	});
+
+	it("refuses a when naming a kind not declared, or another predicate", () => {
+		expect(
+			refusals((m) => {
+				m.page.when = { workspaceHas: "openapi" };
+			}),
+		).toEqual([
+			'page.when.workspaceHas: names the file kind "openapi", and files declares no such kind',
+		]);
+		expect(
+			refusals((m) => {
+				m.files = kinds;
+				m.command.palette[0].when = { activeFile: "openapi" };
+			}),
+		).toEqual([
+			"command.palette[0].when.activeFile: is not a key here (workspaceHas)",
+			"command.palette[0].when.workspaceHas: must be a non-empty string",
+		]);
+	});
+
+	it("refuses a kind's bad globs and keys, and says them once", () => {
+		expect(
+			refusals((m) => {
+				m.files = {
+					"1bad": { glob: ["*.x"] },
+					abs: { glob: ["/etc/*.yaml", "../x/*.json"] },
+					none: { glob: [] },
+					keyed: { glob: ["*.yaml"], keys: ["open api", "a:b"] },
+					stray: { glob: ["*.yaml"], regex: "^openapi" },
+				};
+				m.page.when = { workspaceHas: "none" };
+			}),
+		).toEqual([
+			"files.1bad: must be named by an id",
+			"files.abs.glob[0]: must be relative to the Workspace's folder, without `..`",
+			"files.abs.glob[1]: must be relative to the Workspace's folder, without `..`",
+			"files.abs.glob: must name at least one glob",
+			"files.none.glob: must name at least one glob",
+			"files.keyed.keys[0]: must be a plain key: no spaces, quotes, `:` or brackets",
+			"files.keyed.keys[1]: must be a plain key: no spaces, quotes, `:` or brackets",
+			"files.keyed.keys: must name at least one key, or be left out",
+			"files.stray.regex: is not a key here (glob, keys)",
+		]);
 	});
 });

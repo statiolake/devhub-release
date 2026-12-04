@@ -3,7 +3,8 @@
 DevHub is one window with several web contents in it. This is what owns what.
 
 A Workspace's editor area is its terminal page; its files are edited in the
-Editor, the right area's エディタ tab beside an Agent (`docs/editor.md`). It
+Editor, the right area's エディタ tab — one of the Workspace's pages, beside
+an Agent or in the Workspace's own view (`docs/editor.md`). It
 used to be a VS Code workbench laid into the window as a view; that went with
 VS Code (`docs/without-vscode.md`), and the Neovim DevHub drew over the
 terminal's panes after it is gone too.
@@ -107,11 +108,11 @@ role.)
 | the Sidebar           | `sidebar.html`       | the leading column: workspaces and their agents, the rail, the row menu, the drag-reorder, the resize handle               | the projection, the appearance, the agent profiles, the repository status, its own rectangle, `menuCommand`, `openModal`, `closeWorkspace`, `openLink`, `previewLayout`, `focusSurface`, `showContextMenu`, `showTooltip`, `hideTooltip`, `releaseTooltip`                              |
 | the Agents            | `agents.html`        | every running terminal Agent's pane, all mounted, the selected one not hidden, and the Orchestrator's board                | the projection, the appearance, the repository status, the agent actions, the terminal transport, the conversation transport (`conversation`), `openModal`, `openLink`, `writeClipboard`                                                                                                |
 | the Conversations     | `conversations.html` | every running GUI Agent's conversation, the same way, in the Agents' rectangle (right of the board for a GUI Orchestrator) | as the Agents (the same preload)                                                                                                                                                                                                                                                               |
-| a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area beside an Agent: a terminal surface | the projection, the appearance, the terminal transport, `openLink`, `writeClipboard` |
+| a terminal            | `pane.html`          | a Workspace's terminal, as its editor area or in the right area (beside an Agent, or as the Workspace's view): a terminal surface | the projection, the appearance, the terminal transport, `openLink`, `writeClipboard` |
 | a right area          | `side.html`          | a Workspace's right area: the tab strip (ターミナル, ブラウザ), its browser's tabs and toolbar, what the browser says, the empty states ([browser.md](browser.md)) | what it draws (`getSide`, `onSide`), `act` (every thing the person does in it), `reportChromeHeight`, `onFocusAddress` |
 | the notices           | `toasts.html`        | what the application has to say, over whatever is on screen, and the notice center                                         | `nativeError`, `appCondition`, `actionStarted`, `menuCommand`, `noticeSettings`, `reportListening`, `reportNoticeRetired`, `reportToastsSize`, `retryApp`, `openSettings`, `focusSurface`                                                                                                      |
 | the tooltip           | `tooltip.html`       | one box with a row's facts in it, over whatever is on screen; its GitHub pages are links                                   | `tooltipText` in; `tooltipSize`, `tooltipPointer`, `openLink` (GitHub pages only) and `writeClipboard` (a row's paths) out. **Nothing else** — in particular not the anchor or the side, which are the owner's.                                                                         |
-| the questions         | `picker.html`        | every sheet DevHub stops on, over every view                                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
+| the questions         | `picker.html`        | every sheet DevHub stops on, over every view but the notices                                                               | `modalsChanged` **(only here)**, the projection, the appearance (for the monospace family alone), the agent profiles and actions, a folder's earlier Agent sessions and their previews, every way of opening a Workspace, the two ends of a reviewed message, the worktree close, `closeModal` |
 | Settings              | `settings.html`      | its own window                                                                                                             | `SETTINGS_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                          |
 | Task Manager          | `task-manager.html`  | its own window: what each Workspace and Agent costs (           [task-manager.md](task-manager.md))                        | `TASK_MANAGER_CHANNELS` in full, plus the failure contract every page has                                                                                                                                                                                                                      |
 | Token Manager         | `token-manager.html` | its own window: who used how many tokens ([token-manager.md](token-manager.md))                        | `TOKEN_USAGE_CHANNELS` and `TOKEN_MANAGER_CHANNELS`, plus the failure contract every page has                                                                                                                                                                                                                      |
@@ -212,8 +213,9 @@ no z-index inside a page can lift it over another view laid over that page.
 So every popup says it is open (`usePopup` / `<PopupOpen />` in
 `shell/popups.ts`), the page tells main when the first opens and the last
 closes (`popupOpen`, by who sent it — `main/shell/popupPages.ts`), and main
-moves that page's view to just under the layers, above the floating Sidebar
-(`LayoutState.popups`). While lifted, the page draws nothing where another
+moves that page's view to just under the floating Sidebar and the layers
+(`LayoutState.popups`): the person reached for the Sidebar, so it stays over
+the popup, which is seen again as the Sidebar folds away. While lifted, the page draws nothing where another
 view is laid over it (`data-laid-over`, `agentsPage.css`), so that view
 still shows where the popup is not; a click there is the page's, and closes
 the popup as a click outside does. A reload of the page ends it. A native
@@ -648,12 +650,15 @@ drawn there; two of them are now plain "focus that view" calls in main, and
 `dismiss_alert` (with `show_notifications`) is delivered to the page that has
 the notices.
 
-## The right area: the Workspace's terminal and browser, beside an Agent
+## The right area: the Workspace's pages
 
 Beside a full Agent there is one more pane, **the right area**
-(`model/sideArea.ts`): two tabs, drawn like the Orchestrator screen's —
-**ターミナル**, the Workspace's terminal, and **ブラウザ**, the Workspace's
-browser ([browser.md](browser.md)).
+(`model/sideArea.ts`): tabs, drawn like the Orchestrator screen's —
+**ターミナル**, the Workspace's terminal, **ブラウザ**, the Workspace's
+browser ([browser.md](browser.md)), エディタ, レビュー and extensions' pages.
+They are **the Workspace's pages**, the same pages wherever they are shown:
+beside one of its Agents, or filling the Workspace's own view (the
+Workspace selected full). Nothing needs an Agent to show one.
 
 **The terminal is the Workspace's one terminal**: its `ws-` tmux session,
 the editor's — the same page the
@@ -673,10 +678,18 @@ Agent, an Agent asking the person in the browser). It makes nothing: the
 terminal and the browser are what they were.
 
 **Where.** Right of a full Agent, taking its share of the content width
-(`terminalPlacement`, `placeSide`); never with the workbench alone, never in
-a split (its left half is already the terminal), never on the Orchestrator
-row (its right half is the orchestrator's conversation) — the button is
-disabled there, and `Cmd+Q V` says so (`terminal_needs_agent_view`). The
+(`terminalPlacement`, `placeSide`), or the whole content area in the
+Workspace's own view (no seam); never in a split, never on the Orchestrator
+row (its right half is the orchestrator's conversation). The title bar's
+button is the switch beside an Agent only: the Workspace's view always
+shows its pages. **Where a page goes** when its Workspace's pages are not
+on screen is one rule, `routePage` (`main/shell/pageRoute.ts`), which every
+way of showing one asks (`AppController.showWorkspacePage`: a file opened
+by `devhub <file>` or `--wait`, a link, the レビュー tab, an extension's
+`editor.open` with `reveal`, the chords below): where they are on screen
+already; else beside the Agent whose open it is, when it is the
+Workspace's; else beside the Workspace's paired Agent; else in the
+Workspace's own view. Never refused for want of an Agent. The
 divider between the Agent and the area is the seam no view covers, drawn on
 the window's own page from `terminalSeam`; dragging it previews
 (`previewLayout({ terminalShare })`) and commits `resize_side_area`.
@@ -689,10 +702,13 @@ Workspace whose area has been shown, kept like a terminal's view.
 
 **Its tab is per Workspace** (`side_tab` on the Workspace's record).
 `Cmd+Q Cmd+V` (`switch_side_tab`) goes between the two, showing the area
-if it is hidden; the strip's arrows do the same inside it. Each tab has a
+if it is hidden (where `routePage` says, so in an Agent-less Workspace's
+own view too); in the Workspace's view or a split, `Cmd+Q V` shows the
+pages on the tab they were left on, as there is nothing to hide; the strip's arrows do the same inside it. Each tab has a
 command that shows the area if it is hidden and switches to the tab, and
 never hides: `show_terminal`, `show_browser` (palette only, bindable),
-`show_review` (`Cmd+Q Cmd+R`), `show_editor` (`Cmd+Q Cmd+E`), and an
+`show_review` (`Cmd+Q Cmd+R`), `show_editor` (`Cmd+Q Cmd+E`, and `Cmd+Q E`,
+`focus_editor`, the same), and an
 extension's page `show_page:<owner/repo>`. Hiding is the one toggle of the
 whole area, `toggle_side_area`, as `toggle_sidebar` is the Sidebar's; there
 is no toggle per tab, so pages added by extensions need none. `Cmd+Q Cmd+J`
@@ -1148,7 +1164,8 @@ window, and nothing is set there.
 
 One main process and one renderer per page (Settings and the Task Manager
 exist only while they are open, a terminal pane once per terminal, and an
-Editor page once per Workspace whose エディタ tab was shown).
+Editor page for each of the three Workspaces whose エディタ was shown most
+recently, `docs/editor.md` "Pages kept").
 
 Time to the first editor, measured on an isolated instance from the process's
 own start to the first editor's `did-finish-load`, six runs each, before

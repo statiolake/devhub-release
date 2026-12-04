@@ -65,6 +65,8 @@ const api: EditorBridge = {
 	cancelShell: (id) => {
 		ipcRenderer.send(CHANNELS.cancelShell, id);
 	},
+	openEditorLink: (url) =>
+		ipcRenderer.invoke(CHANNELS.openEditorLink, url) as Promise<void>,
 	openContainerTerminal: () =>
 		ipcRenderer.invoke(
 			CHANNELS.openContainerTerminal,
@@ -159,8 +161,8 @@ const api: EditorBridge = {
 			},
 		);
 	},
-	editorFlushed: () => {
-		ipcRenderer.send(CHANNELS.editorFlushed);
+	editorFlushed: (views) => {
+		ipcRenderer.send(CHANNELS.editorFlushed, views);
 	},
 	listEditorDirectory: (path) =>
 		ipcRenderer.invoke(

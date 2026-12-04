@@ -13,6 +13,7 @@
  * to fix — so an unbind is written as an empty string rather than as an absence.
  */
 
+import { displayKeys } from "../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import {
   cleanup,
@@ -80,7 +81,7 @@ describe("the keyboard screen", () => {
     // `g` moved to `next_tab`, so the tab picker has nothing left and says so.
     await open({ g: "next_tab" });
     await screen.findByText("Next sidebar row");
-    expect(recorder("Next sidebar row")).toHaveTextContent("⌘N");
+    expect(recorder("Next sidebar row")).toHaveTextContent(displayKeys("⌘N"));
     expect(recorder("Next sidebar row")).toHaveTextContent("g");
     expect(recorder("Go to workspace or Agent…")).toHaveTextContent("Unbound");
   });

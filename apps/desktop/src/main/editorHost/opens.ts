@@ -73,6 +73,15 @@ export class EditorOpens {
 		return markers;
 	}
 
+	/**
+	 * The page was discarded to be made again when its Workspace is shown
+	 * (`main/shell/editorPages.ts`): opens are held for it again, and its
+	 * waits go on — the page made again follows them (`take`).
+	 */
+	pageRetired(workspaceId: string): void {
+		this.listening.delete(workspaceId);
+	}
+
 	/** The page went: it hears nothing more, and every marker it held is to be removed. */
 	pageGone(workspaceId: string): readonly string[] {
 		this.listening.delete(workspaceId);

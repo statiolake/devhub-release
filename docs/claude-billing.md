@@ -157,7 +157,10 @@ seconds while `api_switch` is on, and a changed answer redraws.
 
 - **A window at its switch point**, from the usage reader (`get_usage`: the
   5-hour window at 100%, the weekly at `api_switch_weekly_percent`, with its
-  reset; `main/shell/usageReaders.ts`, `windowsAtSwitch`). An idle
+  reset; `main/shell/usageReaders.ts`, `windowsAtSwitch`). Only the
+  account's own windows count, each when the plan has it — a plan without
+  a 5-hour limit (Ultra) goes by its week alone; a per-model week (_7-day
+  Opus_) full stops only that model, and is shown, not switched on. An idle
   Claude Agent on this Mac is moved to the SDK before its next turn, and new
   Claude sessions start on it.
 - **A limit stop**, the CLI's word that a turn was cut short at the limit

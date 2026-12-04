@@ -75,13 +75,7 @@ export interface EngineProcess {
 export type EngineLauncher = () => EngineProcess;
 
 /** The engine's entry, from the app's root, as the process host's is (`processHost/client.ts`). */
-export const ENGINE_ENTRY = join(
-	APP_ROOT,
-	"out",
-	"main",
-	"agentEngine",
-	"entry.js",
-);
+export const ENGINE_ENTRY = join(APP_ROOT, "out", "bundle", "agentEngine.js");
 
 /** The conversation engine as an Electron utility process. */
 export function electronEngineLauncher(): EngineProcess {

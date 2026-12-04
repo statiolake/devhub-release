@@ -39,4 +39,14 @@ describe("EditorOpens", () => {
 		expect(opens.pageGone("ws-1")).toEqual(["/tmp/m1"]);
 		expect(opens.open("ws-1", open("/n"), undefined)).toBe(false);
 	});
+
+	it("keeps the waits of a page discarded to be made again, and holds its opens for it", () => {
+		const opens = new EditorOpens();
+		opens.take("ws-1");
+		opens.open("ws-1", open("/m", true), "/tmp/m1");
+		opens.pageRetired("ws-1");
+		expect(opens.open("ws-1", open("/n"), undefined)).toBe(false);
+		expect(opens.take("ws-1")).toEqual({ opens: [open("/n")], waited: ["/m"] });
+		expect(opens.closed("ws-1", "/m")).toEqual(["/tmp/m1"]);
+	});
 });

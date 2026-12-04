@@ -19,6 +19,8 @@ export class MessageCenter {
   /** The panel's message, while it is open. */
   pager: Message | undefined;
   private echo: string | undefined;
+  /** The one-line message is only a command line's echo, not what a command said. */
+  private echoing = false;
 
   /** The line about to run, shown if it says nothing itself. */
   expectEcho(text: string): void {
@@ -35,14 +37,28 @@ export class MessageCenter {
     if (known || message === undefined) {
       if (echo === undefined) return false;
       this.shown = { text: echo, error: false };
+      this.echoing = true;
       return true;
     }
+    this.echoing = false;
     if (inPanel(message)) {
       this.pager = message;
       this.shown = undefined;
     } else {
       this.shown = message;
     }
+    return true;
+  }
+
+  /**
+   * Drop the echo of a command line that ran and said nothing, at the next
+   * key, as Vim redraws its command line: left up it is a stale `:e file`
+   * long after the file is open. True when there was one to drop.
+   */
+  clearEcho(): boolean {
+    if (!this.echoing) return false;
+    this.echoing = false;
+    this.shown = undefined;
     return true;
   }
 

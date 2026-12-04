@@ -1,7 +1,9 @@
 /**
- * The right area beside an Agent: its Workspace's terminal and its
- * Workspace's browser, as two tabs, ターミナル and ブラウザ, drawn right of
- * the Agent (`docs/terminal-mode.md`, `docs/browser.md`).
+ * The right area: the Workspace's pages — ターミナル, ブラウザ, エディタ,
+ * レビュー and extensions' pages — as tabs, drawn right of a full Agent or
+ * filling the Workspace's own view (`docs/terminal-mode.md`,
+ * `docs/browser.md`). They are the same pages wherever they are shown, and
+ * showing one never needs an Agent (`main/shell/pageRoute.ts`).
  *
  * What belongs to whom is the point of the design:
  *
@@ -13,10 +15,11 @@
  *   Agent opens is beside the Agent, in its エディタ tab.
  * - **The browser is the Workspace's too** (`main/browser/`): its tabs are
  *   main's, and the model keeps only what the layout is a function of.
- * - **The area is on screen only beside a full Agent.** Not with the
- *   workbench alone (it is the terminal), not in a split (its left half is
- *   the terminal already), not on the Orchestrator row (its right half is the
- *   orchestrator's conversation).
+ * - **The area is on screen beside a full Agent, or as the Workspace's own
+ *   view** (the Workspace selected full: its pages fill the content area).
+ *   Not in a split, not on the Orchestrator row (its right half is the
+ *   orchestrator's conversation). Where a page goes when its Workspace's
+ *   pages are not on screen is one rule, `routePage`.
  * - **Shown or hidden is one switch**, like the Sidebar's, and hidden until
  *   the person shows it: the title bar's button and `Cmd+Q V` show and hide
  *   it, and it shows itself when something is put in it for the person — a

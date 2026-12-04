@@ -10,6 +10,7 @@
 import type { ChangeContext, CommandContext, ExContext } from "./context";
 import type { TextEdit } from "./types";
 import { allPending, DEADLINE_MS } from "./pending";
+import { fromDocument } from "./buffer";
 import { expandtab, shiftwidth } from "./options/indent";
 import type { Range } from "./types";
 
@@ -90,16 +91,22 @@ export function formatSpans(
   );
 }
 
-/** Make `edits` through `ctx`; false (and an error) when two overlap. */
+/**
+ * Make `edits` through `ctx`; false (and an error) when two overlap. They
+ * are the server's, made to the file's text: one through its final line end
+ * is the buffer's end (`fromDocument`).
+ */
 export function applyFormatting(
   ctx: ChangeContext,
   edits: readonly TextEdit[],
 ): boolean {
-  const sorted = [...edits].sort(
-    (a, b) =>
-      a.range.startLineNumber - b.range.startLineNumber ||
-      a.range.startColumn - b.range.startColumn,
-  );
+  const sorted = edits
+    .map((edit) => fromDocument(ctx.buffer, edit))
+    .sort(
+      (a, b) =>
+        a.range.startLineNumber - b.range.startLineNumber ||
+        a.range.startColumn - b.range.startColumn,
+    );
   for (let i = 1; i < sorted.length; i++) {
     if (!before(sorted[i - 1].range, sorted[i].range)) {
       ctx.error("E: the formatter's edits overlap");

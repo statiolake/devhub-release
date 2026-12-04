@@ -13,7 +13,7 @@ import type {
 import { monacoUnderJsdom } from "../../monaco/jsdom.testing";
 import { monaco } from "../../monaco/load";
 import { editorOptions } from "../../monaco/options";
-import { mergeDiff } from "./diffModel";
+import { mergeDiff } from "../../../model/lineDiff";
 import type { ExtensionPage, PageView } from "./surface";
 import { ViewKeys } from "./viewKeys";
 

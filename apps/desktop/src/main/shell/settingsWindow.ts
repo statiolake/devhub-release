@@ -25,7 +25,7 @@ import {
 } from "../../ipc/trust.js";
 import { randomUUID } from "node:crypto";
 import { electron } from "../electron.js";
-import { pageIpc } from "../pageIpc.js";
+import { pageIpc, PageWordedFailure } from "../pageIpc.js";
 import { describeFailure } from "../../model/describeFailure.js";
 import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./shellWindow.js";
@@ -637,7 +637,8 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 function asIpcError(error: SettingsErrorWire): Error {
 	// Electron carries only a message across the IPC boundary, so the structured
 	// error travels inside it and the page unwraps it back into the same value.
-	return new Error(JSON.stringify(error));
+	// The window's own words: `pageIpc` passes it on as it is.
+	return new PageWordedFailure(error);
 }
 
 function settingsError(error: unknown): Error {

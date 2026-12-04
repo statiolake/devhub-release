@@ -36,7 +36,7 @@ import {
 import { CancellationToken } from "../../terminal/ports.js";
 import { ClaudeAdapter } from "./claude/adapter.js";
 import { ProtocolMismatch, RESTART_MARK } from "./protocolAdapter.js";
-import { ASLEEP, observeConversation } from "./reading.js";
+import { observeConversation } from "./reading.js";
 import {
 	HandClock,
 	memoryRecords,
@@ -2128,7 +2128,7 @@ describe("asleep after sitting idle for the limit", () => {
 		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
 		expect(observeConversation(again.reading())).toMatchObject({
 			status: "idle",
-			activity: ASLEEP,
+			asleep: true,
 		});
 		await again.stop();
 	});
@@ -2285,7 +2285,7 @@ describe("asleep after sitting idle for the limit", () => {
 		});
 		expect(observeConversation(again.reading())).toMatchObject({
 			status: "idle",
-			activity: ASLEEP,
+			asleep: true,
 		});
 		await again.stop();
 	});

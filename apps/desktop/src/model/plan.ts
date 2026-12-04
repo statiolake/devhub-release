@@ -44,7 +44,8 @@
  * nothing to the pass; a time gate whose latest finish falls before it
  * opens makes the deadline infeasible). So the time left is split between
  * the remaining nodes **in proportion to their estimates**, at the pace
- * fixed when the deadline was set. A task's latest finish is the earliest
+ * fixed when the deadline was set — or, once the work before it has grown
+ * past that, over the work as it is now. A task's latest finish is the earliest
  * of its own deadline and every derived one. A task with neither is
  * **unplaced**.
  *
@@ -79,6 +80,7 @@
  * Pure: no clock (every reading is handed `now`), no I/O.
  */
 
+import type { DecoyName } from "./decoys.js";
 import {
   GATE_CHECK_EVERY_MS,
   checkedGate,
@@ -189,7 +191,7 @@ export interface PlanInput {
   readonly gates: readonly Gate[];
   readonly edges: readonly PlanEdge[];
   /**
-   * Task `id`'s cards (`model/cardTree.ts`): its lane set, by key, which of
+   * Task `id`'s cards (`model/cardTree.ts`): its Issue and pull requests, by key, which of
    * them GitHub has not been read for, and its standing from them.
    * Undefined: nothing wired to read cards from (no GitHub source).
    */
@@ -200,8 +202,8 @@ export interface PlanInput {
 
 /** A task's cards as the plan reads them (`PlanInput.cards`). */
 export interface PlanCards {
-  /** Its lane set: every Issue and pull request of its tree, by key. */
-  readonly laneSet: readonly string[];
+  /** Its cards: its Issue and its pull requests, by key. */
+  readonly cardKeys: readonly string[];
   /** Those not read from GitHub yet. */
   readonly unread: readonly string[];
   readonly state: CardsState;
@@ -222,6 +224,13 @@ export class PlanError extends Error {
  */
 export class CardStateRefusal extends PlanError {
   override readonly name: string = "CardStateRefusal";
+  constructor(
+    message: string,
+    /** The named wrong turn it answers (`model/decoys.ts`), when it is one. */
+    readonly decoy?: DecoyName,
+  ) {
+    super(message);
+  }
 }
 
 function refuse(message: string): never {
@@ -553,7 +562,7 @@ export class Plan {
    * **blocked** by its cards (every one blocked or closed, one blocked) or
    * have **no card** (a plain task); a card not read yet refuses. It takes
    * `cmd:`, `time:`, `external:` and `changed:`, the last only on an Issue
-   * or pull request outside the held tasks' own lane sets (waiting on our
+   * or pull request outside the held tasks' own cards (waiting on our
    * own change is not waiting). A `--by %X` whose waits (X's gates and
    * predecessors, and their satisfiers, transitively) lead back to a held
    * task is refused: nobody would ever satisfy it. Checked when a gate is
@@ -577,13 +586,15 @@ export class Plan {
     for (const task of held) {
       const cards = this.input.cards(task);
       if (cards === undefined) continue;
-      for (const key of cards.laneSet) own.add(key);
+      for (const key of cards.cardKeys) own.add(key);
       if (cards.unread.length > 0)
         return `%${String(task)}'s card ${cards.unread[0]!} has not been read from GitHub yet: whether the task is blocked is not known`;
       if (cards.state.kind === "workable")
         return `%${String(task)} has a workable card (open, assigned to the person, and no workflow state holds it): it is driven, not waited on`;
       if (cards.state.kind === "closed")
-        return `%${String(task)}'s cards are all closed: it is not blocked — have its completion report raised (escalation new --review)`;
+        return `%${String(task)}'s workflow is complete: it is not blocked — DevHub closes it (the completion evaluator)`;
+      if (cards.state.kind === "undecided")
+        return `%${String(task)}'s workflow step is not decided (ステップ未確定): nothing says it is blocked — settle its step first (task workflow enter)`;
       if (cards.state.kind === "held")
         return `%${String(task)} is not blocked: its cards are ${heldWords(cards.state.why)} (waiting by itself, with no gate)`;
     }
@@ -883,10 +894,22 @@ export class Plan {
 
   // --- deadlines -----------------------------------------------------------------
 
-  /** The pace of a deadline: calendar ms allowed per ms of estimate. */
-  static pace(deadline: Deadline): number {
-    const r0 = deadline.at - deadline.setAt;
-    return deadline.weight0 > 0 ? Math.max(0, r0) / deadline.weight0 : 1;
+  /**
+   * The pace of `root`'s deadline: calendar ms allowed per ms of estimate,
+   * `R0 / W0`. When the estimated work before it has grown past `W0` since
+   * (an estimate raised, a task added), the window is shared out over the
+   * work as it is now (`R0 / a`): the frozen pace would stretch the larger
+   * work past the window and put the first nodes' latest finishes before
+   * the deadline was set — every one "now" and overdue. Work done since
+   * never speeds it up (the larger of the two). Whether the deadline is
+   * behind is `urgency`'s, which keeps `W0` frozen and counts the growth as
+   * risk.
+   */
+  #pace(root: PlanTask): number {
+    const deadline = root.deadline!;
+    const r0 = Math.max(0, deadline.at - deadline.setAt);
+    const work = Math.max(deadline.weight0, this.form(taskRef(root.id)).a);
+    return work > 0 ? r0 / work : 1;
   }
 
   /** The open tasks that carry a deadline of their own. */
@@ -905,7 +928,7 @@ export class Plan {
     // Paced: the time left shared out by the estimates (the schedule the
     // latest finishes show). Not paced: each task its own estimate — the
     // latest a node can finish and the work after it still fit.
-    const pace = paced ? Plan.pace(deadline) : 1;
+    const pace = paced ? this.#pace(root) : 1;
     const out = new Map<NodeRef, number>();
     const start = taskRef(root.id);
     out.set(start, deadline.at);

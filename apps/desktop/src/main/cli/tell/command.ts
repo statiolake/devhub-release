@@ -30,7 +30,14 @@ import {
 	parseGateCondition,
 	type GateCondition,
 } from "../../../model/gateConditions.js";
-import { REQUEST_PREFIX } from "../../../model/escalations.js";
+import {
+	ESCALATION_KINDS,
+	MEMBER_KINDS,
+	isMemberKind,
+	type EscalationKind,
+	type MemberKind,
+} from "../../../model/escalations.js";
+import { decoyAnswer, type DecoyName } from "../../../model/decoys.js";
 import { parseNodeRef, type NodeRef } from "../../../model/plan.js";
 import type { PriorityPlace } from "../../../model/priority.js";
 import {
@@ -287,7 +294,7 @@ export type TellCommand =
 	| {
 			/**
 			 * The leader passes a managed member's question to the master, on
-			 * the board (docs/orchestrator.md "A member's question").
+			 * the board (docs/orchestrator.md "DevHub's own kinds").
 			 */
 			readonly verb: "agent-forward";
 			readonly agent: string;
@@ -379,6 +386,12 @@ export type TellCommand =
 			readonly byPerson?: true;
 			/** Sent as its first message once it is back (`-`: stdin). */
 			readonly prompt?: string;
+			/**
+			 * The person's pictures with the prompt (an instruction's: the
+			 * loop resuming a member with it), sent as its image blocks. The
+			 * loop's only: no flag sets it.
+			 */
+			readonly pictures?: readonly string[];
 			readonly workspace?: string;
 			/** The folder it is looked up (and resumed) in, open or not. */
 			readonly folder?: string;
@@ -485,13 +498,19 @@ export type TellCommand =
 	  }
 	| {
 			/**
-			 * The orchestrator asks the person one question about a task.
-			 * The person answers it; DevHub's handler may for them (`escalation answer`).
+			 * An escalation (`docs/orchestrator.md`, "Raising one"): the
+			 * member's kind, a title, a body, attachments and links — the
+			 * leader screens it. Or a DevHub bug of the leader's, straight
+			 * to the board.
 			 */
 			readonly verb: "escalation-new";
+			/** What it is: the member's choice (`MEMBER_KINDS`). */
+			readonly kind: MemberKind;
+			/** `--step S`: a proceed's workflow step. */
+			readonly step?: string;
 			/**
-			 * Absent only for a 「DevHub への要望:」: DevHub makes the task that
-			 * tracks it (`TellService.raise`).
+			 * Absent only for a DevHub bug of the leader's: DevHub makes the
+			 * task that tracks it (`TellService.raise`).
 			 */
 			readonly task?: number;
 			readonly title: string;
@@ -501,45 +520,35 @@ export type TellCommand =
 			readonly linkLabels?: Readonly<Record<string, string>>;
 			/** `--attach`: pictures drawn under the body (`## 添付`). */
 			readonly attachments?: readonly TellAttachment[];
-			readonly options: readonly string[];
-			/**
-			 * `--review`: the question is a review of a deliverable (checked
-			 * and given its default options here; not stored).
-			 */
-			readonly review?: true;
-			/**
-			 * `--secret`: asks the person for a credential or secret only they
-			 * have (a login, an API key, an OAuth approval).
-			 */
-			readonly secret?: true;
-			/** `--recommend`: what "yes" does. */
-			readonly recommend?: string;
-			/** `--recommend-option`: the option "yes" is. */
-			readonly recommendOption?: string;
-			/** `--reversible` (true) or `--irreversible` (false): one is required. */
-			readonly reversible?: boolean;
-			readonly undo?: string;
-			/** `--about T`: more tasks it touches. */
-			readonly about?: readonly number[];
-			readonly scopes?: readonly string[];
-			/** `--branch NAME@SHA`. */
-			readonly branches?: readonly string[];
 			/** `--replaces N`: withdraws !N, merged into this one, in the same step. */
 			readonly replaces?: number;
-			/** `--agent`: the task's agent the question is from, and the answer for. */
+			/** `--agent`: the task's agent the report is from, and the answer for. */
 			readonly agent?: string;
-			/** `--action deadline:T=<datetime>` / `after:T=<node>`: DevHub's part of "yes". */
-			readonly action?:
-				| {
-						readonly kind: "deadline";
-						readonly task: number;
-						readonly at: number;
-				  }
-				| {
-						readonly kind: "after";
-						readonly task: number;
-						readonly after: string;
-				  };
+	  }
+	| {
+			/**
+			 * A named wrong turn (`model/decoys.ts`): answered with guidance,
+			 * nothing carried out.
+			 */
+			readonly verb: "decoy";
+			readonly name: DecoyName;
+			readonly values?: Readonly<Record<string, string>>;
+	  }
+	| {
+			/**
+			 * The screening leader turn's verdict on a member's escalation
+			 * (`docs/orchestrator.md`, "Screening: the leader's turn"):
+			 * released as written, sent back, or answered by the leader
+			 * (`--text`: its words for the member).
+			 */
+			readonly verb: "escalation-screen";
+			readonly id: number;
+			readonly verdict: "release" | "send-back" | "answer";
+			readonly reason: string;
+			/** `answer --text T`: the leader's words for the task's member. */
+			readonly text?: string;
+			/** `answer --decision <id>`: the decision-log entry it rests on. */
+			readonly decision?: string;
 	  }
 	| {
 			readonly verb: "escalation-show";
@@ -547,57 +556,22 @@ export type TellCommand =
 			readonly body?: true;
 	  }
 	| {
-			readonly verb: "escalation-revise";
+			/** A withdrawn escalation raised again (`escalation reraise`). */
+			readonly verb: "escalation-reraise";
 			readonly id: number;
-			readonly body: string;
+			readonly body?: string;
 			readonly title?: string;
+			/** `--kind K`: another of the member's kinds (one withdrawn with none). */
+			readonly kind?: MemberKind;
 	  }
 	| {
 			readonly verb: "escalation-list";
-			readonly state?: "screening" | "returned" | "waiting" | "open";
+			readonly state?: "screening" | "open";
 			readonly task?: number;
+			/** `--kind proceed`: of that kind. */
+			readonly kind?: EscalationKind;
 			/** `--cause gate.check`: raised in that kind of delivery (every state). */
 			readonly cause?: string;
-	  }
-	| {
-			/**
-			 * DevHub's handler or router answers an open question for the
-			 * person: `--yes` (the recommendation) or `--option <text>`, with
-			 * `--reason` (why, citing the decision or answer it rests on).
-			 * Refused by rule for an irreversible one, a review, DevHub's own.
-			 */
-			readonly verb: "escalation-answer";
-			readonly id: number;
-			readonly yes?: true;
-			readonly option?: string;
-			readonly reason: string;
-			/** `--decision <id>`: the decision-log entry it rests on. */
-			readonly decision?: string;
-	  }
-	| {
-			/** The router sends a worker's question back to it, with why. */
-			readonly verb: "escalation-return";
-			readonly id: number;
-			readonly reason: string;
-	  }
-	| {
-			/** The router passes a worker's question, as it stands, to the person. */
-			readonly verb: "escalation-release";
-			readonly id: number;
-			readonly reason: string;
-	  }
-	| {
-			/**
-			 * The answer to DevHub's hourly re-check of an open question
-			 * (docs/orchestrator.md "Re-checked every hour"): `--still`,
-			 * `--changed --body` (its words now), or `--gone --reason`.
-			 */
-			readonly verb: "escalation-recheck";
-			readonly id: number;
-			readonly verdict: "still" | "changed" | "gone";
-			readonly body?: string;
-			readonly title?: string;
-			readonly reason?: string;
 	  }
 	| {
 			/** The question no longer stands: taken back, with why. */
@@ -609,8 +583,8 @@ export type TellCommand =
 	| {
 			readonly verb: "task-new";
 			readonly title: string;
-			readonly links: readonly string[];
-			readonly linkLabels?: Readonly<Record<string, string>>;
+			/** `--issue URL`: its controlling Issue, given now or never. */
+			readonly issue?: string;
 			/** `--after A,B`: it comes after these nodes. */
 			readonly after?: readonly NodeRef[];
 			/** `--before C`: these come after it. */
@@ -695,11 +669,6 @@ export type TellCommand =
 			readonly key: string;
 	  }
 	| {
-			/** `task unqueue T`: the start held for T's slot, dropped. */
-			readonly verb: "task-unqueue";
-			readonly id: number;
-	  }
-	| {
 			/** Checked, and not met yet: what was checked. */
 			readonly verb: "task-gate-wait";
 			readonly id: number;
@@ -715,19 +684,10 @@ export type TellCommand =
 	  }
 	| { readonly verb: "task-gate-remove"; readonly id: number }
 	| {
+			/** `task link T <url>`: a pull request GitHub relates to T's Issue. */
 			readonly verb: "task-link";
 			readonly id: number;
-			readonly links: readonly string[];
-			readonly linkLabels?: Readonly<Record<string, string>>;
-			/** `--under <issue>`: the pull request under that Issue only. */
-			readonly under?: string;
-			/** `--not-under <issue>`: a detected relation taken off. */
-			readonly notUnder?: string;
-	  }
-	| {
-			readonly verb: "task-unlink";
-			readonly id: number;
-			readonly links: readonly string[];
+			readonly url: string;
 	  }
 	| {
 			readonly verb: "task-bind";
@@ -740,9 +700,17 @@ export type TellCommand =
 			readonly agent: string;
 	  }
 	| {
+			/**
+			 * The work is declared done (`docs/orchestrator.md`, "Completion"):
+			 * the task's `done` escalation, its report the body.
+			 */
 			readonly verb: "task-done";
 			readonly id: number;
-			readonly note?: string;
+			readonly title?: string;
+			readonly body: string;
+			readonly links: readonly string[];
+			readonly linkLabels?: Readonly<Record<string, string>>;
+			readonly attachments?: readonly TellAttachment[];
 	  }
 	| { readonly verb: "task-drop"; readonly id: number }
 	| { readonly verb: "task-show"; readonly id: number }
@@ -946,8 +914,8 @@ agents
                                    it to that task from the start.
                                    From the orchestrator's side: a task
                                    that links an Issue is refused here (use
-                                   issue assign <url> --task T, which links
-                                   it and makes its worktree), --name is
+                                   issue assign <url> --task T --name <n>,
+                                   which binds a worker and makes its worktree), --name is
                                    required, and a clone's main checkout as
                                    --workspace is replaced by a worktree of
                                    --branch in the folder --worktree-name
@@ -1135,15 +1103,14 @@ issues
                                    'agent new'. --worktree-name puts the
                                    worktree in the folder <folder> beside
                                    the clone, exactly (without it: <repo>_<N>
-                                   from the Issue). From the orchestrator's
-                                   side --branch, --worktree-name (not with
-                                   --root) and --name are required: DevHub
-                                   derives no name there.
-                                   The agent is bound to --task, else to
-                                   the open task that links the item, else
-                                   to a new task linked to it (said in the
-                                   answer); its meta issue=<URL> names the
-                                   item. When the code repository is another
+                                   from the Issue). Managed starts require
+                                   --branch, --worktree-name (with a worktree),
+                                   --name, and --task. The task given must
+                                   be the item's: its Issue (task new
+                                   --issue), or one of that Issue's pull
+                                   requests. Unmanaged starts can use
+                                   DevHub's labels.
+                                   The agent's meta issue=<URL> names the item. When the code repository is another
                                    than the Issue's (a tracker's Issue), the
                                    agent is told the PR goes in the code
                                    repository and references owner/repo#n.
@@ -1263,14 +1230,15 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    the tasks that link it; or an agent (id,
                                    prefix or name) — its task and the
                                    clause it fails
-  task new --title <t> [--link <url>[=<label>]]...
+  task new --title <t> [--issue <url>]
            [--after <node>,...] [--before <node>,...] [--deadline <datetime>]
            [--estimate S|M|L] [--scope <path>]...
            [--priority <v> | --priority-before <t> | --priority-after <t>]
            [--ephemeral]
                                    a task: one piece of work, a node of the
-                                   plan. Links are 0..n Issues, PRs or other
-                                   URLs. --after: it waits for these (a task
+                                   plan. --issue: its controlling Issue,
+                                   given now or never (none: work before
+                                   its Issue, with no cards). --after: it waits for these (a task
                                    12, a gate g3); --before: these wait for
                                    it. Its state is derived, never set (task
                                    plan shows it). --deadline on a goal; the
@@ -1289,8 +1257,7 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    delivery (its fork, or the main leader
                                    in the turn it was sent the timer
                                    itself) — off the board, no
-                                   escalations, closed by task done
-                                   itself. A task a handler makes is that
+                                   workflow, closed at once by task done. A task a handler makes is that
                                    handler's (確認中, never 放置) until its
                                    pass ends: give it its owner (agent
                                    new --task / task bind) in that pass
@@ -1324,11 +1291,11 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    turn; the task is 処理中 from then on,
                                    as with a slot free. One per task: a
                                    new start replaces it
-  task unqueue <t>                 drop the start kept for <t>
   task plan                        the plan as text: 実行枠 n/m · 枠待ちの
                                    起動 k · 配信待ち j and the run queue,
                                    each tree of the DAG with each task's
-                                   state (処理中, 確認中, 回答待ち, 待機),
+                                   state (処理中, 直接対話中, 確認中,
+                                   回答待ち, 待機),
                                    gates (◇) with who satisfies them,
                                    deadlines and
                                    their risk, unplaced tasks and stalled
@@ -1360,8 +1327,8 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    one with checks-*:/lane-left:, a changed:
                                    on what became the task's own card, or a
                                    --by loop (logged and notified); a task
-                                   blocked with no gate is said
-                                   (blocked_no_gate).
+                                   blocked with no gate raises
+                                   wait_unrecorded to the leader.
                                    --by is required (a time alone is the
                                    clock's): agent=<a>, %<t>, or a
                                    party outside DevHub ('upstream
@@ -1391,89 +1358,87 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    an id. sure runs it as asked, checked
                                    again now; only the agent given the id,
                                    once, before its turn ends
-  task link <t> <url>[=<label>]... | task unlink <t> <url>...
-                                   what it is about: an Issue, a PR, …
-                                   Its cards are a tree: Issues, each with
-                                   its pull requests, and pull requests
-                                   under no Issue; DevHub reads the
-                                   relations off GitHub (closing refs, the
-                                   Development box, disconnects too) —
-                                   set by hand, they win:
-  task link <t> <pr> --under <issue>
-                                   the pull request under that Issue only
-  task link <t> <pr> --not-under <issue>
-                                   a relation GitHub gives taken off
+  task link <t> <pr>               a pull request GitHub relates to the
+                                   task's Issue (it closes the Issue, or is
+                                   linked under its Development), attached
+                                   now; DevHub attaches them by itself as it
+                                   reads the Issue. Nothing else is linked:
+                                   no other Issue, no other URL, no label
   task bind <t> <a>... | task unbind <t> <a>
                                    the agents working on it (an agent is on
                                    one open task: binding moves it)
-  task done <t> [--note <text>]    close it, once the person answered 完了 to
-                                   its completion report (escalation new
-                                   --review, raised by its member) and its
-                                   linked Issues and pull requests are
-                                   closed; refused before. The main
-                                   leader closes without the review (its
-                                   housekeeping). A done task leaves at
-                                   once
-  task drop <t>                    the leader only: remove a task whose
+  task done <t> --body <text>|- [--title <t>] [--attach <file>[=<caption>]]...
+                [--link <url>[=<label>]]...
+                                   the work is done, nothing left: its
+                                   member (or the leader) raises the
+                                   task's done escalation, straight to the
+                                   board; the master's 完了 closes the task
+                                   (its agents stopped, its worktrees
+                                   removed). Allowed in a workflow state
+                                   with done_allowed, or with no workflow;
+                                   elsewhere a decoy (finish the workflow's
+                                   steps: DevHub closes the task when it
+                                   reads complete). --follow-up is a decoy
+                                   (done leaves nothing behind). An
+                                   ephemeral or tracking task closes at once
+  task drop <t>                    the leader only: give up a task whose
                                    every root card is someone else's
-                                   (not done, nothing said; refused with
-                                   no card, a card of the person's or
-                                   unread, or an agent running on it; the
+                                   (not done, nothing said; its agents
+                                   stopped, its worktrees removed; refused
+                                   with no card, a card of the person's or
+                                   unread, or anything running for it; the
                                    main leader: any card)
   task show <t>                    the task, its agents and its open
                                    questions
   task list                        the open tasks (DevHub keeps no other)
-  escalation new --task <t> [--agent <a>] --title <t> --body <text>|-
-                 --recommend <what yes does> (--reversible [--undo <how>] | --irreversible)
-                 [--recommend-option <option>] [--action deadline:<t>=<datetime>|after:<t>=<node>]
-                 [--about <t>]... [--scope <path>]... [--branch NAME@SHA]...
-                 [--replaces <esc>]
-                 [--link <url>[=<label>]]... [--attach <file>[=<caption>]]...
-                 [--option <text>]... [--review | --secret]
-                                   ask the leader one question about a task.
-                                   First finish any work you can already do.
-                                   The body needs a '## 決めてほしいこと' and
-                                   a '## マスターに聞く理由' section. For a
-                                   member, the reason can be why the leader
-                                   needs to decide. A recommendation and
-                                   reversibility are required.
-                                   With options, --recommend-option names
-                                   the recommended one. --action runs on
-                                   acceptance.
-                                   --irreversible includes sending messages
-                                   to other people and deploying to production.
-                                   --review asks the person to accept the
-                                   deliverable (完了 / 直してほしい by default).
-                                   --secret asks for a credential only they
-                                   can provide (済ませた / できない by default).
-                                   Say what to do without asking them to put
-                                   a secret in the answer.
-                                   One escalation per task, including while
-                                   the leader screens it. Overlapping pending
-                                   questions are refused. Release shows the
-                                   same escalation to the person and checks
-                                   whether its reason qualifies.
-                                   Use full URLs for PRs and Issues. --link
-                                   accepts http(s) or devhub: URLs, with an
-                                   optional label after '='. --attach accepts
-                                   PNG, JPEG, GIF, WebP or SVG.
-                                   --agent is the task's contact for replies
-                                   (defaults to the calling member).
-                                   --replaces replaces a pending report.
-                                   「DevHub への要望:」 goes directly to the
-                                   person and may omit --task to get a
-                                   separate tracking task.
+  escalation new --kind proceed|blocked_by_mechanism|devhub_bug --title <t>
+                 --body <text>|- [--step <s>] [--attach <file>[=<caption>]]...
+                 [--link <url>[=<label>]]... [--replaces <esc>]
+                                   a member's escalation about its task, of
+                                   the kind it chooses: proceed (permission
+                                   to go ahead with a step hard to undo;
+                                   --step: the workflow's approval step it
+                                   enters, implied when there is one),
+                                   blocked_by_mechanism (a credential, a
+                                   secret, access: what agents cannot do),
+                                   devhub_bug. Written ready for the
+                                   master, who reads it as is: what was
+                                   done and why, evidence (--attach, the
+                                   PR's URL), what is needed, what follows.
+                                   A leader turn screens it first. One per
+                                   task (--replaces replaces yours; a
+                                   DevHub bug overrides). --kind done is
+                                   task done's; --kind question and
+                                   --to-master are decoys
+  escalation new --kind devhub_bug --title <t> --body - [--task <t>]
+                                   the leader or anyone: a DevHub bug,
+                                   straight to the board; no --task: DevHub
+                                   makes a task to track it
+  escalation new --kind proceed|blocked_by_mechanism --task <t> --body -
+                                   the leader's own route to the person,
+                                   for what a screening wrongly sent back
+                                   or answered (an effect outside, what
+                                   only the person has): the member's
+                                   report and why it is the person's in
+                                   the body; straight to the board as the
+                                   leader's (--replaces the member's)
+  escalation reraise <id> [--body <text>|-] [--title <t>] [--kind <k>]
+                                   raise a withdrawn escalation again (the
+                                   hour, the task moved, a DevHub bug, sent
+                                   back): its kind, title, body, links and
+                                   attachments kept
   escalation show <id> [--body]    the question (--body: Markdown only)
-  escalation revise <id> --body <text>|- [--title <title>]
-                                   resubmit your returned question using its
-                                   existing settings and a new body
-  escalation list [--state screening|returned|waiting|open] [--task <t>]
-                [--cause <kind>]   every one kept, its state shown (screening:
-                                   still with the leader, on no board yet)
-                                   unless --state; --cause: raised in that
-                                   kind of delivery (gate.check,
-                                   task.needs_handling, timer.review_plan,
-                                   router, unknown …); each shows 起票のきっかけ
+  escalation list [--state screening|open] [--task <t>] [--kind <k>]
+                [--cause <kind>]
+                                   every pending one, its state shown
+                                   (screening: waiting for the leader's
+                                   screening turn, on no board yet) unless
+                                   --state; --kind: proceed,
+                                   blocked_by_mechanism, devhub_bug, done,
+                                   permission, member_question, no_profile;
+                                   --cause: raised in that kind of delivery
+                                   (gate.check, timer.review_plan, router,
+                                   unknown …); each shows 起票のきっかけ
   decisions search <words> [--task <t>] [--since 3d|2026-11-12]
                 [--kind answer|correction|instruction] [--last <n>]
                                    the master's decisions, newest first:
@@ -1486,39 +1451,23 @@ orchestrator (the Orchestrator row: tasks, escalations, events)
                                    another of the task's agents to contact:
                                    the answer is for it (the words are fixed
                                    once asked)
-  escalation answer <id> --yes|--option <text> --reason "<why>" [--decision <id>]
-                                   the leader (or a fork of it) answers for
-                                   the person what it can decide from their
-                                   intent, earlier answers and the decision
-                                   log: --reason says why and cites what it
-                                   rests on. Shown on the board as answered
-                                   by DevHub, with the reason and the undo;
-                                   the contact agent is told. Refused for
-                                   an --irreversible one, accepting a
-                                   review as 完了, a request for a secret
-                                   (--secret), a 「DevHub の不具合:」 and a
-                                   「DevHub への要望:」: those stay with the
-                                   person. DevHub's rule-based ones are
-                                   yours: --option リトライ has DevHub run
-                                   again what failed
-  escalation return <id> --reason "<why>"
-                                   the leader sends a member's question back
-                                   before it reaches the person. The member
-                                   can edit and resubmit it.
-  escalation release <id> --reason "<why>"
-                                   the leader passes a member's question to
-                                   the person: only an irreversible
-                                   decision, a completion to accept or a
-                                   request for a secret, once it stands
-                                   alone and shows its evidence
+  escalation screen <id> release|send-back --reason "<why>"
+  escalation screen <id> answer --text <words> --reason "<why>" [--decision <id>]
+                                   the leader's screening turn on a
+                                   member's escalation, judged from what it
+                                   says (no transcript): release it to the
+                                   board as written (checked: it stands
+                                   alone; a proceed has evidence; DevHub
+                                   records the PR's head), send it back
+                                   with what is missing (withdrawn; the
+                                   member raises it again), or answer it
+                                   yourself (--text goes to the member).
+                                   The kind is the member's. release
+                                   --incomplete is a decoy: what cannot be
+                                   judged is sent back
   escalation withdraw <id> [--note <why>]
                                    the question no longer stands: take it
                                    back
-  escalation recheck <id> --still | --changed --body <Markdown>|- [--title <t>] | --gone --reason "<why>"
-                                   answer DevHub's hourly re-check of an
-                                   open question you raised: it still
-                                   stands, its words now, or no longer
-                                   needed (withdrawn)
   orchestrator start --root <path> [--gui] [--prompt <text>|-]
                                    open <path> as a workspace, start the
                                    orchestrator agent in it unfocused, and
@@ -2290,15 +2239,6 @@ function nodeRef(text: string, name: string): NodeRef {
 	return ref;
 }
 
-/** `--about T`: tasks. */
-function tasksFlag(flags: Flags, name: string): number[] {
-	return (flags.values.get(name) ?? [])
-		.flatMap((one) => one.split(","))
-		.map((one) => one.trim())
-		.filter((one) => one !== "")
-		.map((one) => taskId(one));
-}
-
 /** A priority as typed: a finite number. */
 function priorityValue(text: string): number {
 	const value = Number(text);
@@ -2351,27 +2291,6 @@ function gateConditions(flags: Flags): GateCondition[] {
 			throw error;
 		}
 	});
-}
-
-/** `--action deadline:T=<datetime>` or `after:T=<node>`. */
-function actionFlag(
-	flags: Flags,
-): Extract<TellCommand, { verb: "escalation-new" }>["action"] {
-	const value = one(flags, "--action");
-	if (value === undefined) return undefined;
-	const match = /^(deadline|after):([^=]+)=(.+)$/u.exec(value.trim());
-	if (match === null)
-		throw new Refusal(
-			`--action is deadline:<task>=<datetime> (move a deadline) or after:<task>=<node> (order a task after a node), not ${JSON.stringify(value)}.`,
-		);
-	const task = taskId(match[2]);
-	if (match[1] === "deadline")
-		return {
-			kind: "deadline",
-			task,
-			at: isoTime(match[3]!, "--action deadline:"),
-		};
-	return { kind: "after", task, after: nodeRef(match[3]!, "--action after:") };
 }
 
 /** `#12`, `12`, `E12` or `!12`. */
@@ -2538,6 +2457,10 @@ export function splitLink(value: string): {
 		: { url: trimmed.slice(0, at), label };
 }
 
+/** `task new --link`: gone (`docs/orchestrator.md`, "One controlling Issue"). */
+const TASK_NEW_LINK_GONE =
+	"task new --link is gone: a task is made for one Issue, its controlling Issue — task new --title … --issue <Issue URL> — or for none (work before its Issue). Its pull requests are the ones GitHub relates to that Issue, attached by DevHub; nothing else is linked (no other URLs, no labels). Nothing was made.";
+
 function linkFlags(flags: Flags): {
 	readonly links: readonly string[];
 	readonly linkLabels?: Readonly<Record<string, string>>;
@@ -2576,32 +2499,55 @@ function attachFlags(flags: Flags): {
 	return all.length === 0 ? {} : { attachments: all };
 }
 
-/** What "yes" means, and what the question touches (`escalationRules.ts`). */
-function escalationRuleFlags(
-	flags: Flags,
-): Partial<Extract<TellCommand, { verb: "escalation-new" }>> {
-	const reversible = flags.switches.has("--reversible");
-	const irreversible = flags.switches.has("--irreversible");
-	if (reversible && irreversible)
-		throw new Refusal("--reversible or --irreversible: one, not both.");
-	const about = tasksFlag(flags, "--about");
-	const scopes = flags.values.get("--scope") ?? [];
-	const branches = flags.values.get("--branch") ?? [];
-	const action = actionFlag(flags);
-	const replaces = one(flags, "--replaces");
-	return {
-		...(replaces === undefined ? {} : { replaces: escalationId(replaces) }),
-		...defined({
-			recommend: one(flags, "--recommend"),
-			recommendOption: one(flags, "--recommend-option"),
-			undo: one(flags, "--undo"),
-		}),
-		...(reversible || irreversible ? { reversible } : {}),
-		...(about.length === 0 ? {} : { about }),
-		...(scopes.length === 0 ? {} : { scopes }),
-		...(branches.length === 0 ? {} : { branches }),
-		...(action === undefined ? {} : { action }),
-	};
+/**
+ * The flags of the old classifications, gone: the member picks one of the
+ * kinds (`docs/orchestrator.md`, "Raising one"). Refused by name.
+ */
+const RETIRED_RAISE_VALUES = [
+	"--option",
+	"--recommend",
+	"--recommend-option",
+	"--undo",
+	"--about",
+	"--scope",
+	"--branch",
+	"--action",
+] as const;
+const RETIRED_RAISE_SWITCHES = [
+	"--review",
+	"--secret",
+	"--reversible",
+	"--irreversible",
+] as const;
+
+/** Refused: a retired classifying flag on `escalation new`. */
+function refuseRetiredRaise(flags: Flags): void {
+	const given = [
+		...RETIRED_RAISE_VALUES.filter((one) => flags.values.has(one)),
+		...RETIRED_RAISE_SWITCHES.filter((one) => flags.switches.has(one)),
+	];
+	if (given.length === 0) return;
+	throw new Refusal(
+		`${given.join(", ")}: gone from escalation new. An escalation is its kind (--kind ${MEMBER_KINDS.join("|")}, yours to choose), a title, a body, attachments and links (--attach FILE[=CAPTION], --link URL[=LABEL]), and for a proceed its step (--step)${given.includes("--branch") ? "; DevHub reads the pull request's head itself" : ""}; the board shows the kind's buttons. Say what you need in the body, ready for the master to read as is, and raise it again without ${given.length === 1 ? "it" : "them"}.`,
+	);
+}
+
+/** `--kind K` on `escalation new`: one of the member's kinds; `done` is `task done`'s, `question` a decoy. */
+function memberKind(value: string | undefined): MemberKind | "question" {
+	if (value === undefined)
+		throw new Refusal(
+			`--kind is required: what the escalation is, your choice — proceed (permission to go ahead with a step that is hard to undo), blocked_by_mechanism (something agents cannot do: a credential, a secret, access), devhub_bug (DevHub misbehaving). A choice that can be undone is yours to make.`,
+		);
+	if (value === "question") return value;
+	if (value === "done")
+		throw new Refusal(
+			"--kind done is task done's: declare the work done with task done T --body - (where the workflow allows it).",
+		);
+	if (!isMemberKind(value))
+		throw new Refusal(
+			`--kind takes ${MEMBER_KINDS.join(", ")}, not ${JSON.stringify(value)}.`,
+		);
+	return value;
 }
 
 function parseEscalation(
@@ -2612,46 +2558,48 @@ function parseEscalation(
 		case "new": {
 			const flags = readFlags(rest, {
 				values: [
+					"--kind",
+					"--step",
 					"--task",
 					"--title",
 					"--body",
 					"--link",
-					"--option",
 					"--attach",
-					"--recommend",
-					"--recommend-option",
-					"--undo",
-					"--about",
-					"--scope",
-					"--branch",
 					"--replaces",
-					"--action",
 					"--agent",
+					...RETIRED_RAISE_VALUES,
 				],
-				switches: ["--review", "--secret", "--reversible", "--irreversible"],
+				switches: [...RETIRED_RAISE_SWITCHES, "--to-master"],
 			});
 			positionals(flags, []);
+			if (flags.switches.has("--to-master"))
+				return { verb: "decoy", name: "to_master" };
+			refuseRetiredRaise(flags);
+			const kind = memberKind(one(flags, "--kind"));
+			if (kind === "question") return { verb: "decoy", name: "kind_question" };
 			const task = taskFlag(flags);
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
+			const step = one(flags, "--step");
 			if (title === undefined) throw new Refusal("--title is required.");
-			if (task === undefined && !title.trim().startsWith(REQUEST_PREFIX))
+			if (task === undefined && kind !== "devhub_bug")
 				throw new Refusal(
-					`--task is required: an escalation is one question about a task (make one first: task new --title …). Only a 「${REQUEST_PREFIX}」 may leave it out: DevHub then makes a task to track it.`,
+					"--task is required: an escalation is about a task (a member's is its own task). Only a DevHub bug of the leader's may leave it out: DevHub then makes a task to track it.",
 				);
+			if (step !== undefined && kind !== "proceed")
+				throw new Refusal("--step goes with --kind proceed only.");
 			if (body === undefined)
 				throw new Refusal("--body is required (Markdown, or - for stdin).");
+			const replaces = one(flags, "--replaces");
 			return {
 				verb: "escalation-new",
-				...defined({ task }),
+				kind,
+				...defined({ task, step }),
 				title,
 				body,
 				...linkFlags(flags),
-				options: flags.values.get("--option") ?? [],
 				...attachFlags(flags),
-				...(flags.switches.has("--review") ? { review: true as const } : {}),
-				...(flags.switches.has("--secret") ? { secret: true as const } : {}),
-				...escalationRuleFlags(flags),
+				...(replaces === undefined ? {} : { replaces: escalationId(replaces) }),
 				...defined({ agent: one(flags, "--agent") }),
 			};
 		}
@@ -2674,78 +2622,63 @@ function parseEscalation(
 				...(flags.switches.has("--body") ? { body: true as const } : {}),
 			};
 		}
-		case "revise": {
+		case "revise":
+			throw new Refusal(
+				"escalation revise is gone: a sent-back or withdrawn escalation is raised again with escalation reraise ID [--body -] [--title T] (its kind, title, links and attachments kept).",
+			);
+		case "reraise": {
 			const flags = readFlags(rest, {
-				values: ["--body", "--title"],
+				values: ["--body", "--title", "--kind"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<id>"]);
-			const body = one(flags, "--body");
-			if (body === undefined)
-				throw new Refusal("escalation revise needs --body <Markdown>|-.");
+			const kind = one(flags, "--kind");
+			const checked = kind === undefined ? undefined : memberKind(kind);
+			if (checked === "question")
+				return { verb: "decoy", name: "kind_question" };
 			return {
-				verb: "escalation-revise",
+				verb: "escalation-reraise",
 				id: escalationId(id),
-				body,
-				...defined({ title: one(flags, "--title") }),
+				...defined({
+					body: one(flags, "--body"),
+					title: one(flags, "--title"),
+					kind: checked,
+				}),
 			};
 		}
 		case "list": {
 			const flags = readFlags(rest, {
-				values: ["--state", "--task", "--cause"],
+				values: ["--state", "--task", "--cause", "--class", "--kind"],
 				switches: [],
 			});
 			positionals(flags, []);
+			if (flags.values.has("--class"))
+				throw new Refusal(
+					"--class is gone: an escalation is its kind (--kind proceed|blocked_by_mechanism|devhub_bug|done|permission|member_question|no_profile).",
+				);
 			const closedState = one(flags, "--state");
 			if (closedState === "answered" || closedState === "withdrawn")
 				throw new Refusal(
-					`--state ${closedState} is gone: DevHub keeps only open escalations (a closed one leaves at once). The master's answers are in decisions search.`,
+					`--state ${closedState} is gone: DevHub keeps only pending escalations (and the last withdrawn one of a task, to raise again). The master's answers are in decisions search.`,
+				);
+			if (closedState === "waiting" || closedState === "returned")
+				throw new Refusal(
+					`--state ${closedState} is gone: an escalation is pending (screening, open) or closed; one sent back is withdrawn, raised again with escalation reraise.`,
 				);
 			return {
 				verb: "escalation-list",
 				...defined({
 					cause: one(flags, "--cause"),
-					state: oneOf(flags, "--state", [
-						"screening",
-						"returned",
-						"waiting",
-						"open",
-					] as const),
+					state: oneOf(flags, "--state", ["screening", "open"] as const),
+					kind: oneOf(flags, "--kind", ESCALATION_KINDS),
 					task: taskFlag(flags),
 				}),
 			};
 		}
-		case "recheck": {
-			const flags = readFlags(rest, {
-				values: ["--body", "--title", "--reason"],
-				switches: ["--still", "--changed", "--gone"],
-			});
-			const [id] = positionals(flags, ["<id>"]);
-			const verdicts = (["still", "changed", "gone"] as const).filter((one) =>
-				flags.switches.has(`--${one}`),
+		case "recheck":
+			throw new Refusal(
+				"escalation recheck is gone: DevHub withdraws an escalation open for an hour itself, whatever its kind, and the task goes back through the loop. Still stuck: raise it again (escalation reraise ID) with what has changed.",
 			);
-			if (verdicts.length !== 1)
-				throw new Refusal(
-					"escalation recheck takes one of --still, --changed --body <Markdown>|-, --gone --reason <why>.",
-				);
-			const verdict = verdicts[0]!;
-			const body = one(flags, "--body");
-			const reason = one(flags, "--reason");
-			if (verdict === "changed" && body === undefined)
-				throw new Refusal(
-					"escalation recheck --changed needs --body <Markdown>|-: the question as it stands now, whole.",
-				);
-			if (verdict === "gone" && (reason === undefined || reason.trim() === ""))
-				throw new Refusal(
-					"escalation recheck --gone needs --reason <why>: why it is no longer needed.",
-				);
-			return {
-				verb: "escalation-recheck",
-				id: escalationId(id),
-				verdict,
-				...defined({ body, title: one(flags, "--title"), reason }),
-			};
-		}
 		case "withdraw": {
 			const flags = readFlags(rest, { values: ["--note"], switches: [] });
 			const [id] = positionals(flags, ["<id>"]);
@@ -2756,50 +2689,19 @@ function parseEscalation(
 			};
 		}
 		case "return":
-		case "release": {
-			const flags = readFlags(rest, { values: ["--reason"], switches: [] });
-			const [id] = positionals(flags, ["<id>"]);
-			const reason = one(flags, "--reason");
-			if (reason === undefined || reason.trim() === "")
-				throw new Refusal(
-					sub === "return"
-						? '--reason "<what to write again>" is required: give the member the changes needed.'
-						: '--reason "<why the person decides>" is required: what cannot be undone, or the completion to accept.',
-				);
-			return {
-				verb: sub === "return" ? "escalation-return" : "escalation-release",
-				id: escalationId(id),
-				reason,
-			};
-		}
-		case "answer": {
-			const flags = readFlags(rest, {
-				values: ["--option", "--reason", "--decision"],
-				switches: ["--yes"],
-			});
-			const [id] = positionals(flags, ["<id>"]);
-			const option = one(flags, "--option");
-			const yes = flags.switches.has("--yes");
-			const reason = one(flags, "--reason");
-			if (yes === (option !== undefined))
-				throw new Refusal(
-					"escalation answer takes --yes (the recommendation) or --option <text>, one of them.",
-				);
-			if (reason === undefined || reason.trim() === "")
-				throw new Refusal(
-					'--reason "<why>" is required: why you can decide it for the person, citing their earlier answer or the decision it rests on (decisions search).',
-				);
-			return {
-				verb: "escalation-answer",
-				id: escalationId(id),
-				...(yes ? { yes: true as const } : {}),
-				...defined({ option, decision: one(flags, "--decision") }),
-				reason,
-			};
-		}
+		case "release":
+			throw new Refusal(
+				`escalation ${sub} is gone: the screening leader turn gives its verdict with escalation screen ID ${sub === "return" ? 'send-back --reason "<what is missing>"' : 'release --reason "<why>"'}.`,
+			);
+		case "screen":
+			return parseScreen(rest);
+		case "answer":
+			throw new Refusal(
+				'escalation answer is gone: the screening leader turn settles a member\'s escalation itself with escalation screen ID answer --text "<words for the member>" --reason "<why>"; what is on the board only the master answers. A notice needs no answer: act on it.',
+			);
 		case "resolve":
 			throw new Refusal(
-				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --task T).",
+				"escalation resolve is gone: an open question ends by an answer or `escalation withdraw`. A question that still needs the person is a new escalation (escalation new --kind … --task T).",
 			);
 		case "ask":
 		case "close":
@@ -2808,11 +2710,90 @@ function parseEscalation(
 		case "resume":
 		case "link":
 			throw new Refusal(
-				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
+				`escalation ${sub} is gone: an escalation is one question and its answer. A follow-up is a new one on the same task (escalation new --kind … --task T); one that no longer stands is withdrawn (escalation withdraw ID); waiting is the plan's (task after / task gate new) and links are the task's (task link).`,
 			);
 		default:
-			throw new Refusal("escalation takes: new, show, list, edit, withdraw.");
+			throw new Refusal(
+				"escalation takes: new, reraise, show, list, edit, withdraw; screen (the leader's screening turn).",
+			);
 	}
+}
+
+/**
+ * `escalation screen ID release|send-back --reason WHY`, or `ID answer
+ * --text T --reason WHY [--decision ID]`. `release --incomplete` is a
+ * decoy; the kind is never the leader's to choose.
+ */
+function parseScreen(rest: readonly string[]): TellCommand {
+	const flags = readFlags(rest, {
+		values: ["--reason", "--text", "--decision", "--as"],
+		switches: ["--incomplete"],
+	});
+	const [id, verdict] = positionals(flags, ["<id>", "<verdict>"]);
+	const escalation = escalationId(id);
+	if (verdict === "release" && flags.switches.has("--incomplete"))
+		return {
+			verb: "decoy",
+			name: "screen_incomplete",
+			values: { ID: String(escalation) },
+		};
+	if (verdict === "leader" || verdict === "return" || verdict === "withdraw")
+		throw new Refusal(
+			verdict === "return"
+				? 'escalation screen … return is now send-back: escalation screen ID send-back --reason "<what is missing>".'
+				: verdict === "leader"
+					? 'escalation screen … leader is gone: you are the leader now — settle it yourself with escalation screen ID answer --text "<words for the member>" --reason "<why>".'
+					: 'escalation screen … withdraw is gone: escalation withdraw ID --note "<why>".',
+		);
+	const verdicts = ["release", "send-back", "answer"] as const;
+	if (!(verdicts as readonly string[]).includes(verdict ?? ""))
+		throw new Refusal(
+			"escalation screen ID takes a verdict: release, send-back, or answer --text T (--reason WHY with each).",
+		);
+	if (flags.values.has("--as"))
+		throw new Refusal(
+			"--as is gone: the member chose its kind, and the leader never changes it. escalation screen ID release --reason WHY.",
+		);
+	const reason = one(flags, "--reason");
+	if (reason === undefined || reason.trim() === "")
+		throw new Refusal(
+			verdict === "send-back"
+				? '--reason "<what is missing>" is required: it goes to the member, who completes the escalation.'
+				: '--reason "<why>" is required: why this verdict, from what the escalation says.',
+		);
+	const text = one(flags, "--text");
+	if (verdict === "answer") {
+		if (text === undefined || text.trim() === "")
+			throw new Refusal(
+				'answer takes --text "<words for the member>": what the member is to do, sent as your instruction.',
+			);
+		return {
+			verb: "escalation-screen",
+			id: escalation,
+			verdict: "answer",
+			reason,
+			text,
+			...defined({ decision: one(flags, "--decision") }),
+		};
+	}
+	if (text !== undefined || flags.values.has("--decision"))
+		throw new Refusal(
+			`--text and --decision go with answer only: ${verdict ?? ""} takes --reason.`,
+		);
+	return {
+		verb: "escalation-screen",
+		id: escalation,
+		verdict: verdict as "release" | "send-back",
+		reason,
+	};
+}
+
+/** A decoy's answer as a refusal, for the parser's own decoys. */
+export function decoyRefusal(
+	name: DecoyName,
+	values?: Readonly<Record<string, string>>,
+): Refusal {
+	return new Refusal(decoyAnswer(name, values));
 }
 
 function parseTask(
@@ -2824,6 +2805,7 @@ function parseTask(
 			const flags = readFlags(rest, {
 				values: [
 					"--title",
+					"--issue",
 					"--link",
 					"--after",
 					"--before",
@@ -2837,8 +2819,10 @@ function parseTask(
 				switches: ["--ephemeral"],
 			});
 			positionals(flags, []);
+			if (flags.values.has("--link")) throw new Refusal(TASK_NEW_LINK_GONE);
 			const title = one(flags, "--title");
 			if (title === undefined) throw new Refusal("--title is required.");
+			const issue = one(flags, "--issue");
 			const priority = priorityFlags(flags, "--priority", {
 				before: "--priority-before",
 				after: "--priority-after",
@@ -2849,8 +2833,8 @@ function parseTask(
 			return {
 				verb: "task-new",
 				title,
-				...linkFlags(flags),
 				...defined({
+					issue,
 					deadline: atFlag(flags, "--deadline"),
 					estimate: one(flags, "--estimate"),
 				}),
@@ -2990,14 +2974,10 @@ function parseTask(
 				order: readFlags(words, NO_FLAGS).positional.map(taskId),
 			};
 		}
-		case "unqueue": {
-			const [id] = readFlags(rest, NO_FLAGS).positional;
-			if (id === undefined)
-				throw new Refusal(
-					"task unqueue takes <task>: the start held for its slot is dropped.",
-				);
-			return { verb: "task-unqueue", id: taskId(id) };
-		}
+		case "unqueue":
+			throw new Refusal(
+				"task unqueue is gone: a start you give is accepted at once and DevHub runs it when its limit allows (run_background) — nothing waits in a queue to drop. A start you no longer want: stop its agent once it is up (agent stop), or task drop the task.",
+			);
 		case "status":
 			throw new Refusal(
 				"task status is gone: a task's status is derived from the plan. It waits when something before it is not done (task after T <task>) or a gate before it is not met (task gate new --before T …); otherwise it is runnable.",
@@ -3007,35 +2987,26 @@ function parseTask(
 				values: ["--under", "--not-under"],
 				switches: [],
 			});
+			if (flags.values.has("--under") || flags.values.has("--not-under"))
+				throw new Refusal(
+					"task link --under / --not-under are gone: a task's pull requests are its one Issue's, the ones GitHub relates to it (a closing reference, or a Development link), and there is nothing to place. A pull request under another Issue belongs to that Issue's task. Nothing was linked.",
+				);
 			const [id, ...urls] = flags.positional;
-			if (urls.length === 0)
-				throw new Refusal("task link takes <task> <url>[=<label>]...");
-			const under = one(flags, "--under");
-			const notUnder = one(flags, "--not-under");
-			if (under !== undefined && notUnder !== undefined)
-				throw new Refusal("task link takes --under or --not-under, not both.");
-			const links: string[] = [];
-			const labels: Record<string, string> = {};
-			for (const value of urls) {
-				const { url, label } = splitLink(value);
-				links.push(url);
-				if (label !== undefined) labels[url] = label;
-			}
-			return {
-				verb: "task-link",
-				id: taskId(id),
-				links,
-				...(Object.keys(labels).length === 0 ? {} : { linkLabels: labels }),
-				...(under === undefined ? {} : { under }),
-				...(notUnder === undefined ? {} : { notUnder }),
-			};
+			if (urls.length !== 1)
+				throw new Refusal(
+					"task link takes <task> <pull request>: one pull request GitHub relates to the task's Issue.",
+				);
+			const { url, label } = splitLink(urls[0]!);
+			if (label !== undefined)
+				throw new Refusal(
+					"a task's links have no labels any more: task link takes <task> <pull request>, the URL alone. Nothing was linked.",
+				);
+			return { verb: "task-link", id: taskId(id), url };
 		}
-		case "unlink": {
-			const [id, ...links] = readFlags(rest, NO_FLAGS).positional;
-			if (links.length === 0)
-				throw new Refusal("task unlink takes <task> <url>...");
-			return { verb: "task-unlink", id: taskId(id), links };
-		}
+		case "unlink":
+			throw new Refusal(
+				"task unlink is gone: a task's Issue is set when it is made and never changes, and its pull requests are the ones GitHub relates to that Issue — DevHub attaches and detaches them as it reads GitHub. To take a pull request off, remove its closing reference (Fixes #n) or its Development link on GitHub; work that is not this Issue's is a task of its own (task new --issue). Nothing was changed.",
+			);
 		case "bind": {
 			const [id, ...agents] = readFlags(rest, NO_FLAGS).positional;
 			if (agents.length === 0)
@@ -3051,14 +3022,45 @@ function parseTask(
 		}
 		case "done": {
 			const flags = readFlags(rest, {
-				values: ["--note"],
+				values: [
+					"--body",
+					"--title",
+					"--link",
+					"--attach",
+					"--note",
+					"--follow-up",
+					"--then",
+					"--next",
+				],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<task>"]);
+			// Done leaves nothing behind: handing on the rest is a named
+			// wrong turn.
+			if (
+				["--follow-up", "--then", "--next"].some((one) => flags.values.has(one))
+			)
+				return {
+					verb: "decoy",
+					name: "done_follow_up",
+					values: { TASK: String(taskId(id)) },
+				};
+			if (flags.values.has("--note"))
+				throw new Refusal(
+					"task done --note is gone: task done T --body - is the report the master reads (what was done, its evidence, that nothing is left), raised as the task's done escalation.",
+				);
+			const body = one(flags, "--body");
+			if (body === undefined)
+				throw new Refusal(
+					"task done needs --body <Markdown>|-: the report the master reads as is — what was done, its evidence (--attach, the pull request's URL), and that nothing is left.",
+				);
 			return {
 				verb: "task-done",
 				id: taskId(id),
-				...defined({ note: one(flags, "--note") }),
+				...defined({ title: one(flags, "--title") }),
+				body,
+				...linkFlags(flags),
+				...attachFlags(flags),
 			};
 		}
 		case "drop": {
@@ -3099,7 +3101,7 @@ function parseTask(
 		}
 		default:
 			throw new Refusal(
-				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, unlink, bind, unbind, done, show, list, workflow.",
+				"task takes: new, edit, deadline, after, before, priority, plan, gate, link, bind, unbind, done, show, list, workflow.",
 			);
 	}
 }
@@ -3599,6 +3601,8 @@ function parseAgent(
 				...(loose.text === undefined ? {} : { text: loose.text }),
 			};
 		}
+		case "wait-background":
+			return { verb: "decoy", name: "wait_background" };
 		case "wait": {
 			const flags = readFlags(rest, {
 				values: ["--until", "--timeout", "--workspace"],
@@ -3634,7 +3638,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, unmanage, keep.",
+				"agent takes: new, read, send, interrupt, requests, answer, wait, status, stop, restart, resume, rename, meta, manage, unmanage, keep; wait-background (a decoy: never wait on background work).",
 			);
 	}
 }

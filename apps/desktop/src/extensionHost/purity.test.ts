@@ -39,8 +39,11 @@ const SHARED = [
   "ipc/frames.ts",
   "ipc/extensionBroker.ts",
   "ipc/extensionManifest.ts",
+  "ipc/extensionFiles.ts",
   "model/chordKeys.ts",
   "model/keyNotation.ts",
+  // The Workspace's settings tree (decision 23): no import at all.
+  "model/workspaceSettings.ts",
 ].map((file) => join(SRC, file));
 /**
  * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
@@ -172,7 +175,7 @@ describe("the extension host's purity", () => {
       ]);
       for (const module of modules) {
         expect(module).toMatch(
-          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest)\.ts$|model\/(?:chordKeys|keyNotation)\.ts$|main\/runtime\/pathMap\.ts$)/u,
+          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest|extensionFiles)\.ts$|model\/(?:chordKeys|keyNotation|workspaceSettings)\.ts$|main\/runtime\/pathMap\.ts$)/u,
         );
       }
     } finally {

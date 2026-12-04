@@ -41,7 +41,7 @@
  *    (`forks.ts`). A delivery with nothing to carry is not sent.
  *
  * **States: said once, on their onset** (`STATE_TYPES`:
- * `task.needs_handling`, `gate.check`, …). None is ever pending: what
+ * `gate.check`, `agent.untasked`). None is ever pending: what
  * stands is read off the invariant at each delivery (`standing`), and a
  * subject's line goes when its **edge** moves (`edgeKey`,
  * `InvariantWatch.edge`): it enters the state, it changes for real (a
@@ -60,8 +60,7 @@
  * `SAVING_MAX_RUNNING`). `off` is the pause below.
  *
  * **Paused** (`off`) holds everything but what the person did (above: as
- * in full) and a task that may no longer be needed (`task.obsolete`: at
- * once, alone, as an `onTime` line goes — `goesWhileOff`), and the sources
+ * in full; `goesWhileOff`), and the sources
  * that cost something (GitHub) are suspended (`paused`) but for a read of
  * the items the open tasks link now and then (`OFF_LINKED_INTERVAL_MS`).
  * The timers are off too: a
@@ -91,19 +90,14 @@
  */
 
 import { injected } from "../../model/injectedTexts.js";
-import {
-	recommendationTakenMessage,
-	wordsAnswerMessage,
-} from "./workerMessages.js";
 import { withGrant } from "../../model/orchestratorPermissions.js";
-import type { ReleasedGate } from "../../model/escalations.js";
-import { isPerson } from "../../model/gateConditions.js";
 import { goesWhileOff, onTime, type OrchestratorMode } from "./mode.js";
 import {
 	EVENT_JSON_PLACEHOLDER,
 	EVENT_PLACEHOLDER,
 	eventAllowed,
 	renderEventPrompt,
+	SCREENING_KIND,
 } from "../../model/orchestratorSettings.js";
 
 /** An agent, as an event names it: its id (to address it by) and its name. */
@@ -126,6 +120,23 @@ export interface HumanWords {
 	readonly text: string;
 	/** The quick reply it is, when the person picked one of the question's options. */
 	readonly option?: string;
+	/**
+	 * The person's pictures with it: their copies' paths in the escalation's
+	 * folder (`personPictures.ts`), sent as the message's image blocks.
+	 */
+	readonly pictures?: readonly string[];
+}
+
+/**
+ * The person's answer in one line: the option they pressed and, when they
+ * had written in the answer box too, what they wrote as its supplement —
+ * neither dropped (「すすめてよい」 補足「…」). Words alone, or an option
+ * pressed with nothing written, are as given.
+ */
+export function answerWords(piece: HumanWords): string {
+	const text = piece.text.trim();
+	if (piece.option === undefined || piece.option === text) return piece.text;
+	return `「${piece.option}」 補足「${piece.text}」`;
 }
 
 /** An open escalation, as an answer's message lists it. */
@@ -163,21 +174,15 @@ export type OrchestratorEvent =
 			/** What they wrote. */
 			readonly answers?: readonly HumanWords[];
 			/**
-			 * "Yes": the recommendation taken, its premise found unchanged —
-			 * `recommendation` is what to carry out, `executed` what DevHub
-			 * carried out of it itself.
+			 * "Yes": the recommendation taken (an approval's premise unchanged) —
+			 * `recommendation` is what to carry out.
 			 */
-			readonly accepted?: {
-				readonly recommendation: string;
-				readonly executed?: string;
-			};
+			readonly accepted?: { readonly recommendation: string };
 			/**
-			 * The answer came in the race: its premise had moved before DevHub
-			 * withdrew it (how). Nothing was carried out; it is withdrawn.
+			 * Its premise had moved when the answer came (how): nothing was
+			 * recorded; it is withdrawn.
 			 */
 			readonly premiseMoved?: readonly string[];
-			/** The gates the question took off its task when shown (`releaseGates`). */
-			readonly gatesReleased?: readonly ReleasedGate[];
 			/**
 			 * The other open escalations the answer may settle, for the handler
 			 * to answer or withdraw only where the person's words clearly
@@ -236,6 +241,12 @@ export type OrchestratorEvent =
 				readonly age: string;
 				readonly words: string;
 			}[];
+			/**
+			 * The inversions of the plan order (at most six): a task that
+			 * cannot move now (待機, 回答待ち, behind an overdue gate) ranked
+			 * above one that can, in words (`%9 (待機: gate=3) が %12 (放置) より上`).
+			 */
+			readonly inversions?: readonly string[];
 	  }
 	| {
 			readonly type: "timer.elapsed";
@@ -259,19 +270,32 @@ export type OrchestratorEvent =
 			readonly text: string;
 	  }
 	/**
-	 * The person's instruction about a task, from its popover on the board
-	 * (「このタスクはもう要らない」): a decision of theirs with no question
-	 * asked, their words going at once as their own message, as an answer
-	 * does (`isHumanInput`).
+	 * The loop's notices to the leader about a task (`docs/orchestrator.md`,
+	 * "Notices to the leader"): `start_member` (no member: start one or end
+	 * the need), `stalled`, `gate_overdue`, … Given while their condition
+	 * holds, once and once more as the retry, never while a leader turn
+	 * about the task is outstanding. Its text says each.
 	 */
 	| {
-			readonly type: "human.instruction";
+			readonly type: "task.notice";
 			readonly task: EventTask;
 			readonly text: string;
 	  }
+	/**
+	 * A member's escalation for the leader's screening turn
+	 * (`custom.escalation_screening`): about its task, so the turn is that
+	 * task's leader work like any other, and naming the escalation it judges.
+	 */
+	| ScreeningEvent
 	| { readonly type: `custom.${string}`; readonly text: string };
 
-export type OrchestratorEventType = OrchestratorEvent["type"];
+/** The line a member's escalation is screened through (`SCREENING_EVENT`). */
+export interface ScreeningEvent {
+	readonly type: typeof SCREENING_KIND;
+	readonly task: EventTask;
+	readonly escalationId: number;
+	readonly text: string;
+}
 
 /**
  * An agent the person handed to the orchestrator or took back
@@ -309,22 +333,9 @@ export function isHandover(
 	);
 }
 
-/** Why a task may no longer be needed (`staleness.ts`'s reasons). */
-export interface ObsoleteReason {
-	readonly kind: "pr_merged" | "pr_closed" | "issue_closed";
-	/** `acme/app#9`. */
-	readonly ref: string;
-}
-
-/** An escalation, as an event names it. */
-export interface EventEscalation {
-	readonly id: number;
-	readonly title: string;
-}
-
 /**
- * What DevHub tells the orchestrator comes in three classes
- * (`docs/orchestrator.md`, "The event types"):
+ * What DevHub tells the orchestrator comes in two classes
+ * (`docs/orchestrator.md`, "Events"):
  *
  * - **events (通知)** — said once: a discrete fact (the person's acts,
  *   `devhub.init`, a settings timer, `custom.*`), or the plan as a whole in
@@ -333,80 +344,28 @@ export interface EventEscalation {
  *   again only on a real change of it (`InvariantWatch`: a reason that was
  *   not there, a new failing head, more unresolved threads). Never re-sent
  *   on a clock — `gate.check` keeps its own slots;
- * - **both (両方)** — a state whose onset has causes worth telling
- *   (`Breach.onset`): what freed the task, which gate was met, which check
- *   failed.
  *
- * Neglect is caught by **the ladder** (`InvariantWatch.ladder`), not by
- * repetition: a handler pass that ends with the state holding and nothing
- * moved gets one immediate retry, then a rule-based escalation — at most
- * three deliveries per onset, and none while an escalation is open on it.
+ * A task nobody moves is not a state line: the loop (`OrchestratorService.#pass`)
+ * nags its member or asks the leader for one, and delivers what its member
+ * must hear as the task's `events`; what only the leader settles about a
+ * task is a rule kind of escalation (`gate_overdue`, `wait_unrecorded`,
+ * `workflow_unmatched`, read off the invariant: `InvariantReading.leader`).
  *
- * - `task.needs_handling` (both) — a task with one or more reasons
- *   (`NeedsHandlingReason`): `not_blocked` (the old 放置), `ci_failing`,
- *   `unresolved_comments`, `links_closed`, `pr_under_closed_issue`, `gate_overdue`, `blocked_no_gate`, `start_failed`;
  * - `gate.check` — the gates DevHub cannot check (`external:`) whose check
  *   is due, all in one line (one look answers many);
  * - `agent.untasked` — a managed agent bound to no open task.
  *
- * An Issue or pull request of the population that no task's cards cover
- * is not a state: DevHub makes it a task (`OrchestratorService.#adoptItems`).
+ * Untracked Issues assigned to the viewer are reported as
+ * `custom.untracked_issues` for the leader to link explicitly.
  */
-export const STATE_TYPES = [
-	"task.needs_handling",
-	"gate.check",
-	"agent.untasked",
-] as const;
+export const STATE_TYPES = ["gate.check", "agent.untasked"] as const;
 
 export type StateType = (typeof STATE_TYPES)[number];
-
-/** The states whose onset is told with its causes (both). */
-export const BOTH_TYPES: readonly StateType[] = ["task.needs_handling"];
-
-/**
- * Why a task needs handling, each with what resolves it:
- *
- * - `not_blocked` — nothing works on it, nothing is queued, it waits on no
- *   gate or predecessor and no escalation is open on it (the old 放置);
- * - `ci_failing` — its own pull request's checks fail on its head;
- * - `unresolved_comments` — its own pull request has unresolved threads;
- * - `links_closed` — every Issue and pull request it links is closed;
- * - `pr_under_closed_issue` — an open pull request is under a closed Issue
- *   of its tree (reopen the Issue, or relink the PR to another); while it
- *   stands an all-closed task is not asked for its completion report;
- * - `gate_overdue` — a mechanical gate before it is past its expected time;
- * - `blocked_no_gate` — its Issue's workflow state is waiting
- *   (`work = "waiting"`) and nothing is recorded as waited on: no open gate before it.
- *   The handler records a gate, or, if it is really not blocked, tells the worker to change the lane on GitHub. Not said while an agent of it is at work.
- *
- * - `start_failed` — a start held for a slot failed to launch (the process
- *   did not come up, or something outside changed meanwhile: the Workspace
- *   closed). The reason is told; the arguments were checked when the command
- *   was typed. It stands until the task's next start is held, an agent is
- *   bound or the task is done.
- *
- * Only `not_blocked` is exempt behind a gate or with an open escalation:
- * the rest hold whatever the task waits on.
- */
-export const NEEDS_HANDLING_REASONS = [
-	"not_blocked",
-	"ci_failing",
-	"unresolved_comments",
-	"links_closed",
-	"pr_under_closed_issue",
-	"gate_overdue",
-	"blocked_no_gate",
-	"start_failed",
-	"workflow_unmatched",
-] as const;
-
-export type NeedsHandlingReason = (typeof NEEDS_HANDLING_REASONS)[number];
 
 /** A state, as its line says it. */
 export interface StateEvent {
 	readonly type: StateType;
 	readonly subject:
-		| { readonly kind: "task"; readonly task: EventTask }
 		| { readonly kind: "issue" | "pr"; readonly item: EventItem }
 		| { readonly kind: "agent"; readonly agent: EventAgent }
 		| PlanSubject;
@@ -422,11 +381,6 @@ export interface StateEvent {
 	 * (`gate.check`: `GATE_CHECK_EVERY_MS`, its own slots).
 	 */
 	readonly resendMs?: number;
-	/**
-	 * The ladder's retry (`InvariantWatch.ladder`): the last handler's pass
-	 * ended with this still holding and nothing moved. Its line says so.
-	 */
-	readonly retry?: true;
 }
 
 export function isState(event: OrchestratorEvent): event is StateEvent {
@@ -434,7 +388,7 @@ export function isState(event: OrchestratorEvent): event is StateEvent {
 }
 
 /** Why a subject holds a state. */
-export type NeedsActionClause = "needs_handling" | "untasked" | "check_due";
+export type NeedsActionClause = "untasked" | "check_due";
 
 /** The state a subject's clause is. */
 export function stateTypeOf(
@@ -442,8 +396,6 @@ export function stateTypeOf(
 	breach: Breach,
 ): StateType {
 	switch (breach.clause) {
-		case "needs_handling":
-			return "task.needs_handling";
 		case "untasked":
 			return "agent.untasked";
 		case "check_due":
@@ -457,19 +409,13 @@ export interface Breach {
 		readonly name: string;
 		readonly instruction?: string | undefined;
 	};
-	readonly workflowNeedsLeader?: true;
 	/**
 	 * What it is about and what to do, as its line says it — whole, on its
 	 * own; not part of its edge (a detail moving is not said again).
 	 */
 	readonly detail?: string;
-	/**
-	 * A both-class state's onset (`BOTH_TYPES`): what made it hold, told on
-	 * the line that says it started.
-	 */
+	/** What made it hold, told on the line that says it started. */
 	readonly onset?: string;
-	/** `task.needs_handling`'s reasons, every one that holds. */
-	readonly reasons?: readonly NeedsHandlingReason[];
 	/**
 	 * What its edge is made of (`InvariantWatch`): one token per thing that
 	 * holds (`ci_failing pr=acme/app#9@abc123`), and a count where more is
@@ -478,29 +424,15 @@ export interface Breach {
 	 * and comes back too. Absent: the clause alone.
 	 */
 	readonly marks?: Readonly<Record<string, number>>;
-	/** Pull requests with checks or review threads that a member can address. */
-	readonly pullRequests?: {
-		readonly failingChecks: readonly string[];
-		readonly unresolvedThreads: readonly string[];
-	};
-	/**
-	 * Being worked on mechanically right now (`ci_failing`: CI runs on the
-	 * pull request's head): the ladder waits for the outcome.
-	 */
-	readonly inFlight?: string;
 }
 
-/**
- * A breach in a word or two, as the board and `status` show it: its
- * reasons (`not_blocked,ci_failing`), else its clause (`untasked`).
- */
+/** A breach in a word, as the board and `status` show it: its clause (`untasked`). */
 export function breachWords(breach: Breach): string {
-	return breach.reasons?.join(",") ?? breach.clause;
+	return breach.clause;
 }
 
 /** What a clause means, when its subject says no more. */
 const CLAUSE_WORDS: Record<NeedsActionClause, string> = {
-	needs_handling: "対応が必要",
 	untasked: "どのタスクにも紐づいていない",
 	check_due: "満たされていますか？",
 };
@@ -540,12 +472,12 @@ export const EVENT_TYPES = [
 	"devhub.init",
 	"human.answered",
 	"human.new_request",
-	"human.instruction",
 	"human.manage_agent",
 	"human.unmanage_agent",
 	"timer.elapsed",
 	"custom.*",
 	"timer.review_plan",
+	"task.notice",
 	...STATE_TYPES,
 ] as const;
 
@@ -562,7 +494,7 @@ export type HumanInputEvent =
 	| Extract<
 			OrchestratorEvent,
 			{
-				type: "human.answered" | "human.new_request" | "human.instruction";
+				type: "human.answered" | "human.new_request";
 			}
 	  >
 	| AgentHandoverEvent;
@@ -577,7 +509,6 @@ export function isHumanInput(
 	return (
 		event.type === "human.answered" ||
 		event.type === "human.new_request" ||
-		event.type === "human.instruction" ||
 		isHandover(event)
 	);
 }
@@ -598,11 +529,7 @@ export function isAnswer(event: OrchestratorEvent): boolean {
  * board says it (`no_task`).
  */
 export function waitsForOrchestrator(event: OrchestratorEvent): boolean {
-	return (
-		isAnswer(event) ||
-		event.type === "human.instruction" ||
-		event.type === "human.unmanage_agent"
-	);
+	return isAnswer(event) || event.type === "human.unmanage_agent";
 }
 
 /**
@@ -692,12 +619,8 @@ function issueRef(item: EventItem): string {
  */
 export function eventLine(event: OrchestratorEvent, now: number): string {
 	const parts = linePartsOf(event, now);
-	const reasons =
-		isState(event) && event.breach.reasons !== undefined
-			? `[${event.breach.reasons.join(",")}]`
-			: "";
 	return [
-		`[${event.type}${reasons}]`,
+		`[${event.type}]`,
 		...parts.head,
 		...(parts.summary === undefined ? [] : [`— ${parts.summary}`]),
 		...(parts.url === undefined ? [] : [parts.url]),
@@ -711,26 +634,18 @@ export function eventLine(event: OrchestratorEvent, now: number): string {
 		);
 }
 
-/** The ladder's retry, on the line it re-sends (`StateEvent.retry`). */
-export function retryWords(): string {
-	return injected("retry");
-}
-
 function needsActionParts(event: StateEvent): LineParts {
 	const subject = event.subject;
-	const line = breachLine(event.breach);
-	const words = event.retry === true ? `${retryWords()}。${line}` : line;
+	const words = breachLine(event.breach);
 	// Several gates: each is named on its own line below.
 	if (event.type === "gate.check") return { head: [], summary: words };
 	return {
 		head: [
-			subject.kind === "task"
-				? taskToken(subject.task)
-				: subject.kind === "agent"
-					? agentToken(subject.agent)
-					: subject.kind === "plan"
-						? planNodeToken(subject)
-						: `${subject.kind}=${issueRef(subject.item)}`,
+			subject.kind === "agent"
+				? agentToken(subject.agent)
+				: subject.kind === "plan"
+					? planNodeToken(subject)
+					: `${subject.kind}=${issueRef(subject.item)}`,
 			...(event.ws === undefined ? [] : [`ws=${event.ws}`]),
 		],
 		summary: words,
@@ -758,36 +673,6 @@ interface LineParts {
  * are never put back by DevHub. Empty when it took none.
  */
 /** A gate's targets' URLs, after its words: ` https://…`. */
-function urlsWords(urls: readonly string[] | undefined): string {
-	return urls === undefined || urls.length === 0 ? "" : ` ${urls.join(" ")}`;
-}
-
-/**
- * ` --by …` to put a gate back; none for the person (`--by` naming them is
- * refused).
- */
-function byWords(by: string): string {
-	const name = by.replace(/^(["'])(.*)\1$/u, "$2");
-	return isPerson({ kind: "party", name }) ? "" : ` --by ${by}`;
-}
-
-export function releasedWords(
-	taskId: number,
-	gates: readonly ReleasedGate[] | undefined,
-	why: "answered" | "withdrawn",
-): string {
-	if (gates === undefined || gates.length === 0) return "";
-	const id = String(taskId);
-	const each = gates
-		.map((one) =>
-			one.whole
-				? `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (計画から外した。戻すなら task gate new --before ${id} --until ${one.until}${byWords(one.by)})`
-				: `gate=${String(one.id)} ${one.words}${urlsWords(one.urls)} (%${id} の前から外した。戻すなら task after ${id} g${String(one.id)})`,
-		)
-		.join("、");
-	return `この質問を出したときに %${id} の前から外したゲート: ${each}。${why === "answered" ? "答えを踏まえてまだ要るゲートだけ付け直す" : "DevHub は戻していない: 今の状態でまだ要るゲートだけ付け直す"}。`;
-}
-
 /** To the main leader: DevHub was upgraded, and what that asks of it. */
 export function upgradedWords(upgraded: {
 	readonly from: string;
@@ -812,14 +697,13 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				],
 				summary: `マスターがこの質問に答えた (答えは下)。${event.contact === undefined ? "答えに沿って、タスクのエージェントに続きをさせる (agent send)。エージェントがいなければ始める (Issue をリンクしたタスクは issue assign <URL> --task、なければ agent new --task)" : event.agents.some((one) => one.id === event.contact) ? `答えは連絡先のエージェント (${event.contact}) のためのもの: agent send ${event.contact} で伝え、続きをさせる` : `連絡先のエージェント (${event.contact}) は止まっている: agent resume ${String(event.task.id)} で戻し、答えを伝える`}。解決: 答えがエージェントに届き、タスクが進む。${ANSWER_SPREAD}`,
 			};
-		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
 			return needsActionParts(event);
 		case "timer.review_plan":
 			return {
 				head: [],
-				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、優先度を見直す (task priority set T1 T2 … に開いている全タスクを高い順に渡す。待機・ブロック中のタスクが上に居座っていないか — 待っているものが上のままで正しいか)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く`,
+				summary: `計画の見直しの時期 (開いているタスク ${String(event.open)} 件)。前回から: ${event.changed.join("、")}。${reviewGatesWords(event.gates ?? [])}エージェントは自分からは計画を組み直さないので、ここで確かめる。devhub --tell --json task plan で計画全体を読む (各タスクの期限と危うさ、待ち行列と実行中 n/m、ゲートと確認、回答待ちの質問)。期限の危ないもの (behind / late / overdue) を手当てし (止まっている前段を進める・並行にする・分ける。無理なら推奨付きの質問で期限を相談)、優先度を見直す (task priority set T1 T2 … に開いている全タスクを高い順に渡す。${reviewOrderWords(event.inversions ?? [])}待機・回答待ち・予定を過ぎたゲートの後ろのタスクが、動けるタスクより上に居座っていないか — 待っているものが上のままで正しいか)、要れば組み替える (task after / task before / task deadline / task new / task done、ゲート)。解決: 最後に「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く`,
 			};
 		case "timer.elapsed":
 			return {
@@ -827,11 +711,12 @@ function linePartsOf(event: OrchestratorEvent, _now: number): LineParts {
 				summary: `タイマー「${event.name}」(${event.interval} ごと) の時刻になった。マスターが settings に置いたもの: その時刻の仕事をする (何をするかはチームのスキルにあればそれに従う)。ほかに何も要らなければ何もしない`,
 			};
 		case "human.new_request":
-		case "human.instruction":
 			return {
 				head: [taskToken(event.task)],
 				summary: excerpt(event.text, 200),
 			};
+		case "task.notice":
+			return { head: [taskToken(event.task)], summary: event.text };
 		case "human.manage_agent":
 		case "human.unmanage_agent":
 			return {
@@ -878,57 +763,37 @@ export function othersWords(
 	others: readonly OtherEscalation[] | undefined,
 ): string {
 	if (others === undefined || others.length === 0) return ANSWER_SPREAD;
-	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げる。マスターに残るのは取り返しのつかないもの、レビューを「完了」と受け入れること、認証情報・機密情報の依頼だけ`;
+	return `ほかの開いているエスカレーション: ${others.map((one) => `!${String(one.id)} %${String(one.taskId)}「${one.title}」`).join("、")}。同じ判断で片づくものは、審査待ちのものならこのセッションで審査し (escalation screen … answer --reason)、ボード上のものはもう成り立たないなら取り下げる。ボード上のものに答えるのはマスターだけ`;
 }
 
 /**
- * What the contact agent is sent when the person took the recommendation
- * ("yes", no words of their own) and DevHub carried out its part: the
- * answer goes straight to it, with no handler (`OrchestratorService.answer`).
+ * The line a member's escalation (or a CLI's question) is screened
+ * through (`OrchestratorService`): a leader turn, a fork, whose context
+ * names it (`screen=N`: no transcript verbs while it runs).
  */
-export function directAnswerMessage(
-	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
-): string {
-	return recommendationTakenMessage(
-		event.escalationId,
-		event.title,
-		event.accepted?.recommendation ?? "",
-		event.accepted?.executed,
-	);
+export const SCREENING_EVENT = SCREENING_KIND;
+
+/** Whether `event` is a screening line (`ScreeningEvent`). */
+export function isScreening(event: OrchestratorEvent): event is ScreeningEvent {
+	return event.type === SCREENING_EVENT && "escalationId" in event;
 }
 
-/**
- * The person's answer to a worker's own question, to that worker: their
- * words as typed, no handler between (`OrchestratorService.answer`).
- */
-export function workerAnswerMessage(
-	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
-): string {
-	const piece = event.answers?.[0];
-	return wordsAnswerMessage(
-		event.escalationId,
-		event.title,
-		piece?.text ?? "",
-		piece?.option === undefined || piece.option === piece.text.trim()
-			? undefined
-			: piece.option,
-	);
-}
-
-/** The line a worker's escalation is screened through (`OrchestratorService`). */
-export const SCREENING_EVENT = "custom.escalation_screening";
-
-/** The escalation a screening line is about (`!N` in its text). */
+/** The escalation a screening line is about. */
 export function screeningIdOf(event: OrchestratorEvent): number | undefined {
-	if (event.type !== SCREENING_EVENT || !("text" in event)) return undefined;
-	const id = /(?<![\p{L}\p{N}_])!(\d+)/u.exec(String(event.text))?.[1];
-	return id === undefined ? undefined : Number(id);
+	return isScreening(event) ? event.escalationId : undefined;
 }
 
 /** The custom lines DevHub itself sends (`OrchestratorService`): never cut. */
+/**
+ * The `custom.*` lines DevHub sends itself: read whole, never cut to an
+ * excerpt — they carry instructions and lists (`custom.untracked_issues`
+ * names every Issue; cut, it named 1 of 6, and the rest were never said
+ * again: F3).
+ */
 const DEVHUB_CUSTOM: ReadonlySet<string> = new Set([
+	"custom.untracked_issues",
+	"custom.dependency_sync",
 	"custom.escalation_screening",
-	"custom.escalation_recheck",
 	"custom.member_question",
 	"custom.gate_removed",
 	"custom.workflow_reset",
@@ -936,7 +801,7 @@ const DEVHUB_CUSTOM: ReadonlySet<string> = new Set([
 
 /** What every answer adds: the decision may settle the other open questions too. */
 export const ANSWER_SPREAD =
-	"この判断が他の開いているエスカレーションにも当てはまらないか確認し、当てはまるものはマスターの代わりに同じように答える (escalation answer … --reason。レビューの差し戻し「直してほしい」も) か取り下げること (マスターに残るのは取り返しのつかないもの、レビューを「完了」と受け入れること、認証情報・機密情報の依頼だけ)";
+	"この判断で他の開いているエスカレーションも片づかないか確認すること: 審査待ちのものなら審査し (escalation screen … answer --reason)、ボード上のもの (答えるのはマスターだけ) はもう成り立たないなら取り下げる";
 
 /** What every request adds: it may be an instruction to a task already open. */
 export const REQUEST_FOLD =
@@ -944,12 +809,25 @@ export const REQUEST_FOLD =
 
 /**
  * The message the person's words go as. An answer is only the escalation
- * and their text, exactly as typed and uncut, in 「」: `!12 「承認する」`
+ * and their text, exactly as typed and uncut, in 「」: `!12 「すすめてよい」`
  * — no task, no titles, no prose around it (the orchestrator reads the rest
  * with `escalation show`). A quick reply picked is its own text; only an
  * answer whose text is not the option picked names it first
- * (`!12 選択肢「承認する」 「…」`). A direct message is `directMessage`.
+ * (`!12 選択肢「すすめてよい」 補足「…」`). A direct message is `directMessage`.
  */
+/**
+ * What an answer is to, said with it: its question and that question's
+ * task. A leader turn reading the answer has nothing else (an answered
+ * escalation is closed: escalation show has it no more).
+ */
+export function answerAbout(
+	task: EventTask,
+	id: number,
+	question: string | undefined,
+): string {
+	return `(${taskToken(task)} の質問 !${String(id)}${title(question)} への答え。状況は devhub --tell task show ${String(task.id)})`;
+}
+
 export function humanMessage(
 	event: Extract<OrchestratorEvent, { type: "human.answered" }>,
 	piece: HumanWords | undefined,
@@ -957,25 +835,21 @@ export function humanMessage(
 	{
 		const id = String(event.escalationId);
 		if (piece === undefined)
-			return `!${id} にマスターが回答しました (devhub --tell escalation show ${id} で読む)${event.gatesReleased === undefined || event.gatesReleased.length === 0 ? "" : `\n${releasedWords(event.task.id, event.gatesReleased, "answered")}`}\n${ANSWER_SPREAD}`;
-		const option =
+			return `!${id} にマスターが回答しました (devhub --tell escalation show ${id} で読む)\n${ANSWER_SPREAD}`;
+		const words =
 			piece.option === undefined || piece.option === piece.text.trim()
-				? ""
-				: ` 選択肢「${piece.option}」`;
+				? `「${piece.text}」`
+				: `選択肢「${piece.option}」 補足「${piece.text}」 (選択肢の効果は DevHub が適用済み。補足はマスターの添えた言葉: あわせて扱う)`;
+		const pictures = picturesWords(piece.pictures);
 		const accepted =
 			event.accepted === undefined
 				? ""
-				: `\n推奨どおりに進める (前提は変わっていない): ${event.accepted.recommendation}${event.accepted.executed === undefined ? "" : `\nDevHub が実行済み: ${event.accepted.executed}`}`;
+				: `\n推奨どおりに進める: ${event.accepted.recommendation}`;
 		const moved =
 			event.premiseMoved === undefined || event.premiseMoved.length === 0
 				? ""
 				: `\n前提が変わっていた (${event.premiseMoved.join("; ")}): 何も実行していない。マスターの答えは聞いたときの状態に対するもの。今の状態 (devhub --tell task show ${String(event.task.id)}) と照らして扱い、まだ要るなら推奨付きで聞き直す`;
-		const released = releasedWords(
-			event.task.id,
-			event.gatesReleased,
-			"answered",
-		);
-		return `!${id}${option} 「${piece.text}」${accepted}${moved}${released === "" ? "" : `\n${released}`}\n${event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others)}`;
+		return `!${id} ${words}${pictures}\n${answerAbout(event.task, event.escalationId, event.title)}${accepted}${moved}\n${event.othersFollow === true ? OTHERS_FOLLOW : othersWords(event.others)}`;
 	}
 }
 
@@ -1025,22 +899,51 @@ export function handoverMessage(event: AgentHandoverEvent): string {
 
 /** The messages one human event goes as: one per piece of their words. */
 export function humanMessages(event: HumanInputEvent): string[] {
-	if (isHandover(event)) return [handoverMessage(event)];
-	if (event.type === "human.instruction")
-		return [
-			`${injected("instruction", {
-				TASK: String(event.task.id),
-				TITLE: event.task.title ?? "",
-			})}\n${event.text}`,
-		];
+	return humanDeliveries(event).map((one) => one.text);
+}
+
+/** One message to an agent: its words, and the person's pictures with them. */
+export interface WordsMessage {
+	readonly text: string;
+	/** The pictures' kept copies (`personPictures.ts`), sent as image blocks. */
+	readonly pictures: readonly string[];
+}
+
+/** `humanMessages`, each with the pictures the person gave with it. */
+export function humanDeliveries(event: HumanInputEvent): WordsMessage[] {
+	if (isHandover(event))
+		return [{ text: handoverMessage(event), pictures: [] }];
 	if (event.type === "human.new_request")
 		return [
-			`%${String(event.task.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、task link / エージェントの割り当てで進めてください。${REQUEST_FOLD}):\n${event.text}`,
+			{
+				text: `%${String(event.task.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(event.task.id)} で題名を整え、エージェントの割り当てで進めてください。Issue のある仕事なら、その Issue のタスクを作り直す (task new --issue)。${REQUEST_FOLD}):\n${event.text}`,
+				pictures: [],
+			},
 		];
 	const pieces = event.answers ?? [];
 	return pieces.length === 0
-		? [humanMessage(event, undefined)]
-		: pieces.map((piece) => humanMessage(event, piece));
+		? [{ text: humanMessage(event, undefined), pictures: [] }]
+		: pieces.map((piece) => ({
+				text: humanMessage(event, piece),
+				pictures: piece.pictures ?? [],
+			}));
+}
+
+/** Every picture the person gave with these events, in order: one delivery's. */
+export function picturesOf(events: readonly OrchestratorEvent[]): string[] {
+	return events.flatMap((event) =>
+		event.type === "human.answered"
+			? (event.answers ?? []).flatMap((piece) => piece.pictures ?? [])
+			: [],
+	);
+}
+
+/** What a message says of the pictures that go with it as image blocks. */
+export function picturesWords(pictures: readonly string[] | undefined): string {
+	const count = pictures?.length ?? 0;
+	return count === 0
+		? ""
+		: ` (マスターの添付画像 ${String(count)} 枚: このメッセージに画像として添付)`;
 }
 
 // --- subjects: one line per thing that may need attention ------------------------
@@ -1059,26 +962,25 @@ export function subjectOf(event: OrchestratorEvent): string {
 			return "devhub.init";
 		case "human.answered":
 		case "human.new_request":
-		case "human.instruction":
+		case "task.notice":
 			return `task ${String(event.task.id)}`;
 		case "human.manage_agent":
 		case "human.unmanage_agent":
 			return `agent ${event.agent.id}`;
 		case "timer.review_plan":
 			return "plan review";
-		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
-			return event.subject.kind === "task"
-				? `task ${String(event.subject.task.id)}`
-				: event.subject.kind === "agent"
-					? `agent ${event.subject.agent.id}`
-					: event.subject.kind === "plan"
-						? `plan ${event.subject.key}`
-						: `item ${prKey(event.subject.item)}`;
+			return event.subject.kind === "agent"
+				? `agent ${event.subject.agent.id}`
+				: event.subject.kind === "plan"
+					? `plan ${event.subject.key}`
+					: `item ${prKey(event.subject.item)}`;
 		case "timer.elapsed":
 			return `timer ${event.name}`;
 		default:
+			// A screening is its escalation's task's: one leader turn at a time.
+			if (isScreening(event)) return `task ${String(event.task.id)}`;
 			return `${event.type} ${event.text}`;
 	}
 }
@@ -1144,8 +1046,15 @@ export interface EventDelivery {
 		 * subject stands before its line is said again.
 		 */
 	};
-	/** Queue `text` for `agentId` as the person's message (held mid-turn). */
-	readonly deliver: (agentId: string, text: string) => void;
+	/**
+	 * Queue `text` for `agentId` as the person's message (held mid-turn),
+	 * with the person's pictures as its image blocks.
+	 */
+	readonly deliver: (
+		agentId: string,
+		text: string,
+		pictures?: readonly string[],
+	) => void;
 	/**
 	 * Offer one delivery — the message(s) `deliver` would queue for the
 	 * orchestrator `agentId`, and the events they carry — to a fork of its
@@ -1182,8 +1091,11 @@ export interface EventDelivery {
 	 * Undefined, or absent: the clause alone.
 	 */
 	readonly edgeKey?: (event: OrchestratorEvent) => string | undefined;
-	/** The mode it starts in. Absent: `full` (tests); main starts `off`. */
-	readonly mode?: OrchestratorMode;
+	/**
+	 * The mode, read where it is kept (`OrchestratorModeControl`): the
+	 * dispatcher keeps no copy. Absent: full (tests).
+	 */
+	readonly mode?: () => OrchestratorMode;
 	/**
 	 * What stands now besides what is pending, read just before a delivery:
 	 * the invariant's change lines (`InvariantWatch.due`). Only their
@@ -1206,7 +1118,6 @@ interface PendingLine {
 }
 
 export class EventDispatcher {
-	#mode: OrchestratorMode;
 	/** Pending, one line per subject, in the order the subjects came up. */
 	readonly #lines: PendingLine[] = [];
 	/**
@@ -1224,8 +1135,16 @@ export class EventDispatcher {
 	>();
 
 	constructor(private readonly delivery: EventDelivery) {
-		this.#mode = delivery.mode ?? "full";
+		this.#was = this.#mode;
 	}
+
+	/** The mode as `OrchestratorModeControl` has it now. */
+	get #mode(): OrchestratorMode {
+		return this.delivery.mode?.() ?? "full";
+	}
+
+	/** The mode at the last `modeChanged`: what a change came from. */
+	#was: OrchestratorMode;
 
 	#now(): number {
 		return (this.delivery.now ?? Date.now)();
@@ -1393,9 +1312,11 @@ export class EventDispatcher {
 	#sendHuman(agentId: string, entry: EventLogEntry): void {
 		const event = entry.event;
 		if (!isHumanInput(event)) return;
-		const texts = humanMessages(event);
+		const messages = humanDeliveries(event);
+		const texts = messages.map((one) => one.text);
 		if (this.delivery.forward?.(agentId, texts, [event]) !== true) {
-			for (const text of texts) this.delivery.deliver(agentId, text);
+			for (const one of messages)
+				this.delivery.deliver(agentId, one.text, one.pictures);
 			this.delivery.routed?.([event]);
 		}
 		entry.fate = "delivered";
@@ -1403,28 +1324,19 @@ export class EventDispatcher {
 		this.delivery.delivered?.([event]);
 	}
 
-	/** Off: see `setMode`. */
-	pause(): void {
-		this.setMode("off");
-	}
-
-	/** On, as full: see `setMode`. How many lines went out. */
-	resume(): number {
-		return this.setMode("full");
-	}
-
 	/**
-	 * Go to `mode`. Into off: hold everything but the person's answers, and
-	 * drop the timers as they fire. Out of off: stop holding, and
-	 * deliver at once — the person's held words, then what is pending and
-	 * the change edges not yet told as one message: the person asked for
-	 * them. Between full and saving: what waits is looked at again now.
+	 * The mode moved (`OrchestratorModeControl`). Into off: hold everything
+	 * but the person's answers, and drop the timers as they fire. Out of
+	 * off: stop holding, and deliver at once — the person's held words, then
+	 * what is pending and the change edges not yet told: the person asked
+	 * for them. Between full and saving: what waits is looked at again now.
 	 * How many lines went out.
 	 */
-	setMode(mode: OrchestratorMode): number {
-		const from = this.#mode;
+	modeChanged(): number {
+		const from = this.#was;
+		const mode = this.#mode;
+		this.#was = mode;
 		if (from === mode) return 0;
-		this.#mode = mode;
 		if (mode === "off") {
 			this.#timer?.cancel();
 			this.#timer = undefined;
@@ -1443,6 +1355,42 @@ export class EventDispatcher {
 		const standing = this.#flush();
 		this.delivery.changed?.();
 		return count - this.#lines.length - this.#human.length + standing;
+	}
+
+	/**
+	 * A leader turn the loop asks for (`OrchestratorService.#pass`: the
+	 * person's answer, screening, the start ask): sent now as a delivery of
+	 * its own, whatever the mode and the `[orchestrator] events` patterns —
+	 * the loop decided it, mode included. Logged as any event. Whether it
+	 * went: with no orchestrator running it did not, and the loop asks
+	 * again on its next pass.
+	 */
+	turn(event: OrchestratorEvent): boolean {
+		const orchestrator = this.delivery.orchestrator();
+		if (orchestrator === undefined) return false;
+		const entry: EventLogEntry = {
+			seq: ++this.#seq,
+			at: this.#now(),
+			event,
+			fate: "pending",
+		};
+		this.#log.push(entry);
+		if (this.#log.length > EVENT_LOG_SIZE)
+			this.#log.splice(0, this.#log.length - EVENT_LOG_SIZE);
+		if (isHumanInput(event)) this.#sendHuman(orchestrator, entry);
+		else {
+			const settings = this.delivery.settings();
+			const text = eventsMessage([event], settings, entry.at, {});
+			if (this.delivery.forward?.(orchestrator, [text], [event]) !== true) {
+				this.delivery.deliver(orchestrator, text);
+				this.delivery.routed?.([event]);
+			}
+			entry.fate = "delivered";
+			entry.settledAt = entry.at;
+			this.delivery.delivered?.([event]);
+		}
+		this.delivery.changed?.();
+		return true;
 	}
 
 	/**
@@ -1527,7 +1475,7 @@ export class EventDispatcher {
 	}
 
 	/**
-	 * The periodic sweep's enqueue (`docs/orchestrator.md`, "The sweep"):
+	 * The periodic sweep's enqueue (`docs/orchestrator.md`, "The loop"):
 	 * each event goes into the queue as a line of its own, unless a line of
 	 * its subject already waits there (the queue merges per subject anyway).
 	 * Its edge counts as said, so the standing line is not sent twice. The
@@ -1959,6 +1907,12 @@ export function eventsMessage(
 }
 
 export { EVENT_JSON_PLACEHOLDER, EVENT_PLACEHOLDER };
+
+/** The plan review's order line: the inversions to reorder or explain. */
+export function reviewOrderWords(inversions: readonly string[]): string {
+	if (inversions.length === 0) return "";
+	return `順番: ${inversions.join(" / ")} — 並べ替えるか、そのままでよい理由を書く。`;
+}
 
 /**
  * The plan review's open gates, and the question it asks of each: not

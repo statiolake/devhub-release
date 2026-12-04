@@ -67,16 +67,14 @@ export interface HostProcess {
 export type HostLauncher = () => HostProcess;
 
 /**
- * The host's entry, from the app's root rather than from this module: in a
- * packaged app this module is folded into one bundle elsewhere, and
- * `out/main/` ships beside it module by module (`shell/appRoot.ts`).
+ * The host's entry, from the app's root rather than from this module: its
+ * loader, beside main's (`scripts/build-main-bundles.mjs`).
  */
 export const PROCESS_HOST_ENTRY = join(
 	APP_ROOT,
 	"out",
-	"main",
-	"processHost",
-	"entry.js",
+	"bundle",
+	"processHost.js",
 );
 
 /** The process host as an Electron utility process. */

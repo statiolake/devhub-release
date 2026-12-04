@@ -1,60 +1,216 @@
-# DevHub from a phone: the web page
+# DevHub from a phone: the web UI
 
-DevHub can serve a small web page of its own, so that the Agents and the
-Orchestrator's questions can be seen and answered from a phone while away
-from the desk, over Tailscale. It is
-**off by default** and reaches only what `devhub --tell` already does for
-Agents; it is not a copy of the window.
+DevHub can serve itself to a browser — above all a phone's, over
+Tailscale — so that the person can do from the phone nearly what they do at
+the desk: see the Agents, read and talk to one in its conversation (pictures
+included, both ways), answer its questions and permission prompts, follow
+the Orchestrator, open every row's menu, and set — or stop — what the
+Workspace's Agents do with its browser. It is **off by default**.
 
-## What it does
+It is DevHub's own renderer, not a second app. The page is built from the
+same React components the window's pages draw — the Sidebar, the
+conversation pane, the Orchestrator board — and it
+reaches main through the same bridge calls those pages make, carried over
+HTTP instead of Electron's IPC, each one on an explicit list of what a phone
+may ask (below).
 
-Two tabs, each with a count of what waits on the person.
+## The panes
 
-**Agents**
+The window shows the Sidebar, the conversation and the right area side by
+side. A phone shows **one pane at a time**, each filling the screen:
 
-- lists the Agents, the ones that need the person first (waiting, asking,
-  failed), then those at work, then the idle ones — each with its status,
-  for how long, its Workspace, what it is doing, open questions and new
-  entries;
-- opens one: its status (and an interrupt, confirmed by a second tap, while
-  it works), what it asks — a question's options as choices to tap, with a
-  field for an answer of one's own where the question allows it — and its
-  latest entries, by kind;
-- sends a message to it from a field kept at the bottom of the screen.
+- **Sidebar** (`/agents`): the Workspaces and their Agents as the window's
+  Sidebar draws them, with the Orchestrator row. Tapping an Agent opens its
+  conversation; tapping the Orchestrator opens its board.
+- **Conversation** (`/agent/<id>`): the Agent's pane as on the desktop — a
+  GUI Agent's conversation (entries, questions, the composer, interrupt,
+  held messages, permission prompts). A back arrow at the top left returns to
+  the Sidebar; **Browser** at the top right is the Workspace's browser (see
+  "The browser").
 
-A permission prompt is shown, not answered: it is answered in DevHub, as
-from `devhub --tell`.
+The Orchestrator (`/orchestrator`, a task `/task/<id>`) is the window's
+Orchestrator board in the place of the conversation.
 
-**Orchestrator**
+**The right area has no pane on the phone** — no Review, Browser, Terminal
+or Editor tab. Of it the phone keeps only the browser's mode and its stop.
+What the phone asks that the right area would show (a file opened in the
+Editor, say) is shown there, on the desktop ("What a phone may do").
 
-- the questions to the person (open escalations), oldest first: the task
-  each is about, its Markdown (drawn as text — headings, lists, code,
-  tables, links — never as HTML, and folded when long), its pictures (the
-  `## 添付` section, served from the escalation's own folder only), its
-  links, the recommendation and whether it can be undone, and the choices
-  the window offers — 「はい (推奨どおり)」 first when "yes" has no option —
-  with a field for an answer of one's own or a note added to a choice;
-- the answer goes through the window's own door
-  (`OrchestratorService.answer`): whoever is signed in is the person, so a
-  review is answered here as in the window;
-- then the tasks by lane (回答待ち, 処理中, 待機), each opened with its
-  links, its agents (an open one opens in the Agents view) and its open
-  questions. A done task, like a closed question, leaves DevHub's store, so
-  neither is shown.
+Below a width of 900 CSS pixels one pane is shown at a time. At or above it
+(a tablet, a desktop browser) the Sidebar stays beside the other pane.
 
-The plan graph, the forks, the mode and the terminal stay in the window.
+## Addresses and Back
 
-When something fails the page says so and keeps what it had: a poll that
-fails keeps what was shown, with a banner giving the reason and the time of
-the last update; an answer or a message that is not sent says why next to
-it, and what was chosen or written is kept to try again.
+The page is one document whose address follows what is on screen, with the
+History API: every pane above has its own path, opening one pushes it, and
+the browser's Back and Forward move between them — Back from a conversation
+returns to the Sidebar, Back from a task returns to the board, rather than
+leaving the page. Each path is a deep link:
+reloading it, or opening it from a bookmark, shows the same pane. The server
+answers every one of these paths with the page itself (unknown paths too:
+the page then shows the Sidebar and says the address named nothing).
 
-Not in it: terminals, editors, Workspaces, settings, starting or stopping
-Agents. Each Agents route builds one fixed `TellCommand` (`agents`,
-`agent-read`, `agent-requests`, `agent-send`, `agent-interrupt`,
-`agent-answer`); the Orchestrator routes read the board and answer an open
-question, nothing else. No request names a verb, so nothing else of DevHub
-is reachable through it.
+What the phone shows is the phone's alone. Choosing an Agent on the phone
+does not change what the window at the desk shows, and the window's
+selection does not move the phone: the page's router is its selection.
+
+## How the page reaches DevHub
+
+- **One page.** `web.html` is an entry of the same Vite build as the window's
+  pages (`src/web/`), served by the web server from the built `dist/shell`
+  directory with the palette written in as the window's pages are
+  (`shellPageProtocol.served`). The components read `window.devhub` as on the
+  desktop; on the web it is a bridge (`src/web/bridge.ts`) whose every member
+  is either a call to the server, a subscription to its stream, something the
+  phone answers itself (the selection, the clipboard, links, its menus), or
+  — only for what has no way to the phone yet — refused with a message
+  saying it is not available on the phone. Nothing is silently answered
+  with a default.
+- **Calls**: `POST /api/call` with `{ call, args }`. The server answers only
+  a call on its table (`main/web/webCalls.ts`), each mapped to the window's
+  own handler when that handler reads nothing of who asked, else to the
+  service in main it reaches: some IPC handlers decide by which page sent a
+  request (`event.sender`), and the phone is none of them. Every argument is
+  checked as the IPC handler checks it.
+- **Bytes**: the calls and the stream are JSON, so a `Uint8Array` (a
+  picture an answer embeds, a deck's slides) travels as
+  `{ "$bytes": "<base64>" }` and is a `Uint8Array` again on the other side
+  (`ipc/webWire.ts`).
+- **Pushes**: `GET /api/events`, one server-sent-events stream per open page,
+  carrying the projection's pushes (`AppController.send` hands each to the
+  web as it does to the window's pages) and the events of the conversations
+  the page attached. Each push is made JSON once for every stream, and a
+  stream opened (again) is sent the latest of each first. A stream has
+  backpressure (`main/web/sseWriter.ts`): past 1 MB in its socket, a push
+  that is a whole state (the snapshot, the board, a Workspace's browser…)
+  waits as the latest of its kind only, a conversation's events wait in
+  order, and once those pass 1 MB too — or the socket has not drained for
+  60 s — the stream is closed, said in main's log; the page's `EventSource`
+  opens it again and attaches its conversations afresh, so nothing is
+  silently lost and a phone gone quiet costs main at most about 2 MB. TCP
+  keepalive is on, so a phone that vanished is found.
+- **Conversations**: a conversation the engine runs is followed by main
+  itself over a port of its own to the engine (as a window's page would be),
+  and relayed to the page; one run in main is read from its registry.
+
+### What a phone may do (the allowlist)
+
+**What the phone asks does exactly what the desktop does.** A call is never
+refused because it came from the phone. A call whose effect is drawn on the
+desktop — a sheet (`openModal`), a native dialog (choosing a container,
+saving slides, dropping an Orchestrator fork with the person's words), a
+file in the Editor, an Agent carried on in a terminal — runs there, the
+desktop shows it, and the phone says that it happened on the desktop. The
+security model is the sign-in, the origin and Host checks, and no secret in
+an address; a call is refused only when it would be unsafe, and none of the
+window's asks is.
+
+On the list:
+
+- **Reads**, and their pushes: the snapshot (Workspaces, Agents, statuses),
+  the appearance and theme, the repository status, the usage limits, the
+  agent profiles, the Orchestrator board, the configured agent actions.
+- **Intents**: every intent the window dispatches, through the window's own
+  `dispatch` (stopping, renaming, starting Agents, the Workspace picker…).
+  The selection intents (`select_context`, `show_orchestrator_view`,
+  `leave_orchestrator_view`, `navigate_history`) never leave the phone: they
+  move its router, so a tap on the phone never moves the window.
+- **Conversation**: everything the window's conversation pane reaches but
+  attaching (which is the stream's): commands (messages with pictures, MCP
+  included), rewind, drafts, the CLI's defaults, `/resume`, MCP sign-ins,
+  continuing in a terminal or the GUI, restarting a session, the 5-hour
+  limit's answer, and an answer's files: resolving paths, reading embeds,
+  opening a file (on the desktop).
+- **Sidebar and Agents' pages**: `openModal`, `closeWorkspace`,
+  `continueAgent`, `attachContainer`, `runAgentAction`, `devhubSessionAgent`,
+  `openLinkedFile`, saving slides (`saveSlidesPdf`, `saveSlideImages`).
+- **Orchestrator**: answer an open question, send a request or an
+  instruction, direct mode, resume a task's Agent, start and restart it, its
+  mode, its forks, pins, a file it names (on the desktop), an escalation's
+  pictures.
+- **Browser**, naming the Workspace: read it, and set its mode (below).
+- **The page's own, by its stream**: the escalations it has an answer being
+  typed for (`setEscalationDrafts`), held for the person with the window's
+  own — the Orchestrator holds the union — until the stream closes; and
+  what Copy Link or Copy Markdown Link copies for a `devhub:` link
+  (`devhubLinkText`), put on the phone's clipboard.
+- A call that may stop to ask on the desktop (closing a Workspace with
+  work in it, dropping a fork holding the person's words, the Workspace
+  picker) says on the phone that DevHub asks there.
+
+Not on it — answered by the page itself, or with no way to the phone yet:
+
+- what the window's pages tell main about themselves: tooltips, the
+  pointer, focus, popups and lightboxes over views, the window's title, its
+  layout;
+- a terminal (an Agent's or the Workspace's) and dictation: see "Not done
+  yet";
+- making a sign-in code: only DevHub's own window does.
+
+## Menus, files and the desktop
+
+- **Row menus.** A **long press** is a right click (`src/web/longPress.ts`):
+  held still for half a second, a finger raises a `contextmenu` where it
+  is, so every row that has a menu on the desktop opens it on the phone.
+  Android raises one by itself and iOS does not; one menu opens per press
+  either way. A press that opened a menu is not also a tap; one on words
+  nothing answers leaves them to the browser to select. The menu the window
+  shows natively is drawn on the page as a sheet from the bottom
+  (`phoneUi.tsx`): its items, separators, greyed items, a submenu's items
+  under its name; arrows move, Escape or a tap outside closes it.
+- **Pictures** in an entry, an answer's embeds and an escalation's draw as
+  on the desktop: read where the window reads them, and a picture by its
+  `https` address is let in by the page's policy (`img-src … https:`).
+- **Links**: an `http(s)` link opens in the phone's own browser. A DevHub
+  file link (an answer's path, a `devhub:file` link, a file the
+  Orchestrator names) shows the file and lines it would open, with **Open
+  on the desktop**: the file opens in the Editor there, and the phone says
+  so.
+- **Attachments**: the composer's picture button (the phone's page only:
+  the window attaches by paste and drop) picks PNG, JPEG, GIF or WebP
+  pictures from the phone's library or camera — the types listed, so iOS
+  hands a photo over as JPEG — and they are sent with the message as the
+  desktop sends them. The same button is in the composer at the foot of a
+  task's popover on the Orchestrator screen, for an instruction or an
+  answer (`docs/orchestrator.md`, "Pictures with the person's words").
+
+## The browser
+
+**Browser** in the conversation's bar names the Workspace's mode (Full,
+Secret, OFF) and opens a panel under the bar:
+
+- what the Workspace's Agents may do with it, **Full Access**, **Secret
+  Containers Only** or **OFF** — the right area's dropdown, `[browser]
+  mode` (`docs/browser.md`, "On and off");
+- who is using it now;
+- **Stop browser use now**: the mode to OFF, the browser's kill switch — a
+  command or `browser run` script in flight stops at its next step, held
+  commands are refused, an ask is answered, the Workspace's Agents' CDP
+  connections close; the tabs stay as they are. There is no stop apart from
+  OFF in DevHub, and none was added: OFF is it.
+
+Its calls name the Workspace (`browser.get`, `browser.setMode`): the
+window's right-area handlers find the Workspace from the page that asked,
+and the phone is no right area's page. Its pushes reach the phone as the
+window's right area is told them (`BrowserHost.onChanged`).
+
+## Signing in a phone
+
+1. In DevHub, open **Settings → General → Phone** and choose **Show QR code**.
+2. Scan it with the phone's camera and open the link.
+
+The code works **once, for 5 minutes**; while it is shown, a new one takes
+its place when it runs out. It is made only in DevHub's own window: nothing
+the page or the network can send makes one. It travels in the address's
+fragment (`#signin=…`), which a browser does not send in a request, and the
+page removes it from the address bar and the history (`replaceState`) as it
+signs in.
+
+The phone then stays signed in for **7 days**, also across DevHub restarts.
+Within the last day the page says when the sign-in ends and how to renew it
+— read a new QR code the same way; nothing extends a sign-in by itself.
+**Sign out** in the page's menu ends that phone's sign-in; **Sign out every
+phone** in Settings ends them all.
 
 ## Turning it on
 
@@ -69,28 +225,6 @@ url = "https://<machine>.<tailnet>.ts.net"   # what the phone opens; see below
 ```
 
 Restart DevHub.
-
-## Signing in a phone
-
-1. In DevHub, open **Settings → General → Phone** and choose **Show QR code**.
-2. Scan it with the phone's camera and open the link.
-
-The code works **once, for 5 minutes**; while it is shown, a new one takes
-its place when it runs out. It is made only in DevHub's own window: nothing
-the page or the network can send makes one. It travels in the address's
-fragment (`#signin=…`), which a browser does not send in a request, and the
-page removes it from the address bar and the history as it signs in.
-
-The phone then stays signed in for **7 days**, also across DevHub restarts.
-Within the last day the page says when the sign-in ends and how to renew it
-— read a new QR code the same way; nothing extends a sign-in by itself.
-**Sign out** at the bottom of the page ends that phone's sign-in; **Sign out
-every phone** in Settings ends them all.
-
-`url` is the address the QR code opens: with `tailscale serve`, the
-`https://<machine>.<tailnet>.ts.net` address. Without it the code opens
-`http://<host>:<port>`, which Settings warns about when that is the loopback
-(only this machine can open it) or `0.0.0.0`.
 
 ## Reaching it over Tailscale
 
@@ -115,33 +249,67 @@ every network the machine is on.
   `tailscale serve`). DevHub keeps the sessions in its user-data directory,
   in `web-sessions.json` (mode 0600), each by the SHA-256 of its secret —
   the file signs nobody in — and compares them in constant time. A sign-in
-  code is 192 random bits, kept only in memory, good once for 5 minutes.
+  code is 192 random bits, kept only in memory, good once for 5 minutes. The
+  event stream is a request like the others: no session, no stream, and a
+  session ended (signed out, or every phone signed out) closes the streams
+  it had open.
+- No secret is ever in an address: the session is the cookie, the sign-in
+  code the fragment.
 - The `Host` header must be `localhost`, an address, or a `*.ts.net` name:
   a web page elsewhere cannot reach the server by pointing its own name at it
   (DNS rebinding).
 - A POST must be `application/json` and, when it carries an `Origin`, from
-  the same host: no cross-site form or script can send a message.
-- Responses carry a strict content-security-policy (the page loads nothing
-  but its own two files), `no-store`, and no referrer.
-- Bodies are limited to 64 KB, messages to 20 000 characters.
+  the same host: no cross-site form or script can send a call. The stream is
+  a GET that changes nothing.
+- Only a call on the table is answered (above); an unknown call, or an
+  intent not on it, is refused with 403 and changes nothing.
+- Responses carry a content-security-policy: scripts only from the page's
+  own files (`script-src 'self'`, workers `'self' blob:`), connections only
+  to itself, pictures of its own, `data:`, `blob:` and `https:` (a message's
+  picture by its address, as the window draws it), nothing framed and no
+  framing. Styles also allow inline ones
+  (`'unsafe-inline'`): the palette is written into the page as the window's
+  pages have it, and the conversation's renderers (diagrams, code
+  highlighting) insert their own. Plus `no-store` and no referrer.
+- A sign-in's body is limited to 4 KB; a call's, from a phone signed in,
+  to 48 MB — room for a message's photos (base64) and a deck's slides.
 - Whoever holds a signed-in phone can talk to the Agents — and an Agent can
-  run commands — and answer the Orchestrator's questions: sign a lost phone
-  out from Settings.
-- The `web-token` file of earlier versions is no longer read; delete it.
+  run commands — **answer their permission prompts** (allow a command, an
+  edit, a tool), and answer the Orchestrator's questions: what the person
+  could do at the desk in those panes. Sign a lost phone out from Settings.
 
 ## Where it lives
 
-`apps/desktop/src/main/web/`: `webServer.ts` (routes, authentication),
-`webSessions.ts` (sign-in codes and sessions), `webSignIn.ts` (Settings →
-Phone's QR code, `ipc/web.ts`), `webPage.ts` (the three static files). The
-Settings group is `settings/PhoneGroup.tsx`. It is started from
-`main/shell/bootstrapShell.ts` when `[web] enabled`; the Orchestrator side
-is `AppController.webOrchestrator`. The config is `model/config.ts`
-(`WebConfig`); the wire carries it so that saving Settings keeps it.
+- `apps/desktop/web.html`, `src/web/`: the page — its router (`router.ts`),
+  its bridge (`bridge.ts`), the layout (`WebApp.tsx`) around the desktop's
+  components, the browser's control (`BrowserControl.tsx`), menus and the
+  desktop's notices (`phoneUi.tsx`), the long press (`longPress.ts`).
+  `src/ipc/webWire.ts`: bytes on the wire.
+- `apps/desktop/src/main/web/`: `webServer.ts` (serving the page,
+  authentication, `/api/call`, `/api/events`), `webCalls.ts` (the allowlist:
+  each call and what it reaches), `webConversations.ts` (following the
+  conversations a phone attached), `webSessions.ts` (sign-in codes and
+  sessions), `webSignIn.ts` (Settings → Phone's QR code, `ipc/web.ts`).
+- The Settings group is `settings/PhoneGroup.tsx`. The server is started
+  from `main/shell/bootstrapShell.ts` when `[web] enabled`, with what it
+  reaches from `AppController` (`webCallTargets`, `webConversations`,
+  `onWebPush`). The config is `model/config.ts`
+  (`WebConfig`); the wire carries it so that saving Settings keeps it.
 
 ## Not done yet
 
 - Settings fields for `[web]` (Settings → Phone shows the QR code and the
   phones signed in; the values are edited in the file).
-- Pushed updates (the page polls every four seconds).
-- Seeing or typing into a terminal.
+- A terminal Agent's pane: the page says to open it on the desktop. A
+  terminal's tmux control client runs in the pty host and talks to its page
+  over a port of its own, attached by the page's web contents
+  (`TERMINAL_CHANNELS.attach`, keyed by the sender). The phone needs a port
+  to the pty host held by main, as the conversations have to the engine
+  (`webConversations.ts`), its messages relayed on the stream and its input
+  sent as calls, and the window's terminal renderer (`shell/terminal/`)
+  drawn over that relay; plus a size of its own, since tmux sizes a client
+  by its page.
+- Dictation: the phone's microphone would have to be carried to the
+  desktop's recogniser.
+- A photo from the phone is sent whole, as a pasted picture is on the
+  desktop: nothing scales it down first.

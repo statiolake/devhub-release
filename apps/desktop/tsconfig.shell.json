@@ -28,6 +28,7 @@
     "src/settings",
     "src/taskManager",
     "src/tokenManager",
+    "src/web",
     "src/ipc",
     "vite.config.ts"
   ]

@@ -17,12 +17,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { errorWire, failureText } from "../../model/wire.js";
 import {
-	GitHubUnavailable,
-	parseRateHeaders,
+	GRAPHQL_FLOOR_MS,
 	postGraphQl,
 	readBranchStatus,
-	readHeaderRates,
-	resetHeaderRates,
+	resetBranchMemory,
 	readGitHubLogin,
 	readGitHubToken,
 	readIssueLinkedBranch,
@@ -30,6 +28,14 @@ import {
 	resetProjectScopeMemory,
 	readPullRequestHead,
 } from "./github.js";
+import {
+	GitHubUnavailable,
+	parseRateHeaders,
+	readGitHubApis,
+	resetGitHubCalls,
+} from "./githubHttp.js";
+import { gitHubRest } from "./githubRest.js";
+import { rateVerdict } from "../../model/githubBudget.js";
 
 let directory: string;
 
@@ -150,42 +156,158 @@ function answers(body: unknown, headers: Record<string, string> = {}) {
 	return fetchMock;
 }
 
-/** The pull requests a branch has, newest first, as the query orders them. */
-function withPullRequests(
-	nodes: readonly unknown[],
-	issue: unknown = { number: 128, title: "Tidy", state: "OPEN", url: "i" },
+/** One answer of the fake GitHub below. */
+function reply(
+	status: number,
+	body: unknown,
+	headers: Record<string, string> = {},
 ) {
-	return answers({
-		data: { repository: { issue, pullRequests: { nodes } } },
-	});
-}
-
-function pullRequest(over: Record<string, unknown>) {
 	return {
-		number: 1,
-		url: "p",
-		title: "Tidy the picker",
-		state: "OPEN",
-		isDraft: false,
-		headRepositoryOwner: { login: "example" },
-		reviewThreads: { totalCount: 0, nodes: [] },
-		commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-		...over,
+		ok: status >= 200 && status < 300,
+		status,
+		headers: new Headers(headers),
+		json: () => Promise.resolve(body),
 	};
 }
 
 /**
- * The query asks the branch what is out from it —
- * `ref(...).associatedPullRequests` — rather than asking a repository for its
- * open pull requests and reading their bodies for a closing keyword. That is
+ * GitHub as a branch's read meets it: REST's pull requests of a head, its
+ * Issue, and the head commit's check runs and status; GraphQL's details of
+ * the chosen pull request (by number) and the Issue's Projects.
+ */
+function withPullRequests(
+	pulls: readonly ReturnType<typeof pullRequest>[],
+	issue: unknown = {
+		number: 128,
+		title: "Tidy",
+		state: "open",
+		html_url: "i",
+	},
+) {
+	const fetchMock = vi.fn((url: string, init: { body?: string }) => {
+		if (url.endsWith("/graphql")) {
+			const sent = JSON.parse(init.body ?? "{}") as {
+				query: string;
+				variables: { number?: number };
+			};
+			if (sent.query.includes("projectItems"))
+				return Promise.resolve(
+					reply(200, {
+						data: { repository: { issue: { projectItems: { nodes: [] } } } },
+					}),
+				);
+			const chosen = pulls.find((one) => one.number === sent.variables.number);
+			return Promise.resolve(
+				reply(200, {
+					data: {
+						repository: {
+							pullRequest:
+								chosen === undefined
+									? null
+									: {
+											number: chosen.number,
+											reviewDecision: chosen.reviewDecision,
+											reviewThreads: chosen.reviewThreads,
+											commits: chosen.commits,
+										},
+						},
+					},
+				}),
+			);
+		}
+		if (/\/pulls\?/u.test(url))
+			return Promise.resolve(
+				reply(
+					200,
+					pulls.map((one) => one.rest),
+					{ etag: '"pulls"' },
+				),
+			);
+		if (/\/issues\/\d+$/u.test(url))
+			return Promise.resolve(
+				issue === null
+					? reply(404, { message: "Not Found" })
+					: reply(200, issue, { etag: '"issue"' }),
+			);
+		if (/\/check-runs\?/u.test(url))
+			return Promise.resolve(
+				reply(200, { total_count: 0, check_runs: [] }, { etag: '"runs"' }),
+			);
+		if (/\/status$/u.test(url))
+			return Promise.resolve(
+				reply(200, { state: "pending", statuses: [] }, { etag: '"status"' }),
+			);
+		return Promise.resolve(reply(404, { message: "Not Found" }));
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	return fetchMock;
+}
+
+/** The URLs the fake GitHub was asked, in order. */
+function urlsOf(fetchMock: ReturnType<typeof vi.fn>): string[] {
+	return fetchMock.mock.calls.map((call) => String(call[0]));
+}
+
+/** A pull request: REST's half (`rest`) and GraphQL's details beside it. */
+function pullRequest(
+	over: {
+		number?: number;
+		state?: "open" | "closed";
+		draft?: boolean;
+		merged?: boolean;
+		headOwner?: string | null;
+		reviewDecision?: string | null;
+		reviewThreads?: unknown;
+		commits?: unknown;
+	} = {},
+) {
+	const number = over.number ?? 1;
+	return {
+		number,
+		reviewDecision: over.reviewDecision ?? null,
+		reviewThreads:
+			"reviewThreads" in over
+				? over.reviewThreads
+				: { totalCount: 0, nodes: [] },
+		commits:
+			"commits" in over
+				? over.commits
+				: { nodes: [{ commit: { statusCheckRollup: null } }] },
+		rest: {
+			number,
+			html_url: "p",
+			title: "Tidy the picker",
+			state: over.state ?? "open",
+			draft: over.draft ?? false,
+			merged_at: over.merged === true ? "2026-01-01T00:00:00Z" : null,
+			updated_at: "2026-01-01T00:00:00Z",
+			head: {
+				sha: `sha${String(number)}`,
+				ref: "feature/128-tidy",
+				repo:
+					over.headOwner === null
+						? null
+						: { name: "widget", owner: { login: over.headOwner ?? "example" } },
+			},
+		},
+	};
+}
+
+beforeEach(() => {
+	gitHubRest.reset();
+	resetBranchMemory();
+	resetProjectScopeMemory();
+});
+
+/**
+ * A branch's pull request is asked of REST by its head — `owner:branch` —
+ * rather than by reading pull requests' bodies for a closing keyword. That is
  * what makes a merged pull request, a closed one, and a pull request on a
  * branch that names no Issue all visible; these are the small decisions that
  * answer leaves open.
  */
 describe("the pull request a branch is about", () => {
 	it("is the one out from the branch, whatever its body says", async () => {
-		// The whole point of the change: nothing is parsed. A pull request that
-		// never wrote `Closes #128` is still this branch's pull request.
 		withPullRequests([pullRequest({ number: 7 })]);
 		const status = await readBranchStatus(REFERENCE, "token");
 		expect(status.pullRequest).toEqual({
@@ -198,35 +320,25 @@ describe("the pull request a branch is about", () => {
 	});
 
 	it("searches for the branch's name on the remote, not its name here", async () => {
-		// A pull request's head is a ref on GitHub, so `headRefName` is the remote
-		// name. Somebody who pushed with `HEAD:release-2` has a branch with a
-		// different name at each end, and searching by the local one finds
-		// nothing at all — for exactly the person who arranged that deliberately.
 		const fetchMock = withPullRequests([]);
 		await readBranchStatus(
 			{ ...REFERENCE, branch: "local-name", remoteBranch: "release-2" },
 			"token",
 		);
-		const sent = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { variables: Record<string, unknown> };
-		expect(sent.variables.branch).toBe("release-2");
+		expect(urlsOf(fetchMock)[0]).toContain(
+			`head=${encodeURIComponent("example:release-2")}`,
+		);
 	});
 
-	it("asks the repository the numbers live in, by branch name", async () => {
+	it("asks the repository the numbers live in, by its head, newest first", async () => {
 		const fetchMock = withPullRequests([]);
 		await readBranchStatus(REFERENCE, "token");
-		const sent = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { variables: Record<string, unknown> };
-		expect(sent.variables.owner).toBe("example");
-		expect(sent.variables.branch).toBe("feature/128-tidy");
-		expect(sent.variables.wantIssue).toBe(true);
+		expect(urlsOf(fetchMock)[0]).toBe(
+			`https://api.github.com/repos/example/widget/pulls?head=${encodeURIComponent("example:feature/128-tidy")}&state=all&sort=updated&direction=desc&per_page=10`,
+		);
 	});
 
 	it("is nothing at all when nobody has opened one", async () => {
-		// A fact rather than a failure: it is what every branch looks like before
-		// somebody opens a pull request from it.
 		withPullRequests([]);
 		const status = await readBranchStatus(REFERENCE, "token");
 		expect(status.pullRequest).toBeUndefined();
@@ -234,66 +346,51 @@ describe("the pull request a branch is about", () => {
 	});
 
 	it("ignores a pull request from somebody else's branch of the same name", async () => {
-		// The query matches on the branch's *name*, which is not an identity: an
-		// open-source repository has a dozen `patch-1` pull requests from a dozen
-		// forks. Only the one out of this workspace's own remote is this row's.
-		withPullRequests([
-			pullRequest({
-				number: 99,
-				headRepositoryOwner: { login: "somebody-else" },
-			}),
-		]);
+		withPullRequests([pullRequest({ number: 99, headOwner: "somebody-else" })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest,
 		).toBeUndefined();
 	});
 
 	it("ignores a pull request whose fork has been deleted", async () => {
-		withPullRequests([pullRequest({ headRepositoryOwner: null })]);
+		withPullRequests([pullRequest({ headOwner: null })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest,
 		).toBeUndefined();
 	});
 
 	it("reports a merged pull request as merged", async () => {
-		withPullRequests([pullRequest({ state: "MERGED" })]);
+		withPullRequests([pullRequest({ state: "closed", merged: true })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest?.state,
 		).toBe("merged");
 	});
 
 	it("reports a closed pull request as closed", async () => {
-		withPullRequests([pullRequest({ state: "CLOSED" })]);
+		withPullRequests([pullRequest({ state: "closed" })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest?.state,
 		).toBe("closed");
 	});
 
 	it("reports an open draft as a draft", async () => {
-		withPullRequests([pullRequest({ state: "OPEN", isDraft: true })]);
+		withPullRequests([pullRequest({ draft: true })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest?.state,
 		).toBe("draft");
 	});
 
 	it("does not call a closed draft a draft", async () => {
-		// GitHub keeps `isDraft` set on a draft that was closed without ever being
-		// marked ready. Reading the flag first would report work nobody is going
-		// to finish as work in progress.
-		withPullRequests([pullRequest({ state: "CLOSED", isDraft: true })]);
+		withPullRequests([pullRequest({ state: "closed", draft: true })]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest?.state,
 		).toBe("closed");
 	});
 
 	it("prefers a live pull request to a more recently touched dead one", async () => {
-		// A branch has more than one when somebody closed a pull request and
-		// opened another from the same head. The nodes arrive most-recently-updated
-		// first, so taking the first would report the row as finished work while a
-		// pull request from it is still in review.
 		withPullRequests([
-			pullRequest({ number: 4, state: "CLOSED" }),
-			pullRequest({ number: 5, state: "OPEN" }),
+			pullRequest({ number: 4, state: "closed" }),
+			pullRequest({ number: 5 }),
 		]);
 		const status = await readBranchStatus(REFERENCE, "token");
 		expect(status.pullRequest?.number).toBe(5);
@@ -301,14 +398,80 @@ describe("the pull request a branch is about", () => {
 	});
 
 	it("takes the most recently updated when none of them are live", async () => {
-		// Nothing to prefer, so the ordering the query asked for decides.
 		withPullRequests([
-			pullRequest({ number: 4, state: "MERGED" }),
-			pullRequest({ number: 3, state: "CLOSED" }),
+			pullRequest({ number: 4, state: "closed", merged: true }),
+			pullRequest({ number: 3, state: "closed" }),
 		]);
 		expect(
 			(await readBranchStatus(REFERENCE, "token")).pullRequest?.number,
 		).toBe(4);
+	});
+});
+
+/**
+ * What only GraphQL says of the pull request — its review decision, its
+ * conversations, its CI verdict — is read again only when REST saw something
+ * move, or the floor went by.
+ */
+describe("GraphQL, on demand, for a branch", () => {
+	const graphql = (fetchMock: ReturnType<typeof vi.fn>) =>
+		urlsOf(fetchMock).filter((url) => url.endsWith("/graphql")).length;
+
+	it("asks nothing of GraphQL for a branch with no pull request and no Issue", async () => {
+		const fetchMock = withPullRequests([]);
+		await readBranchStatus({ ...REFERENCE, issueNumber: undefined }, "token");
+		expect(graphql(fetchMock)).toBe(0);
+	});
+
+	it("is not asked again while REST sees nothing move, and is after the floor", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
+		await readBranchStatus(REFERENCE, "token", gitHubRest, 1_000);
+		// Details and the Issue's Projects: two GraphQL requests.
+		expect(graphql(fetchMock)).toBe(2);
+		await readBranchStatus(REFERENCE, "token", gitHubRest, 61_000);
+		expect(graphql(fetchMock)).toBe(2);
+		await readBranchStatus(
+			REFERENCE,
+			"token",
+			gitHubRest,
+			1_000 + GRAPHQL_FLOOR_MS,
+		);
+		expect(graphql(fetchMock)).toBe(4);
+	});
+
+	it("is asked again when the head commit's checks move", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
+		await readBranchStatus(REFERENCE, "token", gitHubRest, 1_000);
+		const plain = fetchMock.getMockImplementation()!;
+		fetchMock.mockImplementation((url: string, init: { body?: string }) =>
+			/\/check-runs\?/u.test(url)
+				? Promise.resolve(
+						reply(
+							200,
+							{ total_count: 1, check_runs: [{}] },
+							{ etag: '"runs2"' },
+						),
+					)
+				: plain(url, init),
+		);
+		await readBranchStatus(REFERENCE, "token", gitHubRest, 2_000);
+		// The details again; the Issue did not move, so its Projects did not.
+		expect(graphql(fetchMock)).toBe(3);
+	});
+
+	it("asks REST conditionally: a second round sends the ETags it was given", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
+		await readBranchStatus(REFERENCE, "token");
+		fetchMock.mockClear();
+		await readBranchStatus(REFERENCE, "token");
+		const conditional = fetchMock.mock.calls.filter(
+			(call) =>
+				!String(call[0]).endsWith("/graphql") &&
+				(call[1] as { headers: Record<string, string> }).headers[
+					"if-none-match"
+				] !== undefined,
+		);
+		expect(conditional.length).toBe(4);
 	});
 });
 
@@ -320,28 +483,24 @@ function threads(resolved: readonly boolean[], totalCount = resolved.length) {
 	};
 }
 
-/**
- * Whether anybody is still waiting on an answer in the pull request: its
- * unresolved review conversations, read on the same query as the pull request
- * itself so there is one request per branch per minute and not two.
- */
 describe("the conversations in a branch's pull request", () => {
-	it("is asked on the same query as the pull request, one page of threads", async () => {
-		const fetchMock = withPullRequests([]);
+	it("are asked of the chosen pull request by number, one page of threads", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
 		await readBranchStatus(REFERENCE, "token");
-		// The Projects lanes are a separate, failure-tolerant request.
-		expect(
-			fetchMock.mock.calls.filter((c) =>
-				(c[1] as { body: string }).body.includes("pullRequests("),
-			),
-		).toHaveLength(1);
-		const body = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { query: string; variables: { threads: number } };
-		expect(body.query).toMatch(
+		const details = fetchMock.mock.calls
+			.filter((call) => String(call[0]).endsWith("/graphql"))
+			.map(
+				(call) =>
+					JSON.parse((call[1] as { body: string }).body) as {
+						query: string;
+						variables: { threads: number; number: number };
+					},
+			)
+			.find((one) => one.query.includes("reviewThreads"));
+		expect(details?.query).toMatch(
 			/reviewThreads\(first:\$threads\)\{ totalCount nodes\{ isResolved \} \}/,
 		);
-		expect(body.variables.threads).toBe(100);
+		expect(details?.variables).toMatchObject({ threads: 100, number: 7 });
 	});
 
 	it("counts the threads nobody has resolved", async () => {
@@ -361,8 +520,6 @@ describe("the conversations in a branch's pull request", () => {
 	});
 
 	it("says how many threads were past the page it counted", async () => {
-		// Two hundred and fifty threads, the first hundred read: the count is a
-		// lower bound and says so rather than passing for the whole of it.
 		withPullRequests([
 			pullRequest({
 				reviewThreads: threads(
@@ -394,7 +551,7 @@ describe("the conversations in a branch's pull request", () => {
 		withPullRequests([
 			pullRequest({
 				number: 3,
-				state: "CLOSED",
+				state: "closed",
 				reviewThreads: threads([false, false]),
 			}),
 			pullRequest({ number: 4, reviewThreads: threads([false]) }),
@@ -418,8 +575,7 @@ describe("the conversations in a branch's pull request", () => {
 
 /**
  * The head commit's CI rollup, as GitHub answers it: the verdict, and the
- * counts by state of check runs and of commit statuses, every state listed
- * whether or not anything is in it.
+ * counts by state of check runs and of commit statuses.
  */
 function rollup(
 	state: string,
@@ -451,9 +607,9 @@ function rollup(
 }
 
 /**
- * What the pull request's CI says, read on the same query as the pull request
- * itself: GitHub's rollup on its head commit, and how many checks are in each
- * state, as counts GitHub keeps rather than a page of checks to read.
+ * What the pull request's CI says: GitHub's own rollup on its head commit
+ * (GraphQL — REST's check runs do not carry branch protection's EXPECTED),
+ * never one recomputed from REST.
  */
 describe("the CI of a branch's pull request", () => {
 	async function checksOf(commits: unknown) {
@@ -461,23 +617,17 @@ describe("the CI of a branch's pull request", () => {
 		return (await readBranchStatus(REFERENCE, "token")).pullRequest?.checks;
 	}
 
-	it("is asked on the same query as the pull request, from its head commit", async () => {
-		const fetchMock = withPullRequests([]);
+	it("is GitHub's rollup on the head commit", async () => {
+		const fetchMock = withPullRequests([pullRequest({ number: 7 })]);
 		await readBranchStatus(REFERENCE, "token");
+		const queries = fetchMock.mock.calls
+			.filter((call) => String(call[0]).endsWith("/graphql"))
+			.map((call) => (call[1] as { body: string }).body);
 		expect(
-			fetchMock.mock.calls.filter((c) =>
-				(c[1] as { body: string }).body.includes("pullRequests("),
+			queries.some((one) =>
+				one.includes("commits(last:1){ nodes{ commit{ statusCheckRollup{"),
 			),
-		).toHaveLength(1);
-		const body = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { query: string };
-		expect(body.query).toContain(
-			"commits(last:1){ nodes{ commit{ statusCheckRollup{",
-		);
-		expect(body.query).toMatch(
-			/contexts\{ totalCount checkRunCountsByState\{ state count \} statusContextCountsByState\{ state count \} \}/,
-		);
+		).toBe(true);
 	});
 
 	it("is failing, counting what failed however it failed", async () => {
@@ -555,36 +705,21 @@ describe("the CI of a branch's pull request", () => {
 	});
 });
 
-/**
- * Working in a fork: the branch is in one repository and everything it is about
- * is in another.
- */
 describe("a branch in a fork", () => {
 	it("asks upstream, and takes the pull request out of the fork", async () => {
-		// The pull request is attached to a ref in the fork and numbered in
-		// upstream. Looking the ref up in upstream — which is what the obvious
-		// query shape does — asks for a branch that is not there.
 		const fetchMock = withPullRequests([
-			pullRequest({
-				number: 12,
-				headRepositoryOwner: { login: "contributor" },
-			}),
+			pullRequest({ number: 12, headOwner: "contributor" }),
 		]);
 		const status = await readBranchStatus(FORKED, "token");
-		const sent = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { variables: Record<string, unknown> };
-		// Asked of upstream, not of the fork.
-		expect(sent.variables.owner).toBe("example");
+		expect(urlsOf(fetchMock)[0]).toContain(
+			`/repos/example/widget/pulls?head=${encodeURIComponent("contributor:feature/128-tidy")}`,
+		);
 		expect(status.pullRequest?.number).toBe(12);
-		// And the Issue is upstream's, which is the whole reason to ask there.
 		expect(status.issue?.number).toBe(128);
 	});
 
 	it("does not take a pull request from a different fork of the same branch", async () => {
-		withPullRequests([
-			pullRequest({ number: 5, headRepositoryOwner: { login: "example" } }),
-		]);
+		withPullRequests([pullRequest({ number: 5, headOwner: "example" })]);
 		expect(
 			(await readBranchStatus(FORKED, "token")).pullRequest,
 		).toBeUndefined();
@@ -593,8 +728,6 @@ describe("a branch in a fork", () => {
 
 describe("the Issue a branch names", () => {
 	it("is not asked for when the branch names none", async () => {
-		// One request per branch either way: the field is skipped rather than the
-		// query being a second round trip.
 		const fetchMock = withPullRequests([], null);
 		await readBranchStatus(
 			{
@@ -606,41 +739,48 @@ describe("the Issue a branch names", () => {
 			},
 			"token",
 		);
-		const sent = JSON.parse(
-			(fetchMock.mock.calls[0]?.[1] as { body: string }).body,
-		) as { variables: Record<string, unknown> };
-		expect(sent.variables.wantIssue).toBe(false);
+		expect(urlsOf(fetchMock).some((url) => /\/issues\//u.test(url))).toBe(
+			false,
+		);
 	});
 
 	it("is a failure when the branch names one GitHub does not have", async () => {
-		// The branch is making a claim the row cannot back up, and a person who
-		// mistyped a number needs to be told rather than shown a blank.
 		withPullRequests([], null);
+		await expect(readBranchStatus(REFERENCE, "token")).rejects.toThrow(
+			/no issue example\/widget#128/u,
+		);
+	});
+
+	it("is a failure when the number is a pull request's", async () => {
+		withPullRequests([], {
+			number: 128,
+			title: "A pull request",
+			state: "open",
+			html_url: "p",
+			pull_request: {},
+		});
 		await expect(readBranchStatus(REFERENCE, "token")).rejects.toThrow(
 			/no issue example\/widget#128/u,
 		);
 	});
 });
 
-/**
- * What the assignment flow reads: the branch this work already has.
- *
- * Two questions with the same shape and the same use. The answer decides which
- * branch a worktree is made on, and getting it wrong makes an empty worktree
- * under the name of somebody's work — so the head's *repository* is read
- * alongside its name, because a branch in a fork is not a branch this clone can
- * reach and the name alone cannot say so.
- */
 describe("the branch a pull request is from", () => {
-	it("is the head ref, with the repository it is actually in", async () => {
+	const head = (over: Record<string, unknown>) =>
 		answers({
-			data: {
-				repository: {
-					pullRequest: {
-						headRefName: "patch-1",
-						headRepository: { name: "widget", owner: { login: "alice" } },
-					},
-				},
+			number: 7,
+			state: "open",
+			merged_at: null,
+			head: { sha: "s", ref: "patch-1", repo: null },
+			...over,
+		});
+
+	it("is the head ref, with the repository it is actually in, asked of REST", async () => {
+		const fetchMock = head({
+			head: {
+				sha: "s",
+				ref: "patch-1",
+				repo: { name: "widget", owner: { login: "alice" } },
 			},
 		});
 		expect(
@@ -648,19 +788,22 @@ describe("the branch a pull request is from", () => {
 				{ owner: "example", repository: "widget", number: 7 },
 				"token",
 			),
-		).toEqual({ branch: "patch-1", owner: "alice", repository: "widget" });
+		).toEqual({
+			branch: "patch-1",
+			owner: "alice",
+			repository: "widget",
+			state: "open",
+		});
+		expect(urlsOf(fetchMock)).toEqual([
+			"https://api.github.com/repos/example/widget/pulls/7",
+		]);
 	});
 
 	it("belongs to the pull request's own repository when the fork is gone", async () => {
-		// A fork deleted after the pull request was opened. The only remaining
-		// candidate is the repository the pull request is in, which is also the
-		// right answer for every pull request that was never from a fork.
-		answers({
-			data: {
-				repository: {
-					pullRequest: { headRefName: "release-2", headRepository: null },
-				},
-			},
+		head({
+			state: "closed",
+			merged_at: "2026-01-01T00:00:00Z",
+			head: { sha: "s", ref: "release-2", repo: null },
 		});
 		expect(
 			await readPullRequestHead(
@@ -671,11 +814,12 @@ describe("the branch a pull request is from", () => {
 			branch: "release-2",
 			owner: "example",
 			repository: "widget",
+			state: "merged",
 		});
 	});
 
 	it("is a refusal when GitHub will not say which branch it is", async () => {
-		answers({ data: { repository: { pullRequest: null } } });
+		answers({ number: 7 });
 		expect(
 			await drawnAs(
 				readPullRequestHead(
@@ -715,8 +859,6 @@ describe("the branch an Issue is linked to", () => {
 	});
 
 	it("is nothing at all for an Issue nobody has started", async () => {
-		// The ordinary case, and not a failure: it is what `feature/128-wip`
-		// exists for.
 		answers({
 			data: { repository: { issue: { linkedBranches: { nodes: [] } } } },
 		});
@@ -731,16 +873,16 @@ describe("the branch an Issue is linked to", () => {
 
 describe("a refusal", () => {
 	it("is reported as GitHub's own words", async () => {
-		answers({ errors: [{ message: "API rate limit exceeded." }] });
-		await expect(readBranchStatus(REFERENCE, "token")).rejects.toThrow(
-			"API rate limit exceeded.",
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(reply(422, { message: "Validation Failed." })),
 		);
-		// Under its own title, not the app shell's catch-all: the Issue sheet
-		// shows the title where the person is typing.
+		await expect(readBranchStatus(REFERENCE, "token")).rejects.toThrow(
+			"Validation Failed",
+		);
 		expect(await drawnAs(readBranchStatus(REFERENCE, "token"))).toMatchObject({
 			code: "github_unavailable",
 			summary: "DevHub could not get this from GitHub.",
-			detail: "API rate limit exceeded.",
 		});
 	});
 
@@ -762,7 +904,7 @@ describe("a refusal", () => {
 			(error: unknown) => error,
 		);
 		expect(failureText(failure)).toBe(
-			"DevHub could not get this from GitHub. GitHub answered 500.",
+			"DevHub could not get this from GitHub. GitHub answered 500 to /repos/example/widget/pulls.",
 		);
 		expect(JSON.stringify(errorWire(failure))).not.toContain("secret-token");
 	});
@@ -890,7 +1032,7 @@ describe("postGraphQl", () => {
 
 describe("GitHub's rate-limit headers", () => {
 	afterEach(() => {
-		resetHeaderRates();
+		resetGitHubCalls();
 		vi.unstubAllGlobals();
 	});
 
@@ -913,6 +1055,7 @@ describe("GitHub's rate-limit headers", () => {
 				remaining: 4990,
 				used: 10,
 				resetAt: 1_700_000_000_000,
+				readAt: 1_000,
 			},
 			retryAfterUntil: 61_000,
 		});
@@ -935,14 +1078,98 @@ describe("GitHub's rate-limit headers", () => {
 		);
 		await postGraphQl({ query: "{ viewer { login } }", variables: {} }, "t");
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(readHeaderRates(0).resources).toEqual([
+		expect(readGitHubApis(0).graphql.rates).toEqual([
 			{
 				resource: "graphql",
 				limit: 5000,
 				remaining: 4000,
 				used: 1000,
 				resetAt: 4_102_444_800_000,
+				readAt: expect.any(Number) as number,
 			},
 		]);
+		expect(readGitHubApis(0).graphql.lastOkAt).toEqual(expect.any(Number));
+	});
+
+	it("says every failure to the call log, a rate limit's as one", async () => {
+		const limit = {
+			"x-ratelimit-limit": "5000",
+			"x-ratelimit-remaining": "4000",
+			"x-ratelimit-used": "1000",
+			"x-ratelimit-reset": "4102444800",
+			"x-ratelimit-resource": "graphql",
+		};
+		answers({ data: {} }, limit);
+		await postGraphQl({ query: "{}", variables: {} }, "t");
+		const read = readGitHubApis(0).graphql;
+		expect(read.lastFailure).toBeUndefined();
+		// A secondary limit: 403, headers that still say 4,000 left.
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					reply(
+						403,
+						{ message: "You have exceeded a secondary rate limit." },
+						limit,
+					),
+				),
+		);
+		await expect(
+			postGraphQl({ query: "{}", variables: {} }, "t"),
+		).rejects.toThrow(/secondary rate limit/u);
+		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
+			reason: "GitHub answered 403: You have exceeded a secondary rate limit.",
+			rateLimited: true,
+		});
+		// GraphQL's own way: 200, `RATE_LIMITED` in the body.
+		answers({
+			data: null,
+			errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }],
+		});
+		await postGraphQl({ query: "{}", variables: {} }, "t");
+		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
+			reason: "GitHub: API rate limit exceeded",
+			rateLimited: true,
+		});
+		// The network: a failure, not a limit's; nothing of REST's moved.
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockRejectedValue(new Error("fetch failed")),
+		);
+		await expect(
+			postGraphQl({ query: "{}", variables: {} }, "t"),
+		).rejects.toThrow("fetch failed");
+		expect(readGitHubApis(0).graphql.lastFailure).toMatchObject({
+			reason: "fetch failed",
+			rateLimited: false,
+		});
+		expect(readGitHubApis(0).rest.lastFailure).toBeUndefined();
+	});
+
+	it("reads a refusal that carried headers as of that moment: not stale by its own failure", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(
+				reply(
+					502,
+					{ message: "Server Error" },
+					{
+						"x-ratelimit-limit": "5000",
+						"x-ratelimit-remaining": "4000",
+						"x-ratelimit-used": "1000",
+						"x-ratelimit-reset": "4102444800",
+						"x-ratelimit-resource": "graphql",
+					},
+				),
+			),
+		);
+		await expect(
+			postGraphQl({ query: "{}", variables: {} }, "t"),
+		).rejects.toThrow("GitHub answered 502");
+		const api = readGitHubApis().graphql;
+		expect(api.lastFailure?.at).toBe(api.rates[0]?.readAt);
+		expect(rateVerdict(api, api.rates[0]!, Date.now()).kind).toBe("live");
 	});
 });

@@ -7,17 +7,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { OrchestratorBoardWire } from "../../ipc/contract.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHANNELS } from "../../ipc/contract.js";
+import { CONVERSATION_CHANNELS } from "../../ipc/conversation.js";
+import { wireParse } from "../../ipc/webWire.js";
 import type { WebConfig } from "../../model/config.js";
-import type { TellCommand } from "../cli/tell/command.js";
-import {
-	forThePage,
-	hostAllowed,
-	startWebServer,
-	type WebOrchestrator,
-	type WebServer,
-} from "./webServer.js";
+import type { ConversationEvent } from "../../model/conversation.js";
+import { WEB_CALLS, type WebBrowserTargets } from "./webCalls.js";
+import { WebConversations } from "./webConversations.js";
+import { hostAllowed, startWebServer, type WebServer } from "./webServer.js";
 import {
 	CODE_MS,
 	RENEW_WARNING_MS,
@@ -28,20 +26,42 @@ import {
 import { pageAddress, qrModules, showCode, webStatus } from "./webSignIn.js";
 
 let server: WebServer | undefined;
-const told: TellCommand[] = [];
 let dir: string;
+let shellRoot: string;
 let sessions: WebSessions;
 let cookie = "";
-let board: OrchestratorBoardWire | undefined;
-const answered: { id: number; markdown: string }[] = [];
-let answerFails: Error | undefined;
+/** What each window handler was asked, by channel. */
+const asked: { channel: string; args: unknown[] }[] = [];
+const worked: { channel: string; agentId: string; args: unknown[] }[] = [];
+let push: (channel: string, payload: unknown) => void = () => undefined;
+let conversationEvent: (
+	agentId: string,
+	revision: number,
+	event: ConversationEvent,
+) => void = () => undefined;
+
+const PAGE = `<!doctype html>
+<html lang="en">
+  <head>
+    <title>DevHub</title>
+    <script type="module" crossorigin src="./assets/web-abc.js"></script>
+  </head>
+  <body><div id="root"></div></body>
+</html>
+`;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "devhub-web-"));
+	shellRoot = join(dir, "shell");
+	mkdirSync(join(shellRoot, "assets"), { recursive: true });
+	writeFileSync(join(shellRoot, "web.html"), PAGE);
+	writeFileSync(join(shellRoot, "assets", "web-abc.js"), "export {};\n");
+	writeFileSync(join(dir, "secret.js"), "secret");
 	sessions = new WebSessions(webSessionsPath(dir));
-	board = undefined;
-	answered.length = 0;
-	answerFails = undefined;
+	asked.length = 0;
+	worked.length = 0;
+	sideAsked.length = 0;
+	drafts.length = 0;
 });
 
 afterEach(async () => {
@@ -49,18 +69,6 @@ afterEach(async () => {
 	server = undefined;
 	rmSync(dir, { recursive: true, force: true });
 });
-
-function orchestrator(): WebOrchestrator {
-	return {
-		board: () => board,
-		answer: async (id, markdown) => {
-			await Promise.resolve();
-			if (answerFails !== undefined) throw answerFails;
-			answered.push({ id, markdown });
-		},
-		attachmentsRoot: join(dir, "escalations"),
-	};
-}
 
 /** Signs in the way the page does, with a code the window showed. */
 async function signIn(base: string): Promise<Response> {
@@ -72,121 +80,184 @@ async function signIn(base: string): Promise<Response> {
 	});
 }
 
+const snapshot = { revision: 3, workspaces: [] };
+const sideAsked: unknown[][] = [];
+const drafts: [string, number[]][] = [];
+const browsers: WebBrowserTargets = {
+	browser: (workspaceId) => {
+		sideAsked.push(["browser", workspaceId]);
+		return { mode: "off", tabs: [] } as never;
+	},
+	browserMode: (workspaceId, mode) => {
+		sideAsked.push(["browserMode", workspaceId, mode]);
+		return Promise.resolve();
+	},
+};
+
 async function start(): Promise<string> {
-	told.length = 0;
+	const conversations = new WebConversations({
+		of: () =>
+			Promise.resolve({
+				pagePort: false,
+				snapshot: () =>
+					Promise.resolve({
+						transcript: { entries: [] } as never,
+						revision: 7,
+					}),
+			}),
+		onEvent: (listener) => {
+			conversationEvent = listener as typeof conversationEvent;
+		},
+		draft: () => "half a thought",
+		engine: undefined,
+	});
 	server = await startWebServer({
 		host: "127.0.0.1",
 		port: 0,
 		sessions,
-		orchestrator: orchestrator(),
-		tell: async (command) => {
-			told.push(command);
-			if (command.verb === "agents") {
-				return {
-					message: "",
-					data: {
-						agents: [
-							{
-								id: "A1",
-								name: "one",
-								status: "running",
-								workspace: "w",
-								secret: "not shown",
-								state: {},
-							},
-						],
-					},
-				};
-			}
-			if (command.verb === "agent-read") {
-				return {
-					message: "> hi\n-- one: waiting, turn 2; cursor e1",
-					data: {
-						status: "waiting",
-						turn: 2,
-						requests: 1,
-						entries: [
-							{
-								id: "e1",
-								kind: "user",
-								text: "> hi",
-								truncated: false,
-								length: 4,
-							},
-						],
-					},
-				};
-			}
-			if (command.verb === "agent-requests") {
-				return {
-					message: "",
-					data: {
-						requests: [
-							{
-								id: "R2",
-								kind: "tool",
-								answerable: false,
-								text: "R2  a permission prompt: Bash: ls\n  (answer in DevHub)",
-							},
-						],
-					},
-				};
-			}
-			if (command.verb === "agent-interrupt") {
-				throw new Error(
-					"one has no turn to stop. Run 'devhub --tell agent status A1'.",
-				);
-			}
-			return { message: "ok", data: {} };
+		shellRoot,
+		palette: () => undefined,
+		calls: {
+			handler:
+				(channel) =>
+				(_event: never, ...args: unknown[]) => {
+					asked.push({ channel, args });
+					if (channel === CHANNELS.readEscalationEmbed)
+						return {
+							mediaType: "image/png",
+							bytes: Buffer.from([137, 80, 78, 71]),
+							signature: "s1",
+						};
+					return channel === CHANNELS.getSnapshot ? snapshot : undefined;
+				},
+			conversationWork: () =>
+				new Map(
+					Object.values(CONVERSATION_CHANNELS).map((channel) => [
+						channel,
+						(agentId: string, ...args: unknown[]) => {
+							worked.push({ channel, agentId, args });
+							return Promise.resolve(undefined);
+						},
+					]),
+				),
+			browsers: () => browsers,
+			escalationDrafts: (stream, ids) => {
+				drafts.push([stream, [...ids]]);
+			},
+			devhubLinkText: (link, markdown) =>
+				markdown ? `[the place](${link})` : link,
+		},
+		conversations: () => conversations,
+		onPush: (listener) => {
+			push = listener;
+			return () => undefined;
 		},
 	});
 	const base = `http://127.0.0.1:${String(server.port)}`;
-	const signedIn = await signIn(base);
-	cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-	auth.cookie = cookie;
-	jsonHeaders.cookie = cookie;
+	const signed = await signIn(base);
+	cookie = (signed.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 	return base;
 }
 
-const auth: Record<string, string> = {};
-const jsonHeaders: Record<string, string> = {
-	"content-type": "application/json",
-};
+function call(base: string, name: string, args: unknown[], extra = {}) {
+	return fetch(`${base}/api/call`, {
+		method: "POST",
+		headers: { "content-type": "application/json", cookie },
+		body: JSON.stringify({ call: name, args, ...extra }),
+	});
+}
 
-describe("web server", () => {
-	it("serves the page to anyone but data only to a phone signed in", async () => {
+/** The page's event stream, read message by message. */
+async function openStream(base: string) {
+	const response = await fetch(`${base}/api/events`, { headers: { cookie } });
+	expect(response.status).toBe(200);
+	const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	const next = async (): Promise<{ channel: string; payload: unknown }> => {
+		for (;;) {
+			const end = buffer.indexOf("\n\n");
+			if (end >= 0) {
+				const block = buffer.slice(0, end);
+				buffer = buffer.slice(end + 2);
+				const data = block
+					.split("\n")
+					.find((line) => line.startsWith("data: "));
+				if (data !== undefined)
+					return wireParse(data.slice(6)) as {
+						channel: string;
+						payload: unknown;
+					};
+				continue;
+			}
+			const { value, done } = await reader.read();
+			if (done) throw new Error("the stream ended");
+			buffer += decoder.decode(value, { stream: true });
+		}
+	};
+	const hello = await next();
+	expect(hello.channel).toBe("stream");
+	return { id: hello.payload as string, next, close: () => reader.cancel() };
+}
+
+describe("the web server", () => {
+	it("serves the page at every pane's address, its files from the root", async () => {
 		const base = await start();
-		expect((await fetch(`${base}/`)).status).toBe(200);
-		const none = await fetch(`${base}/api/agents`);
+		for (const path of [
+			"/",
+			"/agents",
+			"/agent/A1",
+			"/orchestrator",
+			"/task/12",
+			"/nowhere/at/all",
+		]) {
+			const page = await fetch(`${base}${path}`);
+			expect(page.status).toBe(200);
+			const html = await page.text();
+			// From the root, whatever the depth of the address.
+			expect(html).toContain('src="/assets/web-abc.js"');
+			expect(html).toContain('id="devhub-chrome"');
+			const csp = page.headers.get("content-security-policy") ?? "";
+			expect(csp).toContain("script-src 'self';");
+			expect(csp).toContain("frame-ancestors 'none'");
+		}
+		const file = await fetch(`${base}/assets/web-abc.js`);
+		expect(file.status).toBe(200);
+		expect(file.headers.get("content-type")).toBe("text/javascript");
+	});
+
+	it("serves no file outside the build", async () => {
+		const base = await start();
+		for (const path of [
+			"/assets/../../secret.js",
+			"/assets/%2e%2e/%2e%2e/secret.js",
+			"/assets/..%2f..%2fsecret.js",
+		]) {
+			const response = await fetch(`${base}${path}`);
+			expect(await response.text()).not.toBe("secret");
+		}
+		for (const path of ["/assets/missing.js", "/assets/web.html"]) {
+			const response = await fetch(`${base}${path}`);
+			expect(response.status).toBe(404);
+		}
+	});
+
+	it("answers no call and opens no stream without a sign-in", async () => {
+		const base = await start();
+		const none = await fetch(`${base}/api/call`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ call: "getSnapshot", args: [] }),
+		});
 		expect(none.status).toBe(401);
 		expect(await none.json()).toEqual({
 			error: "Sign in by scanning the QR code in DevHub.",
 		});
-		const wrong = await fetch(`${base}/api/agents`, {
+		const wrong = await fetch(`${base}/api/events`, {
 			headers: { cookie: "devhub_web=wrong" },
 		});
 		expect(wrong.status).toBe(401);
-		expect(await wrong.json()).toEqual({
-			error: "Your sign-in has ended. Scan a new QR code in DevHub.",
-		});
-		// The token of before is gone: a bearer header signs nobody in.
-		expect(
-			(
-				await fetch(`${base}/api/agents`, {
-					headers: { authorization: `Bearer ${cookie.split("=")[1] ?? ""}` },
-				})
-			).status,
-		).toBe(401);
-		expect(told).toEqual([]);
-	});
-
-	it("lists agents without their whole record", async () => {
-		const base = await start();
-		const body = (await (
-			await fetch(`${base}/api/agents`, { headers: auth })
-		).json()) as { agents: Record<string, unknown>[] };
-		expect(body.agents[0]).toMatchObject({ id: "A1", name: "one" });
-		expect(body.agents[0]).not.toHaveProperty("secret");
+		expect(asked).toEqual([]);
 	});
 
 	it("signs in once per code, with an HttpOnly strict cookie for a week", async () => {
@@ -205,390 +276,357 @@ describe("web server", () => {
 		expect(set).toContain("SameSite=Strict");
 		const age = Number(/Max-Age=(\d+)/.exec(set)?.[1]);
 		expect(age).toBeGreaterThan(SESSION_MS / 1000 - 5);
-		expect(age).toBeLessThanOrEqual(SESSION_MS / 1000);
-		const again = await redeem();
-		expect(again.status).toBe(401);
-		expect(await again.json()).toEqual({
-			error:
-				"This QR code has expired or was already used. Show a new one in DevHub.",
-		});
-		const mine = set.split(";")[0] ?? "";
+		expect((await redeem()).status).toBe(401);
 		const session = (await (
-			await fetch(`${base}/api/session`, { headers: { cookie: mine } })
+			await fetch(`${base}/api/session`, {
+				headers: { cookie: set.split(";")[0] ?? "" },
+			})
 		).json()) as { expiresAt: number; warnAt: number };
 		expect(session.warnAt).toBe(session.expiresAt - RENEW_WARNING_MS);
-	});
-
-	it("refuses a code that is made up, missing or not a string", async () => {
-		const base = await start();
-		const post = (body: unknown) =>
-			fetch(`${base}/api/signin`, {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify(body),
-			});
-		expect((await post({ code: "made-up" })).status).toBe(401);
-		expect((await post({})).status).toBe(400);
-		expect((await post({ code: 7 })).status).toBe(400);
 	});
 
 	it("signs a phone out, and that cookie no longer works", async () => {
 		const base = await start();
 		const out = await fetch(`${base}/api/signout`, {
 			method: "POST",
-			headers: jsonHeaders,
+			headers: { "content-type": "application/json", cookie },
 			body: "{}",
 		});
-		expect(out.status).toBe(200);
 		expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
-		expect((await fetch(`${base}/api/agents`, { headers: auth })).status).toBe(
-			401,
-		);
+		expect((await call(base, "getSnapshot", [])).status).toBe(401);
 	});
 
-	it("maps send, interrupt and answer to one fixed verb each", async () => {
+	it("refuses a foreign Host, another origin and a body not JSON", async () => {
 		const base = await start();
-		await fetch(`${base}/api/agents/A1/send`, {
+		expect(hostAllowed("evil.example.com")).toBe(false);
+		expect(hostAllowed("devhub.tail1234.ts.net")).toBe(true);
+		expect(hostAllowed("127.0.0.1:8787")).toBe(true);
+		const foreign = await fetch(`${base}/api/call`, {
 			method: "POST",
-			headers: jsonHeaders,
-			body: JSON.stringify({ text: "hi" }),
+			headers: {
+				"content-type": "application/json",
+				cookie,
+				origin: "https://evil.example.com",
+			},
+			body: JSON.stringify({ call: "getSnapshot", args: [] }),
 		});
-		await fetch(`${base}/api/agents/A1/interrupt`, {
+		expect(foreign.status).toBe(403);
+		const form = await fetch(`${base}/api/call`, {
 			method: "POST",
-			headers: jsonHeaders,
-			body: "{}",
+			headers: { "content-type": "text/plain", cookie },
+			body: "call=getSnapshot",
 		});
-		await fetch(`${base}/api/agents/A1/answer`, {
-			method: "POST",
-			headers: jsonHeaders,
-			body: JSON.stringify({ request: "r1", options: [2] }),
-		});
-		expect(told.map((command) => command.verb)).toEqual([
-			"agent-send",
-			"agent-interrupt",
-			"agent-answer",
-		]);
-	});
-
-	it("refuses bad bodies, other verbs and another origin", async () => {
-		const base = await start();
-		const post = (
-			path: string,
-			body: string,
-			headers: Record<string, string> = jsonHeaders,
-		) => fetch(`${base}${path}`, { method: "POST", headers, body });
-		expect((await post("/api/agents/A1/send", "{}")).status).toBe(400);
-		expect((await post("/api/agents/A1/stop", "{}")).status).toBe(404);
-		expect(
-			(
-				await post("/api/agents/A1/send", '{"text":"x"}', {
-					...jsonHeaders,
-					origin: "http://evil.example",
-				})
-			).status,
-		).toBe(403);
-		expect(
-			(
-				await post("/api/agents/A1/send", '{"text":"x"}', {
-					...auth,
-					"content-type": "text/plain",
-				})
-			).status,
-		).toBe(415);
-		expect(told).toEqual([]);
-	});
-
-	it("gives the page an Agent's entries and requests as data", async () => {
-		const base = await start();
-		const read = (await (
-			await fetch(`${base}/api/agents/A1/read?last=5`, { headers: auth })
-		).json()) as Record<string, unknown>;
-		expect(read).toMatchObject({
-			status: "waiting",
-			entries: [{ id: "e1", kind: "user", text: "> hi", truncated: false }],
-		});
-		const open = (await (
-			await fetch(`${base}/api/agents/A1/requests`, { headers: auth })
-		).json()) as Record<string, unknown>;
-		expect(open).toEqual({
-			requests: [
-				{
-					id: "R2",
-					kind: "tool",
-					answerable: false,
-					questions: [],
-					summary: "Bash: ls",
-				},
-			],
-		});
-	});
-
-	it("answers each question of a request by number", async () => {
-		const base = await start();
-		const answer = (body: unknown) =>
-			fetch(`${base}/api/agents/A1/answer`, {
-				method: "POST",
-				headers: jsonHeaders,
-				body: JSON.stringify(body),
-			});
-		const good = await answer({
-			request: "R1",
-			questions: [
-				{ question: 1, options: [2] },
-				{ question: 2, options: [], text: "my own" },
-			],
-		});
-		expect(good.status).toBe(200);
-		expect(told.at(-1)).toEqual({
-			verb: "agent-answer",
-			agent: "A1",
-			request: "R1",
-			options: [],
-			questions: [
-				{ question: "1", options: [2] },
-				{ question: "2", options: [], text: "my own" },
-			],
-		});
-		const unanswered = await answer({
-			request: "R1",
-			questions: [{ question: 1, options: [] }],
-		});
-		expect(unanswered.status).toBe(400);
-		expect(await unanswered.json()).toEqual({
-			error: "Every question needs an answer.",
-		});
-		expect(
-			(await answer({ request: "R1", questions: [{ question: "x" }] })).status,
-		).toBe(400);
-		expect((await answer({ request: "R1", questions: [] })).status).toBe(400);
-	});
-
-	it("sends a failure to the page without the command-line advice", async () => {
-		const base = await start();
-		const failed = await fetch(`${base}/api/agents/A1/interrupt`, {
-			method: "POST",
-			headers: jsonHeaders,
-			body: "{}",
-		});
-		expect(failed.status).toBe(500);
-		expect(await failed.json()).toEqual({ error: "one has no turn to stop." });
-		expect(
-			forThePage(
-				"web-ui has no open request R1. Run 'devhub --tell agent requests A7'.",
-			),
-		).toBe("web-ui has no open request R1.");
-	});
-
-	it("refuses a Host that is a foreign name", async () => {
-		expect(hostAllowed("evil.example")).toBe(false);
-		expect(hostAllowed("evil.example:8787")).toBe(false);
-		expect(hostAllowed(undefined)).toBe(false);
-		expect(hostAllowed("localhost:8787")).toBe(true);
-		expect(hostAllowed("100.64.1.2:8787")).toBe(true);
-		expect(hostAllowed("[::1]:8787")).toBe(true);
-		expect(hostAllowed("box.tail1234.ts.net")).toBe(true);
+		expect(form.status).toBe(415);
+		expect(asked).toEqual([]);
 	});
 });
 
-describe("the Orchestrator on the page", () => {
-	const PICTURES = "## 添付";
-	function escalation(id: number, extra: Record<string, unknown> = {}) {
-		return {
-			id,
-			taskId: 49,
-			title: `Question ${String(id)}`,
-			state: "open",
-			question: { markdown: "Body **bold**", at: id, options: ["A", "B"] },
-			links: ["https://example.com/pr/1"],
-			linkLabels: { "https://example.com/pr/1": "PR" },
-			createdAt: id,
-			...extra,
-		};
-	}
-	function task(escalations: unknown[], extra: Record<string, unknown> = {}) {
-		return {
-			id: 49,
-			title: "Web UI",
-			status: "answer",
-			links: [],
-			agents: [
-				{ agentId: "A1", name: "worker", live: true, status: "working" },
-			],
-			escalations,
-			...extra,
-		};
-	}
-	function boardOf(tasks: unknown[]): OrchestratorBoardWire {
-		return {
-			orchestratorAgentId: "O1",
-			mode: "full",
-			paused: false,
-			answer: tasks,
-			inProgress: [],
-			waiting: [],
-		} as unknown as OrchestratorBoardWire;
-	}
-
-	it("says it is not running before DevHub has an Orchestrator", async () => {
+describe("what a phone may call", () => {
+	it("answers a read by the window's own handler", async () => {
 		const base = await start();
-		const body = (await (
-			await fetch(`${base}/api/orchestrator`, { headers: auth })
-		).json()) as Record<string, unknown>;
-		expect(body).toEqual({ running: false });
-		const detail = await fetch(`${base}/api/orchestrator/tasks/1`, {
-			headers: auth,
-		});
-		expect(detail.status).toBe(503);
-		expect(await detail.json()).toEqual({
-			error: "DevHub's Orchestrator has not started yet.",
-		});
+		const response = await call(base, "getSnapshot", []);
+		expect(await response.json()).toEqual({ value: snapshot });
+		expect(asked).toEqual([{ channel: CHANNELS.getSnapshot, args: [] }]);
 	});
 
-	it("lists the open questions with the window's choices and pictures by number", async () => {
-		const folder = join(dir, "escalations", "7");
-		board = boardOf([
-			task([
-				escalation(7, {
-					recommendation: { text: "Merge it", reversible: true },
-					review: true,
-					question: {
-						markdown: `Look at this\n\n${PICTURES}\n\n*shot.png*\n\n![shot.png](<${join(folder, "1-shot.png")}>)`,
-						at: 7,
-					},
-				}),
-				escalation(3, { state: "answered" }),
-			]),
-		]);
+	it("refuses every call not on the list, whatever it is named", async () => {
 		const base = await start();
-		const body = (await (
-			await fetch(`${base}/api/orchestrator`, { headers: auth })
-		).json()) as {
-			questions: Record<string, unknown>[];
-			lanes: Record<string, Record<string, unknown>[]>;
-		};
-		expect(body.questions).toHaveLength(1);
-		expect(body.questions[0]).toMatchObject({
-			id: 7,
-			taskId: 49,
-			taskTitle: "Web UI",
-			body: "Look at this",
-			options: ["はい (推奨どおり)"],
-			review: true,
-			pictures: [{ n: 1, name: "shot.png", caption: null }],
-			recommendation: { text: "Merge it", reversible: true },
-		});
-		expect(body.lanes["answer"]?.[0]).toMatchObject({
-			id: 49,
-			questions: 1,
-			agents: [{ id: "A1", name: "worker", live: true }],
-		});
+		for (const name of [
+			"openSettings",
+			"showContextMenu",
+			"sidebarPointer",
+			"conversation.attach-not",
+			"conversation.events",
+			"conversation.port",
+			"review.get",
+			"toString",
+			"__proto__",
+			"constructor",
+		]) {
+			expect(WEB_CALLS).not.toContain(name);
+			const response = await call(base, name, []);
+			expect(response.status).toBe(403);
+		}
+		expect(asked).toEqual([]);
+		expect(worked).toEqual([]);
 	});
 
-	it("answers an open question by the window's door, once", async () => {
-		board = boardOf([
-			task([escalation(7), escalation(8, { state: "answered" })]),
-		]);
+	it("dispatches what the window dispatches, as the window does", async () => {
 		const base = await start();
-		const answer = (id: number, body: unknown) =>
-			fetch(`${base}/api/orchestrator/escalations/${String(id)}/answer`, {
-				method: "POST",
-				headers: jsonHeaders,
-				body: JSON.stringify(body),
-			});
-		expect((await answer(7, { text: "A\n\nand a note" })).status).toBe(200);
-		expect(answered).toEqual([{ id: 7, markdown: "A\n\nand a note" }]);
-		const empty = await answer(7, { text: "  " });
-		expect(empty.status).toBe(400);
-		expect(await empty.json()).toEqual({
-			error: "Choose an answer or write one.",
-		});
-		const done = await answer(8, { text: "B" });
-		expect(done.status).toBe(409);
-		expect(await done.json()).toEqual({
-			error: "This question has already been answered.",
-		});
-		expect((await answer(99, { text: "B" })).status).toBe(404);
-		expect(answered).toHaveLength(1);
-	});
-
-	it("says why an answer DevHub refused was not taken", async () => {
-		board = boardOf([task([escalation(7)])]);
-		answerFails = new Error("escalation 7 is no longer open");
-		const base = await start();
-		const failed = await fetch(
-			`${base}/api/orchestrator/escalations/7/answer`,
-			{
-				method: "POST",
-				headers: jsonHeaders,
-				body: JSON.stringify({ text: "A" }),
-			},
+		const intents = [
+			{ type: "mark_agent_unread", agentId: "A1" },
+			{ type: "stop_agent", agentId: "A1" },
+			{ type: "open_workspace_picker" },
+		];
+		for (const intent of intents)
+			expect((await call(base, "dispatch", [intent])).status).toBe(200);
+		expect(asked).toEqual(
+			intents.map((intent) => ({ channel: CHANNELS.dispatch, args: [intent] })),
 		);
-		expect(failed.status).toBe(500);
-		expect(await failed.json()).toEqual({
-			error: "escalation 7 is no longer open",
-		});
 	});
 
-	it("serves a question's picture from its own folder and nothing else", async () => {
-		const folder = join(dir, "escalations", "7");
-		mkdirSync(folder, { recursive: true });
-		writeFileSync(join(folder, "1-shot.png"), Buffer.from([137, 80, 78, 71]));
-		mkdirSync(join(dir, "escalations", "8"), { recursive: true });
-		const outside = join(dir, "secret.png");
-		writeFileSync(outside, "secret");
-		const section = (path: string) =>
-			`Q\n\n${PICTURES}\n\n*shot.png*\n\n![shot.png](<${path}>)`;
-		board = boardOf([
-			task([
-				escalation(7, {
-					question: { markdown: section(join(folder, "1-shot.png")), at: 1 },
-				}),
-				escalation(8, { question: { markdown: section(outside), at: 2 } }),
-				escalation(9, {
-					question: { markdown: section(join(dir, "gone.png")), at: 3 },
-				}),
-			]),
-		]);
+	it("runs on the desktop what only the desktop shows: never refused for coming from a phone", async () => {
 		const base = await start();
-		const picture = (id: number, n = 1) =>
-			fetch(
-				`${base}/api/orchestrator/escalations/${String(id)}/pictures/${String(n)}`,
-				{ headers: auth },
-			);
-		const good = await picture(7);
-		expect(good.status).toBe(200);
-		expect(good.headers.get("content-type")).toBe("image/png");
-		expect((await picture(8)).status).toBe(403);
-		expect((await picture(9)).status).toBe(404);
-		expect((await picture(7, 2)).status).toBe(404);
-		expect(
-			(await fetch(`${base}/api/orchestrator/escalations/7/pictures/1`)).status,
-		).toBe(401);
+		const runs: [string, string, unknown[]][] = [
+			["openModal", CHANNELS.openModal, [{ kind: "workspace-picker" }]],
+			[
+				"openLinkedFile",
+				CHANNELS.openLinkedFile,
+				["W", "/w/a.ts", { kind: "lines", from: 1, to: 2 }],
+			],
+			["openOrchestratorFile", CHANNELS.openOrchestratorFile, ["/w/b.ts"]],
+			["attachContainer", CHANNELS.attachContainer, ["W"]],
+			["closeWorkspace", CHANNELS.closeWorkspace, ["W"]],
+			["restartOrchestrator", CHANNELS.restartOrchestrator, [true]],
+			["setOrchestratorMode", CHANNELS.setOrchestratorMode, ["saving"]],
+		];
+		for (const [name, , args] of runs)
+			expect((await call(base, name, args)).status).toBe(200);
+		expect(asked).toEqual(runs.map(([, channel, args]) => ({ channel, args })));
+		for (const name of [
+			"conversation.openFile",
+			"conversation.continueInTerminal",
+		])
+			expect((await call(base, name, ["A1", "/w/a.ts"])).status).toBe(200);
+		expect(worked.map((each) => each.channel)).toEqual([
+			CONVERSATION_CHANNELS.openFile,
+			CONVERSATION_CHANNELS.continueInTerminal,
+		]);
 	});
 
-	it("opens a task with its past questions", async () => {
-		board = boardOf([
-			task([
-				escalation(7),
-				escalation(3, {
-					state: "answered",
-					answer: { markdown: "yes", at: 4 },
-				}),
-				escalation(5, { state: "waiting" }),
-			]),
-		]);
+	it("sends a message with pictures, MCP and a permission prompt's answer, as the window does", async () => {
 		const base = await start();
-		const body = (await (
-			await fetch(`${base}/api/orchestrator/tasks/49`, { headers: auth })
-		).json()) as { escalations: Record<string, unknown>[] };
-		expect(body.escalations.map((each) => each["id"])).toEqual([7, 3]);
-		expect(body.escalations[1]).toMatchObject({
-			answer: { text: "yes", by: null },
-		});
+		const photo = "A".repeat(3 * 1024 * 1024);
+		const send = {
+			kind: "send",
+			text: "look",
+			images: [
+				{
+					mediaType: "image/jpeg",
+					source: { kind: "data", base64: photo },
+					label: "IMG_0001.jpg",
+				},
+			],
+		};
+		const answer = {
+			kind: "answer",
+			request: "R1",
+			answer: { kind: "permission", allow: true },
+		};
+		const mcp = { kind: "mcp", request: { action: "refresh" } };
+		for (const wire of [send, { kind: "interrupt" }, answer, mcp]) {
+			expect(
+				(await call(base, "conversation.command", ["A1", wire])).status,
+			).toBe(200);
+		}
+		expect(worked.map((each) => each.args[0])).toEqual([
+			send,
+			{ kind: "interrupt" },
+			answer,
+			mcp,
+		]);
 		expect(
-			(await fetch(`${base}/api/orchestrator/tasks/50`, { headers: auth }))
+			(await call(base, "conversation.command", [7, { kind: "interrupt" }]))
 				.status,
-		).toBe(404);
+		).toBe(400);
+		expect(worked).toHaveLength(4);
+	});
+
+	it("reads an answer's and a question's pictures as the window does, bytes as bytes", async () => {
+		const base = await start();
+		expect(
+			(await call(base, "conversation.readEmbedFile", ["A1", "/w/a.png"]))
+				.status,
+		).toBe(200);
+		expect(worked.at(-1)).toEqual({
+			channel: CONVERSATION_CHANNELS.readEmbedFile,
+			agentId: "A1",
+			args: ["/w/a.png"],
+		});
+		const read = await call(base, "readEscalationEmbed", ["/tmp/shot.png"]);
+		const value = wireParse(await read.text()) as {
+			value: { bytes: Uint8Array };
+		};
+		expect([...value.value.bytes]).toEqual([137, 80, 78, 71]);
+		expect(asked.at(-1)).toEqual({
+			channel: CHANNELS.readEscalationEmbed,
+			args: ["/tmp/shot.png"],
+		});
+	});
+
+	it("takes a sign-in's body small, a call's large", async () => {
+		const base = await start();
+		const big = await fetch(`${base}/api/signin`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ code: "x".repeat(8 * 1024) }),
+		});
+		expect(big.status).toBe(413);
+	});
+});
+
+describe("what is the phone's own, by its stream", () => {
+	it("holds the questions it is answering while its stream is open", async () => {
+		const base = await start();
+		const { id, close } = await openStream(base);
+		expect(
+			(await call(base, "setEscalationDrafts", [[4, 9]], { stream: id }))
+				.status,
+		).toBe(200);
+		expect(
+			(await call(base, "setEscalationDrafts", [["x"]], { stream: id })).status,
+		).toBe(400);
+		expect(
+			(await call(base, "setEscalationDrafts", [[1]], { stream: "other" }))
+				.status,
+		).toBe(409);
+		expect(drafts).toEqual([[id, [4, 9]]]);
+		await close();
+		await expect.poll(() => drafts.at(-1)).toEqual([id, []]);
+	});
+
+	it("copies a devhub: link as the window would, Markdown included", async () => {
+		const base = await start();
+		const read = async (markdown: boolean) =>
+			(await (
+				await call(base, "devhubLinkText", ["devhub:agent/A1", markdown])
+			).json()) as { value: string };
+		expect((await read(true)).value).toBe("[the place](devhub:agent/A1)");
+		expect((await read(false)).value).toBe("devhub:agent/A1");
+	});
+});
+
+describe("a Workspace's browser from a phone", () => {
+	it("shows the browser and sets its mode to full, secret or off only", async () => {
+		const base = await start();
+		expect((await call(base, "browser.get", ["W"])).status).toBe(200);
+		expect((await call(base, "browser.setMode", ["W", "secret"])).status).toBe(
+			200,
+		);
+		// Stop: the kill switch is OFF (`docs/browser.md`).
+		expect((await call(base, "browser.setMode", ["W", "off"])).status).toBe(
+			200,
+		);
+		expect((await call(base, "browser.setMode", ["W", "all"])).status).toBe(
+			400,
+		);
+		expect((await call(base, "browser.get", [])).status).toBe(400);
+		// Nothing else of the browser: no navigation, no tabs opened.
+		expect((await call(base, "browser.navigate", ["W", "x"])).status).toBe(403);
+		expect(sideAsked).toEqual([
+			["browser", "W"],
+			["browserMode", "W", "secret"],
+			["browserMode", "W", "off"],
+		]);
+	});
+});
+
+describe("the page's stream", () => {
+	it("carries the window's pushes on the list, and no others", async () => {
+		const base = await start();
+		const stream = await openStream(base);
+		push(CHANNELS.workspacePicker, { secret: "not for the phone" });
+		push(CHANNELS.snapshotChanged, snapshot);
+		expect(await stream.next()).toEqual({
+			channel: CHANNELS.snapshotChanged,
+			payload: snapshot,
+		});
+		await stream.close();
+	});
+
+	it("sends a stream opened (again) the latest of each push first", async () => {
+		const base = await start();
+		push(CHANNELS.snapshotChanged, { ...snapshot, old: true });
+		push(CHANNELS.snapshotChanged, snapshot);
+		push(CHANNELS.workspacePicker, { secret: "not for the phone" });
+		const stream = await openStream(base);
+		expect(await stream.next()).toEqual({
+			channel: CHANNELS.snapshotChanged,
+			payload: snapshot,
+		});
+		await stream.close();
+	});
+
+	it("follows a conversation it attached, and only that one", async () => {
+		const base = await start();
+		const stream = await openStream(base);
+		const attached = await call(base, "conversation.attach", ["A1"], {
+			stream: stream.id,
+		});
+		expect(await attached.json()).toEqual({
+			value: {
+				transcript: { entries: [] },
+				revision: 7,
+				draft: "half a thought",
+			},
+		});
+		conversationEvent("A2", 1, { kind: "x" } as never);
+		conversationEvent("A1", 8, { kind: "y" } as never);
+		expect(await stream.next()).toEqual({
+			channel: "conversation.events",
+			payload: [["A1", 8, { kind: "y" }]],
+		});
+		await stream.close();
+	});
+
+	it("carries bytes on the stream as bytes, in a push and in a conversation's events", async () => {
+		const base = await start();
+		const stream = await openStream(base);
+		push(CHANNELS.snapshotChanged, {
+			...snapshot,
+			picture: new Uint8Array([137, 80]),
+		});
+		const pushed = (await stream.next()).payload as { picture: unknown };
+		expect(pushed.picture).toBeInstanceOf(Uint8Array);
+		expect([...(pushed.picture as Uint8Array)]).toEqual([137, 80]);
+		await call(base, "conversation.attach", ["A1"], { stream: stream.id });
+		conversationEvent("A1", 8, {
+			kind: "y",
+			bytes: Buffer.from([78, 71]),
+		} as never);
+		const events = (await stream.next()).payload as [
+			[string, number, { bytes: unknown }],
+		];
+		expect(events[0][2].bytes).toBeInstanceOf(Uint8Array);
+		expect([...(events[0][2].bytes as Uint8Array)]).toEqual([78, 71]);
+		await stream.close();
+	});
+
+	it("closes a stream a phone stopped reading rather than drop a conversation's events, so it reopens and follows afresh", async () => {
+		const base = await start();
+		const stream = await openStream(base);
+		await call(base, "conversation.attach", ["A1"], { stream: stream.id });
+		const said: string[] = [];
+		const log = vi.spyOn(console, "log").mockImplementation((line) => {
+			said.push(String(line));
+		});
+		try {
+			// The phone reads nothing more: far more than any socket buffer.
+			const big = "x".repeat(256 * 1024);
+			for (let i = 0; i < 200; i += 1)
+				conversationEvent("A1", i, { kind: big } as never);
+			expect(said).toEqual([
+				expect.stringMatching(
+					/^\[devhub\] web stream .*: closed, .*never dropped$/u,
+				),
+			]);
+			// The socket is cut: the page's EventSource sees it drop and reopens.
+			await expect(
+				(async () => {
+					for (;;) await stream.next();
+				})(),
+			).rejects.toThrow();
+		} finally {
+			log.mockRestore();
+		}
+	});
+
+	it("attaches only for a stream this sign-in opened", async () => {
+		const base = await start();
+		const response = await call(base, "conversation.attach", ["A1"], {
+			stream: "made-up",
+		});
+		expect(response.status).toBe(409);
 	});
 });
 

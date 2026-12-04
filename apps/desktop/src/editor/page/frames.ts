@@ -4,8 +4,8 @@
  * decision 9): pure, from the session and the page's size, so the one
  * layout owner inside the page is this function and `layoutRects`.
  *
- * Laid as VS Code lays its editor area: the tab strip on top (always, one
- * tab per tab page), the current tab page's windows as `layoutRects` lays
+ * Laid as VS Code lays its editor area: the tab strip on top (one tab per
+ * tab page; drawn by 'showtabline', `tabLineShown`), the current tab page's windows as `layoutRects` lays
  * them, and the status bar along the bottom. With two or more windows in
  * the tab page each has a slim title above it (its file, as a breadcrumb)
  * and a one-pixel separator on its right unless it is at the area's right
@@ -53,9 +53,27 @@ export interface PageFrames {
   readonly statusBar: Rect;
 }
 
-/** The page's frames in `page` (its own box, or less of it). */
-export function pageFrames(session: Session, page: Rect): PageFrames {
-  const stripHeight = Math.min(TAB_STRIP_HEIGHT, page.height);
+/**
+ * Whether the tab strip is drawn, as Vim's 'showtabline': 0 never, 1 with two
+ * or more tab pages, 2 always. The windows take the strip's row when it is
+ * not.
+ */
+export function tabLineShown(showtabline: number, tabPages: number): boolean {
+  return showtabline === 2 || (showtabline === 1 && tabPages >= 2);
+}
+
+/**
+ * The page's frames in `page` (its own box, or less of it); `showtabline` is
+ * the option's value. A hidden strip has height 0.
+ */
+export function pageFrames(
+  session: Session,
+  page: Rect,
+  showtabline: number,
+): PageFrames {
+  const stripHeight = tabLineShown(showtabline, session.tabPages.length)
+    ? Math.min(TAB_STRIP_HEIGHT, page.height)
+    : 0;
   const top = page.y + stripHeight;
   const bottom = Math.max(top, page.y + page.height - STATUS_BAR_HEIGHT);
   const windowArea: Rect = {
@@ -127,7 +145,7 @@ export interface TabLineItem {
   readonly container: boolean;
 }
 
-/** The tab strip's tabs, one per tab page (drawn with one tab page too, as VS Code's). */
+/** The tab strip's tabs, one per tab page. */
 export function tabLineItems(session: Session): readonly TabLineItem[] {
   return session.tabPages.map((tab, index) => {
     const windows = windowsOf(tab.layout);
@@ -233,7 +251,8 @@ export interface StatusBar extends StatusLine {
   readonly servers?: {
     readonly label: string;
     readonly detail: string;
-    readonly failed: boolean;
+    /** Drawn in the warning role, or the error's (`HostsStatus`). */
+    readonly tone?: "warning" | "error";
   };
   /** The buffer's errors and warnings from its servers and extensions (LS2), as VS Code counts them. */
   readonly diagnostics?: {

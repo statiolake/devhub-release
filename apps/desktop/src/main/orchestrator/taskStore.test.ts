@@ -63,6 +63,8 @@ describe("the task store on disk", () => {
 				taskId: task.id,
 				title: "q",
 				markdown: "b",
+				origin: "leader",
+				kind: "proceed",
 				recommendation: { text: "r", reversible: true },
 			},
 			2,
@@ -269,24 +271,6 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 		);
 	});
 
-	it("goes when a question takes it off the task it alone held, as one rule", () => {
-		const store = TaskStore.inMemory();
-		const task = store.createTask({ title: "A" }, 1);
-		const gate = wait(store, [`t${String(task.id)}`]);
-		const made = store.raise(
-			{
-				taskId: task.id,
-				title: "q",
-				markdown: "b",
-				recommendation: { text: "r", reversible: true },
-			},
-			3,
-		);
-		expect(made.gatesReleased).toMatchObject([{ id: gate.id, whole: true }]);
-		expect(store.gates()).toEqual([]);
-		expect(store.file.emptiedGates).toMatchObject([{ gate: gate.id }]);
-	});
-
 	it("is deleted on load when the file kept one", () => {
 		const dir = folder({
 			[TASKS_FILE]: {
@@ -328,29 +312,29 @@ describe("an empty gate, deleted the moment it holds nothing", () => {
 describe("one open task per item", () => {
 	const ISSUE = "https://github.com/acme/app/issues/94";
 
-	it("refuses a second task for an item an open task links, whatever the URL's tail, and says which", () => {
+	it("refuses a second task for an Issue an open task has, whatever the URL's tail, and says which", () => {
 		const { store } = TaskStore.load(folder());
-		const first = store.createTask({ title: "A", links: [ISSUE] }, 1);
+		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
 		for (const link of [ISSUE, `${ISSUE}#issuecomment-1`, ISSUE.toUpperCase()])
-			expect(() => store.createTask({ title: "B", links: [link] }, 2)).toThrow(
-				new RegExp(`already linked by %${String(first.id)}`, "u"),
+			expect(() => store.createTask({ title: "B", issue: link }, 2)).toThrow(
+				new RegExp(`is already %${String(first.id)} 「A」's`, "u"),
 			);
 		expect(store.tasks()).toHaveLength(1);
-		// Another item, or no item, is no duplicate.
+		// Another Issue, or no Issue, is no duplicate.
 		store.createTask(
-			{ title: "C", links: ["https://github.com/acme/app/issues/95"] },
+			{ title: "C", issue: "https://github.com/acme/app/issues/95" },
 			3,
 		);
 		store.createTask({ title: "D" }, 4);
 		expect(store.tasks()).toHaveLength(3);
 	});
 
-	it("allows a new task for an item once the open task has let go of it", () => {
+	it("allows a new task for an Issue once the open task is done", () => {
 		const { store } = TaskStore.load(folder());
-		const first = store.createTask({ title: "A", links: [ISSUE] }, 1);
-		store.unlink(first.id, [ISSUE], 2);
+		const first = store.createTask({ title: "A", issue: ISSUE }, 1);
+		store.complete(first.id, "済み", 2);
 		expect(() =>
-			store.createTask({ title: "B", links: [ISSUE] }, 3),
+			store.createTask({ title: "B", issue: ISSUE }, 3),
 		).not.toThrow();
 	});
 });
@@ -455,37 +439,82 @@ describe("a transaction", () => {
 	});
 });
 
-describe("one Issue per task, on load", () => {
+/** A tasks file on disk with task 1 keeping `old` links the old way. */
+function oldFile(dir: string, old: Record<string, unknown>): void {
+	const { store } = TaskStore.load(dir);
+	store.createTask({ title: "A" }, 1);
+	store.flush();
+	const path = join(dir, TASKS_FILE);
+	const raw = JSON.parse(readFileSync(path, "utf8")) as {
+		tasks: Record<string, unknown>[];
+	};
+	const { pulls: _pulls, ...task } = raw.tasks[0]!;
+	raw.tasks[0] = { ...task, ...old };
+	writeFileSync(path, JSON.stringify(raw));
+}
+
+describe("one controlling Issue per task, on load", () => {
+	const I1 = "https://github.com/acme/app/issues/1";
+	const I2 = "https://github.com/acme/app/issues/2";
+	const P1 = "https://github.com/acme/app/pull/10";
+
 	it("splits a stored task with two Issues once, says so, and keeps the list for the main leader", () => {
 		const dir = folder();
-		const { store } = TaskStore.load(dir);
-		const task = store.createTask(
-			{ title: "A", links: ["https://github.com/acme/app/issues/1"] },
-			1,
-		);
-		store.flush();
-		const path = join(dir, TASKS_FILE);
-		const raw = JSON.parse(readFileSync(path, "utf8")) as {
-			tasks: { links: string[] }[];
-		};
-		raw.tasks[0]!.links.push("https://github.com/acme/app/issues/2");
-		writeFileSync(path, JSON.stringify(raw));
+		oldFile(dir, { links: [I1, I2] });
 		const loaded = TaskStore.load(dir, undefined, 5);
 		expect(loaded.migrated).toMatch(
-			/a task links one Issue now: %1 split into %1, %2/u,
+			/a task has one controlling Issue and its pull requests now: 1 task\(s\) converted \(%1 split into %1, %2\)/u,
 		);
-		expect(loaded.store.tasks().map((one) => one.links)).toEqual([
-			["https://github.com/acme/app/issues/1"],
-			["https://github.com/acme/app/issues/2"],
+		expect(loaded.store.tasks().map((one) => [one.issue, one.pulls])).toEqual([
+			[I1, []],
+			[I2, []],
 		]);
-		expect(loaded.store.task(task.id + 1)?.title).toBe("A (acme/app#2)");
+		expect(loaded.store.task(2)?.title).toBe("A (acme/app#2)");
 		// On disk, and never again.
 		const again = TaskStore.load(dir, undefined, 6);
 		expect(again.migrated).toBeUndefined();
 		expect(again.store.tasks()).toHaveLength(2);
-		expect(again.store.takeIssueSplits()).toEqual([
-			"- %1「A」: acme/app#1 のまま。%2 に acme/app#2",
+		expect(again.store.takeLinkNotices()).toEqual([
+			"- %1「A」: acme/app#1 のまま。%2 に acme/app#2 (分けた側は元の前後関係と期限を写し、優先度は元のすぐ下)",
 		]);
-		expect(again.store.takeIssueSplits()).toEqual([]);
+		expect(again.store.takeLinkNotices()).toEqual([]);
+	});
+
+	it("drops other links and labels, and keeps the pull requests waiting for GitHub across a restart", () => {
+		const dir = folder();
+		oldFile(dir, {
+			links: [I1, P1, "https://example.com/spec", "devhub:task/3"],
+			linkLabels: { [P1]: "fix" },
+			relations: { under: [], notUnder: [{ pr: P1, issue: I1 }] },
+		});
+		const loaded = TaskStore.load(dir, undefined, 5);
+		expect(loaded.store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
+		expect(loaded.store.task(1)).not.toHaveProperty("links");
+		expect(loaded.store.task(1)).not.toHaveProperty("linkLabels");
+		expect(loaded.store.task(1)).not.toHaveProperty("relations");
+		const again = TaskStore.load(dir, undefined, 6);
+		expect(again.store.linkChecks()).toEqual([{ task: 1, pulls: [P1] }]);
+		expect(again.store.takeLinkNotices()).toEqual([
+			"- %1「A」: GitHub の Issue・PR でないリンクを外した: https://example.com/spec devhub:task/3",
+			"- %1「A」: リンクのラベルを外した (1 件)",
+		]);
+	});
+
+	it("holds a PR-only task's pull requests off the task until GitHub says its Issue", () => {
+		const dir = folder();
+		oldFile(dir, { links: [P1] });
+		const { store } = TaskStore.load(dir, undefined, 5);
+		expect(store.task(1)).toMatchObject({ pulls: [] });
+		expect(store.task(1)?.issue).toBeUndefined();
+		expect(store.linkChecks()).toEqual([{ task: 1, pulls: [P1] }]);
+		store.settleLinkCheck(
+			store.linkChecks()[0]!,
+			{ issue: I1, pulls: [P1] },
+			"- line",
+			7,
+		);
+		expect(store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
+		expect(store.linkChecks()).toEqual([]);
+		expect(store.takeLinkNotices().at(-1)).toBe("- line");
 	});
 });

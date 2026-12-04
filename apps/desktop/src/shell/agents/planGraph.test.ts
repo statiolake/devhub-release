@@ -19,7 +19,7 @@ function task(
   return taskWire({
     id,
     title: `T${String(id)}`,
-    status: preds.length === 0 ? "in_progress" : "waiting",
+    ...(preds.length === 0 ? {} : { state: "waiting" as const }),
     ...patch,
     plan: {
       state: preds.length === 0 ? "runnable" : "waiting",
@@ -60,11 +60,11 @@ function graph(
 ) {
   return planGraph({
     ...EMPTY_BOARD,
-    inProgress: tasks.filter((one) => one.status !== "waiting"),
-    waiting: tasks.filter((one) => one.status === "waiting"),
+    inProgress: tasks.filter((one) => one.state !== "waiting"),
+    waiting: tasks.filter((one) => one.state === "waiting"),
     plan: {
       gates,
-      run: { running: [], queue: [], limit: 5, order },
+      run: { running: [], limit: 5, order },
     },
   });
 }
@@ -336,7 +336,6 @@ describe("the diagram's coordinates", () => {
             state: "runnable",
             after: [],
             before: [],
-            queue: { position: 1, scheduled: true },
           },
         }),
       ],
@@ -345,7 +344,6 @@ describe("the diagram's coordinates", () => {
         gates: [gate(8), gate(9)],
         run: {
           running: [1],
-          queue: [2],
           limit: 5,
           order: [2, 5, 3, 1, 4],
         },

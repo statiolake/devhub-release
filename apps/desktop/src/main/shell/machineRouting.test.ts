@@ -713,6 +713,7 @@ describe("a launch the Agent port refuses", () => {
 			} as unknown as AgentProfile,
 			"tui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toEqual({

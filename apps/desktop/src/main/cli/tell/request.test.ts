@@ -150,6 +150,8 @@ describe("devhub --tell's words, as the app reads them", () => {
 		const argv = [
 			"escalation",
 			"new",
+			"--kind",
+			"blocked_by_mechanism",
 			"--task",
 			"1",
 			"--title",
@@ -221,17 +223,11 @@ describe("devhub --tell's words, as the app reads them", () => {
 			url: "devhub:agent/aaaa",
 		});
 		expect(
-			command([
-				"task",
-				"link",
-				"1",
-				"https://github.com/a/b/issues/3=ログインの不具合",
-			]).command,
+			command(["task", "link", "1", "https://github.com/a/b/pull/3"]).command,
 		).toEqual({
 			verb: "task-link",
 			id: 1,
-			links: ["https://github.com/a/b/issues/3"],
-			linkLabels: { "https://github.com/a/b/issues/3": "ログインの不具合" },
+			url: "https://github.com/a/b/pull/3",
 		});
 	});
 });

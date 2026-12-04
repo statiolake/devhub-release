@@ -244,6 +244,25 @@ export interface Completion {
   readonly incomplete: boolean;
 }
 
+/** One of a server's inline completions (ghost text, CP1). */
+export interface InlineItem {
+  /** What accepting it types (never a snippet). */
+  readonly insertText: string;
+  /** The text it replaces; none: it is inserted at the cursor. */
+  readonly range?: Range;
+  /** Run in its server once it is accepted whole (Copilot's acceptance telemetry). */
+  readonly command?: ServerCommand;
+  readonly filterText?: string;
+  /** The item as the server sent it: its events carry it back (`LSP_INLINE_EVENTS`). */
+  readonly source: unknown;
+  /** The server that offered it (set by the page's hosts). */
+  readonly server?: string;
+}
+
+export interface InlineCompletions {
+  readonly items: readonly InlineItem[];
+}
+
 // ---- the port ----------------------------------------------------------------------
 
 /** Where each request is made, and what it answers. */
@@ -283,15 +302,48 @@ export interface Requests {
     answer: readonly DocumentSymbol[];
   };
   completion: { at: { pos: Pos; trigger?: string }; answer: Completion };
-  /** The whole document's tokens, in DevHub's legend (`SEMANTIC_TOKEN_TYPES`): LSP's relative encoding. */
+  /**
+   * Ghost text at the primary cursor (CP1). `invoked`: a person asked
+   * (`<M-]>`), else typing did; `tabSize` and `insertSpaces` are the
+   * buffer's, as for formatting.
+   */
+  inlineCompletion: {
+    at: { pos: Pos; invoked: boolean; tabSize: number; insertSpaces: boolean };
+    answer: InlineCompletions;
+  };
+  /**
+   * The whole document's tokens, in DevHub's legend (`SEMANTIC_TOKEN_TYPES`):
+   * LSP's relative encoding. Given the `resultId` the page holds, the answer
+   * may be the edits from it (`extensionHost/lsp/semanticTokens.ts`).
+   */
   semanticTokens: {
-    at: Record<string, never>;
+    at: { previousResultId?: string };
+    answer: SemanticTokensAnswer;
+  };
+  /** The tokens of a range (the viewport, before the whole is there): in DevHub's legend. */
+  semanticTokensRange: {
+    at: { range: Range };
     answer: { readonly data: readonly number[] };
   };
 }
 
+/** One edit of a token array: `deleteCount` integers at `start` replaced by `data`. */
+export interface SemanticTokensEdit {
+  readonly start: number;
+  readonly deleteCount: number;
+  readonly data: readonly number[];
+}
+
+/** The whole document's tokens, or the edits from the `resultId` the page named. */
+export type SemanticTokensAnswer =
+  | { readonly resultId: string; readonly data: readonly number[] }
+  | {
+      readonly resultId: string;
+      readonly edits: readonly SemanticTokensEdit[];
+    };
+
 export type RequestFeature = keyof Requests;
-export type Feature = RequestFeature | "diagnostics" | "inlineCompletion";
+export type Feature = RequestFeature | "diagnostics";
 export type RequestAt<F extends RequestFeature> = Requests[F]["at"];
 export type Answer<F extends RequestFeature> = Requests[F]["answer"];
 
@@ -353,6 +405,7 @@ const FEATURE_WORDS: Readonly<Record<Feature, string>> = {
   diagnostics: "diagnostics",
   inlineCompletion: "inline completion",
   semanticTokens: "semantic tokens",
+  semanticTokensRange: "semantic tokens",
 };
 
 /** `E: no language server for rust provides hover`. */
@@ -467,15 +520,24 @@ export const noPrompts: Prompts = {
 // ---- the insert-mode ports ---------------------------------------------------------
 
 /**
- * Ghost text (inline completions, Copilot): `<Tab>` accepts it when it is
- * `shown()` (`insert/basic.ts`).
+ * Ghost text (inline completions, Copilot; CP1: Monaco's inline
+ * completions, `page/inline.ts`): `<Tab>` accepts it when it is `shown()`
+ * (`insert/basic.ts`), the other keys are `insert/inline.ts`'s. Every
+ * method runs inside the key's engine call.
  */
 export interface InlineSuggestions {
+  /** Shown at the primary cursor. */
   shown(): boolean;
-  /** Accept it, or a word or line of it: false when nothing was shown. */
-  accept(part: "all" | "word" | "line"): boolean;
+  /**
+   * Accept it, or a word or line of it, typing it: what it typed (for the
+   * insert log), or `undefined` when nothing was shown.
+   */
+  accept(part: "all" | "word" | "line"): AcceptedItem | undefined;
+  /** Hide it, and cancel its request on the way (`$/cancelRequest`). */
   dismiss(): void;
+  /** Show the next or previous item, asking when none is shown. */
   cycle(by: 1 | -1): void;
+  /** Ask for it, from typing: once typing has stopped a while, superseding the last request. */
   request(): void;
 }
 
@@ -537,10 +599,10 @@ export const noSignaturePopup: SignaturePopup = {
   close: () => undefined,
 };
 
-/** Ghost text never shown: the page's until CP1, and every engine's when fed. */
+/** Ghost text never shown: every engine's when fed, or without a page. */
 export const noInlineSuggestions: InlineSuggestions = {
   shown: () => false,
-  accept: () => false,
+  accept: () => undefined,
   dismiss: () => undefined,
   cycle: () => undefined,
   request: () => undefined,

@@ -1,5 +1,5 @@
 /**
- * Settings ▸ Editor ▸ Extensions: each configured and bundled extension, its
+ * Settings ▸ Editor ▸ Extensions: each configured extension, its
  * state, what its manifest says about the person's settings, and "v1.3.0
  * available" with an Update button (`docs/editor-extensions.md`,
  * "Packaging, versions, updates"). Update fetches and locks the new tag
@@ -14,16 +14,16 @@ import type {
   ExtensionsSettingsApi,
 } from "../ipc/extensions";
 import { Group, Row, SwitchRow } from "./controls";
+import { failureWords } from "../shell/failure";
 
 const STATE_WORDS: Readonly<Record<ExtensionStatusWire["state"], string>> = {
   installed: "installed",
   "not-installed": "not installed",
-  bundled: "bundled with DevHub",
   damaged: "damaged",
 };
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureWords(error);
 }
 
 export function ExtensionsGroup({
@@ -78,9 +78,7 @@ export function ExtensionsGroup({
   );
 
   const configured = Object.entries(config.extensions);
-  const status = (name: string) =>
-    rows?.find((row) => row.repository === name && row.state !== "bundled");
-  const bundled = (rows ?? []).filter((row) => row.state === "bundled");
+  const status = (name: string) => rows?.find((row) => row.repository === name);
 
   return (
     <Group
@@ -89,20 +87,11 @@ export function ExtensionsGroup({
         'Each is a GitHub repository at a release tag, as [extensions."owner/repo"] in settings.toml. Nothing updates by itself.'
       }
     >
-      {configured.length === 0 && bundled.length === 0 ? (
+      {configured.length === 0 ? (
         <Row label="None">
           <span className="mac-caption">No extension is set up.</span>
         </Row>
       ) : null}
-      {bundled.map((row) => (
-        <Row
-          key={`bundled:${row.repository}`}
-          label={row.title ?? row.repository}
-          help={`${row.repository} ${row.version}, ${STATE_WORDS.bundled}.`}
-        >
-          <span className="mac-caption">always on</span>
-        </Row>
-      ))}
       {configured.map(([name, extension]) => {
         const row = status(name);
         const working = busy === name;

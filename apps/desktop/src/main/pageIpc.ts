@@ -21,8 +21,14 @@
  * inside a page has no preload and no IPC. A tab's one channel, its zoom, is
  * answered on that tab's own `webContents.ipc` (`browser/workspaceBrowser.ts`),
  * never here.
+ *
+ * It is also the one place a handler's failure is worded for the page: every
+ * throw crosses as a named failure (`model/wire.ts`), titled with the request
+ * that failed and carrying its cause, so a throw nobody worded never reaches
+ * the page as the bare catch-all (`requestFailure`).
  */
 
+import { namedFailure, type NamedFailure } from "../model/wire.js";
 import { electron } from "./electron.js";
 import { SHELL_ORIGIN } from "./shell/shellPageProtocol.js";
 
@@ -70,7 +76,46 @@ export function refusedSenderMessage(channel: string): string {
 }
 
 /**
- * `ipcMain`, with every listener behind `trusted`. A refused `invoke`
+ * A request's failure as the page is told it: itself when it is a named
+ * failure already, else the catch-all titled with the channel that failed and
+ * carrying its cause. The phone's calls (`web/webCalls.ts`) that do not go
+ * through IPC use it too, so there is one wording.
+ */
+export function requestFailure(error: unknown, channel: string): NamedFailure {
+	return namedFailure(error, `DevHub's ${channel} request`);
+}
+
+/**
+ * A failure already in its page's own words: a wire of that page's own
+ * algebra, which the page decodes (the Settings window's
+ * `SettingsErrorWire`). It crosses as itself, not renamed — a conflict the
+ * window resolves must not arrive as the catch-all.
+ */
+export class PageWordedFailure extends Error {
+	constructor(wire: object) {
+		super(JSON.stringify(wire));
+		this.name = "PageWordedFailure";
+	}
+}
+
+/**
+ * `listener`, with every throw a named failure (`requestFailure`), or the
+ * page's own (`PageWordedFailure`).
+ */
+function named(channel: string, listener: InvokeListener): InvokeListener {
+	return async (event, ...args) => {
+		try {
+			return (await listener(event, ...args)) as unknown;
+		} catch (error: unknown) {
+			if (error instanceof PageWordedFailure) throw error;
+			throw requestFailure(error, channel);
+		}
+	};
+}
+
+/**
+ * `ipcMain`, with every listener behind `trusted`, and every invoke's failure
+ * named (`requestFailure`). A refused `invoke`
  * rejects; a refused `send` is dropped, and a refused `sendSync` answers
  * `null`, so the sender is not left waiting.
  */
@@ -78,6 +123,7 @@ export function guardIpc(
 	ipcMain: PageIpc,
 	trusted: (event: IpcSender) => boolean = (event) => isDevhubPage(event),
 	refused: (channel: string, event: IpcSender) => void = warnRefused,
+	handlers?: Map<string, InvokeListener>,
 ): PageIpc {
 	const wrapped = new Map<string, Map<EventListener, EventListener>>();
 	const wrapInvoke =
@@ -120,13 +166,16 @@ export function guardIpc(
 	};
 	const guard: PageIpc = {
 		handle: (channel, listener) => {
-			ipcMain.handle(channel, wrapInvoke(channel, listener));
+			const answering = named(channel, listener);
+			handlers?.set(channel, answering);
+			ipcMain.handle(channel, wrapInvoke(channel, answering));
 		},
 		on: (channel, listener) => {
 			ipcMain.on(channel, wrapEvent(channel, listener));
 			return guard as IpcMain;
 		},
 		removeHandler: (channel) => {
+			handlers?.delete(channel);
 			ipcMain.removeHandler(channel);
 		},
 		removeListener: (channel, listener) => {
@@ -157,9 +206,26 @@ function warnRefused(channel: string, event: IpcSender): void {
 }
 
 let shared: PageIpc | undefined;
+const sharedHandlers = new Map<string, InvokeListener>();
 
 /** The one way DevHub registers IPC: `ipcMain`, heard from DevHub's pages only. */
 export function pageIpc(): PageIpc {
-	shared ??= guardIpc(electron.ipcMain);
+	shared ??= guardIpc(
+		electron.ipcMain,
+		(event) => isDevhubPage(event),
+		warnRefused,
+		sharedHandlers,
+	);
 	return shared;
+}
+
+/**
+ * The handler registered for an invoke `channel`, unguarded but with its
+ * failures named: for the phone's
+ * page (`web/webCalls.ts`), which is no page of the window and is let in by
+ * its own sign-in and its own list of calls instead. Only a handler that
+ * reads nothing of its event may be reached this way; the list says which.
+ */
+export function pageIpcHandler(channel: string): InvokeListener | undefined {
+	return sharedHandlers.get(channel);
 }

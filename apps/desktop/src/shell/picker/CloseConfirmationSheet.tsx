@@ -151,6 +151,17 @@ function worktreeText(
 }
 
 /**
+ * What the three terminal rows are called: the programs running in a terminal,
+ * and the panes and windows beyond the first. Said together as "Terminals" when
+ * one fact covers all three (`collapsed`).
+ */
+const TERMINAL_ROWS = [
+  "Programs running in terminals",
+  "Split terminal panes",
+  "Extra terminal windows",
+] as const;
+
+/**
  * The rows to draw, with rows that are the same fact drawn once.
  *
  * Three resources live behind one tmux, so one unreachable machine produced
@@ -172,7 +183,9 @@ function collapsed(
     }
     joined.push([label, text]);
   }
-  return joined;
+  return joined.map(([label, text]) =>
+    label === TERMINAL_ROWS.join(", ") ? ["Terminals", text] : [label, text],
+  );
 }
 
 /** The row that does the thing being asked about. */
@@ -256,9 +269,9 @@ export function CloseConfirmationSheet({
     inspection
       ? [
           ["Agents", inspection.agents],
-          ["Terminal processes", inspection.terminalProcesses],
-          ["Terminal panes", inspection.terminalPanes],
-          ["Terminal windows", inspection.terminalWindows],
+          [TERMINAL_ROWS[0], inspection.terminalProcesses],
+          [TERMINAL_ROWS[1], inspection.terminalPanes],
+          [TERMINAL_ROWS[2], inspection.terminalWindows],
         ]
       : [];
   const unsaved = inspection

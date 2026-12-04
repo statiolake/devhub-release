@@ -3,6 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceInfoWire } from "../../ipc/extensionBroker.js";
+import { publishedThemeOf } from "../../model/publishedTheme.js";
+import {
+	ThemeCatalog,
+	terminalPaletteOfTheme,
+} from "../../model/themes/theme.js";
 import type { ToolchainRuntime } from "../runtime/runtime.js";
 import { ExtensionServices, type ExtensionServicesPorts } from "./services.js";
 
@@ -50,6 +55,16 @@ function make(
 			},
 		}),
 		storage: new ExtensionStorage(directory),
+		settings: {
+			get: (workspace, section) =>
+				Promise.resolve(`${workspace}:${section ?? "all"}`),
+			set: (workspace, key, value) => {
+				said.push(
+					`set:${workspace}:${key}:${value === undefined ? "removed" : JSON.stringify(value)}`,
+				);
+				return Promise.resolve();
+			},
+		},
 		agentBeside: (workspace) =>
 			workspace === "w1" ? { id: "a1", name: "Claude" } : undefined,
 		workspaceOfAgent: (agent) => (agent === "a1" ? "w1" : undefined),
@@ -63,6 +78,7 @@ function make(
 		workspaces: () => [info, { ...info, id: "w2", folder: "/elsewhere" }],
 		places: () => Promise.resolve({ info, machine, toolchain }),
 		theme: () => undefined,
+		font: () => ({ family: '"SF Mono", monospace', size: 13 }),
 		nameOf: () => "Sample",
 		notify: (_r, _n, kind, text) => said.push(`${kind}:${text}`),
 		ask: () => Promise.resolve(1),
@@ -109,6 +125,37 @@ describe("main's services (XT10)", () => {
 		);
 		await expect(call("browser.open", ["nope"])).rejects.toThrow(/not a URL/u);
 		expect(opened).toHaveLength(1);
+	});
+
+	it("answers the theme with its kind, roles and the Editor's font", async () => {
+		const base = new ThemeCatalog().find("DevHub Dark");
+		if (base === undefined) throw new Error("no DevHub Dark");
+		const published = publishedThemeOf({
+			theme: base,
+			terminal: terminalPaletteOfTheme(base),
+			temporary: false,
+		});
+		const { call } = make({ theme: () => published });
+		const answer = (await call("ui.theme", [], "ui")) as {
+			kind: string;
+			roles: Record<string, string>;
+			font: unknown;
+		};
+		expect(answer.kind).toBe("dark");
+		expect(Object.keys(answer.roles).sort()).toEqual([
+			"accent",
+			"added",
+			"changed",
+			"error",
+			"hint",
+			"info",
+			"removed",
+			"warning",
+		]);
+		expect(answer.font).toEqual({ family: '"SF Mono", monospace', size: 13 });
+		await expect(make().call("ui.theme", [], "ui")).rejects.toThrow(
+			/no theme yet/u,
+		);
 	});
 
 	it("answers ask, pick and input with the chosen id, value or text", async () => {
@@ -214,6 +261,27 @@ describe("main's services (XT10)", () => {
 				"/x",
 			]),
 		).rejects.toThrow(/not supported/u);
+	});
+
+	it("reads and writes a Workspace's settings through main's store (decision 23)", async () => {
+		const { call, said } = make();
+		await expect(
+			call("workspace.settings.get", ["w1", "python.analysis"]),
+		).resolves.toBe("w1:python.analysis");
+		await expect(call("workspace.settings.get", ["w1", null])).resolves.toBe(
+			"w1:all",
+		);
+		await call("workspace.settings.set", ["w1", "ruff.path", ["/x"]]);
+		await call("workspace.settings.set", ["w1", "ruff.path"]);
+		await call("workspace.settings.set", ["w1", "ruff.path", null]);
+		expect(said.filter((one) => one.startsWith("set:"))).toEqual([
+			'set:w1:ruff.path:["/x"]',
+			"set:w1:ruff.path:removed",
+			"set:w1:ruff.path:null",
+		]);
+		await expect(call("workspace.settings.set", ["w1", 3, 1])).rejects.toThrow(
+			/the setting's name must be text/u,
+		);
 	});
 
 	it("keeps storage per extension and, per Workspace, by folder on its machine", async () => {

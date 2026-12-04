@@ -2,13 +2,11 @@
  * The directory the running DevHub was built into: `apps/desktop` in a
  * checkout, `Contents/Resources/app` in a packaged app.
  *
- * Both layouts put the running main-process module three directories below
- * it — `apps/desktop/out/main/shell/*.js` in a checkout, and the bundle at
- * `Contents/Resources/app/node_modules/code-oss-dev/out/main.js` in a packaged
- * app (see `bundle_main_process` in scripts/package-nightly.py) — so three
- * `..` from here is right in both. Every path into the build output hangs off
- * this one value: a module that counts its own way from `import.meta.url`
- * finds the checkout's file and misses the packaged one.
+ * This module is `out/main/shell/appRoot.js` in both — packaging copies
+ * `out/` as it is — so three `..` from here is right in both. In the bundles
+ * (`scripts/build-main-bundles.mjs`) every module's `import.meta.url` is still
+ * its own file's in that tree, so this holds there too. Every path into the
+ * build output hangs off this one value.
  */
 
 import { dirname, join } from "node:path";

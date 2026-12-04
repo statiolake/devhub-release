@@ -1,8 +1,11 @@
 /**
  * The GitHub source: the items — Issues and pull requests alike — the
- * invariant (`invariant.ts`) is read off. Read; the one thing written is an
- * Issue's "blocked by" (`writeBlockedBy`), for the sync of the plan's
- * dependencies (`OrchestratorService`, `model/issueDependencies.ts`). An
+ * invariant (`invariant.ts`) is read off. Read with GraphQL; what it writes
+ * — an Issue's "blocked by" (`writeBlockedBy`), for the sync of the plan's
+ * dependencies (`OrchestratorService`, `model/issueDependencies.ts`), and a
+ * workflow's Project placement (`changeWorkflowPlacement`) — is written
+ * with REST, a budget apart from GraphQL's (`docs/orchestrator.md`, "What
+ * DevHub reads from GitHub"). An
  * Issue is read with its blockers (`blockedBy`, `MAX_BLOCKED_BY`): what
  * the sync reads, on every reading.
  *
@@ -68,7 +71,7 @@
  * `OFF_LINKED_INTERVAL_MS` (20 minutes) it reads the items the open tasks
  * link, by URL and nothing else (`MAX_LINKED_ITEMS` a request, the least
  * recently read first), so a task whose Issue closed or whose pull
- * request merged is seen while off (`task.obsolete`). What that read finds
+ * request merged is seen while off (the completion evaluator's). What that read finds
  * stands over the search's last word on the same item until the next
  * complete pass. A resume polls at once (the rate limit permitting), and
  * `caughtUp()` settles when that poll is read. Stopping forgets.
@@ -80,9 +83,22 @@ import {
 } from "../../model/orchestratorSettings.js";
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describeFailure } from "../../model/describeFailure.js";
+import { parseGitHubItemUrl } from "../../model/github.js";
 import type { GraphQlError } from "../shell/github.js";
+import { repoPath, type RestAnswer } from "../shell/githubRest.js";
+import {
+	GitHubFreshness,
+	type FreshnessRound,
+	type TrackedItem,
+} from "./githubFreshness.js";
 import type { EventItem } from "./events.js";
-import { issueUrlKey, type ItemFacts, type PullFacts } from "./invariant.js";
+import type { PollPace } from "../shell/pollCadence.js";
+import {
+	issueUrlKey,
+	type ItemComments,
+	type ItemFacts,
+	type PullFacts,
+} from "./invariant.js";
 import type {
 	ProjectWorkflows,
 	WorkflowPlacementChange,
@@ -105,8 +121,6 @@ export interface ItemBoard {
 	readonly title?: string;
 	/** The Status field's option; null when none is set. */
 	readonly lane: string | null;
-	/** That option's id: a lane renamed keeps it. */
-	readonly laneId?: string;
 }
 
 /** An Issue blocking another, as GitHub gave it. */
@@ -117,32 +131,14 @@ export interface ItemBlocker {
 	readonly open: boolean;
 }
 
-/** One "blocked by" relation to put on GitHub or take off, by node ids. */
+/**
+ * One "blocked by" relation to put on GitHub or take off: the blocked
+ * Issue's URL and its blocker's.
+ */
 export interface BlockedByWrite {
 	readonly kind: "add" | "remove";
-	readonly issueId: string;
-	readonly blockingIssueId: string;
-}
-
-/** The one request writing `changes`: an alias `w<n>` each, ids as variables. */
-export function blockedByMutation(changes: readonly BlockedByWrite[]): {
-	readonly query: string;
-	readonly variables: Readonly<Record<string, string>>;
-} {
-	const variables: Record<string, string> = {};
-	const head: string[] = [];
-	const body = changes.map((one, at) => {
-		const n = String(at);
-		variables[`i${n}`] = one.issueId;
-		variables[`b${n}`] = one.blockingIssueId;
-		head.push(`$i${n}: ID!`, `$b${n}: ID!`);
-		const field = one.kind === "add" ? "addBlockedBy" : "removeBlockedBy";
-		return `w${n}: ${field}(input:{issueId:$i${n}, blockingIssueId:$b${n}}){ clientMutationId }`;
-	});
-	return {
-		query: `mutation(${head.join(", ")}){ ${body.join(" ")} }`,
-		variables,
-	};
+	readonly blocked: string;
+	readonly blocker: string;
 }
 
 /** A lane of a registered Project: its Status field's option. */
@@ -167,8 +163,8 @@ export interface ReadItem {
 	readonly updatedAt?: string;
 	/** An Issue closed: why (`stateReason`, lower case), when GitHub says. */
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
-	/** For an Issue: the pull requests that close it. */
-	readonly linked: readonly ItemPull[];
+	/** Its conversation comments (not review threads): how many, and the last. */
+	readonly comments?: ItemComments;
 	/**
 	 * The URLs of the items it is related to, as GitHub says: an Issue's
 	 * closing pull requests, a pull request's closing Issues (`Fixes #n`
@@ -335,7 +331,7 @@ export interface LinkedBacklog {
 }
 
 const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived:false){ pageInfo{ hasNextPage } nodes{
-        status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name optionId } }
+        status: fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } }
         project{ number title owner{ ... on Organization{ login } ... on User{ login } } } } }`;
 
 /**
@@ -343,20 +339,23 @@ const BOARDS = `projectItems(first:${String(MAX_ITEM_PROJECTS)}, includeArchived
  * and disconnects again: the events in order, so a relation whose last
  * event is a DisconnectedEvent is dropped (`linksOf`).
  */
-const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){
+const CONNECTED = `timelineItems(itemTypes:[CONNECTED_EVENT, DISCONNECTED_EVENT], last:${String(MAX_ITEM_LINKS)}){ pageInfo{ hasPreviousPage }
         nodes{ __typename ... on ConnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } }
           ... on DisconnectedEvent{ subject{ ... on Issue{ url } ... on PullRequest{ url } } } } }`;
 
 const BLOCKED_BY = `blockedBy(first:${String(MAX_BLOCKED_BY)}){ pageInfo{ hasNextPage } nodes{ id url title state } }`;
 
+/** An item's last conversation comment and how many it has (comment events). */
+const COMMENTS = `comments(last:1){ totalCount nodes{ url body author{ login } } }`;
+
 const ITEM_FIELDS = `__typename
-    ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner }
+    ... on Issue{ id number title url state stateReason updatedAt repository{ nameWithOwner } ${COMMENTS}
       assignees(first:10){ nodes{ login } }
       closedByPullRequestsReferences(first:5, includeClosedPrs:true){ pageInfo{ hasNextPage }
         nodes{ id number title url state isDraft repository{ nameWithOwner } } }
       ${BLOCKED_BY}
       ${CONNECTED} ${BOARDS} }
-    ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner }
+    ... on PullRequest{ id number title url state isDraft updatedAt repository{ nameWithOwner } ${COMMENTS}
       assignees(first:10){ nodes{ login } }
       closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } }
       ${CONNECTED} ${BOARDS} }`;
@@ -458,6 +457,17 @@ function nodes(value: unknown): Json[] {
 		: [];
 }
 
+/** An Issue's URL as REST names it, or a refusal to write by anything else. */
+function issueOfUrl(url: string): {
+	readonly owner: string;
+	readonly repository: string;
+	readonly number: number;
+} {
+	const item = parseGitHubItemUrl(url);
+	if (item?.kind !== "issue") throw new Error(`Not a GitHub Issue: ${url}`);
+	return item;
+}
+
 function str(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
@@ -496,9 +506,6 @@ function boardsOf(node: Json): ItemBoard[] {
 				ref: `${owner}/${String(number)}`,
 				...(title === undefined ? {} : { title }),
 				lane: str(record(one["status"])?.["name"]) ?? null,
-				...(str(record(one["status"])?.["optionId"]) === undefined
-					? {}
-					: { laneId: str(record(one["status"])?.["optionId"])! }),
 			},
 		];
 	});
@@ -556,7 +563,12 @@ function linksOf(
 	const field = (name: string): Json[] => {
 		const value = record(node[name]);
 		if (value === undefined) missing.push(`${name} unread`);
-		else if (record(value["pageInfo"])?.["hasNextPage"] === true)
+		else if (
+			record(value["pageInfo"])?.["hasNextPage"] === true ||
+			// `last:` cuts the earlier events off: a relation they made may
+			// stand unseen, so the list is not known in full.
+			record(value["pageInfo"])?.["hasPreviousPage"] === true
+		)
 			missing.push(`${name} cut short`);
 		return nodes(value);
 	};
@@ -583,6 +595,34 @@ function linksOf(
 	};
 }
 
+/** An item's comments, when GitHub gave them. */
+function commentsOf(node: Json): { comments?: ItemComments } {
+	const comments = record(node["comments"]);
+	const count = comments?.["totalCount"];
+	if (typeof count !== "number") return {};
+	const last = nodes(comments)[0];
+	const body = str(last?.["body"]) ?? "";
+	return {
+		comments: {
+			count,
+			...(last === undefined
+				? {}
+				: {
+						last: {
+							...(str(last["url"]) === undefined
+								? {}
+								: { url: str(last["url"])! }),
+							...(login(record(last["author"]) ?? {}) === undefined
+								? {}
+								: { author: login(record(last["author"]) ?? {})! }),
+							excerpt: body.replace(/\s+/gu, " ").trim().slice(0, 120),
+							devhub: /^\s*\[[\w-]+\]/u.test(body),
+						},
+					}),
+		},
+	};
+}
+
 /** An Issue or a pull request node, as read; undefined for anything else. */
 export function parseItem(node: Json | undefined): ReadItem | undefined {
 	if (node === undefined) return undefined;
@@ -600,21 +640,7 @@ export function parseItem(node: Json | undefined): ReadItem | undefined {
 			const name = login(one);
 			return name === undefined ? [] : [name];
 		}),
-		linked: nodes(node["closedByPullRequestsReferences"]).flatMap(
-			(pull): ItemPull[] => {
-				const pullId = str(pull["id"]);
-				return pullId === undefined
-					? []
-					: [
-							{
-								id: pullId,
-								item: itemOf(pull),
-								state: itemState(pull["state"]),
-								draft: pull["isDraft"] === true,
-							},
-						];
-			},
-		),
+		...commentsOf(node),
 		...linksOf(node, type === "Issue"),
 		...blockedByOf(node),
 		boards: boardsOf(node),
@@ -857,7 +883,7 @@ function same(a: string | undefined, b: string): boolean {
 	return a !== undefined && a.toLowerCase() === b.toLowerCase();
 }
 
-/** The pull request an item's facts carry: its own, or the one closing it. */
+/** A pull request card's own identity and state. */
 function pullOf(item: ReadItem): ItemPull | undefined {
 	if (item.kind === "pr")
 		return {
@@ -866,7 +892,7 @@ function pullOf(item: ReadItem): ItemPull | undefined {
 			state: item.state,
 			draft: item.draft,
 		};
-	return item.linked.find((one) => one.state === "OPEN") ?? item.linked.at(-1);
+	return undefined;
 }
 
 /** The registered ref an item's Project is, if any (owners match in any case). */
@@ -960,6 +986,35 @@ export interface GitHubSourcePorts {
 		readonly errors?: readonly GraphQlError[] | null;
 	}>;
 	readonly setTimer: (ms: number, run: () => void) => { cancel(): void };
+	/**
+	 * GitHub's REST API, conditionally (`githubRest.ts`): with it, what moved
+	 * is found by REST (`githubFreshness.ts`) and read again at once, and a
+	 * pass is skipped while REST says nothing moved (`PASS_FLOOR_MS`).
+	 * Without it, every pass is read at the interval.
+	 */
+	readonly rest?: {
+		get(
+			path: string,
+			token: string,
+			options?: { readonly pages?: number },
+		): Promise<RestAnswer>;
+		/** A write (`GitHubRest.write`): GitHub's answer, or a refusal thrown. */
+		write(
+			method: "POST" | "PATCH" | "DELETE",
+			path: string,
+			token: string,
+			body?: unknown,
+		): Promise<unknown>;
+	};
+	/** The REST round's least interval (`FRESH_MS`). */
+	readonly freshMs?: number;
+	/**
+	 * What blind waits are armed on — REST's rounds and the passes' own
+	 * interval — stretched while nobody is looking
+	 * (`main/shell/pollCadence.ts`); `setTimer` when not given. A wake (REST
+	 * saw something move), a resume and a read's timeout are never on it.
+	 */
+	readonly pace?: PollPace;
 	/** A poll has been read: what `items` gives may have moved. */
 	readonly polled?: () => void;
 	/** How it stands (`state()`) moved. */
@@ -986,8 +1041,35 @@ export interface ProjectSeen {
 	readonly title?: string;
 }
 
+/**
+ * The longest a pass is skipped while REST says nothing moved: what REST
+ * cannot see (a review thread resolved, a card moved on a Project REST's
+ * filter missed) is this late at worst.
+ */
+export const PASS_FLOOR_MS = 10 * 60_000;
+/** The least time between two passes' first requests when REST wakes one. */
+export const MIN_PASS_GAP_MS = 15_000;
+
 export class GitHubItemSource {
 	#mode: GitHubPolling = "idle";
+	/** REST's change detection, when there is a REST client. */
+	readonly #freshness: GitHubFreshness | undefined;
+	/**
+	 * Items read again because REST saw them move (`refresh`), by URL key:
+	 * the latest word on them until a pass reads them again.
+	 */
+	#refreshed = new Map<string, ReadItem>();
+	/** The refreshes queued or in flight, one after another. */
+	#refreshing: Promise<void> | undefined;
+	/** When the pass under way sent its first request; when the last complete one did. */
+	#passStartAt: number | undefined;
+	#lastPassAt: number | undefined;
+	/** REST woke a pass while a request was out. */
+	#wakeDue = false;
+	/** A pass was woken (REST, or DevHub's own write): it is not skipped. */
+	#woken = false;
+	/** What the last pass was asked with (`#askedNow`): a change is a pass. */
+	#passAsked: string | undefined;
 	#inFlight: Promise<void> | undefined;
 	#timer: { cancel(): void } | undefined;
 	#failures = 0;
@@ -1016,6 +1098,8 @@ export class GitHubItemSource {
 	#lastAt: number | undefined;
 	#outcome: GitHubPollOutcome | undefined;
 	#nextAt: number | undefined;
+	/** The tick armed is a blind one, on the pace: it may come after `#nextAt`. */
+	#paced = false;
 	/** The poll a resume asked for, until it is done. */
 	#catchUp: Promise<void> | undefined;
 	/**
@@ -1040,7 +1124,28 @@ export class GitHubItemSource {
 	/** Who the token is, as the last on-demand read was answered. */
 	#onDemandViewer: string | undefined;
 
-	constructor(private readonly ports: GitHubSourcePorts) {}
+	constructor(private readonly ports: GitHubSourcePorts) {
+		const rest = ports.rest;
+		this.#freshness =
+			rest === undefined
+				? undefined
+				: new GitHubFreshness({
+						rest,
+						token: () => ports.token(),
+						tracked: () => this.#tracked(),
+						boards: () => this.#boardRefs(),
+						refresh: (urls) => this.refresh(urls),
+						wake: () => {
+							this.#wake();
+						},
+						setTimer: (ms, run) => ports.setTimer(ms, run),
+						...(ports.pace === undefined ? {} : { pace: ports.pace }),
+						...(ports.now === undefined ? {} : { now: ports.now }),
+						...(ports.log === undefined ? {} : { log: ports.log }),
+						changed: () => ports.changed?.(),
+						...(ports.freshMs === undefined ? {} : { freshMs: ports.freshMs }),
+					});
+	}
 
 	#now(): number {
 		return (this.ports.now ?? Date.now)();
@@ -1066,9 +1171,12 @@ export class GitHubItemSource {
 		}
 		const from = this.#mode;
 		this.#mode = mode;
+		if (mode === "active") this.#freshness?.start();
+		else this.#freshness?.stop();
 		if (mode === "suspended") {
 			this.#timer?.cancel();
 			this.#timer = undefined;
+			this.#paced = false;
 			this.#nextAt = undefined;
 			this.#scheduleOff();
 		} else if (from === "idle") this.#schedule(0);
@@ -1085,8 +1193,10 @@ export class GitHubItemSource {
 	stop(): void {
 		const was = this.#mode;
 		this.#mode = "idle";
+		this.#freshness?.stop();
 		this.#timer?.cancel();
 		this.#timer = undefined;
+		this.#paced = false;
 		this.#viewer = undefined;
 		this.#forget();
 		this.#failures = 0;
@@ -1114,6 +1224,9 @@ export class GitHubItemSource {
 		this.#passes = 0;
 		this.#linkedPass = new Map();
 		this.#onDemand = new Map();
+		this.#refreshed = new Map();
+		this.#passStartAt = undefined;
+		this.#lastPassAt = undefined;
 	}
 
 	/** Back from a pause: poll now. */
@@ -1127,6 +1240,7 @@ export class GitHubItemSource {
 		}
 		this.#timer?.cancel();
 		this.#timer = undefined;
+		this.#paced = false;
 		this.#nextAt = now;
 		const running = this.#inFlight ?? Promise.resolve();
 		const catchUp = running.then(() => this.tick());
@@ -1147,6 +1261,8 @@ export class GitHubItemSource {
 		/** When the next request is to be sent; never before `lastAt`. */
 		readonly nextAt?: number;
 		readonly rateLimit?: RateLimit;
+		/** REST's last round of change detection (`GitHubFreshness`). */
+		readonly restPoll?: FreshnessRound;
 		/** What went wrong at the last poll, and where (`Project acme/7: …`). */
 		readonly problem?: string;
 		/** Since when that has been so. */
@@ -1176,14 +1292,25 @@ export class GitHubItemSource {
 			...(this.#outcome === undefined ? {} : { lastOutcome: this.#outcome }),
 			...(nextAt === undefined ? {} : { nextAt }),
 			...(this.#rate === undefined ? {} : { rateLimit: this.#rate }),
-			...(this.#problem === undefined
-				? {}
-				: {
-						problem: this.#problem,
-						...(this.#problemAt === undefined
-							? {}
-							: { problemAt: this.#problemAt }),
-					}),
+			...(() => {
+				const restPoll = this.#freshness?.lastRound();
+				return restPoll === undefined ? {} : { restPoll };
+			})(),
+			...(() => {
+				// REST's change detection failing is said beside the pass's own
+				// problem: passes are then read at the interval, as without it.
+				const problem = [this.#problem, this.#freshness?.problem()]
+					.filter((one) => one !== undefined)
+					.join("; ");
+				return problem === ""
+					? {}
+					: {
+							problem,
+							...(this.#problemAt === undefined
+								? {}
+								: { problemAt: this.#problemAt }),
+						};
+			})(),
 			...(reading === undefined ? {} : { reading }),
 			...(items === undefined
 				? {}
@@ -1237,7 +1364,7 @@ export class GitHubItemSource {
 	#projectsOf(
 		item: ReadItem,
 		refs: readonly string[],
-	): { project: string; lane: string | null; laneId?: string }[] {
+	): { project: string; lane: string | null }[] {
 		return item.boards.flatMap((board) => {
 			const ref = registeredRef(board, refs);
 			return ref === undefined
@@ -1246,7 +1373,6 @@ export class GitHubItemSource {
 						{
 							project: ref,
 							lane: board.lane,
-							...(board.laneId === undefined ? {} : { laneId: board.laneId }),
 						},
 					];
 		});
@@ -1257,7 +1383,6 @@ export class GitHubItemSource {
 		projects: readonly {
 			project: string;
 			lane: string | null;
-			laneId?: string;
 		}[],
 		viewer: string,
 	): ItemFacts {
@@ -1276,6 +1401,9 @@ export class GitHubItemSource {
 							: "closed",
 				assignedToMe: mine,
 				...(related.length === 0 ? {} : { related }),
+				...(item.linksUnknown === undefined
+					? {}
+					: { relatedUnknown: true as const }),
 				...(item.assignees.length === 0 ? {} : { assignees: item.assignees }),
 				...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
 				...(item.stateReason === undefined
@@ -1288,8 +1416,21 @@ export class GitHubItemSource {
 				...(pull === undefined ? {} : { pull: this.#pullFacts(pull, viewer) }),
 				nodeId: item.id,
 				...(item.blockedBy === undefined ? {} : { blockedBy: item.blockedBy }),
+				...(item.comments === undefined ? {} : { comments: item.comments }),
+				...this.#restSignals(item),
 			};
 		}
+	}
+
+	/** What REST says of `item` beyond this reading (`RestSignals`). */
+	#restSignals(item: ReadItem): Pick<ItemFacts, "conflict" | "asked"> {
+		const signals = this.#freshness?.signals(item.item.repo, item.item.number);
+		return {
+			...(signals?.conflict === true && item.kind === "pr"
+				? { conflict: true as const }
+				: {}),
+			...(signals?.asked === undefined ? {} : { asked: signals.asked }),
+		};
 	}
 
 	/**
@@ -1304,7 +1445,6 @@ export class GitHubItemSource {
 				readonly projects: readonly {
 					project: string;
 					lane: string | null;
-					laneId?: string;
 				}[];
 		  }[]
 		| undefined {
@@ -1317,7 +1457,7 @@ export class GitHubItemSource {
 			string,
 			{
 				item: ReadItem;
-				projects: { project: string; lane: string | null; laneId?: string }[];
+				projects: { project: string; lane: string | null }[];
 			}
 		>();
 		const add = (item: ReadItem, asked = false) => {
@@ -1330,7 +1470,6 @@ export class GitHubItemSource {
 							{
 								project: ref,
 								lane: board.lane,
-								...(board.laneId === undefined ? {} : { laneId: board.laneId }),
 							},
 						];
 			});
@@ -1339,7 +1478,10 @@ export class GitHubItemSource {
 		};
 		// What a read while off, or on demand, found is newer than the search's.
 		const newest = (key: string, item: ReadItem) =>
-			this.#onDemand.get(key) ?? this.#offRead.get(key) ?? item;
+			this.#onDemand.get(key) ??
+			this.#refreshed.get(key) ??
+			this.#offRead.get(key) ??
+			item;
 		for (const item of found) add(newest(keyOf(item), item));
 		const searched = this.#searchedKeys();
 		for (const [key, item] of this.#linkedItems)
@@ -1435,7 +1577,7 @@ export class GitHubItemSource {
 		return picked.map((key) => uncovered.get(key)!);
 	}
 
-	/** The open pull requests the items name: all of them. */
+	/** Open pull requests that are observed as cards in their own right. */
 	#watchedPulls(): string[] {
 		const ids = new Set<string>();
 		for (const { item } of this.#relevant() ?? []) {
@@ -1515,13 +1657,24 @@ export class GitHubItemSource {
 		};
 	}
 
-	#schedule(ms: number): void {
+	/**
+	 * The next tick in `ms`. A pass's own interval is a blind wait (`paced`),
+	 * on the pace; `#nextAt` is when it is due unstretched, the soonest it
+	 * can come.
+	 */
+	#schedule(ms: number, paced = false): void {
 		this.#timer?.cancel();
 		this.#nextAt = this.#now() + ms;
-		this.#timer = this.ports.setTimer(ms, () => {
+		this.#paced = paced && this.ports.pace !== undefined;
+		const run = (): void => {
 			this.#timer = undefined;
+			this.#paced = false;
 			void this.tick();
-		});
+		};
+		this.#timer =
+			paced && this.ports.pace !== undefined
+				? this.ports.pace.after(ms, run)
+				: this.ports.setTimer(ms, run);
 	}
 
 	#say(problem: string | undefined): void {
@@ -1537,6 +1690,7 @@ export class GitHubItemSource {
 	#scheduleOff(): void {
 		this.#timer?.cancel();
 		this.#nextAt = this.#now() + OFF_LINKED_INTERVAL_MS;
+		this.#paced = false;
 		this.#timer = this.ports.setTimer(OFF_LINKED_INTERVAL_MS, () => {
 			this.#timer = undefined;
 			void this.tickOff();
@@ -1624,8 +1778,8 @@ export class GitHubItemSource {
 
 	/**
 	 * Read one card (Issue or pull request) by URL now, for an operation
-	 * that needs its facts and finds it unread (`docs/orchestrator.md`, "The
-	 * task's cards"): the same fields as the linked read (`ITEM`), kept like
+	 * that needs its facts and finds it unread (`docs/orchestrator.md`, "One
+	 * controlling Issue"): the same fields as the linked read (`ITEM`), kept like
 	 * one (`items` gives it from now on, until a pass reads it again;
 	 * `onDemandItems` even before the first complete pass). Independent of
 	 * the polling: it reads before the first pass, off, or not started.
@@ -1636,36 +1790,48 @@ export class GitHubItemSource {
 	 * facts.
 	 */
 	/**
-	 * GitHub's "blocked by" relations written (`addBlockedBy` /
-	 * `removeBlockedBy`), in one request of aliased mutations, the ids as
-	 * variables; the dependency sync's own writes (`OrchestratorService`,
-	 * "Dependencies and GitHub's blocked-by"), rate-limited there. Refused
-	 * whole, thrown, when it cannot be sent (no token, the rate limit, the
-	 * request failed); otherwise each change GitHub refused, with its words.
+	 * GitHub's "blocked by" relations written, with REST (`POST` / `DELETE
+	 * /repos/{o}/{r}/issues/{n}/dependencies/blocked_by`), one request a
+	 * change, after the blocker's REST id (`GET …/issues/{n}`, conditional);
+	 * the dependency sync's own writes (`OrchestratorService`, "Dependencies
+	 * and GitHub's blocked-by"), rate-limited there. Refused whole, thrown,
+	 * when none can be sent (no REST client, no token); otherwise each
+	 * change GitHub refused, or that could not be sent, with its words.
 	 */
 	async writeBlockedBy(
 		changes: readonly BlockedByWrite[],
 	): Promise<readonly { readonly at: number; readonly reason: string }[]> {
 		if (changes.length === 0) return [];
-		const rate = this.#rate;
-		if (rate !== undefined && rateLimited(rate, this.#now()))
-			throw new Error(
-				`GitHub rate limit: ${String(rate.remaining)}/${String(rate.limit)} points left, resets at ${new Date(rate.resetAt).toISOString()}`,
-			);
+		const rest = this.ports.rest;
+		if (rest === undefined)
+			throw new Error("GitHub's REST client is not available to write with.");
 		const credentials = await this.ports.token();
 		if ("problem" in credentials) throw new Error(credentials.problem);
-		const answer = await this.ports.post(
-			blockedByMutation(changes),
-			credentials.token,
-		);
-		return (answer.errors ?? []).map((error) => {
-			const alias = String(error.path?.[0] ?? "");
-			const at = /^w(\d+)$/u.exec(alias)?.[1];
-			return {
-				at: at === undefined ? -1 : Number(at),
-				reason: error.message ?? "GitHub refused it",
-			};
-		});
+		const token = credentials.token;
+		const refused: { at: number; reason: string }[] = [];
+		for (const [at, change] of changes.entries()) {
+			try {
+				const blocked = issueOfUrl(change.blocked);
+				const blocker = issueOfUrl(change.blocker);
+				const read = await rest.get(
+					`${repoPath(blocker.owner, blocker.repository)}/issues/${String(blocker.number)}`,
+					token,
+				);
+				const id = record(read.body)?.["id"];
+				if (typeof id !== "number")
+					throw new Error(`GitHub gave no id for ${change.blocker}.`);
+				const path = `${repoPath(blocked.owner, blocked.repository)}/issues/${String(blocked.number)}/dependencies/blocked_by`;
+				if (change.kind === "add")
+					await rest.write("POST", path, token, { issue_id: id });
+				else await rest.write("DELETE", `${path}/${String(id)}`, token);
+			} catch (error: unknown) {
+				refused.push({ at, reason: describeFailure(error) });
+			}
+		}
+		// DevHub's own write: read back by a pass soon, not left to whether
+		// REST's watches see it move.
+		if (refused.length < changes.length) this.#wake();
+		return refused;
 	}
 
 	/** Reconcile a Project entry point without replacing another person's assignment. */
@@ -1674,52 +1840,71 @@ export class GitHubItemSource {
 		project: string,
 		change: WorkflowPlacementChange,
 	): Promise<void> {
+		await this.#placeWorkflow(url, project, change);
+		// DevHub's own write: read back by a pass soon, not left to whether
+		// REST's watches see the card move.
+		this.#wake();
+	}
+
+	async #placeWorkflow(
+		url: string,
+		project: string,
+		change: WorkflowPlacementChange,
+	): Promise<void> {
 		const ref = parseProjectRef(project);
 		if (ref === undefined)
 			throw new Error(`Invalid GitHub Project: ${project}`);
+		const target = issueOfUrl(url);
+		const rest = this.ports.rest;
+		if (rest === undefined)
+			throw new Error("GitHub's REST client is not available to write with.");
 		const credentials = await this.ports.token();
 		if ("problem" in credentials) throw new Error(credentials.problem);
-		const request = async (
-			query: string,
-			variables: Record<string, unknown>,
-		) => {
-			const answer = await this.ports.post(
-				{ query, variables },
-				credentials.token,
-			);
-			if ((answer.errors?.length ?? 0) > 0)
-				throw new Error(answer.errors?.map((one) => one.message).join("; "));
-			return record(answer.data);
-		};
-		const initial = await request(
-			`query($issue:URI!, $owner:String!, $number:Int!){
+		const token = credentials.token;
+		// The verification is one GraphQL read: REST cannot list an Issue's
+		// Project items (only a Project's), nor say a Project owner's kind
+		// without a 404 to tell it.
+		const answer = await this.ports.post(
+			{
+				query: `query($issue:URI!, $owner:String!, $number:Int!){
 			 viewer { id login }
-			 owner:repositoryOwner(login:$owner){... on ProjectV2Owner{
-			  projectV2(number:$number){
-			   id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}
-			  }
+			 owner:repositoryOwner(login:$owner){ __typename ... on ProjectV2Owner{
+			  projectV2(number:$number){ id }
 			 }}
 			 issue:resource(url:$issue){ ... on Issue{
 			  id state assignees(first:100){totalCount nodes{id login}}
 			  projectItems(first:100, includeArchived:false){pageInfo{hasNextPage} nodes{
-			   id project{id}
+			   id fullDatabaseId project{id}
 			   status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name optionId}}
 			  }}
 			 }}
 			}`,
-			{ issue: url, owner: ref.owner, number: ref.number },
+				variables: { issue: url, owner: ref.owner, number: ref.number },
+			},
+			token,
 		);
+		if ((answer.errors?.length ?? 0) > 0)
+			throw new Error(answer.errors?.map((one) => one.message).join("; "));
+		const initial = record(answer.data);
 		const viewerRecord = record(initial?.["viewer"]);
 		const viewer = str(viewerRecord?.["id"]);
 		const login = str(viewerRecord?.["login"]);
 		const issue = record(initial?.["issue"]);
 		const issueId = str(issue?.["id"]);
-		const board = record(record(initial?.["owner"])?.["projectV2"]);
+		const owner = record(initial?.["owner"]);
+		const ownerKind =
+			owner?.["__typename"] === "Organization"
+				? "orgs"
+				: owner?.["__typename"] === "User"
+					? "users"
+					: undefined;
+		const board = record(owner?.["projectV2"]);
 		const projectId = str(board?.["id"]);
 		if (
 			issueId === undefined ||
 			issue?.["state"] !== "OPEN" ||
-			projectId === undefined
+			projectId === undefined ||
+			ownerKind === undefined
 		)
 			throw new Error(
 				`Could not read an open Issue and its Project (${project}).`,
@@ -1736,9 +1921,8 @@ export class GitHubItemSource {
 		const existing = nodes(items).find(
 			(one) => str(record(one["project"])?.["id"]) === projectId,
 		);
-		let item = str(existing?.["id"]);
 		if (
-			item === undefined &&
+			existing === undefined &&
 			record(items?.["pageInfo"])?.["hasNextPage"] !== false
 		)
 			throw new Error("The Issue's Project membership could not be verified.");
@@ -1747,16 +1931,13 @@ export class GitHubItemSource {
 		const byLogin = new Map(
 			assigned.flatMap((one) => {
 				const name = str(one["login"]);
-				const id = str(one["id"]);
-				return name === undefined || id === undefined
-					? []
-					: [[name.toLowerCase(), id] as const];
+				return name === undefined ? [] : [[name.toLowerCase(), name] as const];
 			}),
 		);
 		if (byLogin.size !== assigned.length)
 			throw new Error("The Issue's assignees could not be verified.");
 		if (
-			(item !== undefined) !==
+			(existing !== undefined) !==
 				(change.kind === "restore" || change.onProject) ||
 			lane !== change.expected.lane ||
 			change.expected.assignees.length !== byLogin.size ||
@@ -1778,82 +1959,118 @@ export class GitHubItemSource {
 				? change.start.assignees
 				: change.entry.assign_to_me === true
 					? [login]
-					: [...byLogin.keys()];
-		const additions: string[] = [];
-		for (const name of wanted) {
-			if (byLogin.has(name.toLowerCase())) continue;
-			if (same(name, login)) {
-				additions.push(viewer);
-				continue;
-			}
-			const read = await request(
-				`query($login:String!){user(login:$login){id}}`,
-				{ login: name },
-			);
-			const id = str(record(read?.["user"])?.["id"]);
-			if (id === undefined)
-				throw new Error(`Could not verify assignee "${name}".`);
-			additions.push(id);
-		}
-		const removals = [...byLogin].flatMap(([name, id]) =>
-			wanted.some((one) => same(one, name)) ? [] : [id],
+					: [...byLogin.values()];
+		const additions = wanted.filter((name) => !byLogin.has(name.toLowerCase()));
+		const removals = [...byLogin.values()].filter(
+			(name) => !wanted.some((one) => same(one, name)),
 		);
-		const field = record(board?.["field"]);
-		const fieldId = str(field?.["id"]);
-		const options = field?.["options"];
-		const option =
-			typeof wantedLane !== "string" || !Array.isArray(options)
-				? undefined
-				: options.map(record).filter((one) => one?.["name"] === wantedLane);
-		const optionId = option?.length === 1 ? str(option[0]?.["id"]) : undefined;
-		if (
-			wantedLane !== undefined &&
-			(fieldId === undefined || (wantedLane !== null && optionId === undefined))
-		)
-			throw new Error(`No unique Status option "${wantedLane}" in ${project}.`);
-		if (item === undefined) {
-			const added = await request(
-				`mutation($project:ID!, $issue:ID!){
-				 added:addProjectV2ItemById(input:{projectId:$project,contentId:$issue}){item{id}}
-				 }`,
-				{ project: projectId, issue: issueId },
+		const projectPath = `/${ownerKind}/${encodeURIComponent(ref.owner)}/projectsV2/${String(ref.number)}`;
+		// The Status field and its option, as REST numbers them: REST's own
+		// ids for REST's own write.
+		let fieldId: number | undefined;
+		let optionId: string | undefined;
+		if (wantedLane !== undefined && wantedLane !== lane) {
+			const fields = await rest.get(
+				`${projectPath}/fields?per_page=100`,
+				token,
 			);
-			item = str(record(record(added?.["added"])?.["item"])?.["id"]);
+			const field = (Array.isArray(fields.body) ? fields.body : [])
+				.map(record)
+				.find(
+					(one) =>
+						one?.["name"] === "Status" && one["data_type"] === "single_select",
+				);
+			fieldId = typeof field?.["id"] === "number" ? field["id"] : undefined;
+			const options = Array.isArray(field?.["options"])
+				? (field["options"] as unknown[]).map(record)
+				: [];
+			const named = options.filter((one) => {
+				const name = one?.["name"];
+				return (
+					(typeof name === "string" ? name : str(record(name)?.["raw"])) ===
+					wantedLane
+				);
+			});
+			optionId = named.length === 1 ? str(named[0]?.["id"]) : undefined;
+			if (
+				fieldId === undefined ||
+				(wantedLane !== null && optionId === undefined)
+			)
+				throw new Error(
+					`No unique Status option "${String(wantedLane)}" in ${project}.`,
+				);
+		}
+		const issuePath = `${repoPath(target.owner, target.repository)}/issues/${String(target.number)}`;
+		let item: number | undefined =
+			existing === undefined
+				? undefined
+				: Number(existing["fullDatabaseId"] ?? Number.NaN);
+		if (item === undefined) {
+			const added = record(
+				await rest.write("POST", `${projectPath}/items`, token, {
+					type: "Issue",
+					owner: target.owner,
+					repo: target.repository,
+					number: target.number,
+				}),
+			);
+			item = typeof added?.["id"] === "number" ? added["id"] : undefined;
 			if (item === undefined)
 				throw new Error("GitHub did not return a Project item id.");
 		}
-		if (wantedLane !== undefined && wantedLane !== lane) {
-			if (wantedLane === null) {
-				await request(
-					`mutation($project:ID!, $item:ID!, $field:ID!){
-					 clearProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,
-					  fieldId:$field}){projectV2Item{id}}
-					 }`,
-					{ project: projectId, item, field: fieldId },
-				);
-			} else {
-				await request(
-					`mutation($project:ID!, $item:ID!, $field:ID!, $option:String!){
-					 updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,
-					  value:{singleSelectOptionId:$option}}){projectV2Item{id}}
-					 }`,
-					{ project: projectId, item, field: fieldId, option: optionId },
-				);
-			}
-		}
-		for (const [operation, ids] of [
-			["addAssigneesToAssignable", additions],
-			["removeAssigneesFromAssignable", removals],
-		] as const) {
-			if (ids.length === 0) continue;
-			await request(
-				`mutation($issue:ID!, $ids:[ID!]!){
-				 ${operation}(input:{assignableId:$issue,assigneeIds:$ids}){
-				  assignable{... on Issue{id}}
-				 }
-				 }`,
-				{ issue: issueId, ids },
+		if (fieldId !== undefined && !Number.isSafeInteger(item))
+			throw new Error("GitHub did not give the Project item's id.");
+		if (fieldId !== undefined) {
+			const patched = record(
+				await rest.write(
+					"PATCH",
+					`${projectPath}/items/${String(item)}`,
+					token,
+					{
+						fields: [
+							{ id: fieldId, value: wantedLane === null ? null : optionId },
+						],
+					},
+				),
 			);
+			// GraphQL's database id taken for REST's item id: the answer says
+			// whether it was the same item.
+			const node = str(patched?.["node_id"]);
+			const known = str(existing?.["id"]);
+			if (node !== undefined && known !== undefined && node !== known)
+				throw new Error(
+					`GitHub moved Project item ${node}, not the Issue's ${known}.`,
+				);
+		}
+		// REST assigns by login and silently leaves out whom it will not
+		// assign: its answer is checked, never trusted.
+		for (const [method, names] of [
+			["POST", additions],
+			["DELETE", removals],
+		] as const) {
+			if (names.length === 0) continue;
+			const after = record(
+				await rest.write(method, `${issuePath}/assignees`, token, {
+					assignees: names,
+				}),
+			);
+			const now = new Set(
+				(Array.isArray(after?.["assignees"]) ? after["assignees"] : []).flatMap(
+					(one) => {
+						const name = str(record(one)?.["login"]);
+						return name === undefined ? [] : [name.toLowerCase()];
+					},
+				),
+			);
+			const missed = names.filter(
+				(name) => now.has(name.toLowerCase()) !== (method === "POST"),
+			);
+			if (missed.length > 0)
+				throw new Error(
+					method === "POST"
+						? `GitHub did not assign ${missed.join(", ")} (no access to the repository?).`
+						: `GitHub did not unassign ${missed.join(", ")}.`,
+				);
 		}
 	}
 
@@ -2004,9 +2221,28 @@ export class GitHubItemSource {
 
 	/** One request. Never two at once; none unless active. */
 	async tick(): Promise<void> {
+		if (this.#refreshing !== undefined) await this.#refreshing;
 		if (this.#mode !== "active" || this.#inFlight !== undefined) return;
 		const base = parseInterval(this.ports.settings().interval) ?? 90_000;
-		this.#lastAt = this.#now();
+		// REST says nothing moved since the last pass began: the pass is not
+		// needed, until the floor says to read regardless.
+		const now = this.#now();
+		if (
+			this.#page === 0 &&
+			!this.#extrasDue &&
+			this.#complete !== undefined &&
+			this.#lastPassAt !== undefined &&
+			now - this.#lastPassAt < PASS_FLOOR_MS &&
+			!this.#woken &&
+			this.#passAsked === this.#askedNow() &&
+			!this.#unreadYet() &&
+			this.#freshness?.quiet(this.#lastPassAt) === true
+		) {
+			this.#schedule(nextDelay(base, this.#rate, now).ms, true);
+			this.ports.changed?.();
+			return;
+		}
+		this.#lastAt = now;
 		this.#outcome = "in_flight";
 		this.#nextAt = undefined;
 		this.ports.changed?.();
@@ -2035,8 +2271,156 @@ export class GitHubItemSource {
 			this.#failures,
 			this.#page > 0 || this.#extrasDue,
 		);
-		this.#schedule(delay.ms);
+		const woken = this.#wakeDue && this.#failures === 0;
+		this.#schedule(
+			woken ? Math.min(delay.ms, MIN_PASS_GAP_MS) : delay.ms,
+			!woken,
+		);
+		this.#wakeDue = false;
 		this.ports.changed?.();
+	}
+
+	/**
+	 * REST saw the population move: a full pass soon — `MIN_PASS_GAP_MS`
+	 * after the last request at the soonest, and never sooner than a low rate
+	 * limit allows.
+	 */
+	#wake(): void {
+		if (this.#mode !== "active") return;
+		this.#woken = true;
+		if (this.#inFlight !== undefined) {
+			this.#wakeDue = true;
+			return;
+		}
+		const now = this.#now();
+		if (rateLimited(this.#rate, now)) return;
+		const at = Math.max(now, (this.#lastAt ?? 0) + MIN_PASS_GAP_MS);
+		// A paced tick may be later than `#nextAt` (stretched): a wake is
+		// not, so it takes the sooner of the two, unstretched.
+		if (this.#nextAt === undefined || at < this.#nextAt || this.#paced)
+			this.#schedule(Math.min(at, this.#nextAt ?? at) - now);
+	}
+
+	/**
+	 * The registered Projects and whether workflows are read: a pass asked
+	 * with others is not the latest word (a Project just registered is only a
+	 * baseline to REST).
+	 */
+	#askedNow(): string {
+		return JSON.stringify([
+			this.#boardRefs(),
+			Object.keys(this.ports.settings().workflows ?? {}).length > 0,
+		]);
+	}
+
+	/**
+	 * Whether something a pass would read has never been read: a linked item
+	 * outside the search (linked since the last pass), or a watched pull
+	 * request's details. REST does not watch what was never read, so no pass
+	 * is skipped for it.
+	 */
+	#unreadYet(): boolean {
+		return (
+			this.#watchedPulls().some((id) => !this.#pullReadAt.has(id)) ||
+			[...this.#uncovered().keys()].some(
+				(key) =>
+					!this.#linkedReadAt.has(key) &&
+					!this.#offRead.has(key) &&
+					!this.#onDemand.has(key),
+			)
+		);
+	}
+
+	/** The items REST watches: every one `items` gives, by its URL. */
+	#tracked(): TrackedItem[] {
+		return (this.#relevant() ?? []).flatMap(({ item }) =>
+			item.item.url === undefined || !item.item.repo.includes("/")
+				? []
+				: [
+						{
+							kind: item.kind,
+							url: item.item.url,
+							repo: item.item.repo,
+							number: item.item.number,
+							open: item.state === "OPEN",
+						},
+					],
+		);
+	}
+
+	/**
+	 * Read these items again, now — REST saw them move: one request of them
+	 * by URL (`resource(url:)`), with the details of the open pull requests
+	 * among them. Kept as the latest word on each until a pass reads it again.
+	 * Queued behind any request out (one at a time); a failure is said like a
+	 * pass's, and the next pass reads them anyway.
+	 */
+	refresh(urls: readonly string[]): Promise<void> {
+		const run = async (): Promise<void> => {
+			if (this.#inFlight !== undefined) await this.#inFlight;
+			if (this.#mode !== "active" || urls.length === 0) return;
+			const credentials = await this.ports.token();
+			if ("problem" in credentials) throw new Error(credentials.problem);
+			const keys = new Set(urls.map(issueUrlKey));
+			const pulls = (this.#relevant() ?? []).flatMap(({ item }) => {
+				const pull = pullOf(item);
+				return pull !== undefined &&
+					pull.state === "OPEN" &&
+					keys.has(keyOf(item))
+					? [pull.id]
+					: [];
+			});
+			const answer = await this.ports.post(
+				githubQuery(
+					this.#withoutBlockedBy({
+						linked: urls,
+						...(pulls.length === 0
+							? {}
+							: {
+									pulls,
+									workflowPulls:
+										Object.keys(this.ports.settings().workflows ?? {}).length >
+										0,
+								}),
+					}),
+				),
+				credentials.token,
+			);
+			this.#watchBlockedBy(answer);
+			if (this.#mode !== "active") return;
+			const reading = parseReading(answer, {
+				search: false,
+				boards: [],
+				linked: [...urls],
+			});
+			this.#rate = reading.rateLimit ?? this.#rate;
+			if (reading.problems.length > 0) this.#say(reading.problems.join("; "));
+			if (this.#viewer !== undefined && !same(this.#viewer, reading.viewer))
+				return;
+			const readAt = this.#now();
+			for (const [url, item] of reading.linked) {
+				const key = issueUrlKey(url);
+				this.#refreshed.set(key, item);
+				this.#onDemand.delete(key);
+				this.#linkedReadAt.set(key, readAt);
+				if (this.#linkedItems.has(key)) this.#linkedItems.set(key, item);
+			}
+			for (const [id, details] of reading.pulls) {
+				this.#pulls.set(id, details);
+				this.#pullReadAt.set(id, readAt);
+			}
+			this.ports.polled?.();
+		};
+		const queued = (this.#refreshing ?? Promise.resolve())
+			.then(run)
+			.catch((error: unknown) => {
+				this.#say(`reading what moved: ${describeFailure(error)}`);
+			});
+		this.#refreshing = queued;
+		void queued.finally(() => {
+			if (this.#refreshing === queued) this.#refreshing = undefined;
+		});
+		return queued;
 	}
 
 	/** What this tick asks: the pass's next page, or its extras alone. */
@@ -2064,6 +2448,11 @@ export class GitHubItemSource {
 			boards: ask.boards === undefined ? [] : registered,
 			linked: ask.linked ?? [],
 		};
+		if (ask.search?.after === null) {
+			this.#passStartAt = this.#now();
+			this.#passAsked = this.#askedNow();
+			this.#woken = false;
+		}
 		const answer = await this.ports.post(
 			githubQuery(this.#withoutBlockedBy(ask)),
 			credentials.token,
@@ -2100,6 +2489,7 @@ export class GitHubItemSource {
 			for (const [url, item] of reading.linked) {
 				const key = issueUrlKey(url);
 				this.#onDemand.delete(key);
+				this.#refreshed.delete(key);
 				this.#linkedItems.set(key, item);
 				this.#linkedReadAt.set(key, readAt);
 				this.#linkedPass.set(key, this.#passes);
@@ -2122,7 +2512,11 @@ export class GitHubItemSource {
 				this.#partial = [];
 				// The search is the latest word on everything it gave again.
 				this.#offRead = new Map();
-				for (const item of this.#complete) this.#onDemand.delete(keyOf(item));
+				for (const item of this.#complete) {
+					this.#onDemand.delete(keyOf(item));
+					this.#refreshed.delete(keyOf(item));
+				}
+				this.#lastPassAt = this.#passStartAt;
 				this.#after = null;
 				this.#page = 0;
 				this.#passes += 1;

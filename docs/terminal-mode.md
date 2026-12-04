@@ -3,10 +3,12 @@
 Every Workspace's editor area is its terminal: its `ws-` tmux session in a
 terminal page (`pane.html#ws:<workspace id>`), which is what DevHub lands on
 at startup and when a Workspace is opened or selected. There is no
-placeholder and nothing to start or stop: `Cmd+Q E` (`focus_editor`) puts the
-keys in the terminal. A session whose last window closed is made and attached
-again at once. Files DevHub opens go to the Workspace's Editor, the right
-area's エディタ tab beside an Agent ([`editor.md`](editor.md)); `nvim`, `vim`
+placeholder and nothing to start or stop. `Cmd+Q E` (`focus_editor`, "Show
+the editor") is not the terminal: it brings the Workspace's エディタ tab to
+the front with the keys in it, where the Workspace's pages go (`routePage`),
+as `Cmd+Q Cmd+E` does. A session whose last window closed is made and attached
+again at once. Files DevHub opens go to the Workspace's Editor, its エディタ
+page, beside an Agent or in the Workspace's own view ([`editor.md`](editor.md)); `nvim`, `vim`
 or any other editor typed in a pane is an ordinary program there, drawn as
 any program's cells.
 
@@ -73,11 +75,11 @@ mac_option_is_meta = "left"   # left Option is Meta (ESC-prefixed); right Option
 ## File-open routing
 
 The rule that picks _which Workspace_ is `routeOpen` (`routeAgentOpen` for a
-link from an Agent); the file goes to that Workspace's Editor, the right
-area's エディタ tab beside an Agent (`AppController.showEditorOf`,
-`handToEditor`; [`editor.md`](editor.md), "Opening a file from outside").
-The Editor is only on screen beside an Agent, so a Workspace with none
-(Scratch, usually) refuses the open with a sentence that says so.
+link from an Agent); the file goes to that Workspace's Editor, its エディタ
+page, shown beside its Agent or, with none, in the Workspace's own view
+(`AppController.showWorkspacePage`, `routePage`, `handToEditor`;
+[`editor.md`](editor.md), "Opening a file from outside"). A Workspace with
+no Agent (Scratch, usually) is never refused.
 `devhub <folder>` only selects the Workspace. Scratch is a Workspace like
 any other.
 

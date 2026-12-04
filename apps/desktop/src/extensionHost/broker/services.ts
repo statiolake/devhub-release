@@ -84,6 +84,8 @@ const MAIN_MEMBERS = [
   "storage.set",
   "workspace.storage.get",
   "workspace.storage.set",
+  "workspace.settings.get",
+  "workspace.settings.set",
   "agents.beside",
   "agents.send",
   "workspace.editor.open",
@@ -95,6 +97,8 @@ const WORKSPACE_MEMBERS: ReadonlySet<string> = new Set([
   "workspace.terminal.run",
   "workspace.storage.get",
   "workspace.storage.set",
+  "workspace.settings.get",
+  "workspace.settings.set",
   "workspace.editor.open",
   "workspace.attachContainer",
 ]);
@@ -132,6 +136,10 @@ export class BrokerServices {
   constructor(broker: ServicesBroker) {
     this.#broker = broker;
     for (const member of MAIN_MEMBERS) this.#forward(member);
+    broker.serve("workspace.settings.onDidChange", (caller, args) => {
+      workspaceIn(broker, caller, "workspace.settings.onDidChange", args);
+      return null;
+    });
     broker.serve("secrets.get", async (caller, args) => {
       const name = this.#secretName(caller, args[0]);
       const value = await broker.main(
@@ -252,7 +260,7 @@ export class BrokerServices {
   }
 
   /**
-   * A file link followed beside an Agent of `workspace`: offered to the
+   * A file link followed in `workspace`'s pages: offered to the
    * extension that holds `links.handleFile`, which takes it or passes it on
    * (`false`); the holder's own failure is the error.
    */
@@ -348,5 +356,17 @@ export class BrokerServices {
   /** main: the theme changed. */
   themeChanged(): void {
     this.#broker.publish("ui.onDidChangeTheme", [], () => true);
+  }
+
+  /** main: a Workspace's settings changed (decision 23). */
+  settingsChanged(
+    workspace: string,
+    settings: { readonly [key: string]: JsonValue },
+  ): void {
+    this.#broker.publish(
+      "workspace.settings.onDidChange",
+      [settings],
+      (subscription) => subscription.args[0] === workspace,
+    );
   }
 }

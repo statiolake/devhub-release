@@ -79,8 +79,13 @@ one at a time.
 `apps/desktop/test/perf/load.mjs` is the load it is checked against here:
 the app from a checkout under Xvfb, the orchestrator in full mode with 20
 tasks, fake Claude and Codex Agents streaming at the real rate
-(`fake-claude-stream.mjs`, `fake-codex-stream.mjs`), main's thread CPU read
-from `/proc`, and the same command for the profile.
+(`fake-claude-stream.mjs`, `fake-codex-stream.mjs`), and, from `/proc`,
+main's thread CPU and every process of the app's — the engine, the pty,
+process and UI hosts by their service names and each renderer by its page,
+as `devhub --metrics` names them, the rest of the tree by command — plus
+main's startup stages (`DEVHUB_STARTUP_TRACE=1`), and the same command for
+the profile. A task or Agent it could not make is in its `errors`, and the
+run exits 1.
 
 ## How it was measured
 
@@ -1043,6 +1048,44 @@ complete.
    Found on the way, and done as phase 7a: main sent every page a
    workbench rectangle, a Sidebar rectangle and the window's name with
    every snapshot, unchanged and unread by all but one page each.
+
+   Done as phase 7b: the blind polls slow down while nobody is looking.
+   One rule (`main/shell/pollCadence.ts`, `stretchFactor`) multiplies
+   every blind poll's interval: ×1 with a DevHub window focused, ×3
+   unfocused, ×10 with every window hidden or minimised or the machine
+   idle for five minutes (or locked), twice that on battery while not
+   focused. `presence.ts` tells it Electron's facts (`browser-window-focus`
+   and `-blur`, each window's show, hide, minimise and restore,
+   `powerMonitor`'s idle state and battery). On it: the agent round
+   (300 ms here) and the terminal activity round (1 s), through
+   `AgentReconciler`'s sleep; repository status's two clocks (60 s); the
+   orchestrator's REST change detection (20 s) and its GraphQL passes'
+   own interval (`GitHubItemSource`'s `pace` port: the two stretch
+   together, so a pass is still skipped while REST is quiet). A wait is
+   re-decided whenever the factor moves, from when it was armed: focusing
+   DevHub or coming back to the machine runs at once every poll whose own
+   interval has passed and none sooner than that. Not on it, and never
+   stretched: an `AgentReconciler.wake`, REST seeing GitHub move (a pass
+   woken), the HEAD watcher's events, the orchestrator's timers and
+   deadlines, a rate limit's wait. The settings file is no longer read
+   every 2 s: its folder is watched (and a link's target's), and a change
+   is read once (`RunningSettings.watch`). Usage readers are not on it yet.
+
+   Done as phase 7c: the Sidebar draws again only the rows a snapshot
+   changed. Every snapshot crossed as a new tree and every row took the
+   whole snapshot, and the snapshot sat in the Sidebar's context, so each
+   one (2.5–3 a second while an Agent streams) drew every row. Now the
+   snapshot and the repository status are shared with the last ones where
+   equal (`shell/model/sharedStructure.ts`, rows matched by id), the
+   projection has a context of its own that only the column reads
+   (`SidebarStateContext`), and the Workspace, managed Workspace and Agent
+   rows are `memo`'d on scalars (selected, the selected Agent if it is
+   theirs, collapsed, the Orchestrator's agent) with stable identities and
+   drag handlers (`rowIdentity`, `useReorder`). Measured with
+   `sidebarRenders.test.tsx` (20 Workspaces, an Agent each, each snapshot
+   structured-cloned): per snapshot with one Agent's status moved, 21
+   Workspace rows and 20 Agent rows drawn before, 1 and 1 after; a snapshot
+   that moves nothing a row shows draws none (41 before).
 
 8. **Chords in the pages' preloads** (capture-phase `keydown`) instead of
    `before-input-event`, with main's handler kept for VS Code's workbench

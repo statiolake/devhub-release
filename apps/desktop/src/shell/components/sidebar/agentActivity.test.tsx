@@ -595,3 +595,65 @@ describe("an Agent the orchestrator manages", () => {
     );
   });
 });
+
+/**
+ * An Agent whose idle CLI DevHub stopped is still the Agent it was: its name and
+ * its words stay, and a small badge beside them says it is asleep.
+ */
+describe("an Agent that is asleep", () => {
+  function mountAsleep(asleep: boolean): void {
+    const value = {
+      dispatch: vi.fn().mockResolvedValue(undefined),
+      openLink: vi.fn(),
+      agentProfiles: {
+        sequence: 1,
+        availability: "available",
+        profiles: [{ id: "claude", displayName: "Claude" }],
+      },
+      usageLimits: { clis: [] },
+      repositoryStatus: { sequence: 1, workspaces: [] },
+    } as unknown as SidebarValue;
+    const snapshot = snapshotWithAgent("Reading the reconciler");
+    const withAgent = {
+      ...snapshot,
+      workspaces: snapshot.workspaces.map((workspace) => ({
+        ...workspace,
+        agents: workspace.agents.map((agent) => ({
+          ...agent,
+          status: "idle",
+          ...(asleep ? { asleep: true } : {}),
+        })),
+      })),
+    } as unknown as AppSnapshot;
+    render(
+      <SidebarContext.Provider value={value}>
+        <Sidebar snapshot={withAgent} />
+      </SidebarContext.Provider>,
+    );
+  }
+
+  it("keeps its words and name, and wears an Asleep badge", () => {
+    mountAsleep(true);
+    expect(agentLines()).toEqual({
+      leading: "Reading the reconciler",
+      after: "Claude 1",
+    });
+    const badge = document.querySelector(".agent-row .asleep-tag");
+    expect(badge?.textContent).toBe("Asleep");
+    expect(badge).toHaveClass("row-model");
+  });
+
+  it("says it in the row's accessible name too", () => {
+    mountAsleep(true);
+    expect(
+      screen.getByRole("button", {
+        name: /Reading the reconciler[\s\S]*Asleep/u,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("has no badge while it runs", () => {
+    mountAsleep(false);
+    expect(document.querySelector(".asleep-tag")).toBeNull();
+  });
+});

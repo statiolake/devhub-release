@@ -13,6 +13,7 @@
  * filled in once the sheet is up, previewed, and launched the same way.
  */
 
+import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import {
   act,
@@ -254,7 +255,7 @@ describe("what the sheet says will happen", () => {
   it("says what Option does", () => {
     mount();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "⌘↩ opens it as the other of TUI and GUI.",
+      `${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`,
     );
   });
 });

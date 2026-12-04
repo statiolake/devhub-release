@@ -36,22 +36,22 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
     expect(plan).toEqual({
       addEdges: [],
       removeEdges: [],
-      newTasks: [],
+      untrackedBlockers: [],
       writeAdd: [],
       writeRemove: [],
       synced: [{ blocked: A, blocker: B }],
     });
   });
 
-  it("imports GitHub's new one: an edge, or a task for a blocker with none", () => {
+  it("imports dependencies between linked Issues and reports untracked blockers", () => {
     const plan = planDependencySync(
       input({ github: new Map([[A, [open(B), open(C, "lib の修正")]]]) }),
     );
     expect(plan.addEdges).toEqual([{ from: "t2", to: "t1" }]);
-    expect(plan.newTasks).toEqual([
+    expect(plan.untrackedBlockers).toEqual([
       { issue: C, title: "lib の修正", before: 1 },
     ]);
-    expect(plan.synced).toHaveLength(2);
+    expect(plan.synced).toEqual([{ blocked: A, blocker: B }]);
   });
 
   it("writes DevHub's new one to GitHub", () => {
@@ -93,7 +93,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
       planDependencySync(
         input({ github: new Map([[A, [{ key: C, open: false }]]]) }),
       ),
-    ).toMatchObject({ newTasks: [], addEdges: [], synced: [] });
+    ).toMatchObject({ untrackedBlockers: [], addEdges: [], synced: [] });
     // A's list not read: DevHub's edge waits, nothing written.
     expect(
       planDependencySync(input({ edges: [{ from: "t2", to: "t1" }] })).writeAdd,
@@ -120,7 +120,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
     );
     expect(plan).toMatchObject({
       writeRemove: [],
-      newTasks: [],
+      untrackedBlockers: [],
       synced: [{ blocked: A, blocker: B, left: true }],
     });
     // Read again, the pair still on GitHub: not made again, not removed.
@@ -132,7 +132,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
       }),
     );
     expect(again).toMatchObject({
-      newTasks: [],
+      untrackedBlockers: [],
       addEdges: [],
       writeRemove: [],
       synced: plan.synced,
@@ -165,7 +165,7 @@ describe("the plan's dependencies and GitHub's blocked-by, as one graph", () => 
       removeEdges: [],
       writeAdd: [],
       writeRemove: [],
-      newTasks: [],
+      untrackedBlockers: [],
     });
   });
 });

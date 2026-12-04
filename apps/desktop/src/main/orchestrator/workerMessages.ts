@@ -18,7 +18,6 @@
 
 import { injected } from "../../model/injectedTexts.js";
 import { commentText, type ReviewComment } from "../../model/review.js";
-import type { Breach } from "./events.js";
 
 export const MASTER = "マスター";
 export const LEADER = "リーダー";
@@ -64,49 +63,9 @@ export function directEnterMessage(): string {
 	return spoken(SYSTEM_NOTICE, injected("direct_enter"));
 }
 
-/** Said as the person leaves direct mode. */
+/** Said as the person leaves direct talk. */
 export function directLeaveMessage(): string {
 	return spoken(SYSTEM_NOTICE, injected("direct_leave"));
-}
-
-function executedLine(executed: string | undefined): string {
-	return executed === undefined ? "" : `実行済み: ${executed}\n`;
-}
-
-/** The person took the recommendation as it was ("yes", no words). */
-export function recommendationTakenMessage(
-	id: number,
-	title: string,
-	recommendation: string,
-	executed: string | undefined,
-): string {
-	return spoken(
-		MASTER,
-		injected("recommendation_taken", {
-			ID: String(id),
-			TITLE: title,
-			RECOMMENDATION: recommendation,
-			EXECUTED: executedLine(executed),
-		}),
-	);
-}
-
-/** The person's own words to the worker's question, as typed. */
-export function wordsAnswerMessage(
-	id: number,
-	title: string,
-	words: string,
-	option: string | undefined,
-): string {
-	return spoken(
-		MASTER,
-		injected("words_answer", {
-			ID: String(id),
-			TITLE: title,
-			OPTION: option === undefined ? "" : ` (選択肢「${option}」)`,
-			WORDS: words,
-		}),
-	);
 }
 
 /** The leader's decision on the worker's question (`escalation answer`). */
@@ -116,18 +75,23 @@ export function decidedMessage(
 	title: string,
 	words: string,
 	reason: string,
-	executed: string | undefined,
 ): string {
-	return spoken(
-		speaker,
-		injected("decided", {
-			ID: String(id),
-			TITLE: title,
-			WORDS: words,
-			REASON: reason,
-			EXECUTED: executedLine(executed),
-		}),
-	);
+	return spoken(speaker, decidedWords(id, title, words, reason));
+}
+
+/** `decidedMessage`'s words, without the speaker: a leader's instruction. */
+export function decidedWords(
+	id: number,
+	title: string,
+	words: string,
+	reason: string,
+): string {
+	return injected("decided", {
+		ID: String(id),
+		TITLE: title,
+		WORDS: words,
+		REASON: reason,
+	});
 }
 
 /** The leader returned an escalation to its writer, to be written again. */
@@ -136,63 +100,71 @@ export function returnedMessage(
 	title: string,
 	why: string,
 ): string {
-	return spoken(
-		LEADER,
-		injected("returned", { ID: String(id), TITLE: title, WHY: why }),
-	);
+	return spoken(LEADER, returnedWords(id, title, why));
+}
+
+/** `returnedMessage`'s words, without the speaker: a leader's instruction. */
+export function returnedWords(id: number, title: string, why: string): string {
+	return injected("sent_back", { ID: String(id), TITLE: title, WHY: why });
 }
 
 /**
- * DevHub's notice asking a member to address an outstanding task condition.
+ * The loop's nag (`docs/orchestrator.md`, "Nagging"): the task's member,
+ * once per condition, told the ways out — continue, raise an escalation,
+ * or report DevHub — with its workflow state's instruction, when it has one.
  */
-export function taskHandlingMessage(
-	task: { readonly id: number; readonly title: string },
-	breach?: Breach,
+export function nagMessage(
+	task: {
+		readonly id: number;
+		readonly title: string;
+		readonly issue?: string;
+		readonly pulls?: readonly string[];
+	},
+	workflow?: {
+		readonly name: string;
+		readonly instruction?: string | undefined;
+	},
 ): string {
-	const pullRequests = breach?.pullRequests;
-	const workflow = breach?.workflow;
-	if (workflow !== undefined)
-		return spoken(
-			SYSTEM_NOTICE,
-			injected("workflow_handling", {
-				TASK: String(task.id),
-				TITLE: task.title,
-				STATE: workflow.name,
-				INSTRUCTION:
-					workflow.instruction === undefined ? "" : `\n${workflow.instruction}`,
-			}),
-		);
-	if (pullRequests !== undefined) {
-		const actions = [];
-		if (pullRequests.failingChecks.length > 0)
-			actions.push(
-				`- CI: ${pullRequests.failingChecks.join("、")} の失敗したチェックのログを確認し、原因を直してください。`,
-			);
-		if (pullRequests.unresolvedThreads.length > 0)
-			actions.push(
-				`- レビュー: ${pullRequests.unresolvedThreads.join("、")} の未解決スレッドを読み、必要な修正や返信をして解決してください。`,
-			);
-
-		return spoken(
-			SYSTEM_NOTICE,
-			injected("task_pr_handling", {
-				TASK: String(task.id),
-				TITLE: task.title,
-				ACTIONS: actions.join("\n"),
-			}),
-		);
-	}
-
-	const prompt = injected("missing_escalation", {
-		TASK: String(task.id),
-		TITLE: task.title,
-	});
-	const reason = breach?.reasons?.some((one) => one !== "not_blocked")
-		? breach.onset
-		: undefined;
+	// A task with its Issue and no pull request: DevHub attaches the ones
+	// GitHub relates to the Issue, so a member that made one is asked to
+	// relate it.
+	const linkPR =
+		task.issue !== undefined && (task.pulls ?? []).length === 0
+			? `\nPR を作成済みなら、PR の本文に Issue を閉じる参照 (Fixes ${task.issue}) を書くか Development で Issue に紐づけてください (DevHub が PR をタスクに付けます)。`
+			: "";
 	return spoken(
 		SYSTEM_NOTICE,
-		reason === undefined ? prompt : `${prompt}\n確認された状態: ${reason}`,
+		injected("nag", {
+			TASK: String(task.id),
+			TITLE: task.title,
+			WORKFLOW:
+				workflow === undefined
+					? ""
+					: `現在の工程は「${workflow.name}」です。${workflow.instruction ?? ""}\n`,
+		}) + linkPR,
+	);
+}
+
+/** The task's events, to its member, in one message (`Task.events`). */
+export function eventsMessage(
+	task: { readonly id: number; readonly title: string },
+	events: readonly { readonly text: string }[],
+	/**
+	 * The task is gated (`docs/orchestrator.md`, "The loop"): what it waits
+	 * for, said first — not its turn yet, and no escalation needed to wait.
+	 */
+	gated?: string,
+): string {
+	return spoken(
+		SYSTEM_NOTICE,
+		(gated === undefined
+			? ""
+			: `${injected("not_your_turn", { TASK: String(task.id), WHY: gated })}\n`) +
+			injected("task_events", {
+				TASK: String(task.id),
+				TITLE: task.title,
+				EVENTS: events.map((one) => one.text).join("\n"),
+			}),
 	);
 }
 

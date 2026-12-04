@@ -25,9 +25,21 @@ import type { InputSourcePort } from "./chordInputSource.js";
 
 export const INPUT_SOURCE_HELPER = "devhub-input-source";
 
-/** Where the build puts it, under DevHub's own code. */
-export function inputSourceHelperPath(appRoot: string): string {
-	return join(appRoot, "out", "native", INPUT_SOURCE_HELPER);
+/**
+ * The port chords switch on this platform: the helper, where the build puts
+ * it under DevHub's own code, on macOS — the one platform whose input methods
+ * take a chord's second key, and the only one the build makes the helper for
+ * (`scripts/build-native.mjs`). Elsewhere there is none, and nothing is
+ * started. On macOS a helper that is missing is a failure like any other.
+ */
+export function chordInputSourcePort(
+	appRoot: string,
+	platform: NodeJS.Platform = process.platform,
+): InputSourceHelper | undefined {
+	if (platform !== "darwin") return undefined;
+	return new InputSourceHelper(
+		join(appRoot, "out", "native", INPUT_SOURCE_HELPER),
+	);
 }
 
 function unavailable(detail: string): NamedFailure {

@@ -12,9 +12,10 @@
  *   :e :~ :.`. `\%`, `\#` and `\ ` are the characters themselves. Other
  *   backslashes stay. A `*` is not expanded: it is a name.
  * - **Lines**: a text's final line end ends its last line, it does not
- *   start another (`lineCount`): a model holding `a\nb\n` has two lines
- *   and a last empty one Monaco shows. `:%w x` writes the bytes `:w` does;
- *   a part of the buffer is its lines each ended by the buffer's line end.
+ *   start another (`lineCount`): a file `a\nb\n` is a model holding `a\nb`,
+ *   two lines ('eol', `page/files.ts` `bufferText`). `:%w x` writes the
+ *   bytes `:w` does; a part of the buffer is its lines each ended by the
+ *   buffer's line end.
  * - **Completion** of the typed directory: `completionTarget` says which
  *   directory to list and what is typed of the name; `completeNames` picks
  *   and orders the entries (the listing is main's; E7 asks for it).
@@ -162,17 +163,10 @@ export function fileLines(text: string): string[] {
   return lines;
 }
 
-/** How many lines a model holding `lines` has, as Vim counts: a last empty line after a line end is not one. */
-export function realLineCount(lines: readonly string[]): number {
-  return lines.length > 1 && lines[lines.length - 1] === ""
-    ? lines.length - 1
-    : lines.length;
-}
-
 /**
  * The text `:[range]w` writes: the whole buffer (a range that covers it, or
- * none) as `:w` writes it (the model's text); a part as its lines, each
- * ended by `eol`.
+ * none) as `:w` writes it (`whole`); a part as its lines, each ended by
+ * `eol`.
  */
 export function rangeText(
   lines: readonly string[],
@@ -180,15 +174,14 @@ export function rangeText(
   spans:
     | readonly { readonly start: number; readonly end: number }[]
     | undefined,
+  whole: string,
 ): string {
-  const whole = (): string => lines.join(eol);
-  if (spans === undefined) return whole();
+  if (spans === undefined) return whole;
   if (spans.length === 1 && spans[0].start <= 1 && spans[0].end >= lines.length)
-    return whole();
-  const real = realLineCount(lines);
+    return whole;
   let text = "";
   for (const { start, end } of spans) {
-    for (let n = Math.max(start, 1); n <= Math.min(end, real); n++) {
+    for (let n = Math.max(start, 1); n <= Math.min(end, lines.length); n++) {
       text += lines[n - 1] + eol;
     }
   }

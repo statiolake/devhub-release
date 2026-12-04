@@ -83,7 +83,7 @@ export function editorOptions(
     acceptSuggestionOnCommitCharacter: false,
     tabCompletion: "off",
     snippetSuggestions: "none",
-    suggest: { showStatusBar: false, preview: false },
+    suggest: { showStatusBar: false, preview: false, showInlineDetails: true },
     inlineSuggest: { enabled: false, showToolbar: "never" },
     // Markers' squiggles in every mode: Monaco's default draws them only
     // while the editor is editable, and outside insert mode it is readOnly.
@@ -134,11 +134,21 @@ export function editorOptions(
     stickyScroll: { enabled: false },
     // Geometry: wrap points measured in the DOM, so a proportional font wraps
     // where it is drawn (`View`, curswant as a pixel x). Vim's 'wrap' is on
-    // and 'breakindent' off: a wrapped row starts at the window's left edge,
+    // and 'breakindent' on: a wrapped row continues at its line's own indent,
     // so a row's x starts where its text does.
     wrappingStrategy: wrappingFor(model),
     wordWrap: "on",
-    wrappingIndent: "none",
+    wrappingIndent: "same",
+    // Control characters as their pictures (C0); the rest of the invisible
+    // ones are `monaco/invisibles.ts`'. Monaco's own unicode highlighter is
+    // off whatever gets loaded: its ambiguous-character check flags
+    // ordinary Japanese (the full-width punctuation, the long vowel mark).
+    renderControlCharacters: true,
+    unicodeHighlight: {
+      invisibleCharacters: false,
+      ambiguousCharacters: false,
+      nonBasicASCII: false,
+    },
     // Alt+click adds a cursor, reported to the engine.
     multiCursorModifier: "alt",
   };

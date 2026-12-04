@@ -2230,9 +2230,11 @@ function decodeResult(raw: JsonObject, f: Fields): ClaudeLine {
 
 /**
  * A `rate_limit_event`. The CLI reports every window it tracks under
- * `unifiedWindows`, keyed by its name (`five_hour`, `seven_day`, …); the
- * top-level fields repeat one of them, named by `rateLimitType`. An event
- * without `unifiedWindows` reports that one window alone.
+ * `unifiedWindows`, keyed by its name (`five_hour`, `seven_day`,
+ * `seven_day_overage_included`); the top-level fields repeat one of them,
+ * named by `rateLimitType`. An event without `unifiedWindows` reports that
+ * one window alone. No window is required: a plan without a five-hour limit
+ * (Ultra) reports the windows it has, and those are the reading.
  */
 function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 	const at = "rate_limit_event.rate_limit_info";
@@ -2247,8 +2249,8 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 			? limiting === undefined
 				? []
 				: [[limiting, info, at] as const]
-			: Object.entries(
-					f.object(info.unifiedWindows, `${at}.unifiedWindows`),
+			: inWindowOrder(
+					Object.entries(f.object(info.unifiedWindows, `${at}.unifiedWindows`)),
 				).map(([key, value]) => {
 					const path = `${at}.unifiedWindows.${key}`;
 					return [key, f.object(value, path), path] as const;
@@ -2275,51 +2277,103 @@ function decodeRateLimit(raw: JsonObject, f: Fields): ClaudeLine {
 	};
 }
 
-/**
- * The length of each window Claude names by a key (`unifiedWindows`,
- * `rateLimitType`, `get_usage`'s `rate_limits`) that Anthropic documents:
- * the five-hour session window and the seven-day one.
- */
-const CLAUDE_WINDOW_MINUTES: Readonly<Record<string, number>> = {
-	five_hour: 5 * 60,
-	seven_day: 7 * 24 * 60,
-};
+const WEEK_MINUTES = 7 * 24 * 60;
 
 /**
- * A window's name and length, decided once from Claude's key for it: a
- * window of known length is named by it, as Codex's are, and any other by
- * its own key, with no length.
+ * Every window Claude names by a key — the stream's `unifiedWindows` and
+ * `rateLimitType`, `get_usage`'s `rate_limits` — with its length, as the
+ * Agent SDK's types (`SDKRateLimitInfo`, `SDKControlGetUsageResponse`) and
+ * the CLI's schema describe it, in the order DevHub shows them: the
+ * five-hour session window, the account's week, then the weeks that count
+ * one model's or one surface's use. The one table both decoders read.
+ *
+ * `account`: the window counts every use of the plan, so a full one stops
+ * every Agent — the two DevHub's API switch goes by (`claudeBilling.ts`). A
+ * per-model week full stops only that model, and is shown, not switched on.
+ *
+ * `overage` (a `rateLimitType` only, with no length documented) and any key
+ * not here are shown under their own key, with no length, after these.
  */
-function claudeWindow(
-	key: string,
-): Pick<RateLimit, "window" | "durationMinutes"> {
-	const minutes = CLAUDE_WINDOW_MINUTES[key];
-	return {
-		window:
-			minutes === undefined
-				? key.replaceAll("_", " ")
-				: rateLimitWindowName(minutes),
-		durationMinutes: minutes,
+const CLAUDE_WINDOWS: Readonly<
+	Record<
+		string,
+		{ readonly minutes: number; readonly of?: string; readonly account?: true }
+	>
+> = {
+	five_hour: { minutes: 5 * 60, account: true },
+	seven_day: { minutes: WEEK_MINUTES, account: true },
+	seven_day_opus: { minutes: WEEK_MINUTES, of: "Opus" },
+	seven_day_sonnet: { minutes: WEEK_MINUTES, of: "Sonnet" },
+	seven_day_overage_included: { minutes: WEEK_MINUTES, of: "overage-included" },
+	seven_day_oauth_apps: { minutes: WEEK_MINUTES, of: "OAuth apps" },
+};
+
+const CLAUDE_WINDOW_KEYS = Object.keys(CLAUDE_WINDOWS);
+
+/** Keyed windows in the table's order, any key it does not know after them as given. */
+function inWindowOrder<T>(
+	entries: readonly (readonly [string, T])[],
+): (readonly [string, T])[] {
+	const rank = (key: string) => {
+		const index = CLAUDE_WINDOW_KEYS.indexOf(key);
+		return index === -1 ? CLAUDE_WINDOW_KEYS.length : index;
 	};
+	return [...entries].sort(([a], [b]) => rank(a) - rank(b));
 }
 
 /**
- * The windows `get_usage` names that DevHub shows: the two the stream's
- * `rate_limit_event` reports under the same keys, so a reading from either
- * is a reading of the same window. The response's other windows — per-model
- * weeks, spend caps under internal names — are not read.
+ * A week's name: its length, then whose use it counts, when it is not the
+ * account's — `7-day`, `7-day Opus`. The readout tells windows apart by
+ * name, so a per-model week never takes the account week's.
  */
-const CLAUDE_USAGE_WINDOWS = ["five_hour", "seven_day"] as const;
+function weekName(of: string | undefined): string {
+	const name = rateLimitWindowName(WEEK_MINUTES);
+	return of === undefined ? name : `${name} ${of}`;
+}
+
+/**
+ * A window's name and length, decided once from Claude's key for it: a
+ * window of known length is named by it, as Codex's are (with whose use it
+ * counts, for a per-model one), and any other by its own key, with no length.
+ */
+export function claudeWindow(
+	key: string,
+): Pick<RateLimit, "window" | "durationMinutes"> {
+	const known = CLAUDE_WINDOWS[key];
+	if (known === undefined)
+		return { window: key.replaceAll("_", " "), durationMinutes: undefined };
+	return {
+		window:
+			known.minutes === WEEK_MINUTES
+				? weekName(known.of)
+				: rateLimitWindowName(known.minutes),
+		durationMinutes: known.minutes,
+	};
+}
+
+/** The names of the account's own windows (five-hour, seven-day): what DevHub's API switch goes by. */
+export const CLAUDE_ACCOUNT_WINDOWS: ReadonlySet<string> = new Set(
+	CLAUDE_WINDOW_KEYS.filter((key) => CLAUDE_WINDOWS[key]?.account).map(
+		(key) => claudeWindow(key).window,
+	),
+);
 
 /**
  * The payload of the CLI's success response to `get_usage`
  * (`SDKControlGetUsageResponse`, marked experimental by the SDK).
  *
  * `rate_limits_available: false` is a sign-in with no plan limits — an API
- * key, Bedrock — and says so. Otherwise the two windows are read strictly,
- * because the request is experimental: a shape other than the one decoded
- * here is a mismatch that says where, never a guess. Unlike the stream's
- * event, utilization is already 0–100 here and the reset an ISO time.
+ * key, Bedrock — and says so. Otherwise every window the types name is read
+ * — the table's keys, and `model_scoped`'s per-model weeks named by their
+ * `display_name` — and none is required: a plan without a five-hour limit
+ * (Ultra) answers with the windows it has. A window that is null, or whose
+ * `utilization` is null, is one the plan does not have or has not started:
+ * not reported, as the CLI's own `/usage` leaves it out. The rest are read
+ * strictly, because the request is experimental: a shape other than the one
+ * decoded here is a mismatch that says where, never a guess. Other keys of
+ * `rate_limits` (the endpoint's body is passed through: `limits`, …) are not
+ * read. Unlike the stream's event, utilization is already 0–100 here and the
+ * reset an ISO time.
  */
 export function decodeUsage(
 	payload: JsonObject | undefined,
@@ -2341,23 +2395,47 @@ export function decodeUsage(
 		`${at}.rate_limits.extra_usage`,
 		f,
 	);
+	const window = (
+		value: JsonValue | undefined,
+		path: string,
+		name: Pick<RateLimit, "window" | "durationMinutes">,
+	): RateLimit[] => {
+		if (value === undefined || value === null) return [];
+		const window = f.object(value, path);
+		if (window.utilization === null) return [];
+		return [
+			{
+				...name,
+				usedPercent: f.number(window.utilization, `${path}.utilization`),
+				resetsAt: f.optionalTime(window.resets_at, `${path}.resets_at`),
+			},
+		];
+	};
+	const keyed = CLAUDE_WINDOW_KEYS.flatMap((key) =>
+		window(limits[key], `${at}.rate_limits.${key}`, claudeWindow(key)),
+	);
+	const scoped =
+		limits.model_scoped === undefined
+			? []
+			: f
+					.array(limits.model_scoped, `${at}.rate_limits.model_scoped`)
+					.flatMap((each, index) => {
+						const path = `${at}.rate_limits.model_scoped[${index}]`;
+						const name = f.string(
+							f.object(each, path).display_name,
+							`${path}.display_name`,
+						);
+						return window(each, path, {
+							window: weekName(name),
+							durationMinutes: WEEK_MINUTES,
+						});
+					})
+					// The same model's week under its key too: one window, read once.
+					.filter((one) => !keyed.some((known) => known.window === one.window));
 	return {
 		kind: "windows",
 		...(extraUsage === undefined ? {} : { extraUsage }),
-		windows: CLAUDE_USAGE_WINDOWS.flatMap((key): RateLimit[] => {
-			const value = limits[key];
-			// A window the account has not started is null: not reported.
-			if (value === undefined || value === null) return [];
-			const path = `${at}.rate_limits.${key}`;
-			const window = f.object(value, path);
-			return [
-				{
-					...claudeWindow(key),
-					usedPercent: f.number(window.utilization, `${path}.utilization`),
-					resetsAt: f.optionalTime(window.resets_at, `${path}.resets_at`),
-				},
-			];
-		}),
+		windows: [...keyed, ...scoped],
 	};
 }
 

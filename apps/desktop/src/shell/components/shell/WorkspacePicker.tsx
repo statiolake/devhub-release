@@ -40,6 +40,7 @@ import {
 import type { AgentLaunchWire } from "../../../ipc/appShell";
 import type { BranchListWire, WorkspacePlaceWire } from "../../../ipc/contract";
 import { relativeTime } from "./sessionRows";
+import { displayKeys } from "../../../model/keyNotation";
 
 export interface WorkspacePickerProps {
   readonly onDismiss: () => void;
@@ -67,6 +68,32 @@ const OTHER_FOLDER = "devhub:other-folder";
 const BRANCH_ROW = "devhub:branch:";
 /** The New Branch row's id: the prefix, then the name typed. */
 const NEW_BRANCH_ROW = "devhub:new-branch:";
+/** The row that opens a typed path: the prefix, then the path as typed. */
+const TYPED_PATH_ROW = "devhub:typed-path:";
+
+/**
+ * The row for a path typed into the field: `/srv/app`, `~/work/calc`. The
+ * sources only know the folders they cover, so a path outside them — or one
+ * written with `~`, which no source lists — matched nothing and the sheet said
+ * so; a path is a complete answer, and is offered as one. Main expands the `~`
+ * and says so if the folder is not there.
+ */
+export function typedPathItem(
+  query: string,
+  known: (path: string) => boolean,
+): PickerItem | undefined {
+  const typed = query.trim();
+  if (!/^(~|\/)/u.test(typed)) return undefined;
+  const path = typed.length > 1 ? typed.replace(/\/+$/u, "") : typed;
+  if (known(path)) return undefined;
+  return {
+    id: `${TYPED_PATH_ROW}${path}`,
+    label: `Open ${path}`,
+    detail: "Open this folder as a workspace",
+    searchText: typed,
+    glyph: <FolderGlyph />,
+  };
+}
 
 function BranchGlyph() {
   return (
@@ -554,7 +581,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         title="New Agent"
         question="Which agent profile should start in the workspace being opened?"
         step={2}
-        hint="The agent starts at the workspace root, once it is open. ⌘↩ opens it as the other of TUI and GUI."
+        hint={`The agent starts at the workspace root, once it is open. ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`}
         // The Agent starts with the Workspace this opens, and that opening
         // starts one afresh: only the New rows.
         sessionsIn={undefined}
@@ -578,11 +605,16 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       />
     );
 
+  const typedPath = typedPathItem(query, (path) =>
+    pool.some((item) => item.id === path),
+  );
+
   return (
     <Picker
       title="Open Workspace"
       question="Which workspace should this window open? Type to search the folders your sources cover, and the branches of the repository you are in."
       items={[
+        ...(typedPath === undefined ? [] : [typedPath]),
         ...pool,
         ...branches,
         ...(newBranch === undefined ? [] : [newBranch]),
@@ -602,7 +634,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       }
       onQueryChange={search}
       step={1}
-      note="⌘↵ Open with an agent"
+      note={`${displayKeys("⌘↩")} Open with an agent`}
       onChoose={(choice) => {
         // What the row means, in the same terms whichever row it was — so the
         // modifier is read once, here, rather than by each of the three things
@@ -641,7 +673,9 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
                     ? { kind: "ssh", host: alias }
                     : {
                         kind: "open",
-                        path: choice.id,
+                        path: choice.id.startsWith(TYPED_PATH_ROW)
+                          ? choice.id.slice(TYPED_PATH_ROW.length)
+                          : choice.id,
                         // Only a row that said it is missing may make a folder, and
                         // the row said it because the source it came from said so.
                         // Nothing here decides it, and nothing here looks at the disk

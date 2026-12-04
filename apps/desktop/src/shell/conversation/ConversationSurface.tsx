@@ -58,6 +58,8 @@ import {
   ConversationActionsProvider,
   RewindMessageProvider,
   FocusComposerProvider,
+  RequestHandoverProvider,
+  type RequestHandover,
   type ConversationActions,
   type SettingName,
 } from "./ConversationContext";
@@ -89,6 +91,7 @@ import {
   useSubagentLayout,
 } from "./SubagentPanes";
 import "./conversation.css";
+import { displayKeys } from "../../model/keyNotation";
 
 export function waitingSentence(count: number): string {
   return count === 1
@@ -102,8 +105,8 @@ function EmptyTranscript() {
     <div className="conversation-empty">
       <div className="conversation-empty-title">What should the Agent do?</div>
       <div className="conversation-empty-hint">
-        {SEND_KEY} sends, ↩ starts a new line, and / lists the Agent's
-        commands.
+        {SEND_KEY} sends, {displayKeys("↩")} starts a new line, and / lists the
+        Agent's commands.
       </div>
     </div>
   );
@@ -228,6 +231,10 @@ export function ConversationSurface({
   const focusComposer = useCallback(() => {
     composer.current?.focus();
   }, []);
+  const handover = useRef<RequestHandover>({
+    surface: () => surface.current,
+    pending: false,
+  }).current;
 
   // A rewound message's words go back to the composer, each rewind once.
   const [restored, setRestored] = useState<UserEntry | undefined>(undefined);
@@ -463,148 +470,152 @@ export function ConversationSurface({
   return (
     <ConversationActionsProvider value={actions}>
       <FocusComposerProvider value={focusComposer}>
-        <RewindMessageProvider value={rewindMessage}>
-          <AgentCwdProvider value={transcript.session.cwd}>
-            <SkillWordsProvider commands={transcript.session.commands}>
-              <PathLinksProvider value={pathLinks}>
-                <IssueRepositoryProvider value={issueRepository}>
-                  <EntryTreeContext.Provider value={treeStore}>
-                    <SubagentLayoutProvider value={subagents}>
-                      <section
-                        ref={surface}
-                        className="conversation-surface"
-                        aria-label={label}
-                        style={style}
-                        hidden={hidden}
-                      >
-                        <div className="conversation-views">
-                          <div className="conversation-main">
-                            {finding ? (
-                              <FindBar
-                                ref={findBar}
-                                root={findRoot}
-                                scope={findScope}
-                                revision={transcript}
-                                onClose={closeFind}
-                              />
-                            ) : null}
-                            <div
-                              className="conversation-body"
-                              data-view="conversation"
-                              hidden={maximized !== undefined}
-                            >
+        <RequestHandoverProvider value={handover}>
+          <RewindMessageProvider value={rewindMessage}>
+            <AgentCwdProvider value={transcript.session.cwd}>
+              <SkillWordsProvider commands={transcript.session.commands}>
+                <PathLinksProvider value={pathLinks}>
+                  <IssueRepositoryProvider value={issueRepository}>
+                    <EntryTreeContext.Provider value={treeStore}>
+                      <SubagentLayoutProvider value={subagents}>
+                        <section
+                          ref={surface}
+                          className="conversation-surface"
+                          aria-label={label}
+                          style={style}
+                          hidden={hidden}
+                        >
+                          <div className="conversation-views">
+                            <div className="conversation-main">
+                              {finding ? (
+                                <FindBar
+                                  ref={findBar}
+                                  root={findRoot}
+                                  scope={findScope}
+                                  revision={transcript}
+                                  onClose={closeFind}
+                                />
+                              ) : null}
                               <div
-                                className="conversation-scroll"
-                                ref={scroller}
+                                className="conversation-body"
+                                data-view="conversation"
+                                hidden={maximized !== undefined}
                               >
-                                {topLevel.length === 0 &&
-                                transcript.sending.length === 0 &&
-                                tree.unattached.length === 0 ? (
-                                  <EmptyTranscript />
-                                ) : null}
-                                {/* Clips what a follow's glide moves past
+                                <div
+                                  className="conversation-scroll"
+                                  ref={scroller}
+                                >
+                                  {topLevel.length === 0 &&
+                                  transcript.sending.length === 0 &&
+                                  tree.unattached.length === 0 ? (
+                                    <EmptyTranscript />
+                                  ) : null}
+                                  {/* Clips what a follow's glide moves past
                                     the end (`followGlide.ts`). */}
-                                <div className="conversation-follow">
-                                  <div
-                                    className="conversation-transcript conversation-selectable"
-                                    ref={content}
-                                  >
-                                    <ChunkedEntries entries={topLevel} />
-                                    {transcript.sending.map((message) => (
-                                      <SendingView
-                                        key={message.id}
-                                        message={message}
+                                  <div className="conversation-follow">
+                                    <div
+                                      className="conversation-transcript conversation-selectable"
+                                      ref={content}
+                                    >
+                                      <ChunkedEntries entries={topLevel} />
+                                      {transcript.sending.map((message) => (
+                                        <SendingView
+                                          key={message.id}
+                                          message={message}
+                                        />
+                                      ))}
+                                      {transcript.compacting ? (
+                                        <CompactingView />
+                                      ) : null}
+                                      {transcript.limitResume ===
+                                      undefined ? null : (
+                                        <LimitResumeView
+                                          resume={transcript.limitResume}
+                                        />
+                                      )}
+                                      {tree.unattached.map((request) => (
+                                        <div
+                                          className="conversation-entry"
+                                          data-kind="request"
+                                          data-entry-id={`request:${request.id}`}
+                                          key={request.id}
+                                        >
+                                          <RequestCard request={request} />
+                                        </div>
+                                      ))}
+                                      <ActivityLine transcript={transcript} />
+                                      <QueuedMessages
+                                        pending={transcript.pending}
+                                        state={transcript.state}
+                                        reportEdit={reportEdit}
+                                        flushDraft={flushDraft}
                                       />
-                                    ))}
-                                    {transcript.compacting ? (
-                                      <CompactingView />
-                                    ) : null}
-                                    {transcript.limitResume ===
-                                    undefined ? null : (
-                                      <LimitResumeView
-                                        resume={transcript.limitResume}
-                                      />
-                                    )}
-                                    {tree.unattached.map((request) => (
-                                      <div
-                                        className="conversation-entry"
-                                        data-kind="request"
-                                        data-entry-id={`request:${request.id}`}
-                                        key={request.id}
-                                      >
-                                        <RequestCard request={request} />
-                                      </div>
-                                    ))}
-                                    <ActivityLine transcript={transcript} />
-                                    <QueuedMessages
-                                      pending={transcript.pending}
-                                      state={transcript.state}
-                                      reportEdit={reportEdit}
-                                      flushDraft={flushDraft}
-                                    />
+                                    </div>
                                   </div>
                                 </div>
+                                {following ? null : (
+                                  <button
+                                    type="button"
+                                    className="conversation-latest"
+                                    onClick={jumpToLatest}
+                                  >
+                                    <ArrowDownIcon />
+                                    {unseen ? "New output" : "Latest"}
+                                  </button>
+                                )}
                               </div>
-                              {following ? null : (
-                                <button
-                                  type="button"
-                                  className="conversation-latest"
-                                  onClick={jumpToLatest}
-                                >
-                                  <ArrowDownIcon />
-                                  {unseen ? "New output" : "Latest"}
-                                </button>
-                              )}
-                            </div>
-                            {maximized !== undefined ? (
-                              <SubagentPane
-                                key={maximized.id}
-                                entry={maximized}
-                                place="maximized"
-                                tree={tree}
-                              />
-                            ) : null}
-                            {/* The composer and what stands on it, floating
-                                over the transcript's last lines. */}
-                            <div className="conversation-dock">
-                              {transcript.requests.length > 0 ? (
-                                <button
-                                  type="button"
-                                  className="conversation-waiting"
-                                  onClick={showFirstRequest}
-                                >
-                                  <span
-                                    className="conversation-waiting-mark"
-                                    aria-hidden="true"
-                                  />
-                                  {waitingSentence(transcript.requests.length)}
-                                  <ArrowUpIcon />
-                                </button>
+                              {maximized !== undefined ? (
+                                <SubagentPane
+                                  key={maximized.id}
+                                  entry={maximized}
+                                  place="maximized"
+                                  tree={tree}
+                                />
                               ) : null}
-                              <Composer
-                                transcript={transcript}
-                                openTask={openTask}
-                                inputRef={composer}
-                                pickers={pickers}
-                                openSetting={openSetting}
-                                restored={restored}
-                                savedDraft={savedDraft}
-                                edits={edits}
-                                draftFlush={draftFlush}
-                                onSend={jumpToLatest}
-                              />
+                              {/* The composer and what stands on it, floating
+                                over the transcript's last lines. */}
+                              <div className="conversation-dock">
+                                {transcript.requests.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    className="conversation-waiting"
+                                    onClick={showFirstRequest}
+                                  >
+                                    <span
+                                      className="conversation-waiting-mark"
+                                      aria-hidden="true"
+                                    />
+                                    {waitingSentence(
+                                      transcript.requests.length,
+                                    )}
+                                    <ArrowUpIcon />
+                                  </button>
+                                ) : null}
+                                <Composer
+                                  transcript={transcript}
+                                  openTask={openTask}
+                                  inputRef={composer}
+                                  pickers={pickers}
+                                  openSetting={openSetting}
+                                  restored={restored}
+                                  savedDraft={savedDraft}
+                                  edits={edits}
+                                  draftFlush={draftFlush}
+                                  onSend={jumpToLatest}
+                                />
+                              </div>
                             </div>
+                            <SubagentColumn tree={tree} />
                           </div>
-                          <SubagentColumn tree={tree} />
-                        </div>
-                      </section>
-                    </SubagentLayoutProvider>
-                  </EntryTreeContext.Provider>
-                </IssueRepositoryProvider>
-              </PathLinksProvider>
-            </SkillWordsProvider>
-          </AgentCwdProvider>
-        </RewindMessageProvider>
+                        </section>
+                      </SubagentLayoutProvider>
+                    </EntryTreeContext.Provider>
+                  </IssueRepositoryProvider>
+                </PathLinksProvider>
+              </SkillWordsProvider>
+            </AgentCwdProvider>
+          </RewindMessageProvider>
+        </RequestHandoverProvider>
       </FocusComposerProvider>
     </ConversationActionsProvider>
   );

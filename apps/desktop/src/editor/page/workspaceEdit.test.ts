@@ -168,6 +168,29 @@ describe("the edit applier", () => {
     expect(a.getValue()).toBe("let a = 1;");
   });
 
+  it("reads an edit through the file's final line end, which the buffer does not hold, as the buffer's end", async () => {
+    // The server has `one\ntwo\n` (the lines each ended); the buffer, `one\ntwo`.
+    const p = page({ "/w/a.ts": "one\ntwo" }, ["/w/a.ts"]);
+    const whole = {
+      startLineNumber: 1,
+      startColumn: 1,
+      endLineNumber: 3,
+      endColumn: 1,
+    };
+    expect(
+      await p.applier.apply([
+        { file: machine("/w/a.ts"), edits: [edit(whole, "ONE\nTWO\n")] },
+      ]),
+    ).toBeUndefined();
+    expect(p.textOf("/w/a.ts")).toBe("ONE\nTWO");
+    expect(
+      await p.applier.apply([
+        { file: machine("/w/a.ts"), edits: [edit(at(3, 1), "three\n")] },
+      ]),
+    ).toBeUndefined();
+    expect(p.textOf("/w/a.ts")).toBe("ONE\nTWO\nthree");
+  });
+
   it("refuses the whole edit when a version moved, changing nothing", async () => {
     const p = page({ "/w/a.ts": "a", "/w/b.ts": "b" }, ["/w/a.ts", "/w/b.ts"]);
     p.versions.set(p.bufferAt("/w/b.ts") as number, 5);

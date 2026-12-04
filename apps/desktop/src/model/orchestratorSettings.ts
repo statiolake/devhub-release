@@ -11,7 +11,9 @@
  * the shape, the defaults and the rules, and nothing reads the file here.
  */
 
+import type { GitHubApiWire } from "../ipc/contract.js";
 import { CLAUDE_EFFORTS } from "./cliDefaults.js";
+import { apiLimited, rateVerdict } from "./githubBudget.js";
 import { isSlug } from "./domain.js";
 import {
   DEFAULT_ORCHESTRATOR_PERMISSIONS,
@@ -147,7 +149,8 @@ export interface OrchestratorConfig {
  * - `review_light`: a worker reviewing a change for plain mistakes;
  * - `review_deep`: a worker reviewing at the level of analysis and design.
  *
- * There is no `handler`: every other delivery is a fork of the router on
+ * There is no `handler` nor `screener`: every other delivery — the
+ * screening of a member's escalation included — is a fork of the router on
  * `[orchestrator] model` / `effort`.
  */
 export const PURPOSES = [
@@ -291,19 +294,23 @@ export function purposeProfile(
 /** The default of `[orchestrator] usage_limit_percent`. */
 export const DEFAULT_USAGE_LIMIT_PERCENT = 90;
 
+/** The loop's turn that screens one member's escalation (`events.ts`). */
+export const SCREENING_KIND = "custom.escalation_screening";
+
 /**
  * The purpose a delivery of these kinds is handled on, fixed by DevHub:
  * `gate_checker` when every one is a `gate.check` (reading whether a
- * condition is met, with the CLI, acts for nobody), else none — the
- * router's own model, `[orchestrator] model` / `effort`, as a fork of the
- * router's session. A gate check is a fresh session, not a fork.
+ * condition is met, with the CLI, acts for nobody), a fresh session; else
+ * none — the router's own model, `[orchestrator] model` / `effort`, as a
+ * fork of the router's session (the screening of a member's escalation
+ * included).
  */
 export function deliveryPurpose(
   kinds: readonly string[],
 ): "gate_checker" | undefined {
-  return kinds.length > 0 && kinds.every((kind) => kind === "gate.check")
-    ? "gate_checker"
-    : undefined;
+  if (kinds.length > 0 && kinds.every((kind) => kind === "gate.check"))
+    return "gate_checker";
+  return undefined;
 }
 
 export interface OrchestratorGitHubConfig {
@@ -318,6 +325,12 @@ export interface OrchestratorGitHubConfig {
   /** The base poll interval (`90s`, `2m`); it only ever backs off from here. */
   readonly interval: string;
   readonly workflows?: ProjectWorkflows;
+  /**
+   * The workflow (one of `workflows`, by its `OWNER/N`) of a task whose
+   * controlling Issue is on no Project with one (docs/orchestrator.md,
+   * "Workflows"). Absent: such a task has none, and its work is free.
+   */
+  readonly default_workflow?: string;
 }
 
 /** The same Project, as `OWNER/NUMBER` ignoring case. */
@@ -441,23 +454,23 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   agent_unmanaged: "renamed `human.unmanage_agent`",
   "plan.review": "renamed `timer.review_plan`",
   "task.idle":
-    "folded into `task.needs_handling`: the reason `not_blocked`, said once on its onset",
+    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
   "task.maybe_done":
-    "folded into `task.needs_handling`: the reason `links_closed`",
+    "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
   "gate.stalled":
-    "folded into `task.needs_handling` of each task the gate holds: the reason `gate_overdue`",
+    "a gate past its expected time raises the rule kind `gate_overdue` to the leader on each task it holds",
   "task.human_direct":
-    "the person talking to an agent is a rule-based escalation now (DevHub's own, one per agent): catch up once the conversation is over, then close it",
+    "the person talking to a task's member raises `direct_talk` on the task, a rule kind for the leader: catch up on the conversation, then answer it",
   "escalation.withdrawn":
-    "DevHub never withdraws a question any more: the premise is checked when the answer arrives, and the orchestrator withdraws what is moot",
+    "DevHub withdraws an escalation only an hour old (approvals and secrets on the board excepted) and its task goes through the loop again; the premise is checked when the answer arrives",
   "task.unowned":
-    "a task nobody moves is one state, 放置, said as `task.needs_handling` when it enters it (its line says whether it has no agent or its agents stopped)",
+    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
   "task.stalled":
-    "a task nobody moves is one state, 放置, said as `task.needs_handling` when it enters it (its line says whether it has no agent or its agents stopped)",
+    "a task nobody moves goes through the loop: its member is nagged, or the leader asked for one (`task.notice`); a second nag with nothing changed raises `stalled` to the leader",
   "task.runnable":
-    "a task freed in the plan with nobody on it is the state `task.needs_handling`, its first line saying what freed it",
+    "a task freed in the plan goes through the loop: with nobody on it, the leader is asked for a member (`task.notice`)",
   "task.obsolete":
-    "a task whose linked Issues and pull requests are all closed is the state `task.needs_handling` (`links_closed`), its first line saying which closed",
+    "a task whose Issue and pull requests are closed or merged is closed by DevHub's completion evaluator, with its cleanup: nothing is said",
   "usage.threshold":
     "the orchestrator is not woken over usage any more: saving switches by itself at `saving_threshold`, and `devhub --tell usage` reads the windows",
   "plan.unplaced":
@@ -465,19 +478,19 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
   "plan.scope_conflict":
     "an unordered overlap of scopes is refused by `task new` / `task edit --scope`: order them with an edge",
   "escalation.stale":
-    "DevHub withdrawing a question is the event a question withdrawn; the task, nobody moving it, is `task.needs_handling`",
+    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `human.answered`, saying what moved",
   triage:
     "each thing that needs action is said once, as its own line, on its onset; the plan review is `timer.review_plan`; a gate's check is `gate.check`",
   needs_action:
-    "split into one type per thing that needs action, each said once, on its onset: `task.needs_handling`, `agent.untasked`, `gate.check`",
+    "split into one type per thing that needs action, each said once, on its onset: `agent.untasked`, `gate.check`; what the leader settles about a task is a rule kind of escalation",
   escalation_withdrawn:
-    "DevHub withdraws a question whose premise moved before the person answers it (`escalation.stale`); an answer that came in the race is `human.answered`, saying what moved",
+    "DevHub no longer withdraws a question whose premise moved: the premise is checked when the answer arrives, and an answer on a moved one is `human.answered`, saying what moved",
   "task.integration":
     "an integration is an ordinary task now (`task new … --after A --before B`), made by whoever found the conflict: there is nothing to echo",
   unsettled:
-    "split into one type per change (`task.needs_handling`, `agent.untasked`, …): each line names the subject and what to do",
+    "split into one type per change (`agent.untasked`, `gate.check`): each line names the subject and what to do; what the leader settles about a task is a rule kind of escalation",
   "escalation.stalled":
-    "an agent stopped with nothing settling it is `task.needs_handling` now",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
   "escalation.waiting_reminder":
     "waiting is the plan's now: a task freed when what is before it is satisfied is `task.runnable`",
   "escalation.wait_due":
@@ -521,16 +534,23 @@ export const RETIRED_EVENT_TYPES: Readonly<Record<string, string>> = {
     "a Workspace's state is read with `workspace status`",
   "workspace.pr_linked": "a Workspace's state is read with `workspace status`",
   "agent.turn_ended":
-    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
   "agent.asked":
-    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
   "agent.permission_requested":
-    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
   "agent.started":
-    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
-  "agent.exited": "a task left with no agent on it is `task.needs_handling`",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+  "agent.exited":
+    "a task left with no agent on it goes through the loop: the leader is asked for a member (`task.notice`)",
   "agent.failed":
-    "a managed agent that stops with nothing settling it is `task.needs_handling` (or `agent.untasked`, with no task)",
+    "a managed agent that stops with nothing settling it is the loop's: its task's member nagged, or the leader asked for one (`task.notice`); with no task, `agent.untasked`",
+  "task.needs_handling":
+    "gone: what only the leader settles about a task is a notice (`task.notice`: `gate_overdue`, `wait_unrecorded`, `workflow_unmatched`, `stalled`, …), given to it; a task nobody moves is nagged by the loop",
+  "task.start_member":
+    "renamed `task.notice`: the loop's notices to the leader (`start_member` among them), which `events` does not filter",
+  "custom.escalation_leader":
+    "gone: what was held for the leader is a notice (`task.notice`), and a member's escalation is screened by a leader turn (`custom.escalation_screening`)",
 };
 
 /** Whether an `events` pattern names a retired type (or an emptied family). */
@@ -650,6 +670,7 @@ export const ORCHESTRATOR_GITHUB_KEYS = [
   "projects",
   "interval",
   "workflows",
+  "default_workflow",
 ] as const;
 export const ORCHESTRATOR_TIMER_KEYS = ["name", "interval"] as const;
 
@@ -723,7 +744,7 @@ export function isTimerName(name: string): boolean {
 }
 
 /**
- * An event pattern: a type (`task.needs_handling`), a family (`escalation.*`), `*`,
+ * An event pattern: a type (`gate.check`), a family (`timer.*`), `*`,
  * any of them after `!` to take them out again.
  */
 export function eventPatternProblem(pattern: string): boolean {
@@ -785,19 +806,43 @@ export type GitHubHealth = "active" | "suspended" | "idle" | "backing_off";
 
 /**
  * The polling's health: its mode, except that an active one which last
- * failed, or is slowed or paused by a low rate limit, is backing off — with
- * why. The same thresholds the poller slows down by (`nextDelay`).
+ * failed, whose GitHub API refuses for a rate limit (`apiLimited`), or
+ * whose live GraphQL budget is low, is backing off — with why. The same
+ * thresholds the poller slows down by (`nextDelay`). A reading that is not
+ * live (`rateVerdict`) is never read as budget.
  */
-export function githubHealth(github: {
-  readonly state: "active" | "suspended" | "idle";
-  readonly problem?: string;
-  readonly rateLimit?: { readonly remaining: number; readonly limit: number };
-}): { readonly health: GitHubHealth; readonly why?: string } {
+export function githubHealth(
+  github: {
+    readonly state: "active" | "suspended" | "idle";
+    readonly problem?: string;
+    readonly apis?: {
+      readonly rest: GitHubApiWire;
+      readonly graphql: GitHubApiWire;
+    };
+  },
+  now = Date.now(),
+): { readonly health: GitHubHealth; readonly why?: string } {
   if (github.state !== "active") return { health: github.state };
   if (github.problem !== undefined)
     return { health: "backing_off", why: github.problem };
-  const rate = github.rateLimit;
-  if (rate !== undefined) {
+  const apis = github.apis;
+  if (apis === undefined) return { health: "active" };
+  for (const [name, api] of [
+    ["GraphQL", apis.graphql],
+    ["REST", apis.rest],
+  ] as const) {
+    const limited = apiLimited(api, now);
+    if (limited !== undefined)
+      return {
+        health: "backing_off",
+        why: `${name} rate limit: ${limited.reason}`,
+      };
+  }
+  const rate = apis.graphql.rates.find((one) => one.resource === "graphql");
+  if (
+    rate !== undefined &&
+    rateVerdict(apis.graphql, rate, now).kind === "live"
+  ) {
     if (rate.remaining <= 100)
       return {
         health: "backing_off",
@@ -905,7 +950,7 @@ export function formatInterval(ms: number): string {
 }
 
 export const ORCHESTRATOR_EVENTS_RULE =
-  "orchestrator.events lists event types (task.needs_handling), families (escalation.*) or *, each optionally after ! to exclude it.";
+  "orchestrator.events lists event types (gate.check), families (timer.*) or *, each optionally after ! to exclude it.";
 
 export const ORCHESTRATOR_GITHUB_RULE = `orchestrator.github.projects lists Projects boards as OWNER/NUMBER (my-org/7); orchestrator.github.interval is like 90s or 2m, at least ${String(MIN_GITHUB_INTERVAL_MS / 1000)}s; a lane means something only through orchestrator.github.workflows.`;
 
@@ -1024,6 +1069,8 @@ export function orchestratorDocument(
     github["interval"] = config.github.interval;
   if (config.github.workflows !== undefined)
     github["workflows"] = projectWorkflowsDocument(config.github.workflows);
+  if (config.github.default_workflow !== undefined)
+    github["default_workflow"] = config.github.default_workflow;
   if (Object.keys(github).length > 0) document["github"] = github;
   const autoOff: Record<string, TomlValue> = {};
   if (config.auto_off.enabled !== DEFAULT_AUTO_OFF.enabled)

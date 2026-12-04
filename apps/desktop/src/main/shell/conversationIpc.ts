@@ -7,7 +7,7 @@
  */
 
 import type { IpcMainInvokeEvent, WebContents } from "electron";
-import type { PageIpc } from "../pageIpc.js";
+import { requestFailure, type PageIpc } from "../pageIpc.js";
 import {
 	CONVERSATION_CHANNELS,
 	type ConversationAttachReply,
@@ -37,7 +37,7 @@ import type { GuiConversations } from "./agentWiring.js";
 import type { PastSessionWire } from "../../ipc/contract.js";
 
 export interface ConversationIpcOptions {
-	readonly ipcMain: Pick<PageIpc, "handle">;
+	readonly pageIpc: Pick<PageIpc, "handle">;
 	/** When the queued events are sent: after this turn of the loop (`setImmediate`); tests pass their own. */
 	readonly defer?: (send: () => void) => void;
 	readonly conversations: GuiConversations;
@@ -108,12 +108,10 @@ export interface ConversationIpcOptions {
 	 * The person sent an Agent a message from its composer: the one door that
 	 * is theirs alone (`agent send` and the injections submit elsewhere). The
 	 * orchestrator watches it (`OrchestratorService.personSent`). What it
-	 * returns goes before their words, in the same message (direct mode's
+	 * returns goes before their words, in the same message (direct talk's
 	 * notice).
 	 */
 	readonly personSent?: (agentId: AgentId) => string | undefined;
-	/** The app's one conversion of a failure into what crosses IPC. */
-	readonly fail: (error: unknown, what?: string) => Error;
 	/**
 	 * The pages' ports to the conversation engine (`agentEngine/pagePorts.ts`),
 	 * for the conversations it runs (`ConversationHandle.pagePort`).
@@ -131,7 +129,23 @@ export interface PagePorts {
 	onReplaced(listener: () => void): void;
 }
 
-export function registerConversationIpc(options: ConversationIpcOptions): void {
+/**
+ * What each conversation request does once its sender has been let in: the
+ * work of a channel, by channel, for the phone's page (`web/webCalls.ts`),
+ * which reaches the same work without being one of the window's pages.
+ */
+export type ConversationWork = ReadonlyMap<
+	string,
+	(agentId: AgentId, ...rest: unknown[]) => Promise<unknown>
+>;
+
+export function registerConversationIpc(
+	options: ConversationIpcOptions,
+): ConversationWork {
+	const works = new Map<
+		string,
+		(agentId: AgentId, ...rest: unknown[]) => Promise<unknown>
+	>();
 	const attached = new Set<AgentId>();
 
 	/**
@@ -191,36 +205,45 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 		page.send(CONVERSATION_CHANNELS.restarted);
 	});
 
-	/** Every request: from the Conversations or the Agents page, about an Agent, or refused in the app's own shape. */
+	/**
+	 * Every request: from the Conversations or the Agents page, about an
+	 * Agent. Its failures are named where every IPC failure is (`pageIpc`),
+	 * and for the phone, which reaches `works` without IPC, by the same
+	 * `requestFailure`.
+	 */
 	const handle = <T>(
 		channel: string,
 		work: (agentId: AgentId, ...rest: unknown[]) => Promise<T> | T,
-	) =>
-		options.ipcMain.handle(
+	) => {
+		works.set(channel, async (agentId, ...rest) => {
+			try {
+				return await work(agentId, ...rest);
+			} catch (error: unknown) {
+				throw requestFailure(error, channel);
+			}
+		});
+		options.pageIpc.handle(
 			channel,
 			async (
 				event: IpcMainInvokeEvent,
 				agentId: unknown,
 				...rest: unknown[]
 			) => {
-				try {
-					const from = event.sender;
-					if (
-						from !== options.conversationsPage() &&
-						from !== options.agentsPage()
-					) {
-						throw new Error(
-							"only the Conversations and Agents pages reach the GUI Agents' conversations",
-						);
-					}
-					if (typeof agentId !== "string")
-						throw new Error("a conversation request names no Agent");
-					return await work(agentId as AgentId, ...rest);
-				} catch (error: unknown) {
-					throw options.fail(error, `The conversation request ${channel}`);
+				const from = event.sender;
+				if (
+					from !== options.conversationsPage() &&
+					from !== options.agentsPage()
+				) {
+					throw new Error(
+						"only the Conversations and Agents pages reach the GUI Agents' conversations",
+					);
 				}
+				if (typeof agentId !== "string")
+					throw new Error("a conversation request names no Agent");
+				return await work(agentId as AgentId, ...rest);
 			},
 		);
+	};
 
 	handle(
 		CONVERSATION_CHANNELS.attach,
@@ -399,6 +422,7 @@ export function registerConversationIpc(options: ConversationIpcOptions): void {
 				return conversation.command(request);
 		}
 	});
+	return works;
 }
 
 /** What the page asked for, checked; a person's words are the person's. */

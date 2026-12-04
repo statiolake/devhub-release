@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -63,6 +64,7 @@ import {
   type OrchestratorFolds,
 } from "./orchestratorGroup";
 import { useGlide } from "../../glide";
+import { useSharedStructure } from "../../model/sharedStructure";
 import { StatusMark, unreadShows } from "./StatusMark";
 import { mergeExitingRows, useClosingExit } from "./closingExit";
 import {
@@ -77,7 +79,6 @@ import {
   agentNote,
   agentRowFacts,
   agentTooltipFacts,
-  chosenModel,
   issueLabel,
   checksBadge,
   hasUnresolvedConversations,
@@ -86,6 +87,7 @@ import {
   describe,
   pullRequestGlyphName,
   unavailableText,
+  ORCHESTRATOR_IDENTITY,
   rowIdentity,
   type RowIdentity,
   workspaceRowFacts,
@@ -172,11 +174,43 @@ function useSelectRow(): (
   );
 }
 
-function WorkspaceRow({
+/**
+ * What a row reads of the projection beyond its own Workspace, as scalars:
+ * the rows are memoised (`memo`), and a scalar that did not move is what
+ * lets a row that did not change skip a snapshot (`sharedStructure.ts`).
+ */
+interface RowSelection {
+  /** This Workspace's row is the selection. */
+  readonly selected: boolean;
+  /** The selected Agent, when it is one of this Workspace's. */
+  readonly selectedAgentId: string | undefined;
+}
+
+/** `workspace`'s part of the selection in `snapshot`. */
+function rowSelection(
+  snapshot: AppSnapshot,
+  workspace: WorkspaceSnapshot,
+): RowSelection {
+  const context = snapshot.selection.context;
+  return {
+    selected:
+      context.kind === "workspace" && context.workspaceId === workspace.id,
+    selectedAgentId:
+      context.kind === "agent" &&
+      workspace.agents.some((agent) => agent.id === context.agentId)
+        ? context.agentId
+        : undefined,
+  };
+}
+
+const WorkspaceRow = memo(function WorkspaceRow({
   workspace,
   identity,
   repository,
-  snapshot,
+  selected,
+  selectedAgentId,
+  orchestratorAgentId,
+  collapsed,
   agentProfiles,
   agentProfilesAvailability,
   chordDigit,
@@ -210,7 +244,12 @@ function WorkspaceRow({
   readonly identity: RowIdentity;
   /** What it is working on, as of the last look. Absent until the first one. */
   readonly repository: WorkspaceRepositoryWire | undefined;
-  readonly snapshot: AppSnapshot;
+  readonly selected: boolean;
+  readonly selectedAgentId: string | undefined;
+  /** The Orchestrator's own agent, drawn on its own row and not here. */
+  readonly orchestratorAgentId: string | undefined;
+  /** The rail: the row's words taken off. */
+  readonly collapsed: boolean;
   readonly agentProfiles: readonly AgentProfile[];
   readonly agentProfilesAvailability: AgentProfilesAvailabilityWire;
   readonly onCreateAgent: (workspaceId: string) => void;
@@ -237,10 +276,6 @@ function WorkspaceRow({
   /** What this row and its Agents need while something is being dragged. */
   readonly reorder: Reorder;
 }) {
-  const selected =
-    snapshot.selection.context.kind === "workspace" &&
-    snapshot.selection.context.workspaceId === workspace.id;
-
   const selectRow = useSelectRow();
   const { openLink } = useSidebar();
 
@@ -255,7 +290,7 @@ function WorkspaceRow({
   // here as well.
   const rowAgents = workspace.agents.filter(
     (agent) =>
-      agent.id !== snapshot.orchestratorAgentId &&
+      agent.id !== orchestratorAgentId &&
       (side === undefined ||
         orchestratorsAgent(agent) === (side === "orchestrator")),
   );
@@ -298,7 +333,6 @@ function WorkspaceRow({
   ];
   const issue = repository?.issue;
   const description = describe(facts);
-  const collapsed = snapshot.sidebar.collapsed;
   // What the Workspace's own terminals are doing — absent when idle and read,
   // which is drawn as nothing (there is no "finished" check for a terminal).
   const terminals = workspace.terminals;
@@ -533,7 +567,7 @@ function WorkspaceRow({
         workspace={workspace}
         agents={rowAgents}
         identity={identity}
-        snapshot={snapshot}
+        selectedAgentId={selectedAgentId}
         agentProfiles={agentProfiles}
         closing={closing}
         onAgentMenu={onAgentMenu}
@@ -543,7 +577,7 @@ function WorkspaceRow({
       />
     </li>
   );
-}
+});
 
 /**
  * A Workspace's Agents, under its row: Scratch's, an ordinary Workspace's,
@@ -555,7 +589,7 @@ function AgentTree({
   workspace,
   agents,
   identity,
-  snapshot,
+  selectedAgentId,
   agentProfiles,
   closing,
   onAgentMenu,
@@ -567,7 +601,8 @@ function AgentTree({
   /** The Agents drawn: the orchestrator agent is drawn on its own row. */
   readonly agents: readonly AgentSnapshot[];
   readonly identity: RowIdentity;
-  readonly snapshot: AppSnapshot;
+  /** The selected Agent, when it is one of these. */
+  readonly selectedAgentId: string | undefined;
   readonly agentProfiles: readonly AgentProfile[];
   readonly closing: boolean;
   readonly onAgentMenu: AgentMenu;
@@ -590,7 +625,7 @@ function AgentTree({
           agent={agent}
           workspace={workspace}
           identity={identity}
-          snapshot={snapshot}
+          selected={agent.id === selectedAgentId}
           agentProfiles={agentProfiles}
           closing={closing}
           onAgentMenu={onAgentMenu}
@@ -611,11 +646,11 @@ type AgentMenu = (
 ) => void;
 
 /** One Agent's row: under its Workspace, or a helper. */
-function AgentRowItem({
+const AgentRowItem = memo(function AgentRowItem({
   agent,
   workspace,
   identity,
-  snapshot,
+  selected: agentSelected,
   agentProfiles,
   closing,
   onAgentMenu,
@@ -627,7 +662,8 @@ function AgentRowItem({
   readonly agent: AgentSnapshot;
   readonly workspace: WorkspaceSnapshot;
   readonly identity: RowIdentity;
-  readonly snapshot: AppSnapshot;
+  /** This Agent is the selection. */
+  readonly selected: boolean;
   readonly agentProfiles: readonly AgentProfile[];
   readonly closing: boolean;
   readonly onAgentMenu: AgentMenu;
@@ -642,11 +678,6 @@ function AgentRowItem({
   const sidebarBoard =
     (useSidebar() as Partial<SidebarValue>).board ?? EMPTY_BOARD;
   const agentStates = sidebarBoard.agentStates ?? {};
-  const selectedAgentId =
-    snapshot.selection.context.kind === "agent"
-      ? snapshot.selection.context.agentId
-      : undefined;
-  const agentSelected = selectedAgentId === agent.id;
   const control = agent.controlState;
   const stopFailed = control.kind === "stop-failed";
   // A stop that failed says why, in the vocabulary every other
@@ -708,8 +739,8 @@ function AgentRowItem({
     (profile) => profile.id === agent.profileId,
   );
   const profileName = agentProfile?.displayName;
-  // Its model, only where its launch chose one over the profile's own.
-  const model = chosenModel(agent, agentProfile);
+  // Its model, only where its start chose one (`AgentWire.chosenModel`).
+  const model = agent.chosenModel;
   const naming = agent.named
     ? agent.activity
     : agent.activity && agent.displayName !== profileName
@@ -807,29 +838,46 @@ function AgentRowItem({
                   it may not be doing it: one line, fading out under
                   the row's own controls. */}
             <span className="row-text">
-              <span className="row-label">{leading}</span>
+              {/* The name and the tags that qualify the Agent are one run
+                  that is never wrapped away: the name gives way (with an
+                  ellipsis), the tags stay whole. What is context only
+                  (naming, note) follows and wraps out of sight when there
+                  is no room. */}
+              <span className="row-run">
+                <span className="row-label">{leading}</span>
+                {agent.billing === "api" ? (
+                  <span
+                    className="row-model billing-tag"
+                    title="On API billing: Claude's subscription is at its usage limit"
+                  >
+                    API
+                  </span>
+                ) : null}
+                {agent.account === undefined ? null : (
+                  <span
+                    className="row-model billing-tag"
+                    title={`On the Claude account “${agent.account}”: the account it started on ran out`}
+                  >
+                    {agent.account}
+                  </span>
+                )}
+                {/* After the tags above: which account is paying matters
+                    more than the model. */}
+                {model === undefined ? null : (
+                  <span className="row-model">{model}</span>
+                )}
+                {/* Not in its name or its words: the Agent is as it was, with
+                    its CLI stopped until something needs it. */}
+                {agent.asleep === true ? (
+                  <span
+                    className="row-model asleep-tag"
+                    title="Asleep: its idle CLI is stopped; the next message starts it again"
+                  >
+                    Asleep
+                  </span>
+                ) : null}
+              </span>
               {naming ? <span className="row-name">{naming}</span> : null}
-              {agent.billing === "api" ? (
-                <span
-                  className="row-model billing-tag"
-                  title="On API billing: Claude's subscription is at its usage limit"
-                >
-                  API
-                </span>
-              ) : null}
-              {agent.account === undefined ? null : (
-                <span
-                  className="row-model billing-tag"
-                  title={`On the Claude account “${agent.account}”: the account it started on ran out`}
-                >
-                  {agent.account}
-                </span>
-              )}
-              {/* After the tags above: the line keeps only what fits whole,
-                  and which account is paying matters more than the model. */}
-              {model === undefined ? null : (
-                <span className="row-model">{model}</span>
-              )}
               {note ? <span className="row-note">{note}</span> : null}
             </span>
           </button>
@@ -854,7 +902,7 @@ function AgentRowItem({
       </div>
     </li>
   );
-}
+});
 
 /**
  * The orchestrator's marks on an Agent's row, after its words: on a 待機
@@ -872,7 +920,7 @@ function AgentMarks({
   readonly orchestration: AgentOrchestrationWire | undefined;
 }) {
   const marks: GlyphName[] = [
-    ...(orchestration?.task?.status === "waiting"
+    ...(orchestration?.task?.state === "waiting"
       ? (["orchestratorWaiting"] as const)
       : []),
     ...(orchestration?.needsAction === undefined
@@ -1500,10 +1548,14 @@ function LaneHeading({
  * one; then the Workspace itself had no row, and selecting its terminal
  * selected nothing the Sidebar showed. It does not fold: its lane does.
  */
-function ManagedWorkspaceItem({
+const ManagedWorkspaceItem = memo(function ManagedWorkspaceItem({
   workspace,
   repository,
-  snapshot,
+  selected,
+  selectedAgentId,
+  orchestratorAgentId,
+  collapsed,
+  scratchWorkspaceId,
   agentProfiles,
   agentProfilesAvailability,
   onCreateAgent,
@@ -1514,7 +1566,11 @@ function ManagedWorkspaceItem({
 }: {
   readonly workspace: WorkspaceSnapshot;
   readonly repository: WorkspaceRepositoryWire | undefined;
-  readonly snapshot: AppSnapshot;
+  readonly selected: boolean;
+  readonly selectedAgentId: string | undefined;
+  readonly orchestratorAgentId: string | undefined;
+  readonly collapsed: boolean;
+  readonly scratchWorkspaceId: string;
   readonly agentProfiles: readonly AgentProfile[];
   readonly agentProfilesAvailability: AgentProfilesAvailabilityWire;
   readonly onCreateAgent: (workspaceId: string) => void;
@@ -1530,9 +1586,12 @@ function ManagedWorkspaceItem({
   return (
     <WorkspaceRow
       workspace={workspace}
-      identity={rowIdentity(workspace, snapshot.scratchWorkspaceId)}
+      identity={rowIdentity(workspace, scratchWorkspaceId)}
       repository={repository}
-      snapshot={snapshot}
+      selected={selected}
+      selectedAgentId={selectedAgentId}
+      orchestratorAgentId={orchestratorAgentId}
+      collapsed={collapsed}
       agentProfiles={agentProfiles}
       agentProfilesAvailability={agentProfilesAvailability}
       onCreateAgent={onCreateAgent}
@@ -1545,7 +1604,7 @@ function ManagedWorkspaceItem({
       side="orchestrator"
     />
   );
-}
+});
 
 /**
  * A row that has finished closing, on its way off the list.
@@ -1585,16 +1644,16 @@ function ClosingGhostRow({ label }: { label: string }) {
   );
 }
 
-export function Sidebar({ snapshot }: SidebarProps) {
+export function Sidebar({ snapshot: published }: SidebarProps) {
+  // Each snapshot and status arrives as a new tree: what did not move is
+  // given back as the object the rows were last drawn with, so a memoised
+  // row whose Workspace did not change is not drawn again.
+  const snapshot = useSharedStructure(published);
   const dispatchIntent = useSidebarDispatch();
-  const {
-    dispatch,
-    agentProfiles,
-    repositoryStatus,
-    usageLimits,
-    closeWorkspace,
-    retry,
-  } = useSidebar();
+  const sidebar = useSidebar();
+  const { dispatch, agentProfiles, usageLimits, closeWorkspace, retry } =
+    sidebar;
+  const repositoryStatus = useSharedStructure(sidebar.repositoryStatus);
   const repositories = useMemo(
     () =>
       new Map(
@@ -2201,8 +2260,11 @@ export function Sidebar({ snapshot }: SidebarProps) {
                   key={item.key}
                   agent={item.agent}
                   workspace={item.workspace}
-                  identity={{ glyph: "orchestrator", fixed: true }}
-                  snapshot={drawn}
+                  identity={ORCHESTRATOR_IDENTITY}
+                  selected={
+                    rowSelection(drawn, item.workspace).selectedAgentId ===
+                    item.agent.id
+                  }
                   agentProfiles={agentProfiles.profiles}
                   closing={item.workspace.close.kind === "running"}
                   onAgentMenu={openAgentMenu}
@@ -2216,7 +2278,10 @@ export function Sidebar({ snapshot }: SidebarProps) {
                   key={item.key}
                   workspace={item.workspace}
                   repository={repositories.get(item.workspace.id)}
-                  snapshot={drawn}
+                  {...rowSelection(drawn, item.workspace)}
+                  orchestratorAgentId={drawn.orchestratorAgentId}
+                  collapsed={drawn.sidebar.collapsed}
+                  scratchWorkspaceId={drawn.scratchWorkspaceId}
                   agentProfiles={agentProfiles.profiles}
                   agentProfilesAvailability={agentProfiles.availability}
                   onCreateAgent={openAgentPicker}
@@ -2235,7 +2300,9 @@ export function Sidebar({ snapshot }: SidebarProps) {
             workspace={scratch}
             identity={rowIdentity(scratch, snapshot.scratchWorkspaceId)}
             repository={repositories.get(scratch.id)}
-            snapshot={drawn}
+            {...rowSelection(drawn, scratch)}
+            orchestratorAgentId={drawn.orchestratorAgentId}
+            collapsed={drawn.sidebar.collapsed}
             agentProfiles={agentProfiles.profiles}
             agentProfilesAvailability={agentProfiles.availability}
             chordDigit={armed ? 0 : undefined}
@@ -2301,7 +2368,9 @@ export function Sidebar({ snapshot }: SidebarProps) {
                     snapshot.scratchWorkspaceId,
                   )}
                   repository={repositories.get(entry.workspace.id)}
-                  snapshot={drawn}
+                  {...rowSelection(drawn, entry.workspace)}
+                  orchestratorAgentId={drawn.orchestratorAgentId}
+                  collapsed={drawn.sidebar.collapsed}
                   agentProfiles={agentProfiles.profiles}
                   agentProfilesAvailability={agentProfiles.availability}
                   chordDigit={

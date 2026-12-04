@@ -92,7 +92,7 @@ export function boardTitles(
     tasks.set(task.id, task.title);
     for (const one of task.escalations) escalations.set(one.id, one.title);
     // A task's own rows say more (CI, the diff, lanes): they win.
-    for (const issue of task.issues ?? [])
+    for (const issue of task.issue === undefined ? [] : [task.issue])
       if (issue.title !== undefined || !items.has(keyOf(issue.url)))
         items.set(keyOf(issue.url), { kind: "issue", issue });
     for (const pull of task.pulls ?? [])

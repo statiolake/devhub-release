@@ -78,8 +78,8 @@ contextBridge.exposeInMainWorld("devhub", {
     });
   },
   onEditorShowExtension: () => undefined,
-  editorFlushed: () => {
-    ipcRenderer.send(channels.editorFlushed);
+  editorFlushed: (views) => {
+    ipcRenderer.send(channels.editorFlushed, views);
   },
   // Nothing is opened from outside here: no held opens, nothing waited on.
   onEditorOpen: async () => [],

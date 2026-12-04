@@ -61,6 +61,7 @@ import type {
 import { placesToSelections, selectionsToPlaces } from "./buffer";
 import { monaco } from "./load";
 import { inputEditable } from "./options";
+import { InvisibleMarks, type InvisibleMode } from "./invisibles";
 import { MonacoFolding } from "./viewFolding";
 import "./view.css";
 import { ViewGeometry } from "./viewGeometry";
@@ -107,6 +108,14 @@ export class MonacoView implements WindowView {
     this.geometry = new ViewGeometry(editor);
     this.folding = new MonacoFolding(editor);
     this.carets = editor.createDecorationsCollection();
+    this.invisibleMarks = new InvisibleMarks(editor);
+  }
+
+  private readonly invisibleMarks: InvisibleMarks;
+
+  /** Which invisible characters are marked (`monaco/invisibles.ts`). */
+  setInvisibles(mode: InvisibleMode): void {
+    this.invisibleMarks.setMode(mode);
   }
 
   private get model(): monaco.editor.ITextModel {

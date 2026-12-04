@@ -19,15 +19,18 @@ import { ProtocolMismatch } from "../agent/conversation/protocolAdapter.js";
 import type { MachineCommand } from "../runtime/runtime.js";
 import {
 	UsageLimits,
-	type UsageReaderStatus,
+	type UsageReaderProblem,
 	usageReadingListener,
 } from "./usageLimits.js";
 import {
+	AGENT_SKIP_MAX_MS,
 	BACKOFF_MS,
 	type LineProcess,
 	pollInterval,
+	QUIET_INTERVAL_MS,
 	READ_TIMEOUT_MS,
 	startUsageReaders,
+	type UsageActivity,
 } from "./usageReaders.js";
 
 // ---------------------------------------------------------------------------
@@ -210,8 +213,10 @@ function harness(options: {
 	readonly environment?: () => Promise<Record<string, string>>;
 	readonly spawnThrows?: () => boolean;
 	readonly now?: () => number;
+	readonly activity?: () => UsageActivity;
+	readonly agentReadAt?: () => number | undefined;
 }) {
-	const limits = new UsageLimits();
+	const limits = new UsageLimits(options.now);
 	const published: UsageLimitsWire[] = [];
 	const listener = usageReadingListener(limits, (wire) => published.push(wire));
 	const processes: ScriptedProcess[] = [];
@@ -219,7 +224,7 @@ function harness(options: {
 	const reports: NamedFailure[] = [];
 	const readings: UsageReading[] = [];
 	const notes: UsageNoteWire[] = [];
-	const statuses: UsageReaderStatus[] = [];
+	const problems: UsageReaderProblem[] = [];
 	const logs: string[] = [];
 	const resolved: string[] = [];
 	const ticks: (() => void)[] = [];
@@ -267,13 +272,17 @@ function harness(options: {
 			notes.push(note);
 			listener.note(cli, note);
 		},
-		status: (cli, status) => {
-			statuses.push(status);
-			listener.status(cli, status);
+		problem: (cli, problem) => {
+			problems.push(problem);
+			listener.problem(cli, problem);
 		},
 		report: (failure) => reports.push(failure),
 		log: (line) => logs.push(line),
 		...(options.now === undefined ? {} : { now: options.now }),
+		...(options.activity === undefined ? {} : { activity: options.activity }),
+		...(options.agentReadAt === undefined
+			? {}
+			: { agentReadAt: options.agentReadAt }),
 		// The test's clock: every reader's next read waits for `next()`.
 		wait: (ms, signal) => {
 			intervals.push(ms);
@@ -292,7 +301,7 @@ function harness(options: {
 		reports,
 		readings,
 		notes,
-		statuses,
+		problems,
 		logs,
 		resolved,
 		readers,
@@ -305,7 +314,7 @@ function harness(options: {
 // ---------------------------------------------------------------------------
 
 describe("decoding a usage reading", () => {
-	it("reads Claude's get_usage: already 0–100, the reset an ISO time, only its five-hour and seven-day windows", () => {
+	it("reads Claude's get_usage: already 0–100, the reset an ISO time, its five-hour and seven-day windows", () => {
 		expect(decodeUsage(CLAUDE_USAGE, "2.1.0")).toEqual({
 			kind: "windows",
 			windows: [
@@ -466,6 +475,111 @@ describe("decoding a usage reading", () => {
 		});
 	});
 
+	it("reads a plan without a five-hour limit (Ultra) whose five-hour window is there with nothing in it", () => {
+		// The SDK's types allow `utilization: null`; the CLI's own /usage
+		// leaves such a window out. It was a mismatch, and so no reading at all.
+		expect(
+			decodeUsage(
+				{
+					subscription_type: "ultra",
+					rate_limits_available: true,
+					rate_limits: {
+						five_hour: { utilization: null, resets_at: null },
+						seven_day: {
+							utilization: 12,
+							resets_at: "2026-10-04T13:59:59.559729+00:00",
+						},
+						seven_day_opus: null,
+					},
+				},
+				undefined,
+			),
+		).toEqual({
+			kind: "windows",
+			windows: [
+				{
+					window: "7-day",
+					durationMinutes: 10_080,
+					usedPercent: 12,
+					resetsAt: Date.parse("2026-10-04T13:59:59.559Z"),
+				},
+			],
+		});
+	});
+
+	it("reads every week the plan has: per-model ones by key and by model_scoped, after the account's, each by its own name", () => {
+		const reading = decodeUsage(
+			{
+				subscription_type: "ultra",
+				rate_limits_available: true,
+				rate_limits: {
+					seven_day: {
+						utilization: 30,
+						resets_at: "2026-10-04T13:59:59Z",
+						limit_dollars: null,
+					},
+					seven_day_sonnet: { utilization: 5, resets_at: null },
+					seven_day_oauth_apps: { utilization: 1, resets_at: null },
+					seven_day_opus: {
+						utilization: 60,
+						resets_at: "2026-10-05T00:00:00Z",
+					},
+					model_scoped: [
+						{
+							display_name: "Fable",
+							utilization: 80,
+							resets_at: "2026-10-06T00:00:00Z",
+						},
+						// The same model's week as `seven_day_opus`: read once.
+						{ display_name: "Opus", utilization: 60, resets_at: null },
+						{ display_name: "Haiku", utilization: null, resets_at: null },
+					],
+					// The endpoint's body is passed through: not read.
+					limits: [{ kind: "weekly_all", percent: 30 }],
+				},
+			},
+			undefined,
+		);
+		expect(
+			reading?.kind === "windows" &&
+				reading.windows.map(({ window, durationMinutes, usedPercent }) => ({
+					window,
+					durationMinutes,
+					usedPercent,
+				})),
+		).toEqual([
+			{ window: "7-day", durationMinutes: 10_080, usedPercent: 30 },
+			{ window: "7-day Opus", durationMinutes: 10_080, usedPercent: 60 },
+			{ window: "7-day Sonnet", durationMinutes: 10_080, usedPercent: 5 },
+			{ window: "7-day OAuth apps", durationMinutes: 10_080, usedPercent: 1 },
+			{ window: "7-day Fable", durationMinutes: 10_080, usedPercent: 80 },
+		]);
+	});
+
+	it("reads a plan with per-model weeks alone", () => {
+		const reading = decodeUsage(
+			{
+				rate_limits_available: true,
+				rate_limits: {
+					five_hour: null,
+					seven_day: null,
+					model_scoped: [
+						{ display_name: "Fable", utilization: 7, resets_at: null },
+					],
+				},
+			},
+			undefined,
+		);
+		expect(reading?.kind === "windows" && reading.windows).toEqual([
+			{
+				window: "7-day Fable",
+				durationMinutes: 10_080,
+				usedPercent: 7,
+				resetsAt: undefined,
+			},
+		]);
+	});
+
 	it("refuses a Claude answer in any other shape, saying where", () => {
 		const bad = (payload: object) => () =>
 			decodeUsage(payload as never, "2.1.0");
@@ -487,6 +601,18 @@ describe("decoding a usage reading", () => {
 				rate_limits: { five_hour: { utilization: 1, resets_at: "tomorrow" } },
 			}),
 		).toThrow(/five_hour\.resets_at: expected an ISO 8601 time/u);
+		expect(
+			bad({
+				rate_limits_available: true,
+				rate_limits: { seven_day_opus: { utilization: "60" } },
+			}),
+		).toThrow(/rate_limits\.seven_day_opus\.utilization: expected a number/u);
+		expect(
+			bad({
+				rate_limits_available: true,
+				rate_limits: { model_scoped: [{ utilization: 1, resets_at: null }] },
+			}),
+		).toThrow(/model_scoped\[0\]\.display_name: expected a string/u);
 		expect(bad({ rate_limits_available: true })).toThrow(
 			/rate_limits: expected an object/u,
 		);
@@ -595,28 +721,32 @@ describe("the background usage readers", () => {
 				"stream-json",
 				"--verbose",
 				"--no-session-persistence",
+				"--strict-mcp-config",
 				"--settings",
 				'{"disableAllHooks":true}',
 			],
 			env: { PATH: "/usr/bin", HOME: "/home/testuser", PROFILE_VAR: "1" },
 		});
-		// One process per reading, each with its own handshake.
-		expect(h.processes).toHaveLength(2);
-		for (const one of h.processes) {
-			expect(one.sent).toEqual([
-				{
-					type: "control_request",
-					request_id: "devhub-usage-1",
-					request: { subtype: "initialize" },
-				},
-				{
-					type: "control_request",
-					request_id: "devhub-usage-2",
-					request: { subtype: "get_usage", skip_behaviors: true },
-				},
-			]);
-			expect(one.killed).toBe(true);
-		}
+		// One process kept between readings: one handshake, then a read each.
+		expect(h.processes).toHaveLength(1);
+		expect(process!.sent).toEqual([
+			{
+				type: "control_request",
+				request_id: "devhub-usage-1",
+				request: { subtype: "initialize" },
+			},
+			{
+				type: "control_request",
+				request_id: "devhub-usage-2",
+				request: { subtype: "get_usage", skip_behaviors: true },
+			},
+			{
+				type: "control_request",
+				request_id: "devhub-usage-3",
+				request: { subtype: "get_usage", skip_behaviors: true },
+			},
+		]);
+		expect(process!.killed).toBe(true);
 		// 91% of the five-hour window: 15 s.
 		expect(h.intervals).toEqual([15_000, 15_000]);
 		expect(h.reports).toEqual([]);
@@ -633,32 +763,36 @@ describe("the background usage readers", () => {
 		h.readers.stop();
 		const [process] = h.processes;
 		expect(process!.command.args).toEqual(["app-server"]);
-		expect(h.processes).toHaveLength(2);
-		for (const one of h.processes) {
-			expect(one.sent).toEqual([
-				{
-					id: 0,
-					method: "initialize",
-					params: {
-						clientInfo: { name: "devhub", title: "DevHub", version: "0.1.0" },
-						capabilities: { experimentalApi: false, requestAttestation: false },
-					},
+		expect(h.processes).toHaveLength(1);
+		expect(process!.sent).toEqual([
+			{
+				id: 0,
+				method: "initialize",
+				params: {
+					clientInfo: { name: "devhub", title: "DevHub", version: "0.1.0" },
+					capabilities: { experimentalApi: false, requestAttestation: false },
 				},
-				{ method: "initialized" },
-				{ id: 1, method: "account/read", params: {} },
-				{
-					id: 2,
-					method: "account/rateLimits/read",
-					params: { excludeResetCreditDetails: true },
-				},
-			]);
-			expect(one.killed).toBe(true);
-		}
+			},
+			{ method: "initialized" },
+			{ id: 1, method: "account/read", params: {} },
+			{
+				id: 2,
+				method: "account/rateLimits/read",
+				params: { excludeResetCreditDetails: true },
+			},
+			{ id: 3, method: "account/read", params: {} },
+			{
+				id: 4,
+				method: "account/rateLimits/read",
+				params: { excludeResetCreditDetails: true },
+			},
+		]);
+		expect(process!.killed).toBe(true);
 		// 76% of the five-hour window: 30 s.
 		expect(h.intervals).toEqual([30_000, 30_000]);
 		expect(h.limits.wire().clis[1]).toEqual({
 			cli: "codex",
-			reader: { readAt: expect.any(Number) as number },
+			read: { at: expect.any(Number) as number, by: "reader" },
 			windows: [
 				{
 					window: "5-hour",
@@ -718,7 +852,7 @@ describe("the background usage readers", () => {
 		h.readers.stop();
 		expect(h.limits.wire().clis[0]).toEqual({
 			cli: "claude",
-			reader: { readAt: expect.any(Number) as number },
+			read: { at: expect.any(Number) as number, by: "reader" },
 			windows: [
 				{
 					window: "5-hour",
@@ -756,12 +890,12 @@ describe("the background usage readers", () => {
 				{
 					cli: "claude",
 					note: "no_plan_limits",
-					reader: { readAt: expect.any(Number) as number },
+					read: { at: expect.any(Number) as number, by: "reader" },
 				},
 				{
 					cli: "codex",
 					note: "no_plan_limits",
-					reader: { readAt: expect.any(Number) as number },
+					read: { at: expect.any(Number) as number, by: "reader" },
 				},
 			],
 		});
@@ -853,7 +987,9 @@ describe("the background usage readers", () => {
 			BACKOFF_MS.at(-1)!,
 			BACKOFF_MS.at(-1)!,
 		]);
-		expect(h.processes).toHaveLength(7);
+		// The reading's process, kept and failing at the next attempt, then
+		// a new one for each later attempt.
+		expect(h.processes).toHaveLength(6);
 		expect(h.reports).toHaveLength(1);
 		// It comes back: a reading ends the streak, so the next failure is news
 		// and the cadence is the reading's again.
@@ -980,7 +1116,8 @@ describe("the background usage readers", () => {
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
 		h.readers.stop();
 		expect(h.reports).toEqual([]);
-		expect(h.processes).toHaveLength(2);
+		// No reading is not a failure: the process is asked again.
+		expect(h.processes).toHaveLength(1);
 	});
 
 	it("say a refused request and a Codex that is not signed in as failures", async () => {
@@ -1094,7 +1231,7 @@ describe("the background usage readers", () => {
 		h.readers.stop();
 	});
 
-	it("put the reader's status on the wire: when it last read, and why its latest attempt gave nothing", async () => {
+	it("put on the wire when the limits were last read and by what, and why the reader's latest attempt gave nothing", async () => {
 		let clock = 1_000_000;
 		let fetched = true;
 		const h = harness({
@@ -1109,26 +1246,46 @@ describe("the background usage readers", () => {
 			},
 		});
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
-		expect(h.limits.wire().clis[0]!.reader).toEqual({ readAt: 1_000_000 });
+		expect(h.limits.wire().clis[0]).toMatchObject({
+			read: { at: 1_000_000, by: "reader" },
+		});
 		fetched = false;
 		clock = 1_060_000;
 		h.next();
-		await vi.waitFor(() => expect(h.statuses).toHaveLength(2));
-		expect(h.limits.wire().clis[0]!.reader).toEqual({
-			readAt: 1_000_000,
+		await vi.waitFor(() => expect(h.problems).toHaveLength(1));
+		expect(h.limits.wire().clis[0]).toMatchObject({
+			read: { at: 1_000_000, by: "reader" },
 			problem: {
 				at: 1_060_000,
 				text: expect.stringMatching(
 					/^no reading: Claude could not fetch its limits/u,
-				),
+				) as string,
 			},
 		});
 		expect(h.published.at(-1)).toEqual(h.limits.wire());
+		// A live Agent's report that moves the readout is a read, by it.
+		clock = 1_090_000;
+		h.limits.observe("claude", {
+			window: "5-hour",
+			durationMinutes: 300,
+			usedPercent: 93,
+			resetsAt: Date.parse("2026-09-28T14:59:59.559Z"),
+		});
+		h.limits.read("claude", "agent");
+		expect(h.limits.wire().clis[0]!.read).toEqual({
+			at: 1_090_000,
+			by: "agent",
+		});
+		expect(h.limits.wire().clis[0]!.problem).toBeDefined();
 		fetched = true;
 		clock = 1_120_000;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
-		expect(h.limits.wire().clis[0]!.reader).toEqual({ readAt: 1_120_000 });
+		expect(h.limits.wire().clis[0]!.read).toEqual({
+			at: 1_120_000,
+			by: "reader",
+		});
+		expect(h.limits.wire().clis[0]).not.toHaveProperty("problem");
 		h.readers.stop();
 	});
 
@@ -1178,7 +1335,7 @@ describe("the background usage readers", () => {
 			await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
 			expect(h.reports).toHaveLength(1);
 			expect(h.reports[0]!.wire.detail).toContain("not answered within 30 s");
-			expect(h.statuses).toHaveLength(1);
+			expect(h.problems).toHaveLength(1);
 			expect(h.intervals).toEqual([60_000]);
 			// The hung attempt never starts a process afterwards.
 			expect(h.processes).toHaveLength(0);
@@ -1210,6 +1367,109 @@ describe("the background usage readers", () => {
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		expect(h.resolved).toHaveLength(2);
+		h.readers.stop();
+	});
+	it("let the process go for a wait stretched while quiet, and end that wait at a wake", async () => {
+		let clock = 0;
+		let activity: UsageActivity = "active";
+		const h = harness({
+			profiles: [profile("claude")],
+			now: () => clock,
+			activity: () => activity,
+			// 40%: the usual 60 s.
+			answers: {
+				claude: claude(() => ({
+					...CLAUDE_USAGE,
+					rate_limits: {
+						...CLAUDE_USAGE.rate_limits,
+						five_hour: {
+							utilization: 40,
+							resets_at: "2026-09-28T14:59:59.559705+00:00",
+						},
+					},
+				})),
+			},
+		});
+		await vi.waitFor(() => expect(h.intervals).toEqual([60_000]));
+		expect(h.processes[0]!.killed).toBe(false);
+		// Hidden: the next wait is the quiet one, and the process goes.
+		activity = "quiet";
+		clock += 60_000;
+		h.next();
+		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
+		await vi.waitFor(() => expect(h.intervals).toHaveLength(2));
+		expect(h.intervals[1]).toBe(QUIET_INTERVAL_MS);
+		expect(h.processes[0]!.killed).toBe(true);
+		// Shown again 10 s later: the rest of the usual cadence, not 10 min.
+		activity = "active";
+		clock += 10_000;
+		h.readers.wake();
+		await vi.waitFor(() => expect(h.intervals).toHaveLength(3));
+		expect(h.intervals[2]).toBe(50_000);
+		expect(h.readings).toHaveLength(2);
+		// A wake past the cadence reads at once, on a new process.
+		clock += 50_000;
+		h.readers.wake();
+		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
+		expect(h.processes).toHaveLength(2);
+		h.readers.stop();
+		expect(h.reports).toEqual([]);
+	});
+
+	it("skip a reading while a live Agent moves the readout, but not for longer than AGENT_SKIP_MAX_MS", async () => {
+		let clock = 0;
+		let agentAt: number | undefined;
+		const h = harness({
+			profiles: [profile("codex")],
+			now: () => clock,
+			agentReadAt: () => agentAt,
+			answers: { codex: codex("chatgpt") },
+		});
+		// The first reading is always taken, whatever the Agents said.
+		agentAt = 0;
+		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
+		await vi.waitFor(() => expect(h.intervals).toEqual([30_000]));
+		// Due, and an Agent moved the readout 5 s ago: skipped.
+		for (let n = 2; ; n += 1) {
+			clock += 30_000;
+			agentAt = clock - 5_000;
+			h.next();
+			if (clock + 30_000 > AGENT_SKIP_MAX_MS) break;
+			await vi.waitFor(() => expect(h.intervals).toHaveLength(n));
+			expect(h.readings).toHaveLength(1);
+		}
+		// Never more than AGENT_SKIP_MAX_MS since the reader's own attempt.
+		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
+		expect(clock).toBeLessThanOrEqual(AGENT_SKIP_MAX_MS);
+		expect(h.logs.some((line) => line.includes("skipped: an Agent"))).toBe(
+			true,
+		);
+		// No Agent since: read at the cadence.
+		agentAt = clock - 60_000;
+		await vi.waitFor(() => expect(h.intervals.length).toBeGreaterThan(0));
+		const before = h.intervals.length;
+		clock += 30_000;
+		h.next();
+		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
+		expect(h.intervals.length).toBe(before + 1);
+		h.readers.stop();
+	});
+
+	it("start the process again, saying so in the log only, when it ended between readings", async () => {
+		const h = harness({
+			profiles: [profile("claude")],
+			answers: { claude: claude(() => CLAUDE_USAGE) },
+		});
+		await vi.waitFor(() => expect(h.intervals).toHaveLength(1));
+		h.processes[0]!.end("exit code 0");
+		h.next();
+		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
+		expect(h.processes).toHaveLength(2);
+		expect(h.reports).toEqual([]);
+		expect(h.problems).toEqual([]);
+		expect(h.logs).toContain(
+			"[devhub] usage reader claude: its process ended between readings (exit code 0); starting another",
+		);
 		h.readers.stop();
 	});
 });

@@ -102,7 +102,7 @@ export function chunkRefusal(pcm: unknown): string | undefined {
 }
 
 export function registerVoiceIpc(options: {
-	readonly ipcMain: Pick<PageIpc, "handle" | "on">;
+	readonly pageIpc: Pick<PageIpc, "handle" | "on">;
 	/**
 	 * The pages that dictate: the Conversations page (a GUI Agent's composer)
 	 * and the Agents page (the Orchestrator's). A dictation's words go back
@@ -179,7 +179,7 @@ export function registerVoiceIpc(options: {
 		channel: string,
 		work: (sender: WebContents, ...args: unknown[]) => Promise<T> | T,
 	) =>
-		options.ipcMain.handle(
+		options.pageIpc.handle(
 			channel,
 			async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
 				if (!dictates(event.sender))
@@ -188,7 +188,7 @@ export function registerVoiceIpc(options: {
 			},
 		);
 	const listen = (channel: string, work: (...args: unknown[]) => void) =>
-		options.ipcMain.on(channel, (event: IpcMainEvent, ...args: unknown[]) => {
+		options.pageIpc.on(channel, (event: IpcMainEvent, ...args: unknown[]) => {
 			if (!dictates(event.sender)) return;
 			work(...args);
 		});
@@ -196,7 +196,7 @@ export function registerVoiceIpc(options: {
 		channel: string,
 		work: (...args: unknown[]) => Promise<T> | T,
 	) =>
-		options.ipcMain.handle(
+		options.pageIpc.handle(
 			channel,
 			async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
 				const settings = options.settingsPage?.();

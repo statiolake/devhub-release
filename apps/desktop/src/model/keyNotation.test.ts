@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatKeys, keyCap } from "./keyNotation.js";
+import { displayKeys, formatKeys, keyCap } from "./keyNotation.js";
 
 describe("keyCap", () => {
   it("writes Vim's notation as a Mac does, a modified letter a capital", () => {
@@ -63,5 +63,26 @@ describe("formatKeys", () => {
     expect(formatKeys("<C-w>v")).toBe("⌃W v");
     expect(formatKeys("gg")).toBe("gg");
     expect(formatKeys(":write")).toBe(":write");
+  });
+});
+
+describe("displayKeys", () => {
+  it("leaves a Mac's notation as it is", () => {
+    expect(displayKeys("⌘Q ⇧N", "mac")).toBe("⌘Q ⇧N");
+  });
+
+  it("names the keys elsewhere, as Electron reads them: Command is Super", () => {
+    expect(displayKeys("⌘↩", "other")).toBe("Super+Enter");
+    expect(displayKeys("⌘Q ⇧N", "other")).toBe("Super+Q Shift+N");
+    expect(displayKeys("⌃⌥⇧⌘M", "other")).toBe("Ctrl+Alt+Shift+Super+M");
+    expect(displayKeys("⇧↩, ⇧F3", "other")).toBe("Shift+Enter, Shift+F3");
+  });
+
+  it("names a bare key and leaves the arrows and words alone", () => {
+    expect(displayKeys("↩ starts a new line", "other")).toBe(
+      "Enter starts a new line",
+    );
+    expect(displayKeys("⌥↑", "other")).toBe("Alt+↑");
+    expect(displayKeys("Press a key…", "other")).toBe("Press a key…");
   });
 });

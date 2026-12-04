@@ -473,26 +473,42 @@ const leaky = readdirSync("/proc/self/fd").filter((fd) => {
   } catch { return false; }
 });
 const hasLeaky = (pid) => readdirSync("/proc/" + pid + "/fd").some((fd) => leaky.includes(fd));
+// Until the child is the program it was started as: between fork and exec it
+// still holds every descriptor of its parent, and on a busy machine 150 ms
+// can pass before the exec.
+const execed = async (pid, name) => {
+  for (let tries = 0; tries < 200; tries += 1) {
+    try { if (readFileSync("/proc/" + pid + "/comm", "utf8").trim() === name) return; } catch {}
+    await sleep(25);
+  }
+  throw new Error("pid " + pid + " never became " + name);
+};
 const result = { leaky };
 const plain = spawn("sleep", ["5"], { stdio: "ignore" });
-await sleep(150);
+await execed(plain.pid, "sleep");
 result.plain = hasLeaky(plain.pid);
 plain.kill("SIGKILL");
 const pty = openPty({ file: "/bin/sleep", args: ["5"], cwd: "/", cols: 80, rows: 24,
   pixelWidth: 0, pixelHeight: 0, env: { PATH: process.env.PATH } });
-await sleep(150);
+await execed(pty.pid, "sleep");
 result.pty = hasLeaky(pty.pid);
 result.ptyFds = readdirSync("/proc/" + pty.pid + "/fd").sort();
 pty.kill();
 setExecCleanHelper(${JSON.stringify(helper)});
 const run = runChildHere({ file: "sleep", args: ["5"], cwd: undefined, env: process.env,
   stdin: undefined, stdoutBytes: 1024, stderrBytes: 1024, overflow: "truncate", streamOutput: false });
-await sleep(150);
-const mine = readdirSync("/proc").filter((e) => {
-  if (!/^\\d+$/.test(e)) return false;
+// The bounded command's sleep: not the two killed above, which can still be
+// there, unreaped.
+const sleeping = () => readdirSync("/proc").filter((e) => {
+  if (!/^\\d+$/.test(e) || e === String(plain.pid) || e === String(pty.pid)) return false;
   try { const st = readFileSync("/proc/" + e + "/stat", "utf8");
     return st.includes("(sleep)") && st.slice(st.lastIndexOf(")") + 2).split(" ")[1] === String(process.pid);
   } catch { return false; } });
+let mine = sleeping();
+for (let tries = 0; mine.length === 0 && tries < 200; tries += 1) {
+  await sleep(25);
+  mine = sleeping();
+}
 result.bounded = mine.map(hasLeaky);
 run.kill();
 process.stdout.write(JSON.stringify(result));

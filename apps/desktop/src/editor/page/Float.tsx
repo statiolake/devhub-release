@@ -51,6 +51,9 @@ import {
 } from "./floatParts";
 
 /** The class the focused float carries: the page's listeners let its events through. */
+/** The float's border, both sides of one axis (`.devhub-editor-float`). */
+const FLOAT_BORDER = 2;
+
 export const FLOAT_INPUT = "devhub-editor-float-input";
 
 /** What a float asks of the page. */
@@ -181,8 +184,30 @@ export function Float({
     const inner = content.current;
     if (inner === null) return;
     const measure = () => {
-      const width = Math.min(FLOAT_MAX_WIDTH, Math.ceil(inner.scrollWidth) + 2);
-      const height = Math.min(FLOAT_MAX_HEIGHT, Math.ceil(inner.scrollHeight));
+      // The float's own 1px border is outside the content on every side, so
+      // each size is the content's and two more. Short by those two on the
+      // height, the box scrolls by two pixels, its scrollbar takes width from
+      // the text, and a horizontal one follows: a hover cut off by both.
+      //
+      // And the width a scrollbar takes (a classic one, as on Linux and
+      // Windows, is inside the box and narrows the room the content has): a
+      // box sized to its content alone leaves the content a scrollbar's width
+      // too little, so it wraps narrower, so the next measure makes the box
+      // narrower again, and so on a few pixels a frame until the text breaks
+      // at every character and the box scrolls through thousands of pixels.
+      const box = el.current;
+      const bar =
+        box === null
+          ? 0
+          : Math.max(0, box.offsetWidth - box.clientWidth - FLOAT_BORDER);
+      const width = Math.min(
+        FLOAT_MAX_WIDTH,
+        Math.ceil(inner.scrollWidth) + FLOAT_BORDER + bar,
+      );
+      const height = Math.min(
+        FLOAT_MAX_HEIGHT,
+        Math.ceil(inner.scrollHeight) + FLOAT_BORDER,
+      );
       setSize((was) =>
         was?.width === width && was.height === height ? was : { width, height },
       );

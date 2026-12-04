@@ -159,6 +159,52 @@ describe("the usage-limits readout", () => {
 		});
 	});
 
+	it("counts an Agent's report as a read, by an Agent, only when it moves the readout", () => {
+		let clock = 1_000;
+		const limits = new UsageLimits(() => clock);
+		const listen = usageLimitsListener(
+			limits,
+			() => "claude",
+			() => undefined,
+		);
+		const report = (usedPercent: number) =>
+			listen("a" as AgentId, 1, {
+				type: "usage",
+				usage: {
+					inputTokens: undefined,
+					outputTokens: undefined,
+					cachedInputTokens: undefined,
+					contextTokens: undefined,
+					contextWindow: undefined,
+					costUsd: undefined,
+					rateLimits: [
+						{
+							window: "5-hour",
+							durationMinutes: 300,
+							usedPercent,
+							resetsAt: 9_000_000,
+						},
+					],
+				},
+			});
+		report(40);
+		expect(limits.wire().clis[0]!.read).toEqual({ at: 1_000, by: "agent" });
+		expect(limits.agentReadAt("claude")).toBe(1_000);
+		// The same limits again (a token count's usage event, a replay): not now.
+		clock = 5_000;
+		report(40);
+		report(30);
+		expect(limits.agentReadAt("claude")).toBe(1_000);
+		clock = 9_000;
+		report(41);
+		expect(limits.agentReadAt("claude")).toBe(9_000);
+		// The reader's read is the latest read, and leaves the Agents' time.
+		clock = 10_000;
+		limits.read("claude", "reader");
+		expect(limits.wire().clis[0]!.read).toEqual({ at: 10_000, by: "reader" });
+		expect(limits.agentReadAt("claude")).toBe(9_000);
+	});
+
 	it("takes resets a moment apart as one window, so a reset said with another fraction or in whole seconds never holds it", () => {
 		const limits = new UsageLimits();
 		const reset = Date.parse("2026-09-28T15:00:00Z");

@@ -1,6 +1,6 @@
 /**
  * The orchestrator's side never waits on its own background work
- * (`docs/orchestrator.md`, "No waiting on background work").
+ * (`docs/orchestrator.md`, "Waiting on background work").
  *
  * The router, a delivery's handler (a fork) and the
  * reviewer each run one pass and end it: a pass that started a background

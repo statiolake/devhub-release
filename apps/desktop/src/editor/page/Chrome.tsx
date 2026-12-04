@@ -52,11 +52,13 @@ export function Chrome({
   const current = frames.windows.find((frame) => frame.current);
   return (
     <>
-      <TabStrip
-        rect={frames.tabStrip}
-        tabs={chrome.tabs}
-        controller={controller}
-      />
+      {frames.tabStrip.height > 0 ? (
+        <TabStrip
+          rect={frames.tabStrip}
+          tabs={chrome.tabs}
+          controller={controller}
+        />
+      ) : null}
       {frames.windows.map((frame) => {
         const status = chrome.status.get(frame.window);
         return (
@@ -349,7 +351,9 @@ function StatusBar({
             </span>
           )}
           <span className="devhub-editor-statusbar-item devhub-editor-statusbar-name">
-            {status.name}
+            <span className="devhub-editor-statusbar-name-text">
+              {status.name}
+            </span>
             {status.modified ? (
               <span className="devhub-editor-statusbar-flag">Modified</span>
             ) : null}
@@ -416,7 +420,7 @@ function StatusBar({
             {status.servers === undefined ? null : (
               <span
                 className="devhub-editor-statusbar-servers"
-                data-warn={status.servers.failed ? "" : undefined}
+                data-tone={status.servers.tone}
               >
                 {status.servers.label}
               </span>

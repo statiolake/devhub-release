@@ -1,8 +1,9 @@
 /**
  * What DevHub tells every GUI Agent about naming files: write each file it
  * mentions as a Markdown link to the local path, so the person can click it
- * open in DevHub's editor (`docs/agent-gui.md`, "File paths open in the
- * editor").
+ * open in the レビュー tab beside the Agent, at that line, with its changes
+ * drawn in place (`docs/review.md`, "File links"; a file outside the
+ * Workspace opens in the editor).
  *
  * A bare word is linked only when it names one file, and `a.ts` in a
  * Workspace with three of them names whichever the Agent's directory finds
@@ -25,7 +26,7 @@
  * resumed session is told too.
  */
 export const FILE_LINK_INSTRUCTIONS = [
-	"File links: this conversation is shown in DevHub, which opens Markdown links to local files in the editor.",
+	"File links: this conversation is shown in DevHub, which opens a Markdown link to a local file in its Review tab beside you, the file with its changes drawn in place, at that line (one outside your workspace opens in the editor).",
 	"Whenever you mention a file, write it as a Markdown link whose target is its local path relative to your working directory (absolute only for files outside it),",
 	"with the line as #L42 or a range as #L42-L50, e.g. [src/app.ts:42](src/app.ts#L42) or [README.md](README.md).",
 	"Put a target that contains spaces in angle brackets: [my file.ts](<docs/my file.ts#L3>).",

@@ -1,7 +1,6 @@
 import { OFF_LINKED_INTERVAL_MS } from "./mode.js";
 import { describe, expect, it } from "vitest";
 import {
-	blockedByMutation,
 	GitHubItemSource,
 	githubQuery,
 	ITEMS_PER_PAGE,
@@ -229,6 +228,8 @@ function world(
 		projects?: string[];
 		linked?: string[];
 		random?: () => number;
+		/** The blind waits armed on the pace, by their base: none when absent. */
+		paced?: number[];
 	} = {},
 ) {
 	const asked: { query: string; variables: Record<string, unknown> }[] = [];
@@ -263,6 +264,22 @@ function world(
 		},
 		now: () => clock.now,
 		random: options.random ?? (() => 0),
+		...(options.paced === undefined
+			? {}
+			: {
+					pace: {
+						after: (ms: number, run: () => void) => {
+							options.paced?.push(ms);
+							const timer = { ms, run };
+							pending = timer;
+							return {
+								cancel: () => {
+									if (pending === timer) pending = undefined;
+								},
+							};
+						},
+					},
+				}),
 	});
 	source.follow(true);
 	return {
@@ -309,10 +326,8 @@ describe("the GitHub items", () => {
 		expect(query).toContain(
 			'projectV2(number:$n0){ title field(name:"Status"){ ... on ProjectV2SingleSelectField{ options{ id name } } } }',
 		);
-		// An item's lane, with its option's id (a quiet lane matches by it).
-		expect(query).toContain(
-			"ProjectV2ItemFieldSingleSelectValue{ name optionId }",
-		);
+		// An item's lane, by its name (workflows match lanes by name).
+		expect(query).toContain("ProjectV2ItemFieldSingleSelectValue{ name }");
 		expect(query).not.toMatch(/projectV2\(number:\$n0\)\{ title\s+items/u);
 		expect(query).toContain("l0: resource(url:$u0)");
 		expect(query).toContain("pulls: nodes(ids:$pulls)");
@@ -419,29 +434,22 @@ describe("the GitHub items", () => {
 		expect(run.delays.at(-1)).toBe(90_000);
 	});
 
-	it("gives an Issue the pull request that closes it", async () => {
+	it("does not fetch PR details through an Issue's closing references", async () => {
 		const run = world({
 			assigned: [
 				{
 					kind: "Issue",
 					id: "I1",
 					number: 1,
-					linked: [
-						{ id: "P1", number: 10, state: "CLOSED" },
-						{ id: "P2", number: 11 },
-					],
+					linked: [{ id: "P2", number: 11 }],
 				},
 			],
-			details: { P2: { decision: "APPROVED", checks: "SUCCESS" } },
 		});
 		await run.next();
 		await run.next();
-		expect(run.asked[1]?.variables).toMatchObject({ pulls: ["P2"] });
-		expect(run.source.items()?.[0]?.pull).toMatchObject({
-			number: 11,
-			review: "approved",
-			checks: "passing",
-		});
+		expect(run.asked.flatMap((one) => one.variables["pulls"] ?? [])).toEqual(
+			[],
+		);
 	});
 
 	it("reads a linked item the search did not give by URL: a closed one is closed, an unassigned one unassigned", async () => {
@@ -613,6 +621,19 @@ describe("the GitHub items", () => {
 		run.source.follow(false);
 		expect(run.source.items()).toBeUndefined();
 		expect(run.source.state().mode).toBe("idle");
+	});
+
+	it("waits for its next pass on the pace (stretched while nobody looks); its first is at once", async () => {
+		const paced: number[] = [];
+		const run = world(
+			{ assigned: [{ kind: "Issue", id: "I1", number: 1, boards: [] }] },
+			{ paced },
+		);
+		expect(run.delays).toEqual([0]);
+		expect(paced).toEqual([]);
+		await run.next();
+		expect(run.delays).toEqual([0]);
+		expect(paced).toEqual([90_000]);
 	});
 
 	it("asks nothing while suspended, and polls once on resume", async () => {
@@ -892,16 +913,6 @@ describe("an Issue's blocked-by, read and written", () => {
 			})?.blockedBy,
 		).toBeUndefined();
 		expect(parseItem(one)?.blockedBy).toBeUndefined();
-		expect(
-			blockedByMutation([
-				{ kind: "add", issueId: "I1", blockingIssueId: "I2" },
-				{ kind: "remove", issueId: "I1", blockingIssueId: "I3" },
-			]),
-		).toEqual({
-			query:
-				"mutation($i0: ID!, $b0: ID!, $i1: ID!, $b1: ID!){ w0: addBlockedBy(input:{issueId:$i0, blockingIssueId:$b0}){ clientMutationId } w1: removeBlockedBy(input:{issueId:$i1, blockingIssueId:$b1}){ clientMutationId } }",
-			variables: { i0: "I1", b0: "I2", i1: "I1", b1: "I3" },
-		});
 	});
 });
 
@@ -955,6 +966,24 @@ describe("the GitHub items, never silently unread", () => {
 			"not_planned",
 		);
 		expect(parseItem(one)?.stateReason).toBeUndefined();
+	});
+
+	it("knows an item's relations not in full when its Development events were cut off at the start", () => {
+		expect(githubQuery({ search: { after: null } }).query).toContain(
+			"pageInfo{ hasPreviousPage }",
+		);
+		const pr = node({ kind: "PullRequest", id: "P1", number: 1 }) as Record<
+			string,
+			unknown
+		>;
+		expect(parseItem(pr)?.linksUnknown).toBeUndefined();
+		const timeline = pr["timelineItems"] as Record<string, unknown>;
+		expect(
+			parseItem({
+				...pr,
+				timelineItems: { ...timeline, pageInfo: { hasPreviousPage: true } },
+			})?.linksUnknown,
+		).toMatch(/timelineItems cut short/u);
 	});
 
 	it("tells an item on no Project from one whose Projects were not all given, in the same answer", () => {
@@ -1259,10 +1288,9 @@ describe("reading every capped list fairly (no starvation)", () => {
 	it("gives the pull requests' details the same fairness", async () => {
 		const count = MAX_WATCHED_PULLS + 30;
 		const assigned: Node[] = Array.from({ length: count }, (_, index) => ({
-			kind: "Issue",
-			id: `I${String(index)}`,
-			number: index + 1,
-			linked: [{ id: `P${String(index)}`, number: 1000 + index }],
+			kind: "PullRequest",
+			id: `P${String(index)}`,
+			number: 1000 + index,
 		}));
 		const run = world({ assigned, remaining: 2000 }, { random: seeded(5) });
 		const read = new Set<string>();
@@ -1329,8 +1357,8 @@ describe("reading every capped list fairly (no starvation)", () => {
 });
 
 describe("reading one card on demand (readNow)", () => {
-	it("refreshes associated PR observations before publishing a workflow Issue", async () => {
-		const card = url(500, "issues");
+	it("refreshes workflow observations when reading a PR directly", async () => {
+		const card = url(1, "pull");
 		const requests: string[] = [];
 		const source = new GitHubItemSource({
 			settings: () => ({
@@ -1380,10 +1408,9 @@ describe("reading one card on demand (readNow)", () => {
 					data: {
 						viewer,
 						l0: node({
-							kind: "Issue",
-							id: "I500",
-							number: 500,
-							linked: [{ id: "PR1", number: 1 }],
+							kind: "PullRequest",
+							id: "PR1",
+							number: 1,
 						}),
 					},
 				};
@@ -1502,20 +1529,9 @@ describe("readNow, whatever the polling does", () => {
 
 describe("Project workflow placement", () => {
 	const card = url(123, "issues");
-	const snapshot = {
+	const snapshot = (typename = "Organization") => ({
 		viewer: { id: "alice-id", login: "alice" },
-		owner: {
-			projectV2: {
-				id: "board-id",
-				field: {
-					id: "field-id",
-					options: [
-						{ id: "red", name: "Unmatched" },
-						{ id: "blue", name: "Queue" },
-					],
-				},
-			},
-		},
+		owner: { __typename: typename, projectV2: { id: "board-id" } },
 		issue: {
 			id: "issue-id",
 			state: "OPEN",
@@ -1525,52 +1541,170 @@ describe("Project workflow placement", () => {
 				nodes: [
 					{
 						id: "card-id",
+						fullDatabaseId: "9001",
 						project: { id: "board-id" },
 						status: { name: "Unmatched", optionId: "red" },
 					},
 				],
 			},
 		},
-	};
+	});
+	const fields = [
+		{ id: 11, name: "Title", data_type: "title" },
+		{
+			id: 42,
+			name: "Status",
+			data_type: "single_select",
+			options: [
+				{ id: "red", name: { raw: "Unmatched", html: "Unmatched" } },
+				{ id: "blue", name: { raw: "Queue", html: "Queue" } },
+			],
+		},
+	];
 	const restore = {
 		kind: "restore",
 		expected: { lane: "Unmatched", assignees: ["bob"] },
 		start: { lane: "Queue", assignees: ["alice"] },
 	} as const;
+	/** A REST that answers the fields, and each write as GitHub would. */
+	function rest(
+		options: { readonly ignore?: string; readonly patched?: string } = {},
+	) {
+		const written: { method: string; path: string; body?: unknown }[] = [];
+		let assignees = ["bob"];
+		return {
+			written,
+			get: (path: string) =>
+				Promise.resolve({
+					body: path.includes("/fields") ? fields : {},
+					changed: true,
+					known: false,
+					stamp: "s",
+				}),
+			write: (method: string, path: string, _token: string, body?: unknown) => {
+				written.push({ method, path, ...(body === undefined ? {} : { body }) });
+				if (path.endsWith("/assignees")) {
+					const names = (body as { assignees: string[] }).assignees.filter(
+						(one) => one !== options.ignore,
+					);
+					assignees =
+						method === "POST"
+							? [...assignees, ...names]
+							: assignees.filter((one) => !names.includes(one));
+					return Promise.resolve({
+						assignees: assignees.map((login) => ({ login })),
+					});
+				}
+				if (method === "POST") return Promise.resolve({ id: 777 });
+				return Promise.resolve({ node_id: options.patched ?? "card-id" });
+			},
+		};
+	}
 
-	it("restores the observed lane and the original assignees via targeted writes", async () => {
-		const writes: unknown[] = [];
+	it("restores the observed lane and the original assignees with REST writes", async () => {
+		const queries: string[] = [];
+		const github = rest();
 		const source = new GitHubItemSource({
 			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
 			token: async () => ({ token: "fake" }),
-			post: async ({ query, variables }) => {
-				if (query.startsWith("query")) return { data: snapshot };
-				writes.push(variables);
-				return { data: {} };
+			post: async ({ query }) => {
+				queries.push(query);
+				return { data: snapshot() };
 			},
+			rest: github,
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await source.changeWorkflowPlacement(card, "acme/7", restore);
-		expect(writes).toEqual([
+		// One GraphQL read to verify; every write is REST's.
+		expect(queries).toHaveLength(1);
+		expect(queries[0]).toMatch(/^query/u);
+		expect(github.written).toEqual([
 			{
-				project: "board-id",
-				item: "card-id",
-				field: "field-id",
-				option: "blue",
+				method: "PATCH",
+				path: "/orgs/acme/projectsV2/7/items/9001",
+				body: { fields: [{ id: 42, value: "blue" }] },
 			},
-			{ issue: "issue-id", ids: ["alice-id"] },
-			{ issue: "issue-id", ids: ["bob-id"] },
+			{
+				method: "POST",
+				path: "/repos/acme/app/issues/123/assignees",
+				body: { assignees: ["alice"] },
+			},
+			{
+				method: "DELETE",
+				path: "/repos/acme/app/issues/123/assignees",
+				body: { assignees: ["bob"] },
+			},
 		]);
 	});
 
+	it("adds the Issue to a user's Project by its repository and number, then sets the lane", async () => {
+		const github = rest();
+		const outside = snapshot("User");
+		outside.issue.projectItems.nodes = [];
+		outside.issue.assignees = { totalCount: 0, nodes: [] };
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async () => ({ data: outside }),
+			rest: github,
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await source.changeWorkflowPlacement(card, "acme/7", {
+			kind: "entry",
+			entry: { lane: "Queue" },
+			expected: { lane: null, assignees: [] },
+			onProject: false,
+		});
+		expect(github.written).toEqual([
+			{
+				method: "POST",
+				path: "/users/acme/projectsV2/7/items",
+				body: { type: "Issue", owner: "acme", repo: "app", number: 123 },
+			},
+			{
+				method: "PATCH",
+				path: "/users/acme/projectsV2/7/items/777",
+				body: { fields: [{ id: 42, value: "blue" }] },
+			},
+		]);
+	});
+
+	it("refuses when REST's item is not the one GraphQL named", async () => {
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async () => ({ data: snapshot() }),
+			rest: rest({ patched: "another-card" }),
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await expect(
+			source.changeWorkflowPlacement(card, "acme/7", restore),
+		).rejects.toThrow(/not the Issue's card-id/u);
+	});
+
+	it("refuses when GitHub silently leaves out an assignee", async () => {
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async () => ({ data: snapshot() }),
+			rest: rest({ ignore: "alice" }),
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		await expect(
+			source.changeWorkflowPlacement(card, "acme/7", restore),
+		).rejects.toThrow(/did not assign alice/u);
+	});
+
 	it("refuses placement writes if another actor already changed the Issue", async () => {
+		const github = rest();
 		const source = new GitHubItemSource({
 			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
 			token: async () => ({ token: "fake" }),
 			post: async ({ query }) => {
 				expect(query).toMatch(/^query/u);
-				return { data: snapshot };
+				return { data: snapshot() };
 			},
+			rest: github,
 			setTimer: () => ({ cancel: () => undefined }),
 		});
 		await expect(
@@ -1579,5 +1713,6 @@ describe("Project workflow placement", () => {
 				expected: { lane: "Some other lane", assignees: ["bob"] },
 			}),
 		).rejects.toThrow(/placement changed/u);
+		expect(github.written).toEqual([]);
 	});
 });

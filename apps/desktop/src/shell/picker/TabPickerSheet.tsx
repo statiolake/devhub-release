@@ -17,6 +17,7 @@ import { useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import { usePicker } from "./PickerContext";
 import { sidebarOrder, sidebarWorkspaces } from "../../ipc/appShell";
+import { displayKeys } from "../../model/keyNotation";
 
 const EMPTY: readonly never[] = [];
 
@@ -74,7 +75,7 @@ export function TabPickerSheet({ onDismiss }: TabPickerSheetProps) {
       question="Which workspace or agent do you want to look at?"
       items={items}
       emptyNoMatch="Nothing here matches that."
-      note="⌥↩ opens an agent beside its editor."
+      note={`${displayKeys("⌥↩")} opens an agent beside its editor.`}
       onChoose={({ id, split }) => {
         const [kind, value] = id.split(":");
         if (kind === "agent") {

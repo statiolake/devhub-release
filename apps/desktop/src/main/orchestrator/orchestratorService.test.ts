@@ -1,8 +1,14 @@
 import { SAVING_FORK_CAP } from "./mode.js";
 import type { BlockedByWrite, LinkedBacklog } from "./githubItems.js";
-import { FORK_CAP, routerSummaryMessage, summaryLine } from "./forks.js";
+import {
+	FORK_CAP,
+	FORK_TURN_WAIT_MS,
+	type ForkTurn,
+	routerSummaryMessage,
+	summaryLine,
+} from "./forks.js";
 import { DecisionLog } from "./decisions.js";
-import { ANSWER_SPREAD } from "./events.js";
+import { ANSWER_SPREAD, answerAbout } from "./events.js";
 import { directEnterMessage, directLeaveMessage } from "./workerMessages.js";
 import { describe, expect, it } from "vitest";
 import type {
@@ -16,15 +22,16 @@ import {
 	type OrchestratorConfig,
 } from "../../model/orchestratorSettings.js";
 import { TASKS_FILE, TaskStore } from "./taskStore.js";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventLine } from "./events.js";
+import { keepPictures, pictureFolder } from "./personPictures.js";
 
 /**
  * What the lane lists were, as acme/7's workflow (the board these tests'
  * items are on): a blocked lane is a `waiting` state, a quiet one `paused`,
- * any other lane `active` (docs/orchestrator.md, "From the lane lists").
+ * any other lane `active` (docs/orchestrator.md, "Workflows").
  */
 const laneWorkflows = (
 	blocked: readonly string[],
@@ -51,7 +58,7 @@ const laneWorkflows = (
 	],
 });
 import { taskRef } from "../../model/plan.js";
-import type { QueuedStart } from "../../model/tasks.js";
+import type { StartCommand, Task } from "../../model/tasks.js";
 import type { GateCondition } from "../../model/gateConditions.js";
 import type { InvariantAgent, ItemFacts, PullFacts } from "./invariant.js";
 import { DEFAULT_DEADLINE_MS, tasksFromJson } from "../../model/tasks.js";
@@ -59,18 +66,32 @@ import {
 	escalationState,
 	isOpen,
 	isPending,
+	kindKey,
 	latestAgentOf,
+	YES_REPLY,
 } from "../../model/escalations.js";
 import {
-	ADMIT_GRACE_MS,
-	SCREENING_TRIES,
-	DIRECT_DONE,
 	LISTED_WITHOUT_NARROWING,
 	OrchestratorService,
 	escalationWire,
+	orderInversions,
 	type LiveAgent,
 } from "./orchestratorService.js";
 import { WAIT_CHECK_MS } from "./waitWatch.js";
+import { HANDOVER_MS } from "./runBackground.js";
+
+/**
+ * How the board files a task, from its state (`taskStateOf`): 回答待ち and
+ * 待機 by name, the rest in progress.
+ */
+function filed(service: OrchestratorService, id: number): string {
+	const kind = service.taskStates().get(id)?.kind;
+	return kind === "answer" || kind === "waiting"
+		? kind
+		: kind === undefined || kind === "done"
+			? "done"
+			: "in_progress";
+}
 
 /** The controlling Issue a task links beside its pull requests. */
 const ISSUE1 = "https://github.com/acme/app/issues/1";
@@ -80,6 +101,31 @@ const WORKER = "a1b2c3d4-0000-4000-8000-000000000000";
 const OTHER = "e5f6a7b8-0000-4000-8000-000000000000";
 const ISSUE_URL = "https://github.com/acme/app/issues/123";
 const tick = () => new Promise((done) => setTimeout(done, 0));
+
+/**
+ * Task `id` closed in the store itself: setup for a test about what follows
+ * a completion (the plan, the loop), not about the evaluator.
+ */
+function closeInStore(
+	run: { readonly store: TaskStore; readonly service: OrchestratorService },
+	id: number,
+	note = "済み",
+): void {
+	run.store.complete(id, note, Date.now());
+	run.service.observe();
+}
+
+/**
+ * Task `task` with its pull requests `pulls`: what DevHub attaches when it
+ * reads them related to its Issue (`TaskStore.syncPulls`).
+ */
+function withPulls(
+	run: { readonly store: TaskStore },
+	task: Task,
+	pulls: readonly string[],
+): Task {
+	return run.store.syncPulls(task.id, pulls, task.updatedAt);
+}
 
 /**
  * A service, its live agents (idle),
@@ -131,8 +177,12 @@ function world(
 		blockingLanes?: string[];
 		/** Lanes of acme/7 read as a `paused` workflow state; absent: none. */
 		quietLanes?: string[];
-		/** Carries out a queued start (`startQueued`); absent: none. */
-		startQueued?: (task: number, start: QueuedStart) => Promise<string>;
+		/** Reads branch heads in a task's folder (`branchHeads`); absent: none. */
+		branchHeads?: ConstructorParameters<
+			typeof OrchestratorService
+		>[0]["branchHeads"];
+		/** Carries out a start `run_background` accepted (`runStart`); absent: none. */
+		runStart?: (task: number, start: StartCommand) => Promise<string>;
 		/** `[orchestrator] events`; absent: every type. */
 		events?: string[];
 		/** Fork handlers (`fork_deliveries` on); absent: the router takes every delivery. */
@@ -157,10 +207,20 @@ function world(
 		summarize?: (prompt: string) => Promise<string>;
 		/** What a member is doing (`activity`); absent: not read. */
 		activity?: (agentId: string) => string | undefined;
+		/** A waiting member's turn interrupted and its work stopped (`stopWaiting`). */
+		stopWaiting?: (
+			agentId: string,
+			turn: boolean,
+		) => Promise<readonly string[]>;
 		workflows?: OrchestratorConfig["github"]["workflows"];
 		changeWorkflowPlacement?: ConstructorParameters<
 			typeof OrchestratorService
 		>[0]["changeWorkflowPlacement"];
+		/**
+		 * When a send to `agent` is taken (`deliver`'s promise, as the
+		 * agents' round settles it); absent: at once.
+		 */
+		taken?: (agent: string) => Promise<boolean> | undefined;
 	} = {},
 ) {
 	/** The wait commands run, each until the test settles it. */
@@ -175,8 +235,11 @@ function world(
 	const clock = { now: options.start ?? 1_000_000 };
 	const sent: string[] = [];
 	const logs: string[] = [];
-	/** Each message with who it went to. */
-	const to: { agent: string; text: string }[] = [];
+	/** Each message with who it went to (and the person's pictures with it). */
+	const to: { agent: string; text: string; pictures?: readonly string[] }[] =
+		[];
+	/** Where the person's pictures are kept (`keepPictures`). */
+	const devhubRoot = mkdtempSync(join(tmpdir(), "devhub-pictures-"));
 	const read: [string, number][] = [];
 	const agents: LiveAgent[] = [ORCH, WORKER, OTHER].map((id) => ({
 		id,
@@ -251,10 +314,19 @@ function world(
 			? {}
 			: { relatedEscalations: options.related }),
 		...(options.forks === undefined ? {} : { forks: options.forks }),
-		deliver: (agent, text) => {
-			to.push({ agent, text });
+		deliver: (agent, text, pictures) => {
+			to.push({
+				agent,
+				text,
+				...(pictures === undefined || pictures.length === 0
+					? {}
+					: { pictures }),
+			});
 			sent.push(text);
+			return options.taken?.(agent);
 		},
+		keepPictures: (subject, prefix, pictures) =>
+			keepPictures(pictureFolder(devhubRoot, subject), prefix, pictures),
 		...(options.decisions === undefined
 			? {}
 			: { decisions: options.decisions }),
@@ -268,6 +340,9 @@ function world(
 			? {}
 			: { summarize: options.summarize }),
 		...(options.activity === undefined ? {} : { activity: options.activity }),
+		...(options.stopWaiting === undefined
+			? {}
+			: { stopWaiting: options.stopWaiting }),
 		...(options.changeWorkflowPlacement === undefined
 			? {}
 			: { changeWorkflowPlacement: options.changeWorkflowPlacement }),
@@ -356,30 +431,26 @@ function world(
 		...(options.finishTaskWork === undefined
 			? {}
 			: { finishTaskWork: options.finishTaskWork }),
-		...(options.startQueued === undefined
+		...(options.runStart === undefined ? {} : { runStart: options.runStart }),
+		...(options.branchHeads === undefined
 			? {}
-			: { startQueued: options.startQueued }),
+			: { branchHeads: options.branchHeads }),
 		// On, as the tests below were written; a launch starts off.
 		mode: "full",
 	});
 	if (options.strictContact !== true) {
 		const raise = service.raise.bind(service);
-		service.raise = (request, raiseOptions) => {
+		service.raise = (request) => {
 			const latest = latestAgentOf(store.task(request.taskId)?.agents ?? []);
-			return raise(
-				{
-					...request,
-					...(request.agentId === undefined && latest !== undefined
-						? { agentId: latest }
-						: {}),
-				},
-				raiseOptions,
-			);
+			return raise({
+				...request,
+				...(request.agentId === undefined && latest !== undefined
+					? { agentId: latest }
+					: {}),
+			});
 		};
 	}
-	// The items are read from the first reading after the test's own setup:
-	// an item of the population no task covers gets a task made for it
-	// (`#adoptItems`), and the tests make theirs first.
+	// Let each test set up its tasks before the first GitHub observation.
 	invariant.items = undefined;
 	service.assign(ORCH);
 	service.observe();
@@ -433,6 +504,7 @@ function world(
 		commands,
 		pending,
 		logs,
+		devhubRoot,
 	};
 }
 
@@ -448,64 +520,347 @@ function issue(overrides: Partial<ItemFacts> = {}): ItemFacts {
 }
 
 describe("observed Project workflows", () => {
-	it("admits an approval-gated state only after the review button is selected", async () => {
-		const card = issue({
-			projects: [{ project: "acme/7", lane: "Preparation" }],
-		});
+	it("uses PR state only after its URL is linked to the workflow task", () => {
+		const url = "https://github.com/acme/app/pull/5";
+		const pull: PullFacts = {
+			number: 5,
+			url,
+			state: "draft",
+			review: "none",
+			checks: "pending",
+			unresolved: 0,
+		};
 		const run = world({
-			items: [card],
+			items: [
+				issue({ pull, related: [url] }),
+				{
+					item: { repo: "acme/app", number: 5, url },
+					kind: "pr",
+					state: "open",
+					assignedToMe: false,
+					projects: [],
+					pull,
+				},
+			],
+			workflows: {
+				"acme/7": [
+					{
+						name: "implement",
+						work: "active",
+						when: [{ fact: "pull.exists", equals: false }],
+					},
+					{
+						name: "draft",
+						work: "active",
+						when: [{ fact: "pull.state", equals: "draft" }],
+					},
+				],
+			},
+		});
+		const task = run.service.newTask({ title: "Work", issue: ISSUE_URL });
+		const workflow = () =>
+			run.service.taskWire(run.service.task(task.id)!).workflow;
+		run.service.observe();
+		expect(workflow()).toMatchObject({ status: "matched", name: "implement" });
+		withPulls(run, run.service.task(task.id)!, [url]);
+		expect(workflow()).toMatchObject({ status: "matched", name: "draft" });
+	});
+
+	/** A workflow whose "publish" state needs the proceed of "deliverable", with a PR. */
+	const approvalWorld = (head = "abc1234") => {
+		const url = "https://github.com/acme/app/pull/5";
+		const pull = (sha: string): PullFacts => ({
+			number: 5,
+			url,
+			state: "open",
+			review: "none",
+			checks: "passing",
+			unresolved: 0,
+			head: sha,
+		});
+		const items = (lane: string, sha: string): ItemFacts[] => [
+			issue({ projects: [{ project: "acme/7", lane }], related: [url] }),
+			{
+				item: { repo: "acme/app", number: 5, url },
+				kind: "pr",
+				state: "open",
+				assignedToMe: true,
+				projects: [],
+				pull: pull(sha),
+			},
+		];
+		const run = world({
+			items: items("Preparation", head),
 			workflows: {
 				"acme/7": [
 					{
 						name: "prepare",
 						work: "active",
+						primary_entry_point: true,
+						entry: { lane: "Preparation" },
 						when: [{ fact: "issue.lane", equals: "Preparation" }],
 					},
 					{
 						name: "publish",
 						work: "active",
+						approval: "deliverable",
 						entry: { lane: "Publishing" },
-						when: [
-							{ fact: "issue.lane", equals: "Publishing" },
-							{ fact: "report.accepted", equals: true },
-						],
+						when: [{ fact: "issue.lane", equals: "Publishing" }],
+					},
+					{
+						name: "blocked",
+						work: "active",
+						when: [{ fact: "issue.lane", equals: "Blocked" }],
 					},
 				],
 			},
 			changeWorkflowPlacement: async () => {
-				run.invariant.items = [
-					{
-						...card,
-						projects: [{ project: "acme/7", lane: "Publishing" }],
-					},
-				];
+				run.invariant.items = items("Publishing", head);
 			},
 		});
-		const task = run.service.newTask({ title: "Work", links: [ISSUE_URL] });
+		const task = withPulls(
+			run,
+			run.service.newTask({
+				title: "Work",
+				issue: ISSUE_URL,
+			}),
+			[url],
+		);
+		run.service.bindTask(task.id, [WORKER]);
 		run.service.observe();
+		const ask = (step?: string) =>
+			run.service.raise({
+				origin: "member",
+				kind: "proceed",
+				...(step === undefined ? {} : { step }),
+				taskId: task.id,
+				title: "公開に進んでよいか",
+				markdown: REVIEW_BODY,
+				agentId: WORKER,
+				screeningBy: WORKER,
+			});
+		const release = (id: number) =>
+			run.service.screen(id, {
+				verdict: "release",
+				by: "leader-1",
+				reason: "成果物の公開",
+			});
+		const moveHead = (sha: string, lane = "Preparation") => {
+			head = sha;
+			run.invariant.items = items(lane, sha);
+			run.service.observe();
+		};
+		const workflow = () =>
+			run.service.taskWire(run.service.task(task.id)!).workflow;
+		return { run, task, ask, release, moveHead, url, workflow };
+	};
+
+	it("a state with approval = <step> is entered only with the person's すすめてよい on a proceed for that step; DevHub recorded the PR head at release", async () => {
+		const { run, task, ask, release, workflow } = approvalWorld();
 		await expect(run.service.enterWorkflow(task.id, "publish")).rejects.toThrow(
-			/eligible entry point/u,
+			/needs the person's proceed to the step "deliverable"/u,
 		);
-		const report = run.service.raise({
-			taskId: task.id,
-			title: "レビューに出してよいか",
-			markdown: BODY,
-			recommendation: REC,
-			options: ["完了", "直してほしい"],
-			review: true,
+		// Its step is a state's approval, never a state's name; the only one
+		// may be left out.
+		expect(() => ask("prepare")).toThrow(
+			/--step "prepare" is not a step of %1's workflow \(deliverable\)/u,
+		);
+		const report = ask();
+		const released = release(report.id);
+		expect(released).toMatchObject({
+			kind: "proceed",
+			step: "deliverable",
+			workflowState: "prepare",
+			question: { options: ["すすめてよい", "直してほしい"] },
+			premise: {
+				branches: { "https://github.com/acme/app/pull/5": "abc1234" },
+			},
 		});
-		await expect(run.service.answer(report.id, "完了")).rejects.toThrow(
-			/ボタン/u,
-		);
-		expect(run.service.escalation(report.id)).toBeDefined();
+		// On the board: only the person answers it.
 		await expect(
-			run.service.answer(report.id, "完了", "別の選択肢"),
-		).rejects.toThrow(/quick reply/u);
-		await run.service.answer(report.id, "完了\n\n確認済み", "完了");
-		expect(run.service.task(task.id)?.lastReview?.approvedByButton).toBe(true);
+			run.service.answerFor(report.id, "すすめてよい", {
+				agentId: ORCH,
+				reason: "x",
+			}),
+		).rejects.toThrow(/on the person's board: only they answer it/u);
+		await run.service.answer(report.id, "すすめてよい", "すすめてよい");
+		expect(run.service.task(task.id)?.approvals).toMatchObject({
+			deliverable: { escalation: report.id, head: "abc1234" },
+		});
+		// The answer still goes to the leader.
+		expect(
+			run.sent.some((text) => text.startsWith(`!${String(report.id)} `)),
+		).toBe(true);
 		await expect(run.service.enterWorkflow(task.id, "publish")).resolves.toBe(
 			"publish",
 		);
+		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+	});
+
+	it("すすめてよい pressed with words written: the step is recorded, and the leader gets the option with the words as its supplement", async () => {
+		const { run, task, ask, release } = approvalWorld();
+		const report = ask();
+		release(report.id);
+		await run.service.answer(
+			report.id,
+			"ただし公開は午後にする",
+			"すすめてよい",
+		);
+		expect(run.service.task(task.id)?.approvals).toMatchObject({
+			deliverable: { escalation: report.id },
+		});
+		const line = run.sent.find((text) =>
+			text.startsWith(`!${String(report.id)} `),
+		)!;
+		expect(line).toContain("選択肢「すすめてよい」");
+		expect(line).toContain("補足「ただし公開は午後にする」");
+	});
+
+	it("no approval closes a task: すすめてよい, the move it lets, and every other answer leave it open; only 完了 on its done does", async () => {
+		const { run, task, ask, release, moveHead } = approvalWorld();
+		const report = ask();
+		release(report.id);
+		await run.service.answer(report.id, "すすめてよい", "すすめてよい");
+		moveHead("abc1234", "Publishing");
+		run.later(61_000);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(run.service.task(task.id)?.done).toBeUndefined();
+		// A yes to anything else: open still.
+		const other = run.service.raise({
+			origin: "leader",
+			kind: "blocked_by_mechanism",
+			recommendation: REC,
+			taskId: task.id,
+			title: "トークン",
+			markdown: BODY,
+		});
+		await run.service.answer(other.id, YES_REPLY, YES_REPLY);
+		run.later(61_000);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(run.service.task(task.id)?.done).toBeUndefined();
+	});
+
+	it("withdraws a member's escalation when its task's workflow state is no longer the one it was raised in, saying the move", () => {
+		const { run, ask, moveHead } = approvalWorld();
+		const report = ask();
+		expect(report.workflowState).toBe("prepare");
+		moveHead("abc1234", "Blocked");
+		const withdrawn = run.service.escalation(report.id)!;
+		expect(escalationState(withdrawn)).toBe("withdrawn");
+		expect(withdrawn.withdrawn?.note).toBe(
+			"工程が変わったので取り下げ (「prepare」→「blocked」)",
+		);
+	});
+
+	it("the gate is on entering: staying is never gated (a new head included), leaving consumes the proceed", async () => {
+		const { run, task, ask, release, moveHead, workflow } = approvalWorld();
+		const report = ask();
+		release(report.id);
+		await run.service.answer(report.id, "すすめてよい", "すすめてよい");
+		moveHead("abc1234", "Publishing");
+		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+		expect(run.service.task(task.id)?.approvals?.["deliverable"]).toMatchObject(
+			{ entered: true },
+		);
+		// A new head while there: it stays.
+		moveHead("def5678", "Publishing");
+		expect(workflow()).toMatchObject({ status: "matched", name: "publish" });
+		// Leaving every state of the step consumes it: back needs a new one.
+		moveHead("def5678", "Blocked");
+		expect(workflow()).toMatchObject({ status: "matched", name: "blocked" });
+		expect(run.service.task(task.id)?.approvals).toBeUndefined();
+		moveHead("def5678", "Publishing");
+		expect(workflow()).toMatchObject({ status: "unmatched" });
+	});
+
+	it("直してほしい, words, or a head moved since the release record nothing: the answer goes to the leader", async () => {
+		for (const answer of ["redo", "words", "moved"] as const) {
+			const { run, task, ask, release, moveHead } = approvalWorld();
+			const report = ask();
+			release(report.id);
+			if (answer === "moved") moveHead("def5678");
+			if (answer === "redo")
+				await run.service.answer(report.id, "直してほしい", "直してほしい");
+			else if (answer === "words")
+				await run.service.answer(report.id, "すすめてよい、ただし後で");
+			else await run.service.answer(report.id, "すすめてよい", "すすめてよい");
+			expect({
+				answer,
+				approvals: run.service.task(task.id)?.approvals,
+			}).toEqual({ answer, approvals: undefined });
+			const given = run.sent.find((text) =>
+				text.startsWith(`!${String(report.id)} `),
+			);
+			expect({ answer, given: given !== undefined }).toEqual({
+				answer,
+				given: true,
+			});
+			if (answer === "moved")
+				expect(given).toContain(
+					"PR https://github.com/acme/app/pull/5 の head が動いた",
+				);
+			await expect(
+				run.service.enterWorkflow(task.id, "publish"),
+			).rejects.toThrow(/needs the person's proceed/u);
+		}
+	});
+
+	it("a proceed is refused at release without evidence; with no gated state it names no step", () => {
+		const { run } = approvalWorld();
+		const bare = run.service.raise({
+			origin: "member",
+			kind: "proceed",
+			taskId: 1,
+			title: "公開に進んでよいか",
+			markdown: BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+		expect(() =>
+			run.service.screen(bare.id, {
+				verdict: "release",
+				by: "leader-1",
+				reason: "成果物の公開",
+			}),
+		).toThrow(/evidence/u);
+		const plain = world({
+			items: [issue({ state: "closed" })],
+			workflows: {
+				"acme/7": [
+					{
+						name: "done",
+						work: "complete",
+						when: [{ fact: "issue.state", equals: "closed" }],
+					},
+				],
+			},
+		});
+		const other = plain.service.newTask({ title: "Work", issue: ISSUE_URL });
+		plain.service.bindTask(other.id, [WORKER]);
+		plain.service.observe();
+		expect(() =>
+			plain.service.raise({
+				origin: "member",
+				kind: "proceed",
+				step: "deliverable",
+				taskId: other.id,
+				title: "公開に進んでよいか",
+				markdown: REVIEW_BODY,
+				agentId: WORKER,
+				screeningBy: WORKER,
+			}),
+		).toThrow(/has no gated state/u);
+		// Without --step it stands: a proceed before what cannot be undone.
+		const asked = plain.service.raise({
+			origin: "member",
+			kind: "proceed",
+			taskId: other.id,
+			title: "公開に進んでよいか",
+			markdown: REVIEW_BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+		expect(plain.service.escalation(asked.id)).not.toHaveProperty("step");
 	});
 
 	const workflows: OrchestratorConfig["github"]["workflows"] = {
@@ -540,7 +895,7 @@ describe("observed Project workflows", () => {
 				reads.push(url);
 			},
 		});
-		const task = run.service.newTask({ title: "A", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.bindTask(task.id, [WORKER]);
 		run.status(WORKER, "working");
 		expect(reads).toEqual([]);
@@ -549,16 +904,27 @@ describe("observed Project workflows", () => {
 		expect(reads).toEqual([ISSUE_URL]);
 	});
 
-	it("projects a closure observed outside DevHub without requiring the earlier stages", () => {
-		const run = world({ workflows, items: [working] });
-		const task = run.service.newTask({ title: "A", links: [ISSUE_URL] });
+	it("projects a closure observed outside DevHub without requiring the earlier stages: the same evaluator and cleanup", async () => {
+		const put: number[] = [];
+		const run = world({
+			workflows,
+			items: [working],
+			finishTaskWork: async (task) => {
+				put.push(task.id);
+				return ["片付けた"];
+			},
+		});
+		const task = run.service.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.observe();
 		expect(run.service.taskWire(task).workflow).toMatchObject({ name: "work" });
 		run.invariant.items = [
 			{ ...working, state: "closed", assignedToMe: false },
 		];
 		run.service.githubPolled();
+		await tick();
 		expect(run.service.taskFinished(task.id)).toBe(true);
+		// Workflow auto-close runs the same cleanup.
+		expect(put).toEqual([task.id]);
 	});
 
 	it("applies only eligible entry adjustments and observes the resulting state", async () => {
@@ -584,7 +950,7 @@ describe("observed Project workflows", () => {
 				run.invariant.items = [working];
 			},
 		});
-		const task = run.service.newTask({ title: "A", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.observe();
 		await expect(run.service.enterWorkflow(task.id, "done")).rejects.toThrow(
 			/eligible entry point/u,
@@ -617,8 +983,8 @@ describe("observed Project workflows", () => {
 		const entered: string[] = [];
 		const store = TaskStore.inMemory();
 		// Made before the launch: DevHub starts with them unmatched.
-		const a = store.createTask({ title: "A", links: [ISSUE_URL] }, 1);
-		const b = store.createTask({ title: "B", links: [OTHER_URL] }, 1);
+		const a = store.createTask({ title: "A", issue: ISSUE_URL }, 1);
+		const b = store.createTask({ title: "B", issue: OTHER_URL }, 1);
 		const done = store.createTask({ title: "C" }, 1);
 		const run = world({
 			store,
@@ -679,7 +1045,7 @@ describe("observed Project workflows", () => {
 				remote = working;
 			},
 		});
-		const task = run.service.newTask({ title: "A", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.bindTask(task.id, [WORKER]);
 		run.status(WORKER, "working");
 		remote = {
@@ -723,7 +1089,7 @@ describe("observed Project workflows", () => {
 				return "2";
 			},
 		});
-		const task = run.service.newTask({ title: "A", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "A", issue: ISSUE_URL });
 		run.service.observe();
 		await new Promise<void>((done) => setImmediate(done));
 		expect(run.service.taskWire(task).workflow).toMatchObject({
@@ -753,12 +1119,15 @@ const REC = { text: "推奨どおりに進める", reversible: true } as const;
 
 const BODY =
 	"## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n本番の挙動が変わり、取り消せない";
+/** A review's body: it shows its evidence. */
+const REVIEW_BODY = `${BODY}\n\n## 実行結果\n12 passed`;
 
 describe("a task", () => {
 	it("asks the idle member to continue or report when work stops", () => {
 		const run = world({ managed: true });
 		const task = run.service.newTask({ title: "ログイン修正" });
-		expect(run.service.taskWire(task).needsAction).toBe("not_blocked");
+		// Made, and no pass yet: 放置 is what a pass finds.
+		expect(run.service.taskWire(task).needsAction).toBe("neglected");
 		run.service.bindTask(task.id, [WORKER]);
 		run.status(WORKER, "working");
 		expect(run.service.wire().inProgress.map((one) => one.id)).toEqual([
@@ -767,26 +1136,27 @@ describe("a task", () => {
 		run.status(WORKER, "idle");
 		expect(run.to).toContainEqual({
 			agent: WORKER,
-			text: expect.stringContaining("完了報告"),
+			text: expect.stringContaining("エスカレーションを上げる"),
 		});
-		expect(run.sent.join("\n")).not.toContain("[task.needs_handling");
 	});
 
 	it("is 回答待ち exactly while a question on it is open; answered, it is as the plan says", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: { ...REC, option: "承認する" },
 			taskId: task.id,
 			title: "本番DB",
 			markdown: BODY,
 			options: ["承認する", "見送る"],
 		});
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		expect(filed(run.service, task.id)).toBe("answer");
 		expect(run.service.wire().answer.map((t) => t.id)).toEqual([task.id]);
 		await run.service.answer(one.id, "承認する");
 		const now = run.service.task(task.id)!;
-		expect(run.service.statusOf(now)).toBe("in_progress");
+		expect(filed(run.service, now.id)).toBe("in_progress");
 		// Answered, it is closed and gone.
 		expect(run.service.escalation(one.id)).toBeUndefined();
 		// A follow-up is a new escalation; an answer again is refused.
@@ -794,6 +1164,8 @@ describe("a task", () => {
 			/already closed/u,
 		);
 		const two = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "追加",
@@ -804,92 +1176,233 @@ describe("a task", () => {
 		// 回答待ち): the status and the list follow that one state.
 		const state = run.service.taskStates().get(task.id);
 		expect(state?.kind).toBe("checking");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
+		expect(filed(run.service, task.id)).toBe("in_progress");
 		expect(run.service.wire().answer).toEqual([]);
 		run.service.withdraw(two.id, "不要になった");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
+		expect(filed(run.service, task.id)).toBe("in_progress");
+	});
+
+	it("the hour: every kind open an hour is withdrawn, its member told to reraise, and its task goes back through the loop", async () => {
+		const run = world({ managed: true });
+		const raised = (
+			["proceed", "blocked_by_mechanism", "devhub_bug"] as const
+		).map((kind) => {
+			const task = run.service.newTask({ title: kind });
+			run.service.bindTask(task.id, [WORKER]);
+			return run.service.raise({
+				origin: "leader",
+				kind,
+				recommendation: REC,
+				taskId: task.id,
+				title: `q ${kind}`,
+				markdown: BODY,
+				agentId: WORKER,
+			});
+		});
+		run.later(59 * 60_000);
+		run.service.observe();
+		for (const one of raised)
+			expect(run.service.escalation(one.id), one.kind).toBeDefined();
+		run.later(2 * 60_000);
+		run.service.observe();
+		// Withdrawn by DevHub, whatever its kind; its member is told to raise
+		// it again if it still stands.
+		for (const one of raised)
+			expect(escalationState(run.service.escalation(one.id)!), one.kind).toBe(
+				"withdrawn",
+			);
+		expect(run.to.map((one) => one.text).join("\n")).toContain(
+			"1 時間たったので DevHub が取り下げました",
+		);
+		expect(run.to.map((one) => one.text).join("\n")).toContain(
+			`escalation reraise ${String(raised[0]!.id)}`,
 		);
 	});
 
-	it("never moves on a question by time", async () => {
+	it("the hour is read off the stored time on the first pass after a start: one that came of age while DevHub was down is withdrawn, no timer needed", () => {
+		const first = world();
+		const task = first.service.newTask({ title: "止まっていた間" });
+		first.service.bindTask(task.id, [WORKER]);
+		const one = first.service.raise({
+			origin: "member",
+			kind: "blocked_by_mechanism",
+			taskId: task.id,
+			title: "トークンが要る",
+			markdown: BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+		// DevHub restarts an hour and more later: the new one's first look.
+		const run = world({ store: first.store, start: 1_000_000 + 61 * 60_000 });
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+		expect(run.service.escalation(one.id)?.withdrawn?.note).toContain("1 時間");
+	});
+
+	it("an escalation waiting for screening counts as escalated, by the one predicate: no nag, no stalled, no start_member", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "審査待ち" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(ORCH, "working");
+		run.service.raise({
+			origin: "member",
+			kind: "blocked_by_mechanism",
+			taskId: task.id,
+			title: "トークンが要る",
+			markdown: BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+		const before = run.to.length;
+		// Its member's turn ends; the leader is busy, so the screening waits.
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		run.later(61_000);
+		const nags = run.to
+			.slice(before)
+			.filter(
+				(one) =>
+					one.agent === WORKER &&
+					one.text.includes("エスカレーションが出ていません"),
+			);
+		expect(nags).toEqual([]);
+		// No stalled, no start_member: only its own screening, counted.
+		expect(
+			(run.service.task(task.id)?.notices ?? []).map((one) => one.kind),
+		).toEqual(["screening"]);
+	});
+
+	it("a task with no workflow: its work is free; task done raises its done escalation, 直してほしい keeps it, 完了 closes it through the cleanup", async () => {
+		const put: number[] = [];
+		const run = world({
+			finishTaskWork: async (task) => {
+				put.push(task.id);
+				return ["エージェントを止めた"];
+			},
+		});
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const declare = async (markdown: string) => {
+			const done = await run.service.finishTask(task.id, {
+				markdown,
+				agentId: WORKER,
+			});
+			expect(done.closed).toBeUndefined();
+			return done.escalation!;
+		};
+		const first = await declare(REVIEW_BODY);
+		expect(first).toMatchObject({
+			kind: "done",
+			origin: "member",
+			agentId: WORKER,
+			question: { options: ["完了", "直してほしい"] },
+		});
+		// Rule-based: straight to the board, no screening.
+		expect(escalationState(first)).toBe("open");
+		await run.service.answer(first.id, "直してほしい", "直してほしい");
+		await tick();
+		expect(run.service.task(task.id)).toBeDefined();
+		expect(put).toEqual([]);
+		const second = await declare(REVIEW_BODY);
+		await run.service.answer(second.id, "完了", "完了");
+		await tick();
+		expect(run.service.task(task.id)).toBeUndefined();
+		expect(run.service.taskFinished(task.id)).toBe(true);
+		expect(put).toEqual([task.id]);
+	});
+
+	it("完了 pressed with words written closes the task, and its words reach the main leader and the log as its supplement", async () => {
+		const run = world();
+		run.service.assign(ORCH);
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const done = await run.service.finishTask(task.id, {
+			markdown: REVIEW_BODY,
+			agentId: WORKER,
+		});
+		await run.service.answer(done.escalation!.id, "次は API の移行も", "完了");
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(run.service.task(task.id)).toBeUndefined();
+		const told = run.to
+			.filter((one) => one.agent === ORCH)
+			.map((one) => one.text)
+			.join("\n");
+		expect(told).toContain("「完了」 補足「次は API の移行も」");
+	});
+
+	it("task done withdraws what else is pending on its task: one escalation per task", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
-		const one = run.service.raise({
+		run.service.bindTask(task.id, [WORKER]);
+		const asked = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
 			markdown: BODY,
 		});
-		run.later(30 * 24 * 3_600_000);
-		expect(run.service.escalation(one.id)?.answer).toBeUndefined();
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		const done = await run.service.finishTask(task.id, {
+			markdown: REVIEW_BODY,
+		});
+		expect(done.escalation).toMatchObject({ kind: "done", origin: "leader" });
+		expect(escalationState(run.service.escalation(asked.id)!)).toBe(
+			"withdrawn",
+		);
 	});
 
-	it("closes a ready task when the master accepts its latest completion report", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
-		expect(() => run.service.finishTask(task.id, "直した")).toThrow(
-			/完了報告がない/u,
-		);
-		const review = (title: string) =>
-			run.service.raise({
-				recommendation: REC,
-				taskId: task.id,
-				title,
-				markdown: BODY,
-				options: ["完了", "直してほしい"],
-				review: true,
-			});
-		const first = review("移行の成果物で完了としてよいか");
-		await run.service.answer(first.id, "直してほしい");
-		expect(() => run.service.finishTask(task.id, "直した")).toThrow(
-			/「完了」と答えていない/u,
-		);
-		const second = review("直した移行の成果物で完了としてよいか");
-		await run.service.answer(second.id, "完了");
-		expect(run.service.task(task.id)).toBeUndefined();
-		expect(run.service.taskFinished(task.id)).toBe(true);
-	});
-
-	it("task done is refused while a linked pull request is open: the member merges first", async () => {
+	/** A Project workflow with one state that allows task done. */
+	const doneWorld = (lane: string | undefined) => {
 		const run = world({
-			items: [
-				issue({
-					item: {
-						repo: "acme/app",
-						number: 1,
-						title: "移行",
-						url: "https://github.com/acme/app/issues/1",
+			items:
+				lane === undefined
+					? []
+					: [issue({ projects: [{ project: "acme/7", lane }] })],
+			workflows: {
+				"acme/7": [
+					{
+						name: "work",
+						work: "active",
+						primary_entry_point: true,
+						entry: { lane: "Work" },
+						when: [{ fact: "issue.lane", equals: "Work" }],
 					},
-					state: "closed",
-				}),
-			],
+					{
+						name: "published",
+						work: "active",
+						done_allowed: true,
+						when: [{ fact: "issue.lane", equals: "Review" }],
+					},
+				],
+			},
 		});
-		const task = run.service.newTask({ title: "移行" });
-		run.service.linkTask(task.id, [
-			"https://github.com/acme/app/issues/1",
-			"https://github.com/acme/app/pull/9",
-		]);
-		const review = run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "移行の成果物で完了としてよいか",
-			markdown: BODY,
-			options: ["完了", "直してほしい"],
-			review: true,
-		});
-		await run.service.answer(review.id, "完了");
-		expect(run.service.task(task.id)).toBeDefined();
-		expect(() => run.service.finishTask(task.id, "直した")).toThrow(
-			/完了にできない/u,
+		const task = run.service.newTask({ title: "公開", issue: ISSUE_URL });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observe();
+		return { run, task };
+	};
+
+	it("task done is allowed in a done_allowed state, refused elsewhere naming where (a decoy), and refused while the state is unread", async () => {
+		const refused = doneWorld("Work");
+		await expect(
+			refused.run.service.finishTask(refused.task.id, { markdown: BODY }),
+		).rejects.toThrow(
+			/%1 はいまの工程 \(acme\/7 の「work」\) では完了にできない。完了を報告できるのは 「published」 の工程だけ/u,
 		);
+		expect(refused.run.service.escalations()).toEqual([]);
+		const unread = doneWorld(undefined);
+		await expect(
+			unread.run.service.finishTask(unread.task.id, { markdown: BODY }),
+		).rejects.toThrow(/の工程がまだ決まらない/u);
+		const allowed = doneWorld("Review");
+		const done = await allowed.run.service.finishTask(allowed.task.id, {
+			markdown: REVIEW_BODY,
+			agentId: WORKER,
+		});
+		expect(done.escalation).toMatchObject({ kind: "done" });
 	});
 
-	it("an ephemeral task stays off the board, escalates like any task, and closes by task done once nothing is open on it", () => {
+	it("an ephemeral task stays off the board, escalates like any task, and closes at once on task done: no escalation", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "定時の確認", ephemeral: true });
 		const wire = run.service.wire();
@@ -897,35 +1410,60 @@ describe("a task", () => {
 			[...wire.answer, ...wire.inProgress, ...wire.waiting].map((t) => t.id),
 		).not.toContain(task.id);
 		const asked = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "確認結果を出してよいか",
 			markdown: BODY,
 		});
 		expect(run.service.escalations().map((one) => one.id)).toContain(asked.id);
-		// Open on it: the task stays until the master answers (or it is withdrawn).
-		expect(() => run.service.finishTask(task.id, undefined)).toThrow(
-			/エスカレーションが開いている/u,
-		);
-		run.service.withdraw(asked.id, undefined);
-		expect(run.service.finishTask(task.id, undefined).done).toBeDefined();
+		const done = await run.service.finishTask(task.id, {
+			markdown: "確認した",
+		});
+		expect(done.closed).toBeDefined();
+		expect(done.escalation).toBeUndefined();
 		expect(run.service.task(task.id)).toBeUndefined();
+		expect(run.service.escalation(asked.id)).toBeUndefined();
+	});
+
+	it("task done runs the same cleanup: an ephemeral task closes when asked, its agents stopped first", async () => {
+		const put: number[] = [];
+		const run = world({
+			finishTaskWork: async (task) => {
+				put.push(task.id);
+				return [];
+			},
+		});
+		const task = run.service.newTask({ title: "定時の確認", ephemeral: true });
+		run.service.observe();
+		await tick();
+		// Not by the pass: only when task done asks.
+		expect(run.service.task(task.id)).toBeDefined();
+		expect(put).toEqual([]);
+		await run.service.finishTask(task.id, { markdown: "確認した" });
+		expect(put).toEqual([task.id]);
+		expect(run.service.taskFinished(task.id)).toBe(true);
 	});
 
 	it("done withdraws a question still open on it, and leaves the board's open lanes", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
 			markdown: BODY,
 		});
-		run.service.completeTask(task.id, "やめた");
+		closeInStore(run, task.id, "やめた");
 		expect(run.service.escalation(one.id)).toBeUndefined();
 		expect(run.service.tasks()).toEqual([]);
 		expect(() =>
 			run.service.raise({
+				origin: "leader",
+				kind: "proceed",
 				recommendation: REC,
 				taskId: task.id,
 				title: "q",
@@ -934,19 +1472,19 @@ describe("a task", () => {
 		).toThrow(/is finished/u);
 	});
 
-	it("a done task leaves the store at once; a done predecessor is just an edge gone", () => {
+	it("a done task leaves the store at once; a done predecessor is just an edge gone", async () => {
 		const run = world();
 		const first = run.service.newTask({ title: "土台" });
 		const second = run.service.newTask({ title: "上物" });
 		run.service.addEdges([{ from: taskRef(first.id), to: taskRef(second.id) }]);
-		run.service.completeTask(first.id, "済み");
+		closeInStore(run, first.id);
 		// Gone with its edge: the next is free.
 		expect(run.service.tasks().map((one) => one.id)).toEqual([second.id]);
 		expect(run.store.file.edges).toEqual([]);
 		expect(run.service.plan().taskState(second.id)).toBe("runnable");
-		expect(() => run.service.completeTask(first.id, "again")).toThrow(
-			/is finished/u,
-		);
+		await expect(
+			run.service.finishTask(first.id, { markdown: "again" }),
+		).rejects.toThrow(/is finished/u);
 		// An edge from a finished task holds nothing.
 		const third = run.service.newTask({ title: "次" });
 		run.service.addEdges([{ from: taskRef(first.id), to: taskRef(third.id) }]);
@@ -996,6 +1534,8 @@ describe("a task", () => {
 		expect(run.service.pickAgent(task.id)?.agent.agentId).toBe(WORKER);
 		// The contact of the latest question comes first.
 		run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
@@ -1043,20 +1583,22 @@ describe("the person's words", () => {
 		const run = world({ prompt: "TEMPLATE {EVENT}" });
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "本番DB",
 			markdown: BODY,
 		});
 		await run.service.answer(one.id, "月曜に");
-		// Full sends the task's state line at once too; the answer is whole.
-		expect(
-			run.sent.filter((one) => !one.includes("[task.needs_handling")),
-		).toEqual([`!1 「月曜に」\n${ANSWER_SPREAD}`]);
+		// The answer is whole.
+		expect(run.sent).toEqual([
+			`!1 「月曜に」\n${answerAbout({ id: task.id, title: "移行" }, 1, "本番DB")}\n${ANSWER_SPREAD}`,
+		]);
 		expect(run.read).toEqual([[ORCH, one.id]]);
 	});
 
-	it("an answer names the gates its question took off the task, with how to put each back", async () => {
+	it("an escalation touches no gate: the gate before its task stays, and the answer says nothing of gates", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		run.service.newGate({
@@ -1065,21 +1607,17 @@ describe("the person's words", () => {
 			before: [taskRef(task.id)],
 		});
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "本番DB",
 			markdown: BODY,
 		});
-		expect(one.gatesReleased).toMatchObject([
-			{ id: 1, words: "「Bob の承認」", whole: true },
-		]);
-		expect(run.service.escalation(one.id)?.gatesReleased).toHaveLength(1);
+		expect(run.service.gates().map((gate) => gate.id)).toEqual([1]);
 		await run.service.answer(one.id, "月曜に");
-		expect(
-			run.sent.filter((one) => !one.includes("[task.needs_handling")),
-		).toEqual([
-			`!1 「月曜に」\nこの質問を出したときに %1 の前から外したゲート: gate=1 「Bob の承認」 (計画から外した。戻すなら task gate new --before 1 --until "external:'Bob の承認'")。答えを踏まえてまだ要るゲートだけ付け直す。\n${ANSWER_SPREAD}`,
-		]);
+		expect(run.service.gates().map((gate) => gate.id)).toEqual([1]);
+		expect(run.sent.join("\n")).not.toContain("ゲート");
 	});
 
 	it("an answer goes while off, as in full", async () => {
@@ -1087,14 +1625,16 @@ describe("the person's words", () => {
 		run.service.setMode("off");
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
 			markdown: BODY,
 		});
-		await run.service.answer(one.id, "はい");
+		await run.service.answer(one.id, "すすめてよい");
 		expect(run.sent).toEqual([
-			`!1 「はい」\n推奨どおりに進める (前提は変わっていない): 推奨どおりに進める\n${ANSWER_SPREAD}`,
+			`!1 「すすめてよい」\n${answerAbout({ id: task.id, title: "移行" }, 1, "q")}\n推奨どおりに進める: 推奨どおりに進める\n${ANSWER_SPREAD}`,
 		]);
 	});
 
@@ -1103,6 +1643,8 @@ describe("the person's words", () => {
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
@@ -1118,7 +1660,7 @@ describe("the person's words", () => {
 		expect(
 			run.service.escalations().every((one) => one.answer === undefined),
 		).toBe(true);
-		expect(run.service.isDirect(WORKER)).toBe(true);
+		expect(run.service.isDirectTalk(WORKER)).toBe(true);
 	});
 });
 
@@ -1141,9 +1683,11 @@ describe("the decision log: the master's decisions only, summarised", () => {
 		const task = run.service.newTask({ title: "移行" });
 		run.service.setPriorityOrder([
 			task.id,
-			...run.service.runQueue().order.filter((id) => id !== task.id),
+			...run.service.wire().plan.run!.order.filter((id) => id !== task.id),
 		]);
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "いつ出すか",
@@ -1189,6 +1733,8 @@ describe("the decision log: the master's decisions only, summarised", () => {
 		});
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "いつ出すか",
@@ -1245,6 +1791,8 @@ describe("the decision log: the master's decisions only, summarised", () => {
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
@@ -1257,20 +1805,6 @@ describe("the decision log: the master's decisions only, summarised", () => {
 		expect(run.service.escalation(one.id)).toEqual(one);
 		expect(run.read).toEqual([]);
 		expect(decisions.search({ kind: "answer" })).toEqual([]);
-	});
-
-	it("rule-based escalations take the one shape: the problem, then リトライ", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
-		await run.service.handedOver(WORKER, false);
-		const ruled = run.service
-			.escalations()
-			.find((one) => one.rule !== undefined)!;
-		expect(ruled.question.markdown).toMatch(/^## 問題\n/u);
-		expect(ruled.question.markdown).toContain("## リトライ (推奨)");
-		expect(ruled.question.options).toEqual(["リトライ"]);
-		expect(ruled.question.markdown).not.toContain("マスターに聞く理由");
 	});
 });
 
@@ -1288,28 +1822,33 @@ describe("DevHub's version", () => {
 			0,
 		);
 		expect(line).toContain("1.0 から 1.1 に更新された");
-		expect(line).toContain("「DevHub への要望:」");
+		expect(line).toContain("escalation list --kind devhub_bug");
 		expect(eventLine({ type: "devhub.init" }, 0)).not.toContain("更新");
 	});
 
 	it("tells the main leader, once, of the tasks split into one per Issue", () => {
 		const dir = mkdtempSync(join(tmpdir(), "split-"));
 		const first = TaskStore.load(dir).store;
-		first.createTask(
-			{ title: "A", links: ["https://github.com/acme/app/issues/1"] },
-			1,
-		);
+		first.createTask({ title: "A" }, 1);
 		first.flush();
 		const path = join(dir, TASKS_FILE);
 		const raw = JSON.parse(readFileSync(path, "utf8")) as {
-			tasks: { links: string[] }[];
+			tasks: Record<string, unknown>[];
 		};
-		raw.tasks[0]!.links.push("https://github.com/acme/app/issues/2");
+		// A file from before one controlling Issue: links, the old way.
+		const { pulls: _pulls, ...old } = raw.tasks[0]!;
+		raw.tasks[0] = {
+			...old,
+			links: [
+				"https://github.com/acme/app/issues/1",
+				"https://github.com/acme/app/issues/2",
+			],
+		};
 		writeFileSync(path, JSON.stringify(raw));
 		const store = TaskStore.load(dir).store;
 		const run = world({ store });
 		const told = run.to.filter(
-			(one) => one.agent === ORCH && one.text.includes("Issue は 1 つになった"),
+			(one) => one.agent === ORCH && one.text.includes("制御 Issue"),
 		);
 		expect(told).toHaveLength(1);
 		expect(told[0]!.text).toContain(
@@ -1317,16 +1856,126 @@ describe("DevHub's version", () => {
 		);
 		run.service.assign(ORCH);
 		expect(
-			run.to.filter((one) => one.text.includes("Issue は 1 つになった")),
+			run.to.filter((one) => one.text.includes("制御 Issue")),
 		).toHaveLength(1);
 	});
 });
 
-describe("direct mode: the person talking to an agent the orchestrator manages", () => {
-	const ruled = (run: ReturnType<typeof world>) =>
-		run.service.escalations().filter((one) => one.byDevhub === true);
+describe("the migration's link checks, once GitHub is read", () => {
+	const I1 = "https://github.com/acme/app/issues/1";
+	const I2 = "https://github.com/acme/app/issues/2";
+	const P1 = "https://github.com/acme/app/pull/10";
+	const P2 = "https://github.com/acme/app/pull/20";
 
-	it("writing to a task's agent starts direct mode: one escalation, the notice before their words, never an event", async () => {
+	/** A store loaded from a file whose tasks kept `links` the old way. */
+	function oldStore(links: readonly (readonly string[])[]): TaskStore {
+		const dir = mkdtempSync(join(tmpdir(), "links-"));
+		const first = TaskStore.load(dir).store;
+		for (const [at] of links.entries())
+			first.createTask({ title: `T${String(at + 1)}` }, 1);
+		first.flush();
+		const path = join(dir, TASKS_FILE);
+		const raw = JSON.parse(readFileSync(path, "utf8")) as {
+			tasks: Record<string, unknown>[];
+		};
+		raw.tasks = raw.tasks.map((one, at) => {
+			const { pulls: _pulls, ...old } = one;
+			return { ...old, links: links[at] };
+		});
+		writeFileSync(path, JSON.stringify(raw));
+		return TaskStore.load(dir).store;
+	}
+	const item = (
+		url: string,
+		related: readonly string[],
+		extra: Partial<ItemFacts> = {},
+	): ItemFacts => ({
+		item: { repo: "acme/app", number: Number(url.split("/").pop()), url },
+		kind: url.includes("/pull/") ? "pr" : "issue",
+		state: "open",
+		assignedToMe: true,
+		projects: [],
+		...(related.length === 0 ? {} : { related }),
+		...extra,
+	});
+
+	it("gives a PR-only task its pull request's single closing Issue, drops unrelated pull requests, and tells the main leader", () => {
+		const store = oldStore([[P1], [I2, P1, P2]]);
+		const run = world({ store });
+		expect(store.task(1)?.issue).toBeUndefined();
+		// The pull requests are read by URL meanwhile.
+		expect(run.service.taskItemLinks()).toEqual(
+			expect.arrayContaining([P1, P2]),
+		);
+		// Not read in full yet: nothing is decided.
+		run.invariant.items = [
+			item(P1, [I1], { relatedUnknown: true }),
+			item(I2, []),
+			item(P2, []),
+		];
+		run.service.githubPolled();
+		expect(store.linkChecks()).toHaveLength(2);
+		run.to.length = 0;
+		run.invariant.items = [item(P1, [I1]), item(I2, []), item(P2, [I2])];
+		run.service.githubPolled();
+		expect(store.linkChecks()).toEqual([]);
+		expect(store.task(1)).toMatchObject({ issue: I1, pulls: [P1] });
+		expect(store.task(2)).toMatchObject({ issue: I2, pulls: [P2] });
+		const told = run.to.filter((one) => one.text.includes("制御 Issue"));
+		expect(told).toHaveLength(1);
+		expect(told[0]!.text).toContain(
+			"- %1「T1」: PR が閉じる Issue acme/app#1 をこのタスクの Issue にした (PR acme/app#10)",
+		);
+		expect(told[0]!.text).toContain(
+			"- %2「T2」: acme/app#10 を外した (この Issue と GitHub 上の関係がない)",
+		);
+	});
+
+	it("carries out a check whose pull request GitHub cannot read, saying why", async () => {
+		const store = oldStore([[P1]]);
+		const run = world({
+			store,
+			readCard: () => Promise.reject(new Error("Could not resolve: not found")),
+		});
+		run.invariant.items = [];
+		run.service.githubPolled();
+		await tick();
+		await tick();
+		expect(store.linkChecks()).toEqual([]);
+		expect(store.task(1)?.issue).toBeUndefined();
+		expect(
+			run.to.filter((one) => one.text.includes("制御 Issue")).at(-1)?.text,
+		).toMatch(
+			/PR acme\/app#10 を外した: 閉じる Issue がない.*GitHub から読めない: acme\/app#10: Could not resolve: not found/u,
+		);
+	});
+
+	it("drops a PR-only task's pull request that closes no Issue, or one another open task has", () => {
+		const store = oldStore([[P1], [P2]]);
+		const run = world({ store });
+		run.service.newTask({ title: "I1 の", issue: I1 });
+		run.invariant.items = [item(P1, []), item(P2, [I1]), item(I1, [P2])];
+		run.service.githubPolled();
+		expect(store.linkChecks()).toEqual([]);
+		expect(store.task(1)).toMatchObject({ pulls: [] });
+		expect(store.task(1)?.issue).toBeUndefined();
+		expect(store.task(2)).toMatchObject({ pulls: [] });
+		expect(store.task(2)?.issue).toBeUndefined();
+		// The Issue's own task gets the pull request, by the sync.
+		expect(store.task(3)).toMatchObject({ issue: I1, pulls: [P2] });
+	});
+});
+
+describe("direct talk: the person talking to an agent the orchestrator manages", () => {
+	const ruled = (run: ReturnType<typeof world>) =>
+		run.service.escalations().filter((one) => one.origin === "devhub");
+	const talkOf = (run: ReturnType<typeof world>, id: number) =>
+		run.service
+			.wire()
+			.inProgress.find((one) => one.id === id)
+			?.agents.find((one) => one.agentId === WORKER)?.directTalk;
+
+	it("writing to a task's agent starts direct talk: a fact on the agent, the notice before their words, no escalation", async () => {
 		const run = world({ cursor: { value: "e2", text: "テストも足して" } });
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER, OTHER]);
@@ -1341,93 +1990,87 @@ describe("direct mode: the person talking to an agent the orchestrator manages",
 		}
 		// Returned for the composer, not sent on its own.
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-		expect(ruled(run)).toHaveLength(1);
-		expect(ruled(run)[0]).toMatchObject({
-			taskId: task.id,
-			rule: `direct-mode agent=${WORKER}`,
-			agentId: WORKER,
-		});
-		expect(run.service.isDirect(WORKER)).toBe(true);
+		expect(run.service.escalations()).toEqual([]);
+		expect(run.service.isDirectTalk(WORKER)).toBe(true);
 		expect(run.service.wire().agentStates[WORKER]?.direct).toBe(true);
-		expect(run.service.isDirect(OTHER)).toBe(false);
-		// The escalation exempts not_blocked: the task is 回答待ち.
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		expect(run.service.isDirectTalk(OTHER)).toBe(false);
+		// The task's state, not an escalation: 直接対話中, on the agent's entry.
+		expect(run.service.taskStates().get(task.id)).toEqual({ kind: "direct" });
+		expect(talkOf(run, task.id)).toEqual(expect.any(Number));
 	});
 
-	it("switched on from the banner, tells the agent; only the person ends it — the switch off withdraws its escalation, an answer switches it off", async () => {
+	it("switched on from the banner, tells the agent; switched off, the member is told and the leader catches up by direct_talk", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
-		run.service.setDirect(WORKER, true);
+		run.service.setDirectTalk(WORKER, true);
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
 			{ agent: WORKER, text: directEnterMessage() },
 		]);
-		const held = ruled(run)[0]!;
-		await expect(
-			run.service.answerFor(held.id, DIRECT_DONE, {
-				agentId: ORCH,
-				reason: "済んだはず",
-			}),
-		).rejects.toThrow(/only the person ends it/u);
-		expect(() => run.service.withdraw(held.id, undefined)).toThrow(
-			/only the person ends it/u,
-		);
+		expect(ruled(run)).toEqual([]);
 		run.to.length = 0;
-		run.service.setDirect(WORKER, false);
+		run.service.setDirectTalk(WORKER, false);
 		await tick();
-		expect(run.service.isDirect(WORKER)).toBe(false);
-		expect(run.service.escalation(held.id)).toBeUndefined();
+		expect(run.service.isDirectTalk(WORKER)).toBe(false);
+		expect(talkOf(run, task.id)).toBeUndefined();
+		// The member is told by the loop (the task's instruction, DevHub's).
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
-			{ agent: WORKER, text: directLeaveMessage() },
+			{
+				agent: WORKER,
+				text: expect.stringContaining(directLeaveMessage()),
+			},
 		]);
-		// The orchestrator is told it ended, to catch up.
-		expect(run.of("human.answered").map((one) => one.event)).toMatchObject([
-			{ escalationId: held.id, answers: [{ option: DIRECT_DONE }] },
-		]);
-		// Answered on the board instead: the same end.
-		run.service.setDirect(WORKER, true);
-		const again = ruled(run).find((one) => one.answer === undefined)!;
-		run.to.length = 0;
-		await run.service.answer(again.id, "はい");
-		expect(run.service.isDirect(WORKER)).toBe(false);
-		expect(run.to.some((one) => one.text === directLeaveMessage())).toBe(true);
-		expect(run.to.filter((one) => one.agent === WORKER)).toHaveLength(1);
+		// The leader catches up by the notice `direct_talk`: a leader turn
+		// about the task, never an escalation.
+		expect(run.service.escalations()).toEqual([]);
+		const told = () =>
+			run.sent.filter(
+				(text) =>
+					text.includes(`[通知] %${String(task.id)}`) &&
+					text.includes("direct_talk"),
+			);
+		expect(told()).toHaveLength(1);
+		expect(told()[0]).toContain("直接対話した");
+		expect(run.of("human.answered")).toEqual([]);
+		// Off again: nothing more.
+		run.service.setDirectTalk(WORKER, false);
+		await tick();
+		expect(told()).toHaveLength(1);
 	});
 
-	it("holds back DevHub's messages to the agent and the events about its task while on", async () => {
+	it("holds back what goes to the agent while on — no nag, no stalled, however long — and lets it go after", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
-		run.service.setDirect(WORKER, true);
-		// One escalation per task: none beside the direct conversation.
-		expect(() =>
-			run.service.raise({
-				recommendation: REC,
-				taskId: task.id,
-				title: "q",
-				markdown: BODY,
-				agentId: WORKER,
-			}),
-		).toThrow(/talking with its agent directly/u);
+		run.service.setDirectTalk(WORKER, true);
+		run.service.instruct(task.id, "テストを足して");
 		run.to.length = 0;
-		run.later(60 * 60_000);
-		run.service.observe();
+		for (let pass = 0; pass < 4; pass++) {
+			run.later(60 * 60_000);
+			run.service.observe();
+			await tick();
+		}
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-		expect(run.of("task.needs_handling")).toEqual([]);
-		// Off: messages reach it again.
-		run.service.setDirect(WORKER, false);
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([
-			{ agent: WORKER, text: directLeaveMessage() },
-		]);
+		expect(ruled(run)).toEqual([]);
+		// Off: messages reach it again, the loop's.
+		run.service.setDirectTalk(WORKER, false);
+		await tick();
+		const sent = run.to.filter((one) => one.agent === WORKER);
+		expect(sent.map((one) => one.text).join("\n")).toContain(
+			directLeaveMessage(),
+		);
+		expect(sent.map((one) => one.text).join("\n")).toContain("テストを足して");
 	});
 
-	it("withdraws the task's open questions when switched on, and starts nothing for an agent neither managed nor bound, nor for the orchestrator", async () => {
+	it("keeps the task's open report when switched on, and starts nothing for an agent neither managed nor bound, nor for the orchestrator", async () => {
 		const run = world({
 			cursor: { value: "e39", text: "やっぱり staging だけで" },
 		});
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
@@ -1436,20 +2079,13 @@ describe("direct mode: the person talking to an agent the orchestrator manages",
 		run.service.personSent(WORKER);
 		run.status(WORKER, "working");
 		await tick();
-		expect(run.service.escalation(one.id)).toBeUndefined();
-		// It takes its place: the one pending on the task.
-		expect(
-			run.service
-				.escalations()
-				.filter((e) => e.taskId === task.id && isPending(e))
-				.map((e) => e.rule?.startsWith("direct-mode ")),
-		).toEqual([true]);
-		expect(run.service.isDirect(WORKER)).toBe(true);
+		expect(run.service.escalation(one.id)).toBeDefined();
+		expect(run.service.isDirectTalk(WORKER)).toBe(true);
 		// Managed on no task: nothing to hold, the words just go.
 		const loose = world();
 		await loose.service.handedOver(WORKER, true);
 		expect(loose.service.personSent(WORKER)).toBeUndefined();
-		expect(loose.service.isDirect(WORKER)).toBe(false);
+		expect(loose.service.isDirectTalk(WORKER)).toBe(false);
 		const quiet = world();
 		expect(quiet.service.personSent(OTHER)).toBeUndefined();
 		quiet.status(OTHER, "working");
@@ -1459,82 +2095,48 @@ describe("direct mode: the person talking to an agent the orchestrator manages",
 		expect(quiet.service.wire().agentStates[OTHER]).toBeUndefined();
 	});
 
-	it("raises one when the person takes an agent back, on its task: catch up, adjust the plan, close", async () => {
+	it("tells the leader once when the person takes an agent back, on its task: catch up, adjust the plan", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		await run.service.handedOver(WORKER, false);
-		expect(ruled(run)).toMatchObject([
-			{ taskId: task.id, rule: `unmanage agent=${WORKER}`, agentId: WORKER },
-		]);
-		expect(ruled(run)[0]!.question.markdown).toContain("計画を合わせて");
-		expect(ruled(run)[0]!.recommendation?.option).toBe("リトライ");
+		await tick();
+		expect(ruled(run)).toEqual([]);
+		const told = () =>
+			run.sent.filter(
+				(text) =>
+					text.includes(`[通知] %${String(task.id)}`) &&
+					text.includes("unmanaged"),
+			);
+		expect(told()).toHaveLength(1);
+		expect(told()[0]).toContain("計画を合わせる");
 		await run.service.handedOver(WORKER, false);
-		expect(ruled(run)).toHaveLength(1);
+		await tick();
+		expect(told()).toHaveLength(1);
 	});
 });
 
 const H = 3_600_000;
 const MIN = 60_000;
 
-describe("task done with a link still open", () => {
-	it("is refused, naming the open link, until it closes or is unlinked", () => {
-		const run = world({ items: [issue()] });
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
-		run.later(1_000);
-		expect(() => run.service.completeTask(task.id, "PR を出した")).toThrow(
-			/完了にできない.*Issue acme\/app#123 が開いている.*task unlink/u,
-		);
-		expect(run.service.task(task.id)?.done).toBeUndefined();
-		run.invariant.items = [issue({ state: "closed" })];
-		run.later(1_000);
-		expect(run.service.completeTask(task.id, "済み").done).toBeDefined();
-	});
-
-	it("is refused for a link not read yet, and allowed once it is unlinked", () => {
-		const run = world({ items: [] });
-		const url = "https://github.com/acme/app/pull/9";
-		const task = run.service.newTask({
-			title: "やめる",
-			links: ["https://github.com/acme/app/issues/1", url],
-		});
-		run.later(1_000);
-		expect(() => run.service.completeTask(task.id, "重複")).toThrow(
-			/pull\/9 は状態がまだ読めていない/u,
-		);
-		run.service.unlinkTask(task.id, [
-			"https://github.com/acme/app/issues/1",
-			url,
-		]);
-		expect(run.service.completeTask(task.id, "重複").done).toBeDefined();
-	});
-});
-
 describe("cards read again before a refusal by state (readCards fresh)", () => {
-	it("reads every card of the task again, read or not, and the refusal then runs on what GitHub says now", async () => {
+	it("reads every card of the task again, read or not", async () => {
 		const reads: string[] = [];
 		const run = world({
 			items: [issue()],
 			readCard: (url) => {
 				reads.push(url);
-				run.invariant.items = [issue({ state: "closed" })];
-				run.service.observe();
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.later(1_000);
-		// The cache still says open: refused on it.
-		expect(() => run.service.completeTask(task.id, "済み")).toThrow(
-			/が開いている/u,
-		);
 		await run.service.readCards({
 			operation: "task done",
 			tasks: [task.id],
 			fresh: true,
 		});
 		expect(reads).toEqual([ISSUE_URL]);
-		expect(run.service.completeTask(task.id, "済み").done).toBeDefined();
 	});
 
 	it("does not read a card that is already read when not fresh", async () => {
@@ -1546,7 +2148,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.later(1_000);
 		await run.service.readCards({ operation: "task done", tasks: [task.id] });
 		expect(reads).toEqual([]);
@@ -1557,7 +2159,7 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 			items: [issue()],
 			readCard: () => Promise.reject(new Error("GitHub rate limit: 0/5000")),
 		});
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.later(1_000);
 		await expect(
 			run.service.readCards({
@@ -1569,81 +2171,12 @@ describe("cards read again before a refusal by state (readCards fresh)", () => {
 	});
 });
 
-describe("a task whose links all closed (task.needs_handling: links_closed)", () => {
-	it("says which closed at its onset, once — never re-sent — and stops once an open Issue is linked", () => {
-		const run = world({ items: [issue()], timers: true });
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
-		run.later(1_000);
-		run.sent.length = 0;
-		run.invariant.items = [issue({ state: "closed" })];
-		run.later(1_000);
-		run.pass(60_000);
-		run.later(0);
-		run.pass(60_000);
-		run.later(0);
-		const onset = run.service
-			.needsAction()
-			.find((one) => one.key === "task 1")!.line;
-		expect(onset).toMatch(
-			/^%1「API整理」 — .*Issue acme\/app#123 はクローズ済み: このタスクがリンクしたものがこれですべて閉じた。/u,
-		);
-		expect(onset).toContain(`task done ${String(task.id)} --note`);
-		expect(onset).toContain("Issue に起票して");
-		expect(onset).toContain(
-			"解決: 完了するか、開いた Issue / PR がリンクされる",
-		);
-		// Not again on a clock.
-		run.sent.length = 0;
-		run.pass(30 * 60_000 + 1_000);
-		run.later(1_000);
-		expect(run.sent.filter((one) => one.includes("links_closed]]"))).toEqual(
-			[],
-		);
-		// The rest of the work filed as an Issue and linked: it no longer holds.
-		run.invariant.items = [
-			issue({ state: "closed" }),
-			issue({
-				item: {
-					repo: "acme/app",
-					number: 124,
-					title: "続き",
-					url: "https://github.com/acme/app/issues/124",
-				},
-			}),
-		];
-		// One Issue per task: a second one is refused, the closed one let go first.
-		expect(() =>
-			run.service.linkTask(task.id, ["https://github.com/acme/app/issues/124"]),
-		).toThrow(/a task links one Issue/u);
-		run.service.unlinkTask(task.id, [ISSUE_URL]);
-		run.service.linkTask(task.id, ["https://github.com/acme/app/issues/124"]);
-		run.later(1_000);
-		run.sent.length = 0;
-		run.pass(30 * 60_000 + 1_000);
-		run.later(1_000);
-		expect(
-			run.service.needsAction().find((one) => one.key === "task 1")?.line,
-		).not.toContain("links_closed");
-	});
-
-	it("hands an unassigned closed-card task to the leader, to have its completion report raised", () => {
-		const run = world({ items: [issue({ state: "closed" })], timers: true });
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
-		run.later(1_000);
-		expect(run.service.taskWire(task).needsAction).toContain("not_blocked");
-		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("neglected");
-		expect(run.sent.join("\n")).toMatch(
-			/\[task\.needs_handling[^\n]*完了報告 \(escalation new --review\)/u,
-		);
-	});
-});
-
 describe("the plan: waiting is derived, a gate names its satisfier", () => {
 	it("makes a task after another wait until it is done, then says what freed it as task.idle's onset", async () => {
 		const run = world();
 		const api = run.service.newTask({ title: "API" });
 		const ui = run.service.newTask({ title: "UI", after: ["t1"] });
-		expect(run.service.statusOf(ui)).toBe("waiting");
+		expect(filed(run.service, ui.id)).toBe("waiting");
 		expect(run.service.wire().waiting.map((one) => one.id)).toEqual([ui.id]);
 		expect(run.service.taskWire(ui).plan).toMatchObject({
 			state: "waiting",
@@ -1651,18 +2184,14 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		});
 		// A waiting task is settled: it is never the one nudged.
 		expect(run.service.taskWire(ui).needsAction).toBeUndefined();
-		// Only a runnable task is dispatched.
-		expect(() => run.service.requireRunnable(ui.id)).toThrow(
-			/waiting in the plan, on %1「API」: only a runnable task is dispatched/u,
-		);
-		run.service.completeTask(api.id, "済み");
-		expect(run.service.statusOf(run.service.task(ui.id)!)).toBe("in_progress");
+		closeInStore(run, api.id, "済み");
+		expect(filed(run.service, ui.id)).toBe("in_progress");
 		// Its turn came: the predecessor is gone with its edge.
 		expect(run.service.task(api.id)).toBeUndefined();
 		run.later(61_000);
-		expect(run.service.taskWire(run.service.task(ui.id)!).needsAction).toBe(
-			"not_blocked",
-		);
+		// Freed with nobody on it: the loop asked the leader for a member.
+		expect(run.service.taskStates().get(ui.id)?.kind).toBe("checking");
+		expect(run.sent.join("\n")).toContain(`[task.notice] %${String(ui.id)}`);
 	});
 
 	it("refuses a cycle when the edge is registered", async () => {
@@ -1715,7 +2244,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 			by: { kind: "party", name: "upstream maintainer" },
 			before: [taskRef(task.id)],
 		});
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("waiting");
+		expect(filed(run.service, task.id)).toBe("waiting");
 		expect(run.service.taskItemLinks()).toContain(ISSUE_URL);
 		run.invariant.items = [
 			issue({ state: "closed", assignedToMe: false, assignees: ["carol"] }),
@@ -1724,9 +2253,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		// Gone from the plan: its task has nothing before it.
 		expect(run.service.gates().map((one) => one.id)).not.toContain(gate.id);
 		expect(run.service.plan().preds(taskRef(task.id))).toEqual([]);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
+		expect(filed(run.service, task.id)).toBe("in_progress");
 		// Its record, on the file.
 		expect(run.store.file.emptiedGates).toMatchObject([
 			{
@@ -1754,7 +2281,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 			before: [taskRef(task.id)],
 		});
 		run.service.passGate(one.id, "OK が来た");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("waiting");
+		expect(filed(run.service, task.id)).toBe("waiting");
 		expect(run.service.gates().map((gate) => gate.id)).toEqual([2]);
 		expect(run.store.file.emptiedGates).toMatchObject([
 			{
@@ -1775,9 +2302,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		});
 		expect(run.service.planNextAt(run.clock.now)).toBe(run.clock.now + 5 * H);
 		run.pass(5 * H + 100);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
+		expect(filed(run.service, task.id)).toBe("in_progress");
 	});
 
 	it("meets an external gate only when the orchestrator passes it", async () => {
@@ -1792,11 +2317,9 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 			before: [taskRef(task.id)],
 		});
 		run.later(30 * 24 * H);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("waiting");
+		expect(filed(run.service, task.id)).toBe("waiting");
 		run.service.passGate(gate.id, "Slack で OK が来た");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
+		expect(filed(run.service, task.id)).toBe("in_progress");
 	});
 
 	it("runs a cmd gate on its satisfier's machine, and stops it when met or removed", async () => {
@@ -1835,9 +2358,7 @@ describe("the plan: waiting is derived, a gate names its satisfier", () => {
 		expect(run.commands).toHaveLength(2);
 		run.commands[1]!.settle(0);
 		await tick();
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
+		expect(filed(run.service, task.id)).toBe("in_progress");
 		expect(run.service.commandsRunning).toBe(0);
 	});
 });
@@ -1918,24 +2439,28 @@ describe("the plan: unplaced and scope conflicts refused, deadlines at risk, sta
 			"behind",
 		);
 		run.pass(11 * H);
-		const asked = run.service
-			.escalations()
-			.find((one) => one.byDevhub === true);
-		expect(asked).toMatchObject({
-			taskId: goal.id,
-			recommendation: {
-				reversible: true,
-				action: { kind: "deadline", task: goal.id },
-			},
-		});
+		// `deadline_passed`: a notice to the leader, never the person's board.
+		expect(run.service.escalations()).toEqual([]);
+		const notices = () =>
+			(run.service.task(goal.id)!.notices ?? []).map((one) => one.kind);
+		expect(notices()).toContain("deadline_passed");
+		expect(
+			run.sent.some(
+				(text) =>
+					text.includes(`[通知] %${String(goal.id)}`) &&
+					text.includes("deadline_passed"),
+			),
+		).toBe(true);
 		expect(run.service.taskWire(run.service.task(goal.id)!).plan.risk).toBe(
 			"overdue",
 		);
-		// "Yes" moves the deadline, as recommended.
-		await run.service.answer(asked!.id, "延ばす");
+		// The leader moves the deadline itself: the notice is gone with its
+		// condition.
+		run.service.setDeadline(goal.id, run.clock.now + 10 * H);
+		run.later(61_000);
+		expect(notices()).not.toContain("deadline_passed");
 		const moved = run.service.task(goal.id)!.deadline!;
 		expect(moved.at).toBeGreaterThan(run.clock.now);
-		expect(moved.setAt).toBe(run.clock.now);
 		expect(run.service.taskWire(run.service.task(goal.id)!).plan.risk).not.toBe(
 			"overdue",
 		);
@@ -1955,22 +2480,20 @@ describe("the plan: unplaced and scope conflicts refused, deadlines at risk, sta
 		});
 		run.later(2 * H);
 		run.later(61_000);
-		// A reason of each task it holds, the gate named and moved — not the
-		// waiters' work.
+		// The notice of each task it holds, the gate named and moved — not
+		// the waiters' work; never the person's board.
 		const lines = run.service
-			.needsAction()
-			.filter((one) => one.clause.includes("gate_overdue"))
-			.map((one) => one.line);
+			.tasks()
+			.flatMap((one) => one.notices ?? [])
+			.filter((one) => one.kind === "gate_overdue")
+			.map((one) => one.text);
 		expect(lines).toHaveLength(2);
 		for (const line of lines)
 			expect(line).toMatch(
 				/gate_overdue gate=1: このゲート \(#9 が変わったら; 満たすのは upstream maintainer\) が予定を過ぎても満たされていない \(past its expected time\)。待っている側ではなくここを動かす。.*解決: /u,
 			);
-		expect(
-			run.service
-				.needsAction()
-				.some((one) => one.line.includes("gate_overdue")),
-		).toBe(true);
+		expect(run.service.escalations()).toEqual([]);
+		expect(run.sent.join("\n")).toContain("gate_overdue");
 	});
 
 	it("asks a gate DevHub cannot check at its slot (gate.check), records an answer and re-arms it; past its expected time still by gate.check, never gate_overdue", async () => {
@@ -2038,103 +2561,77 @@ describe("the plan: unplaced and scope conflicts refused, deadlines at risk, sta
 	});
 });
 
-describe("escalations: yes in any order", () => {
-	it("never withdraws a question itself when its task moves: it stays open, and a yes on the moved premise is not carried out", async () => {
+describe("escalations: the premise", () => {
+	it("never withdraws a proceed itself when its task changes but not its workflow state: it stays open; すすめてよい on the moved premise records nothing", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		const one = run.service.raise({
-			recommendation: {
-				text: "期限を延ばす",
-				reversible: true,
-				action: { kind: "deadline", task: task.id, at: run.clock.now + 99 * H },
-			},
-			taskId: task.id,
-			title: "期限",
-			markdown: BODY,
-		});
-		run.later(61_000);
-		run.service.editTask(task.id, { title: "移行 (範囲変更)" });
-		run.later(61_000);
-		run.later(3_600_000);
-		// Open, on the 質問 tab, for as long as nobody closes it.
-		expect(run.service.escalation(one.id)?.withdrawn).toBeUndefined();
-		expect(run.service.wire().answer.map((one) => one.id)).toEqual([task.id]);
-		expect(run.sent.join("\n")).not.toContain("escalation.withdrawn");
-		await run.service.answer(one.id, "はい");
-		expect(run.service.task(task.id)!.deadline).toEqual(task.deadline);
-		expect(run.sent.join("\n")).toContain(
-			"!1 「はい」\n前提が変わっていた (%1 が変わった (rev 1 → 2)): 何も実行していない。",
-		);
-	});
-
-	it("tells an answer that came in the race as the person's answer, saying what moved and that nothing was carried out", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		// Its branch's head cannot be read when "yes" comes: the premise is
-		// not as it was asked, and DevHub had not withdrawn it yet.
-		const one = run.service.raise({
-			recommendation: {
-				text: "期限を延ばす",
-				reversible: true,
-				action: { kind: "deadline", task: task.id, at: run.clock.now + 99 * H },
-			},
-			taskId: task.id,
-			title: "期限",
-			markdown: BODY,
-			branches: ["fix/login@abc1234"],
-		});
-		await run.service.answer(one.id, "はい");
-		expect(run.service.escalation(one.id)).toBeUndefined();
-		expect(run.sent.join("\n")).toContain("branch fix/login の先頭を読めない");
-		expect(run.service.task(task.id)!.deadline).toEqual(task.deadline);
-		const told = run.sent.join("\n");
-		expect(told).toContain(
-			"!1 「はい」\n前提が変わっていた (branch fix/login の先頭を読めない): 何も実行していない。マスターの答えは聞いたときの状態に対するもの。",
-		);
-		expect(told).not.toContain("escalation_withdrawn");
-		expect(run.of("human.answered")).toHaveLength(1);
-		// Not a withdrawal DevHub made before the answer: nothing stale to say.
-		expect(run.service.needsAction().map((one) => one.clause)).not.toContain(
-			"escalation_stale",
-		);
-	});
-
-	it("carries out a yes on a premise that holds, and tells the orchestrator what to do", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: { text: "staging で先に流す", reversible: true },
 			taskId: task.id,
 			title: "順序",
 			markdown: BODY,
 		});
-		await run.service.answer(one.id, "はい (推奨どおり)");
+		run.later(61_000);
+		run.service.editTask(task.id, { title: "移行 (範囲変更)" });
+		run.later(61_000);
+		run.later(30 * 60_000);
+		// Open, on the 質問 tab, until the hour.
+		expect(run.service.escalation(one.id)?.withdrawn).toBeUndefined();
+		expect(run.service.wire().answer.map((one) => one.id)).toEqual([task.id]);
+		expect(run.sent.join("\n")).not.toContain("escalation.withdrawn");
+		// The leader's proceed went straight to the board: its premise was
+		// taken then, and the task's substance moved since.
+		await run.service.answer(one.id, "すすめてよい");
+		expect(run.service.escalation(one.id)?.withdrawn?.note).toBe(
+			"「すすめてよい」が届いたが前提が変わっていたので記録せず取り下げ: %1 が変わった (rev 1 → 2)",
+		);
+		expect(run.service.task(task.id)?.approvals).toBeUndefined();
+	});
+
+	it("takes すすめてよい on a premise that holds, and tells the orchestrator what to do", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
+			recommendation: { text: "staging で先に流す", reversible: true },
+			taskId: task.id,
+			title: "順序",
+			markdown: BODY,
+		});
+		await run.service.answer(one.id, "すすめてよい", "すすめてよい");
 		expect(run.service.escalation(one.id)).toBeUndefined();
 		expect(run.sent.join("\n")).toContain(
-			"推奨どおりに進める (前提は変わっていない): staging で先に流す",
+			"推奨どおりに進める: staging で先に流す",
 		);
 	});
 });
 
 describe("the invariant", () => {
-	it("makes a task for an item of mine no task's cards cover, once: its title, the item linked; never item.unowned", () => {
+	it("notifies the leader once about an assigned Issue until it is tracked", () => {
 		const run = world({ items: [] });
-		run.invariant.items = [issue()];
-		run.later(61_000);
-		expect(run.sent.join("\n")).not.toContain("item.unowned");
-		const made = run.service.tasks().filter((one) => one.done === undefined);
-		expect(made.map((one) => [one.title, one.links])).toEqual([
-			["API整理", [ISSUE_URL]],
-		]);
+		run.invariant.items = [issue(), issue()];
 		run.later(61_000);
 		run.later(61_000);
-		expect(run.service.tasks()).toHaveLength(1);
+		expect(run.service.tasks()).toHaveLength(0);
+		const notices = () =>
+			run.service.events
+				.recent(100)
+				.flatMap(({ event }) =>
+					event.type === "custom.untracked_issues" ? [event.text] : [],
+				);
+		expect(notices()).toEqual([expect.stringContaining(ISSUE_URL)]);
+		run.service.newTask({ title: "API整理", issue: ISSUE_URL });
+		run.later(61_000);
+		expect(notices()).toHaveLength(1);
 	});
 
 	it("does not make a task for an item a task's lane set already covers (a pull request under its Issue)", () => {
 		const PR = "https://github.com/acme/app/pull/5";
 		const run = world({ items: [] });
-		run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.invariant.items = [
 			issue({ related: [PR] }),
 			{
@@ -2171,7 +2668,7 @@ describe("the invariant", () => {
 		const run = world({ items: [] });
 		run.invariant.items = [issue()];
 		run.later(61_000);
-		const [task] = run.service.tasks();
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.invariant.items = [
 			issue({ assignedToMe: false, assignees: ["carol"] }),
 		];
@@ -2181,7 +2678,7 @@ describe("the invariant", () => {
 		expect(run.service.tasks().map((one) => one.id)).toEqual([task!.id]);
 		const wire = run.service.taskWire(run.service.task(task!.id)!);
 		expect(wire.cardsHold).toBe("担当が他の人");
-		expect(wire.issues?.[0]?.cardClass).toBe("not_mine");
+		expect(wire.issue?.cardClass).toBe("not_mine");
 		expect(
 			run.service
 				.needsAction()
@@ -2192,13 +2689,16 @@ describe("the invariant", () => {
 	});
 
 	it.each(["full", "saving"] as const)(
-		"hands failing CI on an unassigned task to the leader, to start a member, in %s",
+		"records failing CI on an unassigned task as its event, and asks the leader for a member naming it, in %s",
 		(mode) => {
 			const PR = "https://github.com/acme/app/pull/42";
 			const run = world();
 			run.service.setMode(mode);
-			run.service.newTask({ title: "API整理", links: [ISSUE1, PR] });
+			withPulls(run, run.service.newTask({ title: "API整理", issue: ISSUE1 }), [
+				PR,
+			]);
 			run.invariant.items = [
+				issue({ item: { repo: "acme/app", number: 1, url: ISSUE1 } }),
 				{
 					item: { repo: "acme/app", number: 42, title: "決済", url: PR },
 					kind: "pr",
@@ -2218,14 +2718,14 @@ describe("the invariant", () => {
 				},
 			];
 			run.later(61_000);
-			expect(
-				run.service
-					.needsAction()
-					.some((one) => one.line.includes("ci_failing")),
-			).toBe(true);
-			expect(run.sent.join("\n")).toMatch(
-				/\[task\.needs_handling\[not_blocked,ci_failing\]\]/u,
-			);
+			const task = run.service.tasks()[0]!;
+			expect(task.events?.map((one) => one.key)).toEqual([
+				expect.stringMatching(/^ci_failing /u),
+			]);
+			const ask = run.sent.find((one) => one.startsWith("[task.notice]"));
+			expect(ask).toContain("CI:");
+			// Waiting for a member: never delivered to anyone yet.
+			expect(run.service.task(task.id)!.events![0]!.delivered).toBeUndefined();
 		},
 	);
 
@@ -2237,15 +2737,14 @@ describe("the invariant", () => {
 		const task = run.service.newTask({ title: "A" });
 		run.service.bindTask(task.id, [WORKER]);
 		run.service.observe();
+		// Bound and idle: the loop nagged it (a member's run on its way).
 		expect(run.service.wire().agentStates[WORKER]).toEqual({
-			task: { id: task.id, title: "A", status: "in_progress" },
-			needsAction: "not_blocked",
+			task: { id: task.id, title: "A", state: "processing" },
 			orchestrated: true,
 		});
 		expect(run.service.status({ agentId: WORKER })).toMatchObject({
 			subject: "agent",
 			task: { id: task.id },
-			needsAction: { clause: "not_blocked" },
 		});
 	});
 
@@ -2253,7 +2752,7 @@ describe("the invariant", () => {
 		const run = world({ items: [issue()] });
 		const task = run.service.newTask({
 			title: "API整理",
-			links: [ISSUE_URL],
+			issue: ISSUE_URL,
 		});
 		expect(run.service.status({ task: task.id })).toMatchObject({
 			subject: "task",
@@ -2262,7 +2761,7 @@ describe("the invariant", () => {
 		});
 		expect(run.service.status({ item: "acme/app#123" })).toMatchObject({
 			subject: "item",
-			tasks: [{ id: task.id, status: "in_progress" }],
+			tasks: [{ id: task.id }],
 		});
 	});
 });
@@ -2294,13 +2793,19 @@ describe("an agent the person hands over from the window", () => {
 		run.sent.length = 0;
 		run.invariant.managed.delete(WORKER);
 		await run.service.handedOver(WORKER, false);
-		expect(run.sent).toHaveLength(1);
-		expect(run.sent[0]).toContain("をあなたの管理から外しました");
-		expect(run.sent[0]).toContain(
+		const told = run.sent.filter((text) =>
+			text.includes("をあなたの管理から外しました"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]).toContain(
 			`%${String(task.id)}「ログイン修正」 に紐づいています`,
 		);
-		expect(run.sent[0]).toContain(
+		expect(told[0]).toContain(
 			`devhub --tell task unbind ${String(task.id)} a1b2c3d4`,
+		);
+		// And the notice `unmanaged` on its task, once.
+		expect(run.sent.filter((text) => text.includes("unmanaged"))).toHaveLength(
+			1,
 		);
 	});
 
@@ -2420,6 +2925,8 @@ describe("a question's contact agent", () => {
 		agentId?: string,
 	) =>
 		run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId,
 			title: "本番DB",
@@ -2493,23 +3000,22 @@ describe("a question's contact agent", () => {
 describe("a task's pull requests", () => {
 	const PR = "https://github.com/acme/app/pull/42";
 
-	it("links, by itself and without a rev, the pull request out of its agent's branch and the one closing an Issue it links", () => {
+	const prItem = (url: string, related: readonly string[] = []): ItemFacts => ({
+		item: { repo: "acme/app", number: Number(url.split("/").pop()), url },
+		kind: "pr",
+		state: "open",
+		assignedToMe: true,
+		projects: [],
+		...(related.length === 0 ? {} : { related }),
+	});
+
+	it("are the ones GitHub relates to its Issue, attached and detached by DevHub, never an agent's branch's", () => {
 		const run = world();
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.service.bindTask(task.id, [WORKER]);
-		const rev = run.service.task(task.id)!.rev;
-		run.invariant.items = [
-			issue({
-				pull: {
-					number: 77,
-					url: "https://github.com/acme/app/pull/77",
-					state: "open",
-					review: "none",
-					unresolved: 0,
-					checks: "passing",
-				},
-			}),
-		];
+		const rev = run.service.task(task.id)!.premiseRev;
+		// An agent's branch has a pull request: not the Issue's, never attached.
+		run.invariant.items = [issue(), prItem(PR)];
 		run.invariant.pulls.set(WORKER, {
 			number: 42,
 			url: PR,
@@ -2518,26 +3024,72 @@ describe("a task's pull requests", () => {
 			unresolved: 0,
 			checks: "pending",
 		});
-		run.service.observe();
-		const linked = run.service.task(task.id)!;
-		expect(linked.links).toEqual([
-			ISSUE_URL,
-			PR,
-			"https://github.com/acme/app/pull/77",
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([]);
+		expect(run.service.task(task.id)?.premiseRev).toBe(rev);
+		expect(
+			run.service.taskWire(run.service.task(task.id)!).pulls,
+		).toBeUndefined();
+		// The Issue names it (a closing reference): attached, its substance moved.
+		run.invariant.items = [issue({ related: [PR] }), prItem(PR)];
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([PR]);
+		expect(run.service.task(task.id)?.premiseRev).toBe(rev + 1);
+		expect(run.service.taskWire(run.service.task(task.id)!).pulls).toEqual([
+			expect.objectContaining({ url: PR }),
 		]);
-		expect(linked.rev).toBe(rev);
-		// Unlinked by the orchestrator: it stays unlinked.
-		run.service.unlinkTask(task.id, ["https://github.com/acme/app/pull/77"]);
+		// Read the same again: nothing moves.
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.premiseRev).toBe(rev + 1);
+		// Its relations not known in full: nothing judged from part of them.
+		run.invariant.items = [issue({ relatedUnknown: true }), prItem(PR)];
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([PR]);
+		// Kept while the pull request itself names the Issue.
+		run.invariant.items = [issue(), prItem(PR, [ISSUE_URL])];
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([PR]);
+		// The Issue does not list it and it is not read: kept, nothing moves.
+		const kept = run.service.task(task.id)!.premiseRev;
+		run.invariant.items = [issue()];
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([PR]);
+		expect(run.service.task(task.id)?.premiseRev).toBe(kept);
+		// Related by neither side any more: detached.
+		run.invariant.items = [issue(), prItem(PR)];
+		run.service.githubPolled();
+		expect(run.service.task(task.id)?.pulls).toEqual([]);
+	});
+
+	it("task link attaches only a pull request GitHub relates to the Issue", () => {
+		const run = world();
+		const OTHER_PR = "https://github.com/acme/app/pull/43";
+		const bare = run.service.newTask({ title: "調査" });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
+		run.invariant.items = [issue(), prItem(PR, [ISSUE_URL]), prItem(OTHER_PR)];
 		run.service.observe();
-		expect(run.service.task(task.id)!.links).not.toContain(
-			"https://github.com/acme/app/pull/77",
+		expect(() => run.service.linkPull(bare.id, PR)).toThrow(
+			/has no Issue, so it has no pull requests/u,
 		);
+		expect(() => run.service.linkPull(task.id, OTHER_PR)).toThrow(
+			/is not acme\/app#123's pull request as GitHub says/u,
+		);
+		expect(() =>
+			run.service.linkPull(task.id, "https://example.com/x"),
+		).toThrow(/is not a GitHub pull request's URL/u);
+		expect(run.service.linkPull(task.id, PR).pulls).toEqual([PR]);
+		expect(run.service.task(task.id)?.pulls).toEqual([PR]);
 	});
 
 	it("carries each one's title, state, CI and size for its row", () => {
 		const run = world();
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE1, PR] });
+		const task = withPulls(
+			run,
+			run.service.newTask({ title: "API整理", issue: ISSUE1 }),
+			[PR],
+		);
 		run.invariant.items = [
+			issue({ item: { repo: "acme/app", number: 1, url: ISSUE1 } }),
 			{
 				item: { repo: "acme/app", number: 42, title: "決済リトライ", url: PR },
 				kind: "pr",
@@ -2562,7 +3114,6 @@ describe("a task's pull requests", () => {
 				url: PR,
 				repo: "acme/app",
 				number: 42,
-				cardClass: "workable",
 				title: "決済リトライ",
 				state: "draft",
 				checks: "failing",
@@ -2570,142 +3121,6 @@ describe("a task's pull requests", () => {
 				deletions: 8,
 			},
 		]);
-	});
-});
-
-describe("the run queue", () => {
-	const ids = (list: readonly number[]) => [...list];
-
-	it("waits the runnable tasks nobody is on in descending priority, which task priority changes", () => {
-		const run = world();
-		for (const title of ["A", "B", "C", "D"]) run.service.newTask({ title });
-		// Each new one below the lowest: 0, -1, -2, -3.
-		expect(
-			run.service.wire().inProgress.map((one) => one.plan.priority),
-		).toEqual([0, -1, -2, -3]);
-		expect(ids(run.service.runQueue().queue)).toEqual([1, 2, 3, 4]);
-		run.service.setPriorityOrder([3, 2, 4, 1]);
-		expect(() => run.service.setPriorityOrder([4, 4, 2, 1])).toThrow(
-			/every open task exactly once/u,
-		);
-		expect(ids(run.service.runQueue().queue)).toEqual([3, 2, 4, 1]);
-		expect(run.service.wire().plan.run).toMatchObject({
-			order: [3, 2, 4, 1],
-			queue: [3, 2, 4, 1],
-			limit: 5,
-		});
-		// A new task goes last.
-		run.service.newTask({ title: "E" });
-		expect(run.service.runQueue().order.at(-1)).toBe(5);
-	});
-
-	it("runs at most max_running in full and 2 in saving and off: only the head is scheduled, and the rest are unowned too, told to hold a start", () => {
-		const run = world();
-		for (const title of ["A", "B", "C"]) run.service.newTask({ title });
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([1, 2, 3]);
-		run.service.setMode("saving");
-		expect(run.service.runQueue().limit).toBe(2);
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([1, 2]);
-		run.service.observe();
-		expect(
-			run.service
-				.needsAction()
-				.filter((one) => one.clause === "not_blocked")
-				.map((one) => one.line),
-		).toHaveLength(3);
-		run.service.setMode("off");
-		expect(run.service.runQueue().limit).toBe(2);
-		const small = world({ maxRunning: 1 });
-		small.service.newTask({ title: "A" });
-		small.service.newTask({ title: "B" });
-		expect(small.service.runQueue()).toMatchObject({ limit: 1 });
-		expect(ids([...small.service.runQueue().scheduled])).toEqual([1]);
-	});
-
-	it("gives a slot only to a task an agent of which is at work; idle, it is stalled at once and holds none; a task awaiting an answer takes none", () => {
-		const run = world({ maxRunning: 1, events: ["agent.untasked"] });
-		const a = run.service.newTask({ title: "A" });
-		const b = run.service.newTask({ title: "B" });
-		run.service.bindTask(a.id, [WORKER]);
-		// At work, it holds the one slot: B waits its turn — and is said, since
-		// nobody moves it by waiting (a start held for it quiets it).
-		run.status(WORKER, "working");
-		expect(run.service.runQueue()).toMatchObject({ running: [a.id], idle: [] });
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([]);
-		expect(run.service.taskWire(run.service.task(b.id)!).needsAction).toBe(
-			"not_blocked",
-		);
-		// Its turn ended: no slot, B is scheduled, and A is stalled at once.
-		run.status(WORKER, "idle");
-		expect(run.service.runQueue()).toMatchObject({ running: [], idle: [a.id] });
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([b.id]);
-		expect(run.service.taskWire(run.service.task(a.id)!).needsAction).toBe(
-			"not_blocked",
-		);
-		expect(run.service.wire().plan.run).toMatchObject({
-			running: [],
-			limit: 1,
-		});
-		// Upkeep is not work: /compact holds no slot.
-		run.status(WORKER, "working", true);
-		expect(run.service.runQueue().running).toEqual([]);
-		// A asks the person: no slot, no stall.
-		run.status(WORKER, "idle");
-		const one = run.service.raise({
-			recommendation: REC,
-			taskId: a.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
-		expect(run.service.runQueue()).toMatchObject({ running: [], idle: [] });
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([b.id]);
-		expect(run.service.taskWire(run.service.task(b.id)!).needsAction).toBe(
-			"not_blocked",
-		);
-		run.service.withdraw(one.id, "要らない");
-		// B starts (its turn), and A's agent is told to go on: work A already
-		// has is never refused, and counts — over the limit, shown so, and
-		// nothing new is scheduled until it is back under.
-		run.service.bindTask(b.id, [OTHER]);
-		run.status(OTHER, "working");
-		run.status(WORKER, "working");
-		expect(run.service.runQueue()).toMatchObject({
-			running: [a.id, b.id],
-			limit: 1,
-		});
-		const c = run.service.newTask({ title: "C" });
-		expect(run.service.runQueue().queue).toEqual([c.id]);
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([]);
-		run.status(OTHER, "idle");
-		run.service.completeTask(b.id, "済み");
-		run.status(WORKER, "idle");
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([c.id]);
-	});
-
-	it("puts the 質問 in the plan order", () => {
-		const run = world();
-		const a = run.service.newTask({ title: "A" });
-		const b = run.service.newTask({ title: "B" });
-		run.service.raise({
-			recommendation: REC,
-			taskId: a.id,
-			title: "q1",
-			markdown: BODY,
-		});
-		run.service.raise({
-			recommendation: REC,
-			taskId: b.id,
-			title: "q2",
-			markdown: BODY,
-		});
-		run.service.setPriorityOrder([
-			b.id,
-			a.id,
-			...run.service
-				.runQueue()
-				.order.filter((id) => id !== a.id && id !== b.id),
-		]);
-		expect(run.service.wire().plan.run?.order).toEqual([b.id, a.id]);
 	});
 });
 
@@ -2760,6 +3175,8 @@ describe("the plan review's skip", () => {
 		run.later(0);
 		expect(run.of("timer.review_plan")).toHaveLength(2);
 		const q = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: 2,
 			title: "q",
@@ -2769,133 +3186,6 @@ describe("the plan review's skip", () => {
 		run.pass(31 * MIN);
 		run.later(0);
 		expect(run.of("timer.review_plan")).toHaveLength(3);
-	});
-});
-
-describe("no 放置: enqueued the instant processing ends", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	const stalled = (run: ReturnType<typeof world>, id: number) =>
-		run.service.taskWire(run.service.task(id)!).needsAction === "not_blocked";
-
-	it("does not count the wait for an answer, and has no grace after it: delivered and nothing moving, it is 放置 at once", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
-		const one = run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
-		run.later(5 * H);
-		expect(stalled(run, task.id)).toBe(false);
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("answer");
-		await run.service.answer(one.id, "はい");
-		// The router has the answer (確認中); its turn ends with nothing
-		// moved: the task is said again.
-		expect(["checking", "neglected"]).toContain(
-			run.service.taskStates().get(task.id)?.kind,
-		);
-		run.status(ORCH, "working");
-		run.later(1_000);
-		run.status(ORCH, "idle");
-		run.later(1_000);
-		expect(stalled(run, task.id)).toBe(true);
-	});
-
-	it("wakes an idle member at once, again after each turn of its own, never twice without one, and never while an escalation is open", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		const reminders = () =>
-			run.to.filter(
-				(one) => one.agent === WORKER && one.text.includes("が止まったままで"),
-			);
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		await settle();
-		expect(reminders()).toHaveLength(1);
-		// The way out is named: continue, escalate for the master, report a DevHub bug.
-		expect(reminders()[0]!.text).toContain(
-			`escalation new --task ${String(task.id)} --title … --body - --recommend`,
-		);
-		expect(reminders()[0]!.text).toContain("DevHub への要望");
-		expect(reminders()[0]!.text).toContain("バックグラウンドのタスク");
-		// No turn of its own since: no second wake, however long it sits.
-		run.later(3 * H);
-		run.service.observe();
-		await settle();
-		expect(reminders()).toHaveLength(1);
-		// While it works: none; the moment it is idle after a turn: at once.
-		run.status(WORKER, "working");
-		run.service.observe();
-		await settle();
-		expect(reminders()).toHaveLength(1);
-		run.status(WORKER, "idle");
-		await settle();
-		expect(reminders()).toHaveLength(2);
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		await settle();
-		expect(reminders()).toHaveLength(3);
-		// An open escalation exempts the task from the nagging.
-		run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "確認",
-			markdown: BODY,
-		});
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		await settle();
-		expect(reminders()).toHaveLength(3);
-		expect(
-			run.service.escalations().filter((one) => one.rule !== undefined),
-		).toEqual([]);
-	});
-
-	it("is 確認中, not 放置, while the answer waits in the event queue — for as long as it waits", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "移行" });
-		run.service.bindTask(task.id, [WORKER]);
-		const one = run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "本番DB",
-			markdown: BODY,
-		});
-		run.service.release();
-		await run.service.answer(one.id, "月曜に");
-		run.later(3 * H);
-		expect(stalled(run, task.id)).toBe(false);
-		expect(run.service.taskStates().get(task.id)).toEqual({
-			kind: "checking",
-		});
-	});
-
-	it("is no window for a gate met: the task's idle agents are its stall at once, the orchestrator's cue", () => {
-		const run = world({
-			gateRule: false,
-			items: [issue({ assignedToMe: false, assignees: ["carol"] })],
-		});
-		const task = run.service.newTask({ title: "後続" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.newGate({
-			conditions: [{ kind: "changed", item: ISSUE_URL }],
-			by: { kind: "party", name: "upstream maintainer" },
-			before: [taskRef(task.id)],
-		});
-		run.later(8 * H);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("waiting");
-		expect(stalled(run, task.id)).toBe(false);
-		run.invariant.items = [
-			issue({ state: "closed", assignedToMe: false, assignees: ["carol"] }),
-		];
-		run.later(1_000);
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
-		expect(stalled(run, task.id)).toBe(true);
 	});
 });
 
@@ -2911,32 +3201,30 @@ describe("a task's Issues, on rows of their own", () => {
 				}),
 			],
 		});
-		const task = run.service.newTask({ title: "x", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "x", issue: ISSUE_URL });
 		const other = run.service.newTask({
 			title: "y",
-			links: ["https://github.com/acme/app/issues/77"],
+			issue: "https://github.com/acme/app/issues/77",
 		});
-		expect(run.service.taskWire(run.service.task(other.id)!).issues).toEqual([
-			// Not read yet: what its link says.
+		expect(run.service.taskWire(run.service.task(other.id)!).issue).toEqual(
+			// Not read yet: what its URL says.
 			{
 				url: "https://github.com/acme/app/issues/77",
 				repo: "acme/app",
 				number: 77,
 			},
-		]);
-		expect(run.service.taskWire(run.service.task(task.id)!).issues).toEqual([
-			{
-				url: ISSUE_URL,
-				repo: "acme/app",
-				number: 123,
-				title: "API整理",
-				cardClass: "closed",
-				state: "closed",
-				reason: "not_planned",
-				assignees: ["me", "bob"],
-				lanes: ["ほぼ完了"],
-			},
-		]);
+		);
+		expect(run.service.taskWire(run.service.task(task.id)!).issue).toEqual({
+			url: ISSUE_URL,
+			repo: "acme/app",
+			number: 123,
+			title: "API整理",
+			cardClass: "closed",
+			state: "closed",
+			reason: "not_planned",
+			assignees: ["me", "bob"],
+			lanes: ["ほぼ完了"],
+		});
 	});
 
 	it("gives a gate's conditions in full beside the cut words", () => {
@@ -2957,7 +3245,7 @@ describe("a task's Issues, on rows of their own", () => {
 });
 
 describe("a task's place in the execution order", () => {
-	it("says each task's state by the one function: 処理中, 放置 or 確認待ち N for one nobody moves, 回答待ち", () => {
+	it("says each task's state by the one function: 処理中, 確認中 for one the leader is asked about, 回答待ち", () => {
 		const run = world({ maxRunning: 2 });
 		const working = run.service.newTask({ title: "動いている" });
 		run.service.bindTask(working.id, [WORKER]);
@@ -2967,6 +3255,8 @@ describe("a task's place in the execution order", () => {
 		);
 		const asking = run.service.newTask({ title: "聞いている" });
 		run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: asking.id,
 			title: "q",
@@ -2974,351 +3264,13 @@ describe("a task's place in the execution order", () => {
 		});
 		const place = (id: number) =>
 			run.service.taskWire(run.service.task(id)!).plan.place;
+		run.service.observe();
 		expect(place(working.id)).toEqual({ kind: "processing" });
-		// Tasks with no owner go to the leader to start one: never 放置.
-		for (const one of ids.map(place))
-			expect(["pending", "checking"]).toContain(one?.kind);
+		// Tasks with no owner go to the leader to start one: never 放置, and
+		// never a queue position, slots free or not.
+		for (const one of ids.map(place)) expect(one?.kind).toBe("checking");
 		// Waiting for the person's answer: no slot.
 		expect(place(asking.id)).toEqual({ kind: "answer" });
-	});
-});
-
-describe("a start queued for a slot", () => {
-	const START = (prompt: string): QueuedStart => ({
-		at: 1,
-		verb: "agent-new",
-		command: {
-			verb: "agent-new",
-			workspace: "w",
-			profile: "claude",
-			presentation: "gui",
-			managed: true,
-			task: 2,
-			prompt,
-		},
-		caller: { agentId: ORCH, machine: "local" },
-		profile: "claude",
-		prompt,
-	});
-	/** One slot, held by task 1's agent at work; task 2 and 3 runnable. */
-	const full = (started: [number, QueuedStart][], store?: TaskStore) => {
-		const run = world({
-			maxRunning: 1,
-			...(store === undefined ? {} : { store }),
-			startQueued: (task, start) => {
-				started.push([task, start]);
-				return Promise.resolve("Agent a1 is starting");
-			},
-		});
-		if (store === undefined) {
-			const one = run.service.newTask({ title: "動いている" });
-			run.service.bindTask(one.id, [WORKER]);
-			run.service.newTask({ title: "次" });
-			run.service.newTask({ title: "その次" });
-		}
-		run.status(WORKER, "working");
-		return run;
-	};
-	// The service waits on promises only, never on a timer: one turn of the
-	// event loop lets them all through, without a 0 ms timer's millisecond.
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
-
-	it("is held while the slots are full: the task is 処理中 as with a slot free — no queue state, no number — and never 放置", () => {
-		const started: [number, QueuedStart][] = [];
-		const run = full(started);
-		run.service.queueStart(3, START("その次をやる"));
-		run.service.queueStart(2, START("次をやる"));
-		const place = (id: number) =>
-			run.service.taskWire(run.service.task(id)!).plan.place;
-		// The state an admitted start gives (task 1: 処理中), and nothing more.
-		expect(place(1)).toEqual({ kind: "processing" });
-		expect(place(2)).toEqual({ kind: "processing" });
-		expect(place(3)).toEqual({ kind: "processing" });
-		expect(run.service.taskWire(run.service.task(2)!).queuedStart).toEqual({
-			at: 1,
-			verb: "agent-new",
-			profile: "claude",
-			prompt: "次をやる",
-		});
-		// The global capacity count alone says they wait, in the plan order.
-		expect(run.service.wire().plan.run?.queued).toEqual([2, 3]);
-		expect(run.service.wire().plan.run?.running).toEqual([1]);
-		run.later(60 * 60_000);
-		expect(
-			run
-				.of("task.needs_handling")
-				.filter((one) =>
-					[2, 3].includes(
-						(one.event as { task?: { id?: number } }).task?.id ?? 0,
-					),
-				),
-		).toEqual([]);
-		expect(run.service.needsAction()).toEqual([]);
-		expect(started).toEqual([]);
-	});
-
-	it("is carried out, exactly as asked, when a slot frees and it is its turn; then it is held no more", async () => {
-		const started: [number, QueuedStart][] = [];
-		const run = full(started);
-		const start = START("次をやる");
-		run.service.queueStart(2, start);
-		run.service.completeTask(1, "済み");
-		expect(started).toEqual([[2, start]]);
-		await settle();
-		expect(run.service.task(2)!.queuedStart).toBeUndefined();
-	});
-
-	// The queue is transparent (docs/orchestrator.md): a start typed with a
-	// slot free goes at once, whatever an escalation open on the task or a
-	// gate put before it later. Kept for a slot, it goes when the slot
-	// frees, past the same two: only later.
-	it("waits only for the slot: an escalation open on its task or a gate put before it later never hold it", () => {
-		for (const meanwhile of ["escalation", "gate"] as const) {
-			const started: [number, QueuedStart][] = [];
-			const run = full(started);
-			run.service.queueStart(2, START("次をやる"));
-			if (meanwhile === "escalation") {
-				run.service.raise({
-					recommendation: REC,
-					taskId: 2,
-					title: "本番DB",
-					markdown: BODY,
-				});
-				run.service.release();
-			}
-			if (meanwhile === "gate")
-				run.service.newGate({
-					conditions: [{ kind: "external", what: "Bob" }],
-					by: { kind: "party", name: "human: Bob" },
-					before: [taskRef(2)],
-				});
-			expect(started, meanwhile).toEqual([]);
-			run.service.completeTask(1, "済み");
-			expect(
-				started.map(([task]) => task),
-				meanwhile,
-			).toEqual([2]);
-		}
-	});
-
-	// Off is the person's stop, not a slot: DevHub launches off, and a start
-	// kept in tasks.json must not fire before the person turns it on.
-	it("waits while the mode is off, and goes once it is on", () => {
-		const started: [number, QueuedStart][] = [];
-		const run = full(started);
-		run.service.queueStart(2, START("次をやる"));
-		run.service.setMode("off");
-		run.service.completeTask(1, "済み");
-		run.service.observe();
-		expect(started).toEqual([]);
-		run.service.setMode("full");
-		expect(started.map(([task]) => task)).toEqual([2]);
-	});
-
-	it("goes the same with the slots free as with them full, only later (the same start, the same call)", () => {
-		for (const meanwhile of ["none", "escalation"] as const) {
-			const direct: number[] = [];
-			const free = world({ maxRunning: 1 });
-			const task = free.service.newTask({ title: "次" });
-			if (meanwhile === "escalation") {
-				free.service.raise({
-					recommendation: REC,
-					taskId: task.id,
-					title: "本番DB",
-					markdown: BODY,
-				});
-				free.service.release();
-			}
-			// Typed with a slot free: admitted at once, 処理中.
-			if (free.service.admit(task.id, "agent new --task")) direct.push(task.id);
-			const viaQueue: [number, QueuedStart][] = [];
-			const run = full(viaQueue);
-			if (meanwhile === "escalation") {
-				run.service.raise({
-					recommendation: REC,
-					taskId: 2,
-					title: "本番DB",
-					markdown: BODY,
-				});
-				run.service.release();
-			}
-			run.service.queueStart(2, START("次をやる"));
-			const before = run.service.taskStates().get(2);
-			run.service.completeTask(1, "済み");
-			expect(direct, meanwhile).toEqual([task.id]);
-			expect(
-				viaQueue.map(([id]) => id),
-				meanwhile,
-			).toEqual([2]);
-			// The same state as the admitted start's, before and after.
-			expect(before, meanwhile).toEqual(free.service.taskStates().get(task.id));
-		}
-	});
-
-	it("goes past the full slots for a pinned task, and only for it", () => {
-		const started: [number, QueuedStart][] = [];
-		const run = full(started);
-		run.service.setMode("off");
-		run.service.queueStart(2, START("次をやる"));
-		run.service.queueStart(3, START("その次をやる"));
-		expect(started).toEqual([]);
-		run.service.setPinned(3, true);
-		expect(started.map(([task]) => task)).toEqual([3]);
-		expect(run.service.taskWire(run.service.task(3)!).pinned).toBe(true);
-		expect(run.service.task(2)!.queuedStart).toBeDefined();
-		// No task says it waits in a queue: 処理中, as the pinned one.
-		expect(run.service.taskStates().get(2)).toEqual({ kind: "processing" });
-		expect(
-			run.service.taskWire(run.service.task(2)!).queuedStart,
-		).not.toHaveProperty("held");
-	});
-
-	it("schedules a pinned task past the slots and counts it: 3/2, then 2/2 holds the rest, 1/2 frees one", () => {
-		const THIRD = "c9d0e1f2-0000-4000-8000-000000000000";
-		const ids = (list: readonly number[]) => [...list];
-		const run = world({ maxRunning: 2 });
-		run.agents.push({
-			id: THIRD,
-			name: "agent c9",
-			workspaceId: "w",
-			workspaceLabel: "w",
-			status: "idle",
-			stopping: false,
-		});
-		const a = run.service.newTask({ title: "A" });
-		const b = run.service.newTask({ title: "B" });
-		const c = run.service.newTask({ title: "C" });
-		const p = run.service.newTask({ title: "P" });
-		run.service.bindTask(a.id, [WORKER]);
-		run.service.bindTask(b.id, [OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([]);
-		run.service.setPinned(p.id, true);
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([p.id]);
-		run.service.bindTask(p.id, [THIRD]);
-		run.status(THIRD, "working");
-		expect(run.service.runQueue()).toMatchObject({
-			running: [a.id, b.id, p.id],
-			limit: 2,
-		});
-		// 2/2: C still waits.
-		run.service.completeTask(a.id, "済み");
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([]);
-		// 1/2: C's turn.
-		run.service.completeTask(b.id, "済み");
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([c.id]);
-		// Done drops the pin.
-		run.service.completeTask(p.id, "済み");
-		expect(run.service.task(p.id)).toBeUndefined();
-	});
-
-	it("gives a pinned task a free slot first: the rest get what is left", () => {
-		const ids = (list: readonly number[]) => [...list].sort((x, y) => x - y);
-		const run = world({ maxRunning: 2 });
-		const a = run.service.newTask({ title: "A" });
-		const b = run.service.newTask({ title: "B" });
-		const c = run.service.newTask({ title: "C" });
-		run.service.setPinned(c.id, true);
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([a.id, c.id]);
-		run.service.bindTask(a.id, [WORKER]);
-		run.status(WORKER, "working");
-		expect(ids([...run.service.runQueue().scheduled])).toEqual([c.id]);
-		expect(b.id).toBe(2);
-	});
-
-	it("prompts a pinned member while off and holds other prompts until resumed", async () => {
-		const run = world();
-		run.service.setMode("off");
-		const a = run.service.newTask({ title: "ふつう" });
-		const p = run.service.newTask({ title: "ピン" });
-		run.service.bindTask(a.id, [WORKER]);
-		run.service.bindTask(p.id, [OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		run.status(WORKER, "idle");
-		run.status(OTHER, "idle");
-		run.service.setPinned(p.id, true);
-		await settle();
-		expect(
-			run.to
-				.filter((one) => one.text.includes("が止まったままで"))
-				.map((one) => one.agent),
-		).toEqual([OTHER]);
-		run.service.setMode("full");
-		await settle();
-		expect(
-			run.to
-				.filter((one) => one.text.includes("が止まったままで"))
-				.map((one) => one.agent),
-		).toEqual([OTHER, WORKER]);
-	});
-
-	it("refuses a pin on a task that does not exist", () => {
-		const run = world();
-		expect(() => run.service.setPinned(99, true)).toThrow();
-	});
-
-	it("is replaced by a new start for its task, and dropped by unqueue or task done", () => {
-		const started: [number, QueuedStart][] = [];
-		const run = full(started);
-		run.service.queueStart(2, START("一"));
-		expect(run.service.queueStart(2, START("二"))).toEqual({ replaced: true });
-		expect(run.service.task(2)!.queuedStart?.prompt).toBe("二");
-		expect(run.service.unqueueStart(2)).toBe(true);
-		expect(run.service.unqueueStart(2)).toBe(false);
-		run.service.queueStart(3, START("三"));
-		run.service.completeTask(3, "要らなくなった");
-		expect(run.service.task(3)).toBeUndefined();
-		run.service.completeTask(1, "済み");
-		expect(started).toEqual([]);
-	});
-
-	it("that fails leaves its task as any with nobody on it: no start held, back to the leader with the reason", async () => {
-		const run = world({
-			maxRunning: 1,
-			startQueued: () => Promise.reject(new Error("no such profile")),
-		});
-		const one = run.service.newTask({ title: "動いている" });
-		run.service.bindTask(one.id, [WORKER]);
-		const two = run.service.newTask({ title: "次" });
-		run.status(WORKER, "working");
-		run.service.queueStart(two.id, START("次をやる"));
-		run.service.completeTask(one.id, "済み");
-		await settle();
-		expect(run.service.task(two.id)!.queuedStart).toBeUndefined();
-		run.later(1_000);
-		// Not a bug of DevHub's: nothing is raised to the person's board, the
-		// failure and its reason are the task's, and the leader is told, to
-		// start a member again (the loop: no member, the leader's).
-		expect(
-			run.service
-				.escalations()
-				.filter((one) => one.title.startsWith("DevHub の不具合")),
-		).toEqual([]);
-		expect(run.service.task(two.id)!.startFailure).toMatchObject({
-			verb: "agent-new",
-			reason: "no such profile",
-		});
-		expect(run.service.taskStates().get(two.id)?.kind).toBe("checking");
-		expect(run.sent.join("\n")).toMatch(
-			/\[task\.needs_handling\[not_blocked,start_failed\]\][^\n]*no such profile/u,
-		);
-	});
-
-	it("is kept across a restart, and carried out after it", () => {
-		const before: [number, QueuedStart][] = [];
-		const run = full(before);
-		const start = START("次をやる");
-		run.service.queueStart(2, start);
-		const kept = TaskStore.inMemory(
-			tasksFromJson(JSON.parse(JSON.stringify(run.store.file))),
-		);
-		expect(kept.task(2)!.queuedStart).toEqual(start);
-		const after: [number, QueuedStart][] = [];
-		const again = full(after, kept);
-		again.service.completeTask(1, "済み");
-		expect(after).toEqual([[2, start]]);
 	});
 });
 
@@ -3410,7 +3362,7 @@ describe("a changed: gate: any change to an Issue or pull request meets it", () 
 			pull({ projects: [{ project: "acme/7", lane: "Review" }] }),
 		];
 		run.service.observe();
-		run.service.completeTask(first.id, "済み");
+		closeInStore(run, first.id, "済み");
 		// Armed now: the PR in Review is what a change is from.
 		expect(run.service.gates().map((one) => one.id)).toEqual([gate.id]);
 		run.invariant.items = [
@@ -3582,165 +3534,30 @@ describe("a gate's targets, as links", () => {
 	});
 });
 
-describe("a runnable task always says where it stands", () => {
-	it("an idle agent's task that it never worked on is said to the leader; a start being made is no state of its own", () => {
-		const run = world();
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.status(WORKER, "idle");
-		const wire = run.service.taskWire(run.service.task(task.id)!);
-		expect(wire.plan.place?.kind).toBe("checking");
-		expect(wire.needsAction).toBe("not_blocked");
-		const other = run.service.newTask({ title: "B" });
-		const end = run.service.beginStart(other.id);
-		run.service.observe();
-		// Only the queues say it is in hand: a start in flight is not one.
-		expect(run.service.taskWire(run.service.task(other.id)!).needsAction).toBe(
-			"not_blocked",
-		);
-		end();
-		expect(run.service.taskWire(run.service.task(other.id)!).needsAction).toBe(
-			"not_blocked",
-		);
-	});
-});
-
-describe("a task's state is computed from the facts, by the one function (Issue #36)", () => {
-	const bugs = (run: ReturnType<typeof world>) =>
-		run.service
-			.escalations()
-			.filter((one) => one.rule?.startsWith("devhub-bug unqueued") === true);
-	/** The counts the header and the lists draw, from the one state. */
-	const consistent = (run: ReturnType<typeof world>) => {
-		const wire = run.service.wire();
-		const states = run.service.taskStates();
-		const of = (kind: string) =>
-			[...states].filter(([, state]) => state.kind === kind).map(([id]) => id);
-		expect(wire.answer.map((one) => one.id).sort()).toEqual(
-			of("answer").sort(),
-		);
-		expect(wire.waiting.map((one) => one.id).sort()).toEqual(
-			of("waiting").sort(),
-		);
-		expect(wire.inProgressTasks).toBe(wire.inProgress.length);
-		// The slots and the global counts: every task in them is 処理中 or
-		// 確認中 — no state of its own for waiting in a queue.
-		const processing = of("processing");
-		for (const id of wire.plan?.run?.running ?? [])
-			expect(processing).toContain(id);
-		for (const id of wire.plan?.run?.queued ?? [])
-			expect(processing).toContain(id);
-		const checking = of("checking");
-		for (const id of wire.plan?.run?.pending ?? [])
-			expect([...processing, ...checking]).toContain(id);
-		for (const [, state] of states)
-			expect(["queued", "pending"]).not.toContain(state.kind);
-	};
-
-	it("right after a start: an idle agent with its first message still to send is at work, no bug, whenever it is read", () => {
-		const run = world({
-			worker: { status: "idle", sending: true },
-			events: ["*", "!task.needs_handling"],
-		});
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.observe();
-		run.later(5_000);
-		expect(run.service.taskStates().get(task.id)).toEqual({
-			kind: "processing",
-		});
-		expect(bugs(run)).toHaveLength(0);
-		consistent(run);
-	});
-
-	it("an agent whose sending stalls forever is not a bug either: with nothing at work and its line filtered out, the task is 放置", () => {
-		const run = world({ events: ["*", "!task.needs_handling"] });
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.status(WORKER, "idle");
-		run.later(600_000);
-		expect(bugs(run)).toHaveLength(0);
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("neglected");
-		consistent(run);
-	});
-
-	it("right after a rule's escalation is withdrawn, the task is in a state and no bug is raised", () => {
-		const run = world({ worker: { status: "working" } });
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		const one = run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "ルール",
-			markdown: BODY,
-		});
-		run.service.withdraw(one.id, "取り下げ");
-		run.later(120_000);
-		expect(run.service.taskStates().get(task.id)).toEqual({
-			kind: "processing",
-		});
-		expect(bugs(run)).toHaveLength(0);
-		consistent(run);
-	});
-
-	it("a task at work with a question open is 処理中 in the list and the count alike (status = state)", () => {
-		const run = world({ worker: { status: "working" } });
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe(
-			"in_progress",
-		);
-		expect(run.service.wire().answer).toEqual([]);
-		consistent(run);
-	});
-
-	it("counts and lists agree across a mix of tasks", () => {
-		const run = world({ worker: { status: "working" } });
-		const a = run.service.newTask({ title: "A" });
-		run.service.bindTask(a.id, [WORKER]);
-		const b = run.service.newTask({ title: "B" });
-		run.service.raise({
-			recommendation: REC,
-			taskId: b.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		run.service.newTask({ title: "C" });
-		consistent(run);
-	});
-});
-
 describe("never swallowed: a DevHub bug is the person's, as a rule-based escalation", () => {
 	const bugs = (run: ReturnType<typeof world>) =>
 		run.service
 			.escalations()
 			.filter((one) => one.title.startsWith("DevHub の不具合"));
 
-	it("never raises a runnable task nothing holds as an escalation: with its line filtered out it is 放置", () => {
-		// Its line filtered out: nothing queues it, and it is still a state.
-		const run = world({ events: ["*", "!task.needs_handling"] });
+	it("never raises a task nothing moves as a bug: the loop's own turns are not filtered", () => {
+		// `[orchestrator] events` filters the leader's lines, never the loop.
+		const run = world({ events: ["*", "!gate.check"] });
 		const task = run.service.newTask({ title: "A" });
 		run.service.bindTask(task.id, [WORKER]);
 		run.status(WORKER, "idle");
 		expect(bugs(run)).toHaveLength(0);
-		expect(run.service.taskStates().get(task.id)).toEqual({
-			kind: "neglected",
+		expect(run.to).toContainEqual({
+			agent: WORKER,
+			text: expect.stringContaining("止まったままで"),
 		});
-		expect(run.service.wire().plan?.run?.pending).toBeUndefined();
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
 	});
 
 	// The service waits on promises only, never on a timer: one turn of the
 	// event loop lets them all through, without a 0 ms timer's millisecond.
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	const START = (prompt: string): QueuedStart => ({
-		at: 1,
+	const START = (prompt: string): StartCommand => ({
 		verb: "agent-new",
 		command: {
 			verb: "agent-new",
@@ -3752,26 +3569,40 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			prompt,
 		},
 		caller: { agentId: ORCH, machine: "local" },
-		profile: "claude",
-		prompt,
 	});
 
-	it("does not raise a queued start that failed to launch as a DevHub bug: it goes back to its handler with the reason", async () => {
+	it("does not raise a start that failed to launch as a DevHub bug: counted on its task, a notice start_failed to the leader", async () => {
 		const run = world({
 			maxRunning: 1,
-			startQueued: () => Promise.reject(new Error("no such profile")),
+			runStart: () => Promise.reject(new Error("no such profile")),
 		});
 		const one = run.service.newTask({ title: "動いている" });
 		run.service.bindTask(one.id, [WORKER]);
 		const two = run.service.newTask({ title: "次" });
 		run.status(WORKER, "working");
-		run.service.queueStart(two.id, START("次をやる"));
-		run.service.completeTask(one.id, "済み");
+		run.service.runBackground(two.id, START("次をやる"));
+		// Accepted, the slot full: 処理中 all the same.
+		expect(run.service.taskStates().get(two.id)?.kind).toBe("processing");
+		closeInStore(run, one.id, "済み");
 		await settle();
 		expect(bugs(run)).toEqual([]);
-		expect(run.service.task(two.id)!.startFailure?.reason).toBe(
-			"no such profile",
-		);
+		expect(run.service.task(two.id)!.startFailure).toMatchObject({
+			reason: "no such profile",
+			count: 1,
+		});
+		// The notice `start_failed`: a leader turn about the task, never
+		// the person's board.
+		run.later(61_000);
+		expect(
+			(run.service.task(two.id)!.notices ?? []).map((one) => one.kind),
+		).toContain("start_failed");
+		expect(run.service.escalations()).toEqual([]);
+		run.service.runBackground(two.id, START("もう一度"));
+		await settle();
+		expect(run.service.task(two.id)!.startFailure).toMatchObject({
+			count: 2,
+		});
+		expect(bugs(run)).toEqual([]);
 	});
 
 	it("sends a runnable task back for assignment when its last agent disappears", () => {
@@ -3783,8 +3614,10 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			1,
 		);
 		run.service.observe();
-		expect(run.sent.join("\n")).toMatch(/task\.needs_handling.*移行の続き/u);
-		expect(run.sent.join("\n")).toContain("エージェントを付けて進める");
+		expect(run.sent.join("\n")).toMatch(
+			/\[task\.notice\] %1「移行の続き」[\s\S]*start_member/u,
+		);
+		expect(run.sent.join("\n")).toContain("メンバーを付けて進める");
 	});
 
 	it("hands a task with no member to the leader, not to the person as a bug", () => {
@@ -3792,8 +3625,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const task = run.service.newTask({ title: "A" });
 		run.service.observe();
 		expect(run.service.taskStates().get(task.id)?.kind).toBe("checking");
-		expect(run.service.taskWire(task).needsAction).toBe("not_blocked");
-		expect(run.sent.join("\n")).toContain("エージェントを付けて進める");
+		expect(run.service.taskWire(task).needsAction).toBeUndefined();
+		expect(run.sent.join("\n")).toContain("メンバーを付けて進める");
 		expect(bugs(run)).toEqual([]);
 	});
 
@@ -3822,7 +3655,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				},
 				finished: (id) =>
 					new Promise((resolve) => {
-						ends.set(id, resolve as (summary: string) => void);
+						ends.set(id, (summary: string) => {
+							resolve({ over: true, text: summary });
+						});
 					}),
 				close: () => undefined,
 			},
@@ -3835,18 +3670,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 	it("in saving, a worker's escalation to screen gets full's handlers, past saving's cap", async () => {
 		const { run, started, firsts } = forkWorld();
 		run.service.setMode("saving");
-		for (const title of ["A", "B", "C"]) {
-			const task = run.service.newTask({ title });
-			run.service.events.dispatch({
-				type: "task.needs_handling",
-				subject: { kind: "task", task: { id: task.id, title } },
-				breach: {
-					clause: "needs_handling",
-					reasons: ["not_blocked"],
-					marks: { not_blocked: 1 },
-				},
-			});
-		}
+		for (const title of ["A", "B", "C"])
+			run.service.events.dispatch({ type: "custom.work", text: title });
 		await settle();
 		expect(started).toHaveLength(SAVING_FORK_CAP);
 		const held = run.service.forkList().filter((one) => one.state === "queued");
@@ -3857,6 +3682,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
+			origin: "member",
+			kind: "proceed",
 			recommendation: { ...REC, reversible: false },
 			taskId: task.id,
 			title: "本番の移行を実行してよいか",
@@ -3864,13 +3691,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			agentId: WORKER,
 			screeningBy: WORKER,
 		});
+		// The loop screens it on its next pass, at full's cap.
+		run.service.observe();
 		await settle();
 		expect(started).toHaveLength(SAVING_FORK_CAP + 1);
 		expect(firsts.get(started.at(-1)!)).toContain(`!${String(one.id)}`);
 	});
 
 	it("copies the person's every answer to the main leader, to answer 「了解」, unless it is the addressee", async () => {
-		const { run, started } = forkWorld();
+		const { run, started, ends } = forkWorld();
 		const task = run.service.newTask({ title: "A" });
 		run.service.bindTask(task.id, [WORKER]);
 		const copies = () =>
@@ -3881,6 +3710,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				.map((one) => one.text);
 		// In words, to a fork: the main leader is told who handles it.
 		const words = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q1",
@@ -3894,8 +3725,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(copies()[0]).toMatch(
 			/^\[リーダー\] [^\n]*「了解」とだけ返す。\n\[リーダー\] !1: マスターが答えた \(別のリーダーが処理する。中継は要らない\): 「B 案にして」$/u,
 		);
-		// The recommendation taken, straight to the member: told too.
+		// The recommendation taken: to the leader too (never straight to the
+		// member), once the leader turn on the first is over.
+		run.status(started[0]!, "working");
+		run.status(started[0]!, "idle");
+		ends.get(started[0]!)!("済み");
+		await settle();
 		const yes = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q2",
@@ -3905,12 +3743,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await run.service.answer(yes.id, "はい");
 		await settle();
 		expect(copies()).toHaveLength(2);
-		expect(copies()[1]).toContain("推奨どおり: DevHub が実行し");
+		expect(copies()[1]).toContain("別のリーダーが処理する");
 		// No fork took it: the main leader is its addressee, sent it once.
 		const plain = world();
 		const other = plain.service.newTask({ title: "B" });
 		plain.service.bindTask(other.id, [WORKER]);
 		const own = plain.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: other.id,
 			title: "q3",
@@ -3985,7 +3825,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			run.to.filter(
 				(one) =>
 					one.agent === ORCH &&
-					one.text.includes("task.needs_handling") &&
+					one.text.includes("task.notice") &&
 					one.text.includes(`%${String(made.id)}`),
 			);
 		await settle();
@@ -4001,13 +3841,18 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		expect(run.service.routerContext()).toEqual({ role: "router" });
 	});
 
-	it("says a task's needs_handling once, after the person's direct talk with its agent, not twice in it", async () => {
+	it("tells the member a task's event once, after the person's direct talk with it, not twice in it", async () => {
 		const { run, started, ends } = forkWorld();
 		const PR = "https://github.com/acme/app/pull/42";
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE1, PR] });
+		const task = withPulls(
+			run,
+			run.service.newTask({ title: "API整理", issue: ISSUE1 }),
+			[PR],
+		);
 		run.service.bindTask(task.id, [WORKER]);
 		const pull = (unresolved: number, head: string) => {
 			run.invariant.items = [
+				issue({ item: { repo: "acme/app", number: 1, url: ISSUE1 } }),
 				{
 					item: { repo: "acme/app", number: 42, title: "決済", url: PR },
 					kind: "pr",
@@ -4032,10 +3877,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const aboutIt = () =>
 			run.to
 				.filter(
-					(one) => one.agent === WORKER && one.text.includes("未解決スレッド"),
+					(one) =>
+						one.agent === WORKER && one.text.includes("未解決のスレッド"),
 				)
 				.map((one) => one.text);
-		run.service.setDirect(WORKER, true);
+		run.service.setDirectTalk(WORKER, true);
 		run.status(WORKER, "idle");
 		// While they talk: the state, then a real change of it (a new head).
 		pull(2, "aaaaaaa");
@@ -4046,7 +3892,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		await settle();
 		expect(aboutIt()).toEqual([]);
 		// The talk over: said once, as it stands now.
-		run.service.setDirect(WORKER, false);
+		run.service.setDirectTalk(WORKER, false);
 		run.later(1_000);
 		await settle();
 		for (const id of [...started]) {
@@ -4055,165 +3901,15 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			ends.get(id)?.("済み");
 		}
 		await settle();
+		// Its turn on DevHub's word that the talk ended (the handover held
+		// until it is seen at work), then the events.
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
 		run.later(1_000);
 		await settle();
 		const said = aboutIt();
 		expect(said).toHaveLength(1);
 		expect(said[0]).toContain("bbbbbbb");
-	});
-
-	it("takes the person's instruction about a task: a fork handles it, the main leader acknowledges a copy, the log keeps it at once", async () => {
-		const decisions = DecisionLog.inMemory();
-		const started: string[] = [];
-		const firsts: string[] = [];
-		const run: ReturnType<typeof world> = world({
-			decisions,
-			forks: {
-				problem: () => undefined,
-				start: (request) => {
-					const id = `f${String(started.length)}${"0".repeat(30)}`;
-					started.push(id);
-					firsts.push(request.text);
-					run.agents.push({
-						id,
-						name: "fork",
-						workspaceId: "w",
-						workspaceLabel: "w",
-						status: "idle",
-						stopping: false,
-					});
-					return Promise.resolve(id);
-				},
-				finished: () => new Promise(() => undefined),
-				close: () => undefined,
-			},
-		});
-		const task = run.service.newTask({ title: "古い移行" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.instruct(task.id, " このタスクはもう要らない ");
-		expect(decisions.search({ task: task.id })).toEqual([
-			expect.objectContaining({
-				kind: "instruction",
-				words: "このタスクはもう要らない",
-			}),
-		]);
-		await settle();
-		expect(firsts).toHaveLength(1);
-		expect(firsts[0]).toMatch(
-			/^%1「古い移行」へのマスターの指示 \(マスターの決定。[^\n]*\nこのタスクはもう要らない/u,
-		);
-		expect(
-			run.to.filter(
-				(one) =>
-					one.agent === ORCH &&
-					one.text.includes(
-						"[リーダー] %1: マスターが %1 に指示した (別のリーダーが処理する。中継は要らない): 「このタスクはもう要らない」",
-					),
-			),
-		).toHaveLength(1);
-		expect(() => run.service.instruct(99, "x")).toThrow(
-			"%99 is not an open task",
-		);
-		expect(() => run.service.instruct(task.id, "  ")).toThrow(
-			"an instruction needs words",
-		);
-	});
-
-	// The queue is transparent: the person's words about a task wait for its
-	// member's turn the same whether its start went at once or was kept for
-	// a slot — and reach the handler at the same logical moment, the turn's
-	// end. A start held by off alone holds no words.
-	it("holds the person's words about a task through its member's turn alike, its start admitted at once or kept for a slot", async () => {
-		const forked = (full: boolean, off = false) => {
-			const firsts: string[] = [];
-			const run: ReturnType<typeof world> = world({
-				maxRunning: 1,
-				// Only the person's words fork here: no line about 放置 tasks.
-				events: ["*", "!task.needs_handling"],
-				startQueued: (id) => {
-					// The kept start launches: its member goes to work.
-					run.service.bindTask(id, [WORKER]);
-					run.status(WORKER, "working");
-					return Promise.resolve("started");
-				},
-				forks: {
-					problem: () => undefined,
-					start: (request) => {
-						firsts.push(request.text);
-						const id = `f${String(firsts.length)}${"0".repeat(30)}`;
-						run.agents.push({
-							id,
-							name: "fork",
-							workspaceId: "w",
-							workspaceLabel: "w",
-							status: "idle",
-							stopping: false,
-						});
-						return Promise.resolve(id);
-					},
-					finished: () => new Promise(() => undefined),
-					close: () => undefined,
-				},
-			});
-			const task = run.service.newTask({ title: "次" });
-			const other = run.service.newTask({ title: "動いている" });
-			if (full) {
-				run.service.bindTask(other.id, [OTHER]);
-				run.status(OTHER, "working");
-				run.service.queueStart(task.id, {
-					at: 1,
-					verb: "agent-new",
-					command: { verb: "agent-new", task: task.id, prompt: "やる" },
-					caller: { agentId: ORCH, machine: "local" },
-					prompt: "やる",
-				});
-				if (off) run.service.setMode("off");
-			} else {
-				expect(run.service.admit(task.id, "agent new --task")).toBe(true);
-				run.service.bindTask(task.id, [WORKER]);
-				run.status(WORKER, "working");
-			}
-			const said = () => firsts.filter((one) => one.includes("やめて")).length;
-			return { run, task, other, said };
-		};
-		const steps = async (full: boolean) => {
-			const { run, task, other, said } = forked(full);
-			const seen: number[] = [];
-			run.service.instruct(task.id, "やめて");
-			await settle();
-			seen.push(said()); // the start given: held
-			if (full) {
-				run.service.completeTask(other.id, "済み"); // the slot frees: it launches
-				await settle();
-			}
-			seen.push(said()); // its member at work: held
-			run.status(WORKER, "idle"); // its turn ends
-			run.service.observe();
-			await settle();
-			seen.push(said()); // now it goes
-			return seen;
-		};
-		const free = await steps(false);
-		expect(free).toEqual([0, 0, 1]);
-		expect(await steps(true)).toEqual(free);
-		// Held by off alone, the kept start holds no words.
-		const { run, task, said } = forked(true, true);
-		run.service.instruct(task.id, "やめて");
-		await settle();
-		expect(said()).toBe(1);
-		expect(run.service.processingNow(task.id)).toBe(false);
-	});
-
-	it("sends the person's instruction to the main leader itself when no fork takes it, once", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "古い移行" });
-		run.service.instruct(task.id, "やめて");
-		await settle();
-		const told = run.to.filter(
-			(one) => one.agent === ORCH && one.text.includes("やめて"),
-		);
-		expect(told).toHaveLength(1);
-		expect(told[0]!.text).toContain("へのマスターの指示");
 	});
 
 	it("forks a delivery while the router is in a turn of its own", async () => {
@@ -4249,13 +3945,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		const pinned = run.service.newTask({ title: "P" });
 		run.service.setPinned(pinned.id, true);
 		run.service.events.dispatch({
-			type: "task.needs_handling",
-			subject: { kind: "task", task: { id: pinned.id, title: "P" } },
-			breach: {
-				clause: "needs_handling",
-				reasons: ["not_blocked"],
-				marks: { not_blocked: 1 },
-			},
+			type: "task.notice",
+			task: { id: pinned.id, title: "P" },
+			text: "メンバーを付けて進める",
 		});
 		await settle();
 		expect(started).toHaveLength(FORK_CAP + 1);
@@ -4294,7 +3986,12 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					},
 					finished: (id) =>
 						new Promise((done, fail) => {
-							ends.set(id, { done, fail });
+							ends.set(id, {
+								done: (text: string) => {
+									done({ over: true, text });
+								},
+								fail,
+							});
 						}),
 					close: () => undefined,
 				},
@@ -4337,13 +4034,9 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						const id = open[random(Math.max(1, open.length))];
 						if (id === undefined) break;
 						run.service.events.dispatch({
-							type: "task.needs_handling",
-							subject: { kind: "task", task: { id, title: "x" } },
-							breach: {
-								clause: "needs_handling",
-								reasons: ["not_blocked"],
-								marks: { not_blocked: 1 },
-							},
+							type: "task.notice",
+							task: { id, title: "x" },
+							text: "メンバーを付けて進める",
 						});
 						break;
 					}
@@ -4358,7 +4051,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				await settle();
 				expect(
 					bugs(run)
-						.filter((b) => b.rule?.startsWith("devhub-bug unqueued") === true)
+						.filter(
+							(b) =>
+								b.kind === "devhub_bug" &&
+								b.subject?.startsWith("unqueued") === true,
+						)
 						.map((b) => b.title),
 					`step ${String(step)}`,
 				).toEqual([]);
@@ -4373,6 +4070,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 		run.status(WORKER, "working");
 		run.status(WORKER, "idle");
 		const q = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "q",
@@ -4415,9 +4114,11 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						id !== undefined &&
 						!run.service
 							.escalations()
-							.some((one) => one.taskId === id && isOpen(one))
+							.some((one) => one.taskId === id && isPending(one))
 					)
 						run.service.raise({
+							origin: "leader",
+							kind: "proceed",
 							recommendation: REC,
 							taskId: id,
 							title: `q${String(step)}`,
@@ -4427,7 +4128,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				}
 				case 4: {
 					const asked = run.service.escalations().find(isOpen);
-					if (asked !== undefined) await run.service.answer(asked.id, "はい");
+					if (asked !== undefined)
+						await run.service.answer(asked.id, "すすめてよい");
 					break;
 				}
 				case 5:
@@ -4438,7 +4140,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 						tasks.push(run.service.newTask({ title: `T${String(step)}` }).id);
 					break;
 				case 7:
-					if (open.length > 1) run.service.completeTask(open.at(-1)!, "済み");
+					if (open.length > 1) closeInStore(run, open.at(-1)!, "済み");
 					break;
 				case 8:
 					// A restart of DevHub, on the same store.
@@ -4454,9 +4156,14 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 					expect(states.has(id), `step ${String(step)} %${String(id)}`).toBe(
 						true,
 					);
-			expect(bugs(run), `step ${String(step)}`).toEqual([]);
+			// A notice the leader's turns did not settle is raised by rule
+			// (the leader here never acts); anything else is a bug.
+			expect(
+				bugs(run).filter((one) => !one.subject?.startsWith("notice ")),
+				`step ${String(step)}`,
+			).toEqual([]);
 		}
-	});
+	}, 30_000);
 });
 
 describe("the plan order: the one priority list", () => {
@@ -4466,9 +4173,14 @@ describe("the plan order: the one priority list", () => {
 			run.service.setMode(mode);
 			const a = run.service.newTask({ title: "A" });
 			const b = run.service.newTask({ title: "B", priority: { before: a.id } });
-			const book = run.service.runQueue();
-			expect(book.neglected).toEqual([]);
-			expect(book.queue).toEqual([b.id, a.id]);
+			run.sent.length = 0;
+			run.service.observe();
+			const asks = run.sent.filter((one) => one.startsWith("[task.notice]"));
+			expect(asks.map((one) => /%(\d+)/u.exec(one)?.[1])).toEqual([
+				String(b.id),
+				String(a.id),
+			]);
+			expect(run.service.wire().plan.run?.neglected).toBeUndefined();
 		}
 	});
 });
@@ -4509,6 +4221,8 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		const task = run.service.newTask({ title });
 		run.service.bindTask(task.id, [WORKER]);
 		return run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			agentId: WORKER,
@@ -4517,18 +4231,17 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		});
 	};
 
-	it("a recommended yes goes to the contact agent, carried out and logged, with no handler", async () => {
+	it("a recommended yes goes to the leader too, never straight to the member", async () => {
 		const run = world({ strictContact: true });
 		const one = raiseOn(run, "移行");
 		await run.service.answer(one.id, "はい");
 		await tick();
-		const direct = run.to.filter((one) => one.text.includes("は推奨どおりに"));
-		expect(direct.map((one) => one.agent)).toEqual([WORKER]);
-		expect(run.sent.filter((text) => text.startsWith("!1 "))).toEqual([]);
-		expect(direct[0]!.text).toMatch(/マスターより: !1「移行」は推奨どおりに/u);
-		expect(direct[0]!.text).toContain("は推奨どおりに: 推奨どおりに進める");
-		expect(run.of("human.answered")).toEqual([]);
+		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		expect(run.of("human.answered")).toHaveLength(1);
+		expect(run.sent.find((text) => text.startsWith("!1 "))).toBeDefined();
 		expect(run.service.escalation(one.id)).toBeUndefined();
+		// Given to the leader: the field is cleared.
+		expect(run.service.task(one.taskId)?.escalationAnswer).toBeUndefined();
 	});
 
 	it("a worded answer goes to the handler with the other open escalations, all of them without quick_text", async () => {
@@ -4536,6 +4249,8 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		const one = raiseOn(run, "移行");
 		const task2 = run.service.newTask({ title: "別件" });
 		const other = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task2.id,
 			title: "別件の確認",
@@ -4547,9 +4262,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		expect(answer).toContain(
 			`ほかの開いているエスカレーション: !${String(other.id)} %${String(task2.id)}「別件の確認」`,
 		);
-		expect(answer).toMatch(
-			/同じ理由が当てはまるものは、このセッションでマスターの代わりに同じように答える/u,
-		);
+		expect(answer).toMatch(/同じ判断で片づくものは、審査待ちのものなら/u);
 	});
 
 	/** `count` other questions open beside !1, and a `quick_text` pick in hand. */
@@ -4570,6 +4283,8 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		for (let at = 0; at < count; at++) {
 			const task = run.service.newTask({ title: `別件${String(at)}` });
 			run.service.raise({
+				origin: "leader",
+				kind: "proceed",
 				recommendation: REC,
 				taskId: task.id,
 				title: `別件${String(at)}の確認`,
@@ -4627,7 +4342,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		expect(followUps(run)[0]).toContain("別件5の確認");
 	});
 
-	it("has the answer recorded and on its way the first time anything sees the question closed, even on disk", async () => {
+	it("has the answer recorded and kept for the leader the first time anything sees the question closed, even on disk", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "answer-"));
 		const store = TaskStore.load(dir).store;
 		const decisions = DecisionLog.at(dir);
@@ -4640,10 +4355,14 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 			if (!watching) return;
 			// As DevHub quitting here would leave it.
 			store.flush();
-			if (TaskStore.load(dir).store.escalation(1) !== undefined) return;
+			const loaded = TaskStore.load(dir).store;
+			if (loaded.escalation(1) !== undefined) return;
 			seen.push({
 				decisions: DecisionLog.at(dir).search({ words: ["月曜にして"] }).length,
-				told: sent.some((text) => text.startsWith("!1 ")),
+				// On disk with the close: the answer for the leader, or given.
+				told:
+					loaded.task(1)?.escalationAnswer !== undefined ||
+					sent.some((text) => text.startsWith("!1 ")),
 			});
 		});
 		// A `quick_text` that never answers: nothing may wait for it.
@@ -4657,6 +4376,8 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		raiseOn(run, "移行");
 		const other = run.service.newTask({ title: "別件" });
 		run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: other.id,
 			title: "別件の確認",
@@ -4674,370 +4395,26 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 	});
 });
 
-describe("routing task conditions to members", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	const pull: PullFacts = {
-		number: 42,
-		url: "https://github.com/acme/app/pull/42",
-		state: "open",
-		review: "none",
-		checks: "passing",
-		unresolved: 0,
-	};
-
-	it.each([
-		{
-			name: "review threads while CI is running",
-			facts: { ...pull, checks: "pending", unresolved: 1 } as const,
-			action: "の未解決スレッドを読み",
-		},
-		{
-			name: "failing CI",
-			facts: { ...pull, checks: "failing" } as const,
-			action: "の失敗したチェックのログを確認し",
-		},
-	])(
-		"sends $name directly to the assigned member",
-		async ({ facts, action }) => {
-			const run = world();
-			const task = run.service.newTask({ title: "A" });
-			run.service.bindTask(task.id, [WORKER]);
-			run.status(WORKER, "working");
-			run.invariant.pulls.set(WORKER, facts);
-			run.status(WORKER, "idle");
-			await settle();
-			const notices = run.to.filter((one) =>
-				one.text.includes("のPRに対応が必要です"),
-			);
-			expect(notices).toEqual([
-				{
-					agent: WORKER,
-					text: expect.stringContaining(`${pull.url} ${action}`),
-				},
-			]);
-			expect(notices[0]?.text).toContain(
-				`escalation new --task ${String(task.id)} --title "DevHub への要望: …"`,
-			);
-			expect(run.sent.join("\n")).not.toContain("[task.needs_handling");
-		},
-	);
-
-	it("drops a queued PR reminder when the review threads have been resolved", async () => {
-		const run = world({ maxRunning: 1 });
-		const task = run.service.newTask({ title: "A" });
-		const other = run.service.newTask({ title: "B" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.bindTask(other.id, [OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		run.invariant.pulls.set(WORKER, { ...pull, unresolved: 1 });
-		run.status(WORKER, "idle");
-		expect(run.service.task(task.id)?.queuedStart?.command.text).toContain(
-			"未解決スレッド",
-		);
-
-		run.invariant.pulls.set(WORKER, pull);
-		run.service.completeTask(other.id, "済み");
-		run.service.observe();
-		await settle();
-		expect(run.sent.join("\n")).not.toContain("未解決スレッド");
-	});
-
-	// The queue is transparent: an open escalation exempts a task from
-	// DevHub's reminders (nagging) only, at the moment the reminder would go,
-	// slots free or full alike; a start or an instruction given still goes.
-	it("drops a queued reminder once an escalation opens, and queues none while it is open", async () => {
-		const run = world({ maxRunning: 1 });
-		const task = run.service.newTask({ title: "A" });
-		const other = run.service.newTask({ title: "B" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.bindTask(other.id, [OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		run.status(WORKER, "idle");
-		expect(run.service.task(task.id)?.queuedStart?.needsHandling).toBeDefined();
-		run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		run.service.release();
-		run.service.completeTask(other.id, "済み");
-		run.service.observe();
-		await settle();
-		run.later(60_000);
-		await settle();
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-		expect(run.service.task(task.id)?.queuedStart).toBeUndefined();
-		// With a slot free, the loop gives none either: the same rule.
-		const free = world();
-		const t = free.service.newTask({ title: "A" });
-		free.service.bindTask(t.id, [WORKER]);
-		free.service.raise({
-			recommendation: REC,
-			taskId: t.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		free.service.release();
-		free.status(WORKER, "working");
-		free.status(WORKER, "idle");
-		await settle();
-		expect(free.to.filter((one) => one.agent === WORKER)).toEqual([]);
-		expect(free.service.task(t.id)?.queuedStart).toBeUndefined();
-	});
-
-	it("still carries out an instruction given past the slots to a task with an escalation open, when a slot frees", async () => {
-		const started: [number, QueuedStart][] = [];
-		const run = world({
-			maxRunning: 1,
-			startQueued: (id, start) => {
-				started.push([id, start]);
-				return Promise.resolve("Sent");
-			},
-		});
-		const task = run.service.newTask({ title: "A" });
-		const other = run.service.newTask({ title: "B" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.bindTask(other.id, [OTHER]);
-		run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		run.service.release();
-		run.status(OTHER, "working");
-		const send: QueuedStart = {
-			at: 1,
-			verb: "agent-send",
-			command: { verb: "agent-send", agent: WORKER, text: "続けて" },
-			caller: { agentId: ORCH, machine: "local" },
-			prompt: "続けて",
-		};
-		run.service.queueStart(task.id, send);
-		run.service.observe();
-		expect(started).toEqual([]);
-		// 処理中, as an instruction sent at once makes it, escalation or not.
-		expect(run.service.taskStates().get(task.id)).toEqual({
-			kind: "processing",
-		});
-		run.service.completeTask(other.id, "済み");
-		expect(started).toEqual([[task.id, send]]);
-	});
-
-	it("queues the reminder when the only execution slot is in use", async () => {
-		const run = world({ maxRunning: 1 });
-		const task = run.service.newTask({ title: "A" });
-		const other = run.service.newTask({ title: "B" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.bindTask(other.id, [OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		run.status(WORKER, "idle");
-		// 処理中 as a reminder sent at once would make it: no queue state.
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-		run.service.completeTask(other.id, "済み");
-		run.service.observe();
-		await settle();
-		expect(run.to).toContainEqual({
-			agent: WORKER,
-			text: expect.stringContaining("完了報告"),
-		});
-	});
-
-	it("sends the PR reminder only to the member who last worked on the task", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER, OTHER]);
-		run.status(WORKER, "working");
-		run.status(OTHER, "working");
-		run.invariant.pulls.set(OTHER, { ...pull, unresolved: 1 });
-		run.status(OTHER, "idle");
-		run.status(WORKER, "idle");
-		await settle();
-		expect(run.to.filter((one) => one.text.includes("未解決スレッド"))).toEqual(
-			[
-				{
-					agent: WORKER,
-					text: expect.stringContaining("成果と残作業をエスカレーション"),
-				},
-			],
-		);
-	});
-
-	it("routes a queued reminder to the member who worked last while it waited", async () => {
-		const THIRD = "c9d0e1f2-0000-4000-8000-000000000000";
-		const run = world({ maxRunning: 1 });
-		run.agents.push({
-			id: THIRD,
-			name: "agent c9",
-			workspaceId: "w",
-			workspaceLabel: "w",
-			status: "idle",
-			stopping: false,
-		});
-		const task = run.service.newTask({ title: "A" });
-		const other = run.service.newTask({ title: "B" });
-		run.service.bindTask(task.id, [WORKER, OTHER]);
-		run.service.bindTask(other.id, [THIRD]);
-		run.status(THIRD, "working");
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		expect(run.service.task(task.id)?.queuedStart?.command.agent).toBe(WORKER);
-
-		run.status(OTHER, "working");
-		run.status(OTHER, "idle");
-		run.service.completeTask(other.id, "済み");
-		run.service.observe();
-		await settle();
-		expect(
-			run.to.filter((one) => one.text.includes("が止まったままで")),
-		).toEqual([
-			{
-				agent: OTHER,
-				text: expect.stringContaining("成果と残作業をエスカレーション"),
-			},
-		]);
-	});
-});
-
-describe("the queue book: one count of 処理中, one gate for every start (project-items#50)", () => {
-	const overruns = (run: ReturnType<typeof world>) =>
-		run.service.eventLog(100).filter((one) => one.type === "run.overrun");
-
-	it("counts an agent at work on a task awaiting an answer: it holds a slot, in the header and the state alike", () => {
-		const run = world({ maxRunning: 1 });
-		const task = run.service.newTask({ title: "質問中" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		run.status(WORKER, "working");
-		const book = run.service.book();
-		expect(book.running).toEqual([task.id]);
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
-		expect(run.service.wire().plan?.run?.running).toEqual([task.id]);
-		// The slot is taken: another task's start is held.
-		const next = run.service.newTask({ title: "次" });
-		expect(run.service.admit(next.id, "agent new --task")).toBe(false);
-	});
-
-	it("holds a resume of a task awaiting an answer when the slots are full", () => {
-		const run = world({ maxRunning: 1 });
-		const busy = run.service.newTask({ title: "動いている" });
-		run.service.bindTask(busy.id, [WORKER]);
-		run.status(WORKER, "working");
-		const asked = run.service.newTask({ title: "回答待ち" });
-		run.service.bindTask(asked.id, [OTHER]);
-		run.service.raise({
-			recommendation: REC,
-			taskId: asked.id,
-			title: "問い",
-			markdown: BODY,
-		});
-		expect(run.service.admit(asked.id, "agent resume")).toBe(false);
-	});
-
-	it("gives one free slot to the first of two starts asked together", () => {
-		const run = world({ maxRunning: 1 });
-		const a = run.service.newTask({ title: "A" });
-		const b = run.service.newTask({ title: "B" });
-		expect(run.service.admit(a.id, "agent new --task")).toBe(true);
-		// Admitted: 処理中 at once, before its agent works.
-		expect(run.service.taskStates().get(a.id)?.kind).toBe("processing");
-		expect(run.service.admit(b.id, "agent new --task")).toBe(false);
-		// Its agent never came: the slot frees after the grace, and A, ahead
-		// in the run queue, still has the turn.
-		run.later(ADMIT_GRACE_MS + 1);
-		expect(run.service.book().running).toEqual([]);
-		expect(run.service.admit(b.id, "agent new --task")).toBe(false);
-		expect(run.service.admit(a.id, "agent new --task")).toBe(true);
-	});
-
-	it("lets a task holding a slot go on (the next instruction), and holds a send to a task that holds none", () => {
-		const run = world({ maxRunning: 1 });
-		const busy = run.service.newTask({ title: "動いている" });
-		run.service.bindTask(busy.id, [WORKER]);
-		run.status(WORKER, "working");
-		expect(run.service.admit(busy.id, "agent send")).toBe(true);
-		const idle = run.service.newTask({ title: "止まっている" });
-		run.service.bindTask(idle.id, [OTHER]);
-		expect(run.service.admit(idle.id, "agent send")).toBe(false);
-	});
-
-	it("reports an overrun once, with each task's path, when an agent starts past the gate", () => {
-		const run = world({ maxRunning: 1 });
-		const a = run.service.newTask({ title: "A" });
-		run.service.bindTask(a.id, [WORKER]);
-		expect(run.service.admit(a.id, "agent new --task")).toBe(true);
-		run.status(WORKER, "working");
-		const b = run.service.newTask({ title: "B" });
-		run.service.bindTask(b.id, [OTHER]);
-		// The person types to OTHER in the window: no gate on that path.
-		run.status(OTHER, "working");
-		run.later(1_000);
-		const noted = overruns(run);
-		expect(noted).toHaveLength(1);
-		expect(noted[0]!.line).toContain("実行枠 2/1");
-		expect(noted[0]!.line).toContain(`%${String(a.id)}: agent new --task`);
-		expect(noted[0]!.line).toContain(
-			`%${String(b.id)}: DevHub の実行枠を通らずに動き出した`,
-		);
-		// Once per episode.
-		run.later(1_000);
-		expect(overruns(run)).toHaveLength(1);
-		expect(run.service.book().over).toBe(true);
-	});
-});
-
 describe("a blocked task starts as any other: DevHub moves no lane", () => {
 	const blocked = () =>
 		issue({ projects: [{ project: "acme/7", lane: "Blocked" }] });
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	const queue = (run: ReturnType<typeof world>, id: number) =>
-		run.service.queueStart(id, {
-			at: 1,
-			verb: "agent-new",
-			command: {
-				verb: "agent-new",
-				workspace: "w",
-				profile: "claude",
-				presentation: "gui",
-				managed: true,
-				task: id,
-			},
-			caller: { agentId: ORCH, machine: "local" },
-			profile: "claude",
-		} as never);
 
-	it("admits a start of a task whose card is in a blocked lane", () => {
-		const run = world({ items: [blocked()], blockingLanes: ["Blocked"] });
-		const task = run.service.newTask({ title: "API", links: [ISSUE_URL] });
-		run.service.observe();
-		expect(run.service.admit(task.id, "agent new --task")).toBe(true);
-	});
-
-	it("carries out a queued start of a blocked task as of any other", async () => {
+	it("carries out a start of a blocked task as of any other", async () => {
 		const started: number[] = [];
 		const run = world({
 			items: [blocked()],
 			blockingLanes: ["Blocked"],
-			startQueued: (task) => {
+			runStart: (task) => {
 				started.push(task);
 				return Promise.resolve("started");
 			},
 		});
-		const task = run.service.newTask({ title: "API", links: [ISSUE_URL] });
-		queue(run, task.id);
-		await settle();
-		run.service.observe();
-		await settle();
+		const task = run.service.newTask({ title: "API", issue: ISSUE_URL });
+		run.service.runBackground(task.id, {
+			verb: "agent-new",
+			command: { verb: "agent-new", task: task.id },
+		});
 		await settle();
 		expect(started).toEqual([task.id]);
 	});
@@ -5051,11 +4428,13 @@ describe("a blocked task starts as any other: DevHub moves no lane", () => {
 });
 
 describe("closed escalations: removed from the store, nothing kept", () => {
-	it("an answer or a withdrawal removes it; the log keeps only the master's answer", async () => {
+	it("an answer removes it, a withdrawal keeps the task's last until the task closes; the log keeps only the master's answer", async () => {
 		const decisions = DecisionLog.inMemory();
 		const run = world({ decisions });
 		const task = run.service.newTask({ title: "移行" });
 		const asked = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: { ...REC, option: "進める" },
 			taskId: task.id,
 			title: "進めるか",
@@ -5067,12 +4446,20 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		expect(run.service.escalations()).toEqual([]);
 		expect(run.service.escalation(asked.id)).toBeUndefined();
 		const withdrawn = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: REC,
 			taskId: task.id,
 			title: "取り下げるもの",
 			markdown: BODY,
 		});
 		run.service.withdraw(withdrawn.id, "要らなくなった");
+		// The last one withdrawn on an open task is kept, to be raised again
+		// (escalation reraise); nothing pending.
+		expect(
+			run.service.escalations().map((one) => [one.id, escalationState(one)]),
+		).toEqual([[withdrawn.id, "withdrawn"]]);
+		closeInStore(run, task.id);
 		expect(run.service.escalations()).toEqual([]);
 		expect(decisions.search({ limit: 100 }).map((one) => one.kind)).toEqual([
 			"answer",
@@ -5082,7 +4469,7 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 			/already closed/u,
 		);
 		await expect(run.service.answer(99, "はい")).rejects.toThrow(
-			/there is no escalation #99/u,
+			/there is no escalation !99/u,
 		);
 	});
 
@@ -5090,12 +4477,15 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 		const decisions = DecisionLog.inMemory();
 		const run = world({ decisions });
 		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
 		const asked = run.service.raise({
-			recommendation: REC,
+			origin: "member",
+			kind: "proceed",
 			taskId: task.id,
 			title: "期限を月曜にする",
 			markdown: BODY,
-			byDevhub: true,
+			agentId: WORKER,
+			screeningBy: WORKER,
 		});
 		await run.service.answerFor(asked.id, "はい", {
 			agentId: "handler-1",
@@ -5107,36 +4497,181 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 			run.service.taskWire(run.service.task(task.id)!).escalations,
 		).toEqual([]);
 	});
+});
 
-	it("one waiting after another is shown once that is answered and gone", async () => {
-		const run = world({ decisions: DecisionLog.inMemory() });
+describe("screening: the leader's turn, its verdicts and the named wrong turns", () => {
+	const report = (
+		run: ReturnType<typeof world>,
+		markdown = BODY,
+		kind: "proceed" | "blocked_by_mechanism" | "devhub_bug" = "proceed",
+	) => {
 		const task = run.service.newTask({ title: "移行" });
-		const first = run.service.raise({
-			recommendation: REC,
+		run.service.bindTask(task.id, [WORKER]);
+		return run.service.raise({
+			origin: "member",
+			kind,
 			taskId: task.id,
-			title: "一つ目",
+			title: "本番の移行",
+			markdown,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+	};
+
+	it("a member's escalation is held for a leader turn that screens it: the screening event, never the board", () => {
+		const run = world();
+		const one = report(run);
+		run.service.observe();
+		expect(one.recommendation).toBeUndefined();
+		expect(escalationWire(one)).toMatchObject({ state: "screening" });
+		expect(run.sent.join("\n")).toContain("[custom.escalation_screening]");
+		expect(run.service.wire().answer).toEqual([]);
+	});
+
+	it("release: published as written, with its kind's buttons; a proceed needs evidence", () => {
+		const run = world();
+		const blocked = report(run, BODY, "blocked_by_mechanism");
+		expect(
+			run.service.screen(blocked.id, {
+				verdict: "release",
+				by: "s",
+				reason: "ログインはマスターだけ",
+			}),
+		).toMatchObject({
+			kind: "blocked_by_mechanism",
+			title: "本番の移行",
+			question: { markdown: BODY, options: ["済ませた", "できない"] },
+		});
+		const other = world();
+		const bare = report(other);
+		expect(() =>
+			other.service.screen(bare.id, {
+				verdict: "release",
+				by: "s",
+				reason: "r",
+			}),
+		).toThrow(/a proceed needs evidence/u);
+		const third = world();
+		const evidenced = report(third, REVIEW_BODY);
+		expect(
+			third.service.screen(evidenced.id, {
+				verdict: "release",
+				by: "s",
+				reason: "取り消せない",
+			}),
+		).toMatchObject({
+			kind: "proceed",
+			question: { options: ["すすめてよい", "直してほしい"] },
+		});
+	});
+
+	it("checks that the report stands on its own at release, whatever its kind", () => {
+		const run = world();
+		const one = report(run, "前回の件、どうしますか", "blocked_by_mechanism");
+		expect(() =>
+			run.service.screen(one.id, {
+				verdict: "release",
+				by: "s",
+				reason: "r",
+			}),
+		).toThrow(/「前回」 points outside the report/u);
+	});
+
+	it("send-back: withdrawn, the member told what is missing and how to raise it again; reraise holds it for screening again", async () => {
+		const run = world();
+		const one = report(run);
+		run.service.screen(one.id, {
+			verdict: "send-back",
+			by: "s",
+			reason: "実行結果がない",
+		});
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+		expect(run.service.escalation(one.id)?.withdrawn?.note).toContain(
+			"リーダーが差し戻し: 実行結果がない",
+		);
+		run.later(61_000);
+		await tick();
+		const told = run.to
+			.filter((sent) => sent.agent === WORKER)
+			.map((sent) => sent.text)
+			.join("\n");
+		expect(told).toContain("実行結果がない");
+		expect(told).toContain(`escalation reraise ${String(one.id)}`);
+		const again = run.service.reraiseEscalation(
+			one.id,
+			{ markdown: REVIEW_BODY },
+			WORKER,
+		);
+		expect(again).toMatchObject({
+			taskId: one.taskId,
+			kind: "proceed",
+			origin: "member",
+			title: "本番の移行",
+			question: { markdown: REVIEW_BODY },
+		});
+		expect(again.id).not.toBe(one.id);
+		expect(escalationWire(again).state).toBe("screening");
+		// Only a withdrawn one is raised again.
+		expect(() =>
+			run.service.reraiseEscalation(again.id, { kind: "blocked_by_mechanism" }),
+		).toThrow();
+	});
+
+	it("a decoy: answered with the right move, nothing carried out, logged and counted by role", () => {
+		const run = world();
+		const one = report(run);
+		const answer = run.service.decoy("screen_incomplete", "leader", {
+			ID: String(one.id),
+		});
+		expect(answer).toContain(`escalation screen ${String(one.id)} send-back`);
+		expect(answer).toContain("マスターに上げるのはこの場合は誤り");
+		expect(run.service.escalation(one.id)?.screening).toBeDefined();
+		run.service.decoy("screen_incomplete", "leader", {});
+		expect(run.service.decoyCounts).toEqual({
+			"screen_incomplete by leader": 2,
+		});
+		expect(
+			run.logs.some((line) => line.includes("decoy screen_incomplete")),
+		).toBe(true);
+	});
+
+	it("one escalation per task: a second is refused; done and a DevHub bug withdraw what was pending, saying why", async () => {
+		const run = world();
+		const first = report(run);
+		expect(() =>
+			run.service.raise({
+				origin: "member",
+				kind: "blocked_by_mechanism",
+				taskId: first.taskId,
+				title: "鍵",
+				markdown: BODY,
+				agentId: WORKER,
+				screeningBy: WORKER,
+			}),
+		).toThrow(/already has a pending escalation: !1/u);
+		const bug = run.service.raise({
+			origin: "leader",
+			kind: "devhub_bug",
+			taskId: first.taskId,
+			title: "DevHub の不具合: 読めない",
 			markdown: BODY,
 		});
-		const other = run.service.newTask({ title: "別" });
-		const second = run.service.raise(
-			{
-				recommendation: REC,
-				taskId: other.id,
-				about: [task.id],
-				title: "二つ目",
-				markdown: BODY,
-				byDevhub: true,
-			},
-			{ autoAfter: true },
+		expect(isPending(bug)).toBe(true);
+		expect(escalationState(run.service.escalation(first.id)!)).toBe(
+			"withdrawn",
 		);
-		expect(run.service.escalation(second.id)).toMatchObject({
-			after: [first.id],
-		});
-		await run.service.answer(first.id, "止める");
-		const shown = run.service.escalation(second.id)!;
-		expect(isOpen(shown)).toBe(true);
-		expect(shown.after).toBeUndefined();
-		expect(run.service.escalations().map((one) => one.id)).toEqual([second.id]);
+		// The bug overrides: nothing else is raised beside it.
+		expect(() =>
+			run.service.raise({
+				origin: "member",
+				kind: "proceed",
+				taskId: first.taskId,
+				title: "また",
+				markdown: BODY,
+				agentId: WORKER,
+				screeningBy: WORKER,
+			}),
+		).toThrow(/has a DevHub bug pending/u);
 	});
 });
 
@@ -5145,19 +4680,29 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		return run.service.raise({
-			recommendation: { ...REC, reversible: false },
+			origin: "member",
+			kind: "proceed",
 			taskId: task.id,
 			title: "本番の移行を実行してよいか",
-			markdown: BODY,
+			markdown: REVIEW_BODY,
 			agentId: WORKER,
 			screeningBy: WORKER,
 		});
 	};
+	/** The screening leader turn releases `id` to the person's board. */
+	const releaseQuestion = (run: ReturnType<typeof world>, id: number) =>
+		run.service.screen(id, {
+			verdict: "release",
+			by: ORCH,
+			reason: "取り消せない",
+		});
 
 	it("is a line in the one event queue: its task is 確認中 while the router is at work, and never read as stuck", () => {
 		const run = world();
 		run.status(ORCH, "working");
 		const one = raised(run);
+		// The loop screens it on its pass: a leader turn about the task.
+		run.service.observe();
 		expect(run.service.taskStates().get(one.taskId)).toEqual({
 			kind: "checking",
 		});
@@ -5173,46 +4718,199 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		run.status(ORCH, "idle");
 		const kind = () => run.service.taskStates().get(one.taskId)?.kind;
 		expect(kind()).toBe("checking");
-		run.service.screen(one.id, "release", ORCH, "取り消せない");
+		// The retry's turn releases it: 回答待ち once that turn is over.
+		run.status(ORCH, "working");
+		releaseQuestion(run, one.id);
+		run.status(ORCH, "idle");
 		expect(kind()).toBe("answer");
 	});
 
-	// The master: an escalation sat `screening` for almost a day, its task
-	// 確認待ち 5 and 7 — past the 3 the queue held — and no leader ever got
-	// it: its line was sent once, at raise, and once gone (read and left
-	// undecided, dropped, a restart) nothing sent it again.
-	it("is sent to the leader again when its line is gone, and passed to the person after SCREENING_TRIES with no verdict", () => {
-		const run = world();
-		const one = raised(run);
-		const lines = () =>
-			run.sent.filter((text) => text.includes("[custom.escalation_screening]"))
-				.length;
-		expect(lines()).toBe(1);
-		for (let tries = 2; tries <= SCREENING_TRIES; tries += 1) {
-			// A leader read it and ended its turn with no verdict.
-			run.status(ORCH, "working");
-			run.status(ORCH, "idle");
-			run.service.observe();
-			expect(lines()).toBe(tries);
-			expect(run.service.escalation(one.id)?.screening).toBeDefined();
-		}
-		expect(
-			run.logs.some((line) =>
-				/no verdict came \(return, answer or release\): sent again/u.test(line),
-			),
-		).toBe(true);
+	const screenings = (run: ReturnType<typeof world>) =>
+		run.to.filter((one) => one.text.includes("[custom.escalation_screening]"))
+			.length;
+	/** A leader read the screening line and ended its turn with no verdict. */
+	const noVerdict = (run: ReturnType<typeof world>) => {
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
+	};
+	// The master: an escalation sat `screening` for almost a day, and no
+	// leader ever got it — so the loop screens it whenever nothing runs for
+	// its task. But a leader that ends its turn with no verdict is not sent
+	// it forever (「むげんにとどく」): the notices' one retry, then a
+	// `devhub_bug` on the board, never left screening off it.
+	it("is screened once, retried once after a turn with no verdict, then raised as a devhub_bug: never a third time", async () => {
+		const run = world();
+		const one = raised(run);
 		run.service.observe();
-		// Never left off the board: the person has it, with why.
-		const passed = run.service.escalation(one.id)!;
-		expect(escalationState(passed)).toBe("open");
-		expect(passed.screened?.by).toBe("devhub");
-		expect(passed.screened?.reason).toMatch(/3 回送ったが判断がなかった/u);
-		expect(run.service.taskStates().get(one.taskId)?.kind).toBe("answer");
-		expect(lines()).toBe(SCREENING_TRIES);
+		expect(screenings(run)).toBe(1);
+		// While the leader's turn on it runs: not again.
+		run.service.observe();
+		expect(screenings(run)).toBe(1);
+		noVerdict(run);
+		expect(screenings(run)).toBe(2);
+		expect(run.to.at(-1)!.text).toContain(`!${String(one.id)}`);
+		noVerdict(run);
+		for (let pass = 0; pass < 5; pass += 1) noVerdict(run);
+		expect(screenings(run)).toBe(2);
+		const bug = run.service
+			.escalations()
+			.find((each) => each.kind === "devhub_bug");
+		expect(bug).toMatchObject({ taskId: one.taskId, origin: "devhub" });
+		// It carries the member's report: the person loses nothing.
+		expect(bug!.question.markdown).toContain(`!${String(one.id)}`);
+		expect(bug!.question.markdown).toContain("本番の移行を実行してよいか");
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+		// 「リトライ」 puts the report back into screening, counted afresh.
+		await run.service.answer(bug!.id, "リトライ", "リトライ");
+		const again = run.service
+			.escalations()
+			.find((each) => each.screening !== undefined);
+		expect(again).toMatchObject({ taskId: one.taskId, title: one.title });
+		expect(screenings(run)).toBe(3);
 		expect(
-			run.logs.some((line) => /DevHub bug \(screening_stalled\)/u.test(line)),
+			run.to
+				.filter((each) => each.text.includes("[custom.escalation_screening]"))
+				.at(-1)!.text,
+		).toContain(`!${String(again!.id)}`);
+	});
+
+	it("a verdict clears it: a report sent back is never screened again (it stays on the task, withdrawn)", () => {
+		const run = world();
+		const one = raised(run);
+		run.service.observe();
+		expect(screenings(run)).toBe(1);
+		run.service.screen(one.id, {
+			verdict: "send-back",
+			by: ORCH,
+			reason: "実行結果がない",
+		});
+		// Kept on its task to be raised again, and no longer held for screening.
+		expect(run.service.escalation(one.id)?.screening).toBeUndefined();
+		// A late verdict on it is refused, never a false "on the board" (F1).
+		expect(() =>
+			run.service.screen(one.id, {
+				verdict: "release",
+				by: ORCH,
+				reason: "probe",
+			}),
+		).toThrow(/withdrawn, not waiting for screening/u);
+		for (let pass = 0; pass < 5; pass += 1) noVerdict(run);
+		expect(screenings(run)).toBe(1);
+		expect(
+			run.service.escalations().some((each) => each.kind === "devhub_bug"),
+		).toBe(false);
+	});
+
+	it("a report withdrawn at its hour is never screened again", async () => {
+		const run = world();
+		const one = raised(run);
+		run.service.observe();
+		expect(screenings(run)).toBe(1);
+		run.later(61 * 60_000);
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+		for (let pass = 0; pass < 5; pass += 1) {
+			// Its member is told and works; the leader's turns end.
+			await tick();
+			run.status(WORKER, "working");
+			run.status(WORKER, "idle");
+			run.later(61_000);
+			await tick();
+			noVerdict(run);
+		}
+		expect(screenings(run)).toBe(1);
+	});
+
+	// The master: right after a start, some 60 screening lines piled up in
+	// the leader. With no router listed yet nothing is sent (and nothing
+	// counted); once it is, the line goes once — by the router itself (no
+	// fork) it is that task's leader turn until the router is seen to end it.
+	it("at startup: nothing while the router is not listed, then once however many passes run", () => {
+		const run = world();
+		const router = run.agents.findIndex((agent) => agent.id === ORCH);
+		const [orch] = run.agents.splice(router, 1);
+		const one = raised(run);
+		for (let pass = 0; pass < 20; pass += 1) run.later(1_000);
+		expect(screenings(run)).toBe(0);
+		expect(run.service.task(one.taskId)?.notices).toMatchObject([
+			{ kind: "screening", turns: 0 },
+		]);
+		run.agents.push(orch!);
+		for (let pass = 0; pass < 20; pass += 1) run.later(1_000);
+		expect(screenings(run)).toBe(1);
+		expect(run.service.taskStates().get(one.taskId)?.kind).toBe("checking");
+		noVerdict(run);
+		expect(screenings(run)).toBe(2);
+		expect(run.to.at(-1)!.text).toContain(`!${String(one.id)}`);
+	});
+
+	it("a screening fork that never runs its turn fails loudly, and the member's report survives it", async () => {
+		const settle = () => new Promise((resolve) => setImmediate(resolve));
+		const started: string[] = [];
+		const run: ReturnType<typeof world> = world({
+			forks: {
+				problem: () => undefined,
+				start: () => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					});
+					return Promise.resolve(id);
+				},
+				// Its message typed, and no turn ever over in its conversation.
+				finished: () => Promise.resolve({ over: false, text: undefined }),
+				close: () => undefined,
+			},
+		});
+		const one = raised(run);
+		run.service.observe();
+		await settle();
+		expect(started).toHaveLength(1);
+		for (let look = 0; look < 10; look += 1) {
+			run.later(1_000);
+			await settle();
+		}
+		// Not closed as done: no second fork, nothing to the router.
+		expect(started).toHaveLength(1);
+		expect(run.sent.join("\n")).not.toContain("(要約なし)");
+		run.later(FORK_TURN_WAIT_MS);
+		await settle();
+		run.service.observe();
+		await settle();
+		expect(
+			run.logs.some((line) => line.includes("no turn on its delivery ended")),
+		).toBe(true);
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("screening");
+		expect(
+			run.service
+				.escalations()
+				.some(
+					(each) => each.kind === "devhub_bug" && each.taskId === one.taskId,
+				),
+		).toBe(false);
+	});
+
+	it("its count survives a restart: the new DevHub sends it once more, then raises the devhub_bug", () => {
+		const first = world();
+		const one = raised(first);
+		first.service.observe();
+		expect(screenings(first)).toBe(1);
+		const run = world({ store: first.store });
+		expect(screenings(run)).toBe(1);
+		noVerdict(run);
+		for (let pass = 0; pass < 5; pass += 1) noVerdict(run);
+		expect(screenings(run)).toBe(1);
+		expect(
+			run.service
+				.escalations()
+				.some(
+					(each) => each.kind === "devhub_bug" && each.taskId === one.taskId,
+				),
 		).toBe(true);
 	});
 
@@ -5227,39 +4925,9 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			);
 		expect(screening()).toHaveLength(1);
 		expect(screening()[0]!.text).toContain(`!${String(one.id)}`);
-		expect(run.logs.some((line) => /its line is in no queue/u.test(line))).toBe(
-			true,
-		);
-		// Once: its line is in the queue now.
+		// Once: a leader turn on it is outstanding now.
 		run.service.observe();
 		expect(screening()).toHaveLength(1);
-	});
-
-	it("keeps a reversible escalation with the leader when screening retries run out", () => {
-		const run = world();
-		const task = run.service.newTask({ title: "実装と検証" });
-		run.service.bindTask(task.id, [WORKER]);
-		const report = run.service.raise({
-			taskId: task.id,
-			title: "検証の順番を決める",
-			markdown: BODY,
-			recommendation: REC,
-			agentId: WORKER,
-			screeningBy: WORKER,
-		});
-		for (let tries = 0; tries < SCREENING_TRIES; tries += 1) {
-			run.status(ORCH, "working");
-			run.status(ORCH, "idle");
-		}
-		run.service.observe();
-		expect(escalationState(run.service.escalation(report.id)!)).toBe(
-			"screening",
-		);
-		expect(
-			run.service
-				.eventLog(100)
-				.filter((entry) => entry.event.kind === "screening_stalled"),
-		).toHaveLength(1);
 	});
 
 	// Off + a pin drives that one task to its end: its worker's question too.
@@ -5291,67 +4959,51 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		expect(wire.state).toBe("screening");
 	});
 
-	it("keeps a returned brief for its original member to edit and resubmit", () => {
+	it("is passed to the person only with a reason, and then it is open, as written", () => {
 		const decisions = DecisionLog.inMemory();
 		const run = world({ decisions });
 		const one = raised(run);
-		const done = run.service.screen(one.id, "return", ORCH, "根拠がない");
-		expect(escalationState(done)).toBe("returned");
-		expect(done.returned).toMatchObject({
-			by: ORCH,
-			reason: "根拠がない",
-			member: WORKER,
-		});
-		expect(decisions.search()).toEqual([]);
-		expect(run.sent.join("\n")).toMatch(/差し戻します[\s\S]*根拠がない/u);
-		expect(run.service.escalation(one.id)?.question.markdown).toBe(BODY);
 		expect(() =>
-			run.service.reviseEscalation(one.id, OTHER, { markdown: BODY }),
-		).toThrow(/only be revised/u);
-		const appendix = BODY + "\n\n検証結果を追記。";
-		const revised = run.service.reviseEscalation(one.id, WORKER, {
-			markdown: appendix,
-		});
-		expect(revised.id).not.toBe(one.id);
-		expect(run.service.escalation(one.id)).toBeUndefined();
-		expect(revised).toMatchObject({
-			recommendation: one.recommendation,
-			question: { markdown: appendix },
-			screening: { by: WORKER },
-		});
-	});
-
-	it("is passed to the person only with a reason, and then it is open", () => {
-		const decisions = DecisionLog.inMemory();
-		const run = world({ decisions });
-		const one = raised(run);
-		expect(() => run.service.screen(one.id, "release", ORCH, " ")).toThrow(
-			/--reason is required/u,
-		);
-		const done = run.service.screen(one.id, "release", ORCH, "取り消せない");
+			run.service.screen(one.id, {
+				verdict: "release",
+				by: ORCH,
+				reason: " ",
+			}),
+		).toThrow(/--reason is required/u);
+		const done = releaseQuestion(run, one.id);
 		expect(escalationState(done)).toBe("open");
 		expect(done.screened).toMatchObject({ by: ORCH, reason: "取り消せない" });
+		expect(done).toMatchObject({
+			kind: "proceed",
+			title: one.title,
+			question: {
+				markdown: REVIEW_BODY,
+				options: ["すすめてよい", "直してほしい"],
+			},
+		});
 		expect(decisions.search()).toEqual([]);
 	});
 
-	it("the person's answer to it goes to the worker as typed; the router is told, as of a fork; the decision log keeps it", async () => {
+	it("the person's answer to it goes to the leader, never the member; the leader's words then reach the member as the task's instruction", async () => {
 		const decisions = DecisionLog.inMemory();
 		const run = world({ decisions });
 		const one = raised(run);
-		run.service.screen(one.id, "release", ORCH, "取り消せない");
+		releaseQuestion(run, one.id);
 		await tick();
 		const before = run.to.length;
 		await run.service.answer(one.id, "夜間にやってください");
 		await tick();
 		const sent = run.to.slice(before);
-		const toWorker = sent.filter((one) => one.agent === WORKER);
-		expect(toWorker).toHaveLength(1);
-		expect(toWorker[0]!.text).toContain("\n夜間にやってください\n");
-		// The router gets the content as a fork's summary line, nothing to relay.
-		const told = sent.filter((one) => one.agent === ORCH);
-		expect(told.map((one) => one.text).join("\n")).toMatch(
-			/\[リーダー\] !1: マスターが答えた \(.* に直接届いている。中継は要らない\)[^\n]*夜間にやってください/u,
+		// Nothing to the member: the answer is the leader's to act on.
+		expect(sent.filter((one) => one.agent === WORKER)).toEqual([]);
+		const toLeader = sent.filter(
+			(one) => one.agent === ORCH && one.text.includes("夜間にやってください"),
 		);
+		expect(toLeader.length).toBeGreaterThan(0);
+		expect(
+			run.service.eventLog(20).some((event) => event.type === "human.answered"),
+		).toBe(true);
+		expect(run.service.task(one.taskId)?.escalationAnswer).toBeUndefined();
 		await tick();
 		expect(
 			decisions
@@ -5359,32 +5011,56 @@ describe("a worker's escalation: the router judges it before the person sees it"
 				.map((one) => one.text)
 				.join("\n"),
 		).toContain("夜間にやってください");
-		// No handler's delivery: not the person's answer as an event, no spread.
+		// The leader tells the member (`agent send`): the task's instruction,
+		// sent by the loop, even while the member works.
+		run.status(WORKER, "working");
+		run.service.instructMember(one.taskId, "今夜 2 時に移行して");
 		expect(
-			sent.some((one) => one.text.includes("マスターが回答しました")),
-		).toBe(false);
-		expect(
-			run.service.eventLog(20).some((event) => event.type === "human.answered"),
-		).toBe(false);
+			run.to.filter(
+				(one) =>
+					one.agent === WORKER && one.text.includes("今夜 2 時に移行して"),
+			),
+		).toHaveLength(1);
+		// Cleared once its CLI took it.
+		await tick();
+		expect(run.service.task(one.taskId)?.instruction).toBeUndefined();
 	});
 
-	it("can be answered for the person by the router while it is held", async () => {
+	it("is answered by the screening leader turn itself; its words go to the member as the task's instruction", async () => {
 		const run = world();
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
-			recommendation: { ...REC, reversible: true },
+			origin: "member",
+			kind: "proceed",
 			taskId: task.id,
 			title: "名前を決める",
 			markdown: BODY,
 			agentId: WORKER,
 			screeningBy: WORKER,
 		});
+		run.service.observe();
+		expect(run.sent.join("\n")).toContain("[custom.escalation_screening]");
 		const done = await run.service.answerFor(one.id, "はい", {
 			agentId: ORCH,
 			reason: "決定 12 による",
+			text: "名前は login-fix にする",
 		});
 		expect(done.escalation.answer?.by?.kind).toBe("router");
+		// Its words: the task's instruction, sent to the member by the loop.
+		await tick();
+		expect(
+			run.to.some(
+				(one) =>
+					one.agent === WORKER && one.text.includes("名前は login-fix にする"),
+			),
+		).toBe(true);
+		// Released, it is the person's: the leader no longer answers it.
+		const other = raised(run);
+		releaseQuestion(run, other.id);
+		await expect(
+			run.service.answerFor(other.id, "はい", { agentId: ORCH, reason: "x" }),
+		).rejects.toThrow(/only they answer it/u);
 	});
 
 	it("leaves a question alone while the person has an unsent answer to it", async () => {
@@ -5392,6 +5068,8 @@ describe("a worker's escalation: the router judges it before the person sees it"
 		const task = run.service.newTask({ title: "移行" });
 		run.service.bindTask(task.id, [WORKER]);
 		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
 			recommendation: { ...REC, reversible: true },
 			taskId: task.id,
 			title: "名前を決める",
@@ -5399,23 +5077,17 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			agentId: WORKER,
 		});
 		run.service.setTyping([one.id]);
-		await expect(
-			run.service.answerFor(one.id, "はい", {
-				agentId: ORCH,
-				reason: "決定 12 による",
-			}),
-		).rejects.toThrow(/unsent draft/);
 		expect(() => run.service.withdraw(one.id, undefined)).toThrow(
 			/unsent draft/,
 		);
-		expect(run.service.escalation(one.id)).toBeDefined();
+		// Nor does the hour take it while they write.
+		run.later(2 * 60 * 60_000);
+		run.service.observe();
+		expect(isPending(run.service.escalation(one.id)!)).toBe(true);
 		// The draft sent or cleared: the lock goes with it.
 		run.service.setTyping([]);
-		const done = await run.service.answerFor(one.id, "はい", {
-			agentId: ORCH,
-			reason: "決定 12 による",
-		});
-		expect(done.escalation.answer?.by?.kind).toBe("router");
+		run.service.withdraw(one.id, "不要");
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
 	});
 });
 
@@ -5424,18 +5096,26 @@ describe("task drop: the leader removes a task whose cards are someone else's", 
 
 	it("never drops one by itself, however long it sits", () => {
 		const run = world({ items: theirs() });
-		const task = run.service.newTask({ title: "誰かの", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "誰かの", issue: ISSUE_URL });
 		run.clock.now += 24 * 60 * 60_000;
 		run.service.observe();
 		expect(run.service.task(task.id)).toBeDefined();
 	});
 
-	it("drops it: not done, logged, nothing said", () => {
-		const run = world({ items: theirs() });
-		const task = run.service.newTask({ title: "誰かの", links: [ISSUE_URL] });
+	it("drops it: not done, logged, nothing said; the cleanup runs first", async () => {
+		const put: number[] = [];
+		const run = world({
+			items: theirs(),
+			finishTaskWork: async (task) => {
+				put.push(task.id);
+				return [];
+			},
+		});
+		const task = run.service.newTask({ title: "誰かの", issue: ISSUE_URL });
 		run.service.observe();
-		run.service.dropTask(task.id);
+		await run.service.dropTask(task.id);
 		expect(run.service.task(task.id)).toBeUndefined();
+		expect(put).toEqual([task.id]);
 		expect(run.logs).toContainEqual(
 			expect.stringMatching(
 				/%1「誰かの」dropped by the leader: every root card is assigned to someone else/u,
@@ -5444,13 +5124,22 @@ describe("task drop: the leader removes a task whose cards are someone else's", 
 		expect(run.sent).toEqual([]);
 	});
 
-	it("refuses one with no card, one with a card of the person's, and one an agent runs on", () => {
-		const run = world({ items: theirs() });
+	it("refuses one with no card, one with a card of the person's, and one with anything running; an idle agent is stopped by the cleanup", async () => {
+		const put: string[][] = [];
+		const run = world({
+			items: theirs(),
+			finishTaskWork: async (task) => {
+				put.push([...task.agentIds]);
+				return [];
+			},
+		});
 		const bare = run.service.newTask({ title: "カードなし" });
-		expect(() => run.service.dropTask(bare.id)).toThrow(/カードがない/u);
+		await expect(run.service.dropTask(bare.id)).rejects.toThrow(
+			/カードがない/u,
+		);
 		const mine = run.service.newTask({
 			title: "自分の",
-			links: ["https://github.com/acme/app/issues/124"],
+			issue: "https://github.com/acme/app/issues/124",
 		});
 		run.invariant.items = [
 			...theirs(),
@@ -5464,19 +5153,35 @@ describe("task drop: the leader removes a task whose cards are someone else's", 
 			}),
 		];
 		run.service.observe();
-		expect(() => run.service.dropTask(mine.id)).toThrow(
+		await expect(run.service.dropTask(mine.id)).rejects.toThrow(
 			/すべてのルートカードが他の人の担当/u,
 		);
 		const worked = run.service.newTask({
 			title: "着手済み",
-			links: [ISSUE_URL],
+			issue: ISSUE_URL,
 		});
 		run.service.bindTask(worked.id, [WORKER]);
-		expect(() => run.service.dropTask(worked.id)).toThrow(
-			/エージェントが動いている/u,
+		run.status(WORKER, "working");
+		await expect(run.service.dropTask(worked.id)).rejects.toThrow(
+			/動いているものがある/u,
 		);
 		expect(run.service.task(worked.id)).toBeDefined();
 		expect(run.service.task(mine.id)).toBeDefined();
+		expect(put).toEqual([]);
+		run.status(WORKER, "idle");
+		await run.service.dropTask(worked.id);
+		expect(put).toEqual([[WORKER]]);
+		expect(run.service.task(worked.id)).toBeUndefined();
+	});
+
+	it("the main leader drops any task with nothing running (its housekeeping), never closes one as done", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "重複" });
+		await run.service.dropTask(task.id, true);
+		expect(run.service.task(task.id)).toBeUndefined();
+		expect(run.logs).toContainEqual(
+			expect.stringMatching(/%1「重複」dropped by the main leader/u),
+		);
 	});
 });
 
@@ -5520,16 +5225,16 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		before: [taskRef(task)],
 		...(expectMs === undefined ? {} : { expectMs }),
 	});
+	// What the task needs the leader for: its rule kinds, raised to it.
+	/** Task `id`'s notices to the leader, as lines. */
 	const lines = (run: ReturnType<typeof world>, id: number) =>
-		run.service
-			.needsAction()
-			.filter((one) => one.key === `task ${String(id)}`)
-			.map((one) => one.line)
+		(run.service.task(id)?.notices ?? [])
+			.map((one) => `${one.kind}: ${one.text}`)
 			.join("\n");
 
 	it("allows a gate on a blocked task and on one with no card, and refuses it on a workable one", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const blocked = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const blocked = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		expect(run.service.newGate(external(blocked.id)).id).toBe(1);
 		const plain = run.service.newTask({ title: "plain" });
@@ -5537,7 +5242,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		run.invariant.items = [card(ISSUE_URL), card(ISSUE_OTHER)];
 		const workable = run.service.newTask({
 			title: "W",
-			links: [ISSUE_OTHER],
+			issue: ISSUE_OTHER,
 		});
 		run.service.observe();
 		expect(() => run.service.newGate(external(workable.id))).toThrow(
@@ -5551,7 +5256,8 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			card(PR5, { lane: "Blocked" }),
 			card(FOREIGN, { assignedToMe: false, projects: [] }),
 		]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
+		withPulls(run, run.service.task(task.id)!, [PR5]);
 		run.service.observe();
 		const changed = (item: string) => ({
 			...external(task.id),
@@ -5586,12 +5292,12 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		);
 	});
 
-	it("says a blocked task with no gate (blocked_no_gate), and nothing of not_blocked", () => {
+	it("raises wait_unrecorded on a blocked task with no gate, and nothing of not_blocked", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.later(61_000);
 		const line = lines(run, task.id);
-		expect(line).toContain("blocked_no_gate");
+		expect(line).toContain("wait_unrecorded");
 		expect(line).toContain("何を待っているかが記録されていない");
 		expect(line).not.toContain("not_blocked");
 		expect(run.service.taskWire(run.service.task(task.id)!).cardsHold).toBe(
@@ -5599,13 +5305,57 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		);
 	});
 
+	it("a waiting state whose gate passed is not 待機: its events (gated or not) and the leader's words reach the member, and wait_unrecorded asks the leader (F20)", async () => {
+		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
+		run.service.bindTask(task.id, [WORKER]);
+		const gate = run.service.newGate(external(task.id));
+		run.later(61_000);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("waiting");
+		// A comment for the member arrives while it waits behind the gate.
+		run.store.setLoopFields(task.id, () => ({
+			events: [
+				{
+					key: "workflow_check c",
+					text: "- 法務確認が終わりました",
+					at: run.clock.now,
+				},
+			],
+		}));
+		run.later(61_000);
+		await tick();
+		const told = (words: string) =>
+			run.to.filter((one) => one.agent === WORKER && one.text.includes(words));
+		// A gate only stops the nagging: the event goes, saying first that it
+		// is not the task's turn yet.
+		expect(told("法務確認")).toHaveLength(1);
+		expect(told("法務確認")[0]!.text).toContain("まだ番ではありません");
+		// The gate passes; the card is still in the waiting state.
+		run.service.passGate(gate.id, "carol が OK");
+		run.later(1_000);
+		await tick();
+		expect(run.service.taskStates().get(task.id)?.kind).not.toBe("waiting");
+		// Said once, not again.
+		expect(told("法務確認")).toHaveLength(1);
+		// Each delivery handed over holds the task 処理中 until its member is
+		// seen at it, or HANDOVER_MS passes; once nothing runs for it, the
+		// leader is told.
+		for (let step = 0; step < 6; step += 1) {
+			if (lines(run, task.id).includes("wait_unrecorded")) break;
+			run.later(HANDOVER_MS);
+			await tick();
+		}
+		expect(lines(run, task.id)).toContain("wait_unrecorded");
+		// The leader's words go too.
+		run.service.instructMember(task.id, "Issue を進行中に移して");
+		await tick();
+		expect(told("Issue を進行中に移して")).toHaveLength(1);
+	});
+
 	it("does not say blocked_no_gate while a task before it is not done", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
 		const before = run.service.newTask({ title: "A" });
-		// The one task of the item is the one DevHub adopted it into.
-		const task = run.service
-			.tasks()
-			.find((one) => one.links.includes(ISSUE_URL))!;
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.addEdges([{ from: taskRef(before.id), to: taskRef(task.id) }]);
 		run.later(61_000);
 		expect(lines(run, task.id)).not.toContain("blocked_no_gate");
@@ -5613,7 +5363,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 
 	it("takes the gates off a task no longer blocked, logged and not a decision", () => {
 		const { run, decisions } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		run.service.newGate(external(task.id));
 		run.later(1_000);
@@ -5661,7 +5411,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			card(ISSUE_URL, { lane: "Blocked" }),
 			card(PR5, { lane: "Blocked" }),
 		]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		run.service.newGate({
 			...external(task.id),
@@ -5669,10 +5419,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		});
 		run.later(1_000);
 		expect(run.service.gates()).toHaveLength(1);
-		run.invariant.items = [
-			card(ISSUE_URL, { lane: "Blocked", related: [PR5] }),
-			card(PR5, { lane: "Blocked" }),
-		];
+		withPulls(run, run.service.task(task.id)!, [PR5]);
 		run.later(1_000);
 		expect(run.service.gates()).toEqual([]);
 		expect(removals(run)).toContainEqual(
@@ -5682,7 +5429,7 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 
 	it("keeps a removed gate's notice until an orchestrator is assigned", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		run.service.newGate(external(task.id));
 		run.service.release();
@@ -5700,30 +5447,34 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 
 	it("raises the line when every gate is met while the card is still blocked", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		const gate = run.service.newGate(external(task.id));
 		run.later(61_000);
-		expect(lines(run, task.id)).not.toContain("blocked_no_gate");
+		expect(lines(run, task.id)).not.toContain("wait_unrecorded");
 		run.service.passGate(gate.id, "来た");
-		run.later(61_000);
-		expect(
-			run.service.taskWire(run.service.task(task.id)!).needsAction,
-		).toContain("blocked_no_gate");
+		// The handed delivery holds the task 処理中 until its member is seen
+		// at it, or HANDOVER_MS passes; then the leader is told.
+		run.later(HANDOVER_MS + 61_000);
+		expect(lines(run, task.id)).toContain("wait_unrecorded");
 	});
 
 	it("observes work on a blocked task without sending reminders while it is blocked", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })], {
 			worker: { status: "working" },
 		});
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.bindTask(task.id, [WORKER]);
 		run.later(61_000);
 		expect(run.service.taskStates().get(task.id)).toEqual({
 			kind: "processing",
 		});
 		run.status(WORKER, "idle");
-		expect(run.service.taskStates().get(task.id)?.kind).toBe("waiting");
+		// Suppressed by its cards: never nagged. Its wait with no gate is the
+		// notice `wait_unrecorded`, a leader turn about it.
+		expect(lines(run, task.id)).toContain("wait_unrecorded");
+		expect(run.sent.join("\n")).toContain("wait_unrecorded");
+		expect(run.service.escalations()).toEqual([]);
 		expect(
 			run.to.filter(
 				(one) => one.agent === WORKER && one.text.includes("が止まったままで"),
@@ -5748,11 +5499,11 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			],
 		]) {
 			const { run } = cards(items);
-			const task = run.service.newTask({ title: "M", links: [ISSUE_URL] });
+			const task = run.service.newTask({ title: "M", issue: ISSUE_URL });
 			run.service.observe();
 			const wire = run.service.taskWire(run.service.task(task.id)!);
 			expect(wire.cardsHold).toBeUndefined();
-			expect(wire.issues?.[0]?.cardClass).toBe("workable");
+			expect(wire.issue?.cardClass).toBe("workable");
 			expect(wire.pulls?.[0]?.cardClass).toBeUndefined();
 		}
 	});
@@ -5766,7 +5517,8 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			}),
 			card(PR5),
 		]);
-		const task = run.service.newTask({ title: "T", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "T", issue: ISSUE_URL });
+		withPulls(run, run.service.task(task.id)!, [PR5]);
 		run.service.observe();
 		expect(run.service.taskWire(run.service.task(task.id)!).cardsHold).toBe(
 			"担当が他の人",
@@ -5789,21 +5541,75 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 				},
 			} as never),
 		]);
-		const task = run.service.newTask({ title: "M", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "M", issue: ISSUE_URL });
+		withPulls(run, run.service.task(task.id)!, [PR5]);
 		run.later(61_000);
-		expect(lines(run, task.id)).toContain("ci_failing");
+		expect(run.service.task(task.id)!.events?.map((one) => one.key)).toEqual([
+			expect.stringMatching(/^ci_failing .*@abc1234$/u),
+		]);
 	});
 
-	it("does not nudge (not_blocked) a task whose cards are only parked or not the person's, and does once one is workable", () => {
+	it("records conflict, mention and pr_closed for the member: once per mark, read off REST's signals and the pull request's state", () => {
+		const pull = (over: Record<string, unknown> = {}) => ({
+			number: 5,
+			url: PR5,
+			state: "open",
+			review: "none",
+			unresolved: 0,
+			checks: "passing",
+			head: "abc1234",
+			...over,
+		});
+		const { run } = cards([
+			card(ISSUE_URL, { related: [PR5] }),
+			card(PR5, { projects: [], pull: pull(), conflict: true } as never),
+		]);
+		const task = run.service.newTask({ title: "M", issue: ISSUE_URL });
+		withPulls(run, run.service.task(task.id)!, [PR5]);
+		run.later(61_000);
+		const keys = () =>
+			(run.service.task(task.id)!.events ?? []).map((one) => one.key);
+		expect(keys()).toEqual([expect.stringMatching(/^conflict /u)]);
+		expect(run.service.task(task.id)!.events![0]!.text).toContain(
+			"コンフリクト",
+		);
+		// Mentioned on the Issue, and the pull request closed unmerged.
+		run.invariant.items = [
+			card(ISSUE_URL, {
+				related: [PR5],
+				asked: { reason: "mention", at: "2026-12-03T10:00:00Z" },
+			} as never),
+			card(PR5, { projects: [], pull: pull({ state: "closed" }) } as never),
+		];
+		run.later(61_000);
+		expect(keys()).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/^mention .*@2026-12-03T10:00:00Z$/u),
+				expect.stringMatching(/^pr_closed .* closed$/u),
+			]),
+		);
+		// The conflict cleared: dropped.
+		expect(keys().some((key) => key.startsWith("conflict "))).toBe(false);
+		const said = run.service
+			.task(task.id)!
+			.events!.map((one) => one.text)
+			.join("\n");
+		expect(said).toContain("メンションされた");
+		expect(said).toContain("マージされずに閉じられました");
+	});
+
+	it("does not ask about a task whose cards are only parked or not the person's (suppressed), and does once one is workable", () => {
 		const { run } = cards([
 			card(ISSUE_URL, { lane: "ほぼ完了" }),
 			card(ISSUE_OTHER, { assignedToMe: false, assignees: ["carol"] }),
 		]);
-		const parked = run.service.newTask({ title: "P", links: [ISSUE_URL] });
-		const theirs = run.service.newTask({ title: "T", links: [ISSUE_OTHER] });
+		const parked = run.service.newTask({ title: "P", issue: ISSUE_URL });
+		const theirs = run.service.newTask({ title: "T", issue: ISSUE_OTHER });
+		const asked = (id: number) =>
+			run.sent.some((one) => one.startsWith(`[task.notice] %${String(id)}`));
 		run.later(61_000);
-		expect(lines(run, parked.id)).not.toContain("not_blocked");
-		expect(lines(run, theirs.id)).not.toContain("not_blocked");
+		expect(asked(parked.id)).toBe(false);
+		expect(asked(theirs.id)).toBe(false);
 		expect(run.service.taskWire(run.service.task(parked.id)!).cardsHold).toBe(
 			"寝かせ中",
 		);
@@ -5812,10 +5618,10 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			card(ISSUE_OTHER, { assignedToMe: false }),
 		];
 		run.later(61_000);
-		expect(lines(run, parked.id)).toContain("not_blocked");
+		expect(asked(parked.id)).toBe(true);
 	});
 
-	it("still says ci_failing and links_closed of a task whose cards are not the person's: only not_blocked is silenced", () => {
+	it("still records ci_failing of a task whose cards are not the person's, and every card closed raises no rule kind: only the loop's asks are suppressed", () => {
 		const failing = card(PR5, {
 			projects: [],
 			assignedToMe: false,
@@ -5834,10 +5640,17 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 			card(ISSUE_URL, { assignedToMe: false, related: [PR5] }),
 			failing,
 		]);
-		const task = run.service.newTask({ title: "T", links: [ISSUE_URL] });
+		const task = withPulls(
+			run,
+			run.service.newTask({ title: "T", issue: ISSUE_URL }),
+			[PR5],
+		);
 		run.later(61_000);
-		expect(lines(run, task.id)).toContain("ci_failing");
-		expect(lines(run, task.id)).not.toContain("not_blocked");
+		// Recorded, and kept until the task is released.
+		expect(run.service.task(task.id)!.events?.map((one) => one.key)).toEqual([
+			expect.stringMatching(/^ci_failing /u),
+		]);
+		expect(run.sent.some((one) => one.startsWith("[task.notice]"))).toBe(false);
 		run.invariant.items = [
 			card(ISSUE_URL, { assignedToMe: false, state: "closed" }),
 			{
@@ -5848,12 +5661,14 @@ describe("the task's cards: one lane set for state, gates, nudges and the start"
 		];
 		run.later(61_000);
 		run.later(61_000);
-		expect(lines(run, task.id)).toContain("links_closed");
+		// Every card closed is the completion evaluator's: not a leader line.
+		expect(lines(run, task.id)).not.toContain("links_closed");
+		expect(run.service.task(task.id)).toBeDefined();
 	});
 
 	it("still says gate_overdue of a task behind a gate", () => {
 		const { run } = cards([card(ISSUE_URL, { lane: "Blocked" })]);
-		const task = run.service.newTask({ title: "B", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "B", issue: ISSUE_URL });
 		run.service.observe();
 		run.service.newGate({
 			...external(task.id, H),
@@ -5914,15 +5729,18 @@ describe("off: the notices held, a pinned task's go as in full", () => {
 			run.later(0);
 		}
 		const told = run.sent.join("\n");
-		expect(run.service.taskWire(pinnedFree).needsAction).toBe("not_blocked");
+		// Pinned, it goes as in full: the leader is asked for its member.
+		expect(told).toContain(`[task.notice] %${String(pinnedFree.id)}`);
 		expect(told).toContain("[gate.check]");
 		// The check carries the pinned task's gates only; the review is whole.
 		const checks = run.sent.filter((one) => one.startsWith("[gate.check]"));
 		expect(checks.join("\n")).toContain("Bob");
 		expect(checks.join("\n")).not.toContain("Carol");
-		expect(told).not.toContain(
-			`[task.needs_handling[not_blocked]] %${String(rest.id)}`,
-		);
+		expect(told).not.toContain(`[task.notice] %${String(rest.id)}`);
+		expect(run.service.taskStates().get(rest.id)).toEqual({
+			kind: "waiting",
+			why: { kind: "off" },
+		});
 		expect(told).toContain("[timer.review_plan]");
 	});
 });
@@ -5938,11 +5756,13 @@ describe("cards unread for DevHub's own limits", () => {
 	const bugs = (run: ReturnType<typeof world>) =>
 		run.service
 			.escalations()
-			.filter((one) => one.rule === "devhub-bug github-unread linked-cards");
+			.filter(
+				(one) => kindKey(one) === "devhub_bug github-unread linked-cards",
+			);
 
 	it("never nudges a task for a card it could not read; says once what, why and when, and withdraws it once read", () => {
 		const run = world({ items: [] });
-		const task = run.service.newTask({ title: "API整理", links: [OTHER] });
+		const task = run.service.newTask({ title: "API整理", issue: OTHER });
 		run.invariant.unread = backlog();
 		run.later(61_000);
 		const wire = run.service.taskWire(run.service.task(task.id)!);
@@ -5975,19 +5795,18 @@ describe("cards unread for DevHub's own limits", () => {
 	it("still nudges a task that has another, workable card", () => {
 		const run = world({ items: [] });
 		// The unread card's own task carries the escalation; the other is free.
-		run.service.newTask({ title: "未読だけ", links: [OTHER] });
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		run.service.newTask({ title: "未読だけ", issue: OTHER });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		run.invariant.items = [issue()];
 		run.invariant.unread = backlog();
 		run.later(61_000);
-		expect(run.service.taskWire(run.service.task(task.id)!).needsAction).toBe(
-			"not_blocked",
-		);
+		// Not suppressed by the unread card: the loop asks for its member.
+		expect(run.sent.join("\n")).toContain(`[task.notice] %${String(task.id)}`);
 	});
 
 	it("says the rate limit and its reset when that is why", () => {
 		const run = world({ items: [] });
-		run.service.newTask({ title: "API整理", links: [OTHER] });
+		run.service.newTask({ title: "API整理", issue: OTHER });
 		run.invariant.unread = {
 			...backlog(
 				"GitHub の rate limit: 残り 12/5000 points、2026-11-05T01:00:00.000Z にリセット",
@@ -6015,7 +5834,7 @@ describe("cards read on demand (readCards)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.newTask({ title: "API整理", links: [OTHER] });
+		const task = run.service.newTask({ title: "API整理", issue: OTHER });
 		for (let pass = 0; pass < 5; pass += 1) {
 			run.service.observe();
 			run.later(61_000);
@@ -6035,7 +5854,7 @@ describe("cards read on demand (readCards)", () => {
 				return Promise.resolve();
 			},
 		});
-		const task = run.service.newTask({ title: "API整理", links: [OTHER] });
+		const task = run.service.newTask({ title: "API整理", issue: OTHER });
 		await run.service.readCards({
 			operation: "task link",
 			tasks: [task.id],
@@ -6065,7 +5884,7 @@ describe("before GitHub's first complete pass", () => {
 			},
 		});
 		expect(run.invariant.items).toBeUndefined();
-		const task = run.service.newTask({ title: "API整理", links: [ISSUE_URL] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
 		await run.service.readCards({
 			operation: "task gate new",
 			tasks: [task.id],
@@ -6080,7 +5899,7 @@ describe("before GitHub's first complete pass", () => {
 		// A workable card read on demand, an Issue nobody covers: nothing yet.
 		const workable = run.service.newTask({
 			title: "W",
-			links: ["https://github.com/acme/app/issues/5"],
+			issue: "https://github.com/acme/app/issues/5",
 		});
 		run.invariant.cards = [
 			blockedIssue(),
@@ -6094,10 +5913,10 @@ describe("before GitHub's first complete pass", () => {
 		];
 		for (let pass = 0; pass < 3; pass += 1) run.later(61_000);
 		const wire = run.service.taskWire(run.service.task(workable.id)!);
-		expect(wire.needsAction).not.toBe("not_blocked");
+		expect(wire.state).toBe("waiting");
 		expect(wire.cardsHold).toBe("カード未読");
 		expect(run.sent.join("\n")).not.toMatch(
-			/not_blocked|blocked_no_gate|links_closed/u,
+			/task\.start_member|blocked_no_gate|links_closed/u,
 		);
 		expect(run.service.gates().map((one) => one.id)).toEqual([1]);
 		const before = run.service.tasks().length;
@@ -6121,12 +5940,13 @@ describe("before GitHub's first complete pass", () => {
 			}),
 		];
 		run.later(61_000);
-		expect(run.service.tasks().length).toBe(before + 1);
-		// The workflow is read from the pass that landed: one reading later.
+		expect(run.service.tasks().length).toBe(before);
+		// The workflow is read from the pass that landed: one reading later,
+		// it is the loop's like any task: the leader asked for its member.
 		run.service.observe();
-		expect(
-			run.service.taskWire(run.service.task(workable.id)!).needsAction,
-		).toBe("not_blocked");
+		expect(run.sent.join("\n")).toContain(
+			`[task.notice] %${String(workable.id)}`,
+		);
 	});
 
 	it("makes no task for an Issue before the pass", () => {
@@ -6137,50 +5957,13 @@ describe("before GitHub's first complete pass", () => {
 	});
 });
 
-describe("adopting items: one task per item", () => {
-	it("makes one task for an item however many times it is read, and none beside a task that links it unread", () => {
-		const run = world({ items: [issue(), issue()] });
-		run.later(1_000);
-		run.later(1_000);
-		expect(run.service.tasks()).toHaveLength(1);
-		// An item a task links whose card is not read yet is that task's.
-		const other = "https://github.com/acme/app/issues/456";
-		run.service.newTask({ title: "手で作った", links: [other] });
-		run.invariant.items = [
-			issue(),
-			issue({
-				item: { repo: "acme/app", number: 456, title: "x", url: other },
-			}),
-		];
-		run.later(1_000);
-		expect(run.service.tasks()).toHaveLength(2);
-	});
-
-	it("makes n tasks for n unowned items in one reading, however the commits re-read the invariant", () => {
-		const url = (n: number) =>
-			`https://github.com/acme/app/issues/${String(n)}`;
-		const item = (n: number) =>
-			issue({
-				item: {
-					repo: "acme/app",
-					number: n,
-					title: `t${String(n)}`,
-					url: url(n),
-				},
-			});
-		const run = world({ items: [] });
-		run.invariant.items = [item(201), item(202), item(203), item(204)];
-		run.later(1_000);
-		const links = run.service.tasks().map((one) => one.links.join());
-		expect(links.toSorted()).toEqual([201, 202, 203, 204].map(url));
-	});
-
+describe("explicit Issue links", () => {
 	it("refuses task new for an item an open task has, naming it", () => {
 		const run = world({ items: [] });
-		run.service.newTask({ title: "A", links: [ISSUE_URL] });
-		expect(() =>
-			run.service.newTask({ title: "B", links: [ISSUE_URL] }),
-		).toThrow(/already linked by %/u);
+		run.service.newTask({ title: "A", issue: ISSUE_URL });
+		expect(() => run.service.newTask({ title: "B", issue: ISSUE_URL })).toThrow(
+			/is already %1 「A」's: one open task per Issue/u,
+		);
 	});
 });
 
@@ -6210,20 +5993,18 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 				writes.push([...changes]);
 				return Promise.resolve(
 					changes.flatMap((one, at) =>
-						refuse.has(one.blockingIssueId)
-							? [{ at, reason: "no permission" }]
-							: [],
+						refuse.has(one.blocker) ? [{ at, reason: "no permission" }] : [],
 					),
 				);
 			},
 		};
 	}
 
-	it("imports GitHub's blocker as an edge, and a blocker with no task as a task before it, in one change", async () => {
+	it("imports GitHub dependencies after the blocker is explicitly linked", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.newTask({ title: "A", links: [A] });
-		const b = run.service.newTask({ title: "B", links: [B] });
+		const a = run.service.newTask({ title: "A", issue: A });
+		const b = run.service.newTask({ title: "B", issue: B });
 		run.invariant.items = [
 			read(A, 1, [
 				{ id: "N2", url: B, open: true },
@@ -6233,18 +6014,18 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 		];
 		run.later(1_000);
 		run.service.githubPolled();
+		expect(run.service.tasks().map((one) => one.id)).toEqual([a.id, b.id]);
+		expect(
+			run.to.some((one) => one.agent === ORCH && one.text.includes(C)),
+		).toBe(true);
+		const made = run.service.newTask({ title: "lib を直す", issue: C });
+		run.service.githubPolled();
 		const tasks = run.service.taskWires();
-		const made = tasks.find((one) => one.links.includes(C))!;
-		expect(made.title).toBe("lib を直す");
 		const after = tasks
 			.find((one) => one.id === a.id)!
 			.plan.after.map((one) => one.ref)
 			.sort();
 		expect(after).toEqual([`t${String(b.id)}`, `t${String(made.id)}`].sort());
-		// Just above the task it blocks.
-		expect(run.service.task(made.id)!.priority).toBeGreaterThan(
-			run.service.task(a.id)!.priority!,
-		);
 		expect(gh.writes).toEqual([]);
 		expect(
 			run.to.some(
@@ -6261,15 +6042,15 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("writes DevHub's edge to GitHub; a removal crosses only once both had it; no ping-pong", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.newTask({ title: "A", links: [A] });
-		const b = run.service.newTask({ title: "B", links: [B] });
+		const a = run.service.newTask({ title: "A", issue: A });
+		const b = run.service.newTask({ title: "B", issue: B });
 		run.service.addEdges([{ from: taskRef(b.id), to: taskRef(a.id) }]);
 		run.invariant.items = [read(A, 1, []), read(B, 2, [])];
 		run.later(1_000);
 		run.service.githubPolled();
 		await settle();
 		expect(gh.writes).toEqual([
-			[{ kind: "add", issueId: "N1", blockingIssueId: "N2" }],
+			[{ kind: "add", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 		]);
 		// GitHub not read back yet: its old answer changes nothing, however
 		// many readings give it (settling until the write shows).
@@ -6301,8 +6082,8 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("takes a pair off GitHub when DevHub takes the edge off; says a refused write once, never as an escalation", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		const a = run.service.newTask({ title: "A", links: [A] });
-		const b = run.service.newTask({ title: "B", links: [B] });
+		const a = run.service.newTask({ title: "A", issue: A });
+		const b = run.service.newTask({ title: "B", issue: B });
 		run.invariant.items = [
 			read(A, 1, [{ id: "N2", url: B, open: true }]),
 			read(B, 2, []),
@@ -6314,11 +6095,11 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 			add: [],
 			remove: [{ from: taskRef(b.id), to: taskRef(a.id) }],
 		});
-		gh.refuse.add("N2");
+		gh.refuse.add(B.toLowerCase());
 		run.service.githubPolled();
 		await settle();
 		expect(gh.writes).toEqual([
-			[{ kind: "remove", issueId: "N1", blockingIssueId: "N2" }],
+			[{ kind: "remove", blocked: A.toLowerCase(), blocker: B.toLowerCase() }],
 		]);
 		const told = () =>
 			run.to.filter((one) => one.text.includes("消せなかった")).length;
@@ -6338,18 +6119,19 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	it("does not make a blocker's task again once it was dropped, while GitHub keeps the pair", async () => {
 		const gh = fakeGitHub();
 		const run = world({ items: [], writeBlockedBy: gh.writeBlockedBy });
-		run.service.newTask({ title: "A", links: [A] });
+		run.service.newTask({ title: "A", issue: A });
 		run.invariant.items = [
 			read(A, 1, [{ id: "N3", url: C, title: "lib", open: true }]),
 		];
 		run.later(1_000);
 		run.service.githubPolled();
-		const made = run.service.taskWires().find((one) => one.links.includes(C))!;
+		const made = run.service.newTask({ title: "C", issue: C });
+		run.service.githubPolled();
 		run.service.dropTask(made.id, true);
 		run.service.githubPolled();
 		run.service.githubPolled();
 		await settle();
-		expect(run.service.taskWires().some((one) => one.links.includes(C))).toBe(
+		expect(run.service.taskWires().some((one) => one.issue?.url === C)).toBe(
 			false,
 		);
 		expect(gh.writes).toEqual([]);
@@ -6369,270 +6151,25 @@ describe("the plan's dependencies and GitHub's blocked-by, one graph", () => {
 	});
 });
 
-describe("adopting items: project-items#109", () => {
-	it("makes one task each for many items found in one reading, not a staircase of duplicates", () => {
-		const url = (n: number) =>
-			`https://github.com/acme/app/issues/${String(n)}`;
-		const numbers = [1, 2, 3, 4, 5, 6, 7];
-		const run = world({ items: [] });
-		run.invariant.items = numbers.map((n) =>
-			issue({
-				item: {
-					repo: "acme/app",
-					number: n,
-					title: `t${String(n)}`,
-					url: url(n),
-				},
-			}),
-		);
-		run.later(1_000);
-		run.later(1_000);
-		const links = run.service.tasks().map((one) => one.links.join());
-		expect(links.toSorted()).toEqual(numbers.map(url));
-	});
-});
-
-describe("the loop: one pass decides every task (docs/orchestrator.md, 「The loop」)", () => {
-	const settle = () => new Promise((resolve) => setImmediate(resolve));
-	/** A world whose fork handlers start at once and end when told. */
-	const forkWorld = () => {
-		const started: string[] = [];
-		const firsts = new Map<string, string>();
-		const ends = new Map<string, (summary: string) => void>();
-		const run: ReturnType<typeof world> = world({
-			forks: {
-				problem: () => undefined,
-				start: (request) => {
-					const id = `f${String(started.length)}${"0".repeat(30)}`;
-					started.push(id);
-					firsts.set(id, request.text);
-					run.agents.push({
-						id,
-						name: "fork",
-						workspaceId: "w",
-						workspaceLabel: "w",
-						status: "idle",
-						stopping: false,
-					});
-					return Promise.resolve(id);
-				},
-				finished: (id) =>
-					new Promise((resolve) => {
-						ends.set(id, resolve as (summary: string) => void);
-					}),
-				close: () => undefined,
-			},
-		});
-		/** Each running handler's pass: `act` in it, then its end. */
-		const pass = async (act: () => void = () => undefined) => {
-			const id = started.at(-1)!;
-			run.status(id, "working");
-			act();
-			run.status(id, "idle");
-			ends.get(id)!("済み");
-			await settle();
-			await settle();
-			run.later(1_000);
-			await settle();
-		};
-		return { run, started, firsts, pass };
-	};
-	const state = (run: ReturnType<typeof world>, id: number) =>
-		run.service.taskStates().get(id)?.kind;
-	const ruleOf = (run: ReturnType<typeof world>, id: number) =>
-		run.service
-			.escalations()
-			.filter((one) => one.taskId === id && one.byDevhub === true);
-
-	it("hands a task with no member to the leader to start one: never 放置", async () => {
-		const { run, started, firsts } = forkWorld();
-		const task = run.service.newTask({ title: "新しい仕事" });
-		run.service.observe();
-		await settle();
-		run.later(1_000);
-		await settle();
-		expect(started).toHaveLength(1);
-		expect(firsts.get(started[0]!)).toContain("[task.needs_handling");
-		expect(firsts.get(started[0]!)).toContain("エージェントを付けて進める");
-		expect(state(run, task.id)).toBe("checking");
-	});
-
-	it("hands the leader a task whose bound agent is live but not idle (error), or never worked on it", async () => {
-		const run = world();
-		const broken = run.service.newTask({ title: "壊れた担当" });
-		run.service.bindTask(broken.id, [WORKER]);
-		run.status(WORKER, "error");
-		const fresh = run.service.newTask({ title: "まだ動いていない担当" });
-		run.service.bindTask(fresh.id, [OTHER]);
-		run.service.observe();
-		await settle();
-		for (const one of [broken, fresh]) {
-			expect(state(run, one.id)).not.toBe("neglected");
-			expect(run.sent.join("\n")).toContain(
-				`%${String(one.id)}「${one.title}」`,
-			);
-		}
-		expect(run.to.filter((one) => one.agent !== ORCH)).toEqual([]);
-	});
-
-	it("reminds a task's idle member with no escalation to continue or escalate", async () => {
-		const run = world();
-		const task = run.service.newTask({ title: "A" });
-		run.service.bindTask(task.id, [WORKER]);
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		await settle();
-		expect(run.to).toContainEqual({
-			agent: WORKER,
-			text: expect.stringContaining("成果と残作業をエスカレーション"),
-		});
-		expect(run.sent.join("\n")).not.toContain("[task.needs_handling");
-	});
-
-	it("skips a task that is running, or has an escalation open", async () => {
-		const run = world();
-		const running = run.service.newTask({ title: "動いている" });
-		run.service.bindTask(running.id, [WORKER]);
-		run.status(WORKER, "working");
-		const asking = run.service.newTask({ title: "聞いている" });
-		run.service.bindTask(asking.id, [OTHER]);
-		run.service.raise({
-			recommendation: REC,
-			taskId: asking.id,
-			title: "q",
-			markdown: BODY,
-			agentId: OTHER,
-		});
-		run.status(OTHER, "working");
-		run.status(OTHER, "idle");
-		run.later(61_000);
-		await settle();
-		expect(state(run, running.id)).toBe("processing");
-		expect(state(run, asking.id)).toBe("answer");
-		expect(run.to.filter((one) => one.agent !== ORCH)).toEqual([]);
-		expect(run.sent.join("\n")).not.toContain("[task.needs_handling");
-	});
-
-	it("offers a task with no member to the leader again as each pass ends without a start, and raises nothing for inactivity", async () => {
-		const { run, started, pass } = forkWorld();
-		const task = run.service.newTask({ title: "誰も付けない" });
-		run.service.observe();
-		await settle();
-		// The router takes devhub.init first; then the line goes to a handler.
-		run.later(1_000);
-		await settle();
-		expect(started).toHaveLength(1);
-		// A pass that moves nothing: the retry, to a fresh handler.
-		await pass();
-		expect(started).toHaveLength(2);
-		// Each pass that ends with no member: the leader is asked again at
-		// once, with no escalation, without limit.
-		for (let count = 1; count <= 4; count += 1) {
-			const before = started.length;
-			await pass();
-			expect(started.length).toBeGreaterThan(before);
-			expect(ruleOf(run, task.id)).toEqual([]);
-		}
-	});
-
-	it("offers an ownerless ephemeral task to the leader like any other, and raises nothing for inactivity", async () => {
-		const { run, started, pass } = forkWorld();
-		run.service.events.dispatch({
-			type: "timer.elapsed",
-			name: "slack",
-			interval: "1h",
-			source: "settings",
-		});
-		await settle();
-		expect(started).toHaveLength(1);
-		let made = 0;
-		await pass(() => {
-			made = run.service.newTask(
-				{ title: "Slack を読む", ephemeral: true },
-				"fork-1",
-			).id;
-		});
-		for (let at = 0; at < 4 && started.length > 1; at += 1) await pass();
-		const settled = started.length;
-		for (let at = 0; at < 4; at += 1) {
-			run.later(31_000);
-			await settle();
-		}
-		expect(started).toHaveLength(settled);
-		expect(
-			run.service
-				.escalations()
-				.filter((one) => one.taskId === made && one.rule !== undefined),
-		).toEqual([]);
-	});
-
-	it("raises task-needs-handling when a queued start keeps failing, instead of looping through the leader", async () => {
-		const run = world({
-			startQueued: () => Promise.reject(new Error("no such profile")),
-		});
-		const task = run.service.newTask({ title: "起動できない" });
-		const start: QueuedStart = {
-			at: 1,
-			verb: "agent-new",
-			command: {
-				verb: "agent-new",
-				workspace: "w",
-				profile: "claude",
-				presentation: "gui",
-				managed: true,
-				task: task.id,
-				prompt: "やる",
-			},
-			caller: { agentId: ORCH, machine: "local" },
-			profile: "claude",
-			prompt: "やる",
-		};
-		// The leader asks for a start; it fails: the leader is told, and asks again.
-		run.service.queueStart(task.id, start);
-		await settle();
-		run.later(1_000);
-		expect(ruleOf(run, task.id)).toEqual([]);
-		run.service.queueStart(task.id, start);
-		await settle();
-		run.later(1_000);
-		expect(ruleOf(run, task.id)).toContainEqual(
-			expect.objectContaining({
-				rule: `task-needs-handling %${String(task.id)}`,
-			}),
-		);
-		expect(state(run, task.id)).toBe("answer");
-	});
-
-	it("in off, holds the leader's line and DevHub's reminder: 確認中 / 処理中, never 放置", async () => {
-		const run = world();
-		run.service.setMode("off");
-		const none = run.service.newTask({ title: "担当なし" });
-		const idle = run.service.newTask({ title: "担当あり" });
-		run.service.bindTask(idle.id, [WORKER]);
-		run.status(WORKER, "working");
-		run.status(WORKER, "idle");
-		run.service.observe();
-		await settle();
-		expect(state(run, none.id)).toBe("checking");
-		expect(state(run, idle.id)).toBe("processing");
-		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
-	});
-});
-
 describe("the watch on working members: waiting where it should not", () => {
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	function watched(
-		reply: string,
+		reply: string | (() => Promise<string>),
 		options: { mode?: "off"; status?: string } = {},
 	) {
 		let activity = "[assistant] 待つ";
 		const asked: string[] = [];
+		const stops: { agent: string; turn: boolean }[] = [];
 		const run = world({
 			summarize: (prompt) => {
 				asked.push(prompt);
-				return Promise.resolve(reply);
+				return typeof reply === "string" ? Promise.resolve(reply) : reply();
 			},
 			activity: () => activity,
+			stopWaiting: (agent, turn) => {
+				stops.push({ agent, turn });
+				return Promise.resolve(["バックグラウンド「npm run dev」"]);
+			},
 		});
 		const task = run.service.newTask({ title: "A" });
 		run.service.bindTask(task.id, [WORKER]);
@@ -6651,6 +6188,7 @@ describe("the watch on working members: waiting where it should not", () => {
 			run,
 			task,
 			asked,
+			stops,
 			told,
 			look,
 			change: (text: string) => {
@@ -6659,25 +6197,45 @@ describe("the watch on working members: waiting where it should not", () => {
 		};
 	}
 
-	it("tells a member whose turn ended only to wait on a background task not to, once", async () => {
-		const w = watched("BACKGROUND", { status: "background" });
+	it("a turn that only waits on background work: interrupted, its tasks stopped, then told (the task's instruction) to escalate instead; one outstanding", async () => {
+		const w = watched("BACKGROUND");
 		w.run.service.observe();
 		await w.look();
+		await settle();
 		expect(w.asked).toHaveLength(1);
+		// Acts first: its turn interrupted, its background tasks stopped.
+		expect(w.stops).toEqual([{ agent: WORKER, turn: true }]);
 		expect(w.told()).toHaveLength(1);
-		expect(w.told()[0]!.text).toContain("番を終えてバックグラウンドを待たない");
-		expect(w.told()[0]!.text).toContain(
-			`escalation new --task ${String(w.task.id)}`,
-		);
+		expect(w.told()[0]!.text).toContain("待たないでください");
+		expect(w.told()[0]!.text).toContain("BACKGROUND");
+		expect(w.told()[0]!.text).toContain("npm run dev");
+		expect(w.told()[0]!.text).toContain("escalation new --kind");
+		// The verdict is on the task, as task show and the popover say it.
+		expect(
+			w.run.service.taskWire(w.run.service.task(w.task.id)!).waitVerdict,
+		).toMatchObject({
+			verdict: "background",
+			agentId: WORKER,
+			stopped: ["バックグラウンド「npm run dev」"],
+		});
 		expect(w.run.logs.some((line) => line.includes("wait check"))).toBe(true);
+		// Nothing again until it took a turn on it and its transcript moved.
+		await w.look();
+		expect(w.told()).toHaveLength(1);
+		w.change("[assistant] まだ待つ");
+		await w.look();
+		await settle();
+		expect(w.told()).toHaveLength(2);
 	});
 
-	it("tells a member blocked in a foreground sleep or poll to check once and go on", async () => {
+	it("a member in a blocking sleep or poll: its turn interrupted and its call stopped, then told", async () => {
 		const w = watched("FOREGROUND");
 		w.run.service.observe();
 		await w.look();
+		await settle();
+		expect(w.stops).toEqual([{ agent: WORKER, turn: true }]);
 		expect(w.told()).toHaveLength(1);
-		expect(w.told()[0]!.text).toContain("実際の状態を一度だけ確認");
+		expect(w.told()[0]!.text).toContain("FOREGROUND");
 	});
 
 	it("says nothing to a member making progress, and asks nothing of an unchanged transcript", async () => {
@@ -6694,6 +6252,116 @@ describe("the watch on working members: waiting where it should not", () => {
 		expect(w.asked[1]).toContain("sleep 600");
 	});
 
+	it("never judges an idle member: an ended turn is the nag's, background tasks or not", async () => {
+		const w = watched("BACKGROUND", { status: "idle" });
+		w.run.service.observe();
+		await w.look();
+		await w.look();
+		await settle();
+		expect(w.asked).toEqual([]);
+		expect(w.stops).toEqual([]);
+		expect(w.told()).toEqual([]);
+	});
+
+	it("judges a turn only once it has run a whole interval: a new turn starts the count again", async () => {
+		const w = watched("FOREGROUND");
+		w.run.service.observe();
+		w.run.later(WAIT_CHECK_MS - 60_000);
+		// The turn ends and another begins: its interval starts now.
+		w.run.status(WORKER, "idle");
+		w.run.status(WORKER, "working");
+		w.run.later(120_000);
+		await settle();
+		expect(w.asked).toEqual([]);
+		await w.look();
+		await settle();
+		expect(w.asked).toHaveLength(1);
+	});
+
+	it("an escalation of its task does not exempt a waiting turn, a screening or DevHub's stalled alike", async () => {
+		const w = watched("FOREGROUND");
+		w.run.service.raise({
+			origin: "member",
+			kind: "blocked_by_mechanism",
+			taskId: w.task.id,
+			title: "トークンが要る",
+			markdown: BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+		w.run.service.observe();
+		await w.look();
+		await settle();
+		expect(w.asked).toHaveLength(1);
+		expect(w.stops).toEqual([{ agent: WORKER, turn: true }]);
+		expect(w.told()).toHaveLength(1);
+	});
+
+	it("leaves a turn waiting on the person alone: a permission prompt, or its CLI's question", async () => {
+		for (const field of ["permission", "question"] as const) {
+			const w = watched("FOREGROUND");
+			const agent = w.run.agents.find((one) => one.id === WORKER) as {
+				permission?: unknown;
+				question?: unknown;
+			};
+			agent[field] =
+				field === "permission"
+					? {
+							request: "r1",
+							what: "コマンド",
+							choices: [
+								{
+									id: "allow",
+									label: "Allow once",
+									tone: "allow",
+									takesText: false,
+								},
+							],
+						}
+					: {
+							request: "q1",
+							questions: [
+								{
+									id: "方式",
+									header: "方式",
+									text: "どちらで?",
+									options: [],
+									multiSelect: false,
+									allowsOther: true,
+								},
+							],
+						};
+			w.run.service.observe();
+			await w.look();
+			await w.look();
+			await settle();
+			expect({ field, asked: w.asked }).toEqual({ field, asked: [] });
+			expect(w.stops).toEqual([]);
+		}
+	});
+
+	it("reads the turn again when the verdict comes back: one that ended meanwhile is not interrupted", async () => {
+		let answer: (reply: string) => void = () => undefined;
+		const w = watched(
+			() =>
+				new Promise<string>((resolve) => {
+					answer = resolve;
+				}),
+		);
+		w.run.service.observe();
+		await w.look();
+		expect(w.asked).toHaveLength(1);
+		w.run.status(WORKER, "idle");
+		answer("FOREGROUND");
+		await settle();
+		await settle();
+		expect(w.stops).toEqual([]);
+		expect(w.told()).toEqual([]);
+		expect(
+			w.run.service.taskWire(w.run.service.task(w.task.id)!).waitVerdict,
+		).toBeUndefined();
+	});
+
 	it("looks at nobody while the mode is off", async () => {
 		const w = watched("BACKGROUND", { mode: "off" });
 		w.run.service.observe();
@@ -6703,7 +6371,7 @@ describe("the watch on working members: waiting where it should not", () => {
 	});
 });
 
-describe("a managed agent's permission prompt (docs/orchestrator.md, 「A managed agent's permission prompt」)", () => {
+describe("a managed agent's permission prompt (docs/orchestrator.md, 「DevHub's own kinds」)", () => {
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	const ASK = {
 		request: "r1",
@@ -6740,9 +6408,7 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「A manage
 			run.status(WORKER, status);
 		};
 		const raised = () =>
-			run.service
-				.escalations()
-				.filter((one) => one.rule?.startsWith("permission ") === true);
+			run.service.escalations().filter((one) => one.kind === "permission");
 		return { run, task, ask, raised, answers };
 	};
 
@@ -6756,11 +6422,12 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「A manage
 		expect(raised()[0]).toMatchObject({
 			taskId: task.id,
 			agentId: WORKER,
-			rule: `permission agent=${WORKER} request=r1`,
+			kind: "permission",
+			prompt: { agentId: WORKER, requestId: "r1" },
 			question: { options: ["Allow once", "Always allow", "Deny"] },
 		});
 		expect(raised()[0]!.question.markdown).toContain("rm -rf build");
-		expect(run.service.statusOf(run.service.task(task.id)!)).toBe("answer");
+		expect(filed(run.service, task.id)).toBe("answer");
 		expect(run.sent.join("\n")).not.toContain(
 			`%${String(task.id)}「${task.title}」`,
 		);
@@ -6775,6 +6442,18 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「A manage
 		expect(() => run.service.withdraw(raised()[0]!.id, undefined)).toThrow(
 			/permission prompt/u,
 		);
+	});
+
+	it("is 回答待ち on the board even with words queued behind the prompt: the member waits on the person, it is not working (F21)", async () => {
+		const { run, task, ask, raised } = setup();
+		const agent = run.agents.find((one) => one.id === WORKER) as {
+			sending?: boolean;
+		};
+		agent.sending = true;
+		ask(ASK);
+		expect(raised()).toHaveLength(1);
+		expect(filed(run.service, task.id)).toBe("answer");
+		expect(run.service.wire().answer.map((one) => one.id)).toContain(task.id);
 	});
 
 	it("(control) a member waiting on something else goes to the leader as before", async () => {
@@ -6883,179 +6562,12 @@ describe("a managed agent's permission prompt (docs/orchestrator.md, 「A manage
 		agent.permission = ASK;
 		run.status(OTHER, "waiting");
 		expect(
-			run.service
-				.escalations()
-				.filter((one) => one.rule?.startsWith("permission ") === true),
+			run.service.escalations().filter((one) => one.kind === "permission"),
 		).toEqual([]);
 	});
 });
 
-describe("re-checked every hour (docs/orchestrator.md, 「Re-checked every hour」)", () => {
-	const HOUR = 60 * 60_000;
-	const setup = (store?: TaskStore, start?: number) => {
-		const run = world({
-			...(store === undefined ? {} : { store }),
-			...(start === undefined ? {} : { start }),
-		});
-		const task =
-			run.service.tasks()[0] ?? run.service.newTask({ title: "移行" });
-		if (task.agents.length === 0) run.service.bindTask(task.id, [WORKER]);
-		// A worker's own question, passed to the person by the router.
-		const asked =
-			run.service.escalations()[0] ??
-			run.service.screen(
-				run.service.raise({
-					recommendation: { ...REC, reversible: false },
-					taskId: task.id,
-					title: "方式を決める",
-					markdown: BODY,
-					agentId: WORKER,
-					screeningBy: WORKER,
-				}).id,
-				"release",
-				ORCH,
-				"方式はマスターが決める",
-			);
-		const asks = () =>
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER && one.text.includes("[escalation.recheck]"),
-			);
-		return { run, task, asked, asks };
-	};
-	const by = { agentId: WORKER, leader: false };
-
-	it("asks the member that raised it after an hour, then every further hour", () => {
-		const { run, asked, asks } = setup();
-		run.later(HOUR - 60_000);
-		expect(asks()).toEqual([]);
-		run.later(61_000);
-		expect(asks()).toHaveLength(1);
-		expect(asks()[0]!.text).toContain(
-			`devhub --tell escalation recheck ${String(asked.id)} --still`,
-		);
-		expect(run.service.escalation(asked.id)?.recheck?.asked?.of).toBe(WORKER);
-		run.later(30 * 60_000);
-		expect(asks()).toHaveLength(1);
-	});
-
-	it("still the same: kept, its check time shown; the next hour counts from it", () => {
-		const { run, asked, asks } = setup();
-		run.later(HOUR + 1_000);
-		const at = run.clock.now;
-		run.service.recheckAnswer(asked.id, by, { kind: "still" });
-		expect(run.service.escalation(asked.id)?.recheck).toEqual({
-			checkedAt: at,
-		});
-		expect(
-			run.service
-				.wire()
-				.answer.flatMap((one) => one.escalations)
-				.find((one) => one.id === asked.id)?.recheck,
-		).toEqual({ checkedAt: at });
-		run.later(HOUR - 60_000);
-		expect(asks()).toHaveLength(1);
-		run.later(61_000);
-		expect(asks()).toHaveLength(2);
-	});
-
-	it("changed: its words brought up to date; no longer needed: withdrawn with the reason", () => {
-		const { run, asked } = setup();
-		run.later(HOUR + 1_000);
-		run.service.recheckAnswer(asked.id, by, {
-			kind: "changed",
-			markdown: "## 背景\nCI が直ったので、残るのは方式だけ。",
-			title: "方式だけ決める",
-		});
-		expect(run.service.escalation(asked.id)).toMatchObject({
-			title: "方式だけ決める",
-			question: { markdown: "## 背景\nCI が直ったので、残るのは方式だけ。" },
-		});
-		expect(() =>
-			run.service.recheckAnswer(
-				asked.id,
-				{ agentId: OTHER, leader: false },
-				{
-					kind: "still",
-				},
-			),
-		).toThrow(/raised it, or by a leader/u);
-		run.service.recheckAnswer(asked.id, by, {
-			kind: "gone",
-			reason: "マスターが会話で決めた",
-		});
-		expect(run.service.escalation(asked.id)).toBeUndefined();
-		expect(run.logs.join("\n")).toContain("re-checked by agent=");
-	});
-
-	it("an ask left unanswered marks it not re-checked and asks again, never dropping it", () => {
-		const { run, asked, asks } = setup();
-		run.later(HOUR + 1_000);
-		const first = run.clock.now;
-		run.later(HOUR + 1_000);
-		expect(run.service.escalation(asked.id)?.recheck).toMatchObject({
-			missedAt: first,
-			asked: { at: run.clock.now, of: WORKER },
-		});
-		expect(asks()).toHaveLength(2);
-		expect(run.service.escalation(asked.id)).toBeDefined();
-	});
-
-	it("asks the leader of a question it raised itself, even one naming a member", () => {
-		const run = world();
-		const task = run.service.newTask({ title: "別件" });
-		run.service.bindTask(task.id, [WORKER]);
-		const own = run.service.raise({
-			recommendation: REC,
-			taskId: task.id,
-			title: "順番を決める",
-			markdown: BODY,
-			agentId: WORKER,
-		});
-		run.later(HOUR + 1_000);
-		expect(run.service.escalation(own.id)?.recheck?.asked?.of).toBe(ORCH);
-		expect(
-			run.to.filter(
-				(one) =>
-					one.agent === WORKER && one.text.includes("[escalation.recheck]"),
-			),
-		).toEqual([]);
-	});
-
-	it("asks the leader when the member is gone, and holds while the mode is off", () => {
-		const { run, asked } = setup();
-		run.agents.splice(
-			run.agents.findIndex((one) => one.id === WORKER),
-			1,
-		);
-		run.service.setMode("off");
-		run.later(HOUR + 1_000);
-		expect(run.service.escalation(asked.id)?.recheck).toBeUndefined();
-		run.service.setMode("full");
-		run.later(1_000);
-		expect(run.service.escalation(asked.id)?.recheck?.asked?.of).toBe(ORCH);
-		expect(run.sent.join("\n")).toContain(
-			`escalation recheck ${String(asked.id)} --still`,
-		);
-	});
-
-	it("survives a restart: the hour counts on from the file", () => {
-		const dir = mkdtempSync(join(tmpdir(), "recheck-"));
-		const first = setup(TaskStore.load(dir).store);
-		first.run.later(40 * 60_000);
-		first.run.store.flush();
-		const second = setup(TaskStore.load(dir).store, first.run.clock.now);
-		expect(second.asked.id).toBe(first.asked.id);
-		second.run.later(21 * 60_000);
-		expect(second.asks()).toHaveLength(1);
-		second.run.store.flush();
-		expect(
-			TaskStore.load(dir).store.escalation(first.asked.id)?.recheck?.asked?.of,
-		).toBe(WORKER);
-	});
-});
-
-describe("completion: by rule, carried out by DevHub (docs/orchestrator.md, 「Completion: by rule」)", () => {
+describe("completion: one evaluator, then the cleanup, always (docs/orchestrator.md, 「Completion」)", () => {
 	const URL = "https://github.com/acme/app/issues/5";
 	const card = (state: "open" | "closed") =>
 		issue({
@@ -7079,65 +6591,75 @@ describe("completion: by rule, carried out by DevHub (docs/orchestrator.md, 「C
 					: finish(task);
 			},
 		});
-		const task = run.service.newTask({ title: "移行", links: [URL] });
+		const task = run.service.newTask({ title: "移行", issue: URL });
 		run.service.bindTask(task.id, [WORKER]);
 		run.service.observe();
-		const report = () =>
-			run.service.raise({
-				recommendation: { ...REC, text: "完了" },
-				taskId: task.id,
-				title: "移行の成果物で完了としてよいか",
-				markdown: BODY,
-				options: ["完了", "直してほしい"],
-				review: true,
-				agentId: WORKER,
-			});
+		/** The member's `task done`: its `done` escalation. */
+		const report = async () =>
+			(
+				await run.service.finishTask(task.id, {
+					markdown: REVIEW_BODY,
+					agentId: WORKER,
+				})
+			).escalation!;
 		return { run, task, report, finished };
 	};
 
-	it("refuses a completion report while the task's Issue is open, and takes it once closed", () => {
-		const open = setup("open");
-		expect(open.report).toThrow(
-			/完了報告はまだ出せない: Issue acme\/app#5 が開いている/u,
-		);
-		const closed = setup("closed");
-		expect(closed.report().review).toBe(true);
-	});
-
-	it("完了 stops the task's agents and removes its worktrees, then closes it", async () => {
-		const { run, task, report, finished } = setup("closed");
-		const asked = report();
+	it("完了 on the done escalation closes it by rule: its agents stopped, its worktrees removed", async () => {
+		const { run, task, report, finished } = setup("open");
+		const asked = await report();
 		await run.service.answer(asked.id, "完了", "完了");
+		await tick();
 		expect(finished).toEqual([{ id: task.id, agentIds: [WORKER] }]);
 		expect(run.service.task(task.id)).toBeUndefined();
 		expect(run.logs.join("\n")).toContain("worktree を削除した");
 	});
 
-	it("a worktree with work left refuses 完了 with what is left: nothing closed", async () => {
-		const { run, task, report } = setup("closed", () =>
+	it("a worktree with work left stops the cleanup loudly, listing it: nothing closed, a DevHub bug on the task, not retried every pass", async () => {
+		const { run, task, report, finished } = setup("closed", () =>
 			Promise.reject(
 				new Error(
 					"タスクの worktree に残っている作業がある: /w/x にコミットしていない変更がある (a.ts)",
 				),
 			),
 		);
-		const asked = report();
-		await expect(run.service.answer(asked.id, "完了", "完了")).rejects.toThrow(
-			/まだ完了にしていない: .*コミットしていない変更がある \(a\.ts\)/u,
-		);
+		const asked = await report();
+		await run.service.answer(asked.id, "完了", "完了");
+		await tick();
 		expect(run.service.task(task.id)?.done).toBeUndefined();
-		expect(run.service.escalation(asked.id)).toBeDefined();
+		const bug = run.service
+			.escalations()
+			.find(
+				(one) => kindKey(one) === `devhub_bug task-cleanup %${String(task.id)}`,
+			);
+		expect(bug?.question.markdown).toContain(
+			"コミットしていない変更がある (a.ts)",
+		);
+		expect(finished).toHaveLength(1);
+		run.later(61_000);
+		run.service.observe();
+		await tick();
+		expect(finished).toHaveLength(1);
+		// The bug overrides: task done waits for the person's answer to it.
+		await expect(
+			run.service.finishTask(task.id, { markdown: REVIEW_BODY }),
+		).rejects.toThrow(/has a DevHub bug pending/u);
+		expect(run.service.task(task.id)).toBeDefined();
 	});
 
 	it("直してほしい puts nothing away", async () => {
 		const { run, task, report, finished } = setup("closed");
-		await run.service.answer(report().id, "直してほしい", "直してほしい");
+		await run.service.answer(
+			(await report()).id,
+			"直してほしい",
+			"直してほしい",
+		);
 		expect(finished).toEqual([]);
 		expect(run.service.task(task.id)).toBeDefined();
 	});
 });
 
-describe("a member's question (docs/orchestrator.md, 「A member's question」)", () => {
+describe("a member's question (docs/orchestrator.md, 「DevHub's own kinds」)", () => {
 	const ASK: QuestionAsk = {
 		request: "q1",
 		questions: [
@@ -7176,9 +6698,7 @@ describe("a member's question (docs/orchestrator.md, 「A member's question」)"
 		const lines = () =>
 			run.sent.filter((one) => one.includes("[member.question]"));
 		const board = () =>
-			run.service
-				.escalations()
-				.filter((one) => one.rule?.startsWith("question ") === true);
+			run.service.escalations().filter((one) => one.kind === "member_question");
 		return { run, task, ask, lines, board, answers };
 	};
 
@@ -7191,33 +6711,54 @@ describe("a member's question (docs/orchestrator.md, 「A member's question」)"
 		expect(lines()[0]).toContain(`devhub --tell agent answer ${WORKER} q1`);
 		expect(lines()[0]).toContain(`devhub --tell agent forward ${WORKER} q1`);
 		expect(board()).toEqual([]);
-		expect(run.sent.join("\n")).not.toContain("[task.needs_handling");
 		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
 		// Never a permission prompt.
 		expect(
-			run.service
-				.escalations()
-				.filter((one) => one.rule?.startsWith("permission ") === true),
+			run.service.escalations().filter((one) => one.kind === "permission"),
 		).toEqual([]);
 		expect(task.id).toBeGreaterThan(0);
 	});
 
-	it("is sent again when the leader's turn ends without an answer, and onto the board after three sends", () => {
+	it("is sent again once when the leader's turn ends without an answer (its one retry), then onto the board", () => {
 		const { run, ask, lines, board } = setup();
 		ask(ASK);
 		expect(lines()).toHaveLength(1);
-		for (const sends of [2, 3]) {
-			run.status(ORCH, "working");
-			run.status(ORCH, "idle");
-			expect(lines()).toHaveLength(sends);
-		}
 		run.status(ORCH, "working");
 		run.status(ORCH, "idle");
-		expect(lines()).toHaveLength(3);
+		expect(lines()).toHaveLength(2);
+		expect(board()).toEqual([]);
+		run.status(ORCH, "working");
+		run.status(ORCH, "idle");
+		expect(lines()).toHaveLength(2);
 		expect(board()).toHaveLength(1);
 		expect(board()[0]!.question.markdown).toContain(
-			"3 回送ったが答えがなかった",
+			"2 回送ったが答えがなかった",
 		);
+	});
+
+	it("stays the router's until its turn on it ends: not while it idles before the turn; a router gone ends it", () => {
+		const { run, ask, lines } = setup();
+		const listed = [...run.agents];
+		const router = (shown: boolean) => {
+			run.agents.splice(
+				0,
+				run.agents.length,
+				...listed.filter((one) => shown || one.id !== ORCH),
+			);
+		};
+		ask(ASK);
+		expect(lines()).toHaveLength(1);
+		// Idle, its turn on the question not begun: still its own.
+		run.later(1_000);
+		run.later(1_000);
+		expect(lines()).toHaveLength(1);
+		// The router gone (stopped) during the turn: the turn is over, and
+		// with it the question it had — undecided, so the next router's.
+		router(false);
+		run.later(1_000);
+		router(true);
+		run.later(1_000);
+		expect(lines()).toHaveLength(2);
 	});
 
 	it("answered by the leader (gone from the member), it is never sent again", () => {
@@ -7272,5 +6813,1304 @@ describe("a member's question (docs/orchestrator.md, 「A member's question」)"
 		expect(board()).toHaveLength(1);
 		ask(undefined, "idle");
 		expect(board()).toEqual([]);
+	});
+});
+
+describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const nags = (run: ReturnType<typeof world>) =>
+		run.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("止まったままで"),
+		);
+	const asks = (run: ReturnType<typeof world>, id: number) =>
+		run.sent.filter((one) => one.startsWith(`[task.notice] %${String(id)}`));
+
+	it("sends the person's instruction to the member even while it works, and in off", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.service.instruct(task.id, "先に README を直して");
+		const told = () =>
+			run.to.filter(
+				(one) =>
+					one.agent === WORKER && one.text.includes("先に README を直して"),
+			);
+		expect(told()).toHaveLength(1);
+		expect(told()[0]!.text).toContain("へのマスターの指示");
+		await settle();
+		expect(run.service.task(task.id)?.instruction).toBeUndefined();
+		// Off: still the person's words go, and nothing else.
+		run.service.setMode("off");
+		run.status(WORKER, "idle");
+		run.service.instruct(task.id, "やっぱり止めて");
+		expect(
+			run.to.filter(
+				(one) => one.agent === WORKER && one.text.includes("やっぱり止めて"),
+			),
+		).toHaveLength(1);
+		expect(nags(run)).toEqual([]);
+	});
+
+	it("keeps an instruction that was not taken, and sends it again on the next pass", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.service.setDirectTalk(WORKER, true);
+		run.service.instruct(task.id, "メモを残して");
+		// The person talks with the member: DevHub's words wait, never dropped.
+		expect(
+			run.to.filter(
+				(one) => one.agent === WORKER && one.text.includes("メモを残して"),
+			),
+		).toEqual([]);
+		expect(run.service.task(task.id)?.instruction).toHaveLength(1);
+		run.service.setDirectTalk(WORKER, false);
+		run.service.observe();
+		expect(
+			run.to.filter(
+				(one) => one.agent === WORKER && one.text.includes("メモを残して"),
+			),
+		).toHaveLength(1);
+	});
+
+	it("a gate exempts only from nagging: the gated task's events still go to its member, saying first that it is not its turn yet", async () => {
+		const PR = "https://github.com/acme/app/pull/42";
+		const OTHER = "https://github.com/acme/app/pull/77";
+		const run = world({ gateRule: false, items: [] });
+		const task = withPulls(
+			run,
+			run.service.newTask({ title: "API整理", issue: ISSUE1 }),
+			[PR],
+		);
+		run.service.newGate({
+			conditions: [{ kind: "changed", item: OTHER }],
+			by: { kind: "party", name: "human: review" },
+			before: [taskRef(task.id)],
+		});
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.invariant.items = [
+			issue({
+				item: { repo: "acme/app", number: 1, title: "API整理", url: ISSUE1 },
+			}),
+			{
+				item: { repo: "acme/app", number: 42, title: "決済", url: PR },
+				kind: "pr",
+				state: "open",
+				assignedToMe: true,
+				projects: [],
+				pull: {
+					number: 42,
+					url: PR,
+					state: "open",
+					review: "none",
+					unresolved: 0,
+					checks: "failing",
+					head: "abc1234",
+				},
+			},
+		];
+		run.status(WORKER, "idle");
+		await settle();
+		const ci = run.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("CI:"),
+		);
+		expect(ci).toHaveLength(1);
+		expect(ci[0]!.text).toContain(`%${String(task.id)} はまだ番ではありません`);
+		expect(ci[0]!.text).toContain("エスカレーションは要りません");
+		expect(nags(run)).toEqual([]);
+	});
+
+	it("an escalation exempts only from nagging: the task's events still go to its member", async () => {
+		const PR = "https://github.com/acme/app/pull/42";
+		const run = world({ items: [] });
+		const task = withPulls(
+			run,
+			run.service.newTask({ title: "API整理", issue: ISSUE1 }),
+			[PR],
+		);
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.service.raise({
+			origin: "leader",
+			kind: "blocked_by_mechanism",
+			recommendation: REC,
+			taskId: task.id,
+			title: "方式を決める",
+			markdown: BODY,
+		});
+		expect(filed(run.service, task.id)).toBe("in_progress");
+		run.invariant.items = [
+			issue({
+				item: { repo: "acme/app", number: 1, title: "API整理", url: ISSUE1 },
+			}),
+			{
+				item: { repo: "acme/app", number: 42, title: "決済", url: PR },
+				kind: "pr",
+				state: "open",
+				assignedToMe: true,
+				projects: [],
+				pull: {
+					number: 42,
+					url: PR,
+					state: "open",
+					review: "none",
+					unresolved: 0,
+					checks: "failing",
+					head: "abc1234",
+				},
+			},
+		];
+		run.status(WORKER, "idle");
+		await settle();
+		const ci = run.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("CI:"),
+		);
+		expect(ci).toHaveLength(1);
+		// Never nagged while the escalation is open.
+		expect(nags(run)).toEqual([]);
+		// Delivered: said once while it holds, not again on the next pass.
+		expect(run.service.task(task.id)!.events![0]!.delivered).toBeDefined();
+		run.later(61_000);
+		await settle();
+		expect(
+			run.to.filter((one) => one.agent === WORKER && one.text.includes("CI:")),
+		).toHaveLength(1);
+	});
+
+	it("asks the leader for a member, never while its turn runs; its one retry, then a devhub_bug on the board", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "誰もいない" });
+		run.service.observe();
+		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.id)[0]).toContain("start_member");
+		expect(run.service.task(task.id)?.notices).toMatchObject([
+			{ kind: "start_member", turns: 1 },
+		]);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("checking");
+		// The leader's turn on it runs: not asked again, nothing raised.
+		run.status(ORCH, "working");
+		run.later(61_000);
+		expect(asks(run, task.id)).toHaveLength(1);
+		const bugs = () =>
+			run.service
+				.escalations()
+				.filter(
+					(one) =>
+						one.kind === "devhub_bug" &&
+						one.subject === `notice start_member %${String(task.id)}`,
+				);
+		// Its turn ends with no member started: its one retry.
+		run.status(ORCH, "idle");
+		expect(asks(run, task.id)).toHaveLength(2);
+		expect(bugs()).toEqual([]);
+		// That turn ends too, the condition still holding: DevHub's, on the
+		// board, and no third turn.
+		run.status(ORCH, "working");
+		run.status(ORCH, "idle");
+		expect(asks(run, task.id)).toHaveLength(2);
+		expect(bugs()).toHaveLength(1);
+		expect(bugs()[0]).toMatchObject({ origin: "devhub", taskId: task.id });
+		expect(run.service.wire().answer.map((one) => one.id)).toContain(
+			bugs()[0]!.id,
+		);
+		// A member bound: the condition is gone, never asked again.
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(ORCH, "working");
+		run.status(ORCH, "idle");
+		expect(asks(run, task.id)).toHaveLength(2);
+		expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+	});
+
+	it("never asks for a member again while a start of it is on its way (the sim's F2: a second member for one task)", async () => {
+		let finish: ((reply: string) => void) | undefined;
+		const run = world({
+			runStart: () =>
+				new Promise<string>((resolve) => {
+					finish = resolve;
+				}),
+		});
+		const task = run.service.newTask({ title: "誰もいない" });
+		run.service.observe();
+		expect(asks(run, task.id)).toHaveLength(1);
+		// The leader's turn starts one; the start waits (the trust sheet,
+		// a slot): its turn ends before the agent is there.
+		run.status(ORCH, "working");
+		run.service.runBackground(task.id, {
+			verb: "agent-new",
+			command: { verb: "agent-new" },
+		});
+		run.status(ORCH, "idle");
+		run.later(61_000);
+		expect(asks(run, task.id)).toHaveLength(1);
+		expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+		// A second start while it is on its way is refused.
+		expect(() =>
+			run.service.runBackground(task.id, {
+				verb: "agent-new",
+				command: { verb: "agent-new" },
+			}),
+		).toThrow(/already has a start in flight/u);
+		// It came up and is bound: still no ask.
+		run.service.bindTask(task.id, [WORKER]);
+		finish!("started");
+		await settle();
+		run.status(WORKER, "working");
+		expect(asks(run, task.id)).toHaveLength(1);
+	});
+
+	it("nags once, then gives stalled to a leader turn instead of a second nag", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "止まる" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		expect(nags(run)).toHaveLength(1);
+		await settle();
+		expect(run.service.task(task.id)?.nag).toMatchObject({ count: 1 });
+		// Its turn on the nag ends, nothing changed.
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		expect(nags(run)).toHaveLength(1);
+		// A notice, not an escalation: nothing on the board, a leader turn.
+		expect(run.service.task(task.id)?.notices).toMatchObject([
+			{ kind: "stalled", turns: 1 },
+		]);
+		expect(run.service.escalations()).toEqual([]);
+		expect(asks(run, task.id)).toHaveLength(1);
+		expect(asks(run, task.id)[0]).toContain("stalled");
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("checking");
+		// While the leader's turn runs: no more nags.
+		run.status(ORCH, "working");
+		run.later(61_000);
+		expect(nags(run)).toHaveLength(1);
+		// Its turn ends unsettled: its one retry, still no nag.
+		run.status(ORCH, "idle");
+		expect(asks(run, task.id)).toHaveLength(2);
+		expect(nags(run)).toHaveLength(1);
+		// The leader sets the member going: the condition is gone, nothing
+		// raised.
+		run.status(ORCH, "working");
+		run.status(WORKER, "working");
+		run.status(ORCH, "idle");
+		expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+		expect(run.service.escalations()).toEqual([]);
+		expect(asks(run, task.id)).toHaveLength(2);
+	});
+
+	it("no stalled before the member's turn on the nag, however the rounds around the send read it (F10)", async () => {
+		// The agents' round as it runs a send: the nag queued (`sending`),
+		// then sent — taken while the model still says it is queued — and
+		// reported, each step a projection, the clock moving as the rounds
+		// do (300 ms). `after` is what the round that sent reports: the
+		// status it read before the send (before `statusAfterSend`), or the
+		// one it reports now. The sim's F10: stalled 0.3 s after the nag.
+		for (const after of ["idle", "working"]) {
+			let take: ((took: boolean) => void) | undefined;
+			const run = world({
+				taken: (agent) =>
+					agent === WORKER
+						? new Promise<boolean>((resolve) => {
+								take = resolve;
+							})
+						: undefined,
+			});
+			const worker = run.agents.find((one) => one.id === WORKER)!;
+			const round = (status: string, sending: boolean) => {
+				(worker as { status: string }).status = status;
+				(worker as { sending?: boolean }).sending = sending;
+				run.clock.now += 300;
+				run.service.observe();
+			};
+			const task = run.service.newTask({ title: "止まる" });
+			run.service.bindTask(task.id, [WORKER]);
+			run.status(WORKER, "working");
+			run.status(WORKER, "idle");
+			expect(nags(run)).toHaveLength(1);
+			// Queued: the next round sends it.
+			round("idle", true);
+			take!(true);
+			await settle();
+			round(after, false);
+			await settle();
+			// Its words queued were the nag itself, not a turn on it.
+			expect(asks(run, task.id)).toEqual([]);
+			// The member at it.
+			round("working", false);
+			await settle();
+			expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+			expect(asks(run, task.id)).toEqual([]);
+			// Its turn on the nag ends with nothing changed: stalled now.
+			round("idle", false);
+			await settle();
+			expect(run.service.task(task.id)?.notices).toMatchObject([
+				{ kind: "stalled" },
+			]);
+		}
+	});
+
+	it("nags again, not stalled, when the task moved since the nag", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "進む" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "idle");
+		expect(nags(run)).toHaveLength(1);
+		await settle();
+		// Its substance changed: a new condition, a new first nag.
+		run.service.editTask(task.id, { title: "進む (範囲を変えた)" });
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		expect(nags(run)).toHaveLength(2);
+		expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+	});
+
+	it("a restart resets the nag: the first idle after it is a nag, not stalled (F8)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "nag-"));
+		const first = world({ store: TaskStore.load(dir).store });
+		const task = first.service.newTask({ title: "止まる" });
+		first.service.bindTask(task.id, [WORKER]);
+		first.status(WORKER, "working");
+		first.status(WORKER, "idle");
+		await settle();
+		expect(first.service.task(task.id)?.nag).toMatchObject({ count: 1 });
+		first.store.flush();
+		const second = world({ store: TaskStore.load(dir).store });
+		expect(second.service.task(task.id)?.nag).toBeUndefined();
+		second.status(WORKER, "working");
+		second.status(WORKER, "idle");
+		expect(nags(second)).toHaveLength(1);
+		expect(second.service.task(task.id)?.notices ?? []).toEqual([]);
+	});
+
+	it("a commit the member made counts as the task moving: nagged again, not stalled", async () => {
+		let head = "a".repeat(40);
+		const run = world({
+			branchHeads: (_task, names) =>
+				Promise.resolve(Object.fromEntries(names.map((name) => [name, head]))),
+		});
+		const task = run.service.newTask({ title: "コミットする" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		await settle();
+		await settle();
+		expect(nags(run)).toHaveLength(1);
+		// Its turn on the nag commits.
+		head = "b".repeat(40);
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		await settle();
+		await settle();
+		expect(nags(run)).toHaveLength(2);
+		expect(run.service.task(task.id)?.notices ?? []).toEqual([]);
+		// The next turn commits nothing: the notice stalled.
+		run.status(WORKER, "working");
+		run.status(WORKER, "idle");
+		await settle();
+		await settle();
+		expect(run.service.task(task.id)?.notices).toMatchObject([
+			{ kind: "stalled" },
+		]);
+	});
+
+	it("a nag waiting for a slot is dropped when events wait for the member: the events go, never the nag (F15)", async () => {
+		const run = world({ maxRunning: 1 });
+		const busy = run.service.newTask({ title: "動いている" });
+		run.service.bindTask(busy.id, [OTHER]);
+		run.status(OTHER, "working");
+		const task = run.service.newTask({ title: "止まる" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observe();
+		await settle();
+		expect(nags(run)).toEqual([]);
+		// Review comments arrive while the nag waits behind the limit.
+		run.store.setLoopFields(task.id, () => ({
+			events: [
+				{
+					key: "workflow_check x",
+					text: "- レビューコメントがあります",
+					at: run.clock.now,
+				},
+			],
+		}));
+		run.status(OTHER, "idle");
+		await settle();
+		run.later(1_000);
+		await settle();
+		expect(nags(run)).toEqual([]);
+		expect(
+			run.to.filter(
+				(one) => one.agent === WORKER && one.text.includes("レビューコメント"),
+			),
+		).toHaveLength(1);
+		expect(
+			run.logs.some(
+				(line) => line.includes("nag to") && line.includes("events wait"),
+			),
+		).toBe(true);
+	});
+
+	it("reads the same whether the members' slots are free or full: a start accepted is 処理中, and starts once a slot frees", async () => {
+		const states = async (limit: number) => {
+			const started: number[] = [];
+			const run = world({
+				maxRunning: limit,
+				runStart: (id) => {
+					started.push(id);
+					return Promise.resolve("started");
+				},
+			});
+			const busy = run.service.newTask({ title: "動いている" });
+			run.service.bindTask(busy.id, [OTHER]);
+			run.status(OTHER, "working");
+			const task = run.service.newTask({ title: "次" });
+			run.service.runBackground(task.id, {
+				verb: "agent-new",
+				command: { verb: "agent-new", task: task.id },
+			});
+			const seen = run.service.taskWire(run.service.task(task.id)!);
+			await settle();
+			const before = [...started];
+			closeInStore(run, busy.id, "済み");
+			run.service.observe();
+			await settle();
+			return {
+				state: seen.state,
+				place: seen.plan.place,
+				before,
+				after: started,
+			};
+		};
+		const free = await states(5);
+		const full = await states(1);
+		expect(full.state).toBe(free.state);
+		expect(full.place).toEqual(free.place);
+		expect(free.state).toBe("processing");
+		// Only when differs: at once with a slot free, once one frees.
+		expect(free.before).toEqual([2]);
+		expect(full.before).toEqual([]);
+		expect(full.after).toEqual([2]);
+	});
+
+	it("gives the person's answer to a leader turn, not the member, even while the member works", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
+			recommendation: REC,
+			taskId: task.id,
+			title: "いつ出すか",
+			markdown: BODY,
+			agentId: WORKER,
+		});
+		run.status(WORKER, "working");
+		await run.service.answer(one.id, "別のプロファイルでやり直して");
+		expect(
+			run.to
+				.filter((one) => one.text.includes("別のプロファイルでやり直して"))
+				.map((one) => one.agent),
+		).toContain(ORCH);
+		expect(
+			run.to.filter(
+				(one) =>
+					one.agent === WORKER &&
+					one.text.includes("別のプロファイルでやり直して"),
+			),
+		).toEqual([]);
+		expect(run.service.task(task.id)?.escalationAnswer).toBeUndefined();
+	});
+
+	it("drops a task whose Issue is in a workflow state marked drop, only on facts read", async () => {
+		const workflows = {
+			"acme/7": [
+				{
+					name: "着手前・担当外",
+					work: "paused" as const,
+					drop: true as const,
+					when: [
+						{ fact: "issue.state" as const, equals: "open" },
+						{ fact: "issue.assigned_to_me" as const, equals: false },
+						{ fact: "issue.lane" as const, equals: "Todo" },
+					],
+				},
+				{
+					name: "レビュー中・担当外",
+					work: "paused" as const,
+					when: [
+						{ fact: "issue.state" as const, equals: "open" },
+						{ fact: "issue.assigned_to_me" as const, equals: false },
+						{ fact: "issue.lane" as const, equals: "Review" },
+					],
+				},
+				{
+					name: "ready",
+					work: "active" as const,
+					primary_entry_point: true as const,
+					entry: { lane: "Todo", assign_to_me: true as const },
+					when: [
+						{ fact: "issue.state" as const, equals: "open" },
+						{ fact: "issue.assigned_to_me" as const, equals: true },
+					],
+				},
+			],
+		};
+		const finished: number[] = [];
+		const run = world({
+			items: [],
+			workflows,
+			finishTaskWork: (task) => {
+				finished.push(task.id);
+				return Promise.resolve(["片付けた"]);
+			},
+		});
+		const unassigned = issue({ assignedToMe: false, assignees: [] });
+		const reviewing = issue({
+			item: {
+				repo: "acme/app",
+				number: 9,
+				title: "レビュー",
+				url: "https://github.com/acme/app/issues/9",
+			},
+			assignedToMe: false,
+			projects: [{ project: "acme/7", lane: "Review" }],
+		});
+		const unread = "https://github.com/acme/app/issues/77";
+		const drop = run.service.newTask({ title: "担当外", issue: ISSUE_URL });
+		const keep = run.service.newTask({
+			title: "レビュー中",
+			issue: "https://github.com/acme/app/issues/9",
+		});
+		const notRead = run.service.newTask({ title: "未読", issue: unread });
+		run.invariant.items = [unassigned, reviewing];
+		run.later(1_000);
+		await settle();
+		await settle();
+		expect(run.service.task(drop.id)).toBeUndefined();
+		expect(finished).toEqual([drop.id]);
+		expect(run.service.task(keep.id)).toBeDefined();
+		expect(run.service.task(notRead.id)).toBeDefined();
+		expect(
+			run.to.some(
+				(one) =>
+					one.agent === ORCH &&
+					one.text.includes(`%${String(drop.id)}`) &&
+					one.text.includes("drop"),
+			),
+		).toBe(true);
+		expect(run.logs.some((line) => line.startsWith("[task.drop]"))).toBe(true);
+	});
+
+	it("says a new conversation comment on the task's Issue to its member, but not the first reading nor DevHub's own", async () => {
+		const run = world({ items: [] });
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE_URL });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		const commented = (count: number, body: string, devhub = false) => {
+			run.invariant.items = [
+				issue({
+					comments: {
+						count,
+						last: {
+							url: `${ISSUE_URL}#issuecomment-${String(count)}`,
+							author: "carol",
+							excerpt: body,
+							devhub,
+						},
+					},
+				}),
+			];
+			run.later(61_000);
+		};
+		const told = () =>
+			run.to.filter(
+				(one) => one.agent === WORKER && one.text.includes("コメント:"),
+			);
+		commented(3, "古いコメント");
+		commented(4, "[devhub] 進捗を書いた", true);
+		commented(5, "ここは仕様が違うのでは?");
+		run.status(WORKER, "idle");
+		await settle();
+		// One message: the new comment only — the first reading is the
+		// baseline, and DevHub's own moved it silently.
+		expect(told()).toHaveLength(1);
+		expect(told()[0]!.text).toContain("ここは仕様が違うのでは?");
+		expect(told()[0]!.text).not.toContain("古いコメント");
+		expect(told()[0]!.text).not.toContain("進捗を書いた");
+	});
+
+	it("resumes a stopped member with its events as the first message, in DevHub's own words", async () => {
+		const starts: StartCommand[] = [];
+		const run = world({
+			items: [],
+			runStart: (_task, start) => {
+				starts.push(start);
+				return Promise.resolve("resumed");
+			},
+		});
+		const task = run.service.newTask({ title: "API整理", issue: ISSUE1 });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observeWork([
+			{
+				agentId: WORKER,
+				name: "worker",
+				named: true,
+				profileId: "claude",
+				kind: "claude",
+				presentation: "gui",
+				machine: "local",
+				folder: "/w",
+				session: "s-1",
+			},
+		]);
+		// Its agent closes: the member is resumable, no longer live.
+		run.agents.splice(
+			run.agents.findIndex((one) => one.id === WORKER),
+			1,
+		);
+		run.service.observeWork([]);
+		run.invariant.items = [
+			issue({
+				item: { repo: "acme/app", number: 1, title: "API整理", url: ISSUE1 },
+				comments: { count: 0 },
+			}),
+		];
+		run.later(1_000);
+		run.invariant.items = [
+			issue({
+				item: { repo: "acme/app", number: 1, title: "API整理", url: ISSUE1 },
+				comments: {
+					count: 1,
+					last: { author: "carol", excerpt: "見てください", devhub: false },
+				},
+			}),
+		];
+		run.later(1_000);
+		await settle();
+		// Nobody moved it: nagged first, by resuming it.
+		expect(starts[0]).toEqual({
+			verb: "agent-resume",
+			command: {
+				verb: "agent-resume",
+				session: WORKER,
+				prompt: expect.stringMatching(/^システム通知: .*止まったままで/su),
+			},
+		});
+		// Handed over, its agent never seen at work: the task stays 処理中
+		// (no second resume on the session) until HANDOVER_MS, logged.
+		run.later(1_000);
+		await settle();
+		expect(starts).toHaveLength(1);
+		run.later(HANDOVER_MS);
+		await settle();
+		expect(run.logs.join("\n")).toMatch(/never seen at work: released/u);
+		// That run over (its agent still closed): the comment goes the same way.
+		run.later(1_000);
+		await settle();
+		expect(starts[1]).toEqual({
+			verb: "agent-resume",
+			command: {
+				verb: "agent-resume",
+				session: WORKER,
+				prompt: expect.stringMatching(
+					/^システム通知: .*コメント:.*見てください/su,
+				),
+			},
+		});
+		// Taken: the event is delivered, and is not sent again.
+		expect(
+			run.service
+				.task(task.id)!
+				.events!.every((one) => one.delivered !== undefined),
+		).toBe(true);
+		run.later(1_000);
+		await settle();
+		expect(
+			starts
+				.slice(2)
+				.some((one) => String(one.command["prompt"]).includes("見てください")),
+		).toBe(false);
+	});
+
+	it("resumes a stopped member once: the resume handed over holds the task until its agent is seen at work (F18)", async () => {
+		const NEW = "c0ffee00-0000-4000-8000-000000000000";
+		const starts: StartCommand[] = [];
+		let taskId = 0;
+		const run = world({
+			runStart: (_task, start) => {
+				starts.push(start);
+				// The resumed agent comes up, bound in the stopped one's place,
+				// and is not seen working yet.
+				run.agents.push({
+					id: NEW,
+					name: "resumed",
+					workspaceId: "w",
+					workspaceLabel: "w",
+					status: "idle",
+					stopping: false,
+				});
+				run.service.bindTask(taskId, [NEW]);
+				return Promise.resolve("resumed");
+			},
+		});
+		const task = run.service.newTask({ title: "再開" });
+		taskId = task.id;
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observeWork([
+			{
+				agentId: WORKER,
+				name: "worker",
+				named: true,
+				profileId: "claude",
+				kind: "claude",
+				presentation: "gui",
+				machine: "local",
+				folder: "/w",
+				session: "s-1",
+			},
+		]);
+		run.agents.splice(
+			run.agents.findIndex((one) => one.id === WORKER),
+			1,
+		);
+		run.service.observeWork([]);
+		run.service.instruct(task.id, "続きをやって");
+		await settle();
+		expect(starts).toHaveLength(1);
+		expect(String(starts[0]!.command["prompt"])).toContain("続きをやって");
+		// Passes in the gap between the handover and the agent's first turn:
+		// no second resume, no nag, the task 処理中.
+		for (let i = 0; i < 3; i += 1) {
+			run.later(15);
+			await settle();
+		}
+		expect(starts).toHaveLength(1);
+		expect(run.to.filter((one) => one.text.includes("止まったままで"))).toEqual(
+			[],
+		);
+		expect(run.service.taskStates().get(task.id)?.kind).toBe("processing");
+		run.status(NEW, "working");
+		// Seen at work: the hold is over. Its turn ends idle: now the nag.
+		run.status(NEW, "idle");
+		await settle();
+		expect(starts).toHaveLength(1);
+		expect(
+			run.to.filter(
+				(one) => one.agent === NEW && one.text.includes("止まったままで"),
+			),
+		).toHaveLength(1);
+	});
+
+	it("refuses a second start of a task while one is in flight", () => {
+		const run = world({
+			maxRunning: 1,
+			runStart: () => new Promise<string>(() => undefined),
+		});
+		const busy = run.service.newTask({ title: "動いている" });
+		run.service.bindTask(busy.id, [OTHER]);
+		run.status(OTHER, "working");
+		const task = run.service.newTask({ title: "次" });
+		const start = {
+			verb: "agent-new" as const,
+			command: { verb: "agent-new", task: task.id },
+		};
+		run.service.runBackground(task.id, start);
+		expect(() => run.service.runBackground(task.id, start)).toThrow(
+			/already has a start in flight/u,
+		);
+	});
+
+	it("never starts a run accepted for a task done meanwhile", async () => {
+		const started: number[] = [];
+		const run = world({
+			maxRunning: 1,
+			runStart: (id) => {
+				started.push(id);
+				return Promise.resolve("started");
+			},
+		});
+		const busy = run.service.newTask({ title: "動いている" });
+		run.service.bindTask(busy.id, [OTHER]);
+		run.status(OTHER, "working");
+		const task = run.service.newTask({ title: "要らなくなる" });
+		run.service.runBackground(task.id, {
+			verb: "agent-new",
+			command: { verb: "agent-new", task: task.id },
+		});
+		closeInStore(run, task.id, "要らなくなった");
+		closeInStore(run, busy.id, "済み");
+		run.service.observe();
+		await settle();
+		expect(started).toEqual([]);
+		expect(run.service.task(task.id)?.startFailure).toBeUndefined();
+	});
+
+	it("answers a permission prompt straight into the prompt, never through the leader", async () => {
+		const answers: unknown[] = [];
+		const run = world({
+			answerRequest: (agentId, request, answer) => {
+				answers.push({ agentId, request, ...answer });
+				return Promise.resolve();
+			},
+		});
+		const task = run.service.newTask({ title: "掃除" });
+		run.service.bindTask(task.id, [WORKER]);
+		const agent = run.agents.find((one) => one.id === WORKER) as {
+			permission?: unknown;
+		};
+		agent.permission = {
+			request: "r1",
+			what: "rm -rf build",
+			choices: [
+				{ id: "allow", label: "Allow once", tone: "allow", takesText: false },
+				{ id: "deny", label: "Deny", tone: "deny", takesText: true },
+			],
+		};
+		run.status(WORKER, "waiting");
+		const raised = run.service
+			.escalations()
+			.find((one) => one.kind === "permission")!;
+		await run.service.answer(raised.id, "Allow once");
+		expect(answers).toEqual([
+			expect.objectContaining({ agentId: WORKER, request: "r1" }),
+		]);
+		expect(run.of("human.answered")).toEqual([]);
+		expect(run.service.task(task.id)?.escalationAnswer).toBeUndefined();
+	});
+});
+
+describe("the plan order's inversions", () => {
+	it("names a task that cannot move ranked above one that can, with why; none when the stuck ones are last", () => {
+		const states = new Map<number, string>([
+			[1, "waiting"],
+			[2, "answer"],
+			[3, "processing"],
+			[4, "checking"],
+			[5, "processing"],
+		]);
+		const overdue = new Map<number, readonly { id: number }[]>([
+			[4, [{ id: 3 }, { id: 8 }]],
+		]);
+		expect(orderInversions([1, 2, 3, 4, 5], states, overdue)).toEqual([
+			"%1 (待機) が %3 (処理中) より上",
+			"%2 (回答待ち) が %3 (処理中) より上",
+			"%4 (確認中: gate=3,8 予定超過) が %5 (処理中) より上",
+		]);
+		// Stuck ones last, closed ones skipped: nothing to say.
+		expect(orderInversions([9, 3, 5, 1, 2], states, new Map())).toEqual([]);
+	});
+
+	it("says at most six, then a count", () => {
+		const order = Array.from({ length: 9 }, (_, at) => at + 1);
+		const states = new Map<number, string>(
+			order.map((id) => [id, id === 9 ? "processing" : "waiting"]),
+		);
+		const out = orderInversions(order, states, new Map());
+		expect(out).toHaveLength(7);
+		expect(out[6]).toBe("ほか 2 件");
+	});
+});
+
+describe("an escalation is read when DevHub acts, not when it decided", () => {
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const nagsTo = (run: ReturnType<typeof world>) =>
+		run.to.filter(
+			(one) =>
+				one.agent === WORKER &&
+				one.text.includes("エスカレーションが出ていません"),
+		);
+	const report = (run: ReturnType<typeof world>, taskId: number) =>
+		run.service.raise({
+			origin: "member",
+			kind: "blocked_by_mechanism",
+			taskId,
+			title: "待っているもの",
+			markdown: BODY,
+			agentId: WORKER,
+			screeningBy: WORKER,
+		});
+
+	it("a nag decided before the member escalated is dropped when its turn comes behind max_running, not sent", async () => {
+		const run = world({ maxRunning: 1 });
+		const busy = run.service.newTask({ title: "動いている" });
+		run.service.bindTask(busy.id, [OTHER]);
+		run.status(OTHER, "working");
+		const task = run.service.newTask({ title: "止まる" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observe();
+		await settle();
+		expect(nagsTo(run)).toEqual([]);
+		const one = report(run, task.id);
+		expect(escalationState(one)).toBe("screening");
+		run.status(OTHER, "idle");
+		await settle();
+		run.later(1_000);
+		await settle();
+		expect(nagsTo(run)).toEqual([]);
+		expect(
+			run.logs.some(
+				(line) => line.includes("nag to") && line.includes("dropped"),
+			),
+		).toBe(true);
+	});
+
+	it("the hour: a screening sent to the router, its turn never seen at work, is withdrawn at its hour; one it is at stays", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = report(run, task.id);
+		run.later(1_000);
+		await settle();
+		run.later(61 * 60_000);
+		await settle();
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+		const busy = world();
+		const other = busy.service.newTask({ title: "別件" });
+		busy.service.bindTask(other.id, [WORKER]);
+		const two = report(busy, other.id);
+		busy.later(1_000);
+		await settle();
+		busy.status(ORCH, "working");
+		busy.later(61 * 60_000);
+		await settle();
+		expect(escalationState(busy.service.escalation(two.id)!)).toBe("screening");
+	});
+
+	it("the hour: a screening waiting for a leader slot is withdrawn at its hour all the same", async () => {
+		const started: string[] = [];
+		const run: ReturnType<typeof world> = world({
+			forks: {
+				problem: () => undefined,
+				start: () => {
+					const id = `f${String(started.length)}${"0".repeat(30)}`;
+					started.push(id);
+					run.agents.push({
+						id,
+						name: "fork",
+						workspaceId: "w",
+						workspaceLabel: "w",
+						status: "idle",
+						stopping: false,
+					});
+					return Promise.resolve(id);
+				},
+				finished: () => new Promise<ForkTurn>(() => undefined),
+				close: () => undefined,
+			},
+		});
+		for (const title of ["A", "B", "C", "D"])
+			run.service.events.dispatch({ type: "custom.work", text: title });
+		await settle();
+		expect(started).toHaveLength(FORK_CAP);
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = report(run, task.id);
+		run.service.observe();
+		await settle();
+		expect(started).toHaveLength(FORK_CAP);
+		run.later(61 * 60_000);
+		await settle();
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("withdrawn");
+	});
+});
+
+describe("the person's pictures with their words (docs/orchestrator.md, 「Pictures with the person's words」)", () => {
+	const PNG = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7,
+	]);
+	const SVG = new TextEncoder().encode("<svg></svg>");
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const shot = { name: "shot.png", bytes: PNG };
+	const kept = (run: ReturnType<typeof world>, kind: string, id: number) => {
+		const folder = join(run.devhubRoot, kind, String(id));
+		return readdirSync(folder).map((name) => join(folder, name));
+	};
+
+	it("an instruction's are kept once in the task's folder and go to the member as the message's pictures", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "画面" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		run.service.instruct(task.id, "この崩れを直して", [shot]);
+		const paths = kept(run, "tasks", task.id);
+		expect(paths).toHaveLength(1);
+		const told = run.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("この崩れを直して"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.pictures).toEqual(paths);
+		expect(told[0]!.text).toContain("マスターの添付画像 1 枚");
+		await settle();
+		expect(run.service.task(task.id)?.instruction).toBeUndefined();
+		// Pictures alone are an instruction; nothing at all is not.
+		run.service.instruct(task.id, "", [shot]);
+		expect(run.to.at(-1)?.pictures).toHaveLength(1);
+		expect(() => run.service.instruct(task.id, "  ")).toThrow(
+			/needs words or a picture/u,
+		);
+	});
+
+	it("refuses a picture a model cannot read, keeping nothing and sending nothing", () => {
+		const run = world();
+		const task = run.service.newTask({ title: "画面" });
+		run.service.bindTask(task.id, [WORKER]);
+		expect(() =>
+			run.service.instruct(task.id, "見て", [{ name: "logo.svg", bytes: SVG }]),
+		).toThrow(/logo\.svg is not a PNG, JPEG, GIF or WebP/u);
+		expect(run.service.task(task.id)?.instruction).toBeUndefined();
+		expect(() => kept(run, "tasks", task.id)).toThrow();
+		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+	});
+
+	it("an instruction's wait with it across a restart, and go when it goes", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pictures-held-"));
+		const first = world({ store: TaskStore.load(dir).store });
+		const task = first.service.newTask({ title: "画面" });
+		first.service.bindTask(task.id, [WORKER]);
+		first.status(WORKER, "working");
+		// The person talks with the member: DevHub's words wait.
+		first.service.setDirectTalk(WORKER, true);
+		first.service.instruct(task.id, "これを見て", [shot]);
+		const paths = kept(first, "tasks", task.id);
+		first.store.flush();
+		const loaded = TaskStore.load(dir).store;
+		expect(loaded.task(task.id)?.instruction).toEqual([
+			expect.objectContaining({ from: "person", pictures: paths }),
+		]);
+		const second = world({ store: loaded });
+		second.status(WORKER, "working");
+		second.service.setDirectTalk(WORKER, false);
+		second.service.observe();
+		const told = second.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("これを見て"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.pictures).toEqual(paths);
+	});
+
+	it("an instruction's go with the resume of a stopped member waiting behind max_running", async () => {
+		const starts: StartCommand[] = [];
+		const run = world({
+			maxRunning: 1,
+			runStart: (_task, start) => {
+				starts.push(start);
+				return Promise.resolve("resumed");
+			},
+		});
+		const busy = run.service.newTask({ title: "動いている" });
+		run.service.bindTask(busy.id, [OTHER]);
+		run.status(OTHER, "working");
+		const task = run.service.newTask({ title: "再開" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.service.observeWork([
+			{
+				agentId: WORKER,
+				name: "worker",
+				named: true,
+				profileId: "claude",
+				kind: "claude",
+				presentation: "gui",
+				machine: "local",
+				folder: "/w",
+				session: "s-1",
+			},
+		]);
+		run.agents.splice(
+			run.agents.findIndex((one) => one.id === WORKER),
+			1,
+		);
+		run.service.observeWork([]);
+		run.service.instruct(task.id, "続きをこの画面から", [shot]);
+		await settle();
+		expect(starts).toEqual([]);
+		const paths = kept(run, "tasks", task.id);
+		expect(run.service.task(task.id)?.instruction?.[0]?.pictures).toEqual(
+			paths,
+		);
+		// The slot frees: the busy task's member leaves it.
+		run.service.unbindTask(busy.id, OTHER);
+		run.later(1_000);
+		await settle();
+		expect(starts).toHaveLength(1);
+		expect(starts[0]!.command).toMatchObject({
+			verb: "agent-resume",
+			session: WORKER,
+			prompt: expect.stringContaining("続きをこの画面から"),
+			pictures: paths,
+		});
+	});
+
+	const raiseOn = (run: ReturnType<typeof world>, title: string) => {
+		const task = run.service.newTask({ title });
+		run.service.bindTask(task.id, [WORKER]);
+		return run.service.raise({
+			origin: "leader",
+			kind: "proceed",
+			recommendation: REC,
+			taskId: task.id,
+			agentId: WORKER,
+			title,
+			markdown: BODY,
+		});
+	};
+
+	it("an answer's are kept in the escalation's folder and go to the leader, never the member", async () => {
+		const run = world({ strictContact: true });
+		const one = raiseOn(run, "移行");
+		await run.service.answer(one.id, "この画面のとおりに", undefined, [shot]);
+		await tick();
+		const paths = kept(run, "escalations", one.id);
+		expect(paths).toEqual([expect.stringMatching(/answer-\d+-1\.png$/u)]);
+		expect(run.to.filter((each) => each.agent === WORKER)).toEqual([]);
+		const told = run.to.filter(
+			(each) =>
+				each.agent === ORCH && each.text.startsWith(`!${String(one.id)} `),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.pictures).toEqual(paths);
+		expect(told[0]!.text).toContain("マスターの添付画像 1 枚");
+	});
+
+	it("an option pressed with pictures sends both: the option, and the pictures as its supplement", async () => {
+		const run = world({ strictContact: true });
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
+			recommendation: { ...REC, option: "A 案" },
+			taskId: task.id,
+			agentId: WORKER,
+			title: "どちら",
+			markdown: BODY,
+			options: ["A 案", "B 案"],
+		});
+		await run.service.answer(one.id, "B 案", "B 案", [shot]);
+		await tick();
+		const told = run.to.filter((each) => each.agent === ORCH && each.pictures);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.pictures).toEqual(kept(run, "escalations", one.id));
+	});
+
+	it("an answer's wait for the leader across a restart, kept in the file by their paths", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pictures-answer-"));
+		const first = world({
+			store: TaskStore.load(dir).store,
+			strictContact: true,
+		});
+		const one = raiseOn(first, "移行");
+		// No orchestrator runs: the answer waits for one.
+		first.service.release();
+		await first.service.answer(one.id, "この画面のとおりに", undefined, [shot]);
+		const paths = kept(first, "escalations", one.id);
+		first.store.flush();
+		const raw = readFileSync(join(dir, TASKS_FILE), "utf8");
+		expect(raw).toContain(paths[0]!);
+		// The bytes are kept once, in the folder: never in the file.
+		expect(raw).not.toContain(Buffer.from(PNG).toString("base64"));
+		const second = world({ store: TaskStore.load(dir).store });
+		await tick();
+		const told = second.to.filter(
+			(each) =>
+				each.agent === ORCH && each.text.startsWith(`!${String(one.id)} `),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.pictures).toEqual(paths);
+	});
+
+	it("refuses pictures where no model reads them: 「完了」 on a done closes by rule", async () => {
+		const run = world();
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const done = await run.service.finishTask(task.id, {
+			markdown: REVIEW_BODY,
+			agentId: WORKER,
+		});
+		const one = done.escalation!;
+		await expect(
+			run.service.answer(one.id, "完了", "完了", [shot]),
+		).rejects.toThrow(/画像は読まれないので付けられない/u);
+		// Put back as it was: still open, the task not closed, nothing kept.
+		expect(run.service.escalation(one.id)?.answer).toBeUndefined();
+		expect(run.service.task(task.id)).toBeDefined();
+		expect(() => kept(run, "escalations", one.id)).toThrow();
+		// 直してほしい goes to the leader: pictures go with it.
+		await run.service.answer(one.id, "ここが違う", "直してほしい", [shot]);
+		expect(kept(run, "escalations", one.id)).toHaveLength(1);
+	});
+
+	it("refuses pictures on an answer that goes straight to a CLI's question", async () => {
+		const run = world({
+			answerRequest: () => Promise.resolve(),
+		});
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		run.status(WORKER, "working");
+		const agent = run.agents.find((one) => one.id === WORKER) as {
+			question?: unknown;
+		};
+		agent.question = {
+			request: "q1",
+			questions: [
+				{
+					id: "方式",
+					header: "方式",
+					text: "どちら?",
+					options: [{ label: "一括", description: "", preview: undefined }],
+					multiSelect: false,
+					allowsOther: true,
+				},
+			],
+		} satisfies QuestionAsk;
+		run.status(WORKER, "waiting");
+		const asked = run.service.forwardQuestion(WORKER, "q1", undefined);
+		await expect(
+			run.service.answer(asked.id, "一括", "一括", [shot]),
+		).rejects.toThrow(/届くのは言葉だけで、画像は付けられない/u);
+		expect(run.service.escalation(asked.id)).toBeDefined();
+	});
+});
+
+describe("an instruction beside an open question (docs/orchestrator.md, 「The task popover's composer」)", () => {
+	const raise = (run: ReturnType<typeof world>) => {
+		const task = run.service.newTask({ title: "移行" });
+		run.service.bindTask(task.id, [WORKER]);
+		const one = run.service.raise({
+			origin: "leader",
+			kind: "proceed",
+			recommendation: REC,
+			taskId: task.id,
+			agentId: WORKER,
+			title: "進めてよいか",
+			markdown: BODY,
+		});
+		return { task, one };
+	};
+
+	it("moves the task and withdraws the question, as any instruction does", () => {
+		const run = world({ strictContact: true });
+		const { task, one } = raise(run);
+		run.status(WORKER, "working");
+		run.service.instruct(task.id, "その前にテストを足して");
+		expect(run.service.escalation(one.id)?.withdrawn).toBeDefined();
+	});
+
+	it("leaves a question the person is typing an answer to: their draft stays theirs", () => {
+		const run = world({ strictContact: true });
+		const { task, one } = raise(run);
+		run.status(WORKER, "working");
+		run.service.setTyping([one.id]);
+		run.service.instruct(task.id, "その前にテストを足して");
+		const told = run.to.filter(
+			(each) =>
+				each.agent === WORKER && each.text.includes("その前にテストを足して"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.text).not.toContain("取り下げました");
+		expect(run.service.escalation(one.id)?.withdrawn).toBeUndefined();
 	});
 });

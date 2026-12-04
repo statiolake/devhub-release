@@ -19,6 +19,7 @@ import {
   AgentProfilePicker,
   type AgentChoice,
 } from "../components/shell/AgentProfilePicker";
+import { displayKeys } from "../../model/keyNotation";
 
 export interface AgentPickerSheetProps {
   readonly workspaceId: string;
@@ -99,7 +100,7 @@ export function FolderAgentPicker({
 }: FolderAgentPickerProps) {
   const hint: ReactNode =
     failure === undefined ? (
-      "The agent starts in this folder. ⌥↩ opens it beside the editor; ⌘↩ opens it as the other of TUI and GUI."
+      `The agent starts in this folder. ${displayKeys("⌥↩")} opens it beside the editor; ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`
     ) : (
       <span className="picker-note-failure">{failure}</span>
     );

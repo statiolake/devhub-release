@@ -10,8 +10,7 @@
  *   that host: a forged caller gets that host's grants at most, and never
  *   the `ui` role;
  * - **checks the capability** (`API_MEMBERS`) against the manifest, the
- *   approval in the lock (a bundled extension: every effective capability)
- *   and, for a remote part, the per-host grants (`grantedAt`). A refusal is
+ *   approval in the lock and, for a remote part, the per-host grants (`grantedAt`). A refusal is
  *   `RPC_ERRORS.permission` with the capability and the `hosts` line that
  *   would grant it, a `PermissionError` in the part;
  * - **forwards** it: to another part (activating it first), or to the
@@ -331,6 +330,8 @@ export class Broker {
       hostOf: (repository, role, workspace) =>
         this.#hostOf(repository, role, workspace),
       extension: (repository) => this.#extensions.get(repository),
+      ensure: (repository, role, workspace) =>
+        this.#ensure(repository, role, workspace),
     });
   }
 
@@ -475,6 +476,9 @@ export class Broker {
     this.#main = rpc;
     rpc.on("broker/configure", (config) => this.configure(config));
     rpc.on("broker/themeChanged", () => this.#servicesOf.themeChanged());
+    rpc.on("broker/workspaceSettings", ({ workspace, settings }) =>
+      this.#servicesOf.settingsChanged(workspace, settings),
+    );
     rpc.on("broker/suspend", ({ workspace }) => this.suspend(workspace));
     rpc.handle("broker/resume", async ({ workspace }) => ({
       failures: await this.resume(workspace),
@@ -929,10 +933,10 @@ export class Broker {
     return host;
   }
 
-  /** Once per version: what the person approves (none for a bundled one). */
+  /** Once per version: what the person approves . */
   #approve(repository: string): Promise<void> {
     const extension = this.#extension(repository);
-    if (extension.bundled || extension.approved !== null) {
+    if (extension.approved !== null) {
       return Promise.resolve();
     }
     let asking = this.#approvals.get(repository);
@@ -988,6 +992,11 @@ export class Broker {
     this.#dropSubscriptions(
       (s) => s.repository === instance.repository && s.role === instance.role,
     );
+    this.#languagesOf.ended(
+      instance.repository,
+      instance.role,
+      instance.workspace,
+    );
     this.#logOf(instance.repository).add(
       `${this.#time()} ${instance.role}@${instance.placeLabel} ${how}`,
     );
@@ -1011,11 +1020,19 @@ export class Broker {
 
   /** A port that went: its parts are stopped (its host ended them). */
   #gone(connection: Connection): void {
+    const ended: Instance[] = [];
     for (const [key, instance] of this.#instances) {
       if (instance.connection !== connection) continue;
       this.#instances.delete(key);
+      ended.push(instance);
     }
     this.#dropSubscriptions((s) => s.connection === connection);
+    for (const instance of ended)
+      this.#languagesOf.ended(
+        instance.repository,
+        instance.role,
+        instance.workspace,
+      );
   }
 
   async #stopInstance(instance: Instance): Promise<void> {
@@ -1033,6 +1050,11 @@ export class Broker {
         s.connection === connection &&
         s.repository === instance.repository &&
         s.role === instance.role,
+    );
+    this.#languagesOf.ended(
+      instance.repository,
+      instance.role,
+      instance.workspace,
     );
     // A stopped ui part's Worker ends: its port is not one to start on again.
     if (connection.kind === "uiPart") this.#forgetUiPart(connection);
@@ -1167,9 +1189,7 @@ export class Broker {
         `${member} needs "${capability}", which ${who} does not declare`,
       );
     }
-    const approved = caller.extension.bundled
-      ? effectiveCapabilities(caller.role, part)
-      : (caller.extension.approved?.[caller.role] ?? []);
+    const approved = caller.extension.approved?.[caller.role] ?? [];
     if (!approved.includes(capability)) {
       return denied(
         `${member} needs "${capability}", which was not approved for ${who} ${manifest.version}`,
@@ -1409,10 +1429,7 @@ export class Broker {
     // Typing is no reason to ask the person's approval: a part not approved yet completes nothing.
     const candidate = this.#extension(repository);
     const part = candidate.manifest.command?.part;
-    if (
-      part === undefined ||
-      (!candidate.bundled && candidate.approved?.[part] === undefined)
-    ) {
+    if (part === undefined || candidate.approved?.[part] === undefined) {
       return { candidates: [] };
     }
     const { role } = await this.#commandPart(workspace, repository);
@@ -1451,7 +1468,6 @@ export class Broker {
       title: manifest.title,
       version: manifest.version,
       tag: extension.tag,
-      bundled: extension.bundled,
       page:
         manifest.page === undefined
           ? null
@@ -1461,9 +1477,7 @@ export class Broker {
         return {
           role,
           capabilities: effectiveCapabilities(role, part),
-          approved: extension.bundled
-            ? effectiveCapabilities(role, part)
-            : (extension.approved?.[role] ?? null),
+          approved: extension.approved?.[role] ?? null,
           node: part.node ?? null,
           instances: [...this.#instances.values()]
             .filter(

@@ -6,9 +6,10 @@
  * - `window/showMessage` is a message, an error's in the error colour.
  * - `window/showMessageRequest` is DevHub's quick pick: its actions as rows.
  * - `window/showDocument`: a file opens in the current window at the
- *   selection's start, a container file as one (CW6); a URI for the
- *   browser is refused, said (the browser has no port from the Editor page
- *   yet).
+ *   selection's start, a container file as one (CW6); any other URI opens
+ *   as a link clicked in this Workspace does (main's `openLink`: a web page
+ *   in its own browser, another scheme by the system). Copilot's sign-in
+ *   page comes this way. A failure is said, and the server told `false`.
  * - `workspace/applyEdit` goes to the edit applier (`workspaceEdit.ts`,
  *   LS6); a refusal is said, with the server's label for the edit.
  * - `:lsp log {name}` is a list buffer in a split below the current window,
@@ -39,6 +40,8 @@ export interface ServersTarget {
   focus(): void;
   /** The edit applier on the page's own path: the failure in words, or `undefined`. */
   applyEdit(edit: WorkspaceEdit): Promise<string | undefined>;
+  /** A link opened as one clicked in this Workspace (main's `openLink`). */
+  openLink(url: string): Promise<void>;
 }
 
 export function pageServerPorts(target: ServersTarget): PageServerPorts {
@@ -64,11 +67,16 @@ export function pageServerPorts(target: ServersTarget): PageServerPorts {
     },
     showDocument: ({ server, target: shown, selection, takeFocus }) => {
       if (shown.kind === "external") {
-        target.say(
-          `${server} asked to open ${shown.uri}, which the Editor cannot open`,
-          true,
+        return target.openLink(shown.uri).then(
+          () => true,
+          (failure: unknown) => {
+            target.say(
+              `${server} asked to open ${shown.uri}: ${failure instanceof Error ? failure.message : String(failure)}`,
+              true,
+            );
+            return false;
+          },
         );
-        return Promise.resolve(false);
       }
       const step = openPath(target.session, {
         path: shown.file.path,

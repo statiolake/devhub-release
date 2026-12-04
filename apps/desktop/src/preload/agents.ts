@@ -14,6 +14,7 @@ import {
 	type OrchestratorFocusHalfWire,
 	type OrchestratorModeWire,
 	type OrchestratorViewWire,
+	type PictureUpload,
 	type RichClipboardWire,
 	type SlideImagesRequestWire,
 	type SlidesPdfRequestWire,
@@ -52,12 +53,18 @@ const api: AgentsBridge = {
 		on<void>(CHANNELS.closeLightbox, () => {
 			listener();
 		}),
-	answerEscalation: (id: number, markdown: string, choice?: string) =>
+	answerEscalation: (
+		id: number,
+		markdown: string,
+		choice?: string,
+		pictures?: readonly PictureUpload[],
+	) =>
 		ipcRenderer.invoke(
 			CHANNELS.answerEscalation,
 			id,
 			markdown,
 			choice,
+			pictures,
 		) as Promise<void>,
 	setEscalationDrafts: (ids: readonly number[]) =>
 		ipcRenderer.invoke(CHANNELS.setEscalationDrafts, ids) as Promise<void>,
@@ -81,11 +88,16 @@ const api: AgentsBridge = {
 		) as Promise<void>,
 	sendOrchestratorRequest: (text: string) =>
 		ipcRenderer.invoke(CHANNELS.sendOrchestratorRequest, text) as Promise<void>,
-	sendOrchestratorInstruction: (task: number, text: string) =>
+	sendOrchestratorInstruction: (
+		task: number,
+		text: string,
+		pictures?: readonly PictureUpload[],
+	) =>
 		ipcRenderer.invoke(
 			CHANNELS.sendOrchestratorInstruction,
 			task,
 			text,
+			pictures,
 		) as Promise<void>,
 	onOpenOrchestratorRequest: (listener) =>
 		on<void>(CHANNELS.openOrchestratorRequest, () => {

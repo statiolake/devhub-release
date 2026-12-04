@@ -67,6 +67,8 @@ export type Capability =
   | "clipboard.write"
   | "browser.open"
   | "links"
+  | "settings.read"
+  | "settings.write"
   | "workspaces"
   | "workspaces.attach"
   | "agents.send"
@@ -157,10 +159,17 @@ export interface ActiveEditor {
   readonly mode: "normal" | "insert" | "visual" | "replace" | "cmdline";
 }
 
-/** What the theme is, and the colour (a CSS colour) of each role. */
+/**
+ * What the theme is, the colour (a CSS colour) of each role, and the
+ * Editor's font: DevHub's monospace family (a CSS `font-family` list) and
+ * size in CSS pixels, `[appearance] terminal_font_family` and
+ * `terminal_font_size`, what a `codeView` draws in. `ui.onDidChangeTheme`
+ * tells a change of any of them.
+ */
 export interface Theme {
   readonly kind: "light" | "dark";
   readonly roles: Readonly<Record<Role, string>>;
+  readonly font: { readonly family: string; readonly size: number };
 }
 
 /** A JSON value: what crosses between parts and what storage keeps. */
@@ -451,6 +460,62 @@ export interface Languages {
     methods: readonly string[],
     hooks: LanguageMiddleware,
   ): Disposable;
+  /**
+   * What the server's item in the Editor's status bar says beside its name
+   * (`copilot: Not signed in`), until it is set again or the part ends;
+   * `undefined` clears it. `serving: false` withholds the server while the
+   * status holds: DevHub asks it for no feature, as if it provided none
+   * (a sign-in it lacks), rather than have each key fail.
+   */
+  setStatus(server: string, status: ServerStatus | undefined): void;
+  /**
+   * Resolve how the server starts, each time it starts (decision 23): `fn`
+   * is given the launch DevHub would use (its declared command, or the
+   * mason package's bin DevHub delivered, after the Workspace's settings,
+   * such as `ruff.path`) and returns the one to use instead, or nothing
+   * to keep it: a Python extension choosing the Workspace's `.venv/bin/ruff`
+   * when there is one. It runs where the server runs, so paths are the
+   * place's. A hook that throws fails the server, saying so. A machine or
+   * toolchain part's only (a ui part's server is DevHub's). DevHub starts
+   * the part before each start of its server, so a hook `activate`
+   * registers is asked even for the first one.
+   */
+  resolveLaunch(
+    server: string,
+    fn: (
+      launch: ServerLaunch,
+    ) => ServerLaunchOverride | void | Promise<ServerLaunchOverride | void>,
+  ): Disposable;
+}
+
+/** How a server would start. */
+export interface ServerLaunch {
+  /** The argv: the program, then its arguments. */
+  readonly command: readonly string[];
+  /** Set on top of the host's environment. */
+  readonly env: { readonly [name: string]: string };
+  /** The root it serves, as its place names it. */
+  readonly root: string;
+  /** The Workspace's settings and the server's own, as it is answered from them. */
+  readonly settings: { readonly [key: string]: Json };
+}
+
+/** What `resolveLaunch` changes: the argv, the environment (added to), or both. */
+export interface ServerLaunchOverride {
+  readonly command?: readonly string[];
+  readonly env?: { readonly [name: string]: string };
+}
+
+/** A part's word on its own server (`Languages.setStatus`). */
+export interface ServerStatus {
+  /** One short line: `Not signed in`. */
+  readonly text: string;
+  /** How it reads, in the theme's colour of that role (default `"info"`). */
+  readonly tone?: "info" | "warning" | "error";
+  /** More, for the item's tooltip. */
+  readonly detail?: string;
+  /** `false`: ask the server for no feature while this holds (default `true`). */
+  readonly serving?: boolean;
 }
 
 export interface LanguageMiddleware {
@@ -475,9 +540,36 @@ export interface Workspace {
   readonly editor: Editor;
   /** The extension's storage for this Workspace (its folder and machine), kept on this Mac. */
   readonly storage: Storage;
+  /** The Workspace's settings: the person's `editor-settings.toml` under `.vscode/settings.json` under `.devhub/settings.toml` (decisions 23, 24). */
+  readonly settings: WorkspaceSettings;
   readonly terminal: Terminal;
   /** Attaches a container as the Workspace's toolchain (`docs/container-workspaces.md`). `workspaces.attach`. */
   attachContainer(ref: ContainerRef, folder?: string): Promise<void>;
+}
+
+/**
+ * A Workspace's settings (decisions 23 and 24): the person's
+ * `editor-settings.toml` (beside DevHub's `settings.toml`), the Workspace's
+ * `.vscode/settings.json` (JSON with comments) and its
+ * `.devhub/settings.toml`, read as one tree in that order, the later
+ * winning. A top-level dotted key and a nested one are the same setting
+ * (`"python.analysis.typeCheckingMode"`). What its language servers are
+ * answered from, over a part's own defaults for its server.
+ */
+export interface WorkspaceSettings {
+  /** A setting or a section (`"python.analysis"`), or all of them; `undefined` where there is none. `settings.read`. */
+  get<T extends Json = Json>(section?: string): Promise<T | undefined>;
+  /**
+   * Write a setting to `.devhub/settings.toml` (edited in place; never
+   * `.vscode/settings.json` nor `editor-settings.toml`); `undefined`
+   * removes it, and `null` is refused (TOML has none). The Workspace's
+   * servers and every `onDidChange` hear it. `settings.write`.
+   */
+  set(key: string, value: Json | undefined): Promise<void>;
+  /** The settings changed (DevHub wrote them, `editor-settings.toml` was edited, or a read found them changed): the whole tree. `settings.read`. */
+  onDidChange(
+    fn: (settings: { readonly [key: string]: Json }) => void,
+  ): Disposable;
 }
 
 export interface Terminal {
@@ -500,7 +592,7 @@ export interface DocumentInfo {
 }
 
 export interface Editor {
-  /** Opens `file`; `reveal` also shows the Editor tab beside the same Agent. `editor.write`. */
+  /** Opens `file`; `reveal` also shows the Workspace's Editor page (beside its Agent, or in the Workspace's own view). `editor.write`. */
   open(
     file: string,
     options?: {

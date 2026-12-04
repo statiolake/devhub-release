@@ -23,7 +23,6 @@ import { clockTime, GITHUB_CARD_LINGER_MS } from "./OrchestratorGitHub";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { popupOpen } from "../popups";
-import { resetTime } from "../resetTime";
 
 const openLink = vi.fn(() => Promise.resolve());
 window.devhub = {
@@ -103,7 +102,21 @@ describe("the GitHub pill", () => {
     [
       {
         state: "active",
-        rateLimit: { remaining: 40, limit: 5000, resetAt: NEXT },
+        apis: {
+          rest: { rates: [] },
+          graphql: {
+            rates: [
+              {
+                resource: "graphql",
+                limit: 5000,
+                remaining: 40,
+                used: 4960,
+                resetAt: Date.now() + 3_600_000,
+                readAt: Date.now(),
+              },
+            ],
+          },
+        },
       } as const,
       "backing_off",
     ],
@@ -117,40 +130,145 @@ describe("the GitHub pill", () => {
     expect(screen.queryByText(/polling/u)).toBeNull();
   });
 
-  it("shows what GitHub's headers say of each resource, with its reset, and a secondary limit's wait", () => {
+  it("shows REST and GraphQL apart: each poll, each rate limit with its reset, REST's backoff", () => {
+    const now = Date.now();
+    const reset = now + 3_600_000;
     mount({
       github: {
         state: "active",
         lastAt: LAST,
         nextAt: NEXT,
-        rateLimit: { remaining: 4321, limit: 5000, resetAt: NEXT },
-        headerRates: {
-          resources: [
-            {
-              resource: "core",
-              limit: 5000,
-              remaining: 4990,
-              used: 10,
-              resetAt: NEXT,
+        restPoll: { at: LAST + 1_000, outcome: "ok" },
+        apis: {
+          rest: {
+            lastOkAt: now,
+            rates: [
+              {
+                resource: "core",
+                limit: 5000,
+                remaining: 4990,
+                used: 10,
+                resetAt: reset,
+                readAt: now,
+              },
+            ],
+          },
+          graphql: {
+            lastOkAt: now,
+            rates: [
+              {
+                resource: "graphql",
+                limit: 5000,
+                remaining: 4321,
+                used: 679,
+                resetAt: reset,
+                readAt: now,
+              },
+            ],
+          },
+        },
+      },
+    });
+    const box = card();
+    expect(box).toHaveTextContent(`Last poll (GraphQL)${clockTime(LAST)}: ok`);
+    expect(box).toHaveTextContent(
+      `Last poll (REST)${clockTime(LAST + 1_000)}: ok`,
+    );
+    expect(box).toHaveTextContent(
+      `Rate limit (GraphQL graphql)${(4321).toLocaleString()} / ${(5000).toLocaleString()} left, 679 used, resets ${clockTime(reset)}`,
+    );
+    expect(box).toHaveTextContent(
+      `Rate limit (REST core)${(4990).toLocaleString()} / ${(5000).toLocaleString()} left, 10 used`,
+    );
+    expect(box).not.toHaveTextContent("Last failure");
+  });
+
+  it("never claims budget once the requests after the reading failed for a rate limit", () => {
+    const now = Date.now();
+    const reading = {
+      resource: "graphql",
+      limit: 5000,
+      remaining: 4321,
+      used: 679,
+      resetAt: now + 3_600_000,
+      readAt: now - 120_000,
+    };
+    mount({
+      github: {
+        state: "active",
+        lastAt: now - 60_000,
+        lastOutcome: "failed",
+        problem: "searching: GitHub answered 403: secondary rate limit.",
+        restPoll: {
+          at: now - 30_000,
+          outcome: "failed",
+          problem: "REST change detection: GitHub's secondary rate limit",
+        },
+        apis: {
+          rest: {
+            lastOkAt: now - 200_000,
+            lastFailure: {
+              at: now - 30_000,
+              reason: "GitHub's secondary rate limit: waiting 60 s",
+              rateLimited: true,
             },
-            {
-              resource: "graphql",
-              limit: 5000,
-              remaining: 4321,
-              used: 679,
-              resetAt: NEXT,
+            rates: [],
+            backoffUntil: now + 30_000,
+            backoffWhy: "GitHub's secondary rate limit: waiting 60 s",
+          },
+          graphql: {
+            lastOkAt: now - 120_000,
+            lastFailure: {
+              at: now - 60_000,
+              reason: "GitHub answered 403: secondary rate limit.",
+              rateLimited: true,
             },
-          ],
-          retryAfterUntil: NEXT,
+            rates: [reading],
+          },
         },
       },
     });
     const box = card();
     expect(box).toHaveTextContent(
-      `Headers: graphql${(4321).toLocaleString()} / ${(5000).toLocaleString()} left, 679 used, resets ${resetTime(NEXT, Date.now())}`,
+      `Last failure (GraphQL)${clockTime(now - 60_000)}: GitHub answered 403: secondary rate limit.`,
     );
-    expect(box).toHaveTextContent("Headers: core");
-    expect(box).toHaveTextContent("Retry after");
+    expect(box).toHaveTextContent(
+      `Rate limit (GraphQL graphql)none to claim: refused at ${clockTime(now - 60_000)}`,
+    );
+    expect(box).toHaveTextContent(
+      `Last poll (REST)${clockTime(now - 30_000)}: failed: REST change detection`,
+    );
+    expect(box).toHaveTextContent(
+      `Rate limit (REST)none to claim: GitHub's secondary rate limit: waiting 60 s: waiting until ${clockTime(now + 30_000)}`,
+    );
+  });
+
+  it("says a reading past its reset is stale", () => {
+    const now = Date.now();
+    mount({
+      github: {
+        state: "active",
+        apis: {
+          rest: {
+            lastOkAt: now - 7_200_000,
+            rates: [
+              {
+                resource: "core",
+                limit: 5000,
+                remaining: 0,
+                used: 5000,
+                resetAt: now - 3_600_000,
+                readAt: now - 7_200_000,
+              },
+            ],
+          },
+          graphql: { rates: [] },
+        },
+      },
+    });
+    expect(card()).toHaveTextContent(
+      `Rate limit (REST core)stale: reset at ${clockTime(now - 3_600_000)} went by, not read since`,
+    );
   });
 
   it("shows, on hover, the boards as links, the state, the polls and the rate limit", () => {
@@ -159,7 +277,6 @@ describe("the GitHub pill", () => {
         state: "active",
         lastAt: LAST,
         nextAt: NEXT,
-        rateLimit: { remaining: 4321, limit: 5000, resetAt: NEXT },
         boards: [{ ref: "acme/7", title: "Roadmap" }, { ref: "me/2" }],
       },
     });
@@ -178,18 +295,17 @@ describe("the GitHub pill", () => {
       "https://github.com/orgs/acme/projects/7",
     );
     expect(within(box).getByRole("link", { name: "me/2" })).toBeVisible();
-    expect(box).toHaveTextContent(`Last poll${clockTime(LAST)}: ok`);
+    expect(box).toHaveTextContent(`Last poll (GraphQL)${clockTime(LAST)}: ok`);
     expect(box).toHaveTextContent(`Next poll${clockTime(NEXT)}`);
-    expect(box).toHaveTextContent(
-      `Rate limit${(4321).toLocaleString()} / ${(5000).toLocaleString()} left`,
-    );
   });
 
   it("says when the last request was sent and how it went, and never a next poll before it", () => {
     mount({
       github: { state: "active", lastAt: LAST, lastOutcome: "in_flight" },
     });
-    expect(card()).toHaveTextContent(`Last poll${clockTime(LAST)}: in flight`);
+    expect(card()).toHaveTextContent(
+      `Last poll (GraphQL)${clockTime(LAST)}: in flight`,
+    );
     expect(card()).toHaveTextContent("Next pollright after this one");
     cleanup();
     mount({
@@ -213,7 +329,7 @@ describe("the GitHub pill", () => {
       },
     });
     expect(card()).toHaveTextContent(
-      `Last poll${clockTime(LAST)}: failed, see Last error`,
+      `Last poll (GraphQL)${clockTime(LAST)}: failed, see Last error`,
     );
   });
 

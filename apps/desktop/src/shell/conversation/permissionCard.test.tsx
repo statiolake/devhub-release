@@ -9,10 +9,20 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { requestId, type JsonValue } from "../../model/conversation";
+import {
+  requestId,
+  type ConversationEvent,
+  type JsonValue,
+} from "../../model/conversation";
 import { draw, installResizeObserver } from "./surfaceTestKit";
-import { ALLOW_DENY, opened, transcriptOf } from "./transcriptFixtures";
+import {
+  ALLOW_DENY,
+  opened,
+  toolRequest,
+  transcriptOf,
+} from "./transcriptFixtures";
 import { knownToolRequest } from "./toolRequest";
+import { SEND_KEY } from "./messageKeys";
 
 beforeAll(installResizeObserver);
 
@@ -115,6 +125,61 @@ describe("a known tool's request", () => {
   });
 });
 
+describe("a file tool's request", () => {
+  const rows = () =>
+    [...card().querySelectorAll(".conversation-diff-line")].map((row) => [
+      row.getAttribute("data-line"),
+      row.querySelector(".conversation-diff-text")?.textContent,
+    ]);
+
+  it("draws an Edit as the lines it changes, with their context, not as JSON", () => {
+    draw(
+      asking("Edit", {
+        file_path: "/w/calc.py",
+        old_string: "def add(",
+        new_string: "def mul(a, b):\n    return a * b\n\ndef add(",
+      }),
+    );
+    expect(card().querySelector(".conversation-json")).toBeNull();
+    expect(card().querySelector(".conversation-diff-path")).toHaveTextContent(
+      "calc.py",
+    );
+    expect(rows()).toEqual([
+      ["add", "+def mul(a, b):"],
+      ["add", "+    return a * b"],
+      ["add", "+"],
+      ["context", " def add("],
+    ]);
+  });
+
+  it("draws a Write as its content, a final line end starting no line", () => {
+    draw(asking("Write", { file_path: "/w/t.py", content: "a\nb\n" }));
+    expect(rows()).toEqual([
+      ["add", "+a"],
+      ["add", "+b"],
+    ]);
+  });
+
+  it("draws each of a MultiEdit's changes", () => {
+    draw(
+      asking("MultiEdit", {
+        file_path: "/w/y.ts",
+        edits: [
+          { old_string: "one", new_string: "1" },
+          { old_string: "two", new_string: "2" },
+        ],
+      }),
+    );
+    expect(rows().map(([, text]) => text)).toEqual([
+      "-one",
+      "+1",
+      "",
+      "-two",
+      "+2",
+    ]);
+  });
+});
+
 describe("an unknown tool's request", () => {
   it("shows its title and its input as JSON", () => {
     draw(asking("mcp__db__query", { sql: "select 1" }, "db · query: select 1"));
@@ -156,6 +221,75 @@ describe("the answers", () => {
         kind: "choice",
         choiceId: "always",
         text: undefined,
+      }),
+    );
+  });
+});
+
+describe("the keyboard after an answer", () => {
+  const closed = (id: string): ConversationEvent => ({
+    type: "request-closed",
+    request: requestId(id),
+  });
+  const cardOf = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-request-id="${id}"]`);
+
+  it("goes to the next card waiting, so 1 answers it too", async () => {
+    const one = opened(toolRequest("p1", undefined));
+    const two = opened(toolRequest("p2", undefined));
+    const { actions, redraw } = draw(transcriptOf([one, two]));
+    cardOf("p1")?.focus();
+    redraw(transcriptOf([one, two, closed("p1")]));
+    expect(document.activeElement).toBe(cardOf("p2"));
+    fireEvent.keyDown(document.activeElement!, { key: "1" });
+    await waitFor(() =>
+      expect(actions.answer).toHaveBeenCalledWith("p2", {
+        kind: "choice",
+        choiceId: "allow-once",
+        text: undefined,
+      }),
+    );
+  });
+
+  it("goes to the next card drawn when none was waiting, unless it was put elsewhere", () => {
+    const one = opened(toolRequest("p1", undefined));
+    const { redraw } = draw(transcriptOf([one]));
+    cardOf("p1")?.focus();
+    redraw(transcriptOf([one, closed("p1")]));
+    const two = opened(toolRequest("p2", undefined));
+    redraw(transcriptOf([one, closed("p1"), two]));
+    expect(document.activeElement).toBe(cardOf("p2"));
+
+    cardOf("p2")?.focus();
+    redraw(transcriptOf([one, closed("p1"), two, closed("p2")]));
+    screen.getByRole("textbox", { name: /message/iu }).focus();
+    const three = opened(toolRequest("p3", undefined));
+    redraw(transcriptOf([one, closed("p1"), two, closed("p2"), three]));
+    expect(document.activeElement).not.toBe(cardOf("p3"));
+  });
+
+  it("is not taken by a card when no card had it", () => {
+    const { redraw } = draw(transcriptOf([]));
+    redraw(transcriptOf([opened(toolRequest("p1", undefined))]));
+    expect(document.activeElement).not.toBe(cardOf("p1"));
+  });
+
+  it("answers a Deny reason with ⌘Return, Return being a new line", async () => {
+    const { actions } = draw(asking("Bash", { command: "ls" }));
+    fireEvent.click(screen.getByRole("button", { name: /Deny/u }));
+    const reason = screen.getByRole("textbox", { name: "Deny" });
+    fireEvent.change(reason, { target: { value: "not now" } });
+    fireEvent.keyDown(reason, { key: "Enter" });
+    expect(actions.answer).not.toHaveBeenCalled();
+    expect(
+      card().querySelector('[aria-keyshortcuts="Meta+Enter"]'),
+    ).toHaveTextContent(SEND_KEY);
+    fireEvent.keyDown(reason, { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(actions.answer).toHaveBeenCalledWith("p1", {
+        kind: "choice",
+        choiceId: "deny",
+        text: "not now",
       }),
     );
   });

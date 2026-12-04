@@ -37,7 +37,7 @@ export function installZoomIndicator(document: Document): () => void {
         position: "fixed",
         top: "0",
         left: "50%",
-        zIndex: "2147483647",
+        zIndex: "var(--z-tooltip)",
         pointerEvents: "none",
         borderRadius: "6px",
         // Lifted off whatever is under it, in either scheme: the terminal's

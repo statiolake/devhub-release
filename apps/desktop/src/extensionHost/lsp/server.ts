@@ -16,14 +16,8 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  existsSync,
-  watch,
-  type FSWatcher,
-} from "node:fs";
-import { delimiter, isAbsolute, join, relative } from "node:path";
+import { accessSync, constants, existsSync } from "node:fs";
+import { delimiter, isAbsolute, join, relative, sep } from "node:path";
 
 import {
   LSP_FEATURE_METHODS,
@@ -36,8 +30,14 @@ import {
   type LspRequestFeature,
   type LspServerConfigWire,
 } from "../../ipc/extensionHost.js";
-import { LSP_UNHOOKED } from "../../ipc/extensionBroker.js";
+import { LSP_UNHOOKED, type LspLaunchWire } from "../../ipc/extensionBroker.js";
+import {
+  mergeSettings,
+  type SettingsTree,
+} from "../../model/workspaceSettings.js";
+import { honouredSettings, settingsProgram } from "./interpreters.js";
 import { RestartBudget } from "../restarts.js";
+import { EXCLUDED, watchRoot } from "./rootWatcher.js";
 import {
   ApplyWorkspaceEditRequest,
   ConfigurationRequest,
@@ -79,13 +79,13 @@ import {
   type CancellationToken,
 } from "./connection.js";
 import {
+  AnswerError,
   answerOf,
-  CLIENT_CAPABILITIES,
+  clientCapabilitiesWithout,
+  disabledFeatures,
   featuresOf,
   featuresOfRegistration,
   triggersOf,
-  legendOf,
-  type SemanticLegend,
   triggersOfRegistration,
   pathToUri,
   requestParams,
@@ -94,6 +94,11 @@ import {
   type Paths,
 } from "./convert.js";
 import type { DocText } from "./docText.js";
+import {
+  SemanticTokenStore,
+  semanticProviderOf,
+  type SemanticProvider,
+} from "./semanticTokens.js";
 
 type Json = unknown;
 
@@ -172,6 +177,14 @@ export interface LanguageServerOptions {
    * that holds one of its documents (LS14, `setFolders`).
    */
   readonly folders?: readonly string[];
+  /**
+   * The settings tree now (decisions 23 and 24: `editor-settings.toml`
+   * under the Workspace's files), over its own `settings`; none when not
+   * given.
+   */
+  readonly workspaceSettings?: () => SettingsTree;
+  /** The Workspace's folder as the server names it: `${workspaceFolder}`; `root` when not given. */
+  readonly folder?: string;
 }
 
 /** What the parts of a server's extension hear, answer and hook of it, by method. */
@@ -189,6 +202,11 @@ export interface PartLink {
   notification(method: string, params: Json): void;
   request(method: string, params: Json): Promise<Json>;
   hook(hook: "send" | "receive", method: string, value: Json): Promise<Json>;
+  /** Its launch, asked of its part before each start (`resolveLaunch`, decision 23): what to start instead, or `null`. */
+  launch(launch: LspLaunchWire): Promise<{
+    readonly command?: readonly string[];
+    readonly env?: { readonly [name: string]: string };
+  } | null>;
 }
 
 /** How long `shutdown` may take before `exit`, and `exit` before a kill. */
@@ -215,17 +233,22 @@ export class LanguageServer {
   #connection: LspConnection | undefined;
   #command: readonly string[];
   #static = new Set<LspFeature>();
+  /** What its `disable` switches off: never provided, so never asked. */
+  readonly #disabled: ReadonlySet<LspFeature>;
   readonly #registered = new Map<string, readonly LspFeature[]>();
   /** Trigger characters, from `initialize` and per registration id. */
   #staticTriggers: LspTriggers = {};
   readonly #registeredTriggers = new Map<string, LspTriggers>();
-  /** The semantic token legend, from `initialize` and per registration id (the last one wins). */
-  #staticLegend: SemanticLegend | undefined;
-  readonly #registeredLegends = new Map<string, SemanticLegend>();
+  /** The semantic tokens provider, from `initialize` and per registration id (the last one wins). */
+  #staticSemantic: SemanticProvider | undefined;
+  readonly #registeredSemantic = new Map<string, SemanticProvider>();
+  /** Each document's last semantic tokens, server's and page's (`semanticTokens.ts`). */
+  readonly #semantic = new SemanticTokenStore((line) => {
+    this.#log(line);
+  });
   readonly #watchers = new Map<string, readonly WatchPattern[]>();
-  #watcher: FSWatcher | undefined;
-  #changedFiles = new Map<string, number>();
-  #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Its subscription to the root's shared watcher (`rootWatcher.ts`). */
+  #watching: { refresh(): void; close(): void } | undefined;
   #stderrTail = "";
   #saveText = false;
   #folders: readonly string[];
@@ -244,6 +267,8 @@ export class LanguageServer {
   #outboxDepth = 0;
   #inbox: Promise<void> = Promise.resolve();
   #inboxDepth = 0;
+  /** Each start and stop: a launch resolved for an earlier one is dropped. */
+  #generation = 0;
 
   constructor(options: LanguageServerOptions) {
     this.#options = options;
@@ -251,6 +276,7 @@ export class LanguageServer {
     this.root = options.root;
     this.#folders = options.folders ?? [options.root];
     this.#command = options.config.command;
+    this.#disabled = disabledFeatures(options.config.disable);
     this.#budget = new RestartBudget();
   }
 
@@ -272,7 +298,7 @@ export class LanguageServer {
     const all = new Set(this.#static);
     for (const features of this.#registered.values())
       for (const feature of features) all.add(feature);
-    return [...all];
+    return [...all].filter((feature) => !this.#disabled.has(feature));
   }
 
   /** Its trigger characters now, by feature: none until it runs. */
@@ -287,6 +313,7 @@ export class LanguageServer {
         LspTriggeredFeature,
         readonly string[],
       ][]) {
+        if (this.#disabled.has(feature)) continue;
         all[feature] = [...new Set([...(all[feature] ?? []), ...list])];
       }
     }
@@ -306,28 +333,110 @@ export class LanguageServer {
     };
   }
 
+  /**
+   * Start it: the command its settings choose (`interpreters.ts`), then, for
+   * a part's server, the launch its part resolves (decision 23: the part
+   * is started first, so a `resolveLaunch` it registers in `activate` is
+   * asked), then run.
+   */
   start(): void {
     this.#stopping = undefined;
     this.#setState("starting", undefined);
-    const resolved = resolveProgram(
-      this.config.command[0] ?? "",
-      this.#options.env,
+    const generation = ++this.#generation;
+    if (this.config.unavailable !== undefined) {
+      this.#fail(`${this.name}: ${this.config.unavailable}`);
+      return;
+    }
+    const settings = this.#settings();
+    const chosen = settingsProgram(this.config.command, settings, this.#folder);
+    if (chosen.kind === "failed") {
+      this.#fail(`${this.name}: ${chosen.message}`);
+      return;
+    }
+    let command = this.config.command;
+    if (chosen.kind === "program") {
+      command = [chosen.path, ...command.slice(1)];
+      this.#log(`${chosen.path} is run, as the Workspace's ${chosen.why} says`);
+    }
+    const env = { ...(this.config.env ?? {}) };
+    const link = this.#options.link;
+    if (link === undefined) {
+      this.#run(command, env);
+      return;
+    }
+    link
+      .launch({ command, env, root: this.root, settings: this.#settings() })
+      .then(
+        (answer) => {
+          if (generation !== this.#generation || this.#stopping !== undefined)
+            return;
+          if (answer !== null && answer.command !== undefined)
+            this.#log(
+              `${answer.command.join(" ")} is run, as its extension's part resolved`,
+            );
+          this.#run(answer?.command ?? command, {
+            ...env,
+            ...(answer?.env ?? {}),
+          });
+        },
+        (failure: unknown) => {
+          if (generation !== this.#generation || this.#stopping !== undefined)
+            return;
+          this.#fail(
+            `${this.name}: its extension's part did not resolve its launch: ${text(failure)}`,
+          );
+        },
+      );
+  }
+
+  /**
+   * What it is answered from (decision 24): its own defaults (a part's
+   * `servers[].settings`) under the settings tree as given
+   * (`editor-settings.toml` < `.vscode/settings.json` <
+   * `.devhub/settings.toml`), with what DevHub honours of them.
+   */
+  #settings(): SettingsTree {
+    return honouredSettings(
+      mergeSettings(
+        this.config.settings,
+        this.#options.workspaceSettings?.() ?? {},
+      ),
+      this.#folder,
     );
+  }
+
+  get #folder(): string {
+    return this.#options.folder ?? this.root;
+  }
+
+  /** The Workspace's settings changed: a running server is told. */
+  settingsChanged(): void {
+    if (this.#state !== "running") return;
+    this.#notify(DidChangeConfigurationNotification.method, {
+      settings: this.#settings(),
+    });
+  }
+
+  #run(
+    command: readonly string[],
+    env: { readonly [name: string]: string },
+  ): void {
+    const resolved = resolveProgram(command[0] ?? "", this.#options.env);
     if (resolved.kind === "missing") {
       this.#fail(
-        `${this.name}: ${this.config.command[0] ?? ""} was not found on PATH (searched ${resolved.searched.length === 0 ? "nothing: PATH is empty" : resolved.searched.join(", ")})`,
+        `${this.name}: ${command[0] ?? ""} was not found on PATH (searched ${resolved.searched.length === 0 ? "nothing: PATH is empty" : resolved.searched.join(", ")})`,
       );
       return;
     }
-    this.#command = [resolved.path, ...this.config.command.slice(1)];
+    this.#command = [resolved.path, ...command.slice(1)];
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(resolved.path, this.config.command.slice(1), {
+      child = spawn(resolved.path, command.slice(1), {
         cwd: existsSync(this.root) ? this.root : undefined,
         env:
-          this.config.env === undefined
+          Object.keys(env).length === 0
             ? this.#options.env
-            : { ...this.#options.env, ...this.config.env },
+            : { ...this.#options.env, ...env },
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (failure: unknown) {
@@ -444,6 +553,7 @@ export class LanguageServer {
 
   close(doc: ServedDoc): void {
     if (!this.docs.delete(doc)) return;
+    this.#semantic.forget(doc.uri);
     if (this.#state === "running")
       this.#notify(DidCloseTextDocumentNotification.method, {
         textDocument: { uri: doc.uri },
@@ -466,11 +576,30 @@ export class LanguageServer {
         LSPErrorCodes.RequestFailed,
         `${this.name} is ${this.#state}${this.#message === undefined ? "" : `: ${this.#message}`}`,
       );
+    if (this.#disabled.has(feature))
+      throw new ResponseError(
+        LSPErrorCodes.RequestFailed,
+        `${this.name}: ${feature} is switched off in its settings (disable)`,
+      );
+    if (feature === "semanticTokens") {
+      const provider = this.#semanticProvider();
+      if (provider === undefined)
+        throw new AnswerError(`${this.name} gave no semantic token legend`);
+      const previous = isObject(at) ? at["previousResultId"] : undefined;
+      return (await this.#semantic.full(
+        doc.uri,
+        typeof previous === "string" ? previous : undefined,
+        provider,
+        (method, params) => this.#ask(connection, method, params, token, true),
+        () => token.isCancellationRequested,
+      )) as unknown as JsonValue;
+    }
     const params = requestParams(
       feature,
       doc.uri,
       at,
       this.diagnostics.get(doc.path) ?? [],
+      doc.version,
     );
     const result = await this.#ask(
       connection,
@@ -486,13 +615,21 @@ export class LanguageServer {
       (range) => doc.text.textIn(range),
       (pos) => doc.text.wordAt(pos),
       at,
-      [...this.#registeredLegends.values()].at(-1) ?? this.#staticLegend,
+      this.#semanticProvider()?.legend,
     ) as JsonValue;
+  }
+
+  /** Its semantic tokens provider: the last registration's, else `initialize`'s. */
+  #semanticProvider(): SemanticProvider | undefined {
+    return (
+      [...this.#registeredSemantic.values()].at(-1) ?? this.#staticSemantic
+    );
   }
 
   /** Stop it (`shutdown`, `exit`, a kill if it lingers); its exit is not a death. */
   stop(): Promise<void> {
     if (this.#stopping !== undefined) return this.#stopping;
+    this.#generation++;
     const child = this.#process;
     const connection = this.#connection;
     this.#unwatch();
@@ -532,6 +669,7 @@ export class LanguageServer {
   /** The host is ending: kill it now, waiting for nothing. */
   kill(): void {
     this.#stopping ??= Promise.resolve();
+    this.#generation++;
     this.#unwatch();
     this.#process?.kill("SIGTERM");
   }
@@ -644,6 +782,18 @@ export class LanguageServer {
   }
 
   /**
+   * DevHub's own news of it to its parts (CP1, `LSP_INLINE_EVENTS`): heard
+   * by the parts of its extension that listen for `method`, never sent to
+   * the server. Whether anyone heard it.
+   */
+  tellParts(method: string, params: Json): boolean {
+    const link = this.#options.link;
+    if (!(link?.hooks()?.notifications.has(method) ?? false)) return false;
+    link!.notification(method, params);
+    return true;
+  }
+
+  /**
    * A notification from it: to DevHub's `listener` and the parts that hear
    * it, through their `receive` hooks, in order. Whether anyone heard it.
    */
@@ -688,6 +838,21 @@ export class LanguageServer {
       this.#options.events.provides(this);
   }
 
+  /**
+   * `initializationOptions`: the settings section the server takes there
+   * (`initOptionsSection`, decision 23), its own defaults under the tree,
+   * all under its own `initOptions`.
+   */
+  #initOptions(): SettingsTree {
+    const name = this.config.initOptionsSection;
+    if (name === undefined) return this.config.initOptions;
+    const from = section(this.#settings(), name);
+    return mergeSettings(
+      isObject(from) ? (from as SettingsTree) : {},
+      this.config.initOptions,
+    );
+  }
+
   #fail(message: string): void {
     this.#log(message);
     this.#setState("failed", message);
@@ -699,6 +864,7 @@ export class LanguageServer {
 
   async #initialize(connection: LspConnection): Promise<void> {
     const rootUri = pathToUri(this.root);
+    const initOptions = this.#initOptions();
     let result: Json;
     try {
       const params: InitializeParams = {
@@ -707,10 +873,10 @@ export class LanguageServer {
         rootPath: this.root,
         rootUri,
         workspaceFolders: this.#folders.map(folderOf),
-        capabilities: CLIENT_CAPABILITIES,
-        ...(Object.keys(this.config.initOptions).length === 0
+        capabilities: clientCapabilitiesWithout(this.config.disable),
+        ...(Object.keys(initOptions).length === 0
           ? {}
-          : { initializationOptions: this.config.initOptions }),
+          : { initializationOptions: initOptions }),
         trace: "off",
       };
       result = await connection.request(InitializeRequest.method, params);
@@ -735,8 +901,8 @@ export class LanguageServer {
     }
     this.#static = featuresOf(capabilities);
     this.#staticTriggers = triggersOf(capabilities);
-    this.#staticLegend = isObject(capabilities)
-      ? legendOf(capabilities["semanticTokensProvider"])
+    this.#staticSemantic = isObject(capabilities)
+      ? semanticProviderOf(capabilities["semanticTokensProvider"])
       : undefined;
     const sync = isObject(capabilities)
       ? capabilities["textDocumentSync"]
@@ -761,10 +927,9 @@ export class LanguageServer {
     this.#folderChanges = changes === true || typeof changes === "string";
     this.#saveText = isObject(save) && save["includeText"] === true;
     void connection.notify(InitializedNotification.method, {});
-    if (Object.keys(this.config.settings).length > 0)
-      this.#notify(DidChangeConfigurationNotification.method, {
-        settings: this.config.settings,
-      });
+    const settings = this.#settings();
+    if (Object.keys(settings).length > 0)
+      this.#notify(DidChangeConfigurationNotification.method, { settings });
     this.#setState("running", undefined);
     for (const doc of this.docs) this.#didOpen(doc);
   }
@@ -791,7 +956,8 @@ export class LanguageServer {
     this.#connection = undefined;
     this.#registered.clear();
     this.#registeredTriggers.clear();
-    this.#registeredLegends.clear();
+    this.#registeredSemantic.clear();
+    this.#semantic.clear();
     this.#unwatch();
     this.#log(`${how}`);
     // Its diagnostics went with it.
@@ -907,9 +1073,10 @@ export class LanguageServer {
         isObject(params) && Array.isArray(params["items"])
           ? params["items"]
           : [];
+      const settings = this.#settings();
       return items.map((item) =>
         section(
-          this.config.settings,
+          settings,
           isObject(item) && typeof item["section"] === "string"
             ? item["section"]
             : undefined,
@@ -951,8 +1118,8 @@ export class LanguageServer {
         if (Object.keys(triggers).length > 0)
           this.#registeredTriggers.set(one["id"], triggers);
         if (one["method"] === SemanticTokensRegistrationType.method) {
-          const legend = legendOf(one["registerOptions"]);
-          if (legend) this.#registeredLegends.set(one["id"], legend);
+          const provider = semanticProviderOf(one["registerOptions"]);
+          if (provider) this.#registeredSemantic.set(one["id"], provider);
         }
       }
       events.provides(this);
@@ -967,7 +1134,7 @@ export class LanguageServer {
         if (!isObject(one) || typeof one["id"] !== "string") continue;
         this.#registered.delete(one["id"]);
         this.#registeredTriggers.delete(one["id"]);
-        this.#registeredLegends.delete(one["id"]);
+        this.#registeredSemantic.delete(one["id"]);
         if (this.#watchers.delete(one["id"]) && this.#watchers.size === 0)
           this.#unwatch();
       }
@@ -987,9 +1154,11 @@ export class LanguageServer {
   // ---- file watching --------------------------------------------------------
 
   /**
-   * `workspace/didChangeWatchedFiles`: `fs.watch` of its root where the host
-   * runs (in a container, the bind mount's view, so a machine change is seen
-   * through it), the changes matched against its globs and sent in batches.
+   * `workspace/didChangeWatchedFiles`: the root's watcher where the host runs
+   * (in a container, the bind mount's view, so a machine change is seen
+   * through it), shared with the root's other servers and leaving out heavy
+   * directories its patterns do not name (`rootWatcher.ts`); the changes its
+   * globs match are sent in batches.
    */
   #watch(id: string, options: Json): void {
     const watchers =
@@ -1002,7 +1171,7 @@ export class LanguageServer {
       const glob = one["globPattern"];
       const kind = typeof one["kind"] === "number" ? one["kind"] : 7;
       if (typeof glob === "string")
-        patterns.push({ base: undefined, regex: globRegex(glob), kind });
+        patterns.push(watchPattern(glob, undefined, kind));
       else if (isObject(glob) && typeof glob["pattern"] === "string") {
         const baseUri = glob["baseUri"];
         const base =
@@ -1011,66 +1180,103 @@ export class LanguageServer {
             : isObject(baseUri) && typeof baseUri["uri"] === "string"
               ? uriToPath(baseUri["uri"])
               : undefined;
-        patterns.push({ base, regex: globRegex(glob["pattern"]), kind });
+        patterns.push(watchPattern(glob["pattern"], base, kind));
       }
     }
     this.#watchers.set(id, patterns);
-    if (this.#watcher !== undefined || !existsSync(this.root)) return;
-    try {
-      this.#watcher = watch(this.root, { recursive: true }, (event, name) => {
-        if (name === null) return;
-        const path = join(this.root, name.toString());
-        const exists = existsSync(path);
-        this.#changedFiles.set(path, exists ? (event === "rename" ? 1 : 2) : 3);
-        this.#flushTimer ??= setTimeout(() => this.#flushWatched(), 100);
-      });
-      this.#watcher.on("error", (error) => {
-        this.#log(`[watch] ${this.root}: ${error.message}`);
-        this.#unwatch();
-      });
-    } catch (failure: unknown) {
-      this.#log(`[watch] ${this.root} cannot be watched: ${text(failure)}`);
+    if (this.#watching !== undefined) {
+      this.#watching.refresh();
+      return;
     }
-  }
-
-  #flushWatched(): void {
-    this.#flushTimer = undefined;
-    const changes: { uri: string; type: number }[] = [];
-    for (const [path, type] of this.#changedFiles) {
-      const bit = type === 1 ? 1 : type === 2 ? 2 : 4;
-      const matched = [...this.#watchers.values()].some((patterns) =>
-        patterns.some((pattern) => {
-          if ((pattern.kind & bit) === 0) return false;
-          const base = pattern.base ?? this.root;
-          const rel = relative(base, path);
-          if (rel.startsWith("..") || isAbsolute(rel))
-            return pattern.regex.test(path);
-          return pattern.regex.test(rel) || pattern.regex.test(path);
-        }),
-      );
-      if (matched) changes.push({ uri: pathToUri(path), type });
-    }
-    this.#changedFiles = new Map();
-    if (changes.length > 0 && this.#state === "running")
-      this.#notify(DidChangeWatchedFilesNotification.method, {
-        changes,
-      });
+    this.#watching = watchRoot(this.root, {
+      matches: (path, bit) =>
+        [...this.#watchers.values()].some((list) =>
+          list.some((pattern) => matchesPattern(pattern, this.root, path, bit)),
+        ),
+      included: () => {
+        const names = new Set<string>();
+        for (const list of this.#watchers.values())
+          for (const pattern of list)
+            for (const name of pattern.named) names.add(name);
+        return names;
+      },
+      changed: (changes) => {
+        if (this.#state !== "running") return;
+        this.#notify(DidChangeWatchedFilesNotification.method, {
+          changes: changes.map((change) => ({
+            uri: pathToUri(change.path),
+            type: change.type,
+          })),
+        });
+      },
+      log: (line) => this.#log(line),
+    });
   }
 
   #unwatch(): void {
-    this.#watcher?.close();
-    this.#watcher = undefined;
-    if (this.#flushTimer !== undefined) clearTimeout(this.#flushTimer);
-    this.#flushTimer = undefined;
-    this.#changedFiles = new Map();
+    this.#watching?.close();
+    this.#watching = undefined;
   }
 }
 
-interface WatchPattern {
+/** A registration's pattern, with what is cheap to test before its regex. */
+function watchPattern(
+  glob: string,
+  base: string | undefined,
+  kind: number,
+): WatchPattern {
+  // The glob's leading segments with no wildcard: a path not under them
+  // (relative to its base) cannot match.
+  const segments = glob.split("/");
+  const literal: string[] = [];
+  for (const segment of segments.slice(0, -1)) {
+    if (/[*?{}[\]]/u.test(segment)) break;
+    literal.push(segment);
+  }
+  // The directories left out by default that it asks for by name.
+  const named = new Set(
+    [...(base?.split(sep) ?? []), ...segments].filter((name) =>
+      EXCLUDED.has(name),
+    ),
+  );
+  return {
+    base,
+    prefix: literal.join("/"),
+    regex: globRegex(glob),
+    kind,
+    named,
+  };
+}
+
+/** Whether a change of `path` of kind `bit` is one `pattern` registered for. */
+export function matchesPattern(
+  pattern: WatchPattern,
+  root: string,
+  path: string,
+  bit: number,
+): boolean {
+  if ((pattern.kind & bit) === 0) return false;
+  const base = pattern.base ?? root;
+  const rel = relative(base, path);
+  if (rel.startsWith("..") || isAbsolute(rel)) return pattern.regex.test(path);
+  if (
+    pattern.prefix !== "" &&
+    rel !== pattern.prefix &&
+    !rel.startsWith(`${pattern.prefix}/`)
+  )
+    return pattern.regex.test(path);
+  return pattern.regex.test(rel) || pattern.regex.test(path);
+}
+
+export interface WatchPattern {
   readonly base: string | undefined;
+  /** The glob's leading literal directories, `/`-joined; `""`: none. */
+  readonly prefix: string;
   readonly regex: RegExp;
   /** LSP's `WatchKind` bits: 1 create, 2 change, 4 delete. */
   readonly kind: number;
+  /** The names of `EXCLUDED` it asks for by name. */
+  readonly named: ReadonlySet<string>;
 }
 
 /** An LSP glob (`**`, `*`, `?`, `{a,b}`, `[…]`) as a regular expression. */

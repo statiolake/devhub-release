@@ -8,14 +8,70 @@ import {
 } from "./orchestratorPermissions.js";
 import { withOrchestratorSkill } from "../main/orchestrator/orchestratorSkill.js";
 import { eventsMessage } from "../main/orchestrator/events.js";
+import { parseTellArguments, TELL_USAGE } from "../main/cli/tell/command.js";
+
+/**
+ * The leader's commands, as `devhub --tell`'s usage lists them: the command
+ * words (no `<arguments>`, no flags) at the head of each line of its
+ * orchestrator section.
+ */
+function leaderCommands(): readonly string[] {
+  const lines = TELL_USAGE.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("orchestrator ("));
+  expect(start).toBeGreaterThan(0);
+  const end = lines.findIndex((line, at) => at > start && /^\S/u.test(line));
+  return usageCommands(lines.slice(start + 1, end));
+}
+
+/** The command words at the head of each indented usage line. */
+function usageCommands(lines: readonly string[]): readonly string[] {
+  const commands = new Set<string>();
+  for (const line of lines) {
+    const head = /^ {2}([a-z][a-z-]*(?: [a-z][a-z-]*)*)/u.exec(line);
+    if (head !== null) commands.add(head[1]!);
+  }
+  return [...commands];
+}
+
+function granted(command: string): boolean {
+  return DEFAULT_ORCHESTRATOR_PERMISSIONS.some(
+    (entry) => command === entry || command.startsWith(`${entry} `),
+  );
+}
 
 describe("orchestrator permissions", () => {
   it("grants the charter's own work by default", () => {
     const grant = grantMessage(DEFAULT_ORCHESTRATOR_PERMISSIONS)!;
-    for (const op of ["agent stop", "agent new", "escalation answer"])
+    for (const op of ["agent stop", "agent new", "escalation screen"])
       expect(grant).toContain(`devhub --tell ${op}`);
     expect(grant.startsWith(GRANT_HEAD)).toBe(true);
     expect(grant).toContain("[orchestrator] permissions");
+  });
+
+  it("grants every leader command of the CLI by default", () => {
+    const commands = leaderCommands();
+    // The section is read: the screening verbs are in it.
+    expect(commands).toContain("escalation screen");
+    expect(commands).toContain("escalation reraise");
+    expect(commands.filter((command) => !granted(command))).toEqual([]);
+  });
+
+  it("grants no command the CLI retired or never had", () => {
+    const all = usageCommands(TELL_USAGE.split("\n"));
+    for (const entry of DEFAULT_ORCHESTRATOR_PERMISSIONS) {
+      const parsed = parseTellArguments(entry.split(" "));
+      const message = parsed.kind === "invalid" ? parsed.message : "";
+      expect(message, entry).not.toMatch(/is gone/u);
+      expect(
+        all.some(
+          (command) => command === entry || command.startsWith(`${entry} `),
+        ),
+        entry,
+      ).toBe(true);
+    }
+    // What the check catches.
+    const answer = parseTellArguments(["escalation", "answer"]);
+    expect(answer.kind === "invalid" && answer.message).toMatch(/is gone/u);
   });
 
   it("never grants an irreversible operation", () => {

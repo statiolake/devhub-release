@@ -7,7 +7,7 @@ import {
 
 /**
  * The counts over the diagram, by who has the next move
- * (`docs/orchestrator.md`, "Task states"), said as short as they go:
+ * (`docs/orchestrator.md`, "What the board shows"), said as short as they go:
  * `Needs answer 1  Member: ⟳ 2/2 of 4  Leader: ⟳ 1/3 of 5  Waiting 4`.
  * A queue is what runs of its limit (the spinner turns while something
  * does), `of` what it holds in all, waiting included: the tasks holding a
@@ -15,7 +15,7 @@ import {
  * orchestrator's handlers and the deliveries waiting for one (not tasks;
  * with `fork_deliveries` off, the 確認中 tasks, and no limit). These two
  * global counts are the only place the queues show: no task's state says
- * it waits in one (`docs/orchestrator.md`, "The queue is transparent"). 放置 shows only when there is one: it lasts
+ * it waits in one (`docs/orchestrator.md`, "Concurrency: `run_background`"). 放置 shows only when there is one: it lasts
  * a moment at most, longer is a DevHub bug. Done tasks are not on the
  * board, so they are not counted.
  *
@@ -69,15 +69,14 @@ export function summaryGroups(
   const run = board.plan.run;
   const processing = of("processing");
   const slots = run?.running.length ?? processing.count;
+  const accepted = run?.accepted?.length ?? 0;
   const answer = of("answer");
   const neglected = of("neglected");
   const checks = run?.checks;
-  // With no handlers' counts (`fork_deliveries` off): the 確認中 tasks, of
-  // which those whose delivery waits (the global count) are waiting.
-  const waitingTasks = run?.pending?.length ?? 0;
-  const checking =
-    checks?.running ?? Math.max(0, of("checking").count - waitingTasks);
-  const pending = checks?.waiting ?? waitingTasks;
+  // With no forks' counts (`fork_deliveries` off): the 確認中 tasks, none
+  // of them said to wait (`run_background` is invisible but here).
+  const checking = checks?.running ?? of("checking").count;
+  const pending = checks?.waiting ?? 0;
   // `2/2` then `of 4`: what runs of its limit, and all the queue holds.
   const queue = (
     run: Omit<Count, "text" | "short" | "spins">,
@@ -110,7 +109,7 @@ export function summaryGroups(
       counts: queue(
         { ...processing, label: "Running", count: slots },
         run?.limit,
-        { ...processing, count: Math.max(0, processing.count - slots) },
+        { ...processing, count: accepted },
       ),
     },
     {

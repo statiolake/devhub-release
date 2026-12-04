@@ -128,7 +128,7 @@ export function extensionInfoMessage(info: ExtensionInfoWire): {
   const grants = info.grants.map(
     ([host, capabilities]) => `${host}: ${capabilities.join(" ")}`,
   );
-  const title = `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag}${info.bundled ? ", bundled" : ""})`;
+  const title = `${info.title} ${info.version} (${info.name}, ${info.repository} ${info.tag})`;
   const header = [
     "Part",
     "Place",

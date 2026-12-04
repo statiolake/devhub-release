@@ -1,0 +1,52 @@
+#!/usr/bin/env node
+// A stand-in `gh` on the isolated DevHub's PATH: `auth token` / `auth status`
+// for DevHub, and `api [-X METHOD] PATH [-f k=v ...] [--input FILE|-]` against
+// the fake GitHub at $FAKE_GITHUB_URL, for the agents' own calls.
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "auth" && args[1] === "token") {
+  console.log("fake-github-token");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "status") {
+  console.log("Logged in to github.com (fake GitHub)");
+  process.exit(0);
+}
+if (args[0] !== "api") {
+  console.error(
+    `fake gh: only 'auth token', 'auth status' and 'api' (got '${args.join(" ")}')`,
+  );
+  process.exit(1);
+}
+let path;
+let method;
+let input;
+const fields = {};
+for (let i = 1; i < args.length; i++) {
+  const a = args[i];
+  if (a === "-X" || a === "--method") method = args[++i];
+  else if (a === "--input") input = args[++i];
+  else if (a === "-f" || a === "-F" || a === "--raw-field" || a === "--field") {
+    const [key, ...value] = args[++i].split("=");
+    fields[key] = value.join("=");
+  } else if (path === undefined) path = a;
+  else {
+    console.error(`fake gh: '${a}' is not supported`);
+    process.exit(1);
+  }
+}
+const hasFields = Object.keys(fields).length > 0;
+const body =
+  input !== undefined
+    ? readFileSync(input === "-" ? 0 : input, "utf8")
+    : hasFields
+      ? JSON.stringify(fields)
+      : undefined;
+fetch(`${process.env.FAKE_GITHUB_URL}/${path.replace(/^\//, "")}`, {
+  method: method ?? (body === undefined ? "GET" : "POST"),
+  body,
+  headers: { "content-type": "application/json" },
+}).then(async (r) => {
+  process.stdout.write(`${await r.text()}\n`);
+  process.exit(r.ok ? 0 : 1);
+});

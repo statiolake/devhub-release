@@ -97,7 +97,7 @@ import {
 	type PaneTerminalTarget,
 } from "./ports.js";
 import { requiredTerminalSet, workspaceTarget } from "./ports.js";
-import type { PaneSample } from "./paneActivity.js";
+import { commandName, KNOWN_SHELLS, type PaneSample } from "./paneActivity.js";
 import { failureText } from "../../model/wire.js";
 import {
 	PANE_TOOLS_VARIABLE,
@@ -3451,13 +3451,6 @@ export class TmuxTerminalRuntime {
 					`A tmux session${this.where} already has the name DevHub uses for this workspace, and it is not DevHub's.`,
 				);
 			}
-			// Without the configured shell's name there is no way to tell a
-			// pane that is only a shell from one running the viewer's work.
-			if (this.shellName === undefined) {
-				return unknownInspection(
-					`DevHub does not know which shell${this.where} is the configured one, so it cannot tell an idle pane from a working one.`,
-				);
-			}
 			const { windows, panes } = await this.listWindowsAndPanes(
 				socket,
 				session.name,
@@ -4510,11 +4503,17 @@ export class TmuxTerminalRuntime {
 		return this.shellName;
 	}
 
+	/**
+	 * Whether a pane's foreground command is a shell at its prompt: the
+	 * configured one, or any shell DevHub knows (`KNOWN_SHELLS`) — so a
+	 * configured shell this machine does not have (`/bin/zsh` on a Linux box
+	 * that runs bash) does not leave every pane unjudged. A command with no
+	 * name is not known to be a shell: closing treats it as work.
+	 */
 	private isConfiguredShellCommand(command: string): boolean {
-		if (this.shellName === undefined) return false;
-		const trimmed = command.replace(/^-+/u, "");
-		const name = trimmed.slice(trimmed.lastIndexOf("/") + 1);
-		return name === this.shellName;
+		const name = commandName(command);
+		if (name.length === 0) return false;
+		return name === this.shellName || KNOWN_SHELLS.has(name);
 	}
 
 	/**

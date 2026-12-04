@@ -909,7 +909,7 @@ kind = "codex"
 
   describe("editor.language_servers", () => {
     const server =
-      'version = 1\n[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\nsettings = { "rust-analyzer" = { check = { command = "clippy" } } }\ninit_options = { a = [1, 2] }\n';
+      'version = 1\n[editor.language_servers.rust-analyzer]\ncommand = ["rust-analyzer"]\nlanguages = ["rust"]\nroot_markers = ["Cargo.toml", ".git"]\ninit_options = { a = [1, 2] }\n';
     const code = (text: string) => codeOf(() => parseConfig(text));
     const pathOf = (text: string): string | undefined => {
       try {
@@ -931,13 +931,14 @@ kind = "codex"
         command: ["rust-analyzer"],
         languages: ["rust"],
         rootMarkers: ["Cargo.toml", ".git"],
-        settings: { "rust-analyzer": { check: { command: "clippy" } } },
+        rootRequired: false,
+        disable: [],
         initOptions: { a: [1, 2] },
       });
       expect(parseConfig(configToToml(config))).toEqual(config);
     });
 
-    it("defaults root_markers, settings and init_options", () => {
+    it("defaults root_markers and init_options", () => {
       const config = parseConfig(
         'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls", "serve"]\nlanguages = ["go"]\n',
       );
@@ -945,9 +946,94 @@ kind = "codex"
         command: ["gopls", "serve"],
         languages: ["go"],
         rootMarkers: [],
-        settings: {},
+        rootRequired: false,
+        disable: [],
         initOptions: {},
       });
+    });
+
+    it("refuses settings, which are in editor-settings.toml (decision 24)", () => {
+      let error: unknown;
+      try {
+        parseConfig(
+          'version = 1\n[editor.language_servers.gopls]\ncommand = ["gopls"]\nlanguages = ["go"]\n[editor.language_servers.gopls.settings.gopls]\nstaticcheck = true\n',
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(ConfigError);
+      expect((error as ConfigError).diagnostic).toMatchObject({
+        code: "unknown_key",
+        path: "editor.language_servers.gopls.settings",
+      });
+      expect((error as ConfigError).message).toMatch(
+        /moved: a server's settings are in editor-settings\.toml beside this file/u,
+      );
+    });
+
+    it("reads glob root markers, root_required and disable, and writes them back", () => {
+      const config = parseConfig(
+        'version = 1\n[editor.language_servers.denols]\ncommand = ["deno", "lsp"]\nlanguages = ["typescript"]\nroot_markers = ["deno.json", "*.csproj", "{a,b}.sln"]\nroot_required = true\ndisable = ["semanticTokens", "inlayHint", "codeLens", "documentHighlight"]\n',
+      );
+      expect(config.editor.languageServers["denols"]).toMatchObject({
+        rootMarkers: ["deno.json", "*.csproj", "{a,b}.sln"],
+        rootRequired: true,
+        disable: [
+          "semanticTokens",
+          "inlayHint",
+          "codeLens",
+          "documentHighlight",
+        ],
+      });
+      expect(parseConfig(configToToml(config))).toEqual(config);
+    });
+
+    it("refuses a glob with a slash, root_required without markers, and an unknown or repeated feature", () => {
+      const head =
+        'version = 1\n[editor.language_servers.ls]\ncommand = ["x"]\nlanguages = ["a"]\n';
+      expect(code(`${head}root_markers = ["src/*.csproj"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(pathOf(`${head}root_markers = ["src/*.csproj"]\n`)).toBe(
+        "editor.language_servers.ls.root_markers",
+      );
+      // a plain marker may still name a path
+      expect(code(`${head}root_markers = [".vim/"]\n`)).toBeUndefined();
+      expect(code(`${head}root_required = true\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(pathOf(`${head}root_required = true\n`)).toBe(
+        "editor.language_servers.ls.root_required",
+      );
+      expect(code(`${head}root_required = "yes"\n`)).toBe("invalid_type");
+      expect(code(`${head}disable = ["semanticToken"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(pathOf(`${head}disable = ["semanticToken"]\n`)).toBe(
+        "editor.language_servers.ls.disable",
+      );
+      expect(code(`${head}disable = ["hover", "hover"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(code(`${head}disable = "hover"\n`)).toBe("invalid_type");
+    });
+
+    it("takes a mason-registry package, with or without a command", () => {
+      const config = parseConfig(
+        'version = 1\n[editor.language_servers.lua]\npackage = "lua-language-server"\nversion = "3.19.2"\nlanguages = ["lua"]\n',
+      );
+      expect(config.editor.languageServers["lua"]).toMatchObject({
+        command: [],
+        package: "lua-language-server",
+        version: "3.19.2",
+      });
+      const head =
+        'version = 1\n[editor.language_servers.ls]\nlanguages = ["a"]\n';
+      expect(code(`${head}version = "1"\ncommand = ["x"]\n`)).toBe(
+        "invalid_language_server",
+      );
+      expect(code(`${head}package = "a b"\n`)).toBe("invalid_language_server");
+      expect(code(`${head}package = 1\n`)).toBe("invalid_type");
     });
 
     it("says each error with its field", () => {
@@ -974,7 +1060,7 @@ kind = "codex"
       ).toBe("unknown_key");
       expect(
         code(`${head}command = ["x"]\nlanguages = ["a"]\nsettings = 1\n`),
-      ).toBe("invalid_type");
+      ).toBe("unknown_key");
       expect(
         code(
           `${head}command = ["x"]\nlanguages = ["a"]\n\n[editor.language_servers.ls.init_options]\nd = 1979-05-27\n`,

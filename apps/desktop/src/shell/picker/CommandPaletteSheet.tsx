@@ -17,6 +17,7 @@ import { useMemo } from "react";
 import { Picker, type PickerItem } from "../components/shell/Picker";
 import type { CommandPaletteRowWire } from "../../ipc/contract";
 import { paletteSearchText } from "../../model/commandPalette";
+import { displayKeys } from "../../model/keyNotation";
 
 export interface CommandPaletteSheetProps {
   readonly rows: readonly CommandPaletteRowWire[];
@@ -39,7 +40,7 @@ export function CommandPaletteSheet({
           row.chords.length === 0 ? null : (
             <span className="chord-help-keys">
               {row.chords.map((chord) => (
-                <kbd key={chord}>{chord}</kbd>
+                <kbd key={chord}>{displayKeys(chord)}</kbd>
               ))}
             </span>
           ),

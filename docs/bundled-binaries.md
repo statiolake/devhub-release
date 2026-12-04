@@ -162,7 +162,8 @@ updates") downloads while DevHub runs: `gh release download <tag> -R
 owner/repo -p devhub-extension.tgz`, with the person's own `gh` and GitHub
 sign-in, for a repository and a tag they wrote in `[extensions."owner/repo"]`.
 It is held to the rules above where they apply: nothing is fetched until the
-person names it; the asset is hashed and the sha256 locked
+person names it; only an immutable release is taken, and the asset must match
+its release attestation (`gh release verify-asset`); the asset is hashed and the sha256 locked
 (`<userData>/extensions/lock.json`), and bytes that differ for a locked tag are
 refused; it is unpacked in Node, never by `tar` on this Mac, refusing any path
 that leaves the extension's directory and any link. It is JavaScript the person
@@ -170,13 +171,37 @@ pinned, run under Node's permission flags and the broker, not a binary DevHub
 carries, so the table below does not list it. `bundledBinaries.test.ts` names
 the exception: `main/extensions/install.ts` is the only place that fetches a
 release. The update check (`gh api repos/<owner>/<repo>/releases`) downloads
-nothing. **Bundled extensions** (`apps/desktop/extensions/bundled.json`,
-Review first) are not this exception: `build:extensions`
-(`scripts/build-extensions.mjs`) fetches each pinned release at build time,
-checks its sha256 and puts it in `out/extensions/`, and nothing is fetched
-while DevHub runs.
+nothing. No extension is bundled
+(`docs/editor-extensions.md`, decision 18): every one is installed this way.
 
-`product.json` pins every downloaded asset: `<tool>Version`, and per
+### The third exception: a language server package the person named
+
+A server whose settings name a mason-registry `package`
+(`docs/editor-extensions.md`, "Language servers from mason-registry",
+decision 20) is downloaded while DevHub runs, on this machine, and
+delivered to its place (`~/.devhub-server/language-servers/<sha256>/`),
+which never reaches the internet. Held to the rules above where they apply:
+nothing is fetched until the person names the package; the registry is
+mason-registry's latest release (decision 21), its asset checked against
+the sha256 its release's `checksums.txt` states and kept, so DevHub works
+offline from it; each artifact's sha256 is
+locked at the first install (`<userData>/devhub/language-servers/lock.json`)
+and a changed one refused; archives are unpacked in Node, never by `tar` or
+`unzip` on this Mac. npm for an npm package is the one inside the Node
+DevHub delivers (`out/host-tools`), run on Electron as Node, never the
+person's. A `pkg:pypi` package runs on DevHub's own Python
+(`docs/editor-extensions.md`, decision 22): python-build-standalone's
+CPython, pinned per target by sha256 in `main/languageServers/fetch.ts`,
+downloaded here only when such a package is named and delivered to the
+place by digest (`~/.devhub-server/python/<sha256>/`); pip is the one
+inside it, run here, wheels only. The person's Python is never run by name. The program is the person's
+choice, as a configured server's always was ("the person's programs").
+`bundledBinaries.test.ts` names the exception: `main/languageServers/fetch.ts`
+is the only place that names a release download.
+
+`product.json` pins every asset the app build downloads (DevHub's Python
+for a pypi package, downloaded at run time, is pinned in
+`main/languageServers/fetch.ts` instead): `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
 (`<tool>DownloadSha256`) for `tools`, `rg` and `node` (Linux only), plus the
 `tmuxVersion` and `bashVersion` the tools release must hold. One step,

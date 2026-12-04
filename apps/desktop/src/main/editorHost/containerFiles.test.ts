@@ -88,7 +88,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		});
 	});
 	afterEach(async () => {
-		files.close();
+		await files.close();
 		await rm(state, { recursive: true, force: true });
 	});
 

@@ -20,7 +20,8 @@
  * bar; on the rail it has nothing.
  *
  * The detail is on hover, through the same tooltip every row uses: per CLI,
- * every window it reported (five-hour, seven-day, …) as a labelled bar with
+ * every window it reported (five-hour, seven-day, per-model weeks such as
+ * *7-day Opus*, …) as a labelled bar with
  * its reset, and what DevHub's reader of the account said besides — no plan
  * limits, or a command that is not on this Mac — or that nothing has been
  * read yet. The numbers are what DevHub's background reader of each account
@@ -28,12 +29,13 @@
  * (`main/shell/usageLimits.ts`); a CLI nothing has read is unknown, and says
  * so, rather than zero.
  *
- * The tooltip also says, per CLI, when DevHub's reader last read the account
- * (*Updated 14:02 · 3 min ago*) and, when its latest attempt gave nothing, why
- * (*Not refreshed since: …*, the failure or the CLI's own "could not fetch"). A
- * row whose reader has not managed to read for `OUTDATED_MS` is faded a
- * little, as the reset one is, so a number that has stopped moving does not
- * pass for a current one.
+ * The tooltip also says, per CLI, when its limits were last read and by what
+ * — DevHub's reader of the account or a live GUI Agent's report — (*Updated
+ * 14:02 by an Agent · 3 min ago*) and, when the reader's latest attempt gave
+ * nothing, why (*Not refreshed since: …*, the failure or the CLI's own "could
+ * not fetch"). A row whose reader cannot read and that nothing has read for
+ * `OUTDATED_MS` is faded a little, as the reset one is, so a number that has
+ * stopped moving does not pass for a current one.
  *
  * While `[claude] api_switch` is on, the hover's Claude section ends with an
  * API part below its 7-day bar (`apiUsage.ts`): this month's Console spend
@@ -75,11 +77,10 @@ const PROBLEM_CHARS = 300;
 
 type CliLimits = UsageLimitsWire["clis"][number];
 
-/** Whether a CLI's reader has not read for a while and its latest attempt gave nothing. */
+/** Whether nothing has read a CLI's limits for a while and the reader's latest attempt gave nothing. */
 function outdated(one: CliLimits, now: number): boolean {
-  const reader = one.reader;
-  if (reader?.problem === undefined) return false;
-  return reader.readAt === undefined || now - reader.readAt >= OUTDATED_MS;
+  if (one.problem === undefined) return false;
+  return one.read === undefined || now - one.read.at >= OUTDATED_MS;
 }
 
 /** How long ago, in the largest two units: `3 min ago`, `2 h 5 min ago`. */
@@ -124,7 +125,7 @@ export function UsageLimits({
             ...shown,
             until: until(shown, at),
             outdated: outdated(one, at),
-            readAt: one.reader?.readAt,
+            readAt: one.read?.at,
           },
         ];
   });
@@ -245,28 +246,33 @@ function tooltipLines(
 }
 
 /**
- * When the reader last read a CLI's account, and why its latest attempt gave
- * nothing, when it did.
+ * When a CLI's limits were last read and by what, and why the reader's latest
+ * attempt gave nothing, when it did.
  */
 function readerLines(one: CliLimits, now: number): TooltipLineWire[] {
-  const reader = one.reader;
-  if (reader === undefined) return [];
+  const { read, problem } = one;
   const lines: TooltipLineWire[] = [];
-  if (reader.readAt !== undefined) {
+  if (read !== undefined) {
     lines.push({
-      text: `Updated ${clockTime(reader.readAt, now)} · ${ago(reader.readAt, now)}`,
+      text: `Updated ${clockTime(read.at, now)}${
+        read.by === "agent" ? " by an Agent" : ""
+      } · ${ago(read.at, now)}`,
       style: "muted",
     });
   }
-  if (reader.problem !== undefined) {
+  if (problem !== undefined) {
     const text =
-      reader.problem.text.length > PROBLEM_CHARS
-        ? `${reader.problem.text.slice(0, PROBLEM_CHARS - 1)}…`
-        : reader.problem.text;
+      problem.text.length > PROBLEM_CHARS
+        ? `${problem.text.slice(0, PROBLEM_CHARS - 1)}…`
+        : problem.text;
+    const lead =
+      read === undefined
+        ? "Could not read"
+        : read.at > problem.at
+          ? "DevHub's reader could not read"
+          : "Not refreshed since";
     lines.push({
-      text: `${
-        reader.readAt === undefined ? "Could not read" : "Not refreshed since"
-      } (tried ${clockTime(reader.problem.at, now)}): ${text}`,
+      text: `${lead} (tried ${clockTime(problem.at, now)}): ${text}`,
       style: "note",
     });
   }

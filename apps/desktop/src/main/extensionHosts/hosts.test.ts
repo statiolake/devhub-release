@@ -26,6 +26,7 @@ import type {
 	ToolchainRuntime,
 } from "../runtime/runtime.js";
 import { electronShaped } from "../runtime/testPorts.js";
+import { IDENTITY_PATH_MAP } from "../runtime/pathMap.js";
 import { portFailure } from "../terminal/ports.js";
 import {
 	ExtensionHosts,
@@ -34,6 +35,7 @@ import {
 	type PageEnds,
 	type UiHostProcess,
 	type HostsExtensions,
+	type ExtensionHostsPorts,
 	type WorkspacePlaces,
 } from "./hosts.js";
 import { MAX_RESTARTS } from "../../extensionHost/restarts.js";
@@ -196,6 +198,7 @@ function setup(
 		inactiveStopMs?: number;
 		speak?: (main: RpcPeer) => void;
 		extensions?: HostsExtensions;
+		files?: ExtensionHostsPorts["files"];
 	} = {},
 ) {
 	let now = 0;
@@ -221,11 +224,13 @@ function setup(
 				path: "/app/Electron",
 				environment: { ELECTRON_RUN_AS_NODE: "1" },
 			}),
+		devhubVersion: "1.0.0",
 		languageServers: () => Promise.resolve([]),
 		now: () => now,
 		log: (line) => log.push(line),
 		failed: (workspace, message) =>
 			failures.push(`${workspace ?? "-"}: ${message}`),
+		...(options.files === undefined ? {} : { files: options.files }),
 	});
 	return {
 		hosts,
@@ -622,7 +627,6 @@ describe("the UI host's servers (LS14)", () => {
 			repository: "o/ghost",
 			manifest: manifest.manifest,
 			tag: "v1",
-			bundled: false,
 			approved,
 			grants: [],
 			directory: "/mac/extensions/ghost",
@@ -674,11 +678,121 @@ describe("the UI host's servers (LS14)", () => {
 				],
 				languages: ["*"],
 				rootMarkers: [],
+				rootRequired: false,
+				disable: [],
 				settings: {},
 				initOptions: {},
 				env: { ELECTRON_RUN_AS_NODE: "1" },
 			},
 		]);
+		hosts.dispose();
+	});
+
+	it("tells the broker a Workspace's settings changed (decision 23)", async () => {
+		const told: unknown[] = [];
+		const { hosts, uis } = setup(() => new Promise(() => undefined), {
+			speak: (main) => {
+				main.on("broker/workspaceSettings", (params) => told.push(params));
+			},
+		});
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => uis[0]?.main).toBeDefined();
+		hosts.workspaceSettingsChanged("w1", { ruff: { path: ["/x"] } });
+		await expect
+			.poll(() => told)
+			.toEqual([{ workspace: "w1", settings: { ruff: { path: ["/x"] } } }]);
+		hosts.dispose();
+	});
+});
+
+describe("file kinds (files, when)", () => {
+	it("tells a machine host the enabled extensions' kinds, again on a change, and hands main what it reports until the Workspace closes", async () => {
+		const machine = new FakePlace("local", "");
+		const manifest = parseManifest(
+			JSON.stringify({
+				name: "swagger",
+				title: "Swagger",
+				version: "1.0.0",
+				apiVersion: 1,
+				activation: ["page"],
+				files: {
+					openapi: { glob: ["**/*.yaml"], keys: ["openapi"] },
+				},
+				page: { title: "Swagger", when: { workspaceHas: "openapi" } },
+				parts: { ui: { main: "dist/ui.js", capabilities: ["page"] } },
+			}),
+		);
+		if (!manifest.ok) throw new Error(JSON.stringify(manifest));
+		let enabled = true;
+		const swagger: BrokerExtension = {
+			repository: "o/swagger",
+			manifest: manifest.manifest,
+			tag: "v1",
+			approved: null,
+			grants: [],
+			directory: "/mac/extensions/swagger",
+			settings: {},
+			secrets: {},
+		};
+		const reported: [string, unknown][] = [];
+		const place = {
+			...machine.runtime,
+			paths: IDENTITY_PATH_MAP,
+		} as unknown as ToolchainRuntime;
+		const { hosts } = setup(
+			() => Promise.resolve({ machine: place, toolchain: place }),
+			{
+				extensions: {
+					...NO_EXTENSIONS,
+					config: () => ({ extensions: enabled ? [swagger] : [] }),
+				},
+				files: (workspace, state) => reported.push([workspace, state]),
+			},
+		);
+		hosts.sync(["w1"], new Set(["w1"]));
+		await expect.poll(() => machine.spawned.length).toBe(1);
+		const port = machine.spawned[0]!.request.link?.get(HOST_LINK_PORTS.main);
+		if (port === undefined) throw new Error("no control port");
+		const rpc = new RpcPeer(channelOfPort(port), {
+			name: "host",
+			anomaly: () => undefined,
+		});
+		const configured: unknown[] = [];
+		rpc.on("host/files/configure", ({ kinds }) => configured.push(kinds));
+		rpc.notify("host/hello", {
+			roles: ["machine", "toolchain"],
+			pid: 1,
+			node: "v24",
+			protocol: EXTENSION_HOST_PROTOCOL,
+		});
+		const kinds = [
+			{
+				repository: "o/swagger",
+				kind: "openapi",
+				glob: ["**/*.yaml"],
+				keys: ["openapi"],
+			},
+		];
+		expect((await rpc.request("host/configuration", null)).files).toEqual(
+			kinds,
+		);
+		const state = {
+			kinds: [
+				{
+					repository: "o/swagger",
+					kind: "openapi",
+					count: 1,
+					paths: ["api.yaml"],
+				},
+			],
+		};
+		rpc.notify("host/files", state);
+		await expect.poll(() => reported).toEqual([["w1", state]]);
+		enabled = false;
+		hosts.reconfigure();
+		await expect.poll(() => configured).toEqual([[]]);
+		hosts.sync([], new Set());
+		expect(reported.at(-1)).toEqual(["w1", undefined]);
 		hosts.dispose();
 	});
 });

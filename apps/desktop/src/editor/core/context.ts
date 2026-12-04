@@ -729,6 +729,8 @@ export interface HookContext {
   readonly menu: CompletionMenu;
   /** The window's signature help as shown, even while keys are fed. */
   readonly signature: SignaturePopup;
+  /** The window's ghost text as shown, even while keys are fed (CP1: a replay's move dismisses it). */
+  readonly inline: InlineSuggestions;
 }
 
 /** What a hook hears (`defineHook`). */

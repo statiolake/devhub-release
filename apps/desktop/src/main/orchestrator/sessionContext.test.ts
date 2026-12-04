@@ -127,7 +127,7 @@ describe("a delivery's context", () => {
 });
 
 describe("defaults from the context", () => {
-	it("fills --task, the Issue, the escalation, the gate and a worker's own --agent", () => {
+	it("fills task and escalation context while requiring explicit issue assign arguments", () => {
 		const ctx: SessionContext = {
 			role: "worker",
 			task: 12,
@@ -142,14 +142,7 @@ describe("defaults from the context", () => {
 		]);
 		expect(
 			withContextDefaults(["issue", "assign", "--gui"], ctx, "a1"),
-		).toEqual([
-			"issue",
-			"assign",
-			"https://github.com/o/r/issues/9",
-			"--gui",
-			"--task",
-			"12",
-		]);
+		).toEqual(["issue", "assign", "--gui"]);
 		expect(
 			withContextDefaults(["escalation", "new", "--title", "q"], ctx, "a1"),
 		).toEqual([
@@ -162,9 +155,26 @@ describe("defaults from the context", () => {
 			"--agent",
 			"a1",
 		]);
-		// A 「DevHub への要望:」 with no --task is a task of its own: nothing put in.
-		const request = ["escalation", "new", "--title", "DevHub への要望: x"];
-		expect(withContextDefaults(request, ctx, "a1")).toEqual(request);
+		// A leader's devhub_bug with no --task is a task of its own: nothing put in.
+		const request = [
+			"escalation",
+			"new",
+			"--kind",
+			"devhub_bug",
+			"--title",
+			"x",
+		];
+		expect(
+			withContextDefaults(request, { ...ctx, role: "handler" }, "a1"),
+		).toEqual(request);
+		// A member's is about its own task.
+		expect(withContextDefaults(request, ctx, "a1")).toEqual([
+			...request,
+			"--task",
+			"12",
+			"--agent",
+			"a1",
+		]);
 		// On one's own task, named: its contact too.
 		expect(
 			withContextDefaults([...request, "--task", "12"], ctx, "a1"),
@@ -257,15 +267,72 @@ describe("the rule table", () => {
 	});
 });
 
-it("limits a screening turn to the assigned escalation", () => {
-	const context = { role: "handler", screening: [12] } as const;
+it("a leader turn screening: never an agent's conversation; the rest as any leader turn", () => {
+	const context = {
+		role: "handler",
+		task: 3,
+		screening: [12],
+		escalation: 12,
+	} as const;
+	// Every verb that reads a conversation is refused, read-only or not.
+	for (const verb of [
+		"agent-read",
+		"agent-status",
+		"agent-wait",
+		"agent-requests",
+		"sessions",
+	])
+		expect(
+			judge(context, cmd({ verb, agent: "member" })).refusal,
+			verb,
+		).toMatch(/does not read an agent's conversation[\s\S]*send-back/u);
+	// It reads the report and its task.
+	for (const verb of ["escalation-show", "task-show", "status"])
+		expect(judge(context, cmd({ verb, id: 12 })).refusal, verb).toBeUndefined();
+	// Its verdict, and anything else a leader turn does.
+	expect(judge(context, cmd({ verb: "escalation-screen", id: 12 }))).toEqual({
+		also: false,
+	});
+	// The same turn not screening reads transcripts.
+	const { screening: _s, ...plain } = context;
+	void _s;
 	expect(
-		judge(context, cmd({ verb: "agent-read", agent: "member" })).refusal,
-	).toMatch(/return it to the member/u);
+		judge(plain, cmd({ verb: "agent-read", agent: "member" })).refusal,
+	).toBeUndefined();
+	// A decoy is anyone's to choose: its answer is the guidance.
 	expect(
-		judge(context, cmd({ verb: "escalation-show", id: 13 })).refusal,
-	).toBeDefined();
+		judge(context, cmd({ verb: "decoy", name: "screen_incomplete" })).refusal,
+	).toBeUndefined();
+});
+
+it("a screening delivery is a leader turn with screen= set, kept through DEVHUB_CONTEXT", () => {
+	const context = deliveryContext("fork-4", [
+		{
+			type: "custom.escalation_screening",
+			task: { id: 3 },
+			escalationId: 12,
+			// Its words name another escalation first: the field decides.
+			text: "!7 を引き継いだメンバーが !12「x」(%3) を起票した",
+		},
+	] as never);
+	expect(context).toMatchObject({
+		role: "handler",
+		task: 3,
+		screening: [12],
+		escalation: 12,
+	});
+	expect(formatContext(context)).toContain("screen=12");
+	expect(parseContext(formatContext(context))).toEqual(context);
+	// One delivery with anything else in it is not a screening turn.
 	expect(
-		judge(context, cmd({ verb: "escalation-show", id: 12 })).refusal,
+		deliveryContext("fork-5", [
+			{
+				type: "custom.escalation_screening",
+				task: { id: 3 },
+				escalationId: 12,
+				text: "メンバー が !12「x」(%3) を起票した",
+			},
+			{ type: "timer.review_plan" },
+		] as never).screening,
 	).toBeUndefined();
 });

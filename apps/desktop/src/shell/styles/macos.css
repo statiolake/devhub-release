@@ -163,7 +163,7 @@
 .mac-button:focus-visible,
 .mac-icon-button:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /*
@@ -372,7 +372,7 @@
   align-items: flex-start;
   justify-content: center;
   background: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.42));
-  z-index: 40;
+  z-index: var(--z-sheet);
 }
 
 .mac-alert {
@@ -757,6 +757,17 @@
   padding: var(--space-3) var(--space-4);
 }
 
+/* A yes/no question has nothing to search: the field only holds the keyboard,
+   so it is there for the keys and for a screen reader, and not drawn. */
+.picker-search.is-silent {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .picker-search-glyph {
   flex: none;
   width: 15px;
@@ -1000,6 +1011,15 @@
   border-radius: 4px;
   background: var(--chrome);
   white-space: nowrap;
+}
+
+/* On the selected row the keycap sits on the accent, not on the sheet: its
+   ground is the row's own ink, faint, so the text stays the ink on accent. */
+.mac-list-row[aria-selected="true"] .chord-help-keys kbd,
+.mac-list-row.is-selected .chord-help-keys kbd {
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent-ink) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
 }
 
 .chord-help-label {
@@ -1321,6 +1341,20 @@
 }
 
 /* The buttons' ring sits against their edge here, with no gap. */
+/* The footer's note: each wording in the same cell, so the cell is the
+   tallest one's height whichever is said (`TrustReviewSheet`). */
+.trust-review-note {
+  display: grid;
+}
+
+.trust-review-note > * {
+  grid-area: 1 / 1;
+}
+
+.trust-review-note-room {
+  visibility: hidden;
+}
+
 .trust-review .mac-button:focus-visible {
   outline-offset: 0;
 }

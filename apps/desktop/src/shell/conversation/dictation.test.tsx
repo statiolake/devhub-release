@@ -57,7 +57,7 @@ import {
   savedLanguage,
   VOICE_FAILED_TITLE,
 } from "./dictation";
-import { toAppError } from "../failure";
+import { FALLBACK_ERROR, toAppError } from "../failure";
 import { draw, fakeActions, installResizeObserver } from "./surfaceTestKit";
 import { transcriptOf } from "./transcriptFixtures";
 
@@ -856,5 +856,21 @@ describe("how a dictation failure reads", () => {
     expect(heard.summary).toBe(VOICE_FAILED_TITLE);
     expect(heard.detail).toBe("whisper exited 1");
     expect(heard.actions).toEqual([]);
+  });
+
+  it("reads a failure main worded by its words, not its wire", () => {
+    const remote = new Error(
+      `Error invoking remote method 'devhub:voice:end': Error: ${JSON.stringify(
+        {
+          ...FALLBACK_ERROR,
+          summary: "DevHub's devhub:voice:end request failed.",
+          detail: "only the Conversations and Agents pages dictate",
+        },
+      )}`,
+    );
+    const heard = toAppError(dictationFailure("transcribe", remote));
+    expect(heard.detail).toBe(
+      "DevHub's devhub:voice:end request failed. only the Conversations and Agents pages dictate",
+    );
   });
 });

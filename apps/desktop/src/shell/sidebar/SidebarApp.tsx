@@ -46,7 +46,7 @@
  * region declared inside a child view composes into one handle.
  */
 
-import { SidebarProvider, useSidebar } from "./SidebarContext";
+import { SidebarProvider, useSidebar, useSidebarState } from "./SidebarContext";
 import { Sidebar } from "../components/sidebar/Sidebar";
 
 export function SidebarApp() {
@@ -67,7 +67,8 @@ export function SidebarApp() {
  * drawing the chrome.
  */
 function Column() {
-  const { state, appearance } = useSidebar();
+  const { appearance } = useSidebar();
+  const state = useSidebarState();
   if (state.status !== "ready") return null;
   return (
     // `app-shell` because that is the selector `tokens.css` hangs the two

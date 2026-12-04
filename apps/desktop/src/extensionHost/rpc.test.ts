@@ -88,7 +88,7 @@ const IDENTITY: HostIdentity = {
   roles: ["machine"],
   pid: 1,
   node: "v24.0.0",
-  protocol: 3,
+  protocol: 6,
 };
 
 const pairs: Pair[] = [];

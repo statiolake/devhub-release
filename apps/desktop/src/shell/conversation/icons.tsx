@@ -68,6 +68,16 @@ export function MicIcon() {
   );
 }
 
+export function PictureIcon() {
+  return (
+    <Icon>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <circle cx="5.75" cy="6.5" r="1.25" />
+      <path d="M2.5 12 6.5 8.5l2.5 2 2-1.5 2.5 2.5" />
+    </Icon>
+  );
+}
+
 export function StopIcon() {
   return (
     <Icon>

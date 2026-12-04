@@ -23,7 +23,7 @@
  * the window and never under this list.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppSnapshot } from "../../../ipc/appShell";
 import { useSidebarDispatch } from "../../sidebar/SidebarContext";
 import {
@@ -82,15 +82,25 @@ interface DragState {
   readonly over: boolean;
 }
 
+/** No drag: no lane, the same empty one each time. */
+const NO_LANE: readonly string[] = [];
+
 export function useReorder(snapshot: AppSnapshot): Reorder {
   // The column's one dispatch, taken here rather than passed in: a drag ends
   // in an intent like every other control, and an intent's answer is the
   // page's to read. See `useSidebarDispatch`.
   const dispatch = useSidebarDispatch();
   const [drag, setDrag] = useState<DragState | undefined>(undefined);
+  // What the handlers read when they run, not what the rows were drawn
+  // with: so `rowProps` and `regionProps` change with the drag alone, and a
+  // memoised row is not drawn again for each snapshot (`Sidebar.tsx`).
+  const latest = useRef(snapshot);
+  useLayoutEffect(() => {
+    latest.current = snapshot;
+  }, [snapshot]);
 
   const lane = useMemo(
-    () => (drag ? dropLane(snapshot, drag.source) : []),
+    () => (drag ? dropLane(snapshot, drag.source) : NO_LANE),
     [drag, snapshot],
   );
 
@@ -141,9 +151,9 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
             return;
           }
           event.stopPropagation();
-          const rows = dropLane(snapshot, current.source);
+          const rows = dropLane(latest.current, current.source);
           const gap = gapOver(
-            snapshot,
+            latest.current,
             current.source,
             rows,
             source.id,
@@ -168,7 +178,11 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
           event.stopPropagation();
           setDrag(undefined);
           if (!current.over) return;
-          const intent = dropIntent(snapshot, current.source, current.before);
+          const intent = dropIntent(
+            latest.current,
+            current.source,
+            current.before,
+          );
           // Nothing is the ordinary answer: a row let go in the gap it was
           // already in has not moved, and there is nothing to say about it.
           if (intent) dispatch(intent);
@@ -178,7 +192,7 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
         },
       };
     },
-    [dispatch, drag, lane, snapshot],
+    [dispatch, drag, lane],
   );
 
   const regionProps = useMemo((): RegionDragProps => {
@@ -217,11 +231,18 @@ export function useReorder(snapshot: AppSnapshot): Reorder {
         event.preventDefault();
         setDrag(undefined);
         if (!current.over) return;
-        const intent = dropIntent(snapshot, current.source, current.before);
+        const intent = dropIntent(
+          latest.current,
+          current.source,
+          current.before,
+        );
         if (intent) dispatch(intent);
       },
     };
-  }, [dispatch, drag, lane, snapshot]);
+  }, [dispatch, drag, lane]);
 
-  return { active: drag !== undefined, rowProps, regionProps };
+  return useMemo(
+    () => ({ active: drag !== undefined, rowProps, regionProps }),
+    [drag, rowProps, regionProps],
+  );
 }

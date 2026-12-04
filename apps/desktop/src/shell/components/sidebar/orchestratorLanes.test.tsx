@@ -24,7 +24,6 @@ import {
   EMPTY_BOARD,
   type AgentOrchestrationWire,
   type OrchestratorBoardWire,
-  type TaskStatusWire,
 } from "../../../ipc/contract";
 import { askingTask, taskWire } from "../../agents/taskFixture";
 import type { SidebarValue } from "../../sidebar/SidebarContext";
@@ -180,14 +179,23 @@ function snapshot(
   } as unknown as AppSnapshot;
 }
 
-/** Each agent's task, as the board says it: `[agent, task id, status]`. */
+/** How the board files a task: its state, the in-progress ones as 処理中. */
+type Filed = "answer" | "in_progress" | "waiting" | "done";
+
+/** Each agent's task, as the board says it: `[agent, task id, filed]`. */
 function bound(
-  ...entries: readonly (readonly [string, number, TaskStatusWire])[]
+  ...entries: readonly (readonly [string, number, Filed])[]
 ): Record<string, AgentOrchestrationWire> {
   return Object.fromEntries(
-    entries.map(([agentId, id, status]) => [
+    entries.map(([agentId, id, filed]) => [
       agentId,
-      { task: { id, title: `#${String(id)}`, status } },
+      {
+        task: {
+          id,
+          title: `#${String(id)}`,
+          state: filed === "in_progress" ? "processing" : filed,
+        },
+      },
     ]),
   );
 }
@@ -205,7 +213,7 @@ function board(
     ...EMPTY_BOARD,
     orchestratorAgentId: "orch",
     answer: [askingTask(1)],
-    waiting: [taskWire({ id: 2, status: "waiting" })],
+    waiting: [taskWire({ id: 2, state: "waiting" })],
     agentStates: STATES,
     ...overrides,
   };
@@ -299,7 +307,7 @@ describe("which lane an item is in", () => {
           ["v1", 2, "waiting"],
         ),
         y: { needsAction: "no_task" },
-        d: { task: { id: 9, title: "#9", status: "done" } },
+        d: { task: { id: 9, title: "#9", state: "done" } },
       },
     });
     const idle = (id: string) => ({ id, status: "idle" as const });
@@ -313,7 +321,7 @@ describe("which lane an item is in", () => {
           answer: [
             taskWire({
               id: 4,
-              status: "answer",
+              state: "answer",
               agents: [
                 {
                   agentId: "gone",
@@ -562,7 +570,7 @@ describe("the Orchestrator row's group", () => {
     expect(button("own:review")).not.toBeNull();
   });
 
-  it("draws an agent the person is in direct mode with among the person's rows, selected and focused across the move, and back when it ends", () => {
+  it("draws an agent the person is in direct talk with among the person's rows, selected and focused across the move, and back when it ends", () => {
     const value = snapshot({ context: { kind: "agent", agentId: "p1" } });
     const direct = (on: boolean) =>
       ({

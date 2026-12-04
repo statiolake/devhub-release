@@ -1,6 +1,6 @@
 /**
- * Whether an open task may no longer match reality (`docs/orchestrator.md`,
- * "May be stale"), worked out by DevHub itself from what it already reads —
+ * Whether an open task may no longer match reality, worked out by DevHub
+ * itself from what it already reads —
  * the GitHub poll's items and the agents' Workspace pull requests — with no
  * tokens spent:
  *
@@ -8,9 +8,8 @@
  * - **a linked Issue closed**.
  *
  * It only marks: the task is not changed, and no event is sent for it. The
- * board shows a quiet chip with the reasons, and the `task.obsolete` line
- * gives them to the orchestrator to complete, re-link or keep the task
- * (charter section 9).
+ * board shows a quiet chip with the reasons; closing the task is the
+ * completion evaluator's (`docs/orchestrator.md`, "Completion").
  *
  * Pure: the facts come in, the reasons go out.
  */
@@ -60,7 +59,7 @@ export function staleReasons(
 	return reasons;
 }
 
-/** A reason in a line, as the board and the `task.obsolete` line say it. */
+/** A reason in a line, as the board says it. */
 export function staleWords(reason: StaleReason): string {
 	switch (reason.kind) {
 		case "pr_merged":
@@ -107,10 +106,4 @@ export function openLinks(
 			});
 	}
 	return open;
-}
-
-/** An open link in words, as the refused `task done` says it. */
-export function openLinkWords(link: OpenLink): string {
-	if (link.state === "unknown") return `${link.url} は状態がまだ読めていない`;
-	return `${link.kind === "issue" ? "Issue" : "PR"} ${link.ref ?? link.url} が開いている`;
 }

@@ -16,6 +16,7 @@
 import { createPortal } from "react-dom";
 import { useInitialFocus } from "./initialFocus";
 import type { ChordHelpRowWire } from "../../ipc/contract";
+import { displayKeys } from "../../model/keyNotation";
 
 export interface ChordHelpSheetProps {
   readonly rows: readonly ChordHelpRowWire[];
@@ -54,7 +55,7 @@ export function ChordHelpSheet({ rows, onDismiss }: ChordHelpSheetProps) {
             <li key={row.commandId} className="chord-help-row">
               <span className="chord-help-keys">
                 {row.chords.map((chord) => (
-                  <kbd key={chord}>{chord}</kbd>
+                  <kbd key={chord}>{displayKeys(chord)}</kbd>
                 ))}
               </span>
               <span className="chord-help-label">

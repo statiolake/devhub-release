@@ -26,7 +26,7 @@ const PLACES: LinkPlaces = {
 			agents: [{ id: AGENT, displayName: "API fix", status: "idle" }],
 		},
 	],
-	tasks: [{ id: 3, title: "列追加", status: "answer" }],
+	tasks: [{ id: 3, title: "列追加", state: "answer" }],
 	escalations: [],
 	orchestrator: true,
 };

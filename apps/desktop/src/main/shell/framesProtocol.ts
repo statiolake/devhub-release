@@ -27,6 +27,7 @@ import {
 } from "../../ipc/contract.js";
 import { paletteVariables, type ShellPalette } from "../../ipc/palette.js";
 import { electron } from "../electron.js";
+import { pageIpc } from "../pageIpc.js";
 
 export const FRAME_SCHEME = "devhub-frame";
 
@@ -253,8 +254,12 @@ function ask(
 export function installWebFrames(
 	palette: () => ShellPalette | undefined,
 ): void {
-	const { ipcMain, protocol } = electron;
-	ipcMain.handle(CHANNELS.frameRegister, (event, token: unknown) => {
+	const { protocol } = electron;
+	// The Editor page's and a right area's: DevHub's own pages, so behind the
+	// one guard (`pageIpc.ts`) like every other channel — a browser tab must
+	// not register a frame token, or the scheme would serve it.
+	const ipc = pageIpc();
+	ipc.handle(CHANNELS.frameRegister, (event, token: unknown) => {
 		if (typeof token !== "string" || !TOKEN.test(token)) {
 			throw new Error(`${String(token)} is not a frame token`);
 		}
@@ -266,12 +271,12 @@ export function installWebFrames(
 			if (registered.get(token) === contents) registered.delete(token);
 		});
 	});
-	ipcMain.on(CHANNELS.frameUnregister, (event, token: unknown) => {
+	ipc.on(CHANNELS.frameUnregister, (event, token: unknown) => {
 		if (typeof token === "string" && registered.get(token) === event.sender) {
 			registered.delete(token);
 		}
 	});
-	ipcMain.on(CHANNELS.frameAnswer, (event, answer: WebFrameAnswerWire) => {
+	ipc.on(CHANNELS.frameAnswer, (event, answer: WebFrameAnswerWire) => {
 		const one = waiting.get(answer.id);
 		// Only the page asked may answer.
 		if (one === undefined || one.contents !== event.sender) return;

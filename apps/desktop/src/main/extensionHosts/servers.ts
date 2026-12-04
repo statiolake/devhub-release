@@ -6,26 +6,62 @@
  */
 
 import type { HostRole, LspServerConfigWire } from "../../ipc/extensionHost.js";
-import type { Config } from "../../model/config.js";
+import type { Config, LanguageServerConfig } from "../../model/config.js";
 import type { BrokerConfig } from "../../ipc/extensionBroker.js";
-import type { ServerDeclaration } from "../../ipc/extensionManifest.js";
+import type {
+	ManifestJson,
+	ServerDeclaration,
+} from "../../ipc/extensionManifest.js";
 import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 
-export function languageServersWire(
+/** What resolves a settings server's `package` (`main/languageServers/packages.ts`). */
+export interface SettingsPackages {
+	serverWire(
+		name: string,
+		server: LanguageServerConfig & { readonly package: string },
+		place: ToolchainRuntime,
+		source?: LspServerConfigWire["source"],
+	): Promise<LspServerConfigWire>;
+}
+
+/**
+ * The settings' servers, for a host of `roles` on `place`: a server naming
+ * a `package` resolved by `packages` (installed here and delivered to the
+ * place, or `unavailable` with why), concurrently, in the settings' order.
+ */
+export async function languageServersWire(
 	editor: Config["editor"],
 	roles: readonly HostRole[],
-): LspServerConfigWire[] {
+	place: ToolchainRuntime,
+	packages: SettingsPackages,
+): Promise<LspServerConfigWire[]> {
 	if (!roles.includes("toolchain")) return [];
-	return Object.entries(editor.languageServers).map(([name, server]) => ({
-		name,
-		source: { kind: "settings" },
-		command: [...server.command],
-		languages: [...server.languages],
-		rootMarkers: [...server.rootMarkers],
-		// A setting's value is TOML without dates: JSON as it is.
-		settings: server.settings,
-		initOptions: server.initOptions,
-	}));
+	return Promise.all(
+		Object.entries(editor.languageServers).map(([name, server]) =>
+			server.package === undefined
+				? Promise.resolve<LspServerConfigWire>({
+						name,
+						source: { kind: "settings" },
+						command: [...server.command],
+						languages: [...server.languages],
+						rootMarkers: [...server.rootMarkers],
+						rootRequired: server.rootRequired,
+						disable: [...server.disable],
+						// What it is told is the settings tree's (decision 24):
+						// a settings server has no defaults of its own.
+						settings: {},
+						initOptions: server.initOptions,
+						...(server.initOptionsSection === undefined
+							? {}
+							: { initOptionsSection: server.initOptionsSection }),
+					})
+				: packages.serverWire(
+						name,
+						{ ...server, package: server.package },
+						place,
+					),
+		),
+	);
 }
 
 /** What `partServersWire` needs of the extensions (`HostsExtensions`'s). */
@@ -37,7 +73,7 @@ export interface PartServerSource {
 /**
  * The servers parts declare (XT3's manifest `servers`), for a host of
  * `roles` on `place`: each runnable extension's `machine` or `toolchain`
- * part of those roles, bundled or approved for that role (declaring a
+ * part of those roles, approved for that role (declaring a
  * server is part of what the approval shows; the `languages` capability is
  * a part's API to its own servers, not their running). Its `command` has
  * `${extension}` (the extension delivered on the place) and `${root}` (the
@@ -45,6 +81,9 @@ export interface PartServerSource {
  *
  * A name already taken (a settings server's, or another part's) is not
  * run, and said; so is a server whose extension could not be delivered.
+ * A server naming a mason-registry `package` (decision 23) is resolved by
+ * `packages` as a settings server is, its arguments' `${extension}` and
+ * `${root}` resolved likewise; one that could not be had is `unavailable`.
  */
 export async function partServersWire(
 	source: PartServerSource,
@@ -52,7 +91,9 @@ export async function partServersWire(
 	place: ToolchainRuntime,
 	folder: string,
 	taken: ReadonlySet<string>,
+	devhubVersion: string,
 	log: (line: string) => void,
+	packages?: SettingsPackages,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set(taken);
 	const root = place.paths.toToolchain(folder) ?? folder;
@@ -61,8 +102,7 @@ export async function partServersWire(
 		const declared = (["machine", "toolchain"] as const).flatMap((role) => {
 			const part = extension.manifest.parts[role];
 			if (part === undefined || !roles.includes(role)) return [];
-			if (!extension.bundled && extension.approved?.[role] === undefined)
-				return [];
+			if (extension.approved?.[role] === undefined) return [];
 			return part.servers;
 		});
 		if (declared.length === 0) continue;
@@ -82,6 +122,49 @@ export async function partServersWire(
 				);
 				continue;
 			}
+			const resolve = (word: string): string =>
+				word.replaceAll("${extension}", directory).replaceAll("${root}", root);
+			const variables: OptionVariables = {
+				devhubVersion,
+				extensionVersion: extension.manifest.version,
+			};
+			if (server.package !== undefined) {
+				if (packages === undefined) {
+					log(
+						`the server ${server.id} of ${extension.repository} is not run${place.where}: it names the package ${server.package}, and no package can be installed here`,
+					);
+					continue;
+				}
+				names.add(server.id);
+				const wire = await packages.serverWire(
+					server.id,
+					{
+						command: server.command.map(resolve),
+						package: server.package,
+						...(server.version === undefined
+							? {}
+							: { version: server.version }),
+						languages: server.languages,
+						rootMarkers: [],
+						rootRequired: false,
+						disable: [],
+						initOptions: {},
+						...(server.initOptionsSection === undefined
+							? {}
+							: { initOptionsSection: server.initOptionsSection }),
+					},
+					place,
+					{ kind: "part", extension: extension.repository },
+				);
+				// The manifest's options are JSON (a `null` a TOML table cannot
+				// hold), so they go on the wire, not through the settings' shape.
+				out.push({
+					...wire,
+					settings: filledTable(server.settings, variables),
+					initOptions: filledTable(server.initializationOptions, variables),
+				});
+				continue;
+			}
 			const node = await nodeFor(server.command, () => place.nodeProgram());
 			if (node.kind === "unavailable") {
 				log(
@@ -91,11 +174,7 @@ export async function partServersWire(
 			}
 			names.add(server.id);
 			out.push(
-				serverWire(extension.repository, server, node, (word) =>
-					word
-						.replaceAll("${extension}", directory)
-						.replaceAll("${root}", root),
-				),
+				serverWire(extension.repository, server, node, resolve, variables),
 			);
 		}
 	}
@@ -104,7 +183,7 @@ export async function partServersWire(
 
 /**
  * The servers `ui` parts declare (LS14), for the UI host on this Mac: each
- * runnable extension's `ui` part, bundled or approved for `ui` (the
+ * runnable extension's `ui` part, approved for `ui` (the
  * approval shows the server as `host.exec` with its command). Its
  * `command` has `${extension}` (the extension's directory here) and
  * `${node}` (DevHub's Electron as Node, its environment the server's)
@@ -115,6 +194,7 @@ export async function partServersWire(
 export async function uiServersWire(
 	extensions: BrokerConfig["extensions"],
 	node: () => Promise<NodeProgram>,
+	devhubVersion: string,
 	log: (line: string) => void,
 ): Promise<LspServerConfigWire[]> {
 	const names = new Set<string>();
@@ -122,8 +202,14 @@ export async function uiServersWire(
 	for (const extension of extensions) {
 		const part = extension.manifest.parts.ui;
 		if (part === undefined || part.servers.length === 0) continue;
-		if (!extension.bundled && extension.approved?.ui === undefined) continue;
+		if (extension.approved?.ui === undefined) continue;
 		for (const server of part.servers) {
+			if (server.package !== undefined) {
+				log(
+					`the server ${server.id} of ${extension.repository} is not run: a ui part's server cannot name a package (decision 23: a machine or toolchain part's can)`,
+				);
+				continue;
+			}
 			if (server.command.some((word) => word.includes("${root}"))) {
 				log(
 					`the server ${server.id} of ${extension.repository} is not run: a ui part's server serves every Workspace, so \${root} names nothing`,
@@ -145,8 +231,12 @@ export async function uiServersWire(
 			}
 			names.add(server.id);
 			out.push(
-				serverWire(extension.repository, server, program, (word) =>
-					word.replaceAll("${extension}", extension.directory),
+				serverWire(
+					extension.repository,
+					server,
+					program,
+					(word) => word.replaceAll("${extension}", extension.directory),
+					{ devhubVersion, extensionVersion: extension.manifest.version },
 				),
 			);
 		}
@@ -164,11 +254,39 @@ async function nodeFor(
 	return node();
 }
 
+/** What a server's options name (`SERVER_OPTION_VARIABLES`). */
+interface OptionVariables {
+	readonly devhubVersion: string;
+	readonly extensionVersion: string;
+}
+
+/** A manifest server's options with their variables filled. */
+function filled(value: ManifestJson, variables: OptionVariables): ManifestJson {
+	if (typeof value === "string")
+		return value
+			.replaceAll("${devhub.version}", variables.devhubVersion)
+			.replaceAll("${extension.version}", variables.extensionVersion);
+	if (Array.isArray(value)) return value.map((one) => filled(one, variables));
+	if (typeof value === "object" && value !== null)
+		return Object.fromEntries(
+			Object.entries(value).map(([key, one]) => [key, filled(one, variables)]),
+		);
+	return value;
+}
+
+function filledTable(
+	table: { readonly [key: string]: ManifestJson },
+	variables: OptionVariables,
+): { readonly [key: string]: ManifestJson } {
+	return filled(table, variables) as { readonly [key: string]: ManifestJson };
+}
+
 function serverWire(
 	repository: string,
 	server: ServerDeclaration,
 	node: NodeProgram | { readonly kind: "none" },
 	resolve: (word: string) => string,
+	variables: OptionVariables,
 ): LspServerConfigWire {
 	const resolved = node.kind === "resolved" ? node : undefined;
 	return {
@@ -183,8 +301,13 @@ function serverWire(
 		),
 		languages: [...server.languages],
 		rootMarkers: [],
-		settings: {},
-		initOptions: {},
+		rootRequired: false,
+		disable: [],
+		settings: filledTable(server.settings, variables),
+		initOptions: filledTable(server.initializationOptions, variables),
+		...(server.initOptionsSection === undefined
+			? {}
+			: { initOptionsSection: server.initOptionsSection }),
 		...(resolved === undefined || Object.keys(resolved.environment).length === 0
 			? {}
 			: { env: { ...resolved.environment } }),

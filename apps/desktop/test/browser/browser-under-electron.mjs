@@ -1142,7 +1142,7 @@ async function main() {
     const paused = run(
       driver,
       ["run", "-"],
-      `await page.waitForTimeout(400); const at = Date.now(); await page.evaluate(() => 1); return Date.now() - at;`,
+      `await page.waitForTimeout(400); const asked = Date.now(); await page.evaluate(() => 1); return [asked, Date.now()];`,
     );
     await sleep(100);
     browser.control.takeOver();
@@ -1157,11 +1157,19 @@ async function main() {
       false,
       "the script waits at its next action while the person has the browser",
     );
+    // When the action was asked for and when it ran, against when the browser
+    // was handed back: not how long the script waited, which on a busy
+    // machine depends on how soon the script started.
+    const handedBack = Date.now();
     browser.control.handBack();
-    const waited = (await paused).data.result;
+    const [asked, ran] = (await paused).data.result;
     assert.ok(
-      waited >= 600,
-      `the action ran after the hand-back (${String(waited)} ms)`,
+      asked < handedBack,
+      `the action was asked for while the person had the browser (${String(handedBack - asked)} ms before the hand-back)`,
+    );
+    assert.ok(
+      ran >= handedBack,
+      `the action ran after the hand-back (${String(ran - handedBack)} ms after it)`,
     );
 
     for (const script of [

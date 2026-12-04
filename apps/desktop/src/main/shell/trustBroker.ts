@@ -19,6 +19,7 @@
  * hand is on Return can never be trusted by that keypress.
  */
 
+import { hostname } from "node:os";
 import type {
 	TrustAnswerWire,
 	TrustItemWire,
@@ -181,6 +182,7 @@ export class TrustBroker {
 function wire(batch: Batch): TrustReviewWire {
 	return {
 		batchId: batch.id,
+		hostname: hostname(),
 		entries: [...batch.entries.values()].map(
 			(entry): TrustReviewEntryWire => ({
 				item: entry.item,

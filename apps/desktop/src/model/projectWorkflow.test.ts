@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configDocument, interpretConfig } from "./config.js";
+import { ConfigError, configDocument, interpretConfig } from "./config.js";
 import {
   parseProjectWorkflows,
   primaryEntryPoint,
@@ -186,5 +186,401 @@ describe("the primary entry point", () => {
     ).toThrow(
       /orchestrator\.github\.workflows\.acme\/7\.primary_entry_point: each Project workflow marks exactly one state primary_entry_point = true/u,
     );
+  });
+});
+
+describe('approval = "<step>" on a state', () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path, hint) => {
+      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+    });
+  const [closed, author, reader] = definition["acme/7"];
+  const merge = {
+    name: "merge",
+    work: "active",
+    approval: "deliverable",
+    entry: { lane: "Merge" },
+    when: [
+      { fact: "issue.state", equals: "open" },
+      { fact: "issue.lane", equals: "Merge" },
+    ],
+  };
+  const open = { "issue.state": "open", "issue.lane": "Merge" } as const;
+
+  it("matches, and is entered, only once its step is approved; unread while that is not known", () => {
+    const states = parse({ "acme/7": [closed, author, reader, merge] })[
+      "acme/7"
+    ]!;
+    expect(states[3]).toMatchObject({ approval: "deliverable" });
+    expect(readWorkflow(states, open)).toEqual({ kind: "unmatched" });
+    expect(
+      readWorkflow(states, open, (step) => step === "deliverable"),
+    ).toMatchObject({ kind: "matched", state: { name: "merge" } });
+    expect(readWorkflow(states, open, () => undefined)).toEqual({
+      kind: "unread",
+    });
+    const facts = { ...open, "issue.lane": "Elsewhere" };
+    expect(workflowEntries(states, facts).map((one) => one.name)).not.toContain(
+      "merge",
+    );
+    expect(
+      workflowEntries(states, facts, () => true).map((one) => one.name),
+    ).toContain("merge");
+  });
+
+  it("is kept through the settings, also on a complete state; refused on the primary entry point, a drop state, or when not a step name", () => {
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: { "acme/7": [closed, author, reader, merge] },
+        },
+      },
+    });
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: {
+        github: {
+          workflows: { "acme/7": [{}, {}, {}, { approval: "deliverable" }] },
+        },
+      },
+    });
+    // A complete state may need the approval: the task closes only then.
+    const done = parse({
+      "acme/7": [{ ...closed, approval: "deliverable" }, author, reader],
+    })["acme/7"]!;
+    expect(readWorkflow(done, { "issue.state": "closed" })).toEqual({
+      kind: "unmatched",
+    });
+    expect(
+      readWorkflow(done, { "issue.state": "closed" }, () => true),
+    ).toMatchObject({ kind: "matched", state: { name: "closed" } });
+    for (const states of [
+      [{ ...merge, approval: "" }, author, reader],
+      [{ ...merge, approval: true }, author, reader],
+      [closed, author, { ...reader, approval: "deliverable" }],
+      [
+        closed,
+        author,
+        reader,
+        {
+          name: "dropped",
+          work: "paused",
+          drop: true,
+          approval: "deliverable",
+          when: [{ fact: "issue.lane", equals: "Gone" }],
+        },
+      ],
+    ])
+      expect(() => parse({ "acme/7": states })).toThrow(/approval/u);
+  });
+
+  it("refuses requires_review and the fact report.accepted by name, showing approval instead", () => {
+    expect(() =>
+      parse({
+        "acme/7": [{ ...closed, requires_review: true }, author, reader],
+      }),
+    ).toThrow(
+      /acme\/7\[0\]\.requires_review: requires_review is gone.*approval = "<step>"/u,
+    );
+    expect(() =>
+      parse({
+        "acme/7": [
+          closed,
+          author,
+          {
+            ...reader,
+            when: [...reader.when, { fact: "report.accepted", equals: true }],
+          },
+        ],
+      }),
+    ).toThrow(
+      /acme\/7\[2\]\.when\[4\]\.fact: report\.accepted is gone.*approval = "<step>"/u,
+    );
+    // The settings say it too, as the key's hint.
+    expect(() =>
+      interpretConfig({
+        version: 4,
+        orchestrator: {
+          github: {
+            projects: ["acme/7"],
+            workflows: {
+              "acme/7": [{ ...closed, requires_review: true }, author, reader],
+            },
+          },
+        },
+      }),
+    ).toThrow(ConfigError);
+    try {
+      interpretConfig({
+        version: 4,
+        orchestrator: {
+          github: {
+            projects: ["acme/7"],
+            workflows: {
+              "acme/7": [{ ...closed, requires_review: true }, author, reader],
+            },
+          },
+        },
+      });
+    } catch (error: unknown) {
+      expect((error as ConfigError).diagnostic.hint).toContain(
+        'approval = "<step>"',
+      );
+    }
+  });
+});
+
+describe('the fact approved: { fact = "approved", contains = "<step>" }', () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path, hint) => {
+      throw new Error(hint === undefined ? path : `${path}: ${hint}`);
+    });
+  const [closed, , reader] = definition["acme/7"];
+  // Two states in one lane: the team's lanes cannot be changed.
+  const confirm = {
+    name: "実装・レビュー公開の確認",
+    work: "active",
+    when: [
+      { fact: "issue.state", equals: "open" },
+      { fact: "issue.lane", equals: "In Progress" },
+      { fact: "approved", contains: "publish", not: true },
+    ],
+  };
+  const publish = {
+    name: "レビュー公開可",
+    work: "active",
+    approval: "publish",
+    when: [
+      { fact: "issue.state", equals: "open" },
+      { fact: "issue.lane", equals: "In Progress" },
+    ],
+  };
+  const states = parse({ "acme/7": [closed, reader, confirm, publish] })[
+    "acme/7"
+  ]!;
+  const facts = { "issue.state": "open", "issue.lane": "In Progress" } as const;
+  const name = (approved: (step: string) => boolean | undefined) => {
+    const reading = readWorkflow(states, facts, approved);
+    return reading.kind === "matched" ? reading.state.name : reading.kind;
+  };
+
+  it("tells two states in one lane apart: not proceeded, then proceeded; a consumed proceed flips it back", () => {
+    expect(states[2]!.when[2]).toEqual({
+      fact: "approved",
+      contains: "publish",
+      not: true,
+    });
+    // Before the proceed only the "not proceeded" state matches.
+    expect(name(() => false)).toBe("実装・レビュー公開の確認");
+    // After it only the gated state.
+    let proceeded = true;
+    const approved = (step: string) => step === "publish" && proceeded;
+    expect(name(approved)).toBe("レビュー公開可");
+    // Consumed (the task left the step): back to the first.
+    proceeded = false;
+    expect(name(approved)).toBe("実装・レビュー公開の確認");
+    // The head unread: the fact is unread, and so the state.
+    expect(name(() => undefined)).toBe("unread");
+    // Without the condition both states would match once approved.
+    const both = parse({
+      "acme/7": [
+        closed,
+        reader,
+        { ...confirm, when: confirm.when.slice(0, 2) },
+        publish,
+      ],
+    })["acme/7"]!;
+    expect(readWorkflow(both, facts, () => true).kind).toBe("ambiguous");
+  });
+
+  it("is kept through the settings; refused for a step no state approves, or without contains", () => {
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: { "acme/7": [closed, reader, confirm, publish] },
+        },
+      },
+    });
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: {
+        github: {
+          workflows: {
+            "acme/7": [
+              {},
+              {},
+              {
+                when: [
+                  {},
+                  {},
+                  { fact: "approved", contains: "publish", not: true },
+                ],
+              },
+              {},
+            ],
+          },
+        },
+      },
+    });
+    const unknown = {
+      ...confirm,
+      when: [
+        ...confirm.when.slice(0, 2),
+        { fact: "approved", contains: "deliverable", not: true },
+      ],
+    };
+    expect(() =>
+      parse({ "acme/7": [closed, reader, unknown, publish] }),
+    ).toThrow(
+      /acme\/7\[2\]\.when\[2\]\.contains: "deliverable" is not a step of this workflow/u,
+    );
+    for (const condition of [
+      { fact: "approved", equals: "publish" },
+      { fact: "approved", contains: "" },
+      { fact: "approved", starts_with: "pub" },
+    ])
+      expect(() =>
+        parse({
+          "acme/7": [
+            closed,
+            reader,
+            { ...confirm, when: [...confirm.when.slice(0, 2), condition] },
+            publish,
+          ],
+        }),
+      ).toThrow(/acme\/7\[2\]\.when\[2\]/u);
+  });
+});
+
+describe("done_allowed = true on a state", () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path) => {
+      throw new Error(path);
+    });
+  const [closed, author, reader] = definition["acme/7"];
+
+  it("is read, and kept through the settings; refused when it is not true", () => {
+    const read = parse({
+      "acme/7": [closed, { ...author, done_allowed: true }, reader],
+    });
+    expect(read["acme/7"]![1]).toMatchObject({ done_allowed: true });
+    expect(read["acme/7"]![2]).not.toHaveProperty("done_allowed");
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: {
+            "acme/7": [closed, { ...author, done_allowed: true }, reader],
+          },
+        },
+      },
+    });
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: {
+        github: {
+          workflows: { "acme/7": [{}, { done_allowed: true }, {}] },
+        },
+      },
+    });
+    expect(() =>
+      parse({ "acme/7": [closed, { ...author, done_allowed: false }, reader] }),
+    ).toThrow("acme/7[1].done_allowed");
+  });
+});
+
+describe("default_workflow: the workflow of a task on no Project with one", () => {
+  const github = (extra: Record<string, unknown>) => ({
+    version: 4,
+    orchestrator: {
+      github: {
+        projects: ["acme/7"],
+        workflows: definition,
+        ...extra,
+      },
+    },
+  });
+
+  it("names one of the workflows, and is kept through the settings; absent, there is none", () => {
+    const config = interpretConfig(github({ default_workflow: "acme/7" }));
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: { github: { default_workflow: "acme/7" } },
+    });
+    expect(configDocument(interpretConfig(github({})))).not.toMatchObject({
+      orchestrator: { github: { default_workflow: expect.anything() } },
+    });
+  });
+
+  it("is refused when it names no workflow", () => {
+    expect(() =>
+      interpretConfig(github({ default_workflow: "acme/8" })),
+    ).toThrow(ConfigError);
+    expect(() => interpretConfig(github({ default_workflow: 7 }))).toThrow(
+      ConfigError,
+    );
+  });
+});
+
+describe("a state marked drop", () => {
+  const parse = (value: unknown) =>
+    parseProjectWorkflows(value, (path) => {
+      throw new Error(path);
+    });
+  const [closed, author, reader] = definition["acme/7"];
+  const dropping = {
+    name: "着手前・担当外",
+    work: "paused",
+    drop: true,
+    when: [
+      { fact: "issue.state", equals: "open" },
+      { fact: "issue.assigned_to_me", equals: false },
+    ],
+  };
+
+  it("is read, and kept through the settings", () => {
+    const read = parse({ "acme/7": [closed, author, reader, dropping] });
+    expect(read["acme/7"]![3]).toMatchObject({
+      name: "着手前・担当外",
+      drop: true,
+    });
+    const config = interpretConfig({
+      version: 4,
+      orchestrator: {
+        github: {
+          projects: ["acme/7"],
+          workflows: { "acme/7": [closed, author, reader, dropping] },
+        },
+      },
+    });
+    expect(configDocument(config)).toMatchObject({
+      orchestrator: {
+        github: {
+          workflows: { "acme/7": [{}, {}, {}, { drop: true }] },
+        },
+      },
+    });
+  });
+
+  it("is refused with an entry or as the primary entry point, or when it is not true", () => {
+    expect(() =>
+      parse({
+        "acme/7": [
+          closed,
+          author,
+          reader,
+          { ...dropping, entry: { lane: "Todo" } },
+        ],
+      }),
+    ).toThrow("acme/7[3].drop");
+    expect(() =>
+      parse({ "acme/7": [closed, author, { ...reader, drop: true }] }),
+    ).toThrow("acme/7[2].drop");
+    expect(() =>
+      parse({
+        "acme/7": [closed, author, reader, { ...dropping, drop: false }],
+      }),
+    ).toThrow("acme/7[3].drop");
   });
 });

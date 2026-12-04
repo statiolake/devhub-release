@@ -47,6 +47,7 @@ describe("the default profile", () => {
       file: "/home/tester/.config/devhub/settings.toml",
       local: "/home/tester/.config/devhub/settings.local.toml",
       legacy: "/home/tester/.config/devhub/config.toml",
+      editorSettings: "/home/tester/.config/devhub/editor-settings.toml",
     });
   });
 

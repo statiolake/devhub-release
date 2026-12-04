@@ -25,6 +25,7 @@ import type {
   PageNode,
   PartRole,
   RevealTarget,
+  ServerLaunch,
   Workspace,
   WorkspaceInfo,
 } from "../../../../../packages/extension-api/devhub.js";
@@ -65,6 +66,7 @@ export type ServedReader = (directory: string, path: string) => Promise<string>;
 const MAYBE_ABSENT = new Set([
   "storage.get",
   "workspace.storage.get",
+  "workspace.settings.get",
   "secrets.get",
   "ui.ask",
   "ui.input",
@@ -329,6 +331,18 @@ export class PartContext {
           await this.#call("workspace.storage.set", [id, key, value]);
         },
       },
+      settings: {
+        get: (section) => this.#maybe("workspace.settings.get", [id, section]),
+        set: async (key, value) => {
+          // Removal is the value left out: `null` is a value, which TOML refuses.
+          await this.#call(
+            "workspace.settings.set",
+            value === undefined ? [id, key] : [id, key, value],
+          );
+        },
+        onDidChange: (fn) =>
+          this.#subscribe("workspace.settings.onDidChange", [id], fn),
+      },
       terminal: {
         run: async (argv, options) => {
           await this.#call("workspace.terminal.run", [id, argv, options]);
@@ -516,6 +530,15 @@ export class PartContext {
           this.#subscribe("languages.onRequest", [server, method], fn),
         onNotification: (server, method, fn) =>
           this.#subscribe("languages.onNotification", [server, method], fn),
+        resolveLaunch: (server, fn) =>
+          this.#subscribe(
+            "languages.resolveLaunch",
+            [server],
+            async (launch: ServerLaunch) => (await fn(launch)) ?? null,
+          ),
+        setStatus: (server, status) => {
+          this.#notify("languages.setStatus", [server, status ?? null]);
+        },
         middleware: (server, methods, hooks) => {
           // `undefined` from a hook leaves the value as it was.
           const hook = (

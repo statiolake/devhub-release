@@ -19,6 +19,17 @@
 
 import { argumentValue } from "./cliDefaults.js";
 
+/**
+ * The model a start runs on over its profile's own, and whether the start
+ * chose it (`--model`) or carries one on: a resumed session's, the task's,
+ * the orchestrator's setting for its forks. Only a choice is the Agent's
+ * `AgentProfile.chosenModel`.
+ */
+export interface StartModel {
+  readonly name: string;
+  readonly chosen: boolean;
+}
+
 /** Claude's aliases for its current models, cheapest first. */
 export const MODEL_ALIASES = ["haiku", "sonnet", "opus"] as const;
 

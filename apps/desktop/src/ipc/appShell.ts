@@ -172,8 +172,8 @@ export interface AgentWire {
 	/** Under the orchestrator's management (`Agent.managed`); absent is not. */
 	readonly managed?: true;
 	/**
-	 * Direct mode: the person talks with it themselves
-	 * (`OrchestratorService.isDirect`), so it is theirs to look at for now
+	 * Direct talk: the person talks with it themselves
+	 * (`OrchestratorService.isDirectTalk`), so it is theirs to look at for now
 	 * (`orchestratorsAgent`); absent is not.
 	 */
 	readonly direct?: true;
@@ -209,6 +209,13 @@ export interface AgentWire {
 	 * (`model/agentModel.ts`). Absent when they name none.
 	 */
 	readonly model?: string;
+	/**
+	 * The model its start chose over its profile's (`--model`,
+	 * `AgentProfile.chosenModel`): the row's quiet badge. Absent when it
+	 * chose none — `model` is then the profile's, `[agents.<cli>]`'s default
+	 * or a resumed session's.
+	 */
+	readonly chosenModel?: string;
 	readonly id: string;
 	readonly ordinal: number;
 	readonly profileId: string;
@@ -245,6 +252,12 @@ export interface AgentWire {
 	 * Absent when it is not. See `isMaintenanceTurn` in `model/conversation.ts`.
 	 */
 	readonly maintenance?: true;
+	/**
+	 * Its idle CLI is stopped to free memory, the row and conversation staying:
+	 * said as a badge beside its status, never in its name or activity. Absent
+	 * while it runs. See `ConversationReading.asleep`.
+	 */
+	readonly asleep?: true;
 	/**
 	 * Text DevHub is holding for this Agent, and why it has not gone yet.
 	 *
@@ -500,18 +513,6 @@ export type AppErrorCodeWire =
 	 */
 	| "usage_unreadable"
 	/**
-	 * `Cmd+Q V` on a Workspace with no Agent: a terminal is an Agent's own
-	 * (`model/agentTerminal.ts`), so there is none to show. Said, so the chord
-	 * is not a key that silently did nothing.
-	 */
-	| "terminal_needs_agent"
-	/**
-	 * `Cmd+Q V` on the workbench alone: the terminal is only on screen with
-	 * its Agent, and no Agent is. Said for the same reason; the terminal, if
-	 * there is one, is left exactly as it was.
-	 */
-	| "terminal_needs_agent_view"
-	/**
 	 * `Cmd+Q Shift+T` could not bring back what was closed — its folder is
 	 * gone, its session cannot be resumed, its machine did not answer. The
 	 * detail says which and what became of the entry (`model/recentlyClosed.ts`).
@@ -600,10 +601,6 @@ export const APP_ERROR_SUMMARY: Readonly<Record<AppErrorCodeWire, string>> = {
 		"Chords cannot switch the keyboard out of an input method: DevHub could not change the input source.",
 	usage_unreadable:
 		"DevHub could not read a CLI's usage limits. It tries again at the next reading.",
-	terminal_needs_agent:
-		"There is no Agent here to open a terminal for: a terminal belongs to an Agent. Start one with Cmd+Q C, then Cmd+Q V.",
-	terminal_needs_agent_view:
-		"The terminal is shown with its Agent. Switch to the Agent (Cmd+Q Cmd+J) or split (Cmd+Q Z), then Cmd+Q V.",
 	closed_not_reopened: "DevHub could not bring back what was closed.",
 	container_unavailable: "DevHub could not use that container.",
 	link_unavailable: "Couldn't open the DevHub link.",
@@ -1365,7 +1362,8 @@ export interface WorkspaceWire {
 	 */
 	readonly container?: ContainerAttachmentWire;
 	/**
-	 * The person opened it explicitly (`Workspace.pinned`, prefix `f` or `i`):
+	 * The person opened it explicitly (`Workspace.pinned`: prefix `f` or `i`,
+	 * or `devhub --tell` from the person's side):
 	 * the only Workspaces drawn among their rows, even when it is managed.
 	 * Absent is not.
 	 */
@@ -1502,7 +1500,8 @@ export function sidebarWorkspaces<
 	readonly managed: readonly W[];
 	/**
 	 * The person's: the rows below Scratch, and what the digits count. Only
-	 * a Workspace the person opened (`pinned`: prefix `f` or `i`) is one; one
+	 * a Workspace the person opened (`pinned`: prefix `f` or `i`, or
+	 * `devhub --tell` from their side) is one; one
 	 * the orchestrator opened by itself is not listed, though it exists and
 	 * works. A managed Workspace holding an agent of the person's own is among them
 	 * too, with those agents (`holdsOwnAgents`): one Workspace drawn in both
@@ -1542,9 +1541,9 @@ export function sidebarWorkspaces<
 /**
  * Whether the Sidebar draws `agent` under the Orchestrator row, as the
  * orchestrator's work, rather than among the person's rows. Managed, and the
- * person not in direct mode with it: one they are talking with themselves
+ * person not in direct talk with it: one they are talking with themselves
  * is one they are looking at, so it stands among their rows, with their
- * treatment (unread marks), until direct mode ends. The one rule every
+ * treatment (unread marks), until direct talk ends. The one rule every
  * reader of the two sections uses, so the rows drawn and the order walked
  * cannot disagree.
  */

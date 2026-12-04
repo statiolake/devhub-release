@@ -123,7 +123,7 @@ function fakeTrust(initial: readonly TrustGrantWire[]) {
     },
     machines: () =>
       Promise.resolve([
-        { id: "local", label: "This Mac" },
+        { id: "local", label: "This computer" },
         { id: "ssh:box", label: "box (SSH)" },
       ]),
     browse: vi.fn((machine: string, path?: string) =>
@@ -178,8 +178,8 @@ describe("Settings ▸ Trust", () => {
     expect(options()[0]).not.toHaveClass("is-depth-1");
     expect(
       screen.getAllByRole("presentation").map((heading) => heading.textContent),
-    ).toEqual(["This Mac", "MCP servers · This Mac", "box (SSH)"]);
-    expect(screen.getByText("This Mac (local)")).toBeInTheDocument();
+    ).toEqual(["This computer", "MCP servers · This computer", "box (SSH)"]);
+    expect(screen.getByText("This computer (local)")).toBeInTheDocument();
     // The arrows move the selection; the inspector follows.
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
     expect(screen.getByText("/Users/me/src/app/.git")).toBeInTheDocument();

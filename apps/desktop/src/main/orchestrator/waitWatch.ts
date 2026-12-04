@@ -1,15 +1,20 @@
 /**
- * The watch on members that are counted as working
- * (`docs/orchestrator.md`, "A member waiting on background work"): every
- * `WAIT_CHECK_MS`, a short excerpt of the transcript of each is given to the
+ * The watch on members' turns (`docs/orchestrator.md`, "Members: illegal
+ * waiting"): a turn in progress for a whole `WAIT_CHECK_MS`, and each
+ * interval after, has a short excerpt of its transcript given to the
  * `quick_text` purpose's profile (`OrchestratorServicePorts.summarize`),
- * asking whether the member is making progress, waits on a background task
- * (its turn over) or waits in a foreground call (a sleep, a poll). Either wait
- * gets one message, worded to the case, with the three ways out. The excerpt
- * carries the tool lines (`activityExcerpt`).
+ * asking whether the member is making progress, or its turn only waits —
+ * on a background task, or in a foreground call (a sleep, a poll). Never
+ * an idle member, nor a turn waiting on the person. On either
+ * wait DevHub acts, then tells (`OrchestratorService.#watchWaiting`): it
+ * interrupts the member's turn, stops its running call and every background
+ * task its CLI lists, then instructs it (`illegal_wait`, the task's
+ * `instruction`): do not wait — escalate, or go on with other work. One
+ * outstanding per member: nothing more until it took a turn on it and its
+ * transcript changed. The excerpt carries the tool lines (`activityExcerpt`).
  */
 
-/** How often a working member is looked at: the least between two checks of it. */
+/** How often a member is looked at: the least between two checks of it. */
 export const WAIT_CHECK_MS = 10 * 60_000;
 
 /** The most of the transcript's end the question carries. */
@@ -22,7 +27,7 @@ export function waitPrompt(excerpt: string): string {
 	return [
 		"You classify. Do not run tools. Reply with one word: BACKGROUND, FOREGROUND, PROGRESS or UNCLEAR.",
 		"Below are the latest entries of a coding agent working on a task: its words, its tool calls (command, foreground or background, status, how long it has run) and the CLI's background task list.",
-		"BACKGROUND: the agent ended its turn, or is idle, only to wait for a background task (a dev server, a watcher, a long build) while only background work runs.",
+		"BACKGROUND: the agent's turn is still running, but only to wait for a background task (a dev server, a watcher, a long build) — checking on it or waiting for it to finish — while only background work runs.",
 		"FOREGROUND: the agent sits in a running tool call that only waits (a long sleep, a poll or watch loop) with no progress, unless what it waits for is genuinely needed and advancing.",
 		"PROGRESS: it is doing the task's work (reading, editing, testing, asking, reporting). UNCLEAR: it cannot be told.",
 		"---",

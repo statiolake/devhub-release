@@ -68,10 +68,8 @@ export interface GraphNode {
     readonly nextAt?: number;
   };
   readonly stalled: boolean;
-  /** Runnable with no agent, and said so (`task.needs_handling`). */
+  /** Runnable with no agent: the leader is asked for one (`task.notice`). */
   readonly unowned?: true;
-  /** Runnable with nobody on it: its place in the run queue (1: next). */
-  readonly queue?: { readonly position: number; readonly scheduled: boolean };
   /** A task's state (`TaskPlanWire.place`), its number with it. */
   readonly place?: TaskPlanWire["place"];
   /** Its deadline at risk. */
@@ -104,7 +102,7 @@ export interface PlanGraph {
   readonly height: number;
 }
 
-export const NODE_WIDTH = 156;
+export const NODE_WIDTH = 208;
 export const NODE_HEIGHT = 60;
 /** Between two nodes of a column. */
 const GAP_Y = 14;
@@ -157,7 +155,6 @@ export function planGraph(
           ? {}
           : { voidGates: task.plan.voidGates }),
         ...(due === undefined ? {} : { due }),
-        ...(task.plan.queue === undefined ? {} : { queue: task.plan.queue }),
         place: task.plan.place,
       },
       preds: task.plan.after.map((one) => one.ref),

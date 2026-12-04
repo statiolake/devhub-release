@@ -60,7 +60,7 @@ describe("an Agent's metadata in its tooltip", () => {
 
   it("says what the orchestration says of it: its task, and needs action", () => {
     const lines = agentTooltipFacts(agent({ managed: true }), {
-      task: { id: 12, title: "ログイン修正", status: "waiting" },
+      task: { id: 12, title: "ログイン修正", state: "waiting" },
       needsAction: "idle",
     }).map((fact) => [fact.icon, fact.text]);
     expect(lines).toEqual(
@@ -71,7 +71,7 @@ describe("an Agent's metadata in its tooltip", () => {
     );
     expect(
       agentTooltipFacts(agent({ managed: true }), {
-        task: { id: 3, title: "A", status: "in_progress" },
+        task: { id: 3, title: "A", state: "processing" },
       }).map((fact) => [fact.icon, fact.text]),
     ).toContainEqual(["orchestrator", "%3 (処理中): A"]);
   });

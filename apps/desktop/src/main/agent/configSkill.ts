@@ -69,12 +69,18 @@ description: Every DevHub setting - the keys of settings.toml (sections, types, 
 
 - \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME/devhub/\` when set;
   a non-default DevHub profile \`DEVHUB_PROFILE=<p>\` reads
-  \`~/.config/devhub-<p>/settings.toml\`). It is the only file DevHub reads:
-  there is no layering. An old \`settings.local.toml\` or \`config.toml\` is
+  \`~/.config/devhub-<p>/settings.toml\`). It is the only settings file of
+  DevHub's own: there is no layering. An old \`settings.local.toml\` or \`config.toml\` is
   folded in once on start and renamed; never write one.
 - Unknown keys are refused. The whole file is validated before any of it is
   adopted; DevHub picks up a saved edit at once, and a file that does not
   load leaves the last good settings in effect (the window says why).
+- What the language servers are told (VS Code's settings: \`"rust-analyzer.check.command" = "clippy"\`,
+  \`[gopls]\`) is not in it: it is \`editor-settings.toml\` beside it, under each
+  Workspace's \`.vscode/settings.json\` and \`.devhub/settings.toml\`; top-level
+  keys only are dotted paths. \`[editor.language_servers.<name>]\` here says how
+  to run a server (\`command\`, \`languages\`, \`root_markers\`, \`init_options\`,
+  \`init_options_section\`) and a \`settings\` key there is refused.
 - Themes are \`[themes."<name>"]\` tables in this same file
   (docs/themes.md). Runtime state (\`state.json\` in DevHub's user data) is
   DevHub's own: never edit it by hand.

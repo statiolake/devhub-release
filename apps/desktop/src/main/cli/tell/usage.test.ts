@@ -31,10 +31,8 @@ describe("devhub --tell usage", () => {
 				clis: [
 					{
 						cli: "claude",
-						reader: {
-							readAt: at(5, 14, 2),
-							problem: { at: at(5, 14, 4), text: "429 from the endpoint" },
-						},
+						read: { at: at(5, 14, 2), by: "agent" },
+						problem: { at: at(5, 14, 4), text: "429 from the endpoint" },
 						windows: [
 							{ window: "5-hour", usedPercent: 16.4, resetsAt: at(5, 19, 20) },
 							{ window: "7-day", usedPercent: 39, resetsAt: at(8, 10, 0) },
@@ -43,14 +41,14 @@ describe("devhub --tell usage", () => {
 					{
 						cli: "codex",
 						note: "no_plan_limits",
-						reader: { readAt: at(5, 14, 1) },
+						read: { at: at(5, 14, 1), by: "reader" },
 					},
 				],
 			},
 			now,
 		);
 		expect(text.split("\n")).toEqual([
-			"claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 (3 min ago) · last attempt: 429 from the endpoint",
+			"claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 by an Agent (3 min ago) · last attempt: 429 from the endpoint",
 			"codex: no plan limits · read 14:01 (4 min ago)",
 		]);
 	});
@@ -62,7 +60,7 @@ describe("devhub --tell usage", () => {
 					clis: [
 						{
 							cli: "claude",
-							reader: { readAt: at(5, 12, 5) },
+							read: { at: at(5, 12, 5), by: "reader" },
 							windows: [
 								{ window: "5-hour", usedPercent: 85, resetsAt: at(5, 14, 0) },
 							],
@@ -87,7 +85,7 @@ describe("devhub --tell usage", () => {
 				clis: [
 					{
 						cli: "claude",
-						reader: { readAt: now - 120_000 },
+						read: { at: now - 120_000, by: "reader" },
 						windows: [
 							{
 								window: "5-hour",
@@ -101,7 +99,7 @@ describe("devhub --tell usage", () => {
 					},
 					{
 						cli: "codex",
-						reader: { problem: { at: now - 1000, text: "failed" } },
+						problem: { at: now - 1000, text: "failed" },
 					},
 				],
 			},
@@ -136,6 +134,7 @@ describe("devhub --tell usage", () => {
 						},
 					],
 					lastReadAt: new Date(now - 120_000).toISOString(),
+					lastReadBy: "reader",
 					ageSeconds: 30,
 					problem: null,
 					note: null,
@@ -146,6 +145,7 @@ describe("devhub --tell usage", () => {
 					plan: null,
 					windows: [],
 					lastReadAt: null,
+					lastReadBy: null,
 					ageSeconds: null,
 					problem: { at: new Date(now - 1000).toISOString(), text: "failed" },
 					note: null,
@@ -161,7 +161,7 @@ describe("devhub --tell usage: Claude's extra usage", () => {
 		clis: [
 			{
 				cli: "claude" as const,
-				reader: { readAt: now },
+				read: { at: now, by: "reader" as const },
 				extraUsage: { readAt: now, ...extraUsage } as {
 					enabled: boolean;
 					readAt: number;

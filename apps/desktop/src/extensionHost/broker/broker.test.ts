@@ -18,7 +18,9 @@ import {
   type RpcMessage,
 } from "../../ipc/extensionHost.js";
 import {
+  effectiveCapabilities,
   parseManifest,
+  PART_ROLES,
   type ExtensionManifest,
 } from "../../ipc/extensionManifest.js";
 import { localChannels } from "../host.js";
@@ -72,12 +74,21 @@ function manifest(): ExtensionManifest {
   return parsed.manifest;
 }
 
+/** What the person approved when they said yes to every capability asked. */
+function approvedAll(manifest: ExtensionManifest): BrokerExtension["approved"] {
+  const out: Partial<Record<(typeof PART_ROLES)[number], string[]>> = {};
+  for (const role of PART_ROLES) {
+    const part = manifest.parts[role];
+    if (part !== undefined) out[role] = [...effectiveCapabilities(role, part)];
+  }
+  return out as BrokerExtension["approved"];
+}
+
 function extension(over: Partial<BrokerExtension> = {}): BrokerExtension {
   return {
     repository: "me/sample",
     manifest: manifest(),
     tag: "v1",
-    bundled: false,
     approved: null,
     grants: [],
     directory: "/ext",
@@ -175,8 +186,10 @@ describe("the broker", () => {
     expect(started).toEqual([]);
   });
 
-  it("never asks about a bundled extension", async () => {
-    const { host, page, asked } = setup(extension({ bundled: true }));
+  it("does not ask about a version the person already approved", async () => {
+    const { host, page, asked } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
     host("w1", { machine: { kind: "local" }, container: false });
     await page("w1").request("ext/activate", { event: "command" });
     expect(asked()).toBe(0);
@@ -284,9 +297,7 @@ describe("the broker", () => {
         args: ["w1", { by: "name", name: "web" }],
       });
     // A local part: granted at approval, the fake part's service answers.
-    const local = setup(
-      extension({ bundled: true, manifest: attaching, approved }),
-    );
+    const local = setup(extension({ manifest: attaching, approved }));
     const attached: unknown[] = [];
     local.broker.serve("workspace.attachContainer", (caller, args) => {
       attached.push([caller.role, args]);
@@ -327,7 +338,9 @@ describe("the broker", () => {
   });
 
   it("keeps one extension's subscriptions apart per Workspace", async () => {
-    const { host, page, broker } = setup(extension({ bundled: true }));
+    const { host, page, broker } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
     const place: HostPlaceWire = {
       machine: { kind: "local" },
       container: false,
@@ -377,7 +390,9 @@ describe("the broker", () => {
   });
 
   it("runs and completes the subcommands a part registered (`:Sample stop api`)", async () => {
-    const { host, page } = setup(extension({ bundled: true }));
+    const { host, page } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
     const { rpc, started } = host("w1", {
       machine: { kind: "local" },
       container: false,
@@ -554,7 +569,7 @@ describe("pages (XT6)", () => {
         extension({
           repository: "me/pager",
           manifest: pageManifest(placement),
-          bundled: true,
+          approved: approvedAll(pageManifest(placement)),
         }),
       ],
     });
@@ -714,7 +729,10 @@ describe("a ui part's port (XT4)", () => {
       }),
     );
     if (!parsed.ok) throw new Error("refused");
-    return extension({ manifest: parsed.manifest, bundled: true });
+    return extension({
+      manifest: parsed.manifest,
+      approved: approvedAll(parsed.manifest),
+    });
   }
 
   /** Main answering `part/runUi` as `hosts.ts` does: a new port, a Worker on it. */
@@ -825,7 +843,10 @@ describe("UI services (XT10)", () => {
       }),
     );
     if (!parsed.ok) throw new Error("refused");
-    return extension({ manifest: parsed.manifest, bundled: true });
+    return extension({
+      manifest: parsed.manifest,
+      approved: approvedAll(parsed.manifest),
+    });
   };
   const local = { machine: { kind: "local" as const }, container: false };
 
@@ -926,7 +947,7 @@ describe("secrets and storage (XT11)", () => {
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
     return extension({
       manifest: parsed.manifest,
-      bundled: true,
+      approved: approvedAll(parsed.manifest),
       secrets: mapped,
     });
   };
@@ -996,7 +1017,11 @@ describe("agents and links (XT12)", () => {
       }),
     );
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
-    return extension({ repository, manifest: parsed.manifest, bundled: true });
+    return extension({
+      repository,
+      manifest: parsed.manifest,
+      approved: approvedAll(parsed.manifest),
+    });
   };
   const local = { machine: { kind: "local" as const }, container: false };
 
@@ -1138,7 +1163,7 @@ describe("a ui part reaching a Workspace's part (RV2)", () => {
         extension({
           repository: "me/pager",
           manifest: parsed.manifest,
-          bundled: true,
+          approved: approvedAll(parsed.manifest),
         }),
       ],
     });
@@ -1214,7 +1239,10 @@ describe("a part's own servers (decision 14)", () => {
       }),
     );
     if (!parsed.ok) throw new Error(JSON.stringify(parsed));
-    return extension({ manifest: parsed.manifest, bundled: true });
+    return extension({
+      manifest: parsed.manifest,
+      approved: approvedAll(parsed.manifest),
+    });
   }
 
   const call = (
@@ -1300,7 +1328,27 @@ describe("a part's own servers (decision 14)", () => {
         requests: ["x/ask"],
         send: ["textDocument/hover"],
         receive: [],
+        status: null,
       });
+    // Its word on the server (CP2): sent with the hooks, checked.
+    rpc.notify("ext/notify", {
+      extension: "me/sample",
+      role: "machine",
+      member: "languages.setStatus",
+      args: ["ra", { text: "Not signed in", tone: "warning", serving: false }],
+    });
+    await expect
+      .poll(() => (hooks.at(-1) as { status: unknown }).status)
+      .toEqual({ text: "Not signed in", tone: "warning", serving: false });
+    rpc.notify("ext/notify", {
+      extension: "me/sample",
+      role: "machine",
+      member: "languages.setStatus",
+      args: ["ra", { text: "Ready" }],
+    });
+    await expect
+      .poll(() => (hooks.at(-1) as { status: unknown }).status)
+      .toEqual({ text: "Ready", tone: "info", serving: true });
     // Back from the host: to the part's subscriptions.
     rpc.notify("lsp/part/notification", {
       extension: "me/sample",
@@ -1350,7 +1398,7 @@ describe("a part's own servers (decision 14)", () => {
     await expect
       .poll(() => (hooks.at(-1) as { notifications: string[] }).notifications)
       .toEqual([]);
-    // The part ended: its hooks go with it, told to the host it ran on.
+    // The part ended: its hooks and its word go with it, told to the host it ran on.
     rpc.notify("part/exited", {
       extension: "me/sample",
       role: "machine",
@@ -1367,7 +1415,201 @@ describe("a part's own servers (decision 14)", () => {
         requests: [],
         send: [],
         receive: [],
+        status: null,
       });
+  });
+});
+
+describe("a part resolves its server's launch, and reads and writes its Workspace's settings (decision 23)", () => {
+  function settingsExtension(capabilities: string[]): BrokerExtension {
+    const parsed = parseManifest(
+      JSON.stringify({
+        name: "python",
+        title: "Python",
+        version: "1.0.0",
+        apiVersion: 1,
+        activation: ["command"],
+        command: { part: "toolchain", palette: [] },
+        parts: {
+          toolchain: {
+            main: "dist/toolchain.js",
+            capabilities,
+            servers: [
+              {
+                id: "ruff",
+                package: "ruff",
+                command: ["ruff", "server"],
+                languages: ["python"],
+                initOptionsSection: "ruff",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    expect(parsed.manifest.parts.toolchain?.servers[0]).toEqual({
+      id: "ruff",
+      package: "ruff",
+      command: ["ruff", "server"],
+      languages: ["python"],
+      initOptionsSection: "ruff",
+      initializationOptions: {},
+      settings: {},
+    });
+    return extension({
+      manifest: parsed.manifest,
+      approved: approvedAll(parsed.manifest),
+    });
+  }
+
+  async function started(capabilities: string[]) {
+    const world = setup(settingsExtension(capabilities));
+    const { rpc } = world.host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    await world.page("w1").request("ext/activate", { event: "command" });
+    const call = (member: string, args: JsonValue[], subscription?: string) =>
+      rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "toolchain",
+        member,
+        args,
+        ...(subscription === undefined ? {} : { subscription }),
+      });
+    return { ...world, rpc, call };
+  }
+
+  it("starts the declaring part before a launch, so a hook its activate registers is asked the first time, and checks what it returns", async () => {
+    const world = setup(settingsExtension(["languages"]));
+    const { rpc } = world.host("w1", {
+      machine: { kind: "local" },
+      container: false,
+    });
+    const started: string[] = [];
+    // The part registers its hook while it activates, as a real one does.
+    rpc.handle("part/start", async ({ init }) => {
+      started.push(init.role);
+      await rpc.request("ext/call", {
+        extension: "me/sample",
+        role: "toolchain",
+        member: "languages.resolveLaunch",
+        args: ["ruff"],
+        subscription: "s1",
+      });
+      return null;
+    });
+    let answer: JsonValue = {
+      command: ["/work/.venv/bin/ruff", "server"],
+      env: { VIRTUAL_ENV: "/work/.venv" },
+    };
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event): JsonValue => {
+      events.push(event);
+      return answer;
+    });
+    const launch = {
+      command: ["/delivered/ruff", "server"],
+      env: {},
+      root: "/work",
+      settings: { ruff: { lineLength: 100 } },
+    };
+    const ask = () =>
+      rpc.request("lsp/part/launch", {
+        extension: "me/sample",
+        server: "ruff",
+        launch,
+      });
+    // Nothing started it before: the launch does, and its hook answers.
+    await expect(ask()).resolves.toEqual({
+      command: ["/work/.venv/bin/ruff", "server"],
+      env: { VIRTUAL_ENV: "/work/.venv" },
+    });
+    expect(started).toEqual(["toolchain"]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        message: "languages.launch",
+        subscription: "s1",
+        args: [launch],
+      }),
+    );
+    // Nothing returned: the launch as given.
+    answer = null;
+    await expect(ask()).resolves.toBeNull();
+    answer = { command: "ruff" };
+    await expect(ask()).rejects.toThrow(
+      "has a command that is not a list of words",
+    );
+    // A server no part declares is refused.
+    await expect(
+      rpc.request("lsp/part/launch", {
+        extension: "me/sample",
+        server: "nope",
+        launch,
+      }),
+    ).rejects.toThrow("which no part it serves declares");
+    expect(started).toEqual(["toolchain"]);
+  });
+
+  it("forwards get and set to main with the part's Workspace, refuses them without the capability, and tells onDidChange", async () => {
+    const { call, main, rpc } = await started([
+      "settings.read",
+      "settings.write",
+    ]);
+    const forwarded: unknown[] = [];
+    main.handle("ext/service", (params) => {
+      forwarded.push(params);
+      return params.member === "workspace.settings.get" ? "basic" : null;
+    });
+    await expect(
+      call("workspace.settings.get", [
+        "w1",
+        "python.analysis.typeCheckingMode",
+      ]),
+    ).resolves.toBe("basic");
+    await call("workspace.settings.set", ["w1", "ruff.path", ["/x/ruff"]]);
+    expect(forwarded).toEqual([
+      expect.objectContaining({
+        workspace: "w1",
+        member: "workspace.settings.get",
+        args: ["w1", "python.analysis.typeCheckingMode"],
+      }),
+      expect.objectContaining({
+        member: "workspace.settings.set",
+        args: ["w1", "ruff.path", ["/x/ruff"]],
+      }),
+    ]);
+    const events: unknown[] = [];
+    rpc.handle("part/event", (event): JsonValue => {
+      events.push(event);
+      return null;
+    });
+    await call("workspace.settings.onDidChange", ["w1"], "s9");
+    main.notify("broker/workspaceSettings", {
+      workspace: "w2",
+      settings: { other: true },
+    });
+    main.notify("broker/workspaceSettings", {
+      workspace: "w1",
+      settings: { ruff: { path: ["/x/ruff"] } },
+    });
+    await expect
+      .poll(() => events)
+      .toEqual([
+        expect.objectContaining({
+          message: "workspace.settings.didChange",
+          subscription: "s9",
+          args: [{ ruff: { path: ["/x/ruff"] } }],
+        }),
+      ]);
+    const bare = await started(["languages"]);
+    await expect(
+      bare.call("workspace.settings.get", ["w1", "x"]),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
+    await expect(
+      bare.call("workspace.settings.set", ["w1", "x", 1]),
+    ).rejects.toMatchObject({ code: RPC_ERRORS.permission });
   });
 });
 
@@ -1421,7 +1663,7 @@ describe("a ui part's own servers (LS14)", () => {
         extension({
           repository: "me/ghost",
           manifest: parsed.manifest,
-          bundled: true,
+          approved: approvedAll(parsed.manifest),
         }),
       ],
     });
@@ -1481,6 +1723,7 @@ describe("a ui part's own servers (LS14)", () => {
         requests: [],
         send: [],
         receive: [],
+        status: null,
       });
     lsp.notify("lsp/part/notification", {
       extension: "me/ghost",
@@ -1511,7 +1754,9 @@ describe("a ui part's own servers (LS14)", () => {
 
 describe("a Workspace's activity (decision 16)", () => {
   it("stops its parts when it is inactive, starts them again when it is active, and says one that did not come back", async () => {
-    const { host, page, main } = setup(extension({ bundled: true }));
+    const { host, page, main } = setup(
+      extension({ approved: approvedAll(manifest()) }),
+    );
     const { rpc, started } = host("w1", {
       machine: { kind: "local" },
       container: false,

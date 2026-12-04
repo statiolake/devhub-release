@@ -8,8 +8,8 @@ import {
 	directEnterMessage,
 	directLeaveMessage,
 	decidedMessage,
-	taskHandlingMessage,
-	recommendationTakenMessage,
+	eventsMessage,
+	nagMessage,
 	returnedMessage,
 	reviewCommentMessage,
 	reviewSubmittedMessage,
@@ -18,7 +18,6 @@ import {
 	MASTER,
 	VAGUE_FRAMINGS,
 	WORKER_SPEAKERS,
-	wordsAnswerMessage,
 } from "./workerMessages.js";
 
 const REVIEW_COMMENT = {
@@ -37,36 +36,25 @@ const REVIEW_COMMENT = {
 const WORKER_BOUND: Record<string, readonly [string, string]> = {
 	directEnter: [SYSTEM_NOTICE, directEnterMessage()],
 	directLeave: [SYSTEM_NOTICE, directLeaveMessage()],
-	missingEscalation: [
+	nag: [SYSTEM_NOTICE, nagMessage({ id: 4, title: "完了確認" })],
+	nagInWorkflow: [
 		SYSTEM_NOTICE,
-		taskHandlingMessage({ id: 4, title: "完了確認" }),
+		nagMessage(
+			{ id: 4, title: "完了確認" },
+			{ name: "Review", instruction: "PR を出す" },
+		),
 	],
-	recommendationTaken: [
-		MASTER,
-		recommendationTakenMessage(1, "移行", "A にする", "PR を閉じた"),
+	events: [
+		SYSTEM_NOTICE,
+		eventsMessage({ id: 4, title: "完了確認" }, [{ text: "- CI: 失敗" }]),
 	],
-	wordsAnswer: [MASTER, wordsAnswerMessage(2, "名前", "B で", "(b)")],
 	decidedByRouter: [
 		LEADER,
-		decidedMessage(
-			answererOf("router"),
-			3,
-			"順番",
-			"先に API",
-			"前と同じ",
-			undefined,
-		),
+		decidedMessage(answererOf("router"), 3, "順番", "先に API", "前と同じ"),
 	],
 	decidedByHandler: [
 		LEADER,
-		decidedMessage(
-			answererOf("handler"),
-			3,
-			"順番",
-			"先に API",
-			"前と同じ",
-			"済み",
-		),
+		decidedMessage(answererOf("handler"), 3, "順番", "先に API", "前と同じ"),
 	],
 	returned: [LEADER, returnedMessage(5, "確認", "根拠がない")],
 	reviewComment: [MASTER, reviewCommentMessage("/w", REVIEW_COMMENT)],

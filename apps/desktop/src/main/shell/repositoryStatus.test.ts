@@ -213,7 +213,7 @@ describe("what a workspace is about", () => {
 		// The reason used to be one line at the foot of the whole Sidebar, so a
 		// row whose Issue could not be read looked exactly like a row about no
 		// Issue at all. Both facts are now on the row that has them.
-		const { GitHubUnavailable } = await import("./github.js");
+		const { GitHubUnavailable } = await import("./githubHttp.js");
 		checkedOut("feature/128-tidy");
 		readBranchStatus.mockRejectedValue(
 			new GitHubUnavailable("GitHub has no issue example/widget#128."),
@@ -269,7 +269,7 @@ describe("what a workspace is about", () => {
 		//
 		// One watcher across both rounds, because what is being tested is the
 		// answer it remembers — a second watcher would start knowing nothing.
-		const { GitHubUnavailable } = await import("./github.js");
+		const { GitHubUnavailable } = await import("./githubHttp.js");
 		checkedOut("feature/128-tidy");
 		const published: RepositoryStatusWire[] = [];
 		let watched: readonly {
@@ -566,7 +566,7 @@ describe("the pull request out from a branch", () => {
 		// network drops, to say once per row what the Sidebar's foot says once.
 		// A branch that *names* an Issue is making a claim the row cannot back up,
 		// and that one still says so — the test above pins it.
-		const { GitHubUnavailable } = await import("./github.js");
+		const { GitHubUnavailable } = await import("./githubHttp.js");
 		checkedOut("master");
 		readBranchStatus.mockRejectedValue(
 			new GitHubUnavailable("GitHub answered 502."),

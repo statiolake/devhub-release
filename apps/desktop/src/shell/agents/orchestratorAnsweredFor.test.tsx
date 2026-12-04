@@ -1,17 +1,17 @@
 /**
- * A question the router screened and passed to the person says who passed
- * it and why.
+ * A question the leader's screening passed to the person says so, by its
+ * escalation id, and why.
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PassedByRouter } from "./OrchestratorScreen";
+import { PassedByScreening } from "./OrchestratorScreen";
 import { questionWire, taskWire } from "./taskFixture";
 
-describe("a question the router passed to the person", () => {
-  it("says who passed it and why; shows nothing for a question never screened", () => {
+describe("a question the leader's screening passed to the person", () => {
+  it("says the screening passed it, by its !id, and why; shows nothing for a question never screened", () => {
     const html = renderToStaticMarkup(
-      <PassedByRouter
+      <PassedByScreening
         task={taskWire({
           id: 4,
           escalations: [
@@ -27,7 +27,10 @@ describe("a question the router passed to the person", () => {
         })}
       />,
     );
-    expect(html).toContain("Passed to the person by the router");
+    expect(html).toContain("Passed to you by the leader’s screening");
+    expect(html).not.toContain("router");
+    expect(html).toContain(">!9<");
+    expect(html).not.toContain("%9");
     expect(html).toContain("本番のデータが戻せない");
     expect(html).not.toContain("素の質問");
   });

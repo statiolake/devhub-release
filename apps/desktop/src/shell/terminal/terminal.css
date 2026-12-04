@@ -47,7 +47,7 @@
    connected" is the surface contradicting itself. */
 .terminal-surface-shell > .mac-empty {
   position: absolute;
-  z-index: 3;
+  z-index: var(--z-raised);
   background: var(--surface);
   inset: 0;
 }

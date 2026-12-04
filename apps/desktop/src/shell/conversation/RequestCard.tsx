@@ -2,8 +2,10 @@
  * A question the Agent is waiting on, drawn as a card.
  *
  * A permission request about a tool whose shape DevHub knows says what the
- * call is for and, monospace, exactly what it acts on (`toolRequest.ts`);
- * any other tool's is drawn as its input.
+ * call is for and, monospace, exactly what it acts on (`toolRequest.ts`) —
+ * for a file tool (Edit, MultiEdit, Write), the change it makes, as a diff
+ * under its path (`model/toolInputDiff.ts`); any other tool's is drawn as
+ * its input.
  *
  * The card lays out what the request carries and nothing else. Which answers
  * exist, what they are called and whether one takes a sentence are all in
@@ -40,7 +42,13 @@
  * new line and ⌘Return answers.
  */
 
-import { useId, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type {
   AskedQuestion,
   PendingRequest,
@@ -58,11 +66,13 @@ import {
 import {
   useConversationActions,
   useFocusComposer,
+  useRequestHandover,
 } from "./ConversationContext";
 import { DiffView, JsonView } from "./EntryParts";
 import { ExternalLink, Markdown } from "./Markdown";
 import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
 import { knownToolRequest } from "./toolRequest";
+import { toolInputDiff } from "../../model/toolInputDiff";
 
 /**
  * What a request acts on, in a band that scrolls rather than grow past 40%
@@ -131,6 +141,9 @@ function Subject({ request }: { readonly request: PendingRequest }) {
   switch (subject.kind) {
     case "tool": {
       const known = knownToolRequest(subject.tool, subject.input);
+      // A file tool's card is what it changes, drawn as a diff: the path
+      // alone says where, not what is being allowed.
+      const change = toolInputDiff(subject.tool, subject.input);
       return (
         <>
           {known === undefined ? (
@@ -146,9 +159,13 @@ function Subject({ request }: { readonly request: PendingRequest }) {
                 {known.heading}
               </div>
               <RequestScroll label={known.heading}>
-                <pre className="conversation-request-command">
-                  <code>{known.target}</code>
-                </pre>
+                {change === undefined ? (
+                  <pre className="conversation-request-command">
+                    <code>{known.target}</code>
+                  </pre>
+                ) : (
+                  <DiffView files={[change]} />
+                )}
               </RequestScroll>
               {known.notes.map((note) => (
                 <div
@@ -262,8 +279,15 @@ function Choices({
             data-tone={writing.tone}
             data-primary=""
             title={`${writing.label} (${SEND_KEY})`}
+            aria-keyshortcuts="Meta+Enter"
             disabled={busy}
           >
+            {/* Return is a new line here, as in every field the Agent is
+                written to (`messageKeys.ts`): the key that answers is shown
+                where the digit of an answer is. */}
+            <span className="conversation-request-key" aria-hidden>
+              {SEND_KEY}
+            </span>
             <span className="conversation-request-label">
               {shownLabel(writing.label) ?? writing.label}
             </span>
@@ -948,6 +972,12 @@ function formOf(
   }
 }
 
+/** Nothing has the keyboard: it is on the page's body. */
+function nowhere(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
+}
+
 export function RequestCard({ request }: { readonly request: PendingRequest }) {
   const { answer, reportFailure } = useConversationActions();
   const focusComposer = useFocusComposer();
@@ -960,8 +990,33 @@ export function RequestCard({ request }: { readonly request: PendingRequest }) {
   };
   const formId = useId();
   const form = formOf(request, formId, busy, send);
+  const handover = useRequestHandover();
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (card === null) return;
+    if (handover.pending) {
+      // The first card drawn after one let go of the keyboard takes it,
+      // unless the person put it somewhere meanwhile.
+      handover.pending = false;
+      if (nowhere()) card.focus();
+    }
+    return () => {
+      // Answered (or withdrawn) while it had the keyboard: the next card
+      // waiting has it, so 1–9 and Return answer on.
+      if (!card.contains(document.activeElement)) return;
+      const next = [
+        ...(handover
+          .surface()
+          ?.querySelectorAll<HTMLElement>(".conversation-request") ?? []),
+      ].find((other) => other !== card && !card.contains(other));
+      if (next === undefined) handover.pending = true;
+      else next.focus();
+    };
+  }, [handover]);
   return (
     <div
+      ref={ref}
       className="conversation-request"
       role="group"
       aria-label="The Agent is waiting for an answer"

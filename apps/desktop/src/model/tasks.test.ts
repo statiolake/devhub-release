@@ -10,7 +10,9 @@ import {
   completeTask,
   createTask,
   editTask,
-  linkTask,
+  checkIssueUrl,
+  linkPull,
+  syncPulls,
   markWorked,
   observedAgent,
   pickTaskAgent,
@@ -18,11 +20,9 @@ import {
   checkEstimate,
   checkScopes,
   parseTaskId,
-  taskStatus,
   tasksFromJson,
   unbindAgent,
-  autoLinkTask,
-  unlinkTask,
+  TASKS_FILE_VERSION,
   type Task,
 } from "./tasks.js";
 
@@ -32,35 +32,122 @@ function made(patch: Partial<Parameters<typeof createTask>[1]> = {}): Task {
   return createTask(1, { title: "ログイン修正", ...patch }, 100);
 }
 
-describe("a task's status", () => {
-  it("is derived: 処理中 (runnable) or 待機 from the plan, 回答待ち exactly while a question on it is open, done once completed", () => {
-    const task = made();
-    expect(task).not.toHaveProperty("status");
-    expect(taskStatus(task, [], false)).toBe("in_progress");
-    expect(taskStatus(task, [], true)).toBe("waiting");
-    const question = createEscalation(
-      3,
-      {
-        taskId: 1,
-        title: "q",
-        markdown: "b",
-        recommendation: { text: "r", reversible: true },
+describe("a task's loop fields", () => {
+  it("are kept through the file, dropped when it is done, and the retired run queue's fields are dropped on load; the nag is not read back (a restart resets it)", () => {
+    const task = {
+      ...made(),
+      instruction: [{ from: "person", text: "先に README", at: 101 }],
+      escalationAnswer: {
+        escalation: 3,
+        at: 102,
+        event: { type: "human.answered" },
       },
-      110,
-    );
-    expect(taskStatus(task, [question], true)).toBe("answer");
-    // Another task's question is not this one's.
-    expect(taskStatus(task, [{ ...question, taskId: 2 }], false)).toBe(
-      "in_progress",
-    );
-    expect(
-      taskStatus(task, [answerEscalation(question, "a", 120)], false),
-    ).toBe("in_progress");
-    const done = completeTask(task, "済み", 130);
-    expect(taskStatus(done, [question], true)).toBe("done");
+      events: [
+        { key: "ci_failing pr@abc", text: "- CI", at: 103, delivered: 104 },
+      ],
+      nag: { count: 1, fingerprint: "f", at: 105 },
+      // Retired: a start held for a slot, and the old reminder's record.
+      queuedStart: { at: 1, verb: "agent-new", command: { verb: "agent-new" } },
+      lastNeedsHandling: { fingerprint: "x", workedAt: 1 },
+    };
+    const [read] = tasksFromJson({
+      version: TASKS_FILE_VERSION,
+      tasks: [task],
+      escalations: [],
+    }).tasks;
+    expect(read).toMatchObject({
+      instruction: task.instruction,
+      escalationAnswer: task.escalationAnswer,
+      events: task.events,
+    });
+    expect(read).not.toHaveProperty("nag");
+    expect(read).not.toHaveProperty("queuedStart");
+    expect(read).not.toHaveProperty("lastNeedsHandling");
+    const done = completeTask(read!, "済み", 130);
+    for (const key of ["instruction", "escalationAnswer", "events"])
+      expect(done).not.toHaveProperty(key);
+  });
+});
+
+describe("the person's direct talk, on the agent", () => {
+  const raw = (rule: string, closed = false) => ({
+    id: 4,
+    taskId: 1,
+    title: "マスターが手動で対応中",
+    question: { markdown: "直接対話", at: 50 },
+    links: [],
+    createdAt: 50,
+    byDevhub: true,
+    rule,
+    ...(closed ? { withdrawn: { at: 60 } } : {}),
+  });
+  const file = (escalation: unknown) => ({
+    version: TASKS_FILE_VERSION,
+    tasks: [bindAgent(made(), { agentId: "w1", name: "W" }, 10)],
+    escalations: [escalation],
   });
 
-  it("counts what a decision rests on (rev): title, scope, estimate, links, completion", () => {
+  it("migrates an open direct-mode escalation once on load: the agent's directTalk, no escalation", () => {
+    const read = tasksFromJson(file(raw("direct-mode agent=w1")));
+    expect(read.escalations).toEqual([]);
+    expect(read.tasks[0]!.agents[0]!.directTalk).toBe(50);
+    // A closed one leaves nothing behind.
+    const closed = tasksFromJson(file(raw("direct-mode agent=w1", true)));
+    expect(closed.escalations).toEqual([]);
+    expect(closed.tasks[0]!.agents[0]).not.toHaveProperty("directTalk");
+    // And it is kept on the agent through the file.
+    expect(tasksFromJson(JSON.parse(JSON.stringify(read)))).toEqual(read);
+  });
+
+  it("reads byDevhub and its rule as origin and kind, once", () => {
+    const kindOf = (rule: string) =>
+      tasksFromJson(file(raw(rule))).escalations[0]!;
+    expect(kindOf("permission agent=w1 request=r9")).toMatchObject({
+      origin: "devhub",
+      kind: "permission",
+      prompt: { agentId: "w1", requestId: "r9" },
+    });
+    expect(kindOf("question agent=w1 request=q1")).toMatchObject({
+      kind: "member_question",
+      prompt: { agentId: "w1", requestId: "q1" },
+    });
+    expect(kindOf("devhub-bug card-read x %1")).toMatchObject({
+      kind: "devhub_bug",
+      subject: "card-read x %1",
+    });
+    expect(kindOf("purposes-exhausted")).toMatchObject({ kind: "no_profile" });
+    // The leader's rule kinds are notices now (a leader turn, never an
+    // escalation): an old one is dropped on load.
+    for (const rule of [
+      "stalled %1",
+      "task-needs-handling %1",
+      "unmanage agent=w1",
+      "",
+    ])
+      expect(tasksFromJson(file(raw(rule))).escalations).toEqual([]);
+    expect(kindOf("mystery %1")).toMatchObject({
+      kind: "devhub_bug",
+      subject: "unknown-rule mystery %1",
+    });
+    // A member's report, and the leader's DevHub request.
+    const { byDevhub: _b, rule: _r, ...report } = raw("x");
+    void _b;
+    void _r;
+    expect(tasksFromJson(file(report)).escalations[0]!.origin).toBe("member");
+    expect(
+      tasksFromJson(file({ ...report, class: "devhub_request" }))
+        .escalations[0]!.origin,
+    ).toBe("leader");
+    // One from before its class: its title says it.
+    expect(
+      tasksFromJson(file({ ...report, title: "DevHub への要望: 何か" }))
+        .escalations[0],
+    ).toMatchObject({ origin: "leader", kind: "devhub_bug" });
+  });
+});
+
+describe("a task's record", () => {
+  it("counts what a decision rests on (rev): title, scope, estimate, pull requests, completion", () => {
     const task = made();
     expect(task.rev).toBe(1);
     expect(editTask(task, { title: "ログイン修正" }, 2).rev).toBe(1);
@@ -70,7 +157,13 @@ describe("a task's status", () => {
       scope: ["docs"],
     });
     expect(editTask(task, { estimate: "L" }, 2).rev).toBe(2);
-    expect(linkTask(task, [ISSUE], undefined, 2).rev).toBe(2);
+    expect(
+      syncPulls(
+        made({ issue: ISSUE }),
+        ["https://github.com/acme/app/pull/1"],
+        2,
+      ).rev,
+    ).toBe(2);
     expect(completeTask(task, undefined, 2).rev).toBe(2);
     expect(() => checkEstimate("XL")).toThrow(/S, M or L/u);
     expect(checkScopes(["./a//b/", "a/b", "c"])).toEqual(["a/b", "c"]);
@@ -78,38 +171,29 @@ describe("a task's status", () => {
 });
 
 describe("what a task holds", () => {
-  it("links, labelled, each once, and unlinks", () => {
-    const linked = linkTask(made(), [ISSUE, ISSUE], { [ISSUE]: "Issue" }, 110);
-    expect(linked.links).toEqual([ISSUE]);
-    expect(linked.linkLabels).toEqual({ [ISSUE]: "Issue" });
-    const back = unlinkTask(linked, [ISSUE], 120);
-    expect(back.links).toEqual([]);
-    expect(back.linkLabels).toBeUndefined();
-    expect(() => unlinkTask(back, [ISSUE], 130)).toThrow(/has no link/u);
+  it("its Issue, given when it is made, only a GitHub Issue's URL", () => {
+    expect(made({ issue: `${ISSUE}#issuecomment-1` })).toMatchObject({
+      issue: ISSUE,
+      pulls: [],
+    });
+    expect(made()).not.toHaveProperty("issue");
+    expect(() => made({ issue: "https://github.com/acme/app/pull/1" })).toThrow(
+      /is a pull request, not an Issue: a task is made for an Issue/u,
+    );
+    expect(() => made({ issue: "https://example.com/x" })).toThrow(
+      /is not a GitHub Issue's URL/u,
+    );
+    expect(checkIssueUrl(`${ISSUE}/`)).toBe(ISSUE);
   });
 
-  it("links a pull request only to a task with its controlling Issue; any number of them", () => {
+  it("its pull requests only under its Issue, any number of them", () => {
     const PR1 = "https://github.com/acme/app/pull/1";
     const PR2 = "https://github.com/acme/app/pull/2";
-    expect(() => linkTask(made(), [PR1], undefined, 110)).toThrow(
-      /no controlling Issue.*link the Issue first \(task link/u,
-    );
-    // The Issue in the same call counts; made with a pull request alone does not.
-    const linked = linkTask(made(), [ISSUE, PR1], undefined, 110);
-    expect(linkTask(linked, [PR2], undefined, 120).links).toEqual([
-      ISSUE,
-      PR1,
-      PR2,
-    ]);
-    expect(() =>
-      createTask(2, { title: "PR だけ", links: [PR1] }, 100),
-    ).toThrow(/controlling Issue/u);
-    expect(
-      createTask(2, { title: "両方", links: [ISSUE, PR1] }, 100).links,
-    ).toEqual([ISSUE, PR1]);
-    // DevHub's own link leaves a task with no Issue alone.
-    expect(autoLinkTask(made(), [PR1]).links).toEqual([]);
-    expect(autoLinkTask(linked, [PR2]).links).toEqual([ISSUE, PR1, PR2]);
+    expect(() => linkPull(made(), PR1, 110)).toThrow(/has no Issue/u);
+    const linked = linkPull(made({ issue: ISSUE }), PR1, 110);
+    expect(linkPull(linked, PR2, 120).pulls).toEqual([PR1, PR2]);
+    // The same one again changes nothing.
+    expect(linkPull(linked, `${PR1}/files`, 130)).toBe(linked);
   });
 
   it("a title: edited", () => {
@@ -146,10 +230,9 @@ describe("what a task holds", () => {
 
   it("round-trips through the file, and refuses one whose escalation has no task", () => {
     const task = editTask(
-      linkTask(
-        bindAgent(made(), { agentId: "a1", name: "x" }, 1),
-        [ISSUE],
-        undefined,
+      syncPulls(
+        bindAgent(made({ issue: ISSUE }), { agentId: "a1", name: "x" }, 1),
+        ["https://github.com/acme/app/pull/3"],
         2,
       ),
       { title: "m" },
@@ -163,6 +246,8 @@ describe("what a task holds", () => {
         markdown: "b",
         recommendation: { text: "r", reversible: true },
         agentId: "a1",
+        origin: "member",
+        kind: "proceed",
       },
       4,
     );
@@ -259,6 +344,8 @@ describe("the one agent a task names (pickTaskAgent)", () => {
         taskId: 1,
         title: `q${String(id)}`,
         markdown: "b",
+        origin: "member",
+        kind: "proceed",
         recommendation: { text: "r", reversible: true },
         agentId,
       },
@@ -409,33 +496,5 @@ describe("a met gate (withGateMet)", () => {
     // A record moved: nothing counted as changed on load.
     expect(file.tasks[1]!.rev).toBe(1);
     expect(file.tasks[1]!.updatedAt).toBe(100);
-  });
-});
-
-describe("one Issue per task", () => {
-  const OTHER = "https://github.com/acme/app/issues/129";
-  const PR = "https://github.com/acme/app/pull/130";
-
-  it("refuses a second Issue, naming the one the task links, saying to split the work, and keeps pull requests", () => {
-    const task = linkTask(made(), [ISSUE, PR], undefined, 2);
-    expect(() => linkTask(task, [OTHER], undefined, 3)).toThrow(
-      `%1 already links the Issue ${ISSUE}, and a task links one Issue: ${OTHER} would be a second. Its pull requests go under that Issue, as many as there are. Split the work: one task per Issue`,
-    );
-    expect(() => made({ links: [ISSUE, OTHER] })).toThrow(
-      `a task links one Issue, and this one would link ${ISSUE} and also ${OTHER}`,
-    );
-    // --under an Issue that is not the task's is a second Issue too.
-    expect(() => linkTask(task, [PR], undefined, 3, { under: OTHER })).toThrow(
-      `%1 already links the Issue ${ISSUE}`,
-    );
-    // The same Issue again, and its pull requests, are fine.
-    expect(
-      linkTask(
-        task,
-        [ISSUE, "https://github.com/acme/app/pull/131"],
-        undefined,
-        3,
-      ).links,
-    ).toHaveLength(3);
   });
 });

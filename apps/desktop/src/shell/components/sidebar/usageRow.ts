@@ -5,11 +5,13 @@
  * window's own.
  *
  * The row shows the CLI's shortest window — the five-hour one over the
- * seven-day one — since that is the number that moves. The length is the
- * CLI's own, decoded with the window (`durationMinutes`: Codex's
- * `windowDurationMins`, Claude's `five_hour` and `seven_day`); a window of no
- * known length comes after every one whose length is known, and between
- * those the first reported is shown.
+ * seven-day one — since that is the number that moves. No window is
+ * required: a plan without a five-hour limit (Claude's Ultra) shows its
+ * week. The length is the CLI's own, decoded with the window
+ * (`durationMinutes`: Codex's `windowDurationMins`, Claude's by its key); a
+ * window of no known length comes after every one whose length is known,
+ * and between those the first reported is shown — Claude's account week
+ * before its per-model ones, which the decoder reports after it.
  *
  * A reading whose reset has passed is history, and says nothing about now
  * except that its window has started again: the account reports an unstarted

@@ -1,15 +1,21 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { NamedFailure, namedFailureAt } from "../model/wire.js";
 
 vi.mock("./electron.js", () => ({
 	electron: { session: { defaultSession: "default-session" } },
 }));
 
-const { guardIpc, isDevhubPage, refusedSenderMessage } = await import(
-	"./pageIpc.js"
-);
+const {
+	guardIpc,
+	isDevhubPage,
+	PageWordedFailure,
+	refusedSenderMessage,
+	requestFailure,
+} = await import("./pageIpc.js");
 
 const DEFAULT = "default-session";
 function event(
@@ -121,6 +127,89 @@ describe("the guard every handler is registered through", () => {
 		expect(refused).toEqual(["devhub:dispatch"]);
 	});
 
+	it("names every failure of a handler, titled with its request and carrying its cause", async () => {
+		// The catch-all logs its cause's stack; not this test's to show.
+		const quiet = vi
+			.spyOn(console, "error")
+			.mockImplementation(() => undefined);
+		const fake = fakeIpc();
+		const handlers = new Map<string, (...args: never[]) => unknown>();
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+			handlers as never,
+		);
+		const cause = new Error("the disk is full");
+		guard.handle("devhub:browser:act", () => {
+			throw cause;
+		});
+		const worded = namedFailureAt("file_not_found", "/nowhere");
+		guard.handle("devhub:voice:begin", () => Promise.reject(worded));
+		const page = event("devhub-app://shell/side.html");
+
+		const failure = await Promise.resolve(
+			fake.handlers.get("devhub:browser:act")!(page),
+		).catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(NamedFailure);
+		expect((failure as NamedFailure).wire.code).toBe("unexpected_failure");
+		expect((failure as NamedFailure).wire.summary).toBe(
+			"DevHub's devhub:browser:act request failed.",
+		);
+		expect((failure as NamedFailure).wire.detail).toContain("the disk is full");
+		expect((failure as NamedFailure).cause).toBe(cause);
+
+		// A failure already worded crosses as itself.
+		await expect(
+			Promise.resolve(fake.handlers.get("devhub:voice:begin")!(page)),
+		).rejects.toBe(worded);
+
+		// The phone's way in (`pageIpcHandler`) gets the same words.
+		await expect(
+			Promise.resolve(handlers.get("devhub:browser:act")!(page as never)),
+		).rejects.toBeInstanceOf(NamedFailure);
+
+		// A refused sender is not a failure of the request: its own sentence.
+		expect(() =>
+			fake.handlers.get("devhub:browser:act")!(
+				event("https://evil.test/", { session: "browser" }),
+			),
+		).toThrow(refusedSenderMessage("devhub:browser:act"));
+		quiet.mockRestore();
+	});
+
+	it("passes a failure in its page's own words on as it is", async () => {
+		const fake = fakeIpc();
+		const guard = guardIpc(
+			fake.ipc as never,
+			trusted as never,
+			() => undefined,
+		);
+		const own = new PageWordedFailure({
+			code: "external_edit_conflict",
+			currentRevision: 3,
+		});
+		guard.handle("devhub:settings:save", () => {
+			throw own;
+		});
+		await expect(
+			Promise.resolve(
+				fake.handlers.get("devhub:settings:save")!(
+					event("devhub-app://shell/settings.html"),
+				),
+			),
+		).rejects.toBe(own);
+	});
+
+	it("words a failure the same way for a call that reaches the work without IPC", () => {
+		const failure = requestFailure(new Error("gone"), "devhub:conversation:x");
+		expect(failure.wire.summary).toBe(
+			"DevHub's devhub:conversation:x request failed.",
+		);
+		const worded = namedFailureAt("file_not_found");
+		expect(requestFailure(worded, "devhub:x")).toBe(worded);
+	});
+
 	it("drops anyone else's send, answers their sendSync with null, and removes by the listener given", () => {
 		const fake = fakeIpc();
 		const guard = guardIpc(
@@ -156,6 +245,31 @@ describe("the guard every handler is registered through", () => {
  * file that reaches Electron's `ipcMain` any other way — a new handler
  * registered on it unguarded — fails here.
  */
+/**
+ * Whether a source names Electron's `ipcMain` in its code — as an
+ * identifier, a property, a binding or a string — whatever the comments
+ * say. Read by the parser, not by a pattern, so a new spelling of the same
+ * reach (a destructuring across lines, an alias, `electron["ipcMain"]`, a
+ * re-export) cannot slip past it. Nothing outside `pageIpc.ts` has a reason
+ * to say the word: the guarded registrations are `ipc`.
+ */
+function namesIpcMain(path: string, text: string): boolean {
+	// Only a file that has the word at all can name it; most do not.
+	if (!text.includes("ipcMain")) return false;
+	const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
+	const visit = (node: ts.Node): boolean => {
+		if (
+			(ts.isIdentifier(node) ||
+				ts.isStringLiteralLike(node) ||
+				ts.isPrivateIdentifier(node)) &&
+			node.text === "ipcMain"
+		)
+			return true;
+		return ts.forEachChild(node, visit) ?? false;
+	};
+	return visit(source);
+}
+
 describe("no handler outside the guard", () => {
 	const root = fileURLToPath(new URL(".", import.meta.url));
 	function sources(directory: string): string[] {
@@ -174,16 +288,31 @@ describe("no handler outside the guard", () => {
 
 	it("reaches ipcMain only in pageIpc.ts", () => {
 		const raw = files.filter(
-			({ path, text }) =>
-				path !== "pageIpc.ts" &&
-				(/\belectron\s*\.\s*ipcMain\b/u.test(text) ||
-					/import\s*\{[^}]*\bipcMain\b[^}]*\}\s*from\s*["']electron["']/u.test(
-						text,
-					) ||
-					/\bipcMain\s*:\s*electron\b/u.test(text) ||
-					/require\(\s*["']electron["']\s*\)\s*\.\s*ipcMain/u.test(text)),
+			({ path, text }) => path !== "pageIpc.ts" && namesIpcMain(path, text),
 		);
 		expect(raw.map(({ path }) => path)).toEqual([]);
+	});
+
+	it("sees every way of naming it: member, destructuring, alias, string key, re-export", () => {
+		const reached = [
+			"electron.ipcMain.handle('x', f);",
+			"electron?.ipcMain.on('x', f);",
+			"const { app,\n\tipcMain,\n\tprotocol } = electron;",
+			"const { ipcMain: main } = electron;",
+			"const e = electron; e.ipcMain.handle('x', f);",
+			'electron["ipcMain"].handle("x", f);',
+			"Reflect.get(electron, 'ipcMain');",
+			'export { ipcMain } from "electron";',
+			'import { ipcMain as main } from "electron";',
+			"const main = require('electron').ipcMain;",
+		];
+		expect(reached.filter((text) => !namesIpcMain("x.ts", text))).toEqual([]);
+		expect(
+			namesIpcMain(
+				"x.ts",
+				"// ipcMain in a comment\n/** `ipcMain` */ const ipc = pageIpc();",
+			),
+		).toBe(false);
 	});
 
 	it("takes Electron's whole module only in electron.ts, so ipcMain cannot come another way", () => {
@@ -222,6 +351,7 @@ describe("no handler outside the guard", () => {
 				"shell/settingsWindow.ts",
 				"shell/taskManagerWindow.ts",
 				"shell/tokenManagerWindow.ts",
+				"shell/framesProtocol.ts",
 				"terminal/service.ts",
 			]),
 		);

@@ -13,7 +13,7 @@
  *   whole by a rename.
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ConfiguredAgentProfile } from "../../model/config.js";
 import type { ApiBilled, SessionOwner } from "../../model/tokenReport.js";
@@ -34,6 +34,7 @@ import {
 	type TokenReportContext,
 	type TokenSource,
 } from "./tokenUsageService.js";
+import { readJsonFileAsync } from "../storage/jsonFile.js";
 
 /** A running Agent's session is asked of its CLI again after this long. */
 export const SESSION_EVERY_MS = 30_000;
@@ -78,12 +79,18 @@ export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {
 	const sessions = new Map<string, { session?: string; at: number }>();
 	const service = new TokenUsageService({
 		now: Date.now,
+		// An index that does not read is set aside and said in the log, never
+		// written over unseen (`storage/jsonFile.ts`): what it held is read
+		// again from the transcripts.
 		load: async () => {
-			try {
-				return JSON.parse(await readFile(path, "utf8")) as unknown;
-			} catch {
-				return undefined;
-			}
+			const read = await readJsonFileAsync(
+				path,
+				(value) => value,
+				"token usage is read again from the transcripts",
+			);
+			if (read.refused !== undefined)
+				console.error(`[devhub] token usage: ${read.refused}`);
+			return read.value;
 		},
 		save: async (value) => {
 			await mkdir(dirname(path), { recursive: true });

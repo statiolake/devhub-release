@@ -109,8 +109,17 @@ export function laneOf(
 	const states = board.agentStates;
 	const statuses = new Set<string>();
 	for (const agent of agents) {
-		const status = states[agent.id]?.task?.status;
-		if (status !== undefined) statuses.add(status);
+		const state = states[agent.id]?.task?.state;
+		if (state !== undefined)
+			statuses.add(
+				state === "answer"
+					? "answer"
+					: state === "waiting"
+						? "waiting"
+						: state === "done"
+							? "done"
+							: "in_progress",
+			);
 	}
 	if (workspaceId !== undefined) {
 		const here = (task: TaskWire) =>
@@ -173,7 +182,7 @@ export function orchestratorItems(
 		key: `workspace:${workspace.id}`,
 		workspace,
 		// The orchestrator's agents in it: an agent of the person's own, or
-		// one in direct mode, is drawn among the person's rows
+		// one in direct talk, is drawn among the person's rows
 		// (`holdsOwnAgents`), and is not the orchestrator's work.
 		lane: laneOf(
 			workspace.agents.filter(

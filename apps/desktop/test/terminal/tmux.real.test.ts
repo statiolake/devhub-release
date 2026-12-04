@@ -2007,7 +2007,12 @@ describe.skipIf(TMUX === undefined)(
 
       const text =
         "First line.\nSecond line, which must not submit on its own.";
-      queue.queue(agentId, { id: "intent-1", text, state: "confirmed" });
+      queue.queue(agentId, {
+        id: "intent-1",
+        text,
+        origin: "injection",
+        state: "confirmed",
+      });
 
       let sends = 0;
       const firstIdleAt = { at: 0 };
@@ -2076,6 +2081,7 @@ describe.skipIf(TMUX === undefined)(
       queue.queue(agentId, {
         id: "intent-1",
         text: "do the thing",
+        origin: "injection",
         state: "confirmed",
       });
       for (let round = 0; round < 30; round += 1) {
@@ -2694,7 +2700,14 @@ describe.skipIf(TMUX === undefined)(
       );
       const first = devhub(model, test.runtime, machineAt(home));
       expect(
-        await first.adapter.launch(WORKSPACE, AGENT, profile, "gui", home),
+        await first.adapter.launch(
+          WORKSPACE,
+          AGENT,
+          profile,
+          "gui",
+          home,
+          "Claude",
+        ),
       ).toEqual({ kind: "started" });
       model.addAgent(WORKSPACE, AGENT, profile, "gui");
       return { test, home, model, first };

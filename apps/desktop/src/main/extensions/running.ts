@@ -4,11 +4,10 @@
  * the extension unpacked in a part's place. Main carries none of the
  * parts' messages.
  *
- * - **What may run** (`config`): each bundled extension, granted every
- *   capability with no question, and each configured one that is `enabled`
- *   and installed at its configured tag, with what the lock approved for
- *   that version (`approvedFor`), its `hosts` grants and its settings over
- *   the manifest's defaults.
+ * - **What may run** (`config`): each configured extension that is
+ *   `enabled` and installed at its configured tag, with what the lock
+ *   approved for that version (`approvedFor`), its `hosts` grants and its
+ *   settings over the manifest's defaults.
  * - **At DevHub's start** (`installConfigured`): each enabled extension not
  *   installed at its tag is installed (XT2's `installExtension`), and the
  *   broker is told again; a failure is said, never skipped in silence.
@@ -34,7 +33,6 @@ import {
 	type Approved,
 	type ExtensionApproval,
 } from "./approval.js";
-import type { BundledExtension } from "./bundled.js";
 import { deliverExtension } from "./deliver.js";
 import {
 	installExtension,
@@ -50,7 +48,6 @@ export interface RunningExtensionsOptions {
 	readonly lock: () => ExtensionLock;
 	readonly gh: RunGh;
 	readonly config: () => Config["extensions"];
-	readonly bundled: () => readonly BundledExtension[];
 	readonly approval: ExtensionApproval;
 	/** This Mac's runtime id: a part there runs from the unpacked directory. */
 	readonly localId: string;
@@ -84,27 +81,10 @@ export class RunningExtensions {
 
 	#runnable(): Map<string, Runnable> {
 		const found = new Map<string, Runnable>();
-		for (const bundled of this.#options.bundled()) {
-			found.set(bundled.repository, {
-				extension: {
-					repository: bundled.repository,
-					manifest: bundled.manifest,
-					tag: bundled.tag,
-					bundled: true,
-					approved: null,
-					grants: [],
-					directory: bundled.directory,
-					settings: settingsOf(bundled.manifest, {}),
-					secrets: {},
-				},
-				tgz: () => bundled.tgz(),
-				sha256: bundled.sha256,
-			});
-		}
 		for (const [repository, configured] of Object.entries(
 			this.#options.config(),
 		)) {
-			if (!configured.enabled || found.has(repository)) continue;
+			if (!configured.enabled) continue;
 			const entry = this.#options.lock().get(repository);
 			if (entry?.tag !== configured.version) continue;
 			const directory = versionDirectory(
@@ -121,7 +101,6 @@ export class RunningExtensions {
 					repository,
 					manifest: read.manifest,
 					tag: entry.tag,
-					bundled: false,
 					approved: approvedFor(entry, read.manifest),
 					grants: [...parseHostGrants(configured.hosts).grants],
 					directory,
@@ -198,7 +177,6 @@ export class RunningExtensions {
 							[...this.#runnable().values()].map(({ extension }) => ({
 								repository: extension.repository,
 								manifest: extension.manifest,
-								bundled: extension.bundled,
 							})),
 					},
 					repository,

@@ -297,7 +297,7 @@ export function parseSatisfier(text: string): Satisfier {
  * escalation (`--secret` for a credential, project-items#48).
  */
 export const PERSON_GATE_REFUSAL =
-  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — raise an escalation (a login, an API key or any secret only they have: escalation new --secret), which is on their board.";
+  "a gate does not wait on the person: you are their stand-in, and they would never gate their own work on themselves. A gate is not on their board, so they would never know they were waited on. Decide it yourself, or — if only the person can do it (a login, a secret, a judgement that cannot be undone) — have the member raise an escalation (a login, an API key or any secret only they have), which the leader's screening puts on their board.";
 
 /** `%7`, `agent=1a2b3c4d`, `upstream maintainer`, `clock`: as a line says it. */
 export function satisfierWords(by: Satisfier): string {

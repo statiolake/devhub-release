@@ -117,6 +117,9 @@ export function restoreFile(
     status: "ready",
     base: record.base,
     bom: record.bom,
+    // Not read by the policy: only the hash decides.
+    eol: true,
+    empty: false,
   };
   const action = externalChange(
     file,

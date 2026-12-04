@@ -64,6 +64,7 @@ import {
 	type AgentRecordStore,
 	type AgentRecordsKind,
 } from "./conversation/agentRecords.js";
+import { CLAUDE_ACCOUNT_WINDOWS } from "./conversation/claude/decode.js";
 
 export {
 	apiKeySource,
@@ -162,6 +163,24 @@ export function switchPercent(
 	return weekly ? weeklyPercent : 100;
 }
 
+/**
+ * The windows that say whether Claude's subscription is out — the API
+ * switch's, and whether a purpose can start a Claude session
+ * (`profileUnusable`): the account's own, five-hour and seven-day
+ * (`CLAUDE_ACCOUNT_WINDOWS`), each only when the plan has it — a plan with no
+ * five-hour limit (Ultra) goes by its week alone. A per-model week (`7-day
+ * Opus`, …) full stops only that model, so it neither moves every Agent to
+ * the API key nor, read by the reader no more, holds them there.
+ */
+export function claudeAccountWindows<T extends BillingWindow>(
+	windows: readonly T[],
+): readonly T[] {
+	return windows.filter(
+		(window) =>
+			window.window !== undefined && CLAUDE_ACCOUNT_WINDOWS.has(window.window),
+	);
+}
+
 /** The windows read at or past their switch point now: each one's reset, and which it is. */
 export function windowsAtSwitch(
 	windows: readonly BillingWindow[],
@@ -171,7 +190,7 @@ export function windowsAtSwitch(
 	readonly resetsAt: number;
 	readonly which: "weekly" | "five-hour";
 }[] {
-	return windows.flatMap((window) =>
+	return claudeAccountWindows(windows).flatMap((window) =>
 		window.usedPercent !== undefined &&
 		window.usedPercent >= switchPercent(window, weeklyPercent) &&
 		window.resetsAt !== undefined &&
@@ -199,9 +218,10 @@ export function windowsBelowSwitch(
 	weeklyPercent: number,
 	since: number,
 ): boolean {
+	const account = claudeAccountWindows(windows);
 	return (
-		windows.length > 0 &&
-		windows.every(
+		account.length > 0 &&
+		account.every(
 			(window) =>
 				window.usedPercent !== undefined &&
 				window.usedPercent < switchPercent(window, weeklyPercent) &&

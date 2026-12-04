@@ -94,12 +94,12 @@ describe("the /devhub-orchestrator skill", () => {
 			"decisions.md",
 			"タスク",
 			"devhub --tell --json status",
-			"DevHub は対応できる担当に直接",
-			"not_blocked",
+			"stalled (一度促したのに担当が何も変えず止まった)",
+			"[通知] %T",
 			"[agent.untasked]",
-			"レーンセット",
-			"前回の処理で何も起動・キューイングされなかった",
-			"DevHub が起票するエスカレーション",
+			"作成時に与えた **Issue 1 つ (管理する Issue)**",
+			"DevHub が start_member の通知で担当を頼む",
+			"DevHub が上げるエスカレーション (マスターのボード)",
 			"この答えで判断できるものは代わりに答える・取り下げよ",
 			"既存のタスクへの指示として統合できるなら",
 			"**通知 (一度だけ)**",
@@ -107,20 +107,16 @@ describe("the /devhub-orchestrator skill", () => {
 			"再送はない",
 			"task priority",
 			"max_running",
-			"回答待ちでも作業中なら枠を取る",
-			"そうでなければ断られず DevHub が預かる",
-			"**待ち行列は透明**",
-			"エスカレーションが開いていても起動・指示は届く。止まるのは催促だけ",
-			"**待ち行列は透明**",
-			"エスカレーションが開いていても起動・指示は届く。止まるのは催促だけ",
-			"task unqueue T",
+			"枠が埋まっていても断られず、返事も同じ",
+			"**同時に動く数の上限は見えない**",
+			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
-			"DevHub はエスカレーションを自動で閉じない",
-			"DevHub への要望:",
+			"**1 時間たったとき (種類を問わない)**",
+			"escalation new --kind devhub_bug",
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",
-			"DevHub は取り下げない",
+			"DevHub の不具合が上がったとき (不具合が優先)",
 			"前提が変わっていた",
 			"task gate wait G --note",
 			"毎回必ずする",
@@ -145,19 +141,17 @@ describe("the /devhub-orchestrator skill", () => {
 			// What it decides itself, and what it asks: the two kinds.
 			"取り消せる判断",
 			"マスターの決定に沿って決める",
-			// A deliverable ends in a review: a real question, answered alone.
-			"完了報告",
-			"--review",
-			"この成果物で完了としてよいか",
+			// A step that cannot be undone is the workflow's proceed: completion is the workflow's.
+			'approval = "<工程>" の付いた工程には、マスターの proceed (「すすめてよい」) がなければ入れない',
 			"直してほしい",
-			"**完了はマスターの「完了」だけ**",
+			"**完了はワークフローのもの**",
 			"task new --ephemeral",
 			"取り消せない・壊す・外に届く判断",
 			"force-push",
 			"マスターへのメッセージ",
 			"お金がかかること",
 			// Each one answerable alone: no pointing at what the reader never saw.
-			"経緯を知らない人が 1 つだけで答えられるか",
+			"経緯を知らない人がそれだけで答えられるか",
 		])
 			expect({ word, found: ORCHESTRATOR_CHARTER.includes(word) }).toEqual({
 				word,
@@ -297,7 +291,9 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			expect(text).toContain("ポーリング");
 			expect(text).toMatch(/--by.*必須/u);
 			expect(text).toMatch(/作れない|断る/u);
-			expect(text).toContain("DevHub は対応できる担当に直接");
+			expect(text).toContain(
+				"stalled (一度促したのに担当が何も変えず止まった)",
+			);
 			expect(text).not.toMatch(/--rev\b/u);
 			// A merge conflict is an ordinary task between the two.
 			expect(text).toContain("--after A --before B");
@@ -340,7 +336,7 @@ describe("planning every task: a DAG, real dependencies over dates", () => {
 			"状態は計画と依頼から決まり、手で付けない",
 		);
 		expect(ORCHESTRATOR_CHARTER).toContain(
-			"安全な推奨がないなら、その質問はまだ早い",
+			"proceed (取り返しのつかない工程に進んでよいか",
 		);
 	});
 });

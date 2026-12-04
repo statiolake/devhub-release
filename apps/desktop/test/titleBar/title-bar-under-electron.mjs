@@ -1,0 +1,179 @@
+/**
+ * The title bar's name stays out of the controls: a title as long as a very
+ * long running command, in windows from narrow to wide, is cut with an
+ * ellipsis in the room between the traffic lights and the Sidebar, Back and
+ * Forward buttons on one side and the Keep awake and right-area buttons on the
+ * other — and never reaches any of them. A short title is whole, and a cut one
+ * carries its full text as its tooltip. The control: with the name placed as
+ * it was before (absolutely, inset from the Sidebar button only) the same
+ * measurement finds it under Back and Forward, so it does measure what it
+ * claims to.
+ */
+
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { app, BrowserWindow } = require("electron");
+
+const PAGE = fileURLToPath(
+  new URL("../../out/test-title-bar/page.html", import.meta.url),
+);
+const LIGHTS = 76;
+const WIDTHS = [420, 600, 800, 1000, 1400, 2000];
+const SUFFIX = " — payments — DevHub";
+const COMMAND = `Running: ${"pnpm exec vitest run --reporter=verbose ".repeat(12)}${SUFFIX}`;
+// How the name was placed before: out of the flow, inset from the Sidebar
+// button alone, so Back and Forward were under it.
+const BEFORE = `.title-bar-name { position: absolute; flex: none;
+  right: calc(76px + 8px + 22px + 12px); left: calc(76px + 8px + 22px + 12px); }`;
+
+/** Where each part of the bar is, and what the name shows. */
+const MEASURE = `(() => {
+  const box = (selector) => {
+    const element = document.querySelector(selector);
+    const r = element.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  };
+  const name = document.querySelector(".title-bar-name");
+  const head = name.querySelector(".title-bar-name-head");
+  const tail = name.querySelector(".title-bar-name-tail");
+  // The ink: the text's own box, not the element's, which may hold padding.
+  const range = document.createRange();
+  range.selectNodeContents(name);
+  const text = range.getBoundingClientRect();
+  const buttons = [...document.querySelectorAll(".title-bar-button")].map((b) => {
+    const r = b.getBoundingClientRect();
+    return { label: b.getAttribute("aria-label"), left: r.left, right: r.right };
+  });
+  return {
+    bar: box(".title-bar"),
+    name: box(".title-bar-name"),
+    // What is drawn of the text: clipped to the element's box.
+    ink: {
+      left: Math.max(text.left, name.getBoundingClientRect().left),
+      right: Math.min(text.right, name.getBoundingClientRect().right),
+    },
+    buttons,
+    // The command part is what gives way; the suffix after it never does.
+    cut: head ? head.scrollWidth > head.clientWidth : name.scrollWidth > name.clientWidth,
+    tail: tail && {
+      headWidth: head ? head.getBoundingClientRect().width : 0,
+      whole: tail.scrollWidth <= tail.clientWidth,
+      text: tail.textContent,
+      rects: [
+        name.getBoundingClientRect().left,
+        name.getBoundingClientRect().right,
+        tail.getBoundingClientRect().left,
+        tail.getBoundingClientRect().right,
+        head ? head.getBoundingClientRect().width : -1,
+      ],
+      inside:
+        tail.getBoundingClientRect().left >= name.getBoundingClientRect().left &&
+        tail.getBoundingClientRect().right <= name.getBoundingClientRect().right + 0.5,
+    },
+    tooltip: name.getAttribute("title"),
+    dataCut: name.hasAttribute("data-cut"),
+    ellipsis: getComputedStyle(head ?? name).textOverflow,
+    scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+})()`;
+
+async function measured(window, width, title, css) {
+  window.setContentSize(width, 200);
+  await window.loadFile(PAGE, { query: { title } });
+  await window.webContents.executeJavaScript(
+    `new Promise((resolve) => { const wait = () => document.body.dataset.ready ? setTimeout(resolve, 100) : setTimeout(wait, 20); wait(); })`,
+  );
+  if (css !== undefined) await window.webContents.insertCSS(css);
+  return window.webContents.executeJavaScript(MEASURE);
+}
+
+/** The controls the name must keep clear of, with what is wrong if it does not. */
+function overlaps(m, width) {
+  const problems = [];
+  if (m.ink.left < LIGHTS)
+    problems.push(`${width}px: text starts at ${m.ink.left}, under the lights`);
+  for (const b of m.buttons) {
+    if (m.ink.right > b.left && m.ink.left < b.right)
+      problems.push(
+        `${width}px: text ${m.ink.left}–${m.ink.right} is under “${b.label}” ${b.left}–${b.right}`,
+      );
+  }
+  if (m.ink.right > m.bar.right)
+    problems.push(`${width}px: text runs past the window's edge`);
+  return problems;
+}
+
+async function main() {
+  const window = new BrowserWindow({
+    width: 1000,
+    height: 200,
+    show: true,
+    useContentSize: true,
+  });
+  let failed = false;
+  try {
+    const problems = [];
+    for (const width of WIDTHS) {
+      const m = await measured(window, width, COMMAND);
+      problems.push(...overlaps(m, width));
+      assert.equal(m.scroll, 0, `${width}px: the page scrolls sideways`);
+      assert.equal(
+        m.ellipsis,
+        "ellipsis",
+        `${width}px: the command is not cut with an ellipsis`,
+      );
+      assert.ok(m.cut, `${width}px: the long title was not cut`);
+      assert.equal(
+        m.tail?.text,
+        SUFFIX,
+        `${width}px: the suffix is not its own part`,
+      );
+      // The command gives way first: while any of it shows, the suffix is whole.
+      // (A bar too narrow even for the suffix cuts that, never past a control.)
+      if (m.tail.headWidth > 0)
+        assert.ok(m.tail.whole, `${width}px: the suffix is cut`);
+      assert.ok(
+        m.tail.inside,
+        `${width}px: the suffix is outside the name ${JSON.stringify(m.tail.rects)}`,
+      );
+      assert.equal(m.tooltip, COMMAND, `${width}px: no full text on hover`);
+      assert.ok(m.dataCut, `${width}px: a cut name does not take the pointer`);
+      // Back and Forward are the buttons the name once ran under.
+      assert.deepEqual(m.buttons.map((b) => b.label).slice(0, 3), [
+        "Toggle Sidebar",
+        "Back",
+        "Forward",
+      ]);
+    }
+    assert.deepEqual(problems, [], "the title reaches a control");
+    console.log(
+      `ok - a long title keeps clear of the controls at ${WIDTHS.join(", ")}px`,
+    );
+
+    const short = await measured(window, 1000, "index.ts — devhub — DevHub");
+    assert.equal(short.cut, false);
+    assert.equal(short.dataCut, false);
+    assert.deepEqual(overlaps(short, 1000), []);
+    console.log(
+      "ok - a short title is whole, and leaves the bar a drag handle",
+    );
+
+    const before = await measured(window, 1000, COMMAND, BEFORE);
+    assert.ok(
+      overlaps(before, 1000).length > 0,
+      "the measurement did not find the name as it was before under a control",
+    );
+    console.log("ok - the name as it was before is found under a control");
+  } catch (error) {
+    failed = true;
+    console.error(error);
+  } finally {
+    app.exit(failed ? 1 : 0);
+  }
+}
+
+app.commandLine.appendSwitch("force-device-scale-factor", "2");
+void app.whenReady().then(main);

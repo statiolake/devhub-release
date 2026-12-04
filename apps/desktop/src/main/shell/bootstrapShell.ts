@@ -63,10 +63,6 @@ import {
 	titleBarModeOf,
 } from "../../model/config.js";
 import { RunningSettings } from "./runningSettings.js";
-import {
-	loadBundledExtensions,
-	type BundledExtension,
-} from "../extensions/bundled.js";
 import { runGhProgram } from "../extensions/install.js";
 import { localRuntime } from "../runtime/registry.js";
 import { ExtensionApproval } from "../extensions/approval.js";
@@ -261,8 +257,11 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 				host: webConfig.host,
 				port: webConfig.port,
 				sessions: webSessions,
-				tell: (command) => controller.tellFromCli(command, undefined),
-				orchestrator: controller.webOrchestrator(userDataPath),
+				shellRoot: join(APP_ROOT, "dist", "shell"),
+				palette: () => shellTheme().palette(),
+				calls: controller.webCallTargets(),
+				conversations: () => controller.webConversations(),
+				onPush: (listener) => controller.onWebPush(listener),
 				onError: (error) => controller.noteFailure(error),
 			});
 			console.log(`[devhub] web: listening on ${web.host}:${String(web.port)}`);
@@ -272,7 +271,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 		}
 	}
 	registerWebSignInIpc({
-		ipcMain: pageIpc(),
+		pageIpc: pageIpc(),
 		settingsPage: settingsWindowContents,
 		state: () => ({
 			config: webConfig,
@@ -349,18 +348,12 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 
 	const extensionsRoot = join(userDataPath, "extensions");
 	let extensionLock: ExtensionLock | undefined;
-	let bundledExtensions: readonly BundledExtension[] | undefined;
 	const extensionService = new ExtensionService({
 		root: extensionsRoot,
 		lock: () =>
 			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
 		gh: runGhProgram(controller.launchEnvironmentValue()),
 		config: () => settings.config.extensions,
-		bundled: () =>
-			(bundledExtensions ??= loadBundledExtensions(
-				join(APP_ROOT, "out", "extensions"),
-				extensionsRoot,
-			)),
 	});
 	controller.setExtensionService(extensionService);
 	const extensionLog = (line: string): void =>
@@ -371,11 +364,6 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 			(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json"))),
 		gh: runGhProgram(controller.launchEnvironmentValue()),
 		config: () => settings.config.extensions,
-		bundled: () =>
-			(bundledExtensions ??= loadBundledExtensions(
-				join(APP_ROOT, "out", "extensions"),
-				extensionsRoot,
-			)),
 		approval: new ExtensionApproval({
 			lock: () =>
 				(extensionLock ??= new ExtensionLock(
@@ -390,7 +378,7 @@ export async function bootstrapShell(userDataPath: string): Promise<void> {
 	controller.setRunningExtensions(runningExtensions);
 	// What is configured but not installed at its tag is installed now (the
 	// settings window's Install, at start); the broker hears what came.
-	// A lock or a bundled list that cannot be read is said here and in the
+	// A lock that cannot be read is said here and in the
 	// settings window, never at startup as a failure of DevHub's own.
 	void runningExtensions.installConfigured().then(
 		(any) => {

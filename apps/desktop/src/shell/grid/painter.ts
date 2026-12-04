@@ -280,6 +280,11 @@ export const PART_Z = {
   shadow: 1,
   grid: 3,
 } as const;
+/** Inside a grid's scroll port: the canvas over the ghost, where they meet. */
+export const PORT_Z = {
+  ghost: 0,
+  canvas: 1,
+} as const;
 /**
  * A moving pane's elements (`GridPainter.motionGroup`): `outer` in the
  * level, `clipA` cutting left and top, `clipB` right and bottom, `content`
@@ -767,14 +772,14 @@ export class GridPainter {
     port.style.zIndex = String(PART_Z.grid);
     port.style.display = canvas.style.display;
     // In the port: the canvas over the ghost, where they meet.
-    canvas.style.zIndex = "1";
+    canvas.style.zIndex = String(PORT_Z.canvas);
     canvas.style.left = "0px";
     canvas.style.top = "0px";
     canvas.style.transform = off === 0 ? "" : `translateY(${String(-off)}px)`;
     const ghost = slot.ghost;
     if (ghost && view.ghost !== undefined) {
       ghost.style.display = "";
-      ghost.style.zIndex = "0";
+      ghost.style.zIndex = String(PORT_Z.ghost);
       ghost.style.left = "0px";
       ghost.style.top = "0px";
       ghost.style.width = canvas.style.width;

@@ -75,7 +75,7 @@ export const DEVHUB_SKILLS: Readonly<
 	},
 	"devhub-member": {
 		text: (cli) => memberSkillText(cli),
-		when: "you are a member on a DevHub task (DEVHUB_CONTEXT role=worker), before raising an escalation or a completion report",
+		when: "you are a member on a DevHub task (DEVHUB_CONTEXT role=worker), before raising an escalation",
 	},
 	"devhub-terminal": {
 		text: (cli) => terminalSkillText(cli),
@@ -345,7 +345,8 @@ in the folder \`--worktree-name\` names beside the clone (required from the
 orchestrator's side; the person's own default is \`<repo>_<branch>\`), when
 they are not there yet. Name it for the work, with no Issue number in it:
 \`investigate-<a-few-words>\`. Once the Issue
-is filed, \`task link 12 <its URL>\`.
+is filed, tell the leader its URL: the work goes on in a task made for that
+Issue (a task's Issue is given when it is made, never linked later).
 
 ## Monitor other agents
 
@@ -436,13 +437,15 @@ happens between two calls is missed - always read before waiting again.
 - The leader keeps its work as tasks (\`task list\`, \`task show T\`).
   Say where you stopped in your own reply.
 - **The main leader's housekeeping.** As the main leader (the Orchestrator
-  row's own session, and your CLI's subagents; never a fork) you may close
-  (\`task done\`) and drop (\`task drop\`) a task without the master's OK.
-  Use it only for changes that keep the work the same: consolidating
-  duplicate tasks or Issues, splitting or merging tasks, retitling,
-  reordering (\`task priority\`), fixing dependencies (\`task deps set\`).
-  Deciding that work is finished is not housekeeping: that is still the
-  member's completion report and the master's 完了.
+  row's own session, and your CLI's subagents; never a fork) you may drop
+  (\`task drop\`) any task with nothing running — DevHub stops its agents
+  and removes its worktrees — after moving its links and agents to the task
+  that keeps the work. Use it only for changes that keep the work the same:
+  consolidating duplicate tasks or Issues, splitting or merging tasks,
+  retitling, reordering (\`task priority\`), fixing dependencies (\`task
+  deps set\`). Work is declared done with \`task done T --body -\` where its
+  workflow allows it (a state with \`done_allowed\`, or no workflow): the
+  master's 「完了」 closes it.
 - **Tag the agents you start**: \`--meta parent=YOUR_ID --meta role=reviewer\`
   on \`agent new\` and \`issue assign\`, then find them again with
   \`agents --meta parent=YOUR_ID\`. \`agent meta A [set KEY VALUE | unset
@@ -464,20 +467,20 @@ ${NUMBER_NOTATION}
 
 If a command fails, its message says why; fix the arguments rather than
 retrying the same thing. Anyone may tell the master what DevHub lacks or
-gets wrong: an escalation titled 「DevHub への要望: …」; never change DevHub
+gets wrong: \`escalation new --kind devhub_bug\`; never change DevHub
 yourself. If the problem blocks your task, or keeps notifying you without
-end, raise it on that task (\`--task T\`). If you can go on without it, only
-less well, leave \`--task\` out (\`escalation new --title "DevHub への要望: …"
---body -\`): DevHub makes a task to track it (「DevHub の不具合/要望: … を追跡」)
-and raises it there, so the task in progress can still report completion
-(a task holds one open escalation).
+end, raise it on that task (\`--task T\`: it overrides the task's other
+escalation). If you can go on without it, only less well, the leader leaves
+\`--task\` out: DevHub makes a task to track it (「DevHub の不具合: … を追跡」)
+and raises it there, so the task in progress is not held (a task holds one
+pending escalation).
 `;
 }
 
 export function memberSkillText(cli: string): string {
 	return `---
 name: devhub-member
-description: For a DevHub member (メンバー, a worker the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (an irreversible decision, the completion report, a credential only the master has), linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or reporting completion.
+description: For a DevHub member (メンバー, a worker the leader started on a task; DEVHUB_CONTEXT says role=worker) - who is who, when and how to raise an escalation (one of four kinds you choose - proceed, blocked_by_mechanism, devhub_bug, and done by task done - written ready for the master), never waiting, linking your PR or Issue to your task. Use when you work on a DevHub task, before raising an escalation or declaring it done.
 ---
 
 # /devhub-member - a member's work in DevHub
@@ -490,80 +493,108 @@ escalations; メンバー (you) does a task's work. Each message DevHub
 delivers starts with who speaks (\`マスターより: \`, \`リーダーより: \`,
 \`システム通知: \`); the master's word wins. Call everyone by these names.
 
-**Raise escalations to the leader.** Do what you can before asking.
-Use the same format whether the leader can answer or the master needs
-to decide. State what you need decided. The leader answers directly
-or releases your original escalation to the master.
+**Raise an escalation only for what you cannot settle yourself, and pick
+its kind yourself** — one of three, nobody changes it:
 
-When the master needs to decide, prepare an escalation for release:
-- an irreversible decision (deleting data or a branch, force-push,
-  sending a message to another person, merging or deploying to production,
-  publishing a release, or spending money): \`--irreversible\`;
-- the completion report when your deliverable is ready: \`--review\`
-  (「この成果物で完了としてよいか」). The task closes only on the master's 完了;
-  then merge, and say so;
-- a credential or secret only the master has (a CLI login, an API key or
-  token, an OAuth approval), neither a test one nor one they allowed you
-  to handle beforehand: \`--secret\`. Say what is needed, where (which
-  machine, which command) they do what, and what goes on once done. Never
-  ask them to write the secret in the answer. Once done, check that it
-  works, then go on. Never wait for them with a gate.
+- \`proceed\`: permission to go ahead with a step that is hard to undo —
+  publishing a review, merging, releasing, deleting, writing to someone.
+  With a workflow, a state marked \`approval = "<step>"\` (\`task show\`
+  says which) is entered only with the master's 「すすめてよい」 on a
+  \`proceed\` for that step: \`--step <step>\` (left out when there is one).
+  Show the evidence (real output, test or CI results, screenshots, the
+  pull request).
+- \`blocked_by_mechanism\`: something agents cannot do by construction — a
+  login, a credential or secret, an OAuth approval, access. Say what is
+  needed, where (which machine, which command) and what goes on once done;
+  never the secret itself.
+- \`devhub_bug\`: DevHub misbehaving or lacking what the work needs.
+
+A choice that can be undone is yours: make it and say so in your report.
+There is no \`question\` kind (\`--kind question\` is answered with this).
+
+**Write it ready for the master**: a released escalation is shown to the
+master **as you wrote it, without edits**. The leader screens it first,
+from what you wrote alone (it cannot read your transcript): it answers it
+itself, sends it back with what is missing, or releases it to the board.
+Say what you were doing and why; what happened, with evidence (\`--attach
+FILE=CAPTION\` placed with \`![画面](FILE)\`, the PR's full URL); what is
+needed now; and what you will do once answered. No 前回 / 先ほど / 上記タスク,
+no PR or Issue by number alone; the title says the matter in words.
 ${NUMBER_NOTATION}
 
-Make reversible decisions in your own work. Ask the leader to coordinate
-when a decision spans members or tasks. Act on the leader's answer.
+**The master's answer comes to you through the leader**, never straight to
+you: the leader reads it and tells you what to do next (\`リーダーより: …\`),
+or resumes or replaces the work. Only a CLI prompt of yours (a permission,
+a question tool) is answered in the prompt itself.
 
-Write every escalation so it can be judged on its own:
-\`## 背景\`, \`## やったこと\`, \`## 決めてほしいこと\` (options (a) (b), each
-with what it leads to, one \`--option\` each, and \`--recommend-option\`
-naming the one you recommend: the master sees it as the one button marked
-推奨), \`## マスターに聞く理由\`,
-\`## 推奨\`, \`## 確認方法\` with evidence (output, test results, the PR's
-full URL, screenshots by \`--attach FILE=CAPTION\`, placed in the body with \`![画面](FILE)\`). No 前回 / 先ほど /
-上記タスク, no PR by number alone; the title says the decision in words.
-Only one escalation can be pending per task, including screening. Use --replaces to combine related questions.
+**One escalation per task, and it lasts only while nothing moves.** DevHub
+withdraws it when your task moves (DevHub delivers you something — CI, a
+review, a comment, an instruction —, or its workflow state changes), after
+an hour (any kind), or when a DevHub bug is raised on the task. If it still
+stands, raise it again cheaply — its kind, title, body, links and
+attachments are kept:
 
-**DevHub の不具合・足りない機能は、作業を続けられる場合も「DevHub への要望:」で上げる。** それで
-タスクが進められない・通知が際限なく続くなら、自分のタスクに上げる
-(\`--task 12\`)。非効率でも進められるなら \`--task\` を省く
-(\`escalation new --title "DevHub への要望: …" --body -\`): DevHub が追跡用の
-タスク (「DevHub の不具合/要望: … を追跡」) を作ってそこに上げるので、自分の
-タスクの完了報告を妨げない (1 タスクに開けるエスカレーションは 1 つ)。
+    devhub --tell escalation reraise 12 [--body - < escalation.md]
 
-**Never end a turn just to wait for a background task** (a dev server, a
-watcher, a long build): DevHub counts an Agent with only background tasks as
-idle, and reminds it again and again. A background task is not progress. Wait
-in the foreground for what you need, keep working on something else, or
-escalate (\`escalation new --task 12 …\`) when you cannot go on.
-
-If the leader returns an escalation, export its body, edit the requested
-parts, and resubmit. The existing options, links and recommendation are
-carried forward.
+The same when the leader sends it back: export the body, add what is
+missing, and reraise it:
 
     devhub --tell escalation show 12 --body > escalation.md
-    devhub --tell escalation revise 12 --body - < escalation.md
+    devhub --tell escalation reraise 12 --body - < escalation.md
 
-An open escalation the master has not answered for an hour is re-checked:
-DevHub asks you (\`[escalation.recheck] !12 …\`) whether it still stands.
-Answer at once with one of these (no answer leaves it marked 未再確認 on the
-board, asked again an hour later):
+**Finishing your task.** When the work is finished and nothing is left,
+declare it done where the workflow allows it (a state with
+\`done_allowed\`, \`task show\` says; with no workflow, any time):
+\`task done 12 --body -\` with a report like an escalation's — what was
+done, its evidence, that nothing is left. It goes to the master's board
+as is; their 「完了」 closes the task at once, stopping its agents and
+removing its worktrees (leave nothing uncommitted or unpushed). Done means
+no follow-up: work that remains is not done (\`--follow-up\` is answered with
+this). Elsewhere \`task done\` is refused: go on with the workflow's
+steps; DevHub closes the task itself when its workflow is complete and
+its cards are closed.
 
-    devhub --tell escalation recheck 12 --still                          # unchanged: kept, its check time shown
-    devhub --tell escalation recheck 12 --changed --body - [--title T]   # the situation moved: the question as it stands now, whole
-    devhub --tell escalation recheck 12 --gone --reason WHY              # no longer needed: withdrawn, the reason shown
+**A gate only stops the reminders.** When your task waits behind another
+(待機), DevHub still delivers you what happens (CI, reviews, comments),
+saying it is not your task's turn yet: if you only wait for the task
+before, no escalation is needed.
 
-    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --irreversible [--option TEXT... --recommend-option TEXT] [--attach FILE=CAPTION]
-    devhub --tell escalation new --task 12 --title T --body - --recommend 完了 --reversible --review   # the completion report: its options are 完了 (recommended) / 直してほしい. Refused while your task's Issue is open: close it first (merge the PR that closes it; in a Project workflow, reach its completion state). On 完了 DevHub stops you and removes your worktree, so commit and push everything before you report.
-    devhub --tell escalation new --task 12 --title T --body - --recommend WHAT --reversible --secret   # a login / key only the master has
-    devhub --tell task link 12 URL=LABEL       # link your Issue, then your PRs, to your task (12: your task); a PR needs the task's Issue first
-    devhub --tell task show 12                 # your task, read-only
+\`--to-master\` does not exist: every escalation is screened by the leader,
+which raises what is the master's — just raise it, with its kind.
+
+**DevHub の不具合・足りない機能は、作業を続けられる場合も \`--kind devhub_bug\` で上げる。**
+自分のタスクに上がり、そのタスクのほかのエスカレーションより優先する。
+
+**Never wait** — neither by ending a turn with background tasks running
+(a dev server, a watcher, a long build, CI) nor by sitting in a sleep or a
+poll. DevHub watches for it: it interrupts you, stops what you waited on,
+and tells you to escalate instead. Keep working in the foreground on
+something else, or raise an escalation saying what you are waiting for and
+why; DevHub tells you when something changes (CI, reviews, comments,
+conflicts, mentions, a pull request closed). When nobody moves your task,
+no escalation is pending and no gate holds it, DevHub reminds you once; if
+nothing changes after that, it tells the leader (\`stalled\`).
+
+    devhub --tell escalation new --kind proceed|blocked_by_mechanism|devhub_bug --title T --body - [--step S] [--attach FILE=CAPTION]... [--link URL=LABEL]... [--replaces N]
+    devhub --tell task done 12 --body -        # the work is done (where the workflow allows it)
+    devhub --tell task link 12 <PR URL>        # attach your PR to your task now (12: your task); only a PR GitHub relates to the task's Issue
+    devhub --tell task show 12                 # your task, read-only: its workflow state, what it needs
+
+Your task has one Issue, given when it was made, and its pull requests are
+the ones GitHub relates to that Issue: DevHub attaches them itself. Make every
+PR you create close the task's Issue (\`Fixes owner/repo#n\` in its body) or
+link it under the Issue's Development, before reporting work on it;
+\`task link 12 <PR URL>\` attaches one at once rather than at DevHub's next
+reading. Anything else is refused: no other Issue, no other URL.
 
 A worker DevHub started for a task has \`DEVHUB_CONTEXT=role=worker task=T
-[item=<Issue URL>]\`. \`--task\` (and \`escalation new --agent\`, the Issue of
-\`issue assign\`) default from it, and you act on your own task only:
-another task's edits, the plan order, escalation edit / withdraw and the
-leader's controls are refused. A task with no link is work with no Issue
-yet and is not tracked: once you file it (\`gh issue create\`), \`task link 12 <its URL>\` — a PR can be linked only after that; rename
+[item=<Issue URL>]\`. \`--task\` for \`agent new\` and \`escalation new\`, and
+the report's contact (you), default from it, and you act on your own task only:
+another task's edits, the plan order, escalation edit / withdraw / screen and
+the leader's controls are refused. Managed \`issue assign\` takes the URL,
+\`--task\`, and \`--name\` explicitly. A task with no Issue is work with no Issue
+yet and is not tracked: once you file it (\`gh issue create\`), tell the leader,
+which makes a task for it and binds you to it — a PR comes only after that; rename
 the branch yourself (\`git branch -m\`) before you push if the team names
 branches by Issue. Your terminal is /devhub-terminal; the browser is
 /devhub-browser.

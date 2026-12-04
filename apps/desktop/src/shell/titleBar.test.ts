@@ -85,21 +85,16 @@ describe("the window's two chromes", () => {
     );
   });
 
-  it("centres the name on the window, between two insets of the same size", () => {
-    // Equal ends is the whole of what centring on the *window* means here: the
-    // middle of what is between them is the middle of the window, whether or
-    // not the trailing end has anything in it.
-    expect(
-      declared(
-        '.app-shell[data-title-bar="shown"]',
-        "--titlebar-controls-inset",
-      ),
-    ).toBe(
-      "calc( var(--traffic-light-span) + var(--space-2) + var(--titlebar-control-size) + var(--space-3) )",
-    );
+  it("draws the name in the room between the two ends, not at insets of its own", () => {
+    // A flex item between the leading and trailing controls: it can only be
+    // drawn in what they leave, whatever they come to.
+    expect(tokens).not.toContain("--titlebar-controls-inset");
     expect(shell).toMatch(
-      /\.title-bar-name \{[^}]*right: var\(--titlebar-controls-inset\);[^}]*left: var\(--titlebar-controls-inset\);/s,
+      /\.title-bar-name \{[^}]*flex: 1 1 0;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/s,
     );
+    expect(shell).not.toMatch(/\.title-bar-name \{[^}]*position: absolute/s);
+    expect(shell).toMatch(/\.title-bar-leading \{[^}]*flex: none;/s);
+    expect(shell).toMatch(/\.title-bar-trailing \{[^}]*flex: none;/s);
   });
 
   it("makes the bar the handle, and its one control not part of it", () => {

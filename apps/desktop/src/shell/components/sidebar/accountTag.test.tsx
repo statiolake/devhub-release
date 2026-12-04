@@ -52,6 +52,7 @@ describe("an Agent moved to another account, on API billing", () => {
               named: true,
               ordinal: 1,
               model: "opus",
+              chosenModel: "opus",
               billing: "api",
               account: "Claude (B)",
               status: "idle",
@@ -79,9 +80,59 @@ describe("an Agent moved to another account, on API billing", () => {
     );
 
     expect(
-      [...container.querySelectorAll(".row-text > .row-model")].map(
+      [...container.querySelectorAll(".row-text .row-model")].map(
         (tag) => tag.textContent,
       ),
     ).toEqual(["API", "Claude (B)", "opus"]);
+  });
+
+  it("has no model badge where its start chose none: DevHub's default is not a choice", () => {
+    const scratch = scratchWorkspace();
+    const snapshot = {
+      schemaVersion: 1,
+      revision: 1,
+      readiness: "ready",
+      editorHost: { status: "ready" },
+      layout: { kind: "unavailable" },
+      selection: { context: ON_SCRATCH, presentation: "full" },
+      sidebar: { width: 248 },
+      splitRatio: 0.55,
+      smartButtons: {},
+      scratchWorkspaceId: SCRATCH_ID,
+      workspaces: [
+        {
+          ...scratch,
+          agents: [
+            {
+              id: "a-1",
+              workspaceId: SCRATCH_ID,
+              profileId: "claude",
+              displayName: "Claude 1",
+              ordinal: 1,
+              // `[agents.claude] model` put it on its command line.
+              model: "opus",
+              status: "idle",
+              runtimeHealth: "healthy",
+              controlState: { kind: "running" },
+              injection: { queued: 0, waitingFor: "nothing_queued" },
+            },
+          ],
+        },
+      ],
+    } as unknown as AppSnapshot;
+    const value = {
+      snapshot,
+      agentStates: {},
+      dispatch: vi.fn(),
+      repositoryStatus: { sequence: 1, workspaces: [] },
+      agentProfiles: { sequence: 1, availability: "available", profiles: [] },
+      usageLimits: { clis: [] },
+    } as unknown as SidebarValue;
+    const { container } = render(
+      <SidebarContext.Provider value={value}>
+        <Sidebar snapshot={snapshot} />
+      </SidebarContext.Provider>,
+    );
+    expect(container.querySelectorAll(".row-text .row-model")).toHaveLength(0);
   });
 });

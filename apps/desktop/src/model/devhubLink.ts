@@ -325,7 +325,7 @@ export interface LinkableWorkspace {
 export interface LinkableTask {
   readonly id: number;
   readonly title: string;
-  readonly status: string;
+  readonly state: string;
 }
 
 export interface LinkableEscalation {

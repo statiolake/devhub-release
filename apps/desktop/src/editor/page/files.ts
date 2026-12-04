@@ -47,12 +47,53 @@ export interface FileState {
   /** The hash the buffer was read or last written at; `null`: not on disk (new, or deleted). */
   base: string | null;
   bom: boolean;
+  /**
+   * Vim's 'endofline' ('eol'): whether the file's last line was ended when
+   * it was read. The buffer holds the lines; a final line end ends the
+   * last one, it is not a line of its own (`bufferText`).
+   */
+  eol: boolean;
+  /** It was read as no lines at all (an empty file, or none): an empty buffer writes nothing. */
+  empty: boolean;
   /** Why it was refused. */
   reason?: string;
 }
 
 export function loadingFile(): FileState {
-  return { status: "loading", base: null, bom: false };
+  return { status: "loading", base: null, bom: false, eol: true, empty: true };
+}
+
+/**
+ * A file's text as its buffer holds it, Vim's way: its lines, the final
+ * line end (`\n` or `\r\n`) taken off — it ends the last line, it does
+ * not start another — and whether there was one ('eol').
+ */
+export function bufferText(text: string): {
+  readonly text: string;
+  readonly eol: boolean;
+  readonly empty: boolean;
+} {
+  const empty = text === "";
+  if (text.endsWith("\r\n"))
+    return { text: text.slice(0, -2), eol: true, empty };
+  if (text.endsWith("\n")) return { text: text.slice(0, -1), eol: true, empty };
+  return { text, eol: empty, empty };
+}
+
+/**
+ * The text `:w` writes of a buffer holding `value` (Vim's 'eol' and
+ * 'fixeol'): every line ended by `lineEnd`, the last one too unless the
+ * file had no final line end ('noeol') and 'nofixeol' keeps it so. A buffer
+ * read as no lines and still empty writes nothing.
+ */
+export function writtenText(
+  value: string,
+  lineEnd: string,
+  file: Pick<FileState, "eol" | "empty">,
+  fixeol: boolean,
+): string {
+  if (value === "" && file.empty) return "";
+  return file.eol || fixeol ? value + lineEnd : value;
 }
 
 /** What a change on disk does to a buffer (the table above). */

@@ -109,6 +109,11 @@ import {
 } from "../ipc/voice.js";
 import { parseHostGrants } from "../ipc/extensionManifest.js";
 import {
+  isLspClientFeature,
+  isRootMarkerGlob,
+  type LspClientFeature,
+} from "../ipc/extensionHost.js";
+import {
   CUSTOM_THEME_KEYS,
   DEFAULT_THEME_SELECTION,
   completeTheme,
@@ -151,6 +156,14 @@ export const CONFIG_FILE_NAME = "settings.toml";
 export const LOCAL_CONFIG_FILE_NAME = "settings.local.toml";
 /** The single file DevHub kept before that split. */
 export const LEGACY_CONFIG_FILE_NAME = "config.toml";
+/**
+ * The person's language-server settings (`docs/editor-extensions.md`,
+ * decision 24): the user layer of the settings tree, under each
+ * Workspace's `.vscode/settings.json` and `.devhub/settings.toml`. Beside
+ * this file, not in it: `settings.toml` says how DevHub runs a server, this
+ * one what the servers are told.
+ */
+export const EDITOR_SETTINGS_FILE_NAME = "editor-settings.toml";
 
 /**
  * The file the configuration is in, and the two it can arrive from.
@@ -163,6 +176,8 @@ export interface ConfigPaths {
   readonly file: string;
   readonly local?: string;
   readonly legacy?: string;
+  /** `editor-settings.toml` beside `file` (`EDITOR_SETTINGS_FILE_NAME`). */
+  readonly editorSettings?: string;
 }
 
 function decodeUtf8(bytes: Buffer): string {
@@ -191,6 +206,7 @@ export function defaultConfigPaths(
     file: join(directory, CONFIG_FILE_NAME),
     local: join(directory, LOCAL_CONFIG_FILE_NAME),
     legacy: join(directory, LEGACY_CONFIG_FILE_NAME),
+    editorSettings: join(directory, EDITOR_SETTINGS_FILE_NAME),
   };
 }
 
@@ -806,16 +822,47 @@ export type SettingTable = { readonly [key: string]: SettingValue };
 
 /** `[editor.language_servers.<name>]`. */
 export interface LanguageServerConfig {
-  /** The argv; the program is resolved in the toolchain. */
+  /**
+   * The argv; the program is resolved in the toolchain. With `package`, its
+   * first word names one of the package's bins (empty: the package's only
+   * bin), which resolves to the delivered file (`docs/editor-extensions.md`,
+   * "Language servers from mason-registry").
+   */
   readonly command: readonly string[];
+  /** A mason-registry package that provides the program, installed by DevHub. */
+  readonly package?: string;
+  /** The package's version; absent: the locked one, else the registry's. */
+  readonly version?: string;
   /** Monaco language ids it serves. */
   readonly languages: readonly string[];
-  /** The nearest ancestor holding one is the root; none: the Workspace's folder. */
+  /**
+   * The nearest ancestor holding one is the root; none: the Workspace's
+   * folder. A marker with `*`, `?`, `[` or `{` is a glob of one name,
+   * matched against each directory's entries (`*.csproj`).
+   */
   readonly rootMarkers: readonly string[];
-  /** Answers `workspace/configuration`. */
-  readonly settings: SettingTable;
-  /** `initializationOptions`. */
+  /**
+   * `root_required`: started only for a file under a root marker, never at
+   * the Workspace's folder (lspconfig's `workspace_required`).
+   */
+  readonly rootRequired: boolean;
+  /**
+   * `disable`: the features never asked of this server (LSP's
+   * `textDocument` client capability names, `LSP_CLIENT_FEATURES`).
+   */
+  readonly disable: readonly LspClientFeature[];
+  /**
+   * `initializationOptions`. It stays here, not in `editor-settings.toml`
+   * (decision 24): it is this server's, not a section of the settings tree;
+   * where it is one, `init_options_section` names it instead.
+   */
   readonly initOptions: SettingTable;
+  /**
+   * The section of the settings tree (decision 24: `editor-settings.toml`
+   * under the Workspace's files) the server takes as its
+   * `initializationOptions`, under `init_options`; `""` the whole tree.
+   */
+  readonly initOptionsSection?: string;
 }
 
 /**
@@ -1372,10 +1419,14 @@ export function retiredKeysIn(document: unknown): RetiredKeyNotice[] {
  */
 /** What `primary_entry_point` must be, said when it is not. */
 export const PRIMARY_ENTRY_POINT_RULE =
-  'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "The primary entry point")';
+  'each Project workflow marks exactly one state primary_entry_point = true, and that state has an entry table (DevHub enters unmatched tasks there at its start: docs/orchestrator.md, "Reading and entering")';
+
+/** What `drop` must be, said when it is not. */
+export const DROP_RULE =
+  'drop = true marks a state whose tasks DevHub drops by rule (docs/orchestrator.md, "Workflows"): only true, and never on a state with an entry or the primary_entry_point';
 
 const BLOCKED_LANES_MOVED =
-  'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "waiting" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "From the lane lists")';
+  'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "waiting" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")';
 
 export const MOVED_KEYS: Readonly<Record<string, string>> = {
   "orchestrator.blocking_lanes": BLOCKED_LANES_MOVED,
@@ -1383,7 +1434,7 @@ export const MOVED_KEYS: Readonly<Record<string, string>> = {
   "orchestrator.github.blocking_lanes": BLOCKED_LANES_MOVED,
   "orchestrator.github.blocked_lanes": BLOCKED_LANES_MOVED,
   "orchestrator.github.quiet_lanes":
-    'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "From the lane lists")',
+    'replaced by Project workflows: for each lane, a state of [[orchestrator.github.workflows."OWNER/NUMBER"]] with work = "paused" and when = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "<lane>" }] (docs/orchestrator.md, "Workflows")',
 };
 
 /**
@@ -1607,10 +1658,14 @@ function optionalSettingTable(
 
 const LANGUAGE_SERVER_KEYS = [
   "command",
+  "package",
+  "version",
   "languages",
   "root_markers",
-  "settings",
+  "root_required",
+  "disable",
   "init_options",
+  "init_options_section",
 ] as const;
 
 function languageServersFromValue(
@@ -1622,18 +1677,43 @@ function languageServersFromValue(
   )) {
     const path = `editor.language_servers.${name}`;
     const table = requireTable(entry, path);
+    // Decision 24: what a server is told is the settings tree's, one fact
+    // in one place. Refused rather than read, so it is moved, not lost.
+    if (table["settings"] !== undefined)
+      throw new ConfigError({
+        code: "unknown_key",
+        path: `${path}.settings`,
+        hint: `moved: a server's settings are in ${EDITOR_SETTINGS_FILE_NAME} beside this file, VS Code's keys at the top level (\`"rust-analyzer.check.command" = "clippy"\` or \`[rust-analyzer.check]\`); move them there and delete this key`,
+      });
     checkKeys(table, LANGUAGE_SERVER_KEYS, path);
     const list = (key: string, required: boolean): string[] => {
       if (required && table[key] === undefined)
         fail("missing_required_field", `${path}.${key}`);
       return optionalStringArray(table, key, path, []);
     };
+    const absent = (key: string): string | undefined => {
+      const value = table[key];
+      if (value === undefined) return undefined;
+      if (typeof value !== "string") fail("invalid_type", `${path}.${key}`);
+      return value;
+    };
+    const pkg = absent("package");
+    const version = absent("version");
+    const section = absent("init_options_section");
     servers[name] = {
-      command: list("command", true),
+      command: list("command", pkg === undefined),
+      ...(pkg === undefined ? {} : { package: pkg }),
+      ...(version === undefined ? {} : { version }),
       languages: list("languages", true),
       rootMarkers: list("root_markers", false),
-      settings: optionalSettingTable(table, "settings", path),
+      rootRequired: optionalBoolean(table, "root_required", path, false),
+      disable: list("disable", false).map((feature) => {
+        if (!isLspClientFeature(feature))
+          fail("invalid_language_server", `${path}.disable`);
+        return feature;
+      }),
       initOptions: optionalSettingTable(table, "init_options", path),
+      ...(section === undefined ? {} : { initOptionsSection: section }),
     };
   }
   return servers;
@@ -1684,14 +1764,39 @@ function validateLanguageServers(
   for (const [name, server] of Object.entries(servers)) {
     const path = `editor.language_servers.${name}`;
     if (!LANGUAGE_SERVER_NAME.test(name)) fail("invalid_language_server", path);
-    if (server.command.length === 0 || server.command[0] === "")
+    if (
+      server.package !== undefined &&
+      !LANGUAGE_SERVER_NAME.test(server.package)
+    )
+      fail("invalid_language_server", `${path}.package`);
+    if (
+      server.version !== undefined &&
+      (server.package === undefined ||
+        server.version === "" ||
+        /\s/u.test(server.version))
+    )
+      fail("invalid_language_server", `${path}.version`);
+    if (
+      (server.package === undefined && server.command.length === 0) ||
+      server.command[0] === ""
+    )
       fail("invalid_language_server", `${path}.command`);
     if (server.command.some((word) => word.includes("\0")))
       fail("invalid_string", `${path}.command`);
     if (server.languages.length === 0 || server.languages.includes(""))
       fail("invalid_language_server", `${path}.languages`);
-    if (server.rootMarkers.includes(""))
+    // A glob is one name, matched against a directory's entries.
+    if (
+      server.rootMarkers.some(
+        (marker) =>
+          marker === "" || (isRootMarkerGlob(marker) && marker.includes("/")),
+      )
+    )
       fail("invalid_language_server", `${path}.root_markers`);
+    if (server.rootRequired && server.rootMarkers.length === 0)
+      fail("invalid_language_server", `${path}.root_required`);
+    if (new Set(server.disable).size !== server.disable.length)
+      fail("invalid_language_server", `${path}.disable`);
   }
 }
 
@@ -2790,9 +2895,11 @@ export function interpretConfig(document: unknown): Config {
     orchestratorTable["purposes"] ?? {},
     "orchestrator.purposes",
   );
-  // Leaders are forks of the router, on its model: no `handler`.
-  if (purposesTable["handler"] !== undefined)
-    fail("retired_orchestrator_handler", "orchestrator.purposes.handler");
+  // Leaders are forks of the router, on its model: no `handler`, and the
+  // screening of a member's escalation is a leader turn: no `screener`.
+  for (const retired of ["handler", "screener"])
+    if (purposesTable[retired] !== undefined)
+      fail("retired_orchestrator_handler", `orchestrator.purposes.${retired}`);
   checkKeys(purposesTable, PURPOSES, "orchestrator.purposes");
   const orchestratorPurposes: Partial<Record<Purpose, readonly string[]>> = {};
   for (const purpose of PURPOSES) {
@@ -3284,21 +3391,62 @@ export function interpretConfig(document: unknown): Config {
           : {
               workflows: parseProjectWorkflows(
                 orchestratorGitHub["workflows"],
-                (path) => {
+                (path, hint) => {
                   const at =
                     path === ""
                       ? "orchestrator.github.workflows"
                       : `orchestrator.github.workflows.${path}`;
+                  if (hint !== undefined)
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint,
+                    });
                   if (path.endsWith(".primary_entry_point"))
                     throw new ConfigError({
                       code: "invalid_type",
                       path: at,
                       hint: PRIMARY_ENTRY_POINT_RULE,
                     });
+                  if (path.endsWith(".drop"))
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint: DROP_RULE,
+                    });
+                  if (path.endsWith(".approval"))
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint: 'approval = "<step>" names the step the person lets the task proceed to (a proceed escalation) before it may enter this state: a non-empty string, never on the primary_entry_point or a drop state',
+                    });
+                  if (path.endsWith(".done_allowed"))
+                    throw new ConfigError({
+                      code: "invalid_type",
+                      path: at,
+                      hint: "done_allowed = true lets task done declare the work done in this state; it takes only true",
+                    });
                   return fail("invalid_type", at);
                 },
               ),
             }),
+        ...(() => {
+          const named = orchestratorGitHub["default_workflow"];
+          if (named === undefined) return {};
+          const workflows = orchestratorGitHub["workflows"];
+          if (
+            typeof named !== "string" ||
+            typeof workflows !== "object" ||
+            workflows === null ||
+            !Object.hasOwn(workflows, named)
+          )
+            throw new ConfigError({
+              code: "invalid_type",
+              path: "orchestrator.github.default_workflow",
+              hint: 'default_workflow names one of the [[orchestrator.github.workflows."OWNER/N"]] (its OWNER/N): the workflow of a task whose Issue is on no Project with one',
+            });
+          return { default_workflow: named };
+        })(),
       },
       auto_off: {
         enabled: optionalBoolean(
@@ -3487,14 +3635,28 @@ export function configDocument(config: Config): Record<string, TomlValue> {
                 ([name, server]) => [
                   name,
                   {
-                    command: [...server.command],
+                    ...(server.command.length === 0
+                      ? {}
+                      : { command: [...server.command] }),
+                    ...(server.package === undefined
+                      ? {}
+                      : { package: server.package }),
+                    ...(server.version === undefined
+                      ? {}
+                      : { version: server.version }),
                     languages: [...server.languages],
                     root_markers: [...server.rootMarkers],
-                    settings: server.settings as Record<string, TomlValue>,
+                    ...(server.rootRequired ? { root_required: true } : {}),
+                    ...(server.disable.length === 0
+                      ? {}
+                      : { disable: [...server.disable] }),
                     init_options: server.initOptions as Record<
                       string,
                       TomlValue
                     >,
+                    ...(server.initOptionsSection === undefined
+                      ? {}
+                      : { init_options_section: server.initOptionsSection }),
                   },
                 ],
               ),
@@ -3808,42 +3970,6 @@ export class ConfigStore {
       (reset as Record<string, unknown>)[key] = defaults[key];
     }
     return this.save(expectedRevision, reset);
-  }
-
-  /**
-   * Notice an edit made outside the app.
-   *
-   * The Rust polled on a thread; here it is a timer on the main process. Both
-   * are polling: a config file is edited by a person, not by a hot loop, and a
-   * watcher that has to be correct across editors that write-and-rename is more
-   * machinery than the cost of a stat every few seconds.
-   */
-  watch(
-    intervalMs: number,
-    callback: (outcome: ReloadOutcome | ConfigDiagnostic) => void,
-  ): () => void {
-    const interval = Math.max(10, intervalMs);
-    const timer = setInterval(() => {
-      void this.reload().then(
-        (outcome) => {
-          if (outcome.kind === "applied") {
-            callback(outcome);
-          }
-        },
-        (error: unknown) => {
-          callback(
-            error instanceof ConfigError
-              ? error.diagnostic
-              : { code: "io" as const },
-          );
-        },
-      );
-    }, interval);
-    // A config poll must never be the reason the process stays alive.
-    (timer as unknown as { unref?: () => void }).unref?.();
-    return () => {
-      clearInterval(timer);
-    };
   }
 
   /** The file as text. A missing file is the `ENOENT` io error. */

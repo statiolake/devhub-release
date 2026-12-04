@@ -200,7 +200,13 @@ export class TokenUsageService {
 						)
 							this.#owners.set(one[0], one[1]);
 			},
-			() => undefined,
+			(error: unknown) => {
+				// The index is a cache of the transcripts: without it they are
+				// read again. Not silently: what kept it from loading is logged.
+				console.error(
+					`[devhub] token usage: the saved index could not be loaded, so the transcripts are read again: ${String(error)}`,
+				);
+			},
 		);
 		return this.#loaded;
 	}

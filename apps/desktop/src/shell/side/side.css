@@ -69,6 +69,7 @@ body {
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-right: var(--space-3);
 }
 
 .side-tab {
@@ -499,7 +500,11 @@ body {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  /* Set apart from the tabs by a gap and a hairline: beside "Editor" the word
+     "Agents" read as one more tab. */
   margin-left: auto;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--line);
   white-space: nowrap;
   color: var(--secondary);
   font-size: 12px;
@@ -508,6 +513,7 @@ body {
 
 .side-strip .browser-mode {
   min-width: 0;
+  margin-left: var(--space-1);
   height: 22px;
   padding: 0;
   border: 1px solid var(--line);
@@ -621,6 +627,8 @@ body {
   flex: 1;
   flex-direction: column;
   outline: none;
+  /* Its width decides where the list goes (`.review-body`, below). */
+  container-type: inline-size;
 }
 
 .review-toolbar {
@@ -652,6 +660,10 @@ body {
   color: var(--primary);
   font: inherit;
   font-size: 12px;
+  /* A button is one line: a label in Japanese would otherwise give way a
+     character at a time (its min-content is one character). */
+  flex: none;
+  white-space: nowrap;
 }
 
 .review-button[data-primary] {
@@ -720,6 +732,27 @@ body {
   border-right: 1px solid var(--line-soft);
 }
 
+/* At the side area's own width (a third of the window, some 460px) a column
+   of names beside the file leaves neither room: the list goes above the
+   file, the whole width, and the file has the whole width under it. */
+@container (max-width: 640px) {
+  .review-body {
+    flex-direction: column;
+  }
+
+  .review-files {
+    width: auto;
+    min-width: 0;
+    max-height: 32%;
+    border-right: none;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .review-file {
+    min-height: 0;
+  }
+}
+
 .review-files-item {
   display: flex;
   align-items: center;
@@ -733,17 +766,40 @@ body {
   background: var(--selection);
 }
 
-.review-files-name {
+/* A name shortened in its middle (`middleSplit`): the head gives way, with
+   an ellipsis, before the tail — the file's own name — does at all. */
+.review-name {
+  display: flex;
   overflow: hidden;
+  min-width: 0;
   flex: 1;
-  direction: rtl;
-  text-align: left;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.review-name[data-mono] {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.review-name-head {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+}
+
+.review-name-tail {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 0.001 auto;
+  text-overflow: ellipsis;
 }
 
 .review-status {
   flex: none;
+  white-space: nowrap;
   color: var(--secondary);
   font-size: 11px;
 }
@@ -754,6 +810,12 @@ body {
 
 .review-counts [data-kind="-"] {
   color: var(--danger);
+}
+
+.review-counts,
+.review-comment-count {
+  flex: none;
+  white-space: nowrap;
 }
 
 .review-comment-count {
@@ -772,21 +834,21 @@ body {
 
 .review-file-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-soft);
 }
 
-.review-path {
-  overflow: hidden;
-  flex: 1;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  text-overflow: ellipsis;
+.review-file-head > .review-name {
+  flex: 1 1 12ch;
+}
+
+.review-file-head > .review-note,
+.review-card-head > span:not(.review-spacer) {
+  flex: none;
   white-space: nowrap;
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
 }
 
 .review-empty {
@@ -882,6 +944,7 @@ body {
 
 .review-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
@@ -893,6 +956,7 @@ body {
 
 .review-card-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
   margin-top: var(--space-2);
@@ -974,7 +1038,7 @@ body {
   color: var(--waiting);
 }
 
-.review-files-item[data-viewed="viewed"] .review-files-name {
+.review-files-item[data-viewed="viewed"] .review-name {
   color: var(--secondary);
 }
 

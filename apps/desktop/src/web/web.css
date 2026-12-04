@@ -1,0 +1,457 @@
+/*
+ * The phone's page (`docs/web-ui.md`, "The panes"): one pane filling
+ * the screen below 900 CSS pixels, the Sidebar beside the pane above it.
+ * Everything inside a pane is the window's own stylesheets.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--primary);
+  font-family: var(--font-ui);
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+.web-shell {
+  /* A long press is the row's menu (`longPress.ts`), not the browser's
+     callout over a link or a picture. */
+  -webkit-touch-callout: none;
+  display: flex;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+.web-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.web-sidebar,
+.web-main {
+  flex: 1 1 auto;
+}
+
+.web-shell[data-wide] .web-sidebar {
+  flex: 0 0 320px;
+  border-right: 1px solid var(--line);
+}
+
+.web-sidebar > .app-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.web-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 0 8px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+}
+
+.web-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px;
+}
+
+.web-heading h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-heading p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--accent);
+}
+
+.web-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.web-icon:active,
+.web-button:active {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.web-icon:focus-visible,
+.web-button:focus-visible,
+.web-menu-item:focus-visible,
+.web-menu-cancel:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.web-button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+}
+
+.web-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.web-body.agents-page {
+  display: flex;
+  overflow: hidden;
+}
+
+.web-empty,
+.web-notice {
+  margin: 32px 16px;
+  color: var(--secondary);
+  text-align: center;
+}
+
+.web-failures {
+  position: fixed;
+  right: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  left: 8px;
+  z-index: var(--z-toast);
+  display: grid;
+  gap: 6px;
+}
+
+.web-failure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+  box-shadow: var(--float-shadow);
+}
+
+.web-failure span {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.web-signin {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+/*
+ * The Orchestrator board fills the pane on the phone: there is no
+ * conversation laid beside it (it opens at its own address), so it takes the
+ * whole width, and its header wraps rather than drawing its tabs under its
+ * tools.
+ */
+.web-body .orchestrator-board {
+  width: 100%;
+}
+
+.web-body .orchestrator-board-divider {
+  display: none;
+}
+
+.web-body .orchestrator-board-header {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 38px;
+  padding-block: 4px;
+  row-gap: 4px;
+}
+
+.web-body .orchestrator-board-tools {
+  flex-wrap: wrap;
+}
+
+/* The Workspace's browser (`BrowserControl.tsx`): a button in the bar,
+   and its panel under the bar. */
+.web-browser-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.web-browser-mode-tag {
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.web-browser-button[data-using] .web-browser-mode-tag {
+  color: var(--waiting);
+}
+
+.web-browser-panel {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  left: 8px;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+  margin-left: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--float-shadow);
+}
+
+.web-modes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.web-modes legend {
+  padding: 0 4px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.web-mode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.web-mode input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.web-browser-note,
+.web-browser-problem {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.web-browser-problem {
+  color: var(--danger);
+}
+
+.web-button[data-tone="danger"] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.web-button[data-tone="accent"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.web-button:disabled {
+  border-color: var(--line);
+  color: var(--tertiary);
+}
+
+/* Menus and questions (`phoneUi.tsx`): a sheet from the bottom edge. */
+.web-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: color-mix(in srgb, black 30%, transparent);
+}
+
+.web-sheet {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  max-width: 480px;
+  max-height: 80dvh;
+  overflow: auto;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  border-radius: 14px 14px 0 0;
+  background: var(--surface);
+  box-shadow: var(--float-shadow);
+  box-sizing: border-box;
+}
+
+.web-menu-item,
+.web-menu-cancel {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+}
+
+.web-menu-item:active:not(:disabled),
+.web-menu-cancel:active {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.web-menu-item:disabled {
+  color: var(--tertiary);
+}
+
+.web-menu-cancel {
+  margin-top: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: center;
+}
+
+.web-menu-separator {
+  margin: 4px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.web-menu-heading {
+  margin: 8px 14px 2px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.web-menu-sub {
+  padding-left: 12px;
+}
+
+.web-confirm {
+  gap: 10px;
+  padding-inline: 16px;
+}
+
+.web-confirm h2 {
+  margin: 8px 0 0;
+  font-size: 17px;
+}
+
+.web-confirm-detail {
+  margin: 0;
+  font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.web-confirm-note {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.web-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* What the phone asked that is shown on the desktop: under the bar, clear
+   of the failures at the bottom edge and of the composer. */
+.web-notices {
+  position: fixed;
+  right: 8px;
+  top: calc(60px + env(safe-area-inset-top));
+  left: 8px;
+  z-index: var(--z-toast);
+  display: grid;
+  gap: 6px;
+}
+
+.web-desktop-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+  box-shadow: var(--float-shadow);
+}
+
+.web-desktop-notice span {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+/* The composer's picture button: a phone has no paste or drop of pictures. */
+.web-shell .conversation-attach-picture {
+  display: inline-flex;
+}
+
+/* A field under 16px makes a phone's browser zoom in as it is focused. */
+@media (pointer: coarse) {
+  textarea,
+  input,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* A touch device has no keys to hint at: the key labels beside actions go. */
+@media (pointer: coarse) {
+  .web-body kbd,
+  .web-body .conversation-request-key {
+    display: none;
+  }
+}

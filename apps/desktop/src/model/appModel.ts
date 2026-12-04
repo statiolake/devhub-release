@@ -224,6 +224,8 @@ export interface AgentSnapshot {
   readonly promptCache: PromptCache | undefined;
   /** The turn running is upkeep, not work (`isMaintenanceTurn`). */
   readonly maintenance?: boolean;
+  /** Its idle CLI is stopped (`ConversationReading.asleep`); GUI only. */
+  readonly asleep?: true;
   /** Which context a message sent now lands in (`contextKey`); GUI only. */
   readonly contextKey?: string;
   readonly injection: AgentInjection;
@@ -1353,6 +1355,8 @@ export class AppModel {
     agentPresentation: AgentPresentation,
     presentation: SurfacePresentation = "full",
     focus?: IntentFocus,
+    /** The name it is started with, as a person's (`Agent.named`). */
+    name?: string,
   ): void {
     if (this.agent(id)) {
       fail(DomainErrorCode.DuplicateAgent);
@@ -1366,9 +1370,9 @@ export class AppModel {
     if (!workspace) {
       fail(DomainErrorCode.UnknownWorkspace);
     }
-    workspace.addAgent(
-      Agent.create(id, owner, profile, ordinal, agentPresentation),
-    );
+    const agent = Agent.create(id, owner, profile, ordinal, agentPresentation);
+    if (name !== undefined) agent.rename(name);
+    workspace.addAgent(agent);
     this.nextAgentOrdinals.set(key, ordinal + 1);
     // A new Agent is somewhere the person went on purpose — unless it was
     // started from the command line (`IntentFocus`), which goes nowhere.
@@ -1380,6 +1384,38 @@ export class AppModel {
       this.recordSelection();
     }
     this.bumpRevision();
+  }
+
+  /** The label Agent `id` is shown by (`agentLabelFor`), as the snapshot says it. */
+  agentLabel(id: AgentId): string {
+    const agent = this.requireAgent(id);
+    const workspace = this.workspaceForAgent(id);
+    if (!workspace) {
+      fail(DomainErrorCode.UnknownWorkspace);
+    }
+    return agentLabelFor(agent, workspace.agents);
+  }
+
+  /**
+   * The label an Agent of `profile` added to `owner` now would be shown by
+   * (`agentLabelFor`): what its launch, which runs before it is added, calls
+   * it — the trust question its start asks (`agent/folderTrust.ts`).
+   */
+  launchLabel(owner: WorkspaceId, profile: AgentProfile): string {
+    const workspace = this.workspace(owner);
+    if (!workspace) {
+      fail(DomainErrorCode.UnknownWorkspace);
+    }
+    const ordinal =
+      this.nextAgentOrdinals.get(ordinalKey(owner, profile.id)) ?? 1;
+    const unnamedSiblings = workspace.agents.filter(
+      (candidate) =>
+        candidate.temporaryName === undefined &&
+        candidate.profile.id === profile.id,
+    );
+    return unnamedSiblings.length === 0
+      ? profile.displayName
+      : `${profile.displayName} ${String(ordinal)}`;
   }
 
   restoreAgent(record: AgentRestoreRecord): void {
@@ -1725,6 +1761,13 @@ export class AppModel {
       ) {
         this.bumpRevision();
       }
+      if (
+        this.requireAgent(observation.agentId).setAsleep(
+          observation.asleep === true,
+        )
+      ) {
+        this.bumpRevision();
+      }
       // Read by main only (the orchestrator's deliveries): no revision.
       this.requireAgent(observation.agentId).setContextKey(
         observation.contextKey,
@@ -1995,10 +2038,16 @@ export class AppModel {
     return this.agent(context.agentId) ? context.agentId : undefined;
   }
 
-  /** The Workspace whose right area the view shows beside its Agent. */
+  /**
+   * The Workspace whose pages (the right area's tabs) are on screen: beside
+   * its full Agent, or filling its own view, the Workspace selected full. A
+   * split shows neither.
+   */
   sideWorkspaceId(): WorkspaceId | undefined {
     if (this.selectionValue.context.kind === "workspace")
-      return this.selectionValue.context.workspaceId;
+      return this.selectionValue.presentation === "full"
+        ? this.selectionValue.context.workspaceId
+        : undefined;
     const agentId = this.terminalAgentId();
     return agentId === undefined ? undefined : this.agent(agentId)?.workspaceId;
   }
@@ -2650,6 +2699,7 @@ export class AppModel {
         activity: agent.activity,
         promptCache: agent.promptCache,
         ...(agent.maintenance ? { maintenance: true } : {}),
+        ...(agent.asleep ? { asleep: true as const } : {}),
         ...(agent.contextKey === undefined
           ? {}
           : { contextKey: agent.contextKey }),

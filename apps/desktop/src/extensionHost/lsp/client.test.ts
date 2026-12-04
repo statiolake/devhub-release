@@ -13,6 +13,7 @@ import {
   rmSync,
   symlinkSync,
   writeFileSync,
+  chmodSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +30,7 @@ import {
   type RpcMessage,
   type RpcNotifications,
 } from "../../ipc/extensionHost.js";
-import { LspClient } from "./client.js";
+import { LspClient, rootOf } from "./client.js";
 import { pathToUri } from "./convert.js";
 import { NEVER_CONGESTED, resolveProgram, type Outbound } from "./server.js";
 import { WriteGate } from "./writeGate.js";
@@ -94,6 +95,8 @@ function fakeConfig(
     command: [process.execPath, FAKE, record],
     languages: ["rust"],
     rootMarkers: ["Cargo.toml"],
+    rootRequired: false,
+    disable: [],
     settings: { fake: { answer: 42 } },
     initOptions: {},
     ...extra,
@@ -359,7 +362,10 @@ describe("the LSP client", () => {
         at: {},
         token: 21,
       }),
-    ).toEqual({ data: [0, 0, 7, 12, 0, 0, 10, 1, 8, 1] });
+    ).toEqual({
+      resultId: expect.any(String) as string,
+      data: [0, 0, 7, 12, 0, 0, 10, 1, 8, 1],
+    });
     // Signature help (LS11): the label, the active parameter, and the
     // trigger characters (`,` is `retriggerCharacters`) in the provides.
     expect(
@@ -996,6 +1002,8 @@ describe("the LSP client", () => {
         fakeConfig(record, {
           source: { kind: "part", extension: "o/ext" },
           rootMarkers: [],
+          rootRequired: false,
+          disable: [],
         }),
         fakeConfig(record, { name: "theirs", languages: ["python"] }),
       ],
@@ -1004,6 +1012,7 @@ describe("the LSP client", () => {
     const { a, b } = pair();
     client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
     const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
+    broker.handle("lsp/part/launch", () => null);
     const message = (method: string, params: JsonValue) => ({
       extension: "o/ext",
       server: "fake",
@@ -1057,6 +1066,7 @@ describe("the LSP client", () => {
       requests: ["fake/ask"],
       send: ["textDocument/didOpen", "textDocument/didChange", "initialize"],
       receive: ["textDocument/publishDiagnostics", "textDocument/hover"],
+      status: null,
     });
     page.notify("doc/open", {
       doc: 1,
@@ -1137,6 +1147,7 @@ describe("the LSP client", () => {
       requests: [],
       send: [],
       receive: [],
+      status: null,
     });
     const before = hooked.length;
     page.notify("doc/change", {
@@ -1177,6 +1188,8 @@ describe("the LSP client", () => {
             command: ["pyright-langserver", "--stdio"],
             languages: ["python"],
             rootMarkers: ["pyproject.toml"],
+            rootRequired: false,
+            disable: [],
             settings: {},
             initOptions: {},
           },
@@ -1297,6 +1310,203 @@ describe("the LSP client", () => {
   );
 });
 
+describe("inline completions (CP1)", () => {
+  it("asks a server with the version and indent, and tells its parts what the page did with an item", async () => {
+    const { dir, file, record } = project();
+    const { client, page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          source: { kind: "part", extension: "o/ext" },
+          rootMarkers: [],
+          rootRequired: false,
+          disable: [],
+        }),
+      ],
+      mounts: null,
+    });
+    const { a, b } = pair();
+    client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
+    const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
+    broker.handle("lsp/part/launch", () => null);
+    const told: unknown[] = [];
+    broker.on("lsp/part/notification", (one) => told.push(one));
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 3,
+      text: "let x = \n",
+      eol: "\n",
+    });
+    await expect
+      .poll(
+        () =>
+          heard.some(
+            (h) =>
+              h.method === "lsp/provides" &&
+              JSON.stringify(h.params).includes("inlineCompletion"),
+          ),
+        SLOW,
+      )
+      .toBe(true);
+    const answer = (await page.request("lsp/request", {
+      doc: 1,
+      server: "fake",
+      feature: "inlineCompletion",
+      at: {
+        pos: { lineNumber: 1, column: 9 },
+        invoked: false,
+        tabSize: 4,
+        insertSpaces: true,
+      },
+      token: 1,
+    })) as { items: { insertText: string; source: JsonValue }[] };
+    expect(answer.items.map((one) => one.insertText)).toEqual([
+      "42; // v3 tab 4",
+    ]);
+    const item = answer.items[0]!.source;
+    // No part listens: nothing is told.
+    page.notify("lsp/inline", {
+      doc: 1,
+      server: "fake",
+      kind: "shown",
+      item,
+    });
+    broker.notify("lsp/part/hooks", {
+      extension: "o/ext",
+      server: "fake",
+      notifications: [
+        "devhub/inlineCompletion/didShow",
+        "devhub/inlineCompletion/didPartiallyAccept",
+      ],
+      requests: [],
+      send: [],
+      receive: [],
+      status: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(told).toEqual([]);
+    page.notify("lsp/inline", {
+      doc: 1,
+      server: "fake",
+      kind: "shown",
+      item,
+    });
+    page.notify("lsp/inline", {
+      doc: 1,
+      server: "fake",
+      kind: "partiallyAccepted",
+      item,
+      acceptedLength: 3,
+    });
+    await expect
+      .poll(() => told, SLOW)
+      .toEqual([
+        {
+          extension: "o/ext",
+          server: "fake",
+          method: "devhub/inlineCompletion/didShow",
+          params: { item },
+        },
+        {
+          extension: "o/ext",
+          server: "fake",
+          method: "devhub/inlineCompletion/didPartiallyAccept",
+          params: { item, acceptedLength: 3 },
+        },
+      ]);
+    // The server itself is told nothing of it.
+    expect(
+      recorded(record).filter((m) => m.method?.startsWith("devhub/")),
+    ).toEqual([]);
+  }, 30_000);
+});
+
+describe("a part's word on its server (CP2)", () => {
+  it("is in the servers the pages hear, and withholds the server's features while it does not serve", async () => {
+    const { dir, file, record } = project();
+    const { client, page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          source: { kind: "part", extension: "o/ext" },
+          rootMarkers: [],
+        }),
+      ],
+      mounts: null,
+    });
+    const { a, b } = pair();
+    client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
+    const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
+    // A part's server asks its launch before each start (decision 23).
+    broker.handle("lsp/part/launch", () => null);
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "let x = \n",
+      eol: "\n",
+    });
+    const provided = (): string[][] =>
+      heard
+        .filter((h) => h.method === "lsp/provides")
+        .map((h) =>
+          (h.params as { servers: { features: string[] }[] }).servers.flatMap(
+            (one) => one.features,
+          ),
+        );
+    await expect
+      .poll(() => provided().at(-1)?.includes("inlineCompletion"), SLOW)
+      .toBe(true);
+    const hooks = (status: unknown) => {
+      broker.notify("lsp/part/hooks", {
+        extension: "o/ext",
+        server: "fake",
+        notifications: [],
+        requests: [],
+        send: [],
+        receive: [],
+        status: status as never,
+      });
+    };
+    const signedOut = {
+      text: "Not signed in",
+      tone: "warning",
+      detail: "You are not signed into GitHub.",
+      serving: false,
+    };
+    hooks(signedOut);
+    const lastStatus = () =>
+      (
+        heard.filter((h) => h.method === "lsp/serversChanged").at(-1)
+          ?.params as { servers: { status?: unknown }[] } | undefined
+      )?.servers[0]?.status;
+    await expect.poll(lastStatus, SLOW).toEqual(signedOut);
+    // Withheld: its document is told it provides nothing.
+    await expect.poll(() => provided().at(-1), SLOW).toEqual([]);
+    // Serving again, with nothing to say: its features are back.
+    hooks(null);
+    await expect.poll(lastStatus, SLOW).toBeUndefined();
+    await expect
+      .poll(() => provided().at(-1)?.includes("inlineCompletion"), SLOW)
+      .toBe(true);
+    // A status that serves changes no feature.
+    const before = provided().length;
+    hooks({ text: "Busy", tone: "info", serving: true });
+    await expect.poll(lastStatus, SLOW).toEqual({
+      text: "Busy",
+      tone: "info",
+      serving: true,
+    });
+    expect(provided()).toHaveLength(before);
+    // The broker gone: what a part said goes with it.
+    broker.close();
+    await expect.poll(lastStatus, SLOW).toBeUndefined();
+  }, 30_000);
+});
+
 describe("the UI host's servers (LS14)", () => {
   /** A client as the UI host has it: DevHub's servers, fed by every page, each page's folder asked. */
   function uiHost(
@@ -1313,6 +1523,15 @@ describe("the UI host's servers (LS14)", () => {
       folderOf: (workspace) => Promise.resolve(folders[workspace] ?? null),
     });
     clients.push(client);
+    // The broker in the UI host's own process: no part resolves a launch.
+    const ends = pair();
+    client.attachBroker(
+      new RpcPeer(ends.a, { name: "host", anomaly: () => {} }),
+    );
+    new RpcPeer(ends.b, { name: "broker", anomaly: () => {} }).handle(
+      "lsp/part/launch",
+      () => null,
+    );
     const pageOf = (workspace: string) => {
       const { a, b } = pair();
       client.attachPage(
@@ -1350,6 +1569,8 @@ describe("the UI host's servers (LS14)", () => {
           source: { kind: "part", extension: "o/copilot" },
           languages: ["*"],
           rootMarkers: [],
+          rootRequired: false,
+          disable: [],
           settings: {},
           env: { FAKE_FOLDERS: "1" },
         }),
@@ -1378,9 +1599,15 @@ describe("the UI host's servers (LS14)", () => {
         SLOW,
       )
       .toBe(1);
-    await expect
-      .poll(() => two.heard.filter((h) => h.method === "lsp/message"), SLOW)
-      .toHaveLength(1);
+    // Its warnings alone: the fake server's `configured …` message, said to
+    // every page, may come in the same breath.
+    const warnings = () =>
+      two.heard.filter(
+        (h) =>
+          h.method === "lsp/message" &&
+          (h.params as { severity: string }).severity === "warning",
+      );
+    await expect.poll(warnings, SLOW).toHaveLength(1);
     const messages = recorded(record).filter((m) => m.method !== undefined);
     expect(messages.filter((m) => m.method === "initialize")).toHaveLength(1);
     const init = messages.find((m) => m.method === "initialize")!.params;
@@ -1407,7 +1634,7 @@ describe("the UI host's servers (LS14)", () => {
     });
     expect(
       (
-        two.heard.find((h) => h.method === "lsp/message")!.params as {
+        warnings()[0]!.params as {
           text: string;
         }
       ).text,
@@ -1439,6 +1666,8 @@ describe("the UI host's servers (LS14)", () => {
       source: { kind: "part", extension: "o/copilot" },
       languages: ["*"],
       rootMarkers: [],
+      rootRequired: false,
+      disable: [],
       settings: {},
     });
     const { client, pageOf } = uiHost([ghost], { w1: dir });
@@ -1455,6 +1684,8 @@ describe("the UI host's servers (LS14)", () => {
       source: { kind: "part", extension: "o/other" },
       languages: ["python"],
       rootMarkers: [],
+      rootRequired: false,
+      disable: [],
       settings: {},
     });
     client.reconfigure([second]);
@@ -1485,4 +1716,316 @@ describe("the UI host's servers (LS14)", () => {
       )
       .toEqual(["late"]);
   }, 30_000);
+});
+
+describe("roots and features a server's settings choose (LS16)", () => {
+  it("a glob marker matches a directory's entries, the nearest first", () => {
+    const dir = scratch();
+    mkdirSync(join(dir, "app", "src"), { recursive: true });
+    writeFileSync(join(dir, "All.sln"), "");
+    writeFileSync(join(dir, "app", "App.csproj"), "");
+    const file = join(dir, "app", "src", "Program.cs");
+    expect(rootOf(file, ["*.csproj", "*.sln", ".git"])).toBe(join(dir, "app"));
+    expect(rootOf(file, ["*.sln"])).toBe(dir);
+    expect(rootOf(file, ["{All,Other}.sln"])).toBe(dir);
+    expect(rootOf(file, ["?pp.csproj"])).toBe(join(dir, "app"));
+    expect(rootOf(file, ["*.fsproj"])).toBeUndefined();
+    // a name is matched whole, and a glob is no path
+    expect(rootOf(file, ["*.csp"])).toBeUndefined();
+    // a directory that is not there holds none
+    expect(rootOf(join(dir, "gone", "x", "a.cs"), ["*.sln"])).toBe(dir);
+  });
+
+  it("root_required: a file under no marker gets no server, not one at the Workspace's folder", async () => {
+    const dir = scratch();
+    const record = join(dir, "record.jsonl");
+    mkdirSync(join(dir, "plain"));
+    mkdirSync(join(dir, "deno"));
+    writeFileSync(join(dir, "deno", "deno.json"), "{}");
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          languages: ["typescript"],
+          rootMarkers: ["deno.json"],
+          rootRequired: true,
+        }),
+      ],
+      mounts: null,
+    });
+    const open = (doc: number, path: string) => {
+      page.notify("doc/open", {
+        doc,
+        file: { on: "machine", path },
+        language: "typescript",
+        version: 1,
+        text: "export {};\n",
+        eol: "\n",
+      });
+    };
+    open(1, join(dir, "plain", "a.ts"));
+    open(2, join(dir, "deno", "b.ts"));
+    await expect
+      .poll(
+        () =>
+          recorded(record).filter((m) => m.method === "textDocument/didOpen")
+            .length,
+        SLOW,
+      )
+      .toBe(1);
+    const messages = recorded(record);
+    expect(
+      messages
+        .filter((m) => m.method === "initialize")
+        .map((m) => m.params.rootUri),
+    ).toEqual([pathToUri(join(dir, "deno"))]);
+    expect(
+      messages.find((m) => m.method === "textDocument/didOpen")!.params
+        .textDocument.uri,
+    ).toBe(pathToUri(join(dir, "deno", "b.ts")));
+    const info = await page.request("lsp/info", null);
+    expect(info.instances.map((one) => one.root)).toEqual([join(dir, "deno")]);
+    // the plain file's provides name no server
+    expect(
+      heard
+        .filter((h) => h.method === "lsp/provides")
+        .map((h) => h.params as { doc: number; servers: unknown[] })
+        .filter((p) => p.doc === 1 && p.servers.length > 0),
+    ).toEqual([]);
+  }, 30_000);
+
+  it("disable: the capabilities are not advertised, the features not provided nor asked", async () => {
+    const { dir, file, record } = project();
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          disable: ["semanticTokens", "hover", "signatureHelp", "inlayHint"],
+        }),
+      ],
+      mounts: null,
+    });
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "fn main() {}\n",
+      eol: "\n",
+    });
+    await expect
+      .poll(
+        () =>
+          (
+            heard.filter((h) => h.method === "lsp/provides").at(-1)?.params as
+              | { servers: { features: string[] }[] }
+              | undefined
+          )?.servers[0]?.features,
+        SLOW,
+      )
+      .toEqual(expect.arrayContaining(["completion", "definition"]));
+    const provides = heard.filter((h) => h.method === "lsp/provides").at(-1)!
+      .params as {
+      servers: { features: string[]; triggers: Record<string, string[]> }[];
+    };
+    for (const off of ["hover", "semanticTokens", "signatureHelp"])
+      expect(provides.servers[0]!.features).not.toContain(off);
+    expect(provides.servers[0]!.triggers).toEqual({ completion: ["."] });
+    const init = recorded(record).find(
+      (m) => m.method === "initialize",
+    )!.params;
+    for (const off of ["semanticTokens", "hover", "signatureHelp", "inlayHint"])
+      expect(init.capabilities.textDocument).not.toHaveProperty(off);
+    expect(init.capabilities.textDocument.completion).toBeDefined();
+    await expect(
+      page.request("lsp/request", {
+        doc: 1,
+        server: "fake",
+        feature: "hover",
+        at: { pos: { lineNumber: 1, column: 4 } },
+        token: 1,
+      }),
+    ).rejects.toThrow(/hover is switched off/u);
+    expect(
+      recorded(record).some((m) => m.method === "textDocument/hover"),
+    ).toBe(false);
+  }, 30_000);
+});
+
+describe("the settings tree (decisions 23 and 24)", () => {
+  const open = (page: RpcPeer, file: string): void =>
+    page.notify("doc/open", {
+      doc: 1,
+      file: { on: "machine", path: file },
+      language: "rust",
+      version: 1,
+      text: "fn main() {}\n",
+      eol: "\n",
+    });
+
+  it("answers workspace/configuration and initializationOptions from them, over the server's own defaults, and tells a change", async () => {
+    const { dir, file, record } = project();
+    const { client, page } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          initOptions: { mine: true },
+          initOptionsSection: "rust-analyzer",
+        }),
+      ],
+      mounts: null,
+      workspaceSettings: {
+        fake: { answer: 1, fromWorkspace: true },
+        "rust-analyzer": { check: { command: "clippy" } },
+      },
+    });
+    open(page, file);
+    await expect
+      .poll(() => recorded(record).find((m) => m.method === undefined), SLOW)
+      .toMatchObject({ result: [{ answer: 1, fromWorkspace: true }] });
+    const init = recorded(record).find((m) => m.method === "initialize");
+    expect(init?.params.initializationOptions).toEqual({
+      check: { command: "clippy" },
+      mine: true,
+    });
+    const told = (): unknown[] =>
+      recorded(record)
+        .filter((m) => m.method === "workspace/didChangeConfiguration")
+        .map((m) => m.params.settings);
+    expect(told()[0]).toEqual({
+      fake: { answer: 1, fromWorkspace: true },
+      "rust-analyzer": { check: { command: "clippy" } },
+    });
+    client.setWorkspaceSettings({ fake: { fromWorkspace: "again" } });
+    await expect.poll(() => told().length, SLOW).toBe(2);
+    // The server's own default is under: there again once the tree says none.
+    expect(told()[1]).toEqual({
+      fake: { answer: 42, fromWorkspace: "again" },
+    });
+  });
+
+  it("runs the ruff ruff.path names, answers python.defaultInterpreterPath as python.pythonPath, and fails on a ruff.path that is not there", async () => {
+    const { dir, file, record } = project();
+    mkdirSync(join(dir, ".venv", "bin"), { recursive: true });
+    const ruff = join(dir, ".venv", "bin", "ruff");
+    writeFileSync(
+      ruff,
+      `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "${record}"\n`,
+    );
+    chmodSync(ruff, 0o755);
+    const settings = {
+      ruff: { path: ["${workspaceFolder}/nope/ruff", ".venv/bin/ruff"] },
+      python: { defaultInterpreterPath: "${workspaceFolder}/.venv/bin/python" },
+    };
+    const { page, heard } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          command: ["ruff", "server"],
+          settings: {},
+        }),
+      ],
+      mounts: null,
+      workspaceSettings: settings,
+    });
+    open(page, file);
+    await expect
+      .poll(
+        () => recorded(record).some((m) => m.method === "initialized"),
+        SLOW,
+      )
+      .toBe(true);
+    const told = recorded(record).find(
+      (m) => m.method === "workspace/didChangeConfiguration",
+    );
+    expect(told?.params.settings.python).toEqual({
+      defaultInterpreterPath: "${workspaceFolder}/.venv/bin/python",
+      pythonPath: join(dir, ".venv/bin/python"),
+    });
+    const info = await page.request("lsp/info", null);
+    expect(info.instances[0]?.command[0]).toBe(ruff);
+    expect(info.instances[0]?.state).toBe("running");
+    expect(heard).toBeDefined();
+    const missing = project();
+    const failed = setup({
+      folder: missing.dir,
+      servers: [fakeConfig(missing.record, { command: ["ruff"] })],
+      mounts: null,
+      workspaceSettings: { ruff: { path: ["/nowhere/ruff"] } },
+    });
+    open(failed.page, missing.file);
+    await expect
+      .poll(
+        async () =>
+          (await failed.page.request("lsp/info", null)).instances[0]?.message,
+        SLOW,
+      )
+      .toBe(
+        "fake: ruff.path names /nowhere/ruff, and none of them is an executable here",
+      );
+  });
+
+  it("starts a part's server as its part's resolveLaunch says, and fails it when the hook fails", async () => {
+    const { dir, file, record } = project();
+    const { client, page } = setup({
+      folder: dir,
+      servers: [
+        fakeConfig(record, {
+          source: { kind: "part", extension: "o/ext" },
+          command: ["not-a-program-anywhere", "--stdio"],
+          rootMarkers: [],
+        }),
+      ],
+      mounts: null,
+      workspaceSettings: { fake: { venv: ".venv" } },
+    });
+    const { a, b } = pair();
+    client.attachBroker(new RpcPeer(a, { name: "host", anomaly: () => {} }));
+    const broker = new RpcPeer(b, { name: "broker", anomaly: () => {} });
+    const asked: unknown[] = [];
+    let fail = false;
+    broker.handle("lsp/part/launch", (params) => {
+      asked.push(params);
+      if (fail) throw new Error("no venv here");
+      return {
+        command: [process.execPath, FAKE, record],
+        env: { FROM_HOOK: "1" },
+      };
+    });
+    // No hook set was pushed first: the launch is asked at every start anyway.
+    open(page, file);
+    await expect
+      .poll(
+        async () => (await page.request("lsp/info", null)).instances[0]?.state,
+        SLOW,
+      )
+      .toBe("running");
+    expect(asked[0]).toEqual({
+      extension: "o/ext",
+      server: "fake",
+      launch: {
+        command: ["not-a-program-anywhere", "--stdio"],
+        env: {},
+        root: dir,
+        settings: { fake: { answer: 42, venv: ".venv" } },
+      },
+    });
+    const info = await page.request("lsp/info", null);
+    expect(info.instances[0]?.command).toEqual([
+      process.execPath,
+      FAKE,
+      record,
+    ]);
+    fail = true;
+    await page.request("lsp/restart", { server: "fake" });
+    await expect
+      .poll(
+        async () =>
+          (await page.request("lsp/info", null)).instances[0]?.message,
+        SLOW,
+      )
+      .toBe(
+        "fake: its extension's part did not resolve its launch: no venv here",
+      );
+  });
 });

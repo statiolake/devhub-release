@@ -19,7 +19,13 @@ import {
 	type GraphQlProjectItems,
 	type ProjectLane,
 } from "../../model/projectStatus.js";
-import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
+import {
+	GitHubUnavailable,
+	isRateRefusal,
+	noteGitHubCall,
+	noteRateHeaders,
+} from "./githubHttp.js";
+import { gitHubRest, repoPath, type GitHubRest } from "./githubRest.js";
 
 /**
  * A workspace's checked-out branch, as GitHub names the things it is about.
@@ -136,18 +142,6 @@ export interface ConversationCount {
 	readonly uncounted: number;
 }
 
-/**
- * A failure with words, never carrying the token: GitHub's own, or DevHub's
- * about what GitHub answered. Drawn under its own title with those words as
- * the detail, and read as that title and those words wherever it is text.
- */
-export class GitHubUnavailable extends NamedFailure {
-	constructor(reason: string) {
-		super(withDetail(errorWireAt("github_unavailable"), reason));
-		this.name = "GitHubUnavailable";
-	}
-}
-
 const ENDPOINT = "https://api.github.com/graphql";
 const GH_TIMEOUT_MS = 10 * 1000;
 const REQUEST_TIMEOUT_MS = 20 * 1000;
@@ -157,7 +151,7 @@ const REQUEST_TIMEOUT_MS = 20 * 1000;
  * Only ever a handful: these are the pull requests whose *head* is this one
  * branch, and the ordinary answer is nought or one. A few are asked for so the
  * rule below has something to choose between when a branch has been reopened
- * onto a second pull request, and no more, because the query runs every minute.
+ * onto a second pull request.
  */
 const MAX_PULL_REQUESTS = 10;
 /**
@@ -165,66 +159,48 @@ const MAX_PULL_REQUESTS = 10;
  * ones. GitHub's own ceiling for one page; see `ConversationCount`.
  */
 const MAX_REVIEW_THREADS = 100;
+/**
+ * How long what only GraphQL says of a branch (its pull request's review
+ * decision, conversations and CI verdict; its Issue's Projects lanes) is
+ * trusted while REST sees nothing move: then it is read again regardless.
+ * A thread resolved and a card moved on a Project do not move anything REST
+ * can see, so this is how late those two can be.
+ */
+export const GRAPHQL_FLOOR_MS = 5 * 60_000;
 
 /**
- * What a branch is about, in one round trip.
+ * What a branch is about: **REST first, GraphQL for what REST cannot say**
+ * (`docs/orchestrator.md`, "What DevHub reads from GitHub").
  *
- * The pull request is asked for by the branch's *name*, against the repository
- * pull requests are numbered in, and then narrowed to the ones whose head is the
- * branch's own owner. That is not the obvious spelling — `ref(qualifiedName:)`
- * has an `associatedPullRequests` that reads better — but the obvious spelling
- * cannot answer for a fork: the ref would have to be looked up in `upstream`,
- * where the branch does not exist, because a pull request out of a fork is
- * attached to a ref in the fork. `headRefName` matches across repositories, and
- * `headRepositoryOwner` is what makes the match exact rather than a match on
- * everybody who happened to call their branch `patch-1`.
+ * Asked every round (`cadence.repositoryPollMs`) with REST's conditional
+ * requests, which cost nothing while nothing changed:
+ * - the pull requests out from the branch, `GET /repos/{o}/{r}/pulls?head=
+ *   {headOwner}:{remoteBranch}&state=all&sort=updated` — asked of the
+ *   repository pull requests are numbered in, by the branch's name *on the
+ *   remote*, and `head=` is the owner's too, so a fork's `patch-1` is not
+ *   somebody else's `patch-1`. A pull request whose fork is gone has no head
+ *   repository and is nobody's;
+ * - the Issue it names, `GET /repos/{o}/{r}/issues/{n}` (title, state, URL);
+ * - for an open pull request, what tells that its CI or reviews moved: its
+ *   head commit's check runs and combined status.
  *
- * The name searched for is the branch's name *on the remote*. `headRefName` is
- * a fact about the pull request's head ref, which lives on GitHub, so a branch
- * whose local and remote names differ is found only by the second of the two.
- *
- * One query for both cases rather than one each. Somebody working in a fork and
- * somebody working directly in a repository are asking the same question, and a
- * second query shape would be a second thing to keep true.
- *
- * Either way it beats what this replaced: reading the bodies of a repository's
- * open pull requests for a closing keyword, which could only see pull requests
- * still open, only in repositories small enough to page through, and only where
- * somebody had written `Closes #128` at all.
- *
- * Its review threads are on the same query, for the same reason: whether
- * anybody is still waiting on an answer in the pull request is part of what the
- * row says about it, and a second request per branch per minute would be a
- * second cadence to keep in step with this one. Only `isResolved` is read, and
- * `totalCount` beside it is what says whether the page held all of them.
- *
- * Its CI is on the same query too, and for the same reason: the head commit's
- * `statusCheckRollup`, which is GitHub's own verdict over every check run and
- * commit status on it, and the counts by state beside it so the row can say how
- * many of how many without a page of check runs being read. The counts come as
- * totals GitHub keeps, so they cost nothing that grows with the number of
- * checks. `commits(last:1)` is the head commit; a rollup of null is a commit
- * nothing has reported on.
- *
- * The Issue is on the same query and skipped when the branch does not name one,
- * so a branch is one request whether or not it is about an Issue. `$number` is
- * still declared and still sent when skipped, because GraphQL validates a
- * variable's type whether or not the field that uses it is included.
+ * Asked of GraphQL only when one of those moved, or `GRAPHQL_FLOOR_MS` went
+ * by: the pull request's `reviewDecision` (required reviewers and CODEOWNERS
+ * are in it, which REST's reviews are not), its review threads' `isResolved`
+ * (REST has no resolution), and its head commit's `statusCheckRollup` —
+ * GitHub's own verdict, `EXPECTED` from branch protection included, so it is
+ * never recomputed here from REST's check runs; and the Issue's Projects
+ * lanes (`readIssueProjects`), when the Issue moved or the floor went by.
  */
-const QUERY = `query($owner:String!,$name:String!,$branch:String!,$number:Int!,$wantIssue:Boolean!,$prs:Int!,$threads:Int!){
-  repository(owner:$owner,name:$name){
-    pullRequests(headRefName:$branch, first:$prs, orderBy:{field:UPDATED_AT,direction:DESC}){
-      nodes{
-        number url title state isDraft reviewDecision headRepositoryOwner{ login }
-        reviewThreads(first:$threads){ totalCount nodes{ isResolved } }
-        commits(last:1){ nodes{ commit{ statusCheckRollup{
-          state
-          contexts{ totalCount checkRunCountsByState{ state count } statusContextCountsByState{ state count } }
-        } } } }
-      }
-    }
-    issue(number:$number) @include(if:$wantIssue){ number title state url }
-  }
+const DETAILS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$threads:Int!){
+  repository(owner:$owner,name:$name){ pullRequest(number:$number){
+    number reviewDecision
+    reviewThreads(first:$threads){ totalCount nodes{ isResolved } }
+    commits(last:1){ nodes{ commit{ statusCheckRollup{
+      state
+      contexts{ totalCount checkRunCountsByState{ state count } statusContextCountsByState{ state count } }
+    } } } }
+  } }
 }`;
 
 /**
@@ -368,24 +344,32 @@ export async function readGitHubLogin(
 	}
 }
 
-interface GraphQlIssue {
+/** A pull request as REST's `pulls` list gives it: the fields read. */
+interface RestPullRequest {
 	readonly number: number;
+	readonly html_url: string;
 	readonly title: string;
+	/** `open` or `closed`; a merged one is closed with `merged_at`. */
 	readonly state: string;
-	readonly url: string;
+	readonly draft?: boolean;
+	readonly merged_at?: string | null;
+	readonly updated_at?: string;
+	readonly head: {
+		readonly sha: string;
+		readonly ref: string;
+		/** Null once a fork is gone. */
+		readonly repo: {
+			readonly name: string;
+			readonly owner: { readonly login: string };
+		} | null;
+	};
 }
 
+/** What only GraphQL says of a pull request (`DETAILS_QUERY`). */
 interface GraphQlPullRequest {
 	readonly number: number;
-	readonly url: string;
-	readonly title: string;
-	/** GitHub's own enum: `OPEN`, `CLOSED` or `MERGED`. */
-	readonly state: string;
-	readonly isDraft: boolean;
 	/** `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or null. */
 	readonly reviewDecision?: string | null;
-	/** Whose copy of the repository the branch is in. Null once a fork is gone. */
-	readonly headRepositoryOwner: { readonly login: string } | null;
 	/** Absent only when GitHub did not answer the field it was asked for. */
 	readonly reviewThreads?: {
 		readonly totalCount: number;
@@ -444,28 +428,16 @@ export interface PullRequestHead {
 interface GraphQlAnswer {
 	readonly data?: {
 		readonly repository?: {
-			readonly issue?:
-				| (GraphQlIssue & {
-						readonly linkedBranches?: {
-							readonly nodes?:
-								| readonly ({
-										readonly ref?: { readonly name?: string | null } | null;
-								  } | null)[]
-								| null;
-						} | null;
-				  })
-				| null;
-			readonly pullRequest?: {
-				readonly headRefName?: string | null;
-				readonly state?: string | null;
-				readonly headRepository?: {
-					readonly name: string;
-					readonly owner: { readonly login: string };
+			readonly issue?: {
+				readonly linkedBranches?: {
+					readonly nodes?:
+						| readonly ({
+								readonly ref?: { readonly name?: string | null } | null;
+						  } | null)[]
+						| null;
 				} | null;
 			} | null;
-			readonly pullRequests?: {
-				readonly nodes?: readonly (GraphQlPullRequest | null)[] | null;
-			} | null;
+			readonly pullRequest?: GraphQlPullRequest | null;
 		} | null;
 	} | null;
 	readonly errors?: readonly GraphQlError[] | null;
@@ -495,21 +467,21 @@ export interface GraphQlError {
  * without a second sort here, so the first match in either pass is the answer.
  */
 function chosenPullRequest(
-	nodes: readonly (GraphQlPullRequest | null)[],
+	nodes: readonly (RestPullRequest | null)[],
 	headOwner: string,
-): GraphQlPullRequest | undefined {
+): RestPullRequest | undefined {
 	// The query matched on the branch's *name*, which is not an identity: an
 	// open-source repository has a dozen pull requests from a dozen forks whose
 	// branch is called `patch-1`, and only the one out of this workspace's own
 	// remote is this row's. A fork that has since been deleted has no owner to
 	// compare, and is nobody's.
 	const present = nodes.filter(
-		(node): node is GraphQlPullRequest =>
+		(node): node is RestPullRequest =>
 			!!node &&
-			node.headRepositoryOwner?.login.toLowerCase() === headOwner.toLowerCase(),
+			node.head.repo?.owner.login.toLowerCase() === headOwner.toLowerCase(),
 	);
 	return (
-		present.find((node) => node.state.toUpperCase() === "OPEN") ?? present[0]
+		present.find((node) => node.state.toLowerCase() === "open") ?? present[0]
 	);
 }
 
@@ -521,17 +493,10 @@ function chosenPullRequest(
  * called that one "draft" would report work nobody is going to finish as work
  * in progress.
  */
-function pullRequestState(
-	node: GraphQlPullRequest,
-): PullRequestStatus["state"] {
-	switch (node.state.toUpperCase()) {
-		case "MERGED":
-			return "merged";
-		case "CLOSED":
-			return "closed";
-		default:
-			return node.isDraft ? "draft" : "open";
-	}
+function pullRequestState(node: RestPullRequest): PullRequestStatus["state"] {
+	if (node.state.toLowerCase() === "closed")
+		return node.merged_at ? "merged" : "closed";
+	return node.draft === true ? "draft" : "open";
 }
 
 /**
@@ -638,27 +603,199 @@ function checkSummary(
 	};
 }
 
+/** What only GraphQL said of a pull request, and of what REST saw then. */
+interface DetailsMemo {
+	readonly stamp: string;
+	readonly readAt: number;
+	readonly details: Pick<
+		PullRequestStatus,
+		"conversations" | "review" | "checks"
+	>;
+}
+
+/** An Issue's Projects lanes, and of what REST saw of the Issue then. */
+interface ProjectsMemo {
+	readonly stamp: string;
+	readonly readAt: number;
+	readonly projects: { lanes?: ProjectLane[]; unreadable?: boolean };
+}
+
+const detailsMemo = new Map<string, DetailsMemo>();
+const projectsMemo = new Map<string, ProjectsMemo>();
+/** Memos untouched this long are let go: nothing is on that branch any more. */
+const MEMO_IDLE_MS = 60 * 60_000;
+const memoUsedAt = new Map<string, number>();
+
+function touchMemo(key: string, now: number): void {
+	memoUsedAt.set(key, now);
+	for (const [one, at] of memoUsedAt) {
+		if (now - at < MEMO_IDLE_MS) continue;
+		memoUsedAt.delete(one);
+		detailsMemo.delete(one);
+		projectsMemo.delete(one);
+	}
+}
+
+/** For tests: forget what GraphQL said of branches. */
+export function resetBranchMemory(): void {
+	detailsMemo.clear();
+	projectsMemo.clear();
+	memoUsedAt.clear();
+}
+
 /**
  * Read what a branch is about: the pull request out from it, and the Issue it
- * names, if it names one.
+ * names, if it names one. REST first (see `DETAILS_QUERY`).
  */
 export async function readBranchStatus(
 	reference: BranchReference,
 	token: string,
+	rest: GitHubRest = gitHubRest,
+	now: number = Date.now(),
 ): Promise<BranchStatus> {
-	const wantIssue = reference.issueNumber !== undefined;
+	const repo = repoPath(reference.owner, reference.repository);
+	const where = `${reference.owner}/${reference.repository}`;
+	const head = `${reference.headOwner}:${reference.remoteBranch}`;
+	let pulls;
+	try {
+		pulls = await rest.get(
+			`${repo}/pulls?head=${encodeURIComponent(head)}&state=all&sort=updated&direction=desc&per_page=${String(MAX_PULL_REQUESTS)}`,
+			token,
+		);
+	} catch (error: unknown) {
+		if (error instanceof GitHubUnavailable && error.status === 404)
+			throw new GitHubUnavailable(`GitHub has no repository ${where}.`, 404);
+		throw error;
+	}
+	if (!Array.isArray(pulls.body))
+		throw new GitHubUnavailable(
+			`GitHub did not list the pull requests of ${where}.`,
+		);
+	// No match is a fact and not a failure: it is what every branch looks like
+	// before anybody opens a pull request from it.
+	const chosen = chosenPullRequest(
+		pulls.body as (RestPullRequest | null)[],
+		reference.headOwner,
+	);
+	const issueNumber = reference.issueNumber;
+	let issue: IssueStatus | undefined;
+	if (issueNumber !== undefined) {
+		const missing = () =>
+			new GitHubUnavailable(
+				`GitHub has no issue ${where}#${String(issueNumber)}.`,
+				404,
+			);
+		let answer;
+		try {
+			answer = await rest.get(`${repo}/issues/${String(issueNumber)}`, token);
+		} catch (error: unknown) {
+			if (error instanceof GitHubUnavailable && error.status === 404)
+				throw missing();
+			throw error;
+		}
+		const body = answer.body as {
+			readonly number?: number;
+			readonly title?: string;
+			readonly state?: string;
+			readonly html_url?: string;
+			readonly updated_at?: string;
+			readonly pull_request?: unknown;
+		} | null;
+		// The number is a pull request's: GitHub numbers both alike, and the
+		// branch names an Issue.
+		if (
+			!body ||
+			body.pull_request !== undefined ||
+			typeof body.number !== "number" ||
+			typeof body.title !== "string" ||
+			typeof body.html_url !== "string"
+		)
+			throw missing();
+		const key = `${where}#${String(issueNumber)}`;
+		touchMemo(key, now);
+		const memo = projectsMemo.get(key);
+		const projects =
+			memo !== undefined &&
+			memo.stamp === answer.stamp &&
+			now - memo.readAt < GRAPHQL_FLOOR_MS
+				? memo.projects
+				: await readIssueProjects(
+						{
+							owner: reference.owner,
+							repository: reference.repository,
+							number: issueNumber,
+						},
+						token,
+						now,
+					);
+		if (memo?.projects !== projects)
+			projectsMemo.set(key, { stamp: answer.stamp, readAt: now, projects });
+		issue = {
+			number: body.number,
+			title: body.title,
+			state: body.state?.toLowerCase() === "closed" ? "closed" : "open",
+			url: body.html_url,
+			...(projects.lanes?.length ? { projects: projects.lanes } : {}),
+			...(projects.unreadable ? { projectsUnreadable: true } : {}),
+		};
+	}
+	return {
+		issue,
+		pullRequest:
+			chosen === undefined
+				? undefined
+				: {
+						number: chosen.number,
+						url: chosen.html_url,
+						title: chosen.title,
+						state: pullRequestState(chosen),
+						...(await pullDetails(reference, chosen, token, rest, now)),
+					},
+	};
+}
+
+/**
+ * What only GraphQL says of the chosen pull request: read again when REST
+ * saw it, its head commit's check runs or its combined status move, or
+ * `GRAPHQL_FLOOR_MS` went by.
+ */
+async function pullDetails(
+	reference: BranchReference,
+	chosen: RestPullRequest,
+	token: string,
+	rest: GitHubRest,
+	now: number,
+): Promise<DetailsMemo["details"]> {
+	const repo = repoPath(reference.owner, reference.repository);
+	const key = `${reference.owner}/${reference.repository}#${String(chosen.number)}`;
+	touchMemo(key, now);
+	const stamps = [chosen.updated_at ?? "", chosen.head.sha];
+	// A finished pull request's CI is not watched for movement: the floor
+	// reads it again, which is enough for what nobody is waiting on.
+	if (chosen.state.toLowerCase() === "open") {
+		const sha = encodeURIComponent(chosen.head.sha);
+		const runs = await rest.get(
+			`${repo}/commits/${sha}/check-runs?per_page=100`,
+			token,
+		);
+		const status = await rest.get(`${repo}/commits/${sha}/status`, token);
+		stamps.push(runs.stamp, status.stamp);
+	}
+	const stamp = stamps.join("|");
+	const memo = detailsMemo.get(key);
+	if (
+		memo !== undefined &&
+		memo.stamp === stamp &&
+		now - memo.readAt < GRAPHQL_FLOOR_MS
+	)
+		return memo.details;
 	const answer = await post(
 		{
-			query: QUERY,
+			query: DETAILS_QUERY,
 			variables: {
 				owner: reference.owner,
 				name: reference.repository,
-				branch: reference.remoteBranch,
-				// Sent whether or not it is used: the field is skipped, the variable
-				// is still type-checked. Zero is never a real Issue number.
-				number: reference.issueNumber ?? 0,
-				wantIssue,
-				prs: MAX_PULL_REQUESTS,
+				number: chosen.number,
 				threads: MAX_REVIEW_THREADS,
 			},
 		},
@@ -666,58 +803,17 @@ export async function readBranchStatus(
 	);
 	const complaint = answer.errors?.[0]?.message;
 	if (complaint) throw new GitHubUnavailable(complaint);
-	const repository = answer.data?.repository;
-	if (!repository) {
-		throw new GitHubUnavailable(
-			`GitHub has no repository ${reference.owner}/${reference.repository}.`,
-		);
+	const node = answer.data?.repository?.pullRequest;
+	if (!node) {
+		throw new GitHubUnavailable(`GitHub has no pull request ${key}.`);
 	}
-	// No match is a fact and not a failure: it is what every branch looks like
-	// before anybody opens a pull request from it.
-	const chosen = chosenPullRequest(
-		repository.pullRequests?.nodes ?? [],
-		reference.headOwner,
-	);
-	const issue = repository.issue;
-	if (wantIssue && !issue) {
-		throw new GitHubUnavailable(
-			`GitHub has no issue ${reference.owner}/${reference.repository}#${String(reference.issueNumber)}.`,
-		);
-	}
-	const projects =
-		issue && reference.issueNumber !== undefined
-			? await readIssueProjects(
-					{
-						owner: reference.owner,
-						repository: reference.repository,
-						number: reference.issueNumber,
-					},
-					token,
-				)
-			: undefined;
-	return {
-		issue: issue
-			? {
-					number: issue.number,
-					title: issue.title,
-					state: issue.state.toUpperCase() === "CLOSED" ? "closed" : "open",
-					url: issue.url,
-					...(projects?.lanes?.length ? { projects: projects.lanes } : {}),
-					...(projects?.unreadable ? { projectsUnreadable: true } : {}),
-				}
-			: undefined,
-		pullRequest: chosen
-			? {
-					number: chosen.number,
-					url: chosen.url,
-					title: chosen.title,
-					state: pullRequestState(chosen),
-					conversations: conversationCount(chosen, reference),
-					...reviewOf(chosen.reviewDecision),
-					checks: checkSummary(chosen, reference),
-				}
-			: undefined,
+	const details = {
+		conversations: conversationCount(node, reference),
+		...reviewOf(node.reviewDecision),
+		checks: checkSummary(node, reference),
 	};
+	detailsMemo.set(key, { stamp, readAt: now, details });
+	return details;
 }
 
 /** GitHub's review decision in the row's words; nothing when it has none. */
@@ -753,49 +849,41 @@ function reviewOf(decision: string | null | undefined): {
 export async function readPullRequestHead(
 	pullRequest: IssueReference,
 	token: string,
+	rest: GitHubRest = gitHubRest,
 ): Promise<PullRequestHead> {
-	const answer = await post(
-		{
-			query: `query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){ pullRequest(number:$number){
-    headRefName
-    state
-    headRepository{ name owner{ login } }
-  } }
-}`,
-			variables: {
-				owner: pullRequest.owner,
-				name: pullRequest.repository,
-				number: pullRequest.number,
-			},
-		},
-		token,
-	);
-	const failed = answer.errors?.[0]?.message;
-	if (failed !== undefined) throw new GitHubUnavailable(failed);
-	const head = answer.data?.repository?.pullRequest ?? undefined;
-	const branch = head?.headRefName ?? undefined;
+	const where = `${pullRequest.owner}/${pullRequest.repository}#${String(pullRequest.number)}`;
+	let answer;
+	try {
+		answer = await rest.get(
+			`${repoPath(pullRequest.owner, pullRequest.repository)}/pulls/${String(pullRequest.number)}`,
+			token,
+		);
+	} catch (error: unknown) {
+		if (error instanceof GitHubUnavailable && error.status === 404)
+			throw new GitHubUnavailable(`GitHub has no pull request ${where}.`, 404);
+		throw error;
+	}
+	const head = answer.body as Partial<RestPullRequest> | null;
+	const branch = head?.head?.ref;
 	if (branch === undefined || branch.length === 0) {
 		throw new GitHubUnavailable(
-			`GitHub did not say which branch ${pullRequest.owner}/${pullRequest.repository}#${String(pullRequest.number)} is from.`,
+			`GitHub did not say which branch ${where} is from.`,
 		);
 	}
 	// A head repository GitHub cannot name is a fork that has been deleted since
 	// the pull request was opened. The pull request's own repository is the only
 	// remaining candidate, and it is the one that is right for every pull request
 	// that was not from a fork — which is nearly all of them.
-	const state = head?.state?.toUpperCase();
+	const state = head?.state?.toLowerCase();
 	return {
 		branch,
-		owner: head?.headRepository?.owner.login ?? pullRequest.owner,
-		repository: head?.headRepository?.name ?? pullRequest.repository,
-		...(state === "MERGED"
-			? { state: "merged" as const }
-			: state === "CLOSED"
-				? { state: "closed" as const }
-				: state === "OPEN"
-					? { state: "open" as const }
-					: {}),
+		owner: head?.head?.repo?.owner.login ?? pullRequest.owner,
+		repository: head?.head?.repo?.name ?? pullRequest.repository,
+		...(state === "closed"
+			? { state: head?.merged_at ? ("merged" as const) : ("closed" as const) }
+			: state === "open"
+				? { state: "open" as const }
+				: {}),
 	};
 }
 
@@ -931,101 +1019,22 @@ export function checkVerdict(state: string): CheckSummary["state"] | undefined {
 	return CHECK_VERDICT[state.toUpperCase()];
 }
 
-/**
- * What GitHub's response headers say of a rate limit: one resource's
- * (`x-ratelimit-resource`: core, graphql, search …) own budget, as of the
- * last answer that carried it.
- */
-export interface HeaderRateLimit {
-	readonly resource: string;
-	readonly limit: number;
-	readonly remaining: number;
-	readonly used: number;
-	/** ms since the epoch (the header is in epoch seconds). */
-	readonly resetAt: number;
-}
-
-/** The headers of GitHub's last answers, per resource, and the secondary limit's wait. */
-export interface HeaderRates {
-	readonly resources: readonly HeaderRateLimit[];
-	/** ms since the epoch until which GitHub said to wait (`retry-after`). */
-	readonly retryAfterUntil?: number;
-}
-
-const headerRates = new Map<string, HeaderRateLimit>();
-let retryAfterUntil: number | undefined;
-
-/**
- * The rate-limit headers of one response (GitHub's "Rate limits for the REST
- * API": `x-ratelimit-limit`, `-remaining`, `-used`, `-reset` in UTC epoch
- * seconds, `-resource`; and `retry-after` in seconds for a secondary limit,
- * which is sent without the `x-ratelimit-*` ones). Pure.
- */
-export function parseRateHeaders(
-	headers: Pick<Headers, "get">,
-	now: number,
-): { rate?: HeaderRateLimit; retryAfterUntil?: number } {
-	const number = (name: string): number | undefined => {
-		const text = headers.get(name);
-		if (text === null || text.trim() === "") return undefined;
-		const value = Number(text);
-		return Number.isFinite(value) ? value : undefined;
-	};
-	const resource = headers.get("x-ratelimit-resource");
-	const limit = number("x-ratelimit-limit");
-	const remaining = number("x-ratelimit-remaining");
-	const used = number("x-ratelimit-used");
-	const reset = number("x-ratelimit-reset");
-	const retry = number("retry-after");
-	return {
-		...(resource === null ||
-		limit === undefined ||
-		remaining === undefined ||
-		reset === undefined
-			? {}
-			: {
-					rate: {
-						resource,
-						limit,
-						remaining,
-						used: used ?? limit - remaining,
-						resetAt: reset * 1000,
-					},
-				}),
-		...(retry === undefined ? {} : { retryAfterUntil: now + retry * 1000 }),
-	};
-}
-
-/** What GitHub's headers said at the last answers: no request of its own. */
-export function readHeaderRates(now = Date.now()): HeaderRates {
-	if (retryAfterUntil !== undefined && retryAfterUntil <= now)
-		retryAfterUntil = undefined;
-	return {
-		resources: [...headerRates.values()].sort((a, b) =>
-			a.resource.localeCompare(b.resource),
-		),
-		...(retryAfterUntil === undefined ? {} : { retryAfterUntil }),
-	};
-}
-
-/** For tests: forget the headers read. */
-export function resetHeaderRates(): void {
-	headerRates.clear();
-	retryAfterUntil = undefined;
-}
-
-function noteRateHeaders(headers: Headers): void {
-	const seen = parseRateHeaders(headers, Date.now());
-	if (seen.rate !== undefined) headerRates.set(seen.rate.resource, seen.rate);
-	if (seen.retryAfterUntil !== undefined)
-		retryAfterUntil = seen.retryAfterUntil;
-}
-
 async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => {
 		controller.abort();
 	}, REQUEST_TIMEOUT_MS);
+	// Every way this ends is said to the call log (`noteGitHubCall`): the
+	// board's GitHub card judges GraphQL's budget by it, so a failure is
+	// never left looking like the last success.
+	// One moment for everything an answer says, its headers and how it ended,
+	// as the REST client does: two clocks read a millisecond apart would make
+	// a refusal look newer than the rates it carried.
+	let answeredAt: number | undefined;
+	const failed = (reason: string, rateLimited = false): GitHubUnavailable => {
+		noteGitHubCall("graphql", { reason, rateLimited }, answeredAt);
+		return new GitHubUnavailable(reason);
+	};
 	// The answer is read inside the same timeout as the request: a body that
 	// stalls must fail, not hold its caller (one request at a time) forever.
 	try {
@@ -1047,14 +1056,15 @@ async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 			// The reason is the network's, and it is said as it came: "fetch
 			// failed", a DNS name, a timeout. What must not appear is the
 			// request, which carries the token.
-			throw new GitHubUnavailable(
+			throw failed(
 				error instanceof Error ? error.message : "GitHub could not be reached.",
 			);
 		}
 		// Every answer says where the limits stand, a refusal's too.
-		noteRateHeaders(response.headers);
+		answeredAt = Date.now();
+		noteRateHeaders("graphql", response.headers, answeredAt);
 		if (response.status === 401) {
-			throw new GitHubUnavailable(
+			throw failed(
 				"GitHub refused DevHub's credentials. Run `gh auth login` and try again.",
 			);
 		}
@@ -1071,20 +1081,68 @@ async function post(body: unknown, token: string): Promise<GraphQlAnswer> {
 						: undefined,
 				)
 				.catch(() => undefined);
-			throw new GitHubUnavailable(
-				response.status === 403 && said === undefined
+			const rateLimited = isRateRefusal(
+				response.status,
+				response.headers,
+				said,
+			);
+			throw failed(
+				response.status === 403 && said === undefined && !rateLimited
 					? "GitHub refused DevHub's credentials. Run `gh auth login` and try again."
 					: `GitHub answered ${String(response.status)}${said === undefined ? "" : `: ${said}`}.`,
+				rateLimited,
 			);
 		}
+		let answer: GraphQlAnswer;
 		try {
-			return (await response.json()) as GraphQlAnswer;
+			answer = (await response.json()) as GraphQlAnswer;
 		} catch (error: unknown) {
-			throw new GitHubUnavailable(
+			throw failed(
 				`GitHub's answer could not be read: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
+		noteGraphQlAnswer(answer, answeredAt);
+		return answer;
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/**
+ * A 200's errors, to the call log: GraphQL says a rate limit in the body
+ * (`type: "RATE_LIMITED"`, a secondary limit answered 200), and an answer
+ * with errors and no data read nothing. Partial data with errors is read.
+ */
+function noteGraphQlAnswer(answer: GraphQlAnswer, at: number): void {
+	const errors = answer.errors ?? [];
+	const limited = errors.find(
+		(one) =>
+			one.type === "RATE_LIMITED" || /rate limit/iu.test(one.message ?? ""),
+	);
+	if (limited !== undefined) {
+		noteGitHubCall(
+			"graphql",
+			{
+				reason: `GitHub: ${limited.message ?? "rate limited"}`,
+				rateLimited: true,
+			},
+			at,
+		);
+		return;
+	}
+	if (
+		errors.length > 0 &&
+		(answer.data === undefined || answer.data === null)
+	) {
+		noteGitHubCall(
+			"graphql",
+			{
+				reason: `GitHub: ${errors.map((one) => one.message ?? "an error").join("; ")}`,
+				rateLimited: false,
+			},
+			at,
+		);
+		return;
+	}
+	noteGitHubCall("graphql", undefined, at);
 }

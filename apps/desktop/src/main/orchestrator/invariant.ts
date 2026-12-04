@@ -1,48 +1,34 @@
 /**
- * The invariant DevHub holds the orchestrator to, and the subjects that
- * break it: what the changes say (`STATE_TYPES`, `events.ts`;
- * `docs/orchestrator.md`, "The invariant").
+ * What DevHub reads off GitHub's items, the agents and the plan for the
+ * orchestrator (`docs/orchestrator.md`, "Events" and "What goes to the
+ * leader, and how"): never a task's state — that is the loop's
+ * (`model/taskState.ts`, `OrchestratorService.#pass`).
  *
- * Everything is said about **tasks** (`model/tasks.ts`). Every open task
- * is in exactly one state, decided by one function (`taskStateOf`,
- * `model/taskState.ts`): 処理中, 確認中, 回答待ち, 待機 or 放置. A task needs handling (`task.needs_handling`, one state)
- * for every reason that holds: `not_blocked` (放置: its line says no agent
- * or agents stopped, the slots, what freed it — exempt while 待機 or with
- * an escalation open), `ci_failing` and `unresolved_comments` (its own
- * pull requests), `links_closed`, `gate_overdue` — the last four whatever
- * the task waits on — and `blocked_no_gate` (its cards blocked, no open
- * gate, no agent of it at work: 処理中 wins). A task whose cards hold it (`cardsStateOf`: blocked, or only
- * parked / not the person's) is 待機, so never `not_blocked` —
- * and only that (all cards closed is no hold: `not_blocked` says to raise
- * the completion report): `ci_failing`, `unresolved_comments`, `links_closed`,
- * `gate_overdue` hold whatever its state, and `blocked_no_gate` whatever it is but 処理中. Its delivery makes the task 確認中. Its own line does not count toward
- * the queues here, or the line would silence itself.
+ * - **A task's observations** (`InvariantReading.observations`): what its
+ *   member must hear about its own pull requests — a failing check on a
+ *   head, unresolved review threads, a pull request open under a closed
+ *   Issue. The loop records each as one of the task's `events` (none while
+ *   the mode suppresses it) and delivers it to the member.
+ * - **A task's rule-kind conditions** (`InvariantReading.leader`): what
+ *   only the leader can settle — a gate past its expected time
+ *   (`gate_overdue`), a workflow's wait with no gate (`wait_unrecorded`),
+ *   an Issue in no workflow state (`workflow_unmatched`). The loop raises
+ *   each as its rule kind to the leader (`OrchestratorService.#raiseRuleKinds`),
+ *   again only when its marks move.
+ * - **A managed agent** bound to no open task: `agent.untasked`.
+ * - **The plan's** subjects (`PlanNeed`): the external gates due a check.
  *
- * Work outside tasks is said so it gets one:
- *
- * - **a managed agent** (the orchestrator is never one) bound to no open
- *   task: `agent.untasked`, whatever it is doing — the charter asks the
- *   orchestrator to give it a task, or stop it;
- * An item of the population — an open Issue or pull request of the
- * registered Projects assigned to the viewer — that no task's cards cover is
- * not said: DevHub makes it a task itself (`OrchestratorService.#adoptItems`).
- *
- * **The plan** adds its own subjects (`PlanNeed`, read by the service off
- * `model/plan.ts`): the external gates whose check is due (`gate.check`).
- *
- * A line names the subject and the clause, never its state: the state is
- * `devhub --tell task show` / `status`. A subject is said on its edges
- * (`InvariantWatch.edge`): its onset, a real change (`refires`), and the
- * ladder's one retry — never on a clock. The ladder (`InvariantWatch.ladder`)
- * turns neglect into one rule-based escalation, never into repetition.
+ * An item of the population no task's cards cover is not said: DevHub makes
+ * it a task itself (`OrchestratorService.#adoptItems`).
  */
 
 import { linkNamesItem } from "../../model/github.js";
-import type { CardClass, CardsState } from "../../model/cardTree.js";
-import { agentAtWork } from "../../model/domain.js";
+import {
+	cardKey,
+	type CardClass,
+	type CardsState,
+} from "../../model/cardTree.js";
 import { injected } from "../../model/injectedTexts.js";
-import { isUnconfirmed, taskStateOf } from "../../model/taskState.js";
-import type { TaskStatus } from "../../model/tasks.js";
 import {
 	breachWords,
 	stateTypeOf,
@@ -51,11 +37,9 @@ import {
 	shortId,
 	subjectOf,
 	type Breach,
-	type NeedsHandlingReason,
 	type StateEvent,
 	type EventAgent,
 	type EventItem,
-	type EventTask,
 	type OrchestratorEvent,
 	type PlanSubject,
 } from "./events.js";
@@ -106,6 +90,22 @@ export function startRefusal(
 		: `${item.owner}/${item.repository}#${String(item.number)} already has an agent (${running.name}). Go to it, or stop it first.`;
 }
 
+/** An item's conversation comments as read: how many, and the last one. */
+export interface ItemComments {
+	readonly count: number;
+	readonly last?: {
+		readonly url?: string;
+		readonly author?: string;
+		/** Its first words. */
+		readonly excerpt: string;
+		/**
+		 * Written by DevHub's side (an agent, as the person): it starts with a
+		 * bracketed marker line (`[devhub]`) — recognisable, so no event.
+		 */
+		readonly devhub: boolean;
+	};
+}
+
 /** A pull request's state, as `status` gives it. */
 export interface PullFacts {
 	readonly number: number;
@@ -149,12 +149,15 @@ export interface ItemFacts {
 	 * tree is built from them (`model/cardTree.ts`).
 	 */
 	readonly related?: readonly string[];
+	/**
+	 * `related` is not known in full: GitHub did not answer one of its
+	 * link fields, or cut it short (`ReadItem.linksUnknown`).
+	 */
+	readonly relatedUnknown?: true;
 	/** Its lane (Status) on each registered Project it is on; empty: on none. */
 	readonly projects: readonly {
 		readonly project: string;
 		readonly lane: string | null;
-		/** The lane's option id: kept as read. */
-		readonly laneId?: string;
 	}[];
 	/**
 	 * `projects` may not be all: GitHub did not give every Project it is on
@@ -169,12 +172,20 @@ export interface ItemFacts {
 	/** An Issue closed: why, when GitHub says (`stateReason`). */
 	readonly stateReason?: "completed" | "not_planned" | "duplicate";
 	/**
-	 * Its pull request: a pull request item's own; an Issue's, the one that
-	 * closes it (the open one, else the latest).
+	 * A pull request item's own review and CI state.
 	 */
 	readonly pull?: PullFacts;
 	/** Its GitHub node id: what a write about it names. */
 	readonly nodeId?: string;
+	/** Its conversation comments, when read: how many, and the last. */
+	readonly comments?: ItemComments;
+	/** A pull request that no longer merges cleanly, as REST read it. */
+	readonly conflict?: true;
+	/** The newest notification mentioning the viewer or asking its review (REST). */
+	readonly asked?: {
+		readonly reason: "mention" | "review_requested";
+		readonly at: string;
+	};
 	/**
 	 * An Issue's blockers (GitHub's "blocked by"), when GitHub gave them in
 	 * full (`ReadItem.blockedBy`): what the dependency sync reads.
@@ -220,33 +231,12 @@ export interface InvariantTask {
 		readonly instruction?: string | undefined;
 	};
 	readonly workflowUnmatched?: true;
-	/** Derived: `answer` while an escalation on it is open. */
-	readonly status: Exclude<TaskStatus, "done">;
-	readonly links: readonly string[];
+	/** Its cards' URLs: its controlling Issue and its pull requests. */
+	readonly cardUrls: readonly string[];
 	/** Its bound agents, by id (open or not). */
 	readonly agents: readonly string[];
 	/** Its open escalations, by id. */
 	readonly escalations: readonly number[];
-	/**
-	 * A start or an instruction given for it, its agent not at work yet
-	 * (`Task.queuedStart`): 処理中, whether it waits for a slot or not
-	 * (`taskStateOf`).
-	 */
-	readonly startGiven?: boolean;
-	/** 処理中 by the queue book (an admitted start too); absent: read off its agents. */
-	readonly atWork?: boolean;
-	/**
-	 * A handler (a fork) is on a delivery about it now, other than
-	 * its own `task.needs_handling` line: 確認中.
-	 */
-	readonly handling?: boolean;
-	/** A handler made it and is still at it (`TaskStateFacts.made`). */
-	readonly made?: boolean;
-	/**
-	 * A delivery about it waits in the event queue, other than its own
-	 * `task.needs_handling` line: 確認中, whether it waits for a handler or not.
-	 */
-	readonly delivery?: boolean;
 	/**
 	 * Gates before it whose satisfier is its own work (`Plan.selfHeld`),
 	 * which hold nothing: said on its line, so nobody waits for them.
@@ -262,21 +252,12 @@ export interface InvariantTask {
 		readonly detail: string;
 	}[];
 	/**
-	 * Every Issue and pull request of its lane set is closed
-	 * (`links_closed`): which closed, in words.
-	 */
-	readonly linksClosed?: string;
-	/**
-	 * A start held for it failed to launch (`start_failed`): why, in words.
-	 */
-	readonly startFailed?: string;
-	/**
-	 * Its cards (`model/cardTree.ts`): the lane set by key, each card's class
+	 * Its cards (`model/cardTree.ts`): the Issue and its pull requests by key, each card's class
 	 * (undefined: not read), and its standing from them. Absent: none read
 	 * (its links alone, as a plain task).
 	 */
 	readonly cards?: {
-		readonly laneSet: readonly string[];
+		readonly cardKeys: readonly string[];
 		readonly classes: ReadonlyMap<string, CardClass | undefined>;
 		readonly state: CardsState;
 		/** Its open pull requests under a closed Issue (`owner/repo#N`): `pr_under_closed_issue`. */
@@ -285,7 +266,7 @@ export interface InvariantTask {
 			readonly issue: string;
 		}[];
 	};
-	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`blocked_no_gate`). */
+	/** Its cards are blocked, no open gate is before it and no agent of it is at work (`wait_unrecorded`). */
 	readonly blockedNoGate?: true;
 }
 
@@ -319,10 +300,9 @@ export function itemsByKey(
 
 /** One subject that breaks the invariant now. */
 export interface NeedsActionSubject {
-	/** `task <id>`, `item <url key>`, `agent <id>` or `plan <key>`. */
+	/** `item <url key>`, `agent <id>` or `plan <key>`. */
 	readonly key: string;
-	readonly kind: "task" | "issue" | "pr" | "agent" | "plan";
-	readonly task?: EventTask;
+	readonly kind: "issue" | "pr" | "agent" | "plan";
 	readonly plan?: PlanSubject;
 	readonly item?: EventItem;
 	readonly agent?: EventAgent;
@@ -334,11 +314,6 @@ export interface NeedsActionSubject {
 	readonly resendMs?: number;
 	/** Its state, `key=value`: not said, and not an edge (`edge`). */
 	readonly facts: readonly string[];
-	/**
-	 * An escalation is open on it (its task's, or one it is the contact of):
-	 * the ladder sends nothing more — the person has it.
-	 */
-	readonly escalated?: boolean;
 }
 
 /** How an agent stands, for its row, `agent status` and `status`. */
@@ -348,8 +323,30 @@ export interface AgentStanding {
 	readonly breach?: Breach;
 	/** The open task it is bound to. */
 	readonly task?: number;
-	/** That task's clause, when the task needs action. */
-	readonly taskBreach?: Breach;
+}
+
+/**
+ * The rule kinds read off a task (`InvariantReading.leader`), each raised
+ * to the leader on its own (`OrchestratorService.#raiseRuleKinds`).
+ */
+export type LeaderReason =
+	| "gate_overdue"
+	| "wait_unrecorded"
+	| "workflow_unmatched";
+
+/** What a task needs the leader for, read off it now. */
+export interface LeaderCondition {
+	/** Every rule kind that holds. */
+	readonly reasons: readonly LeaderReason[];
+	/** What made them hold, and its workflow state. */
+	readonly onset: string;
+	/** What each is about and what settles it. */
+	readonly detail: string;
+	/**
+	 * One token per thing that holds (`gate_overdue g5`, `workflow <name>`):
+	 * a rule kind the leader settled is raised again only when they move.
+	 */
+	readonly marks: Readonly<Record<string, number>>;
 }
 
 /** How an item stands, for `status`. */
@@ -361,43 +358,52 @@ export interface ItemStanding {
 	readonly tasks: readonly number[];
 }
 
+/**
+ * What a task's member must hear (`Task.events`): its condition's key
+ * (`ci_failing <pr>@<head>`), a count where more is new (unresolved
+ * threads), and its words.
+ */
+export interface Observation {
+	readonly key: string;
+	readonly count?: number;
+	readonly text: string;
+	/**
+	 * Recorded as already delivered: a baseline (a card's comments as first
+	 * read) or what DevHub's side wrote itself — said to nobody.
+	 */
+	readonly quiet?: true;
+}
+
 export interface InvariantReading {
 	readonly needsAction: readonly NeedsActionSubject[];
 	readonly agents: ReadonlyMap<string, AgentStanding>;
 	/** Every item read, by its URL key. */
 	readonly items: ReadonlyMap<string, ItemStanding>;
-	/** Each open task's clause, when it needs action. */
-	readonly tasks: ReadonlyMap<number, Breach>;
+	/** Each open task's rule-kind conditions, when it needs the leader. */
+	readonly leader: ReadonlyMap<number, LeaderCondition>;
+	/** Each open task's observations for its member (`Task.events`). */
+	readonly observations: ReadonlyMap<number, readonly Observation[]>;
 	/** The population is known (GitHub's items read in full). */
 	readonly known: boolean;
 }
 
 /** An item URL, compared without case, a trailing slash or a fragment. */
 export function issueUrlKey(url: string): string {
-	return url
-		.trim()
-		.replace(/[#?].*$/u, "")
-		.replace(/\/+$/u, "")
-		.toLowerCase();
+	return (
+		cardKey(url) ??
+		url
+			.trim()
+			.replace(/[#?].*$/u, "")
+			.replace(/\/+$/u, "")
+			.toLowerCase()
+	);
 }
 
 /**
  * An Issue's or pull request's link key: its URL without what follows its
  * number (`/files`, `#issuecomment-…`). Undefined for any other link.
  */
-export function itemLinkKey(link: string): string | undefined {
-	const item = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:pull|issues)\/\d+/iu.exec(
-		link.trim(),
-	);
-	return item === null ? undefined : issueUrlKey(item[0]);
-}
-
-/** At work, by the one rule (`agentAtWork`), and not stopping. */
-function atWork(agent: InvariantAgent): boolean {
-	return (
-		!agent.stopping && (agentAtWork(agent.status) || agent.sending === true)
-	);
-}
+export const itemLinkKey = cardKey;
 
 /** `repo#123`: the repository and the number. */
 export function issueToken(item: EventItem): string {
@@ -422,15 +428,6 @@ function pullFacts(pull: PullFacts | undefined): string[] {
 	];
 }
 
-function itemFacts(item: ItemFacts): string[] {
-	return [
-		`state=${item.state}`,
-		`assigned=${item.assignedToMe ? "yes" : "no"}`,
-		...item.projects.map((one) => `lane=${one.project}:${one.lane ?? "none"}`),
-		...pullFacts(item.pull),
-	];
-}
-
 export function inPopulation(item: ItemFacts): boolean {
 	return item.state === "open" && item.assignedToMe && item.projects.length > 0;
 }
@@ -441,7 +438,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const needsAction: NeedsActionSubject[] = [];
 	const standings = new Map<string, AgentStanding>();
 	const itemStandings = new Map<string, ItemStanding>();
-	const taskBreaches = new Map<number, Breach>();
+	const leader = new Map<number, LeaderCondition>();
+	const observations = new Map<number, readonly Observation[]>();
 	const byKey = new Map<string, ItemFacts>();
 	for (const one of items ?? [])
 		if (one.item.url !== undefined) {
@@ -452,10 +450,10 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	const taskOf = new Map<string, InvariantTask>();
 	for (const task of tasks)
 		for (const id of task.agents) if (!taskOf.has(id)) taskOf.set(id, task);
-	// Its cards: the lane set when read, else its own links.
+	// Its cards: as read, else its own.
 	const cardKeys = (task: InvariantTask) =>
-		task.cards?.laneSet ??
-		task.links.flatMap((link) => {
+		task.cards?.cardKeys ??
+		task.cardUrls.flatMap((link) => {
 			const key = itemLinkKey(link);
 			return key === undefined ? [] : [key];
 		});
@@ -464,95 +462,21 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			const item = byKey.get(key);
 			return item === undefined ? [] : [item];
 		});
-	const facts = (task: InvariantTask, on: readonly InvariantAgent[]) => [
-		`status=${task.status}`,
-		`agents=${on.length === 0 ? "none" : on.map((agent) => `${shortId(agent.id)}:${agent.stopping ? "stopping" : agent.status}`).join(",")}`,
-		...linkedItems(task).flatMap((item) => [
-			itemToken(item.kind, item.item),
-			...itemFacts(item),
-		]),
-		...on.flatMap((agent) =>
-			agent.pull === undefined
-				? []
-				: [`ws=${agent.ws}`, ...pullFacts(agent.pull)],
-		),
-		task.escalations.length === 0
-			? "no escalation"
-			: task.escalations.map((one) => `!${String(one)}`).join(","),
-	];
 	// The tasks.
 	for (const task of tasks) {
 		const on = task.agents.flatMap((id) => {
 			const agent = agentById.get(id);
 			return agent === undefined ? [] : [agent];
 		});
-		// The one function decides (`taskStateOf`): `not_blocked` is a task
-		// in no queue (no state) — nothing but its own line on it, which is
-		// queued in this same step, so it goes straight to 確認中. The other reasons hold whatever
-		// the task waits on (a gate, a question): they are its own work's.
-		const state = taskStateOf({
-			done: false,
-			atWork: task.atWork ?? on.some(atWork),
-			handling: task.handling === true,
-			made: task.made === true,
-			answer: task.status === "answer",
-			...(task.startGiven === true ? { startGiven: true } : {}),
-			...(task.delivery === true ? { delivery: true } : {}),
-			waiting: task.status === "waiting",
-			...(task.cards === undefined ? {} : { cards: task.cards.state }),
-		});
 		const id = String(task.id);
-		const reasons: NeedsHandlingReason[] = [];
+		const reasons: LeaderReason[] = [];
 		const onset: string[] = [];
 		const resolve: string[] = [];
 		const marks: Record<string, number> = {};
-		let inFlight: string | undefined;
+		const seen: Observation[] = [];
 		const orphans = task.cards?.orphans ?? [];
-		// All closed but a PR still open under a closed Issue: not done, and
-		// no completion report is asked — `pr_under_closed_issue` says it.
-		if (
-			isUnconfirmed(state) &&
-			!(task.cards?.state.kind === "closed" && orphans.length > 0)
-		) {
-			reasons.push("not_blocked");
-			marks["not_blocked"] = 1;
-			// The same line whether the run slots are free or full: the queue is
-			// transparent (`docs/orchestrator.md`). A start given for it
-			// (`agent new --task`) takes it out of 放置 either way: 処理中.
-			onset.push(
-				on.length === 0
-					? "担当のエージェントがいない"
-					: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}:${agent.stopping ? "stopping" : agent.status}`).join(", ")}) が止まった`,
-				on.length === 0
-					? `実行できる: agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id} で担当を起動する (実行枠が埋まっていても断られず、DevHub が空き次第起動する)`
-					: "実行できる",
-			);
-			if (task.cards?.state.kind === "closed")
-				resolve.push(
-					injected("cards_closed", {
-						ID: id,
-						WHO:
-							on.length === 0
-								? ""
-								: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) に`,
-					}),
-				);
-			else
-				resolve.push(
-					`not_blocked: ${
-						on.length === 0
-							? `実行できるのに担当のエージェントがいない。エージェントを付けて進める (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id}、前のエージェントを続けるなら agent resume %${id})`
-							: `担当 (${on.map((agent) => `agent=${shortId(agent.id)}`).join(", ")}) が止まっていて、誰も進めていない。様子を読んで (agent read) 続きを指示する (agent send / agent resume %${id}) か、付け替える (agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})`
-					}。もう要らなければ task done ${id} --note "<結果か理由>"${
-						task.voidGates === undefined || task.voidGates.length === 0
-							? ""
-							: `。満たす者 (--by) がこのタスクかその後のタスクのゲートは無効 (${task.voidGates.map((g) => `gate=${String(g)}`).join(", ")}: 待っても誰も満たさないので待たずに進める)`
-					}。解決: 担当のどれかが作業中になるか、起動を預けるか、ゲートかエスカレーションで待つ形にするか、タスクが完了する`,
-				);
-		}
-		// Its own pull requests: every one of its cards (its lane set,
-		// whatever their class: only `not_blocked` is silenced by a held
-		// task's state), and its agents' (auto-linked).
+		// Its own pull requests, explicitly linked to it: what they say is
+		// its member's to hear.
 		const pulls = new Map<string, { ref: string; pull: PullFacts }>();
 		for (const item of linkedItems(task))
 			if (
@@ -564,84 +488,115 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 					ref: issueToken(item.item),
 					pull: item.pull,
 				});
-		for (const agent of on)
-			if (agent.pull !== undefined) {
-				const key =
-					agent.pull.url === undefined
-						? `ws ${agent.ws} #${String(agent.pull.number)}`
-						: issueUrlKey(agent.pull.url);
-				if (!pulls.has(key))
-					pulls.set(key, {
-						ref: agent.pull.url ?? `#${String(agent.pull.number)}`,
-						pull: agent.pull,
-					});
-			}
+		const linked = new Set(cardKeys(task));
+		for (const agent of on) {
+			const pull = agent.pull;
+			if (pull?.url === undefined) continue;
+			const key = issueUrlKey(pull.url);
+			if (linked.has(key) && !pulls.has(key))
+				pulls.set(key, { ref: pull.url, pull });
+		}
 		const open = [...pulls]
 			.map(([key, one]) => ({ key, ...one }))
 			.filter((one) => one.pull.state === "open" || one.pull.state === "draft");
-		const failing = open.filter((one) => one.pull.checks === "failing");
-		const running = open.filter((one) => one.pull.checks === "pending");
-		if (failing.length > 0) {
-			reasons.push("ci_failing");
-			for (const one of failing)
-				marks[`ci_failing ${one.key}@${one.pull.head ?? "?"}`] = 1;
-			onset.push(
-				`自分の PR のチェックが失敗している (${failing.map((one) => `${one.ref}${one.pull.head === undefined ? "" : ` head ${one.pull.head.slice(0, 7)}`}`).join("、")})`,
-			);
-			resolve.push(
-				`ci_failing: 担当エージェントに失敗したチェックを読ませて直させる (agent send / agent resume %${id}、いなければ agent new --task ${id}、Issue をリンクしていれば issue assign <URL> --task ${id})。解決: 各 PR の head のチェックが通る`,
-			);
+		// A head whose checks still run says nothing yet: the outcome decides.
+		for (const one of open.filter((pr) => pr.pull.checks === "failing")) {
+			const ref = one.pull.url ?? one.ref;
+			const head = one.pull.head;
+			seen.push({
+				key: `ci_failing ${one.key}@${head ?? "?"}`,
+				text: injected("event_ci_failing", {
+					PR: head === undefined ? ref : `${ref} (head ${head.slice(0, 7)})`,
+				}),
+			});
 		}
-		if (running.length > 0)
-			inFlight = `CI が実行中 (${running.map((one) => one.ref).join("、")})`;
-		const unresolved = open.filter((one) => one.pull.unresolved > 0);
-		if (unresolved.length > 0) {
-			reasons.push("unresolved_comments");
-			for (const one of unresolved)
-				marks[`unresolved_comments ${one.key}`] = one.pull.unresolved;
-			onset.push(
-				`自分の PR に未解決のレビュースレッドがある (${unresolved.map((one) => `${one.ref}: ${String(one.pull.unresolved)} 件`).join("、")})`,
-			);
-			resolve.push(
-				"unresolved_comments: 担当エージェントにスレッドを読ませ、直すか返信して解決させる。マスターの判断が要るものだけエスカレーション。解決: 未解決のスレッドが 0 になる",
-			);
+		for (const one of open.filter((pr) => pr.pull.unresolved > 0))
+			seen.push({
+				key: `review_comments ${one.key}`,
+				count: one.pull.unresolved,
+				text: injected("event_review_comments", {
+					PR: one.pull.url ?? one.ref,
+					COUNT: String(one.pull.unresolved),
+				}),
+			});
+		for (const one of orphans)
+			seen.push({
+				key: `pr_under_closed_issue ${one.pr} ${one.issue}`,
+				text: injected("pr_under_closed_issue", {
+					ID: id,
+					PAIRS: `PR ${one.pr} (Issue ${one.issue})`,
+				}),
+			});
+		// Its cards' conversation comments: a new one is said, unless DevHub's
+		// side wrote it. The count is the mark; none yet is a baseline.
+		for (const item of linkedItems(task)) {
+			const comments = item.comments;
+			if (comments === undefined) continue;
+			const last = comments.last;
+			const where = item.item.url ?? issueToken(item.item);
+			seen.push({
+				key: `comment ${issueUrlKey(where)}`,
+				count: comments.count,
+				text: injected("event_comment", {
+					WHERE: last?.url ?? where,
+					WHO: last?.author ?? "?",
+					EXCERPT: last?.excerpt ?? "",
+				}),
+				...(last === undefined || last.devhub ? { quiet: true as const } : {}),
+			});
 		}
-		if (orphans.length > 0) {
-			reasons.push("pr_under_closed_issue");
-			for (const one of orphans)
-				marks[`pr_under_closed_issue ${one.pr} ${one.issue}`] = 1;
-			const pairs = orphans
-				.map((one) => `PR ${one.pr} (Issue ${one.issue})`)
-				.join("、");
-			onset.push(`閉じた Issue の下に開いた PR がある (${pairs})`);
-			resolve.push(injected("pr_under_closed_issue", { ID: id, PAIRS: pairs }));
+		// A pull request that no longer merges cleanly: once per conflict
+		// seen anew (the mark goes when it clears).
+		for (const one of open)
+			if (byKey.get(one.key)?.conflict === true)
+				seen.push({
+					key: `conflict ${one.key}`,
+					text: injected("event_conflict", { PR: one.pull.url ?? one.ref }),
+				});
+		// The viewer mentioned, or asked for a review, on a card: once per
+		// notification.
+		for (const item of linkedItems(task)) {
+			if (item.asked === undefined) continue;
+			const where = item.item.url ?? issueToken(item.item);
+			seen.push({
+				key: `mention ${issueUrlKey(where)}@${item.asked.at}`,
+				text: injected("event_mention", {
+					WHERE: where,
+					WHAT:
+						item.asked.reason === "review_requested"
+							? "レビューを頼まれた"
+							: "メンションされた",
+				}),
+			});
 		}
-		if (task.linksClosed !== undefined) {
-			reasons.push("links_closed");
-			marks["links_closed"] = 1;
-			onset.push(
-				`${task.linksClosed}: このタスクがリンクしたものがこれですべて閉じた`,
-			);
-			resolve.push(
-				`links_closed: task show ${id} で確かめ、終わっていれば task done ${id} --note "<結果>"、対象が変わったなら task link / task unlink、続きがあるなら Issue に起票して (gh issue create) task link ${id} <URL> (Issue はタスクに 1 つ: もうあれば task new --link <URL> で続きのタスクにする)。解決: 完了するか、開いた Issue / PR がリンクされる`,
-			);
+		// Its pull requests closed without merging, or merged while the
+		// Issue stays open.
+		const issueOpen = linkedItems(task).some(
+			(item) => item.kind === "issue" && item.state === "open",
+		);
+		for (const [key, one] of pulls) {
+			const state = one.pull.state;
+			if (state !== "closed" && !(state === "merged" && issueOpen)) continue;
+			seen.push({
+				key: `pr_closed ${key} ${state}`,
+				text: injected("event_pr_closed", {
+					PR: one.pull.url ?? one.ref,
+					WHAT:
+						state === "closed"
+							? "マージされずに閉じられました"
+							: "マージされましたが、Issue はまだ開いています",
+				}),
+			});
 		}
-		if (task.startFailed !== undefined) {
-			reasons.push("start_failed");
-			marks["start_failed"] = 1;
-			onset.push(`預けた起動が失敗した: ${task.startFailed}`);
-			resolve.push(
-				`start_failed: 預けた起動は枠が空いて実行したときに失敗した。引数の誤りではない (引数は預けたときに確かめてある)。理由を読み、プロセスの起動の失敗なら同じ起動をもう一度頼み、外の状況が変わった (Workspace が閉じたなど) なら状況に合わせて頼み直す。解決: 新しい起動が預けられるか、担当エージェントが付くか、タスクが完了する`,
-			);
-		}
+		if (seen.length > 0) observations.set(task.id, seen);
 		if (task.blockedNoGate === true) {
-			reasons.push("blocked_no_gate");
-			marks["blocked_no_gate"] = 1;
+			reasons.push("wait_unrecorded");
+			marks["wait_unrecorded"] = 1;
 			onset.push(
 				`Issue のワークフロー工程が待ち (waiting) なのに、何を待っているかが記録されていない (工程「${task.workflow?.name ?? "?"}」)`,
 			);
 			resolve.push(
-				`blocked_no_gate: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当は待っていないなら、担当エージェントに GitHub で Issue を工程に合うように動かさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、Issue が待ちの工程を出る`,
+				`wait_unrecorded: 待っているものがあるなら task gate new --before ${id} --until <cmd:/external:/time:/changed:(タスク外のもの)> --by <満たす者> --expect <期間> でゲートとして記録する。本当は待っていないなら、担当エージェントに GitHub で Issue を工程に合うように動かさせる (agent send。DevHub はレーンを動かさない)。解決: ゲートが付くか、Issue が待ちの工程を出る`,
 			);
 		}
 		if (task.overdueGates !== undefined && task.overdueGates.length > 0) {
@@ -666,59 +621,17 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 			);
 		}
 		if (reasons.length === 0) continue;
-		// Every live member it had gone: a mark of its own, so losing them is
-		// said again (who acts is the loop's: `OrchestratorService.#sweep`).
-		if (
-			on.length === 0 &&
-			task.agents.length > 0 &&
-			reasons.includes("not_blocked")
-		)
-			marks["lost_assignment"] = 1;
 		if (task.workflow !== undefined) {
 			marks[`workflow ${task.workflow.name}`] = 1;
 			onset.push(
 				`工程「${task.workflow.name}」${task.workflow.instruction === undefined ? "" : `。${task.workflow.instruction}`}`,
 			);
 		}
-		const breach: Breach = {
-			clause: "needs_handling",
+		leader.set(task.id, {
 			reasons,
 			onset: onset.join("。"),
 			detail: `対応が必要 (${reasons.join(", ")})。${resolve.join("。")}`,
-			...(task.workflow === undefined ? {} : { workflow: task.workflow }),
-			...(task.workflowUnmatched === true ||
-			(task.workflow !== undefined &&
-				on.length === 0 &&
-				reasons.includes("not_blocked"))
-				? { workflowNeedsLeader: true as const }
-				: {}),
 			marks,
-			...(failing.length === 0 && unresolved.length === 0
-				? {}
-				: {
-						pullRequests: {
-							failingChecks: failing.map((one) => {
-								const ref = one.pull.url ?? one.ref;
-								return one.pull.head === undefined
-									? ref
-									: `${ref} (head ${one.pull.head.slice(0, 7)})`;
-							}),
-							unresolvedThreads: unresolved.map(
-								(one) => one.pull.url ?? one.ref,
-							),
-						},
-					}),
-			...(inFlight === undefined ? {} : { inFlight }),
-		};
-		taskBreaches.set(task.id, breach);
-		needsAction.push({
-			key: `task ${String(task.id)}`,
-			kind: "task",
-			task: { id: task.id, title: task.title },
-			...(on[0] === undefined ? {} : { ws: on[0].ws }),
-			breach,
-			facts: facts(task, on),
-			...(task.escalations.length === 0 ? {} : { escalated: true }),
 		});
 	}
 	// The items, each with the open tasks whose cards it is (for `status`).
@@ -736,14 +649,11 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 	// The agents.
 	for (const agent of agents) {
 		const task = taskOf.get(agent.id);
-		const taskBreach =
-			task === undefined ? undefined : taskBreaches.get(task.id);
 		// Its own escalation stands for it: the person has it.
 		if (!agent.managed || task !== undefined || agent.escalated === true) {
 			standings.set(agent.id, {
-				settled: taskBreach === undefined,
+				settled: true,
 				...(task === undefined ? {} : { task: task.id }),
-				...(taskBreach === undefined ? {} : { taskBreach }),
 			});
 			continue;
 		}
@@ -784,7 +694,8 @@ export function readInvariant(input: InvariantInput): InvariantReading {
 		needsAction,
 		agents: standings,
 		items: itemStandings,
-		tasks: taskBreaches,
+		leader,
+		observations,
 		known: items !== undefined,
 	};
 }
@@ -815,7 +726,7 @@ export interface NeedsActionView {
 	readonly key: string;
 	/** The dispatcher's subject for it (`subjectOf`). */
 	readonly subject: string;
-	readonly kind: "task" | "issue" | "pr" | "agent" | "plan";
+	readonly kind: "issue" | "pr" | "agent" | "plan";
 	/** Its words, as its change line has them, without the `[type]`. */
 	readonly line: string;
 	/** The clause it fails: `unowned`, `stalled`, `behind`. */
@@ -831,13 +742,11 @@ export interface InvariantWatchPorts {
 /** The event a subject is said as. */
 export function eventOf(subject: NeedsActionSubject): StateEvent {
 	const on: StateEvent["subject"] =
-		subject.kind === "task"
-			? { kind: "task", task: subject.task! }
-			: subject.kind === "agent"
-				? { kind: "agent", agent: subject.agent! }
-				: subject.kind === "plan"
-					? subject.plan!
-					: { kind: subject.kind, item: subject.item! };
+		subject.kind === "agent"
+			? { kind: "agent", agent: subject.agent! }
+			: subject.kind === "plan"
+				? subject.plan!
+				: { kind: subject.kind, item: subject.item! };
 	return {
 		type: stateTypeOf(on, subject.breach),
 		subject: on,
@@ -848,9 +757,6 @@ export function eventOf(subject: NeedsActionSubject): StateEvent {
 	};
 }
 
-/** What the ladder does after a fruitless handler pass (`InvariantWatch.ladder`). */
-export type LadderStep = "retry";
-
 /** A subject's onset, as the watch keeps it. */
 interface Episode {
 	readonly since: number;
@@ -858,8 +764,6 @@ interface Episode {
 	edge: number;
 	/** What held at the last reading (`Breach.marks`). */
 	marks: Readonly<Record<string, number>>;
-	/** 0: onset said; 1: retried, and again each time a pass ends fruitless. */
-	step: 0 | 1;
 }
 
 function marksOf(breach: Breach): Readonly<Record<string, number>> {
@@ -881,13 +785,14 @@ export function refires(
 }
 
 export class InvariantWatch {
-	/** Each subject that needs action now: its onset and its ladder. */
+	/** Each subject that needs action now: its onset and its edges. */
 	readonly #episodes = new Map<string, Episode>();
 	#reading: InvariantReading = {
 		needsAction: [],
 		agents: new Map(),
 		items: new Map(),
-		tasks: new Map(),
+		leader: new Map(),
+		observations: new Map(),
 		known: false,
 	};
 	/**
@@ -905,8 +810,7 @@ export class InvariantWatch {
 
 	/**
 	 * A new reading: since when each subject has stood, and whether it
-	 * changed for real (`refires`) — a new edge, its ladder back at the
-	 * onset.
+	 * changed for real (`refires`) — a new edge.
 	 */
 	observe(reading: InvariantReading): void {
 		const now = this.ports.now();
@@ -928,14 +832,10 @@ export class InvariantWatch {
 					since: now,
 					edge: 0,
 					marks,
-					step: 0,
 				});
 				continue;
 			}
-			if (refires(episode.marks, marks)) {
-				episode.edge += 1;
-				episode.step = 0;
-			}
+			if (refires(episode.marks, marks)) episode.edge += 1;
 			// A count keeps its high-water mark while it holds: only more
 			// than ever in this episode is new.
 			episode.marks = Object.fromEntries(
@@ -949,12 +849,7 @@ export class InvariantWatch {
 
 	/** What a delivery says of the invariant: one change per subject. */
 	due(): readonly OrchestratorEvent[] {
-		return this.#reading.needsAction.map((subject) => {
-			const event = eventOf(subject);
-			return this.#episodes.get(subject.key)?.step === 1
-				? { ...event, retry: true as const }
-				: event;
-		});
+		return this.#reading.needsAction.map((subject) => eventOf(subject));
 	}
 
 	#find(event: OrchestratorEvent): NeedsActionSubject | undefined {
@@ -964,7 +859,7 @@ export class InvariantWatch {
 
 	/**
 	 * A change line's edge (`EventDelivery.edgeKey`): its onset, each real
-	 * change since, and the ladder's retry. A new one is said; the same one
+	 * change since. A new one is said; the same one
 	 * again is not (the facts under it — an agent's status, a detail's words
 	 * — are `status`'s, not a reason to say it again). Undefined: the
 	 * subject does not need action now.
@@ -973,34 +868,11 @@ export class InvariantWatch {
 		const one = this.#find(event);
 		if (one === undefined) return undefined;
 		const episode = this.#episodes.get(one.key);
-		return `${String(episode?.since ?? 0)} ${String(episode?.edge ?? 0)} ${one.breach.clause}${(episode?.step ?? 0) >= 1 ? " retry" : ""}`;
+		return `${String(episode?.since ?? 0)} ${String(episode?.edge ?? 0)} ${one.breach.clause}`;
 	}
 
 	/**
-	 * The ladder, after a handler's pass on `event` ended with its subject
-	 * still standing and nothing moved (no agent run or queued, no
-	 * escalation raised): `retry` at once, for a fresh handler, and again
-	 * each time a pass ends fruitless, without limit — never while a
-	 * delivery is outstanding (the state is 確認中 then, so no pass has
-	 * ended) — and DevHub never raises an escalation for inactivity. Nothing while it is
-	 * being worked on mechanically (`Breach.inFlight`: the outcome decides)
-	 * or while an escalation is open on it (the person has it).
-	 */
-	ladder(event: OrchestratorEvent): LadderStep | undefined {
-		const one = this.#find(event);
-		if (one === undefined) return undefined;
-		const episode = this.#episodes.get(one.key);
-		if (episode === undefined) return undefined;
-		if (one.breach.inFlight !== undefined || one.escalated === true)
-			return undefined;
-		// Each repeat is a new edge: said again.
-		if (episode.step === 1) episode.edge += 1;
-		episode.step = 1;
-		return "retry";
-	}
-
-	/**
-	 * 「リトライ」 on its rule's escalation: the subject's ladder back at
+	 * 「リトライ」 on its rule's escalation: the subject's edge moved on,
 	 * its onset, as a new edge, so it is said again.
 	 */
 	restart(event: OrchestratorEvent): void {
@@ -1008,7 +880,6 @@ export class InvariantWatch {
 		const episode = one === undefined ? undefined : this.#episodes.get(one.key);
 		if (episode === undefined) return;
 		episode.edge += 1;
-		episode.step = 0;
 	}
 
 	/** The subject a state is about, as it stands now. */

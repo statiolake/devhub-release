@@ -12,7 +12,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { NamedFailure } from "../../model/wire.js";
-import { InputSourceHelper } from "./inputSourceHelper.js";
+import {
+	chordInputSourcePort,
+	InputSourceHelper,
+} from "./inputSourceHelper.js";
 
 let directory: string;
 
@@ -88,5 +91,22 @@ describe("the input source helper", () => {
 		expect(failure.wire.code).toBe("input_source_unavailable");
 		expect(failure.wire.detail).toContain("exit code 3");
 		await expect(port.selectAscii()).rejects.toBe(failure);
+	});
+});
+
+describe("the port chords switch", () => {
+	it("is none off macOS, where the build makes no helper: nothing is started", () => {
+		// An app root with no helper in it, as a Linux build is.
+		expect(chordInputSourcePort(directory, "linux")).toBeUndefined();
+		expect(chordInputSourcePort(directory, "win32")).toBeUndefined();
+	});
+
+	it("is the helper on macOS, and one that is missing there is a failure", async () => {
+		const port = chordInputSourcePort(directory, "darwin");
+		expect(port).toBeInstanceOf(InputSourceHelper);
+		if (port === undefined) throw new Error("no port on macOS");
+		const failure = await failureOf(port.selectAscii());
+		expect(failure.wire.code).toBe("input_source_unavailable");
+		expect(failure.wire.detail).toContain("devhub-input-source");
 	});
 });

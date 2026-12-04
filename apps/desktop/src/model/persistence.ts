@@ -22,6 +22,7 @@
  */
 
 import { NO_META, withMeta, type AgentMeta } from "./agentMeta.js";
+import { modelOf, modelProblem } from "./agentModel.js";
 import { constants } from "node:fs";
 import {
   copyFile,
@@ -485,6 +486,8 @@ export interface AgentStateRecord {
   profile_env?: Record<string, string>;
   /** The snapshot's default presentation, as it was at launch. */
   profile_presentation?: AgentPresentation;
+  /** The model its start chose over its profile's (`AgentProfile.chosenModel`). */
+  profile_chosen_model?: string;
   /** How the Agent was launched to be shown. See version 11. */
   presentation: AgentPresentation;
   ordinal: number;
@@ -951,6 +954,16 @@ function validateAgentRecord(where: string, record: AgentStateRecord): void {
       fail("STATE_INVALID");
     }
   }
+  // A chosen model is one the arguments start the Agent on: a record whose
+  // two disagree was not written by this code.
+  if (
+    record.profile_chosen_model !== undefined &&
+    (modelProblem(record.profile_chosen_model) !== undefined ||
+      record.profile_args === undefined ||
+      modelOf(record.profile_args) !== record.profile_chosen_model)
+  ) {
+    fail("STATE_INVALID");
+  }
   if (record.profile_env !== undefined) {
     const entries = Object.entries(
       decodeStringMap(`${where}.profile_env`, record.profile_env),
@@ -1386,6 +1399,7 @@ function launchProfile(
       args,
       env,
       presentation,
+      record.profile_chosen_model,
     ),
   );
 }
@@ -1682,6 +1696,9 @@ export function stateFromSnapshot(
         profile_args: [...agent.profile.args],
         profile_env: Object.fromEntries(agent.profile.env),
         profile_presentation: agent.profile.presentation,
+        ...(agent.profile.chosenModel === undefined
+          ? {}
+          : { profile_chosen_model: agent.profile.chosenModel }),
         presentation: agent.presentation,
         ordinal: agent.ordinal,
         temporary_name: agent.displayName,
@@ -2176,6 +2193,10 @@ function decodeAgentRecord(where: string, value: unknown): AgentStateRecord {
       object["profile_presentation"],
       (entry) =>
         decodeMember(at("profile_presentation"), entry, AGENT_PRESENTATIONS),
+    ),
+    profile_chosen_model: decodeOptional(
+      object["profile_chosen_model"],
+      (entry) => decodeString(at("profile_chosen_model"), entry),
     ),
     presentation: decodeMember(
       at("presentation"),

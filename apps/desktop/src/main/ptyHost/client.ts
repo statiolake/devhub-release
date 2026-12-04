@@ -70,13 +70,7 @@ export interface HostedPage {
 }
 
 /** The host's entry, from the app's root, as the process host's is. */
-export const PTY_HOST_ENTRY = join(
-	APP_ROOT,
-	"out",
-	"main",
-	"ptyHost",
-	"entry.js",
-);
+export const PTY_HOST_ENTRY = join(APP_ROOT, "out", "bundle", "ptyHost.js");
 
 /** The pty host as an Electron utility process. */
 export function electronPtyHostLauncher(): PtyHostProcess {

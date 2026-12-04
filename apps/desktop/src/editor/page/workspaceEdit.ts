@@ -29,7 +29,7 @@
  */
 
 import type { EditorListingWire, EditorPathDoneWire } from "../../ipc/contract";
-import { checkRange, type Lines } from "../core/buffer";
+import { checkRange, fromDocument, type DocumentLines } from "../core/buffer";
 import {
   isFileOperation,
   type FileOperation,
@@ -45,7 +45,7 @@ import type { BufferNumber, Session } from "../session/model";
 
 /** A buffer's text as the applier may check and change it. */
 export interface BufferText {
-  readonly lines: Lines;
+  readonly lines: DocumentLines;
   /** Why it may not be changed now (loading, read-only, refused), if so. */
   readonly unchangeable?: string;
 }
@@ -87,6 +87,8 @@ class Refused extends Error {}
 interface Resolved {
   readonly step: FileTextEdit;
   readonly buffer: BufferNumber;
+  /** The step's edits in the buffer's coordinates (`fromDocument`). */
+  readonly edits: readonly TextEdit[];
 }
 
 export class EditApplier {
@@ -155,8 +157,8 @@ export class EditApplier {
       for (const one of now) this.check(one);
       for (const one of now) {
         if (one.buffer === here.buffer.id)
-          for (const e of sorted(one.step.edits)) here.edit(e.range, e.text);
-        else this.target.edit(one.buffer, [sorted(one.step.edits)]);
+          for (const e of sorted(one.edits)) here.edit(e.range, e.text);
+        else this.target.edit(one.buffer, [sorted(one.edits)]);
       }
       const done = new Set(now.map((one) => one.step));
       return later(edit.filter((step) => !done.has(step as FileTextEdit)));
@@ -192,7 +194,7 @@ export class EditApplier {
     const batches = new Map<BufferNumber, TextEdit[][]>();
     for (const one of resolved) {
       const list = batches.get(one.buffer) ?? [];
-      list.push(sorted(one.step.edits));
+      list.push(sorted(one.edits));
       batches.set(one.buffer, list);
     }
     for (const [buffer, list] of batches) this.target.edit(buffer, list);
@@ -205,12 +207,15 @@ export class EditApplier {
       for (const step of edit) {
         if (isFileOperation(step)) await this.operate(step);
         else {
-          const one = this.loaded(step) ?? {
-            step,
-            buffer: await this.load(step.file.path),
-          };
+          const one =
+            this.loaded(step) ??
+            this.resolved(step, await this.load(step.file.path));
+          if (one === undefined)
+            throw new Refused(
+              `E: ${step.file.path} was unloaded while the edit waited for it`,
+            );
           this.check(one);
-          this.target.edit(one.buffer, [sorted(step.edits)]);
+          this.target.edit(one.buffer, [sorted(one.edits)]);
         }
         done += 1;
       }
@@ -294,9 +299,26 @@ export class EditApplier {
   /** The step's buffer when it is loaded now. */
   private loaded(step: FileTextEdit): Resolved | undefined {
     const buffer = bufferForPath(this.target.session, step.file.path);
-    if (buffer === undefined || this.target.text(buffer) === undefined)
-      return undefined;
-    return { step, buffer };
+    if (buffer === undefined) return undefined;
+    return this.resolved(step, buffer);
+  }
+
+  /**
+   * The step on its loaded buffer, its edits in the buffer's coordinates:
+   * a host edits the file's text, whose final line end the buffer does not
+   * hold (`fromDocument`).
+   */
+  private resolved(
+    step: FileTextEdit,
+    buffer: BufferNumber,
+  ): Resolved | undefined {
+    const text = this.target.text(buffer);
+    if (text === undefined) return undefined;
+    return {
+      step,
+      buffer,
+      edits: step.edits.map((one) => fromDocument(text.lines, one)),
+    };
   }
 
   private async load(path: string): Promise<BufferNumber> {
@@ -310,7 +332,7 @@ export class EditApplier {
   }
 
   /** A step's buffer, version, ranges and overlaps, as they are now. */
-  private check({ step, buffer }: Resolved): void {
+  private check({ step, buffer, edits }: Resolved): void {
     const path = step.file.path;
     const text = this.target.text(buffer);
     if (text === undefined)
@@ -326,7 +348,7 @@ export class EditApplier {
             : `E: ${path} changed since the edit was made (version ${String(step.version)}, now ${String(now)}): nothing was changed`,
         );
     }
-    for (const e of step.edits) {
+    for (const e of edits) {
       try {
         checkRange(text.lines, e.range);
       } catch (failure: unknown) {
@@ -335,7 +357,7 @@ export class EditApplier {
         );
       }
     }
-    const order = sorted(step.edits);
+    const order = sorted(edits);
     for (let i = 0; i + 1 < order.length; i++)
       if (
         comparePos(rangeStart(order[i + 1].range), rangeEnd(order[i].range)) < 0

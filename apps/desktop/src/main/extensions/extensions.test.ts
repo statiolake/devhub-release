@@ -1,5 +1,5 @@
 /**
- * Install, lock, delivery and bundled loading (`docs/editor-extensions.md`,
+ * Install, lock, delivery and the service the settings window asks (`docs/editor-extensions.md`,
  * "Packaging, versions, updates"), against a fake `gh` and a fake host.
  */
 
@@ -18,7 +18,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseManifest } from "../../ipc/extensionManifest.js";
 import type { ExecRequest, ExecResult } from "../runtime/runtime.js";
-import { checkExtensionConfig, linksConflict } from "./checks.js";
+import {
+	checkExtensionConfig,
+	linksConflict,
+	type LinkCandidate,
+} from "./checks.js";
 import { deliverExtension, type DeliveryPlace } from "./deliver.js";
 import {
 	installExtension,
@@ -28,7 +32,6 @@ import {
 	type RunGh,
 } from "./install.js";
 import { ExtensionLock } from "./lock.js";
-import { loadBundledExtensions } from "./bundled.js";
 import { readTgz } from "./tgz.js";
 import { extensionAsset, makeTgz } from "./tgz.fixture.js";
 import { checkUpdate, newestTag } from "./updates.js";
@@ -41,28 +44,112 @@ afterEach(() => {
 	rmSync(scratch, { recursive: true, force: true });
 });
 
-/** A `gh` that "downloads" the asset registered for a tag, and fails for any other. */
-function fakeGh(assets: Record<string, Buffer>, calls: string[][] = []): RunGh {
+interface FakeRelease {
+	/** GitHub's `immutable` on the release; true when not given. */
+	readonly immutable?: boolean;
+	/** What the release attestation says of the asset; the asset itself when not given. */
+	readonly attested?: {
+		readonly name?: string;
+		readonly sha256?: string;
+		readonly tag?: string;
+		readonly repository?: string;
+	};
+	/** `gh release verify-asset` fails with this on stderr. */
+	readonly verifyFails?: string;
+}
+
+/**
+ * A `gh` for the releases registered by tag: `gh api` answers the release
+ * (immutable unless said), `release download` writes the asset, and
+ * `release verify-asset` answers a release attestation of the file it is
+ * given, as gh's `--format json` does. Any other tag is not found.
+ */
+function fakeGh(
+	assets: Record<string, Buffer>,
+	calls: string[][] = [],
+	releases: Record<string, FakeRelease> = {},
+): RunGh {
+	const notFound = { code: 1, stdout: "", stderr: "release not found" };
 	return (args) => {
 		calls.push([...args]);
-		if (args[0] === "release") {
-			const tag = args[2] ?? "";
-			const dir = args[args.indexOf("--dir") + 1] ?? "";
-			const asset = assets[tag];
-			if (asset === undefined) {
+		if (args[0] === "api") {
+			const tag = /\/releases\/tags\/(.+)$/u.exec(args[1] ?? "")?.[1] ?? "";
+			if (assets[tag] === undefined) {
 				return Promise.resolve({
 					code: 1,
 					stdout: "",
-					stderr: "release not found",
+					stderr: "gh: Not Found (HTTP 404)",
 				});
 			}
+			return Promise.resolve({
+				code: 0,
+				stdout: JSON.stringify({
+					tag_name: tag,
+					draft: false,
+					immutable: releases[tag]?.immutable ?? true,
+				}),
+				stderr: "",
+			});
+		}
+		if (args[0] === "release" && args[1] === "download") {
+			const tag = args[2] ?? "";
+			const dir = args[args.indexOf("--dir") + 1] ?? "";
+			const asset = assets[tag];
+			if (asset === undefined) return Promise.resolve(notFound);
 			writeFileSync(join(dir, "devhub-extension.tgz"), asset);
+			return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+		}
+		if (args[0] === "release" && args[1] === "verify-asset") {
+			const tag = args[2] ?? "";
+			const file = args[3] ?? "";
+			const repository = args[args.indexOf("-R") + 1] ?? "";
+			const release = releases[tag];
+			if (assets[tag] === undefined) return Promise.resolve(notFound);
+			if (release?.verifyFails !== undefined) {
+				return Promise.resolve({
+					code: 1,
+					stdout: "",
+					stderr: release.verifyFails,
+				});
+			}
+			const attested = release?.attested ?? {};
+			const statement = {
+				_type: "https://in-toto.io/Statement/v1",
+				subject: [
+					{
+						uri: `pkg:github/${repository}@${tag}`,
+						digest: { sha1: "0".repeat(40) },
+					},
+					{
+						name: attested.name ?? "devhub-extension.tgz",
+						digest: {
+							sha256: attested.sha256 ?? sha256Of(readFileSync(file)),
+						},
+					},
+				],
+				predicateType: "https://in-toto.io/attestation/release/v0.1",
+				predicate: {
+					repository: attested.repository ?? repository,
+					tag: attested.tag ?? tag,
+				},
+			};
+			return Promise.resolve({
+				code: 0,
+				stdout: JSON.stringify({
+					attestation: { bundle: {} },
+					verificationResult: { mediaType: "", statement },
+				}),
+				stderr: "",
+			});
 		}
 		return Promise.resolve({ code: 0, stdout: "", stderr: "" });
 	};
 }
 
-function environment(gh: RunGh, others = () => [] as never[]) {
+function environment(
+	gh: RunGh,
+	others: () => readonly LinkCandidate[] = () => [],
+) {
 	const root = join(scratch, "extensions");
 	return {
 		root,
@@ -78,16 +165,23 @@ describe("install", () => {
 		const calls: string[][] = [];
 		const env = environment(fakeGh({ "v1.0.0": asset }, calls));
 		const installed = await installExtension(env, "me/sample.devhub", "v1.0.0");
-		expect(calls[0]).toEqual(
+		expect(calls.map((call) => call.slice(0, 2))).toEqual([
+			["api", "repos/me/sample.devhub/releases/tags/v1.0.0"],
+			["release", "download"],
+			["release", "verify-asset"],
+		]);
+		expect(calls[1]).toEqual(
 			expect.arrayContaining([
-				"release",
-				"download",
 				"v1.0.0",
 				"-R",
 				"me/sample.devhub",
 				"-p",
 				"devhub-extension.tgz",
 			]),
+		);
+		expect(calls[2]?.slice(2, 3)).toEqual(["v1.0.0"]);
+		expect(calls[2]).toEqual(
+			expect.arrayContaining(["-R", "me/sample.devhub", "--format", "json"]),
 		);
 		expect(installed.entry.sha256).toBe(sha256Of(asset));
 		expect(installed.directory).toBe(
@@ -103,6 +197,81 @@ describe("install", () => {
 		expect(
 			readdirSync(env.root).filter((n) => n.startsWith(".download")),
 		).toEqual([]);
+	});
+
+	it("refuses a release that is not immutable, before downloading anything", async () => {
+		const calls: string[][] = [];
+		const env = environment(
+			fakeGh({ "v1.0.0": extensionAsset() }, calls, {
+				"v1.0.0": { immutable: false },
+			}),
+		);
+		const refused = installExtension(env, "me/sample.devhub", "v1.0.0");
+		await expect(refused).rejects.toThrow(
+			/me\/sample\.devhub v1\.0\.0 is not an immutable release/u,
+		);
+		await expect(refused).rejects.toMatchObject({ kind: "mutable" });
+		expect(calls.map((call) => call[1])).toEqual([
+			"repos/me/sample.devhub/releases/tags/v1.0.0",
+		]);
+		expect(env.lock.get("me/sample.devhub")).toBeUndefined();
+		const absent: RunGh = (args) =>
+			args[0] === "api"
+				? Promise.resolve({
+						code: 0,
+						stdout: '{"tag_name":"v1.0.0"}',
+						stderr: "",
+					})
+				: fakeGh({ "v1.0.0": extensionAsset() })(args);
+		await expect(
+			installExtension(environment(absent), "me/sample.devhub", "v1.0.0"),
+		).rejects.toMatchObject({ kind: "mutable" });
+	});
+
+	it("refuses an asset the release's attestation does not verify", async () => {
+		const asset = extensionAsset();
+		const run = (release: FakeRelease) => {
+			const env = environment(
+				fakeGh({ "v1.0.0": asset }, [], { "v1.0.0": release }),
+			);
+			return installExtension(env, "me/sample.devhub", "v1.0.0").finally(() => {
+				expect(env.lock.get("me/sample.devhub")).toBeUndefined();
+				expect(existsSync(join(env.root, "me"))).toBe(false);
+			});
+		};
+		// gh's own refusal: the attestation does not name these bytes.
+		await expect(
+			run({
+				verifyFails:
+					"attestation for v1.0.0 does not contain subject sha256:0123",
+			}),
+		).rejects.toThrow(
+			/me\/sample\.devhub v1\.0\.0: devhub-extension\.tgz is not verified by the release's attestation: `gh release verify-asset` failed: attestation for v1\.0\.0 does not contain subject/u,
+		);
+		await expect(
+			run({ verifyFails: "no attestations found for tag v1.0.0" }),
+		).rejects.toMatchObject({ kind: "unverified" });
+		// gh said yes, but what it verified is not this asset of this release.
+		await expect(
+			run({ attested: { sha256: "ab".repeat(32) } }),
+		).rejects.toThrow(
+			/attestation's devhub-extension\.tgz is sha256:abab.*the downloaded one sha256:/u,
+		);
+		await expect(run({ attested: { name: "other.tgz" } })).rejects.toThrow(
+			/names no devhub-extension\.tgz/u,
+		);
+		await expect(run({ attested: { tag: "v0.9.0" } })).rejects.toThrow(
+			/for the tag v0\.9\.0, not v1\.0\.0/u,
+		);
+		await expect(
+			run({ attested: { repository: "else/where" } }),
+		).rejects.toThrow(/for else\/where, not me\/sample\.devhub/u);
+		await expect(
+			run({
+				verifyFails:
+					'unknown command "verify-asset" for "gh release"\n\nUsage:  gh release <command> [flags]',
+			}),
+		).rejects.toThrow(/has no `release verify-asset`.*update the GitHub CLI/u);
 	});
 
 	it("refuses a tag whose bytes moved, until forgotten", async () => {
@@ -165,14 +334,23 @@ describe("install", () => {
 	it("says what gh said when it fails, and never takes a flag for a tag", async () => {
 		const env = environment(fakeGh({}));
 		await expect(installExtension(env, "me/x", "v9")).rejects.toThrow(
-			/release not found/u,
+			/me\/x v9: `gh api repos\/me\/x\/releases\/tags\/v9` failed: gh: Not Found \(HTTP 404\)/u,
+		);
+		const noAsset: RunGh = (args) =>
+			args[0] === "api"
+				? fakeGh({ v9: extensionAsset() })(args)
+				: fakeGh({})(args);
+		await expect(
+			installExtension(environment(noAsset), "me/x", "v9"),
+		).rejects.toThrow(
+			/`gh release download v9 -R me\/x` failed: release not found/u,
 		);
 		await expect(
 			installExtension(env, "me/x", "--help"),
 		).rejects.toBeInstanceOf(InstallRefused);
 	});
 
-	it("holds one links holder per DevHub, bundled ones included", async () => {
+	it("holds one links holder per DevHub", async () => {
 		const links = {
 			parts: { ui: { main: "dist/ui.js", capabilities: ["links"] } },
 		};
@@ -188,20 +366,15 @@ describe("install", () => {
 			}),
 		);
 		if (!review.ok) throw new Error("fixture");
-		const env = environment(
-			fakeGh({ "v1.0.0": asset }),
-			() =>
-				[
-					{
-						repository: "statiolake/review-relay",
-						manifest: review.manifest,
-						bundled: true,
-					},
-				] as never[],
-		);
+		const env = environment(fakeGh({ "v1.0.0": asset }), () => [
+			{
+				repository: "statiolake/review-relay",
+				manifest: review.manifest,
+			},
+		]);
 		await expect(
 			installExtension(env, "me/sample.devhub", "v1.0.0"),
-		).rejects.toThrow(/bundled "review".*already holds it/u);
+		).rejects.toThrow(/installed "review".*already holds it/u);
 	});
 });
 
@@ -275,7 +448,7 @@ describe("checks against the manifest", () => {
 	});
 
 	it("links: the same repository is not its own conflict", () => {
-		const candidate = { repository: "a/b", manifest, bundled: false };
+		const candidate = { repository: "a/b", manifest };
 		expect(linksConflict(candidate, [candidate])).toBeUndefined();
 	});
 });
@@ -381,10 +554,13 @@ describe("delivery", () => {
 		expect(a.directory).toBe(join(home, ".devhub-server/extensions", sha));
 		expect(b).toBe(a);
 		expect(existsSync(join(a.directory, "dist/machine.js"))).toBe(true);
-		expect(host.runs).toBe(1);
-		// Another DevHub, same host: already there, nothing rewritten.
-		const second = await deliverExtension(fakeHost(home), sha, asset);
+		// One question (is it there?) and one delivery, for both callers.
+		expect(host.runs).toBe(2);
+		// Another DevHub, same host: already there, asked once, nothing sent.
+		const again = fakeHost(home);
+		const second = await deliverExtension(again, sha, asset);
 		expect(second.wrote).toBe(false);
+		expect(again.runs).toBe(1);
 	});
 
 	it("refuses bytes that are not the digest", async () => {
@@ -404,62 +580,6 @@ describe("delivery", () => {
 		expect(
 			existsSync(join(home, ".devhub-server/extensions", sha256Of(bad))),
 		).toBe(false);
-	});
-});
-
-describe("bundled extensions", () => {
-	function app(pin?: string) {
-		const asset = extensionAsset();
-		const dir = join(scratch, "app", "out", "extensions");
-		mkdirSync(dir, { recursive: true });
-		const sha = sha256Of(asset);
-		writeFileSync(join(dir, `${sha}.tgz`), asset);
-		writeFileSync(
-			join(dir, "manifest.json"),
-			JSON.stringify({
-				extensions: [
-					{
-						repository: "me/sample.devhub",
-						tag: "v1.0.0",
-						sha256: pin ?? sha,
-						file: `${sha}.tgz`,
-					},
-				],
-			}),
-		);
-		return { dir, asset, sha };
-	}
-
-	it("finds, verifies and unpacks a bundled extension under the profile", () => {
-		const { dir, asset, sha } = app();
-		const [found] = loadBundledExtensions(dir, join(scratch, "profile"));
-		expect(found?.manifest.name).toBe("sample");
-		expect(found?.directory).toBe(join(scratch, "profile", "bundled", sha));
-		expect(existsSync(join(found?.directory ?? "", "dist/machine.js"))).toBe(
-			true,
-		);
-		expect(sha256Of(found?.tgz() ?? new Uint8Array())).toBe(sha256Of(asset));
-	});
-
-	it("refuses an asset that is not its pin, and a build with no manifest", () => {
-		const { dir } = app("f".repeat(64));
-		expect(() => loadBundledExtensions(dir, scratch)).toThrow(/damaged/u);
-		expect(() => loadBundledExtensions(join(scratch, "none"), scratch)).toThrow(
-			/build:extensions/u,
-		);
-	});
-
-	it("is delivered by the same digest as an installed one", async () => {
-		const { dir } = app();
-		const [found] = loadBundledExtensions(dir, join(scratch, "profile"));
-		const home = join(scratch, "home");
-		mkdirSync(home);
-		const delivered = await deliverExtension(
-			fakeHost(home),
-			found?.sha256 ?? "",
-			found?.tgz() ?? new Uint8Array(),
-		);
-		expect(delivered.directory.endsWith(found?.sha256 ?? "?")).toBe(true);
 	});
 });
 
@@ -487,7 +607,7 @@ describe("the service the settings window asks", () => {
 		const root = join(scratch, "extensions");
 		const lock = new ExtensionLock(join(root, "lock.json"));
 		const gh: RunGh = (args) =>
-			args[0] === "api"
+			args[0] === "api" && args[1]?.includes("/releases?") === true
 				? Promise.resolve({
 						code: 0,
 						stdout: JSON.stringify([
@@ -503,7 +623,6 @@ describe("the service the settings window asks", () => {
 			root,
 			lock: () => lock,
 			gh,
-			bundled: () => [],
 			config: () => ({
 				"me/sample.devhub": {
 					version: "v1.0.0",

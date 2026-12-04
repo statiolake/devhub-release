@@ -145,6 +145,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = 0;
 async function test(name, run) {
   let timer;
+  const started = Date.now();
   try {
     await Promise.race([
       run(),
@@ -155,7 +156,7 @@ async function test(name, run) {
         );
       }),
     ]);
-    console.log(`ok - ${name}`);
+    console.log(`ok - ${name} (${Date.now() - started} ms)`);
   } catch (error) {
     failed += 1;
     console.log(
@@ -216,6 +217,16 @@ const fakeHost = {
   /** The semantic tokens it answers (LS12), in DevHub's legend, and how often they were asked. */
   tokens: [],
   tokenRequests: 0,
+  /** The `resultId` each answer had, and the one each request named (`previousResultId`). */
+  tokenIds: 0,
+  tokenNamed: [],
+  /** CP1: the inline completion requests (`at`), what it answers, the events and commands it was told. */
+  inline: [],
+  inlineText: "42;",
+  inlineSlow: false,
+  inlineEvents: [],
+  commands: [],
+  cancels: [],
 };
 /** The fake server's completion items (LS10): no range, as pyright gives them. */
 const FAKE_ITEMS = ["foo", "fooBar", "food"].map((label) => ({
@@ -244,14 +255,44 @@ function startFakeHost(contents) {
       servers: [fakeHost.provides],
     });
   });
+  rpc.on("lsp/inline", (event) => fakeHost.inlineEvents.push(event));
+  rpc.on("lsp/cancel", ({ token }) => fakeHost.cancels.push(token));
   rpc.handle("lsp/request", ({ feature, at }) => {
+    if (feature === "inlineCompletion") {
+      fakeHost.inline.push(at);
+      const answer = {
+        items: [
+          {
+            insertText: fakeHost.inlineText,
+            command: { title: "", command: "fake.accepted", arguments: [1] },
+            source: {
+              insertText: fakeHost.inlineText,
+              id: fakeHost.inline.length,
+            },
+          },
+        ],
+      };
+      return fakeHost.inlineSlow ? new Promise(() => undefined) : answer;
+    }
+    if (feature === "executeCommand") {
+      fakeHost.commands.push(at);
+      return null;
+    }
     if (feature === "completion") {
       fakeHost.completions.push(at);
       return { items: FAKE_ITEMS, incomplete: false };
     }
     if (feature === "semanticTokens") {
       fakeHost.tokenRequests += 1;
-      return { data: fakeHost.tokens };
+      fakeHost.tokenNamed.push(at.previousResultId);
+      // As the host's store: the page naming the last id is sent the edits
+      // from it (here none: the tokens did not move), else the whole.
+      const last = String(fakeHost.tokenIds);
+      fakeHost.tokenIds += 1;
+      const resultId = String(fakeHost.tokenIds);
+      return at.previousResultId === last
+        ? { resultId, edits: [] }
+        : { resultId, data: fakeHost.tokens };
     }
     if (feature !== "hover") throw new Error(`fake host: ${feature}`);
     return { markdown: "hover from the fake server" };
@@ -347,9 +388,16 @@ function answerTheEditorPage() {
           commands: [],
           session: sessions.at(-1),
           hotExit: keptBuffers(),
+          ...takeViews(),
         }
       : { root: "/work", options: {}, commands: [] },
   );
+  // A flush (quitting, or the page about to be discarded) says where each
+  // window was: kept for the page made again, as `EditorHost` keeps them.
+  ipcMain.on(CHANNELS.editorFlushed, (_event, views) => {
+    flushedViews = views;
+    for (const done of flushWaiters.splice(0)) done();
+  });
   // Hot exit's backups, one per buffer, as `main/editorHost/hotExit.ts`
   // keeps them (each kept as it came: its text in chunks).
   ipcMain.on(CHANNELS.backupEditorBuffer, (_event, backup) => {
@@ -606,6 +654,14 @@ const keptBuffers = () =>
     .sort((a, b) => a.number - b.number)
     .map(({ chunks, ...record }) => ({ ...record, text: chunks.join("") }));
 let restarting = false;
+/** Each window's view as the page last flushed (`editorFlushed`). */
+let flushedViews;
+const flushWaiters = [];
+const takeViews = () => {
+  const views = flushedViews;
+  flushedViews = undefined;
+  return views === undefined ? {} : { views };
+};
 
 async function main() {
   registerShellPageProtocol(new URL("page/", OUT).pathname, () => undefined);
@@ -1284,6 +1340,12 @@ async function main() {
       id: "markdown",
       blockComment: ["<!--", "-->"],
     });
+    // DevHub's own grammars (LS16): Nim's nesting block comment
+    assert.deepEqual(await facts("nim"), {
+      id: "nim",
+      lineComment: "#",
+      blockComment: ["#[", "]#"],
+    });
     assert.deepEqual(await facts("plaintext"), { id: "plaintext" });
     // an alias is its language; an unknown name is refused, nothing changed
     assert.equal((await facts("sh")).id, "shell");
@@ -1446,17 +1508,14 @@ async function main() {
     const value = () => probe("value()");
     const message = () => probe("message()");
     await probe(`open(${JSON.stringify(path)})`);
-    await until(
-      "the file's text",
-      async () => (await value()) === "one\ntwo\n",
-    );
+    await until("the file's text", async () => (await value()) === "one\ntwo");
     assert.deepEqual(await probe("buffer()"), {
       path,
       modified: false,
       conflict: false,
     });
     await probe(`key("x")`);
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
     await until("main told of the modified buffer", () =>
       modifiedNames.at(-1)?.some((name) => name.endsWith("notes.txt")),
@@ -1474,14 +1533,11 @@ async function main() {
 
     // Unmodified: reloaded at once, one undo step.
     writeFileSync(path, "ne\nTWO\nthree\n");
-    await until(
-      "the reload",
-      async () => (await value()) === "ne\nTWO\nthree\n",
-    );
+    await until("the reload", async () => (await value()) === "ne\nTWO\nthree");
     assert.match(await message(), /^"[^"]*notes\.txt" reloaded$/u);
     assert.equal((await probe("buffer()")).modified, false);
     await probe(`key("u")`);
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
 
     // Modified: a conflict; :w is refused, :w! overwrites.
@@ -1491,7 +1547,7 @@ async function main() {
       await message(),
       /^W12: Warning: File "[^"]*notes\.txt" has changed/u,
     );
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     await probe(`ex("w")`);
     await until(
       "E949",
@@ -1502,7 +1558,7 @@ async function main() {
     await probe("reloadFromDisk()");
     await until(
       "the disk's text",
-      async () => (await value()) === "an Agent's\n",
+      async () => (await value()) === "an Agent's",
     );
     assert.deepEqual(await probe("buffer()"), {
       path,
@@ -1510,7 +1566,7 @@ async function main() {
       conflict: false,
     });
     await probe(`key("u")`);
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
     await probe(`ex("w!")`);
     await until(
@@ -1539,6 +1595,57 @@ async function main() {
     assert.deepEqual(await probe("errors()"), []);
   });
 
+  await test("a file's final line end ends its last line ('eol', 'fixeol'): G, o and :w as Vim's", async () => {
+    const path = join(scratch, "ten.txt");
+    const ten = `${Array.from({ length: 10 }, (_, i) => `line ${String(i + 1)}`).join("\n")}\n`;
+    writeFileSync(path, ten);
+    const value = () => probe("value()");
+    const message = () => probe("message()");
+    await probe(`open(${JSON.stringify(path)})`);
+    // Ten lines, not an eleventh empty one after them.
+    await until(
+      "the file's lines",
+      async () => (await value()) === ten.slice(0, -1),
+    );
+    await probe(`key("G")`);
+    assert.deepEqual((await probe("cursors()")).cursors, [[10, 1, 10, 1]]);
+    await probe(`key("o")`);
+    await probe(`primitive("type", "eleven")`);
+    await probe(`key("<Esc>")`);
+    await probe(`ex("w")`);
+    await until(
+      "the write",
+      () => readFileSync(path, "utf8") === `${ten}eleven\n`,
+    );
+    await until("the written message", async () =>
+      /ten\.txt" 11L, \d+B written$/u.test((await message()) ?? ""),
+    );
+
+    // A file read without one is written with one ('fixeol'), and kept
+    // without one under nofixeol, said as [noeol].
+    const bare = join(scratch, "bare.txt");
+    writeFileSync(bare, "a\nb");
+    await probe(`open(${JSON.stringify(bare)})`);
+    await until("bare.txt", async () => (await value()) === "a\nb");
+    assert.equal(await probe(`ex("set eol?")`), undefined);
+    await until("noeol", async () =>
+      /^ *no(endofline|eol)$/u.test((await message()) ?? ""),
+    );
+    await probe(`ex("set nofixeol")`);
+    await probe(`ex("w")`);
+    await until("[noeol]", async () =>
+      /bare\.txt" \[noeol\] 2L, 3B written$/u.test((await message()) ?? ""),
+    );
+    assert.equal(readFileSync(bare, "utf8"), "a\nb");
+    await probe(`ex("set fixeol")`);
+    await probe(`ex("w")`);
+    await until(
+      "the line end added",
+      () => readFileSync(bare, "utf8") === "a\nb\n",
+    );
+    assert.deepEqual(await probe("errors()"), []);
+  });
+
   await test("a container file (CW6): :e container:/…, read, marked, followed and written in the container", async () => {
     const inside = join(CONTAINER, "etc/hosts");
     mkdirSync(join(CONTAINER, "etc"), { recursive: true });
@@ -1549,12 +1656,14 @@ async function main() {
     await probe(`ex("tabe container:/etc/hosts")`);
     await until(
       "the container file's text",
-      async () => (await value()) === "127.0.0.1 localhost\n",
+      async () => (await value()) === "127.0.0.1 localhost",
     );
     await until("the marks", async () =>
-      (await page(
-        `document.querySelector(".devhub-editor-statusbar-name")?.textContent`,
-      ))?.startsWith("api:/etc/hosts"),
+      (
+        await page(
+          `document.querySelector(".devhub-editor-statusbar-name")?.textContent`,
+        )
+      )?.startsWith("api:/etc/hosts"),
     );
     const tab = await page(
       `[...document.querySelectorAll(".devhub-editor-tab")].find((t) => t.getAttribute("aria-selected") === "true").textContent`,
@@ -1570,7 +1679,7 @@ async function main() {
     writeFileSync(inside, "127.0.0.1 localhost api\n");
     await until(
       "the reload",
-      async () => (await value()) === "127.0.0.1 localhost api\n",
+      async () => (await value()) === "127.0.0.1 localhost api",
     );
     await probe(`key("x")`);
     await probe(`ex("w")`);
@@ -1578,7 +1687,10 @@ async function main() {
       "the write in the container",
       () => readFileSync(inside, "utf8") === "27.0.0.1 localhost api\n",
     );
-    assert.match(await message(), /^"container:\/etc\/hosts" 1L, 23B written$/u);
+    assert.match(
+      await message(),
+      /^"container:\/etc\/hosts" 1L, 23B written$/u,
+    );
     await probe(`ex("tabclose")`);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -1590,10 +1702,7 @@ async function main() {
     const value = () => probe("value()");
     const message = () => probe("message()");
     await probe(`ex("e ${path}")`);
-    await until(
-      "the file's text",
-      async () => (await value()) === "one\ntwo\n",
-    );
+    await until("the file's text", async () => (await value()) === "one\ntwo");
     // :w {file}: a copy, this buffer is not saved by it.
     await probe(`key("x")`);
     await probe(`ex("w ${other}")`);
@@ -1620,10 +1729,10 @@ async function main() {
     await probe(`ex("r ${other}")`);
     await until(
       "the lines",
-      async () => (await value()) === "ne\nne\ntwo\ntwo\ntwo\n",
+      async () => (await value()) === "ne\nne\ntwo\ntwo\ntwo",
     );
     await probe(`key("u")`);
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     await probe(`ex("r ${join(scratch, "nope.txt")}")`);
     await until("E484", async () => /^E484: /u.test((await message()) ?? ""));
     // :sav: the buffer is that file, saved.
@@ -1642,7 +1751,7 @@ async function main() {
     writeFileSync(saved, "ne\ntwo\n");
     await probe(`key("x")`);
     await probe(`ex("e!")`);
-    await until("the file again", async () => (await value()) === "ne\ntwo\n");
+    await until("the file again", async () => (await value()) === "ne\ntwo");
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -1855,13 +1964,13 @@ async function main() {
       assert.equal((await probe("buffer()")).path, path);
     };
     await probe(`open(${JSON.stringify(hot)})`);
-    await until("hot.txt", async () => (await value()) === "one\ntwo\n");
+    await until("hot.txt", async () => (await value()) === "one\ntwo");
     await probe(`key("x")`);
     await probe(`key("j")`);
     await probe(`key("l")`);
     await probe("tabNew()");
     await probe(`open(${JSON.stringify(agent)})`);
-    await until("agent.txt", async () => (await value()) === "mine\n");
+    await until("agent.txt", async () => (await value()) === "mine");
     await probe(`key("x")`);
     await probe("tabNew()");
     await probe(`ex("norm ihello")`);
@@ -1870,7 +1979,7 @@ async function main() {
       [hot, agent, "hello"].every((one) => keptPaths().includes(one)),
     );
     const record = kept().find((b) => b.path === hot);
-    assert.equal(record.text, "ne\ntwo\n");
+    assert.equal(record.text, "ne\ntwo");
     assert.equal(record.kind, "file");
     assert.equal(typeof record.base, "string");
     assert.equal(kept().find((b) => b.text === "hello").kind, "untitled");
@@ -1881,7 +1990,7 @@ async function main() {
     await probe(`key("x")`);
     await until(
       "hot.txt sent again",
-      () => kept().find((b) => b.path === hot)?.text === "ne\nto\n",
+      () => kept().find((b) => b.path === hot)?.text === "ne\nto",
     );
     assert.equal(
       backupsSent.get(numberOf(agent)),
@@ -1891,7 +2000,7 @@ async function main() {
     await probe(`key("u")`);
     await until(
       "hot.txt as it was",
-      () => kept().find((b) => b.path === hot)?.text === "ne\ntwo\n",
+      () => kept().find((b) => b.path === hot)?.text === "ne\ntwo",
     );
     for (let i = 0; i < 8 && (await value()) !== "hello"; i++)
       await probe("nextTab()");
@@ -1924,7 +2033,7 @@ async function main() {
 
     // agent.txt: its kept text, flagged; written with :w!, nothing is kept.
     await toTabOf(agent);
-    assert.equal(await value(), "ine\n");
+    assert.equal(await value(), "ine");
     assert.deepEqual(await probe("buffer()"), {
       path: agent,
       modified: true,
@@ -1937,7 +2046,7 @@ async function main() {
 
     // hot.txt: its kept text and cursor; undo gives the disk's version back.
     await toTabOf(hot);
-    assert.equal(await value(), "ne\ntwo\n");
+    assert.equal(await value(), "ne\ntwo");
     assert.deepEqual(await probe("cursors()"), {
       cursors: [[2, 2, 2, 2]],
       primary: 0,
@@ -1948,7 +2057,7 @@ async function main() {
       conflict: false,
     });
     await probe(`key("u")`);
-    assert.equal(await value(), "one\ntwo\n");
+    assert.equal(await value(), "one\ntwo");
     assert.equal((await probe("buffer()")).modified, false);
     await until("none of them kept", () =>
       [hot, agent, "hello"].every((one) => !keptPaths().includes(one)),
@@ -2285,7 +2394,7 @@ async function main() {
     await key("l");
     await until(
       "a.ts opened",
-      async () => (await probe("value()")) === "export const a = 1;\n",
+      async () => (await probe("value()")) === "export const a = 1;",
     );
     assert.equal(await probe("bufferPath()"), join(root, "src", "a.ts"));
     assert.equal((await tree()).focused, false);
@@ -2363,12 +2472,31 @@ async function main() {
     assert.deepEqual(logged, []);
   });
 
-  await test(":restart reloads the page; the session and an unsaved buffer come back", async () => {
+  await test(":restart reloads the page; the session, an unsaved buffer and its view come back", async () => {
     const value = () => probe("value()");
     const tabs = (await probe("session()")).tabs;
     await probe("tabNew()");
-    await probe(`ex("norm iafter a restart")`);
-    assert.equal(await value(), "after a restart");
+    const lines = Array.from({ length: 200 }, (_, i) => `row ${String(i)}`);
+    lines[0] = "after a restart";
+    await probe(`ex(${JSON.stringify(`norm i${lines.join("\r")}`)})`);
+    await probe("setScrollTop(1000)");
+    await probe(`ex("norm 60G")`);
+    // Where the window comes to rest: `60G` may scroll with an animation.
+    let top = -1;
+    await until("the scroll at rest", async () => {
+      const was = top;
+      await sleep(200);
+      top = await probe("scrollTop()");
+      return top === was;
+    });
+    assert.ok(top > 0);
+    // As main asks a page it is about to discard (`EditorHost.retire`): it
+    // sends what it has not, and where each window is.
+    await new Promise((resolve) => {
+      flushWaiters.push(resolve);
+      win.webContents.send(CHANNELS.flushEditor);
+    });
+    assert.ok(flushedViews.length > 0);
     // main hands the reloaded page what it was last sent (`restarting`)
     restarting = true;
     await page("window.beforeTheRestart = true");
@@ -2380,8 +2508,12 @@ async function main() {
     );
     win.webContents.focus();
     assert.equal((await probe("session()")).tabs, tabs + 1);
-    assert.equal(await value(), "after a restart");
+    assert.equal(await value(), lines.join("\n"));
     assert.equal((await probe("buffer()")).modified, true);
+    await until(
+      "the window scrolled as it was",
+      async () => (await probe("scrollTop()")) === top,
+    );
     await probe(`key("u")`);
     assert.equal(await value(), "");
     await probe("close()");
@@ -2725,6 +2857,21 @@ async function main() {
         "the float is placed",
         async () => (await probe("float()"))?.visible === true,
       );
+      // Its size settles over a few frames (it is measured, and measured
+      // again once a scrollbar or the colouring has changed what it holds):
+      // keys and readings wait for two equal looks.
+      const look = async () => {
+        const g = await probe("float()");
+        return JSON.stringify([g.rect, g.scrollHeight, g.clientHeight]);
+      };
+      let was = await look();
+      await until("the float's size is settled", async () => {
+        await sleep(100);
+        const now = await look();
+        const same = now === was;
+        was = now;
+        return same;
+      });
       return probe("float()");
     };
     /** Inside the windows' area, and off the anchor cell, on the side it says. */
@@ -2806,7 +2953,21 @@ async function main() {
     assert.equal((await probe("float()")).scrollTop, 0);
     await key("G", ["shift"]);
     f = await probe("float()");
-    assert.ok(f.scrollTop >= f.scrollHeight - f.clientHeight - 1);
+    // Its content does not go on growing: a box that kept narrowing (a
+    // scrollbar's width taken from the content each time it was measured)
+    // wrapped the text to thousands of pixels, and G reached a bottom that
+    // moved away.
+    await sleep(300);
+    const later = await probe("float()");
+    assert.equal(
+      later.scrollHeight,
+      f.scrollHeight,
+      `the float's content grew after G: ${JSON.stringify([f.scrollHeight, later.scrollHeight])}`,
+    );
+    assert.ok(
+      f.scrollTop >= f.scrollHeight - f.clientHeight - 1,
+      JSON.stringify([f.scrollTop, f.scrollHeight, f.clientHeight]),
+    );
     await key("d", ["control"]);
     await key("u", ["control"]);
     // the editor heard none of it
@@ -2878,10 +3039,10 @@ async function main() {
       reset();
       await probe(`ex("qa!")`);
       await probe(`ex("e ${a}")`);
-      await until("a's text", async () => (await value()) === "one\ntwo\n");
+      await until("a's text", async () => (await value()) === "one\ntwo");
       await probe(`key("x")`);
       await probe(`ex("e ${b}")`);
-      await until("b's text", async () => (await value()) === "one\ntwo\n");
+      await until("b's text", async () => (await value()) === "one\ntwo");
       await probe(`key("x")`);
       assert.equal((await probe("buffer()")).modified, true);
     };
@@ -2909,7 +3070,7 @@ async function main() {
         reset();
         await probe(`ex("qa!")`);
         await probe(`ex("e ${a}")`);
-        await until("a's text", async () => (await value()) === "one\ntwo\n");
+        await until("a's text", async () => (await value()) === "one\ntwo");
         await probe(`ex("sp")`);
         await probe(`key("x")`);
         assert.equal((await probe("where()")).windows, 2);
@@ -2934,7 +3095,7 @@ async function main() {
       reset();
       await probe(`ex("qa!")`);
       await probe(`ex("e ${a}")`);
-      await until("a's text", async () => (await value()) === "one\ntwo\n");
+      await until("a's text", async () => (await value()) === "one\ntwo");
       await probe(`ex("sp")`);
       await probe(`key("x")`);
       writeFileSync(a, "an Agent's\n");
@@ -2988,7 +3149,7 @@ async function main() {
     await probe(`open(${JSON.stringify(file)})`);
     await until(
       "hosted.rs",
-      async () => (await probe("value()")) === "fn main() {}\n",
+      async () => (await probe("value()")) === "fn main() {}",
     );
     await probe(`key("K")`);
     assert.equal(
@@ -3184,7 +3345,7 @@ async function main() {
     const grows = join(scratch, "grows.txt");
     writeFileSync(grows, "a\nb\n");
     await probe(`open(${JSON.stringify(grows)})`);
-    await until("grows.txt", async () => (await probe("value()")) === "a\nb\n");
+    await until("grows.txt", async () => (await probe("value()")) === "a\nb");
     assert.equal(await probe(`editorOption("wrappingStrategy")`), "advanced");
     // Past the DOM's measure, not the large-file threshold: the least
     // edits, wrapped by count, and `u` gives the text before.
@@ -3192,16 +3353,16 @@ async function main() {
     writeFileSync(grows, `${longer.join("\n")}\n`);
     await until(
       "the reload",
-      async () => (await probe("size()")).lines === 3001,
+      async () => (await probe("size()")).lines === 3000,
     );
     assert.equal(await probe(`editorOption("wrappingStrategy")`), "simple");
     assert.equal((await probe("size()")).tooLargeForTokenization, false);
     await probe(`key("u")`);
-    assert.equal(await probe("value()"), "a\nb\n");
+    assert.equal(await probe("value()"), "a\nb");
     await probe(`ex("e!")`);
     await until(
       "as on disk",
-      async () => (await probe("size()")).lines === 3001,
+      async () => (await probe("size()")).lines === 3000,
     );
     // Past the large-file threshold: a new model, in its large-file mode.
     const many = Array.from({ length: 310_000 }, () => "x").join("\n");
@@ -3219,7 +3380,7 @@ async function main() {
     writeFileSync(small, "one\n");
     await probe("tabNew()");
     await probe(`open(${JSON.stringify(small)})`);
-    await until("small.txt", async () => (await probe("value()")) === "one\n");
+    await until("small.txt", async () => (await probe("value()")) === "one");
     await probe(`ex(${JSON.stringify(`r ${grows}`)})`);
     await until("the :r", async () => (await probe("size()")).lines > 300_000);
     assert.equal((await probe("size()")).tooLargeForTokenization, true);
@@ -4030,7 +4191,7 @@ async function main() {
     const file = join(scratch, "complete.rs");
     writeFileSync(file, "\n\n");
     await probe(`open(${JSON.stringify(file)})`);
-    await until("complete.rs", async () => (await probe("value()")) === "\n\n");
+    await until("complete.rs", async () => (await probe("value()")) === "\n");
     fakeHost.servers = [
       { name: "fake-ls", languages: ["rust"], state: "running" },
     ];
@@ -4055,7 +4216,7 @@ async function main() {
         async () => (await suggest()).focused === "fooBar",
       );
       await key("y", ["control"]);
-      assert.equal(await probe("value()"), "fooBar\n\n");
+      assert.equal(await probe("value()"), "fooBar\n");
       assert.equal(await shown(), false);
       // A trigger character asks again, with it.
       await type(".");
@@ -4066,13 +4227,13 @@ async function main() {
       await until("the widget after the trigger", shown);
       await key("e", ["control"]);
       assert.equal(await shown(), false);
-      assert.equal(await probe("value()"), "fooBar.\n\n");
+      assert.equal(await probe("value()"), "fooBar.\n");
       // `.` types the accepted item again, asking nothing.
       await key("Escape");
       const asked = fakeHost.completions.length;
       await key("j");
       await key(".");
-      assert.equal(await probe("value()"), "fooBar.\nfooBar.\n");
+      assert.equal(await probe("value()"), "fooBar.\nfooBar.");
       assert.equal(fakeHost.completions.length, asked);
       // <Esc> closes it.
       await key("o");
@@ -4106,6 +4267,121 @@ async function main() {
     }
   });
 
+  await test("CP1: a server's ghost text: asked after typing, drawn in the theme, <Tab> and `.`, <D-Right>, <C-]>, cancelled by <Esc>", async () => {
+    await probe(`ex("qa!")`);
+    fakeHost.provides = {
+      name: "fake-ls",
+      features: ["hover", "inlineCompletion", "executeCommand"],
+    };
+    Object.assign(fakeHost, {
+      inline: [],
+      inlineText: "42;",
+      inlineSlow: false,
+      inlineEvents: [],
+      commands: [],
+      cancels: [],
+    });
+    const file = join(scratch, "ghost.rs");
+    writeFileSync(file, "\n\n\n");
+    await probe(`open(${JSON.stringify(file)})`);
+    await until("ghost.rs", async () => (await probe("value()")) === "\n\n");
+    fakeHost.servers = [
+      { name: "fake-ls", languages: ["rust"], state: "running" },
+    ];
+    fakeHost.rpc.notify("lsp/serversChanged", { servers: fakeHost.servers });
+    await until("the document in the host", () =>
+      [...fakeHost.docs.values()].some((doc) => doc.file.path === file),
+    );
+    // Monaco draws the ghost text's spaces as no-break spaces.
+    const ghost = async () =>
+      (await probe("ghost()")).text.replaceAll("\u00a0", " ");
+    const failedBefore = failures.length;
+    try {
+      await key("i");
+      await type("let x = ");
+      await until("the ghost text", async () => (await ghost()) === "42;");
+      await sleep(300);
+      // Asked once typing stopped, by typing, with the buffer's indent.
+      assert.equal(fakeHost.inline.length, 1);
+      assert.deepEqual(fakeHost.inline[0], {
+        pos: { lineNumber: 1, column: 9 },
+        invoked: false,
+        tabSize: 4,
+        insertSpaces: true,
+      });
+      const drawn = await probe("ghost()");
+      assert.deepEqual(
+        [drawn.italic, drawn.opacity, drawn.syntaxHighlighted],
+        ["italic", "0.7", true],
+      );
+      await until("shown, told", () =>
+        fakeHost.inlineEvents.some((one) => one.kind === "shown"),
+      );
+      assert.equal(fakeHost.inlineEvents[0].server, "fake-ls");
+      assert.deepEqual(fakeHost.inlineEvents[0].item, {
+        insertText: "42;",
+        id: 1,
+      });
+      // <Tab> accepts it, and its command goes back to its server.
+      await key("Tab");
+      assert.equal(await probe("value()"), "let x = 42;\n\n");
+      await until("the command", () => fakeHost.commands.length === 1);
+      assert.deepEqual(fakeHost.commands[0], {
+        server: "fake-ls",
+        command: { title: "", command: "fake.accepted", arguments: [1] },
+      });
+      await key("Escape");
+      assert.equal(await ghost(), "");
+      // `.` types it again, asking nothing.
+      const asked = fakeHost.inline.length;
+      await key("j");
+      await key(".");
+      assert.equal(await probe("value()"), "let x = 42;\nlet x = 42;\n");
+      await sleep(200);
+      assert.equal(fakeHost.inline.length, asked);
+      // <D-Right> accepts a word; <C-]> dismisses the rest.
+      fakeHost.inlineText = "foo bar";
+      await key("j");
+      await key("i");
+      await type("y");
+      await until(
+        "the ghost text again",
+        async () => (await ghost()) === "foo bar",
+      );
+      await key("Right", ["meta"]);
+      assert.equal(await probe("value()"), "let x = 42;\nlet x = 42;\nyfoo");
+      await until("partly accepted, told", () =>
+        fakeHost.inlineEvents.some((one) => one.kind === "partiallyAccepted"),
+      );
+      assert.equal(
+        fakeHost.inlineEvents.find((one) => one.kind === "partiallyAccepted")
+          .acceptedLength,
+        3,
+      );
+      assert.equal(await ghost(), " bar");
+      await key("]", ["control"]);
+      assert.equal(await ghost(), "");
+      // A request on its way is cancelled by <Esc>.
+      fakeHost.inlineSlow = true;
+      const before = fakeHost.inline.length;
+      await type("z");
+      await until("asked", () => fakeHost.inline.length > before);
+      await key("Escape");
+      await until("cancelled", () => fakeHost.cancels.length > 0);
+      assert.deepEqual(failures.slice(failedBefore), []);
+      await onlyDevHubCarets("CP1: after ghost text");
+      await noLeak("CP1");
+    } finally {
+      fakeHost.inlineSlow = false;
+      if ((await probe("mode()")) !== "normal") await key("Escape");
+      fakeHost.provides = { name: "fake-ls", features: ["hover"] };
+      fakeHost.servers = [];
+      fakeHost.rpc.notify("lsp/serversChanged", { servers: [] });
+      await until("the documents closed", () => fakeHost.docs.size === 0);
+      await probe(`ex("qa!")`);
+    }
+  });
+
   await test("LS12: a server's semantic tokens are drawn in the theme's rules, by type and modifier", async () => {
     await probe(`ex("qa!")`);
     fakeHost.provides = {
@@ -4120,7 +4396,7 @@ async function main() {
     await probe(`open(${JSON.stringify(file)})`);
     await until(
       "semantic.rs",
-      async () => (await probe("value()")) === "greet  ab\n",
+      async () => (await probe("value()")) === "greet  ab",
     );
     try {
       // Before the server, the grammar draws `greet  ab` as one run.
@@ -4149,11 +4425,21 @@ async function main() {
       );
       assert.ok(fakeHost.tokenRequests > 0);
       // An edit asks again, and the server's tokens follow the new text.
+      // `x` after `ab`, at the end of the line: no token moves, as the fake
+      // host's empty edits say.
       const asked = fakeHost.tokenRequests;
-      await key("A");
+      await key("A", ["shift"]);
       await type("x");
       await key("Escape");
       await until("asked again", () => fakeHost.tokenRequests > asked);
+      // The page named the result it held, and was sent the edits from it:
+      // the tokens it held, drawn once the answer is in (meanwhile the edit
+      // may have stretched `ab`'s token over the `x` typed after it).
+      assert.equal(fakeHost.tokenNamed.at(-1), String(fakeHost.tokenIds - 1));
+      await until("the readonly variable drawn again", async () => {
+        const now = await probe(`tokenColor(1, "ab")`);
+        return now !== null && hex(now) === `#${String(rule("variable.readonly"))}`;
+      });
       await noLeak("LS12");
     } finally {
       fakeHost.provides = { name: "fake-ls", features: ["hover"] };

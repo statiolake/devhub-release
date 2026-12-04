@@ -249,6 +249,48 @@ describe("projection", () => {
     ).toBe(true);
   });
 
+  it("round-trips the model an Agent's start chose, apart from one its arguments name otherwise", () => {
+    const claude = (chosen?: string) =>
+      AgentProfile.create(
+        agentProfileId("claude"),
+        "Claude",
+        "claude",
+        "claude",
+        ["--model", "haiku"],
+        new Map(),
+        "tui",
+        chosen,
+      );
+    const model = populatedModel();
+    model.addAgent(WS_A, AG_B, claude("haiku"), "tui");
+    const state = stateFromSnapshot(model.snapshot());
+    const record = state.workspaces[0].agents.find(
+      (one) => one.agent_id === AG_B,
+    )!;
+    expect(record.profile_chosen_model).toBe("haiku");
+    expect(
+      "profile_chosen_model" in
+        state.workspaces[0].agents.find((one) => one.agent_id === AG_A)!,
+    ).toBe(false);
+    const restored = hydrateModel(state, [codex, claude()], today());
+    expect(restored.agent(AG_B)?.profile.chosenModel).toBe("haiku");
+    expect(restored.agent(AG_A)?.profile.chosenModel).toBeUndefined();
+    // A chosen model the arguments do not start it on is not this code's.
+    expect(() =>
+      validateState({
+        ...state,
+        workspaces: state.workspaces.map((workspace) => ({
+          ...workspace,
+          agents: workspace.agents.map((agent) =>
+            agent.agent_id === AG_B
+              ? { ...agent, profile_chosen_model: "opus" }
+              : agent,
+          ),
+        })),
+      }),
+    ).toThrow();
+  });
+
   it("round-trips whether the orchestrator manages a Workspace, absent as not", () => {
     const model = populatedModel();
     expect("managed" in stateFromSnapshot(model.snapshot()).workspaces[1]).toBe(

@@ -38,6 +38,7 @@ import {
 } from "../shell/picker/trustWords";
 import { Collection, type CollectionEntry } from "./Collection";
 import { Group, Popup, Row } from "./controls";
+import { failureWords } from "../shell/failure";
 
 function isUnder(path: string, parent: string): boolean {
   return path === parent || path.startsWith(`${parent}/`);
@@ -221,7 +222,7 @@ function Glyph({ grant }: { readonly grant: TrustGrantWire }) {
 }
 
 function failureOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return failureWords(error);
 }
 
 /** "Trust everything under a folder": a machine, and a folder on it, browsed. */
@@ -285,9 +286,9 @@ function AddParent({
           <Popup
             label="Machine"
             value={machine}
-            options={(machines ?? [{ id: "local", label: "This Mac" }]).map(
-              (each) => [each.id, each.label] as const,
-            )}
+            options={(
+              machines ?? [{ id: "local", label: "This computer" }]
+            ).map((each) => [each.id, each.label] as const)}
             onChange={(next) => {
               setMachine(next);
               browse(next);

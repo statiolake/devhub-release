@@ -1,7 +1,7 @@
 /**
  * The plan's task dependencies and GitHub's Issue dependencies ("blocked
  * by"), kept as one graph both ways (`docs/orchestrator.md`, "Dependencies
- * and GitHub's blocked-by"). A task links one Issue at most, so an edge
+ * and GitHub's blocked-by: one graph"). A task links one Issue at most, so an edge
  * between two tasks with an Issue each is a pair of Issues, and the other
  * way round.
  *
@@ -27,9 +27,8 @@
  * sides stays as it is. A blocker whose task is done (or dropped) left the
  * plan with its edges: that is not a removal, and GitHub keeps the pair;
  * nor is it imported again (the pair is kept as `left`) — a task dropped
- * by hand is not made again on the next reading. A **blocker with no task** gets one, made for it
- * (`newTasks`): its Issue linked, titled from it, placed before the task
- * it blocks with its priority just above.
+ * by hand is not imported again on the next reading. A blocker without a
+ * task is reported for the leader to link explicitly.
  *
  * Pure: what to do is returned; the service does it in one store
  * transaction and one GitHub request.
@@ -73,8 +72,8 @@ export interface DependencySyncInput {
 export interface DependencySyncPlan {
   readonly addEdges: readonly PlanEdge[];
   readonly removeEdges: readonly PlanEdge[];
-  /** A task to make for a blocker no task links, before the task it blocks. */
-  readonly newTasks: readonly {
+  /** A blocker Issue no task links, with the task it blocks. */
+  readonly untrackedBlockers: readonly {
     readonly issue: string;
     readonly title?: string;
     readonly before: number;
@@ -121,7 +120,8 @@ export function planDependencySync(
   }
   const addEdges: PlanEdge[] = [];
   const removeEdges: PlanEdge[] = [];
-  const newTasks: { issue: string; title?: string; before: number }[] = [];
+  const untrackedBlockers: { issue: string; title?: string; before: number }[] =
+    [];
   const writeAdd: IssuePair[] = [];
   const writeRemove: IssuePair[] = [];
   for (const [blocked, blockers] of input.github) {
@@ -157,13 +157,15 @@ export function planDependencySync(
         const found = onGitHub.get(blocker)!;
         if (!found.open) continue;
         const from = taskOf.get(blocker);
-        if (from === undefined)
-          newTasks.push({
+        if (from === undefined) {
+          untrackedBlockers.push({
             issue: blocker,
             ...(found.title === undefined ? {} : { title: found.title }),
             before: task,
           });
-        else addEdges.push({ from: taskRef(from), to: taskRef(task) });
+          continue;
+        }
+        addEdges.push({ from: taskRef(from), to: taskRef(task) });
         next.set(key, pair);
       } else if (inDevhub) {
         if (before) {
@@ -183,7 +185,7 @@ export function planDependencySync(
   return {
     addEdges,
     removeEdges,
-    newTasks,
+    untrackedBlockers,
     writeAdd,
     writeRemove,
     synced: [...next.values()],

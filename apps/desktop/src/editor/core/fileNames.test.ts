@@ -88,8 +88,6 @@ describe("file names", () => {
 });
 
 describe("the text of the file commands", () => {
-  const lines = ["a", "b", "c", ""];
-
   it("a final line end ends the last line", () => {
     expect(fileLines("x\ny\n")).toEqual(["x", "y"]);
     expect(fileLines("x\r\ny")).toEqual(["x", "y"]);
@@ -97,18 +95,33 @@ describe("the text of the file commands", () => {
   });
 
   it(":%w writes the bytes :w does; a part is lines each ended", () => {
-    expect(rangeText(lines, "\n", undefined)).toBe("a\nb\nc\n");
-    expect(rangeText(lines, "\n", [{ start: 1, end: 4 }])).toBe("a\nb\nc\n");
-    expect(rangeText(lines, "\n", [{ start: 1, end: 2 }])).toBe("a\nb\n");
-    expect(rangeText(lines, "\r\n", [{ start: 2, end: 2 }])).toBe("b\r\n");
+    // A file `a\nb\nc\n` is the lines a, b, c; `:w` writes them ended.
+    const lines = ["a", "b", "c"];
+    const whole = "a\nb\nc\n";
+    expect(rangeText(lines, "\n", undefined, whole)).toBe(whole);
+    expect(rangeText(lines, "\n", [{ start: 1, end: 3 }], whole)).toBe(whole);
+    expect(rangeText(lines, "\n", [{ start: 1, end: 2 }], whole)).toBe(
+      "a\nb\n",
+    );
+    expect(rangeText(lines, "\r\n", [{ start: 2, end: 2 }], whole)).toBe(
+      "b\r\n",
+    );
     expect(
-      rangeText(lines, "\n", [
-        { start: 1, end: 1 },
-        { start: 3, end: 3 },
-      ]),
+      rangeText(
+        lines,
+        "\n",
+        [
+          { start: 1, end: 1 },
+          { start: 3, end: 3 },
+        ],
+        whole,
+      ),
     ).toBe("a\nc\n");
-    expect(rangeText(["a", "b"], "\n", [{ start: 1, end: 2 }])).toBe("a\nb");
-    expect(rangeText(lines, "\n", [{ start: 3, end: 9 }])).toBe("c\n");
+    // A last line that is empty is a line of the file (`a\n\n`).
+    expect(rangeText(["a", ""], "\n", [{ start: 2, end: 2 }], "a\n\n")).toBe(
+      "\n",
+    );
+    expect(rangeText(lines, "\n", [{ start: 3, end: 9 }], whole)).toBe("c\n");
   });
 
   it(":w >> puts the text after the file's", () => {

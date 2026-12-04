@@ -709,6 +709,15 @@ export class AgentProfile {
     readonly env: ReadonlyMap<string, string>,
     /** How an Agent from this profile is shown unless its launch says otherwise. */
     readonly presentation: AgentPresentation,
+    /**
+     * The model this Agent's start chose over its profile's (`--model` on
+     * `agent new`, `issue assign`, `agent resume`; `model/agentModel.ts`),
+     * already in `args` (`withModel`). Undefined: its start chose none, and
+     * a `--model` in `args` is the profile's own, a resumed session's, or
+     * `[agents.<cli>]`'s default (`cliDefaults.ts`) — which the arguments
+     * alone cannot tell apart, so the choice is kept as its own fact.
+     */
+    readonly chosenModel: string | undefined,
   ) {}
 
   static create(
@@ -719,6 +728,7 @@ export class AgentProfile {
     args: readonly string[] = [],
     env: ReadonlyMap<string, string> = new Map(),
     presentation: AgentPresentation = "tui",
+    chosenModel?: string,
   ): AgentProfile {
     if (!validDisplayName(displayName)) {
       throw invalid(DomainErrorCode.InvalidDisplayName);
@@ -746,6 +756,7 @@ export class AgentProfile {
       [...args],
       new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
       presentation,
+      chosenModel,
     );
   }
 
@@ -756,6 +767,7 @@ export class AgentProfile {
       this.kind !== other.kind ||
       this.command !== other.command ||
       this.presentation !== other.presentation ||
+      this.chosenModel !== other.chosenModel ||
       this.args.length !== other.args.length ||
       this.env.size !== other.env.size
     ) {
@@ -1179,6 +1191,8 @@ export interface AgentObservation {
    * work.
    */
   readonly maintenance?: boolean;
+  /** Its idle CLI is stopped, the host waiting in its place; absent when running. */
+  readonly asleep?: true;
   /**
    * Which context a message sent to a GUI Agent now lands in
    * (`contextKey` in `conversation.ts`); absent for a terminal Agent.
@@ -1349,6 +1363,7 @@ export class Agent {
   private activityValue: string | undefined;
   private promptCacheValue: PromptCache | undefined;
   private maintenanceValue = false;
+  private asleepValue = false;
   private contextKeyValue: string | undefined;
   private permissionValue: PermissionAsk | undefined;
   private questionValue: QuestionAsk | undefined;
@@ -1485,6 +1500,7 @@ export class Agent {
     copy.activityValue = this.activityValue;
     copy.promptCacheValue = this.promptCacheValue;
     copy.maintenanceValue = this.maintenanceValue;
+    copy.asleepValue = this.asleepValue;
     copy.contextKeyValue = this.contextKeyValue;
     copy.permissionValue = this.permissionValue;
     copy.questionValue = this.questionValue;
@@ -1592,6 +1608,17 @@ export class Agent {
   setContextKey(key: string | undefined): boolean {
     if (this.contextKeyValue === key) return false;
     this.contextKeyValue = key;
+    return true;
+  }
+
+  /** Whether its idle CLI is stopped (`ConversationReading.asleep`). */
+  get asleep(): boolean {
+    return this.asleepValue;
+  }
+
+  setAsleep(asleep: boolean): boolean {
+    if (this.asleepValue === asleep) return false;
+    this.asleepValue = asleep;
     return true;
   }
 
@@ -1895,7 +1922,8 @@ export class Workspace {
   private managedValue = false;
 
   /**
-   * Whether the person opened this folder themselves (Cmd+F, the picker): a
+   * Whether the person opened this folder themselves (Cmd+F, the picker,
+   * `devhub --tell` from their shell or an Agent of their own): a
    * pinned Workspace is drawn among the person's rows until it is closed,
    * whether or not the orchestrator also manages it. Kept in `state.json`
    * (`pinned`).

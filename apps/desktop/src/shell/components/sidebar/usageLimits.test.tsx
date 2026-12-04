@@ -22,6 +22,7 @@ pinTimeZone("Asia/Tokyo");
 
 const NOW = Date.UTC(2026, 8, 25, 9, 0);
 const HOUR = 60 * 60 * 1000;
+const MINUTE = 60_000;
 
 function tooltipOf(element: HTMLElement): readonly TooltipLineWire[] {
   return JSON.parse(
@@ -109,8 +110,57 @@ describe("the usage-limits readout", () => {
     ]);
   });
 
+  it("draws a plan without a five-hour limit (Ultra): its week on the row, every per-model week on hover", () => {
+    render(
+      <UsageLimits
+        limits={{
+          clis: [
+            {
+              cli: "claude",
+              windows: [
+                {
+                  window: "7-day",
+                  durationMinutes: 10_080,
+                  usedPercent: 30,
+                  resetsAt: NOW + 50 * HOUR,
+                },
+                {
+                  window: "7-day Opus",
+                  durationMinutes: 10_080,
+                  usedPercent: 80,
+                  resetsAt: NOW + 60 * HOUR,
+                },
+              ],
+            },
+          ],
+        }}
+        now={NOW}
+      />,
+    );
+    const readout = screen.getByRole("status");
+    // The account's week, the first of the equally long, is the row's number;
+    // the per-model one nearer its limit colours it and names itself.
+    expect(readout).toHaveAccessibleName(
+      "Usage limits: Claude 30% until 9/27, approaching 7-day opus limit",
+    );
+    expect(tooltipOf(readout)).toEqual([
+      { text: "Claude", style: "name" },
+      {
+        kind: "meter",
+        label: "7-day",
+        usedPercent: 30,
+        resetsAt: NOW + 50 * HOUR,
+      },
+      {
+        kind: "meter",
+        label: "7-day Opus",
+        usedPercent: 80,
+        resetsAt: NOW + 60 * HOUR,
+      },
+    ]);
+  });
+
   it("says on hover when each reader last read and why it could not since, and fades a row whose reader has not read for a while", () => {
-    const MINUTE = 60_000;
     const window = {
       window: "5-hour",
       durationMinutes: 300,
@@ -124,24 +174,20 @@ describe("the usage-limits readout", () => {
             {
               cli: "claude",
               windows: [window],
-              reader: {
-                readAt: NOW - 25 * MINUTE,
-                problem: {
-                  at: NOW - 2 * MINUTE,
-                  text: "no reading: Claude could not fetch its limits just now (its usage endpoint rate-limited it or could not be reached)",
-                },
+              read: { at: NOW - 25 * MINUTE, by: "reader" },
+              problem: {
+                at: NOW - 2 * MINUTE,
+                text: "no reading: Claude could not fetch its limits just now (its usage endpoint rate-limited it or could not be reached)",
               },
             },
             {
               cli: "codex",
               windows: [window],
               // One failed attempt just after a reading: not old yet.
-              reader: {
-                readAt: NOW - 3 * MINUTE,
-                problem: {
-                  at: NOW - MINUTE,
-                  text: "codex stopped (exit code 1)",
-                },
+              read: { at: NOW - 3 * MINUTE, by: "reader" },
+              problem: {
+                at: NOW - MINUTE,
+                text: "codex stopped (exit code 1)",
               },
             },
           ],
@@ -182,7 +228,7 @@ describe("the usage-limits readout", () => {
             {
               cli: "claude",
               windows: [{ window: "5-hour", usedPercent: 1 }],
-              reader: { readAt: NOW - 30_000 },
+              read: { at: NOW - 30_000, by: "reader" },
             },
           ],
         }}
@@ -197,6 +243,37 @@ describe("the usage-limits readout", () => {
       text: "Updated 17:59 · just now",
       style: "muted",
     });
+  });
+
+  it("says a read by a live Agent as such, and is not old while Agents read though the reader cannot", () => {
+    render(
+      <UsageLimits
+        limits={{
+          clis: [
+            {
+              cli: "claude",
+              windows: [{ window: "5-hour", usedPercent: 1 }],
+              read: { at: NOW - 2 * MINUTE, by: "agent" },
+              problem: { at: NOW - 30 * MINUTE, text: "claude stopped" },
+            },
+          ],
+        }}
+        now={NOW}
+      />,
+    );
+    const readout = screen.getByRole("status");
+    expect(readout.querySelector(".sidebar-usage-cli")).not.toHaveAttribute(
+      "data-outdated",
+    );
+    expect(tooltipOf(readout)).toEqual(
+      expect.arrayContaining([
+        { text: "Updated 17:58 by an Agent · 2 min ago", style: "muted" },
+        {
+          text: "DevHub's reader could not read (tried 17:30): claude stopped",
+          style: "note",
+        },
+      ]),
+    );
   });
 
   it("says quietly that a sign-in has no plan limits, and why a CLI was not read", () => {

@@ -166,7 +166,12 @@ describe("AppController and Claude accounts", () => {
 			changed: () => undefined,
 		});
 		accounts.reading("claude", [
-			{ key: "five_hour", usedPercent: 100, resetsAt: 3_600_000 } as never,
+			{
+				window: "5-hour",
+				durationMinutes: 300,
+				usedPercent: 100,
+				resetsAt: 3_600_000,
+			},
 		]);
 		expect(accounts.isOut("claude")).toBe(true);
 		const agent = {

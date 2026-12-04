@@ -109,17 +109,45 @@ describe("a link's route", () => {
 			kind: "browser",
 			workspaceId: WS_A,
 		});
-		// No Workspace, or only the orchestrator to show beside: the system's.
+		// No Workspace at all: the system's.
 		expect(routeLink(model(), undefined, undefined)).toEqual({
 			kind: "external",
 		});
+	});
+
+	it("opens a link of a Workspace with no Agent (or only the orchestrator) in that Workspace's own view", () => {
 		expect(
 			routeLink(
 				model({ last: WS_A, paired: { [WS_A]: ORCH } }),
 				undefined,
 				undefined,
 			),
-		).toEqual({ kind: "external" });
+		).toEqual({
+			kind: "browser",
+			workspaceId: WS_A,
+			select: { kind: "workspace", workspaceId: WS_A },
+		});
+		const bare = model({ last: WS_B, agents: {}, paired: {} });
+		expect(routeLink(bare, undefined, undefined)).toEqual({
+			kind: "browser",
+			workspaceId: WS_B,
+			select: { kind: "workspace", workspaceId: WS_B },
+		});
+	});
+
+	it("selects nothing when the link is clicked in the Workspace's own view, its pages on screen", () => {
+		// The Workspace selected full: its pages fill the view (`sideWorkspaceId`).
+		expect(routeLink(model({ side: WS_B }), undefined, WS_B)).toEqual({
+			kind: "browser",
+			workspaceId: WS_B,
+		});
+		expect(
+			routeLink(
+				model({ side: WS_B }),
+				{ workspaceId: WS_B, agentId: AG_B },
+				undefined,
+			),
+		).toEqual({ kind: "browser", workspaceId: WS_B });
 	});
 
 	it("takes from a page only a Workspace, with an Agent at most", () => {

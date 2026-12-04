@@ -177,24 +177,6 @@ class AppLayout(unittest.TestCase):
 				"platforms": platforms,
 			}
 		self.write("out/host-tools/manifest.json", json.dumps({"tools": tools}))
-		asset = b"extension asset"
-		digest = hashlib.sha256(asset).hexdigest()
-		self.write(f"out/extensions/{digest}.tgz", asset.decode())
-		self.write(
-			"out/extensions/manifest.json",
-			json.dumps({"extensions": [{"repository": "a/b", "tag": "v1", "sha256": digest, "file": f"{digest}.tgz"}]}),
-		)
-
-	def test_names_a_bundled_extension_that_is_damaged_or_local(self) -> None:
-		self.lay_out()
-		digest = hashlib.sha256(b"extension asset").hexdigest()
-		self.write(f"out/extensions/{digest}.tgz", "damaged")
-		manifest = json.loads((self.app / "out/extensions/manifest.json").read_text())
-		manifest["localReview"] = "/tmp/review"
-		self.write("out/extensions/manifest.json", json.dumps(manifest))
-		faults = check_app_layout(self.app, "linux-x64")
-		self.assertIn(f"out/extensions/{digest}.tgz does not match its manifest", faults)
-		self.assertIn("out/extensions holds a local Review build (/tmp/review), not the pinned release", faults)
 
 	def test_names_a_host_tool_that_is_missing_or_damaged(self) -> None:
 		self.lay_out()

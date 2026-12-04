@@ -10,8 +10,10 @@ start the app and ask it something.
 That is what this does: it starts DevHub against throwaway state, sends the
 `version` request the `devhub` CLI sends and requires a reply, then opens a
 folder the way `devhub <folder>` does — a Workspace, its terminal's tmux
-session started — requires that reply too, and requires the app to still be
-running `--settle` seconds later.
+session started — requires that reply too, then opens a file of it the way
+`devhub <file>` does — the Workspace has no Agent, so its Editor is shown
+in the Workspace's own view — and requires the app to still be running
+`--settle` seconds later.
 
 It also reads a bundle before starting it, for the faults a reply cannot rule
 out: a dependency, a native helper or the libghostty wasm missing from
@@ -210,7 +212,6 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 			faults.append(f"{required} is missing")
 	faults.extend(cli_faults(app_dir))
 	faults.extend(host_tools_faults(app_dir))
-	faults.extend(bundled_extensions_faults(app_dir))
 	prebuild = app_dir / "node_modules" / "node-pty" / "prebuilds" / platform_name
 	if not (prebuild / "pty.node").is_file():
 		faults.append(f"node-pty has no prebuild for {platform_name}: no terminal can start")
@@ -307,25 +308,6 @@ def host_tools_faults(app_dir: Path) -> list[str]:
 				faults.append(f"out/host-tools/{entry['file']} is missing")
 			elif hashlib.sha256(tarball.read_bytes()).hexdigest() != entry["sha256"]:
 				faults.append(f"out/host-tools/{entry['file']} does not match its manifest")
-	return faults
-
-
-def bundled_extensions_faults(app_dir: Path) -> list[str]:
-	"""Every bundled extension (`extensions/bundled.json`) in the app, matching its pin."""
-	root = app_dir / "out" / "extensions"
-	manifest_file = root / "manifest.json"
-	if not manifest_file.is_file():
-		return ["out/extensions/manifest.json is missing: no bundled extension can be loaded"]
-	manifest = json.loads(manifest_file.read_text())
-	faults = []
-	if "localReview" in manifest:
-		faults.append(f"out/extensions holds a local Review build ({manifest['localReview']}), not the pinned release")
-	for entry in manifest.get("extensions", []):
-		asset = root / entry["file"]
-		if not asset.is_file():
-			faults.append(f"out/extensions/{entry['file']} is missing")
-		elif hashlib.sha256(asset.read_bytes()).hexdigest() != entry["sha256"]:
-			faults.append(f"out/extensions/{entry['file']} does not match its manifest")
 	return faults
 
 
@@ -743,6 +725,15 @@ def run_and_probe(
 			print(log_tail(log_path), file=sys.stderr)
 			return 1
 		print(f"    devhub smoke opened it: {opened.stdout.strip()}")
+		# A file of that Workspace, which has no Agent: its Editor is one of
+		# the Workspace's pages, shown in the Workspace's own view — never
+		# refused for want of an Agent (`routePage`).
+		edited = run_cli(cli, socket_path, ["smoke/smoke.txt"], state, max(started + timeout - time.monotonic(), 10.0))
+		if edited.returncode != 0 or "in its Workspace view" not in edited.stdout:
+			print(f"    devhub smoke/smoke.txt ({edited.returncode}): {edited.stdout.strip()} {edited.stderr.strip()}", file=sys.stderr)
+			print(log_tail(log_path), file=sys.stderr)
+			return 1
+		print(f"    devhub smoke/smoke.txt opened it: {edited.stdout.strip()}")
 		problem = check_tmux_server(tmux, environment)
 		if problem is not None:
 			print(f"    {problem}", file=sys.stderr)

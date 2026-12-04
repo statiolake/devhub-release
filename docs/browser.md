@@ -20,7 +20,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 
 | Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                          | Why                                                                                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives      | The **right area** beside a full Agent, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                                                                                                                                                                                             | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Where it lives      | The **right area** beside a full Agent, or the Workspace's own view, on its **ブラウザ** tab beside **ターミナル**                                                                                                                                                                                                                                                                                | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
 | Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                           | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
 | Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                        | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
 | Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
@@ -31,7 +31,7 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 | Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                               | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
 | Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                  | The person's words: implicit waits make an action not do what was asked                                                                           |
 | Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a hidden ブラウザ tab and an unselected Workspace are driven the same                                                                                                                                                                                                                                                    | That is what being inside Electron buys                                                                                                           |
-| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                          | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                                |
+| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                              | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
 | CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                     | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
 | Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                    | A TCP port on a shared host is anyone's on it                                                                                                     |
 | Who acts            | **The person's input wins**: any key or press in the page while an Agent drives is a take-over                                                                                                                                                                                                                                                                                                    | There is no lock to find and break                                                                                                                |
@@ -145,8 +145,9 @@ closed Workspace's are dropped.
 **Links in DevHub open here.** A web link clicked anywhere in DevHub — the
 board, a question or a gate, an Orchestrator popover, an Agent's
 conversation, the Sidebar, a notice, a terminal's hyperlink, a page's
-`target=_blank` — opens as a new tab in front, on the full session, in the
-browser of the link's Workspace (`AppController.openLink`, routed by
+`target=_blank` — opens in front, on the full session, in the browser of
+the link's Workspace — in the tab there that already shows the page, else
+in a new tab (**A link brings forward the tab showing it**, below) (`AppController.openLink`, routed by
 `routeLink` in `main/shell/linkRoute.ts`): the Workspace it is about, else
 the right area's it was clicked in, else the selected Workspace's, else the
 one last selected. The browser belongs to the Workspace, not to an Agent,
@@ -159,16 +160,41 @@ one `%N` names, else of the latest open, else of the latest bound (a
 stopped one's is the open Workspace at its folder); with none of those
 open, the one open Workspace of the repository its Issues and pull
 requests are in (several — worktrees — name none). It opens there, not in
-the last selected one, with the right area shown on ブラウザ beside the
-task's Agent when it is open there, else beside the Workspace's own Agent,
-which is selected for it when another is on screen; a Workspace with no
-Agent to show it beside is itself selected, its right area on ブラウザ.
-A task with no Workspace, and a link outside a task (a gate's own
-popover, the GitHub card's Project), fall to the last selected. A link
-with no Workspace to go to, or (untargeted) to one with no Agent to show
-its browser beside, and any scheme but `http(s)` (`mailto:`…), go to the
-system's handler. `devhub:` links (a file: the editor, the レビュー tab)
+the last selected one. Where its ブラウザ page is shown is the one rule
+every Workspace page follows (`routePage`, `main/shell/pageRoute.ts`):
+where the Workspace's pages are on screen already (beside its full Agent,
+or in its own view); else beside the task's Agent when it is open there;
+else beside the Workspace's own Agent, which is selected for it when
+another is on screen; else in the Workspace's own view, the Workspace
+selected. A task with no Workspace, and a link outside a task (a gate's
+own popover, the GitHub card's Project), fall to the last selected, by the
+same rule — a Workspace with no Agent opens it in its own view. A link
+with no Workspace to go to, and any scheme but `http(s)` (`mailto:`…), go
+to the system's handler. `devhub:` links (a file: the editor, the レビュー tab)
 are DevHub's own and unchanged.
+
+**A link brings forward the tab showing it.** Opening a task's pull request
+from the board, then from its popover, then from the conversation is one
+tab, not three: a link whose page a tab of its browser already shows brings
+that tab to the front (and the ブラウザ tab on screen, with the keys) instead
+of opening another (`openOrActivate`, the one rule in
+`main/browser/tabReuse.ts`). Every road a link takes in DevHub comes through
+it (`AppController.openLink`). The same page is the same address once what
+does not change the page is set aside: the case of the scheme and host, a
+default port (`:443`, `:80`), a trailing slash on a path that is not the
+root, and the fragment. The query is kept: `?tab=files` is another page.
+The fragment is a place on the page: a link to `#issuecomment-1` brings the
+tab forward and goes there (an in-page navigation, no reload); a link with
+none brings it forward where the person left it. Matched in the browser the
+link opens in only — its Workspace's, as above, never another Workspace's —
+and in the full session only: a secret container's tab never answers for
+it. With several, the tab in front, else the first in the row. A tab whose
+page failed is loaded again as it comes forward. A tab DevHub has just sent
+to a page is matched by that address before Chromium names it, so a second
+quick click finds it too. What is a new tab by its own words stays one: **+**
+and its menu (`Cmd+T`, `Cmd+Shift+N`), a page's popup and its background
+tab (middle click, `Cmd`+click), an Agent's `browser tabs new` and a
+script's `newTab`.
 
 **Zoom: per Workspace and site, DevHub's.** `Cmd+=` (or `Cmd+Shift+=`,
 `Cmd+Shift+-`) zooms the page in, `Cmd+-` out, `Cmd+0` back to 100 % (Ctrl

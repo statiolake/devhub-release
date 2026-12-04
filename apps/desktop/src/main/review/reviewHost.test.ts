@@ -116,9 +116,51 @@ describe("ReviewHost", () => {
 		const review = host();
 		await review.refresh(WS);
 		expect(review.wire(WS).error).toMatch(/origin\/HEAD/u);
+		// git's own sentence, never the failure's wire as JSON.
+		expect(review.wire(WS).error).not.toMatch(
+			/[{"]code|workspace_unavailable/u,
+		);
 		await review.act(WS, { kind: "scope", scope: "uncommitted" });
 		expect(review.wire(WS).error).toBeUndefined();
 		expect(review.wire(WS).files.map((one) => one.path)).toEqual(["new.txt"]);
+	});
+
+	it("diffs a repository with no origin from the branch its main worktree has checked out", async () => {
+		git(repo, "remote", "remove", "origin");
+		git(repo, "checkout", "-q", "main");
+		git(repo, "worktree", "add", "-q", join(scratch, "linked"), "work");
+		writeFileSync(join(scratch, "linked", "a.txt"), "edited\n");
+		const linked = join(scratch, "linked");
+		repo = linked;
+		const review = host();
+		await review.refresh(WS);
+		const wire = review.wire(WS);
+		expect(wire.error).toBeUndefined();
+		expect(wire.base).toMatch(/^main @ [0-9a-f]{7}$/u);
+		expect(wire.files.map((one) => [one.path, one.status])).toEqual([
+			["a.txt", "M"],
+			["gone.txt", "D"],
+		]);
+	});
+
+	it("diffs a fresh git init, with no commit, from the empty tree", async () => {
+		const fresh = join(scratch, "fresh");
+		execFileSync("git", ["init", "-q", "-b", "main", fresh]);
+		writeFileSync(join(fresh, "calc.py"), "x = 1\n");
+		git(fresh, "add", "calc.py");
+		writeFileSync(join(fresh, "calc.py"), "x = 2\n");
+		repo = fresh;
+		const review = host();
+		await review.refresh(WS);
+		const wire = review.wire(WS);
+		expect(wire.error).toBeUndefined();
+		expect(wire.base).toBe("コミットなし (空のツリー)");
+		expect(wire.files.map((one) => [one.path, one.status])).toEqual([
+			["calc.py", "A"],
+		]);
+		expect((await review.file(WS, "calc.py")).rows).toEqual([
+			{ kind: "+", new: 1, text: "x = 2" },
+		]);
 	});
 
 	it("draws an unchanged file as it is, and refuses a path outside", async () => {

@@ -28,9 +28,19 @@ import type {
 	BrokerNotifications,
 	HostPlaceWire,
 } from "./extensionBroker.js";
+import type {
+	FileKindWire,
+	HostFilesConfigureWire,
+	HostFilesWire,
+} from "./extensionFiles.js";
 
-/** Bumped when a message here changes; the host says it in `host/hello`. */
-export const EXTENSION_HOST_PROTOCOL = 3;
+/**
+ * Bumped when a message here changes; the host says it in `host/hello`.
+ * 7 (decision 24): `LspServerConfigWire.settings` is a part's defaults,
+ * under `workspaceSettings` rather than over it, and `workspaceSettings`
+ * carries the person's `editor-settings.toml` under the Workspace's files.
+ */
+export const EXTENSION_HOST_PROTOCOL = 7;
 
 /** Where a host runs, by role (`docs/editor-extensions.md`, "Roles"). */
 export type HostRole = "ui" | "machine" | "toolchain";
@@ -241,6 +251,10 @@ export interface RpcMethods extends BrokerMethods {
 
 /** The notifications, by method: their `params`. */
 export interface RpcNotifications extends BrokerNotifications {
+	/** A machine host to main: every file kind's state (`ipc/extensionFiles.ts`). */
+	"host/files": HostFilesWire;
+	/** Main to a machine host: the file kinds to keep from now on. */
+	"host/files/configure": HostFilesConfigureWire;
 	/** A host to main, first, on its control port. */
 	"host/hello": HostIdentity;
 	/** A host to main: a line of its log. */
@@ -673,13 +687,11 @@ export type LspFeature =
 	| "completion"
 	| "diagnostics"
 	| "inlineCompletion"
-	| "semanticTokens";
+	| "semanticTokens"
+	| "semanticTokensRange";
 
 /** The features asked with `lsp/request`: every `LspFeature` that is a request. */
-export type LspRequestFeature = Exclude<
-	LspFeature,
-	"diagnostics" | "inlineCompletion"
->;
+export type LspRequestFeature = Exclude<LspFeature, "diagnostics">;
 
 /** The LSP method each requested feature is: the host sends it, the page names it. */
 export const LSP_FEATURE_METHODS: Readonly<Record<LspRequestFeature, string>> =
@@ -699,8 +711,33 @@ export const LSP_FEATURE_METHODS: Readonly<Record<LspRequestFeature, string>> =
 		formatting: "textDocument/formatting",
 		documentSymbol: "textDocument/documentSymbol",
 		completion: "textDocument/completion",
+		inlineCompletion: "textDocument/inlineCompletion",
 		semanticTokens: "textDocument/semanticTokens/full",
+		semanticTokensRange: "textDocument/semanticTokens/range",
 	};
+
+/**
+ * What happened to a server's inline completion item on the page (CP1),
+ * as its extension's parts hear it: a notification with these methods on
+ * `languages.onNotification(server, method)`, its params `{ item }` (the
+ * item as the server sent it) and, partly accepted, `acceptedLength` (the
+ * characters accepted so far, from the start of its `insertText`). DevHub
+ * sends them to no server: what a server wants told (Copilot's
+ * `textDocument/didShowCompletion`) its part sends.
+ */
+export const LSP_INLINE_EVENTS = {
+	shown: "devhub/inlineCompletion/didShow",
+	partiallyAccepted: "devhub/inlineCompletion/didPartiallyAccept",
+} as const;
+
+/** `lsp/inline`: the page to a host, about an item of `server`'s for document `doc`. */
+export interface LspInlineEvent {
+	readonly doc: number;
+	readonly server: string;
+	readonly kind: keyof typeof LSP_INLINE_EVENTS;
+	readonly item: JsonValue;
+	readonly acceptedLength?: number;
+}
 
 /**
  * The legend of the semantic tokens the page takes (LSP's standard names;
@@ -804,6 +841,21 @@ export interface LspServerInfo {
 	 */
 	readonly state: "idle" | "starting" | "running" | "failed";
 	readonly message?: string;
+	/** What its part says of it (`languages.setStatus`), while it says it. */
+	readonly status?: LspServerStatus;
+}
+
+/**
+ * A part's word on its own server (`languages.setStatus`, CP2): shown
+ * beside the server's name in the Editor's status bar. `serving: false`
+ * withholds it: its documents are told it provides nothing, so no feature
+ * is asked of it while the status holds (Copilot signed out).
+ */
+export interface LspServerStatus {
+	readonly text: string;
+	readonly tone: "info" | "warning" | "error";
+	readonly detail?: string;
+	readonly serving: boolean;
 }
 
 export interface LspServers {
@@ -905,18 +957,98 @@ export interface LspServerConfigWire {
 	readonly command: readonly string[];
 	/** Monaco language ids; `"*"` takes every language. */
 	readonly languages: readonly string[];
-	/** The nearest ancestor holding one is the root; none: the Workspace's folder. */
+	/**
+	 * The nearest ancestor holding one is the root; none: the Workspace's
+	 * folder. A marker with `*`, `?`, `[` or `{` is a glob matched against
+	 * each directory's entries (`*.csproj`).
+	 */
 	readonly rootMarkers: readonly string[];
-	/** Answers `workspace/configuration`. */
+	/** Started only under a root marker: no Workspace folder to fall back on. */
+	readonly rootRequired: boolean;
+	/** The features never asked of it: not advertised, nor requested, nor registered. */
+	readonly disable: readonly LspClientFeature[];
+	/**
+	 * Its defaults (a part's `servers[].settings`; `{}` for a settings
+	 * server), under `HostConfiguration.workspaceSettings` (decision 24);
+	 * together they answer `workspace/configuration`.
+	 */
 	readonly settings: { readonly [key: string]: JsonValue };
 	/** `initializationOptions`. */
 	readonly initOptions: { readonly [key: string]: JsonValue };
+	/**
+	 * The section of the settings tree (decisions 23 and 24) the server takes
+	 * as its `initializationOptions`, under `initOptions`
+	 * (`init_options_section`; a part's `initOptionsSection`): `""` the whole
+	 * tree, absent none.
+	 */
+	readonly initOptionsSection?: string;
 	/**
 	 * Set on top of the host's environment for this server: a `${node}`
 	 * command's Node (`NodeProgram.environment`, Electron's
 	 * `ELECTRON_RUN_AS_NODE` on this Mac; LS14).
 	 */
 	readonly env?: { readonly [name: string]: string };
+	/**
+	 * Why this server cannot run here, said by main: a settings server whose
+	 * `package` could not be installed or delivered (`main/languageServers/`,
+	 * the package, target and what failed). The host never starts it and
+	 * shows it `failed` with this.
+	 */
+	readonly unavailable?: string;
+}
+
+/**
+ * A feature a server's `disable` may name (`[editor.language_servers.*]`):
+ * LSP's `textDocument` client capabilities, synchronisation and diagnostics
+ * aside. A switched-off one is left out of the capabilities the server is
+ * told, and DevHub never asks it of that server; several DevHub asks of no
+ * server yet (`inlayHint`, `codeLens`, `documentHighlight`, …), which are
+ * off already and stay off when DevHub has them.
+ */
+export const LSP_CLIENT_FEATURES = [
+	"callHierarchy",
+	"codeAction",
+	"codeLens",
+	"colorProvider",
+	"completion",
+	"declaration",
+	"definition",
+	"documentHighlight",
+	"documentLink",
+	"documentSymbol",
+	"foldingRange",
+	"formatting",
+	"hover",
+	"implementation",
+	"inlayHint",
+	"inlineCompletion",
+	"inlineValue",
+	"linkedEditingRange",
+	"moniker",
+	"onTypeFormatting",
+	"rangeFormatting",
+	"references",
+	"rename",
+	"selectionRange",
+	"semanticTokens",
+	"signatureHelp",
+	"typeDefinition",
+	"typeHierarchy",
+] as const;
+
+export type LspClientFeature = (typeof LSP_CLIENT_FEATURES)[number];
+
+/**
+ * Whether a `root_markers` entry is a glob (`*.csproj`): it holds one of
+ * `*?[{`. It is one name, matched against a directory's entries with
+ * `extensionHost/lsp/server.ts`'s `globRegex` (LSP's glob syntax).
+ */
+export function isRootMarkerGlob(marker: string): boolean {
+	return /[*?[{]/u.test(marker);
+}
+
+export function isLspClientFeature(name: string): name is LspClientFeature {
+	return (LSP_CLIENT_FEATURES as readonly string[]).includes(name);
 }
 
 /** One of `docker inspect`'s mounts: `main/runtime/pathMap.ts`'s `ContainerMount`. */
@@ -944,6 +1076,20 @@ export interface HostConfiguration {
 	 * machine paths through them both ways); `null` when it is the machine.
 	 */
 	readonly mounts: readonly PathMountWire[] | null;
+	/**
+	 * The settings tree (decisions 23 and 24: `editor-settings.toml` under
+	 * `.vscode/settings.json` under `.devhub/settings.toml`), over each
+	 * server's own `settings`; absent for the UI host (whose servers serve
+	 * every Workspace). Sent again as `host/workspaceSettings` when it
+	 * changes.
+	 */
+	readonly workspaceSettings?: { readonly [key: string]: JsonValue };
+	/**
+	 * The file kinds a machine host keeps (`ipc/extensionFiles.ts`), sent
+	 * again as `host/files/configure` when they change; absent or empty for
+	 * any other host.
+	 */
+	readonly files?: readonly FileKindWire[];
 }
 
 /** One running (or failed) server: one per (name, root). */
@@ -1078,12 +1224,21 @@ export interface RpcMethods {
 }
 
 export interface RpcNotifications {
+	/** The page to a host: an inline completion item was shown or partly accepted (CP1). */
+	"lsp/inline": LspInlineEvent;
 	/**
 	 * Main to the UI host (LS14): its servers, the `ui` parts', again,
 	 * after an install, a change of the extensions or an approval. The UI
 	 * host lives as long as DevHub, so it does not wait for its next start.
 	 */
 	"host/servers": { readonly servers: readonly LspServerConfigWire[] };
+	/**
+	 * Main to a Workspace's host (decision 23): its settings changed; each
+	 * running server is told (`workspace/didChangeConfiguration`).
+	 */
+	"host/workspaceSettings": {
+		readonly settings: { readonly [key: string]: JsonValue };
+	};
 	/** A host to the page: `window/showMessage`. */
 	"lsp/message": LspMessage;
 	/** A host to the page: `$/progress`. */

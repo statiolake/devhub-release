@@ -12,6 +12,7 @@
  * every call that fails is handed to the page's root.
  */
 
+import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
 import {
@@ -225,10 +226,12 @@ describe("sending", () => {
     expect(COMPOSER_PLACEHOLDER).toBe("Message the Agent…");
     expect(
       document.querySelector(".conversation-empty-hint"),
-    ).toHaveTextContent("⌘↩ sends, ↩ starts a new line");
+    ).toHaveTextContent(
+      `${displayKeys("⌘↩")} sends, ${displayKeys("↩")} starts a new line`,
+    );
     expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute(
       "title",
-      "Send (⌘↩)",
+      `Send (${displayKeys("⌘↩")})`,
     );
   });
 
@@ -1231,7 +1234,7 @@ describe("messages waiting to be sent", () => {
     expect(actions.editPending).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
       "title",
-      "Save (⌘↩)",
+      `Save (${displayKeys("⌘↩")})`,
     );
   });
 
@@ -1355,7 +1358,7 @@ describe("a message to a subagent", () => {
     expect(actions.instruct).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("button", { name: "Send to Explorer" }),
-    ).toHaveAttribute("title", "Send to this subagent (⌘↩)");
+    ).toHaveAttribute("title", `Send to this subagent (${displayKeys("⌘↩")})`);
   });
 
   it("is not offered on one that does not", () => {
@@ -1493,6 +1496,31 @@ describe("images", () => {
     press("Enter", SEND);
     expect(actions.send).toHaveBeenCalledWith("", [
       expect.objectContaining({ label: "drop.png" }),
+    ]);
+  });
+
+  it("picked from the device with the picture button (the phone's) are attached, and go", async () => {
+    const { actions } = draw(withSession());
+    const input = document.querySelector<HTMLInputElement>(
+      ".conversation-composer-actions input[type=file]",
+    )!;
+    expect(input.accept).toBe("image/png,image/jpeg,image/gif,image/webp");
+    const click = vi.spyOn(input, "click");
+    fireEvent.click(screen.getByRole("button", { name: "Attach pictures" }));
+    expect(click).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { files: [png("IMG_0001.png")] } });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Remove IMG_0001.png" }),
+      ).toBeInTheDocument(),
+    );
+    press("Enter", SEND);
+    expect(actions.send).toHaveBeenCalledWith("", [
+      {
+        mediaType: "image/png",
+        source: { kind: "data", base64: "iVBORw==" },
+        label: "IMG_0001.png",
+      },
     ]);
   });
 

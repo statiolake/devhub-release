@@ -78,17 +78,14 @@ export function holdsLinks(manifest: ExtensionManifest): boolean {
 
 /** One installed, enabled extension, for the one-holder check. */
 export interface LinkCandidate {
-	/** `owner/repo`, or a bundled extension's repository. */
+	/** `owner/repo`. */
 	readonly repository: string;
 	readonly manifest: ExtensionManifest;
-	/** Bundled extensions are DevHub's own and are not the ones refused. */
-	readonly bundled: boolean;
 }
 
 /**
  * One `links` holder per DevHub. `candidate` is being installed; `others`
- * are every other enabled extension, **bundled ones included** (Review
- * holds `links`). Returns the sentence naming the holder it clashes with, or
+ * are every other enabled extension. Returns the sentence naming the holder it clashes with, or
  * nothing.
  */
 export function linksConflict(
@@ -105,8 +102,7 @@ export function linksConflict(
 		path: "parts",
 		message:
 			`"${candidate.manifest.name}" declares the \`links\` capability, and ` +
-			`${holder.bundled ? "DevHub's bundled" : "the installed"} ` +
-			`"${holder.manifest.name}" (${holder.repository}) already holds it; ` +
+			`the installed "${holder.manifest.name}" (${holder.repository}) already holds it; ` +
 			"one extension takes file links",
 	};
 }

@@ -6,7 +6,9 @@
  * DevHub, it is an unconfigured one, and the first thing anybody would do is
  * copy the file across by hand. So the first launch does it: the default
  * profile's `settings.toml` is copied in, once, when the new profile's
- * directory holds no settings of its own.
+ * directory holds no settings of its own, and its `editor-settings.toml`
+ * (decision 24) with it when there is one: a profile with the servers but
+ * not what they are told would be half a copy.
  *
  * Copied, never symlinked. The two profiles are meant to drift — that is what
  * a development profile is for — and a symlink would make every experiment in
@@ -18,6 +20,7 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CONFIG_FILE_NAME,
+	EDITOR_SETTINGS_FILE_NAME,
 	LEGACY_CONFIG_FILE_NAME,
 	LOCAL_CONFIG_FILE_NAME,
 } from "../model/config.js";
@@ -63,5 +66,14 @@ export function seedProfileSettings(
 	const to = join(locations.configDirectory, CONFIG_FILE_NAME);
 	mkdirSync(locations.configDirectory, { recursive: true, mode: 0o700 });
 	copyFileSync(from, to);
+	const editorSettings = join(
+		defaultLocations.configDirectory,
+		EDITOR_SETTINGS_FILE_NAME,
+	);
+	if (existsSync(editorSettings))
+		copyFileSync(
+			editorSettings,
+			join(locations.configDirectory, EDITOR_SETTINGS_FILE_NAME),
+		);
 	return { kind: "copied", from, to };
 }

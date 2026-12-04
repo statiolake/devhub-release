@@ -17,6 +17,7 @@
  */
 
 import type { OrchestratorViewWire } from "../../ipc/contract";
+import type { ImageRef } from "../../model/conversation";
 import { devhub } from "./client";
 
 /** The plan's diagram, the Terminal, the Editor. */
@@ -40,6 +41,19 @@ export interface OrchestratorMemory {
   readonly scroll: Map<string, ThreadScroll>;
   /** The unsent answer, per escalation (one question each). */
   readonly drafts: Map<number, string>;
+  /** The unsent instruction, per task (its popover's composer). */
+  readonly instructions: Map<number, string>;
+  /**
+   * The tasks whose popover sent an instruction, until the person writes
+   * the next: the composer says it went, though the popover's foot was drawn
+   * anew (a question withdrawn by it, the node's state changed).
+   */
+  readonly instructed: Set<number>;
+  /**
+   * The pictures attached to an unsent answer (`answer <id>`) or
+   * instruction (`instruct <task>`): the page's own, kept only here.
+   */
+  readonly pictures: Map<string, readonly ImageRef[]>;
 }
 
 function fresh(): OrchestratorMemory {
@@ -48,6 +62,9 @@ function fresh(): OrchestratorMemory {
     task: undefined,
     scroll: new Map(),
     drafts: new Map(),
+    instructions: new Map(),
+    instructed: new Set(),
+    pictures: new Map(),
   };
 }
 

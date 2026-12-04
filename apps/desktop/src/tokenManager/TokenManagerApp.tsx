@@ -17,15 +17,14 @@ import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "../taskManager/taskManager.css";
 import "./tokenManager.css";
+import { failureWords } from "../shell/failure";
 
 export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
   const [message, setMessage] = useState<string>();
   const [failure, setFailure] = useState<AppError>();
   useEffect(() => devhub().onNativeError(setFailure), []);
   const onError = useCallback((error: unknown) => {
-    setMessage(
-      `Could not read the transcripts: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    setMessage(`Could not read the transcripts: ${failureWords(error)}`);
   }, []);
   const close = useCallback(() => {
     void client.close();

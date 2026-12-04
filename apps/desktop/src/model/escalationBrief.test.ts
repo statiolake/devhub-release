@@ -1,56 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  plainInline,
-  bareReferences,
-  briefProblems,
-  briefWarnings,
-  decisionOf,
-  genericReason,
-  sectionText,
-  urlsIn,
-} from "./escalationBrief.js";
+import { bareReferences, releaseProblems, urlsIn } from "./escalationBrief.js";
 
-const BODY = `## 背景
-決済のリトライが 30 秒で切れている。
-
-## 決めてほしいこと
-**タイムアウトを 60 秒に延ばす修正をマージしてよいか**
-
-- 承認する
-- 見送る
-
-### 補足
-細かい話。
-
-## マスターに聞く理由
-本番の挙動が変わるので、決めるのは人。
-
-\`\`\`md
-## 決めてほしいこと (コードの中は数えない)
-\`\`\`
-`;
-
-describe("an escalation's brief", () => {
-  it("reads a section under its heading, up to the next one at its level", () => {
-    expect(sectionText(BODY, ["決めてほしいこと"])).toBe(
-      "**タイムアウトを 60 秒に延ばす修正をマージしてよいか**\n\n- 承認する\n- 見送る\n\n### 補足\n細かい話。",
-    );
-    expect(sectionText(BODY, ["Decision needed"])).toBeUndefined();
-    expect(
-      sectionText("```\n## 決めてほしいこと\nx\n```", ["決めてほしいこと"]),
-    ).toBeUndefined();
-    expect(
-      sectionText("# Decision needed:\nShip it?", ["Decision needed"]),
-    ).toBe("Ship it?");
-  });
-
-  it("shows the decision's first line, without emphasis", () => {
-    expect(decisionOf(BODY)).toBe(
-      "タイムアウトを 60 秒に延ばす修正をマージしてよいか",
-    );
-    expect(decisionOf("no sections")).toBeUndefined();
-  });
-
+describe("the release checks", () => {
   it("finds references by number that no URL points at", () => {
     const text =
       "PR 1234 と PR #55、Issue 7、#12、`#99`、[PR 8](https://github.com/a/b/pull/8)、https://x.test/#3";
@@ -75,174 +26,52 @@ describe("an escalation's brief", () => {
     ]);
   });
 
-  it("says what keeps one from standing on its own", () => {
+  it("refuses words that point outside the report, in its title or body", () => {
     expect(
-      briefProblems({
-        title: "ログインの修正を出すか",
-        body: BODY,
+      releaseProblems({
+        kind: "devhub_bug",
+        title: "前回の件の続き",
+        body: "上記タスクで話した案でよいか\n\n`前回` (コードの中は数えない)",
         links: [],
+        attachments: 0,
       }),
-    ).toEqual([]);
-    const problems = briefProblems({
-      title: "PR 1234 をマージしてよいか",
-      body: "いいですか?",
-      links: [],
-    });
-    expect(problems).toHaveLength(3);
-    expect(problems[0]).toMatch(/title refers to PR 1234/u);
-    // A follow-up is a question of its own: both sections, again.
-    expect(briefProblems({ body: "どう?", links: [] })).toHaveLength(2);
-  });
-
-  it("refuses a reason that names nothing, and says what it must name", () => {
-    for (const reason of [
-      "",
-      "?",
-      "念のため。",
-      "- 念のためです",
-      "**人の判断が必要**だから",
-      "確認のため",
-      "Just in case.",
-      "TBD",
-    ])
-      expect({ reason, generic: genericReason(reason) }).toEqual({
-        reason,
-        generic: true,
-      });
-    for (const reason of [
-      "本番の挙動が変わるので、決めるのは人。",
-      "マージすると他の人のブランチに届き、簡単には戻せない。",
-      "`git push --force` で履歴を書き換える",
-      "Deletes the staging database.",
-    ])
-      expect({ reason, generic: genericReason(reason) }).toEqual({
-        reason,
-        generic: false,
-      });
-    const [problem] = briefProblems({
-      body: "## 決めてほしいこと\nどうするか\n\n## マスターに聞く理由\n念のため",
-      links: [],
-    });
-    expect(problem).toMatch(/says nothing about why the person is asked/u);
-    // The hint: what to name, and that a reversible choice is not asked.
-    expect(problem).toMatch(/cannot be undone[\s\S]*corrected later/u);
-    expect(
-      briefProblems({ body: "## 決めてほしいこと\nどう?", links: [] })[0],
-    ).toMatch(/no '## マスターに聞く理由'[\s\S]*cannot be undone/u);
-  });
-
-  it("warns of what may lean on context the reader does not have", () => {
-    // The full brief: nothing to warn of.
-    expect(
-      briefWarnings({
-        body: `${BODY}\n## 推奨\n承認する。上記の案 A が安全。`,
-        links: [],
-      }),
-    ).toEqual([]);
-    const warnings = briefWarnings({
-      title: "前回の件の続き",
-      body: "## 決めてほしいこと\n上記タスクで話した案でよいか\n\n## マスターに聞く理由\n本番に届く\n\n`前回` (コードの中は数えない)",
-      links: [],
-    });
-    expect(warnings).toHaveLength(2);
-    expect(warnings[0]).toMatch(/no '## 背景'/u);
-    expect(warnings[1]).toMatch(/no '## 推奨'/u);
-  });
-
-  it("refuses words that point outside the escalation, and options the body does not match", () => {
-    const body = (decision: string) =>
-      `## 背景\nb\n## 決めてほしいこと\n${decision}\n## マスターに聞く理由\n本番に届く\n## 推奨\n(b)`;
-    const problems = briefProblems({
-      title: "前回の件の続き",
-      body: body(
-        "上記タスクで話した案でよいか\n\n`前回` (コードの中は数えない)",
-      ),
-      links: [],
-    });
-    expect(problems).toEqual([
+    ).toEqual([
       expect.stringMatching(
-        /^「前回」, 「上記タスク」 points outside this escalation/u,
+        /^「前回」, 「上記タスク」 points outside the report/u,
       ),
     ]);
-    expect(
-      briefProblems({
-        body: body("どれにするか\n- (a) 戻す\n- (b) 続ける\n- (c) 止める"),
-        links: [],
-        options: ["完了", "直してほしい"],
-      }),
-    ).toEqual([expect.stringMatching(/offers the choices \(a\) \(b\) \(c\)/u)]);
-    expect(
-      briefProblems({
-        body: body("どれにするか\n- (a) 戻す\n- (b) 続ける\n- (c) 止める"),
-        links: [],
-        options: ["(a) 戻す", "(b) 続ける", "(c) 止める"],
-      }),
-    ).toEqual([]);
   });
 
-  it("takes a review's reason that names the review, and warns of a review with no evidence", () => {
-    const review = (reason: string, more = "") =>
-      `## 背景\n検索画面を作った。\n\n## 決めてほしいこと\nこの成果物で完了としてよいか\n\n## マスターに聞く理由\n${reason}\n\n## 推奨\n完了${more}`;
-    // A reason that only names the review is enough for a review, not for a question.
-    expect(
-      briefProblems({ body: review("レビュー"), links: [], review: true }),
-    ).toEqual([]);
-    expect(
-      briefProblems({
-        body: review("確認してほしい"),
-        links: [],
-        review: true,
-      }),
-    ).toHaveLength(1);
-    expect(
-      briefProblems({
-        body: review("成果物のレビューを確認してほしい"),
-        links: [],
-        review: true,
-      }),
-    ).toEqual([]);
-    expect(briefProblems({ body: review("レビュー"), links: [] })).toEqual([]);
-    expect(
-      briefProblems({ body: review("確認のため"), links: [] }),
-    ).toHaveLength(1);
-    // No evidence: warned of, for a review only.
-    const bare = { body: review("成果物のレビュー"), links: [] };
-    expect(briefWarnings(bare)).toEqual([]);
-    expect(briefWarnings({ ...bare, review: true })).toEqual([
-      expect.stringMatching(/^a review with no evidence/u),
+  it("asks nothing more of a blocked_by_mechanism or a DevHub bug than to stand alone", () => {
+    for (const kind of ["blocked_by_mechanism", "devhub_bug"] as const)
+      expect(
+        releaseProblems({
+          kind,
+          title: "本番の API キーを入れてほしい",
+          body: "staging では通った。本番のキーがない。",
+          links: [],
+          attachments: 0,
+        }),
+      ).toEqual([]);
+  });
+
+  it("asks a proceed for evidence: an attachment, a code block or results", () => {
+    const base = {
+      kind: "proceed" as const,
+      title: "決済リトライの修正のレビューを公開してよいか",
+      body: "直した。",
+      links: [],
+      attachments: 0,
+    };
+    expect(releaseProblems(base)).toEqual([
+      expect.stringMatching(/^a proceed needs evidence/u),
     ]);
-    for (const evidence of [
-      { attachments: 1 },
-      { body: review("成果物のレビュー", "\n\n```text\n12 passed\n```") },
-      { body: review("成果物のレビュー", "\n\n## 実行結果\n12 passed") },
-      { body: review("成果物のレビュー", "\n\n![画面](out/shot.png)") },
-    ])
-      expect(briefWarnings({ ...bare, review: true, ...evidence })).toEqual([]);
-  });
-});
-
-describe("a line as plain text for a preview", () => {
-  it("drops emphasis marks and keeps identifiers and code as written", () => {
-    expect(plainInline("列 retry_count を追加する")).toBe(
-      "列 retry_count を追加する",
-    );
-    expect(plainInline("__init__ を直す")).toBe("__init__ を直す");
-    // A URL is kept as written: its `*` and `_` are its own.
-    expect(plainInline("**確認**: https://x.com/a_b_/*_c を見る")).toBe(
-      "確認: https://x.com/a_b_/*_c を見る",
-    );
-    expect(plainInline("*emph* と **strong**")).toBe("emph と strong");
-    expect(plainInline("`a_b` を `` x `y` ``")).toBe("a_b を x `y`");
-    expect(plainInline("_two words_ and snake_case")).toBe(
-      "two words and snake_case",
-    );
-  });
-
-  it("is what a question's decision line shows", () => {
+    expect(releaseProblems({ ...base, attachments: 1 })).toEqual([]);
     expect(
-      decisionOf(
-        "## 決めてほしいこと\n本番の `invoices` に **retry_count** を足すか\n\n## マスターに聞く理由\nx",
-      ),
-    ).toBe("本番の invoices に retry_count を足すか");
+      releaseProblems({ ...base, body: "直した。\n\n```\nok 12 tests\n```" }),
+    ).toEqual([]);
+    expect(
+      releaseProblems({ ...base, body: "直した。\n\n## 実行結果\n全部通った" }),
+    ).toEqual([]);
   });
 });

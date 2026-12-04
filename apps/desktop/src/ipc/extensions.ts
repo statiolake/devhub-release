@@ -9,8 +9,6 @@ export type ExtensionStateWire =
 	| "installed"
 	/** Configured, and its version is not installed (yet). */
 	| "not-installed"
-	/** Shipped with DevHub, pinned by its commit. */
-	| "bundled"
 	/** Installed, and what is on disk cannot be read as it was. */
 	| "damaged";
 
@@ -19,7 +17,7 @@ export interface ExtensionStatusWire {
 	readonly state: ExtensionStateWire;
 	/** The manifest's title, when it has been read. */
 	readonly title?: string;
-	/** The tag the settings name, or a bundled extension's pin. */
+	/** The tag the settings name. */
 	readonly version: string;
 	readonly enabled: boolean;
 	/** Each a sentence: the manifest against the person's settings, a refusal. */
@@ -31,7 +29,7 @@ export interface ExtensionStatusWire {
 }
 
 export interface ExtensionsSettingsApi {
-	/** Every configured and bundled extension; `refresh` asks GitHub again now. */
+	/** Every configured extension; `refresh` asks GitHub again now. */
 	status(refresh: boolean): Promise<readonly ExtensionStatusWire[]>;
 	/**
 	 * Fetch `tag` of `repository` with the person's `gh`, lock it and unpack

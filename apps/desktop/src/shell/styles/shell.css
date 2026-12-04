@@ -84,6 +84,7 @@
    the bar's padding, and this is what follows them. */
 .title-bar-leading {
   display: flex;
+  flex: none;
   align-items: center;
   padding-left: var(--space-2);
   gap: var(--space-2);
@@ -93,29 +94,34 @@
    edge as the Sidebar's is at the near one, spaced as the leading end is. */
 .title-bar-trailing {
   display: flex;
+  flex: none;
   align-items: center;
-  margin-left: auto;
   gap: var(--space-2);
 }
 
 /*
- * The window's name, centred on the window.
+ * The window's name, in the room between the two ends.
  *
- * Taken out of the flow so that it is centred on the *window* rather than on
- * whatever the leading end left over, which is what macOS does — and the two
- * ends are the same inset, so the centre of what is between them is the centre
- * of the window. Inert to the pointer: the band under it is the drag handle,
- * and a title that could be selected instead of dragged would be a title bar
- * that sometimes does not move the window.
+ * It is a flex item between the leading controls (Sidebar, Back, Forward) and
+ * the trailing ones, so it can only ever be drawn in what they leave: a long
+ * title (an Agent's running command) is cut with an ellipsis there, centred
+ * in that room, and never runs under a control or the window's lights — the
+ * lights are the bar's own padding. A name fixed to insets worked out from
+ * one control, as this was, is a name under the next control the bar grows.
+ * `min-width: 0` is what lets the item be narrower than its text.
+ *
+ * Inert to the pointer, so the band under it stays a drag handle — until the
+ * text is cut (`data-cut`, set by `TitleBar`): then the full text is its
+ * `title`, which needs the pointer, so that one band gives up dragging.
  *
  * 13px/590 is the system's own title weight. `--primary` because it is the
  * most specific true thing the window says about itself, and the one piece of
  * text in this band.
  */
 .title-bar-name {
-  position: absolute;
-  right: var(--titlebar-controls-inset);
-  left: var(--titlebar-controls-inset);
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 var(--space-3);
   overflow: hidden;
   color: var(--primary);
   font-size: 13px;
@@ -125,6 +131,44 @@
   text-overflow: ellipsis;
   user-select: none;
   white-space: nowrap;
+}
+
+/* The element gives way with an ellipsis; the Workspace and DevHub after it
+   (`.title-bar-name-tail`) never do. */
+.title-bar-name {
+  display: flex;
+  justify-content: center;
+  text-overflow: clip;
+}
+
+.title-bar-name-head {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title-bar-name-tail {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The suffix shrinks only once the command part is gone: the head's shrink
+   factor dwarfs its own (a factor under 1 alone would not shrink it at all). In
+   a bar too narrow even for the suffix, that is cut rather than run under the
+   controls. */
+.title-bar-name-head {
+  flex: 0 1000 auto;
+}
+
+.title-bar-name-tail {
+  flex: 0 1 auto;
+}
+
+.title-bar-name[data-cut] {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 
 /* A chrome control: the Sidebar's ink, a step below the name, and the wash
@@ -452,7 +496,7 @@
 .row-link-button,
 .row-action-button {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-raised);
 }
 
 /*
@@ -763,6 +807,32 @@
   flex: none;
   min-width: 0;
   white-space: nowrap;
+}
+
+/* An Agent row's name and its tags (model, API, Asleep). One item of the
+   wrapping line, so it is never wrapped out of sight: when the line is too
+   short the name gives way with an ellipsis and the tags stay whole. When
+   there are tags it stops short of the fade, so they are not faded. */
+.row-run {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: baseline;
+  column-gap: var(--space-2);
+}
+
+.row-run:has(.row-model) {
+  max-width: calc(100% - 20px);
+}
+
+.row-run > .row-label {
+  overflow: hidden;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+}
+
+.row-run > .row-model {
+  flex: none;
 }
 
 .workspace-row .row-label {
@@ -1337,7 +1407,7 @@
    folded into the Sidebar's column flow. */
 .sidebar-resize-handle {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-chrome);
   top: 0;
   right: -5px;
   width: 10px;
@@ -1608,7 +1678,7 @@ body.is-resizing-sidebar {
  */
 .agent-failure-scrim {
   position: absolute;
-  z-index: 5;
+  z-index: var(--z-sheet);
   align-items: center;
   padding: var(--space-4);
 }
@@ -1639,7 +1709,7 @@ body.is-resizing-sidebar {
  */
 .agent-failure-banner {
   position: absolute;
-  z-index: 5;
+  z-index: var(--z-chrome);
   top: var(--space-2);
   right: var(--space-3);
   left: var(--space-3);
@@ -1697,7 +1767,7 @@ body.is-resizing-sidebar {
  */
 .agent-injection-status {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-chrome);
   right: var(--space-3);
   bottom: var(--space-3);
   display: flex;
@@ -1926,7 +1996,7 @@ body.is-resizing-rows {
 
 .workspace-picker {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-sheet);
   inset: 0;
 }
 
@@ -1934,7 +2004,7 @@ body.is-resizing-rows {
 .workspace-picker,
 .agent-profile-picker {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-sheet);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2359,7 +2429,7 @@ body.is-resizing-rows {
 
 .row-issue-title {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   height: 100%;
   flex: none;

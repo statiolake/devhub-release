@@ -34,6 +34,7 @@ import {
   VoiceDisablePicker,
 } from "../shell/voice/VoiceConsent";
 import { Group, Popup, Row } from "./controls";
+import { displayKeys } from "../model/keyNotation";
 
 type Sheet =
   | {
@@ -115,7 +116,7 @@ export function VoiceGroup({
       heading="Voice input"
       note={
         setup.recogniser
-          ? "Turns what you say into text with the composer's microphone (⌘⇧M). Recognition runs only on this Mac; no audio is sent anywhere. The model isn't bundled with DevHub, so it is downloaded once when you turn this on (after you confirm)."
+          ? `Turns what you say into text with the composer's microphone (${displayKeys("⌘⇧M")}). Recognition runs only on this computer; no audio is sent anywhere. The model isn't bundled with DevHub, so it is downloaded once when you turn this on (after you confirm).`
           : "Voice input isn't available: this DevHub doesn't include the speech recognition program."
       }
     >

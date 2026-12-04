@@ -26,6 +26,8 @@ import { AgentProfile, agentProfileId } from "../../model/domain.js";
 export function toDomainProfile(
 	profile: ConfiguredAgentProfile,
 	agents: AgentsConfig,
+	/** The model the start chose over the profile's, already in `profile.args`. */
+	chosenModel?: string,
 ): AgentProfile {
 	return AgentProfile.create(
 		agentProfileId(profile.id),
@@ -35,6 +37,7 @@ export function toDomainProfile(
 		profile.args,
 		new Map(Object.entries(profile.env)),
 		profilePresentation(profile, agents),
+		chosenModel,
 	);
 }
 

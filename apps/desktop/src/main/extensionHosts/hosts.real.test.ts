@@ -67,7 +67,7 @@ const PAGE_IDENTITY: HostIdentity = {
 	roles: [],
 	pid: 0,
 	node: "the page",
-	protocol: 3,
+	protocol: 6,
 };
 
 /** The Editor page: an `RpcPeer` on each end it is handed, answering `host/ping`. */
@@ -136,6 +136,7 @@ function supervise(places: Omit<WorkspacePlaces, "info">): ExtensionHosts {
 				: deliverHostScript(place, script, ".devhub-server/extension-host"),
 		uiNode: () =>
 			Promise.resolve({ kind: "unavailable", reason: "not in this test" }),
+		devhubVersion: "1.0.0",
 		languageServers: () => Promise.resolve([]),
 		now: () => Date.now(),
 		log: () => undefined,

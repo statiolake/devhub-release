@@ -1,6 +1,7 @@
+import { dispatcherIn } from "./eventsFixture.js";
 import { describe, expect, it } from "vitest";
 import type { OrchestratorTimerConfig } from "../../model/orchestratorSettings.js";
-import { EventDispatcher, type OrchestratorEvent } from "./events.js";
+import type { OrchestratorEvent } from "./events.js";
 import { OrchestratorTimers } from "./timers.js";
 
 function clock() {
@@ -83,7 +84,7 @@ describe("the orchestrator's timers", () => {
 	it("are sent each on time, alone, even mid-turn and in saving", () => {
 		const time = clock();
 		const sent: string[] = [];
-		const dispatcher = new EventDispatcher({
+		const dispatcher = dispatcherIn({
 			mode: "saving",
 			orchestrator: () => "orch",
 			settings: () => ({
@@ -119,7 +120,7 @@ describe("the orchestrator's timers", () => {
 	it("are off while off: each firing is dropped, logged, nothing is sent on turning on, and the next goes on schedule", () => {
 		const time = clock();
 		const sent: string[] = [];
-		const dispatcher = new EventDispatcher({
+		const dispatcher = dispatcherIn({
 			mode: "off",
 			orchestrator: () => "orch",
 			settings: () => ({

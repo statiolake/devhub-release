@@ -193,7 +193,7 @@ export function ConversationPane({
         />
       ) : null}
       {orchestration?.orchestrated === true && !hidden ? (
-        <DirectModeBanner
+        <DirectTalkBanner
           direct={orchestration.direct === true}
           toggle={(on) =>
             devhub().setAgentDirect(agentId, on).catch(reportFailure)
@@ -435,6 +435,7 @@ export function ApiAskBanner({
       : new Date(ask.resetsAt).toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
+          hourCycle: "h23",
         });
   const others = ask.agents.length - 1;
   return (
@@ -484,11 +485,12 @@ export function ApiAskBanner({
 
 /**
  * An Agent the orchestrator manages: said at the top of its conversation,
- * with the switch for direct mode (`OrchestratorService.setDirect`). On —
+ * with the switch for direct talk (`OrchestratorService.setDirectTalk`). On —
  * switched, or by writing to it — the orchestrator may not cut in and the
- * task waits on the person; off, or the escalation answered, it goes on.
+ * task is 直接対話中; off (here, or End direct talk on the board), it goes on
+ * and the leader catches up.
  */
-export function DirectModeBanner({
+export function DirectTalkBanner({
   direct,
   toggle,
 }: {
@@ -499,7 +501,7 @@ export function DirectModeBanner({
     <div className="conversation-direct" data-direct={direct}>
       <span className="direct-note">
         {direct
-          ? "Direct mode: instructions from the orchestrator are held back."
+          ? "Direct talk: instructions from the orchestrator are held back."
           : "This agent is managed by the orchestrator."}
       </span>
       <button
@@ -509,8 +511,8 @@ export function DirectModeBanner({
         aria-checked={direct}
         title={
           direct
-            ? "Turning it off withdraws the “handled by a person” escalation and returns to normal work. Answering the escalation also turns it off."
-            : "Turning it on raises a “handled by a person” escalation, and the orchestrator can no longer instruct this agent. Typing to it directly turns it on automatically."
+            ? "Turning it off ends direct talk: the held instructions go, and the leader catches up on the conversation. End direct talk on the board does the same."
+            : "Turning it on holds the orchestrator's instructions to this agent while you talk with it. Typing to it directly turns it on automatically."
         }
         onClick={() => toggle(!direct)}
       >

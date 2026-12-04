@@ -10,7 +10,7 @@
 .devhub-extension-page {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: var(--z-raised);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -182,7 +182,7 @@
 .devhub-extension-page-row[data-heading] {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-sticky);
   background: var(--devhub-page-bg);
   font-size: 11px;
   font-weight: 700;
@@ -564,7 +564,7 @@
 .devhub-extension-page-table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-sticky);
   height: 22px;
   padding: 0 8px;
   background: var(--devhub-page-bg);

@@ -12,6 +12,7 @@
  * what it does.
  */
 
+import { displayKeys } from "../../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -120,6 +121,17 @@ describe("the title bar DevHub draws", () => {
     expect(name()).toHaveTextContent("Reviewing the diff — devhub — DevHub");
   });
 
+  it("carries the whole name as its tooltip, for when it is cut to fit", async () => {
+    const bar = mount(false);
+    await act(async () => undefined);
+    expect(name()).toHaveAttribute("title", "index.ts — devhub — DevHub");
+    bar.rename("Running: pnpm exec vitest run — devhub — DevHub");
+    expect(name()).toHaveAttribute(
+      "title",
+      "Running: pnpm exec vitest run — devhub — DevHub",
+    );
+  });
+
   it("says nothing at all before the first answer", async () => {
     // Not a placeholder. A bar that says "DevHub" and then says something else
     // reads as a window that changed, and it did not.
@@ -141,7 +153,10 @@ describe("the title bar DevHub draws", () => {
     const expanded = mount(false);
     await act(async () => undefined);
     expect(button()).toHaveAttribute("aria-pressed", "true");
-    expect(button()).toHaveAttribute("title", "Toggle Sidebar (Cmd+Q B)");
+    expect(button()).toHaveAttribute(
+      "title",
+      displayKeys("Toggle Sidebar (Cmd+Q B)"),
+    );
     expanded.rename("x");
     cleanup();
 
@@ -156,8 +171,8 @@ describe("the title bar DevHub draws", () => {
     await act(async () => undefined);
     expect(back()).toBeDisabled();
     expect(forward()).toBeDisabled();
-    expect(back()).toHaveAttribute("title", "Back (Cmd+[)");
-    expect(forward()).toHaveAttribute("title", "Forward (Cmd+])");
+    expect(back()).toHaveAttribute("title", displayKeys("Back (Cmd+[)"));
+    expect(forward()).toHaveAttribute("title", displayKeys("Forward (Cmd+])"));
   });
 
   it("enables each arrow by the model's own answer, separately", async () => {

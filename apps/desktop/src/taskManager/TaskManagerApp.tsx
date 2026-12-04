@@ -40,6 +40,7 @@ import "../shell/styles/tokens.css";
 import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "./taskManager.css";
+import { failureWords } from "../shell/failure";
 
 /** How often a visible window asks again. */
 export const REFRESH_MS = 2_000;
@@ -352,9 +353,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
   const [failure, setFailure] = useState<AppError>();
   useEffect(() => devhub().onNativeError(setFailure), []);
   const onSnapshotError = useCallback((error: unknown) => {
-    setMessage(
-      `Could not read the processes: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    setMessage(`Could not read the processes: ${failureWords(error)}`);
   }, []);
   const { snapshot, refresh } = useSnapshots(client, onSnapshotError);
   const [sort, setSort] = useState<SortKey>("memory");
@@ -397,7 +396,7 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
           refresh();
         },
         (error: unknown) => {
-          setMessage(error instanceof Error ? error.message : String(error));
+          setMessage(failureWords(error));
         },
       );
     },

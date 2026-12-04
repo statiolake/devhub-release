@@ -38,6 +38,8 @@ export interface ExtensionServicesPorts {
 	workspaces(): readonly WorkspaceInfoWire[];
 	places(workspace: string): Promise<ServicePlaces>;
 	theme(): PublishedTheme | undefined;
+	/** The Editor's font: DevHub's monospace family and size. */
+	font(): { readonly family: string; readonly size: number };
 	/** The extension's name, for a title. */
 	nameOf(repository: string): string;
 	/** A quiet notice (`publishCondition`), one slot per extension. */
@@ -72,6 +74,15 @@ export interface ExtensionServicesPorts {
 	writeClipboard(text: string): void;
 	readClipboard(): string;
 	openExternal(url: string): Promise<void>;
+	/** The Workspaces' settings (decision 23): read, and written to `.devhub/settings.toml`. */
+	readonly settings: {
+		get(workspace: string, section: string | undefined): Promise<JsonValue>;
+		set(
+			workspace: string,
+			key: string,
+			value: JsonValue | undefined,
+		): Promise<unknown>;
+	};
 	/** A window of the Workspace's terminal running `argv` on its machine or in its toolchain. */
 	runTerminal(
 		workspace: string,
@@ -209,9 +220,11 @@ export class ExtensionServices {
 			case "ui.theme": {
 				const published = ports.theme();
 				if (published === undefined) throw new Error("DevHub has no theme yet");
+				const font = ports.font();
 				return {
 					kind: published.kind,
 					roles: extensionRoles(themeOfPublished(published)),
+					font: { family: font.family, size: font.size },
 				};
 			}
 			case "ui.active":
@@ -373,6 +386,25 @@ export class ExtensionServices {
 					args[1] ?? undefined,
 				);
 				return null;
+			case "workspace.settings.get": {
+				const id = text(args[0], "the Workspace's id");
+				const section =
+					args[1] === undefined || args[1] === null
+						? undefined
+						: text(args[1], "the section");
+				return await ports.settings.get(id, section);
+			}
+			case "workspace.settings.set": {
+				const id = text(args[0], "the Workspace's id");
+				const key = text(args[1], "the setting's name");
+				// Left out: removed. `null` goes on, to be refused (TOML has none).
+				await ports.settings.set(
+					id,
+					key,
+					args.length > 2 ? args[2] : undefined,
+				);
+				return null;
+			}
 			case "workspace.storage.get":
 				return (
 					(await ports.storage.get(

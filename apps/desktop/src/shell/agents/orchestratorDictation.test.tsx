@@ -250,7 +250,12 @@ describe("dictating an answer to an escalation", () => {
     expect(tracksStopped).toBe(1);
     // Sent as anything typed: ⌘Return, and back to the board.
     fireEvent.keyDown(answer(), { key: "Enter", metaKey: true });
-    expect(answerEscalation).toHaveBeenCalledWith(1, "これを直して今");
+    expect(answerEscalation).toHaveBeenCalledWith(
+      1,
+      "これを直して今",
+      undefined,
+      [],
+    );
     await act(async () => {
       await Promise.resolve();
     });

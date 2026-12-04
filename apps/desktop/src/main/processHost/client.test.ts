@@ -478,11 +478,9 @@ describe("a process host that ends", () => {
 });
 
 describe("the process host's entry", () => {
-	it("is the compiled entry beside the app's other output, wherever main was bundled", async () => {
+	it("is its loader beside main's, in the app's output", async () => {
 		const { PROCESS_HOST_ENTRY } = await import("./client.js");
 		const { APP_ROOT } = await import("../shell/appRoot.js");
-		expect(PROCESS_HOST_ENTRY).toBe(
-			`${APP_ROOT}/out/main/processHost/entry.js`,
-		);
+		expect(PROCESS_HOST_ENTRY).toBe(`${APP_ROOT}/out/bundle/processHost.js`);
 	});
 });

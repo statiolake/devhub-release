@@ -40,34 +40,64 @@ export interface AttachmentFile {
 	readonly caption?: string;
 }
 
-const KINDS: readonly {
+/** A kind of picture, told by its bytes. */
+interface PictureKind {
 	readonly extensions: readonly string[];
+	readonly mediaType: string;
+	/** A model reads it as an image (SVG is text to one). */
+	readonly model: boolean;
 	readonly matches: (bytes: Uint8Array) => boolean;
-}[] = [
+}
+
+const KINDS: readonly PictureKind[] = [
 	{
 		extensions: [".png"],
+		mediaType: "image/png",
+		model: true,
 		matches: (b) => startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]),
 	},
 	{
 		extensions: [".jpg", ".jpeg"],
+		mediaType: "image/jpeg",
+		model: true,
 		matches: (b) => startsWith(b, [0xff, 0xd8, 0xff]),
 	},
 	{
 		extensions: [".gif"],
+		mediaType: "image/gif",
+		model: true,
 		matches: (b) => startsWith(b, [0x47, 0x49, 0x46, 0x38]),
 	},
 	{
 		extensions: [".webp"],
+		mediaType: "image/webp",
+		model: true,
 		matches: (b) =>
 			startsWith(b, [0x52, 0x49, 0x46, 0x46]) &&
 			String.fromCharCode(...b.subarray(8, 12)) === "WEBP",
 	},
 	{
 		extensions: [".svg"],
+		mediaType: "image/svg+xml",
+		model: false,
 		matches: (b) =>
 			/<svg[\s>]/u.test(new TextDecoder().decode(b.subarray(0, 4096))),
 	},
 ];
+
+/**
+ * What `bytes` are, when they are a picture a model reads as an image (PNG,
+ * JPEG, GIF or WebP), told by the bytes alone: its media type and the
+ * extension a copy is named with. Undefined: anything else.
+ */
+export function modelPictureKind(
+	bytes: Uint8Array,
+): { readonly mediaType: string; readonly extension: string } | undefined {
+	const kind = KINDS.find((one) => one.model && one.matches(bytes));
+	return kind === undefined
+		? undefined
+		: { mediaType: kind.mediaType, extension: kind.extensions[0]! };
+}
 
 function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
 	return prefix.every((byte, index) => bytes[index] === byte);
@@ -122,7 +152,7 @@ export function checkAttachments(files: readonly AttachmentFile[]): void {
 		);
 }
 
-function megabytes(bytes: number): string {
+export function megabytes(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 

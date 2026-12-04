@@ -204,17 +204,19 @@ export class ShellWindow {
 	 * The layer every DevHub modal is drawn on.
 	 *
 	 * It belongs to the window rather than to any page because it is a fact
-	 * about the window's child list: the last child paints on top, and that is
-	 * the whole of what makes a modal a modal here.
+	 * about the window's child list: a later child paints on top, and being
+	 * over every view of the content is the whole of what makes a modal a
+	 * modal here. Only the notices and the tooltip are over it.
 	 */
 	/**
 	 * The chrome children this window has beside its editor areas.
 	 *
 	 * All four are built here, at startup, and never destroyed. Ordering is
 	 * what `layout()` establishes and it is fixed: the Sidebar, every
-	 * editor area, the Agents, then `toasts`, then `picker` — a question about
-	 * something is above a notice about something, and both are above the
-	 * thing.
+	 * editor area, the Agents, then `picker`, then `toasts` — a question is
+	 * above the thing it is about, and a notice is above the question, so it
+	 * is never missed for a sheet being up (`docs/rendering-layers.md`, "One
+	 * stacking order").
 	 *
 	 * `sidebar` and `agents` are `ChromeView`s rather than layers: they are
 	 * always in the window and the only thing that moves is their rectangle
@@ -255,10 +257,11 @@ export class ShellWindow {
 	 */
 	private readonly sideViews = new Map<string, ChromeView>();
 	/**
-	 * One Editor page per Workspace whose エディタ tab has been shown
-	 * (`editor.html#<workspace id>`, `docs/editor.md`). Made and ended by
-	 * `syncEditorViews`; kept, hidden, like a right area's page, so its
-	 * buffers and windows are there when the tab comes back.
+	 * One Editor page per Workspace whose エディタ was shown most recently
+	 * (`editor.html#<workspace id>`, `docs/editor.md` "Pages kept"). Made and
+	 * ended by `syncEditorViews` as `main/shell/editorPages.ts` decides; kept,
+	 * hidden, while it lives, so its buffers and windows are there when the
+	 * tab comes back, and made again from hot exit once it was discarded.
 	 */
 	private readonly editorViews = new Map<string, ChromeView>();
 	private readonly editorPreload: string;

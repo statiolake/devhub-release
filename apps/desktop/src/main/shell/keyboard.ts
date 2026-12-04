@@ -57,7 +57,7 @@ import {
 	type BoundCommandId,
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
-import type { BuiltinSideTab } from "../../model/sideArea.js";
+import type { SideTab } from "../../model/sideArea.js";
 import { resolveChord, type ChordEffect } from "./chords.js";
 import {
 	defaultChordLayout,
@@ -113,25 +113,27 @@ export interface ChordHost {
 	 * Workspace's terminal and browser, starting the terminal the first time.
 	 */
 	toggleTerminal(agentId: string): void;
-	/** The right area's other tab, ブラウザ or ターミナル (`Cmd+Q Cmd+V`). */
-	switchSideTab(agentId: string): void;
-	/** Show the right area on `tab`, with the keyboard in it. Never hides. */
-	showSideTab(agentId: string, tab: BuiltinSideTab): void;
+	/**
+	 * The Workspace's other page of ブラウザ and ターミナル (`Cmd+Q Cmd+V`),
+	 * on screen where `routePage` says.
+	 */
+	switchSideTab(workspaceId: string): void;
+	/**
+	 * Show the Workspace's page on `tab`, with the keyboard in it, where
+	 * `routePage` says: beside its Agent, else in its own view. Never hides.
+	 */
+	showSideTab(workspaceId: string, tab: SideTab): void;
 	/**
 	 * `show_page:<owner/repo>` (decision 13): show that extension's page
-	 * beside the Agent, or hide it when it is the one on screen.
+	 * as one of the Workspace's, where `routePage` says.
 	 */
-	showPage(agentId: string, repository: string): void;
+	showPage(workspaceId: string, repository: string): void;
 	/** A full Agent's Workspace's terminal and back (`Cmd+Q Cmd+J`). */
 	toggleSideTerminal(agentId: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
 	browserTakeOver(workspaceId: string): void;
 	/** Agents' access to the browser, on or off. */
 	toggleBrowserAgents(workspaceId: string): void;
-	/** `Cmd+Q V` with no Agent in the Workspace: say why nothing opened. */
-	terminalNeedsAgent(workspaceId: string): void;
-	/** `Cmd+Q V` on the workbench alone: say the terminal is the Agent's. */
-	terminalNeedsAgentView(workspaceId: string): void;
 	/** Put the keyboard on the Sidebar's selected row — the way into the tree. */
 	focusSidebar(): void;
 	/** Show the Sidebar as its icon rail, or give it its width back. */
@@ -320,10 +322,10 @@ function perform(
 			host.toggleTerminal(effect.agentId);
 			return;
 		case "switch-side-tab":
-			host.switchSideTab(effect.agentId);
+			host.switchSideTab(effect.workspaceId);
 			return;
 		case "show-side-tab":
-			host.showSideTab(effect.agentId, effect.tab);
+			host.showSideTab(effect.workspaceId, effect.tab);
 			return;
 		case "side-terminal":
 			host.toggleSideTerminal(effect.agentId);
@@ -333,12 +335,6 @@ function perform(
 			return;
 		case "toggle-browser-agents":
 			host.toggleBrowserAgents(effect.workspaceId);
-			return;
-		case "terminal-needs-agent":
-			host.terminalNeedsAgent(effect.workspaceId);
-			return;
-		case "terminal-needs-agent-view":
-			host.terminalNeedsAgentView(effect.workspaceId);
 			return;
 		case "focus-sidebar":
 			host.focusSidebar();
@@ -492,10 +488,10 @@ export function runCommand(
 	const snapshot = host.snapshot();
 	if (!snapshot) return false;
 	if (isPageCommandId(commandId)) {
-		// Beside the Agent on screen, where レビュー's chord would go.
+		// The Workspace in view's, where レビュー's chord would go.
 		const effect = resolveChord("show_review", snapshot);
 		if (effect?.kind !== "show-side-tab") return false;
-		host.showPage(effect.agentId, pageCommandRepository(commandId));
+		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
 		return true;
 	}
 	const effect = resolveChord(commandId, snapshot);
@@ -629,17 +625,18 @@ export function setChordLayout(layout: ChordLayout): void {
 /**
  * Install once, for every web contents this process will ever own.
  *
- * `port` is the input source the chords switch (see `chordInputSource.ts`), and
- * `report` is the root surface its failure is said on.
+ * `port` is the input source the chords switch (see `chordInputSource.ts`) —
+ * none where there is no input source to switch (`chordInputSourcePort`) —
+ * and `report` is the root surface its failure is said on.
  */
 export function installKeyboard(
-	port: InputSourcePort,
+	port: InputSourcePort | undefined,
 	report: (failure: unknown) => void,
 	host: ChordHost,
 ): void {
 	if (installed) return;
 	installed = true;
-	inputSource = new ChordInputSource(port, report);
+	if (port !== undefined) inputSource = new ChordInputSource(port, report);
 	// Leaving DevHub ends a chord. See `KeyRouter.leave`.
 	electron.app.on("did-resign-active", () => {
 		router.leave();

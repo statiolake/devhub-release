@@ -29,7 +29,7 @@
  */
 
 import { ThemePreviewRow, type ThemesClient } from "./ThemePreviewRow";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { runtimeUnavailableMessage } from "../ipc/settings";
 import type {
   SettingsAgentProfileWire,
@@ -49,6 +49,7 @@ import {
   strokeKey,
   type ChordKey,
 } from "../model/chordKeys";
+import { displayKeys } from "../model/keyNotation";
 import {
   checkKeybindings,
   COMMANDS,
@@ -262,7 +263,9 @@ export function GeneralSection({
         />
         <Row
           label="Notice timeout"
-          help="A notice from DevHub itself hides into Notifications (Cmd+Q M) after this long, unless the pointer or keyboard is on it. 0 keeps it until it is dismissed or over. Default 8."
+          help={displayKeys(
+            "A notice from DevHub itself hides into Notifications (Cmd+Q M) after this long, unless the pointer or keyboard is on it. 0 keeps it until it is dismissed or over. Default 8.",
+          )}
         >
           <NumberField
             label="Notice timeout"
@@ -378,7 +381,9 @@ export function GeneralSection({
       <Group heading="Agents">
         <Row
           label="Show agents as"
-          help="How a new agent is shown when its profile does not say. Only Claude and Codex have a GUI; other agents open in a terminal either way. Command-Return in New Agent opens one the other way."
+          help={displayKeys(
+            "How a new agent is shown when its profile does not say. Only Claude and Codex have a GUI; other agents open in a terminal either way. Command-Return in New Agent opens one the other way.",
+          )}
         >
           <Popup
             label="Default agent presentation"
@@ -866,7 +871,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Events"
-          help="Which events reach the orchestrator, by type, comma-separated: task.needs_handling, human.*, timer.*, … ; !type takes one back out. Left empty, all of them."
+          help="Which events reach the orchestrator, by type, comma-separated: gate.check, human.*, timer.*, … ; !type takes one back out. Left empty, all of them."
         >
           <TextField
             label="Orchestrator events"
@@ -899,7 +904,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="Permissions"
-          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation answer, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work). They are not Claude permission rules: auto mode still judges each call. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
+          help="The devhub --tell operations the orchestrator may run without asking you each time, comma-separated (agent stop, escalation screen, task, …). DevHub says this permission in your place, first in every orchestrator session it starts (so Claude's auto mode does not refuse the charter's own work). They are not Claude permission rules: auto mode still judges each call. Irreversible ones (delete, force, push, merge, release, deploy, publish) are never granted. Left empty, the defaults."
         >
           <TextField
             label="Orchestrator permissions"
@@ -1812,7 +1817,9 @@ export function AgentsSection({
             </Row>
             <Row
               label="Show as"
-              help="How a new agent from this profile is shown. Default follows “Show agents as” in General. Command-Return in New Agent opens one the other way. Only Claude and Codex have a GUI."
+              help={displayKeys(
+                "How a new agent from this profile is shown. Default follows “Show agents as” in General. Command-Return in New Agent opens one the other way. Only Claude and Codex have a GUI.",
+              )}
             >
               <Popup
                 label="Agent presentation"
@@ -2768,7 +2775,7 @@ function KeyboardRow({
             // control makes easiest.
             setConflict(
               owner && owner.id !== command.id
-                ? `${describeChordKey(key)} currently does “${owner.label}”. It does this instead now.`
+                ? `${displayKeys(describeChordKey(key))} currently does “${owner.label}”. It does this instead now.`
                 : undefined,
             );
             setRecording(false);
@@ -2779,7 +2786,9 @@ function KeyboardRow({
             ? "Press a key…"
             : keys.length === 0
               ? "Unbound"
-              : keys.map(describeChordKey).join("  ·  ")}
+              : keys
+                  .map((key) => displayKeys(describeChordKey(key)))
+                  .join("  ·  ")}
         </button>
         <button
           type="button"
@@ -2793,7 +2802,7 @@ function KeyboardRow({
           type="button"
           className="mac-button"
           disabled={atDefault}
-          title={`Default: ${defaults.map(describeChordKey).join(", ")}`}
+          title={`Default: ${defaults.map((key) => displayKeys(describeChordKey(key))).join(", ")}`}
           onClick={onReset}
         >
           Reset
@@ -3051,7 +3060,7 @@ export function EditorSection({
     <Form reset={<ResetLink what="editor settings" onReset={onReset} />}>
       <Group
         heading="Language servers"
-        note="Programs the Editor starts for a language, as [editor.language_servers.<name>] in settings.toml. A change takes effect at the next host start."
+        note="Programs the Editor starts for a language, as [editor.language_servers.<name>] in settings.toml. What they are told (VS Code's settings) is in editor-settings.toml beside it. A change takes effect at the next host start."
       >
         {servers.length === 0 ? (
           <Row label="None">
@@ -3067,10 +3076,33 @@ export function EditorSection({
               help={`Languages: ${server.languages.join(", ")}.${
                 server.rootMarkers.length === 0
                   ? ""
-                  : ` Root: nearest ${server.rootMarkers.join(", ")}.`
+                  : ` Root: nearest ${server.rootMarkers.join(", ")}${
+                      server.rootRequired ? ", required" : ""
+                    }.`
+              }${
+                server.disable.length === 0
+                  ? ""
+                  : ` Off: ${server.disable.join(", ")}.`
               }`}
             >
-              <code>{server.command.join(" ")}</code>
+              <code className="sf-command">
+                {server.command.map((token, at) => (
+                  <Fragment key={`${String(at)} ${token}`}>
+                    {at === 0 ? null : " "}
+                    <span className="sf-command-token" title={token}>
+                      {token}
+                    </span>
+                  </Fragment>
+                ))}
+              </code>
+              {server.package === undefined ? null : (
+                <span className="mac-caption">
+                  {server.command.length === 0 ? "" : " "}
+                  {`from mason-registry: ${server.package}${
+                    server.version === undefined ? "" : ` ${server.version}`
+                  }`}
+                </span>
+              )}
             </Row>
           ))
         )}

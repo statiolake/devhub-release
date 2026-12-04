@@ -17,6 +17,7 @@
  * list as folders or as paths, `X` forgets every mark (asked first).
  */
 
+import { displayKeys } from "../../model/keyNotation";
 import {
   useCallback,
   useEffect,
@@ -33,6 +34,7 @@ import type {
   ReviewWire,
 } from "../../ipc/contract";
 import {
+  middleSplit,
   rangeLabel,
   rangeOf,
   reviewEntries,
@@ -462,8 +464,11 @@ function ReviewView({
           ) : (
             <>
               <div className="review-file-head">
-                <span className="review-path">{path}</span>
-                {file !== undefined && !file.changed ? (
+                <MiddleName name={path} mono />
+                {/* Without a base nothing says whether it changed. */}
+                {review.error !== undefined ? (
+                  <span className="review-note">差分の基準なし</span>
+                ) : file !== undefined && !file.changed ? (
                   <span className="review-note">変更なし</span>
                 ) : null}
                 {current?.viewed === "changed" ? (
@@ -863,6 +868,27 @@ const VIEWED_WORD = {
   some: "一部確認済み",
 } as const;
 
+/** A name shortened in its middle where it does not fit (`middleSplit`); whole in a tooltip, the row's in the list. */
+function MiddleName({
+  name,
+  mono = false,
+}: {
+  readonly name: string;
+  readonly mono?: boolean;
+}) {
+  const { head, tail } = middleSplit(name);
+  return (
+    <span
+      className="review-name"
+      data-mono={mono || undefined}
+      title={mono ? name : undefined}
+    >
+      <span className="review-name-head">{head}</span>
+      <span className="review-name-tail">{tail}</span>
+    </span>
+  );
+}
+
 function FileList({
   review,
   entries,
@@ -952,7 +978,7 @@ function FileList({
               >
                 <Check state={state} />
               </span>
-              <span className="review-files-name">{entry.label}/</span>
+              <MiddleName name={`${entry.label}/`} />
             </div>
           );
         }
@@ -986,7 +1012,7 @@ function FileList({
             <span className="review-status" data-status={file.status}>
               {STATUS_WORD[file.status]}
             </span>
-            <span className="review-files-name">{entry.label}</span>
+            <MiddleName name={entry.label} />
             {file.added === undefined ? null : (
               <span className="review-counts">
                 <span data-kind="+">+{file.added}</span>{" "}
@@ -1161,10 +1187,10 @@ function ComposerBox({
         aria-label={question ? "質問" : "コメント"}
         placeholder={
           question
-            ? "この範囲について聞きたいこと (Cmd+Enter で送る)"
+            ? displayKeys("この範囲について聞きたいこと (Cmd+Enter で送る)")
             : mode === "review"
-              ? "コメント (Cmd+Enter でレビューに追加)"
-              : "コメント (Cmd+Enter で送る)"
+              ? displayKeys("コメント (Cmd+Enter でレビューに追加)")
+              : displayKeys("コメント (Cmd+Enter で送る)")
         }
         onChange={(event) => change(event.target.value)}
         onKeyDown={(event) => {
@@ -1201,7 +1227,11 @@ function ComposerBox({
               className="review-button"
               data-primary={mode === "single" ? "" : undefined}
               disabled={empty || noAgent}
-              title={mode === "single" ? "Cmd+Enter" : "Cmd+Shift+Enter"}
+              title={
+                mode === "single"
+                  ? displayKeys("Cmd+Enter")
+                  : displayKeys("Cmd+Shift+Enter")
+              }
               onClick={() => send(true)}
             >
               単発で送る
@@ -1211,7 +1241,11 @@ function ComposerBox({
               className="review-button"
               data-primary={mode === "review" ? "" : undefined}
               disabled={empty}
-              title={mode === "review" ? "Cmd+Enter" : "Cmd+Shift+Enter"}
+              title={
+                mode === "review"
+                  ? displayKeys("Cmd+Enter")
+                  : displayKeys("Cmd+Shift+Enter")
+              }
               onClick={() => send(false)}
             >
               レビューに追加
@@ -1262,7 +1296,7 @@ function SubmitBox({
         autoFocus
         value={summary}
         aria-label="全体のコメント"
-        placeholder="全体のコメント (任意。Cmd+Enter で送る)"
+        placeholder={displayKeys("全体のコメント (任意。Cmd+Enter で送る)")}
         onChange={(event) => change(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") {

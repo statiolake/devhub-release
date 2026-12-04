@@ -273,7 +273,7 @@ export function TrustReviewSheet({
                   role="checkbox"
                   aria-checked={on}
                   aria-disabled={cover === undefined ? undefined : true}
-                  aria-label={`${lines.kind} ${lines.path} on ${machineLabel(lines.machine)}`}
+                  aria-label={`${lines.kind} ${lines.path} on ${machineLabel(lines.machine, review.hostname)}`}
                   tabIndex={index === current ? 0 : -1}
                   className={`trust-review-row${cover === undefined ? "" : " is-covered"}`}
                   onFocus={(event) => {
@@ -317,7 +317,7 @@ export function TrustReviewSheet({
                       <span className="trust-review-path">{lines.path}</span>
                     </span>
                     <span className="trust-review-fact mac-caption">
-                      {machineLabel(lines.machine)} · for{" "}
+                      {machineLabel(lines.machine, review.hostname)} · for{" "}
                       {entry.requesters.join(", ")}
                     </span>
                     {lines.facts.map((fact, position) => (
@@ -378,10 +378,18 @@ export function TrustReviewSheet({
         </div>
 
         <footer className="picker-footer">
-          <p className="picker-note mac-caption" role="status">
-            {chosen.length === 0
-              ? "Nothing is checked. An Agent starts only once its repository or folder is trusted."
-              : `${String(chosen.length)} of ${String(entries.length)} checked. An Agent whose repository or folder is not checked does not start; an unchecked server is left out where its CLI allows.`}
+          {/* Every wording stacked in one cell, the one not said hidden: the
+              note is as tall as its tallest at any width, so checking a box
+              never moves the buttons under the pointer. */}
+          <p className="picker-note mac-caption trust-review-note">
+            <span role="status">
+              {trustNote(chosen.length, entries.length)}
+            </span>
+            {[0, entries.length].map((count) => (
+              <span key={count} className="trust-review-note-room" aria-hidden>
+                {trustNote(count, entries.length)}
+              </span>
+            ))}
           </p>
           <div className="picker-actions">
             <button type="button" className="mac-button" onClick={onCancel}>
@@ -401,4 +409,11 @@ export function TrustReviewSheet({
     </div>,
     document.body,
   );
+}
+
+/** What the footer says of the boxes checked. */
+function trustNote(checked: number, of: number): string {
+  return checked === 0
+    ? "Nothing is checked. An Agent starts only once its repository or folder is trusted."
+    : `${String(checked)} of ${String(of)} checked. An Agent whose repository or folder is not checked does not start; an unchecked server is left out where its CLI allows.`;
 }

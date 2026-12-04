@@ -43,6 +43,7 @@ import {
   type WorkspaceLocation,
 } from "./domain.js";
 import type { AppErrorWire } from "../ipc/appShell.js";
+import type { StartModel } from "./agentModel.js";
 import {
   agentRefusal,
   domainRefusal,
@@ -130,8 +131,8 @@ export type Effect =
        * way the profile's CLI is told, after `extraArgs`.
        */
       readonly resume: string | undefined;
-      /** The model over the profile's own, if the launch chose one (`agentModel.ts`). */
-      readonly model?: string;
+      /** The model over the profile's own, if the start names one (`agentModel.ts`). */
+      readonly model?: StartModel;
     }
   | {
       readonly kind: "generate_confirmation_id";
@@ -151,6 +152,13 @@ export type Effect =
       readonly profile: AgentProfile;
       /** Already resolved against the profile. See `launchPresentation`. */
       readonly agentPresentation: AgentPresentation;
+      /**
+       * What the Agent will be called once it is in the model: the name its
+       * start gave, else the label DevHub will give it
+       * (`AppModel.launchLabel`). The launch asks the person's trust before
+       * the Agent is added, so this is the one name it can be asked for by.
+       */
+      readonly name: string;
     }
   | {
       readonly kind: "inspect_workspace";
@@ -475,6 +483,7 @@ export class AppCoordinator {
       profile: AgentProfile;
       presentation: SurfacePresentation;
       agentPresentation: AgentPresentation;
+      name: string | undefined;
     }
   >();
   /**
@@ -493,6 +502,7 @@ export class AppCoordinator {
       profile: AgentProfile;
       presentation: SurfacePresentation;
       agentPresentation: AgentPresentation;
+      name: string | undefined;
     }
   >();
   /** The presentations an agent-creation request asked for, until it lands. */
@@ -516,6 +526,8 @@ export class AppCoordinator {
     {
       presentation: SurfacePresentation;
       agentPresentation: AgentPresentation | undefined;
+      /** The name it is started with (`create_agent`'s `name`). */
+      name: string | undefined;
     }
   >();
   /** Closes that are still asking their questions. See `CloseRequest`. */
@@ -792,6 +804,7 @@ export class AppCoordinator {
           intent.resume,
           id,
           intent.model,
+          intent.name,
         );
       case "continue_agent":
         // Refused before anything is asked: a question about a continue that
@@ -1107,7 +1120,8 @@ export class AppCoordinator {
     agentPresentation: AgentPresentation | undefined,
     resume: string | undefined,
     id: OperationId,
-    model?: string,
+    model?: StartModel,
+    name?: string,
   ): IntentOutcome {
     const workspace = this.model.workspace(workspaceId);
     if (!workspace) {
@@ -1124,6 +1138,7 @@ export class AppCoordinator {
     this.requestedPresentations.set(token.operationId, {
       presentation,
       agentPresentation,
+      name,
     });
     this.emitEffect({
       kind: "resolve_agent_profile",
@@ -1740,6 +1755,7 @@ export class AppCoordinator {
       profile,
       presentation: requested?.presentation ?? "full",
       agentPresentation,
+      name: requested?.name,
     });
     this.emitEffect({
       kind: "generate_agent_id",
@@ -1825,6 +1841,7 @@ export class AppCoordinator {
       profile: resolved.profile,
       presentation: resolved.presentation,
       agentPresentation: resolved.agentPresentation,
+      name: resolved.name,
     });
     const launchToken = this.startOperation(
       "launch_agent",
@@ -1838,6 +1855,8 @@ export class AppCoordinator {
       agentId,
       profile: resolved.profile,
       agentPresentation: resolved.agentPresentation,
+      name:
+        resolved.name ?? this.model.launchLabel(workspaceId, resolved.profile),
     });
     return {
       kind: "deferred",
@@ -1895,6 +1914,7 @@ export class AppCoordinator {
         expected.agentPresentation,
         presentation,
         focus,
+        expected.name,
       );
     } catch (raw) {
       const error = refusal(raw);
@@ -2530,6 +2550,31 @@ export class AppCoordinator {
   /** Whether an operation with this identity is still in flight. */
   hasPending(id: OperationId): boolean {
     return this.pending.has(id);
+  }
+
+  /** Whether operation `id` is launching an Agent now (`launch_agent`). */
+  isLaunching(id: OperationId): boolean {
+    return this.pending.get(id)?.kind === "launch_agent";
+  }
+
+  /**
+   * The Agents being launched now, not yet in the model: where, from which
+   * profile, and the name their start gave (none: DevHub's label).
+   */
+  launches(): readonly {
+    readonly workspaceId: WorkspaceId;
+    readonly agentId: AgentId;
+    readonly profileId: AgentProfileId;
+    readonly name: string | undefined;
+  }[] {
+    return [...this.launchProfiles.entries()]
+      .filter(([id]) => this.isLaunching(id))
+      .map(([, launch]) => ({
+        workspaceId: launch.workspaceId,
+        agentId: launch.agentId,
+        profileId: launch.profile.id,
+        name: launch.name,
+      }));
   }
 
   /**

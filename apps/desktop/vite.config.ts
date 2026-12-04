@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -78,13 +78,70 @@ function testFiles(): {
     }
   };
   for (const root of ["src", "test"]) walk(join(DESKTOP, root));
-  const waiting = node.filter((file) => WAITING.includes(file));
+  // `scripts/test-local.sh --changed`: only the files a change reaches
+  // (`scripts/related-tests.mjs`), one per line.
+  const only = process.env.DEVHUB_VITEST_ONLY;
+  if (only) {
+    const wanted = new Set(readFileSync(only, "utf8").split("\n"));
+    for (const group of [node, mocked, page]) {
+      group.splice(0, group.length, ...group.filter((f) => wanted.has(f)));
+    }
+  }
+  // The computing files are shared out together, the waiting ones apart:
+  // `scripts/test-local.sh` runs each kind in processes of its own.
+  const computing = new Set(
+    share([...node, ...mocked, ...page].filter((f) => !WAITING.includes(f))),
+  );
+  const waiting = new Set(share(node.filter((f) => WAITING.includes(f))));
   return {
-    node: node.filter((file) => !WAITING.includes(file)),
-    mocked,
-    page,
-    waiting,
+    node: node.filter((file) => computing.has(file)),
+    mocked: mocked.filter((file) => computing.has(file)),
+    page: page.filter((file) => computing.has(file)),
+    waiting: node.filter((file) => waiting.has(file)),
   };
+}
+
+/**
+ * This run's share of `files`, when `DEVHUB_VITEST_SHARD` is `<i>/<n>`
+ * (`scripts/test-local.sh` starts n vitest processes side by side, each one
+ * running its share with the projects' own one-worker layout). The shares are
+ * balanced by how long each file took last time (`DEVHUB_VITEST_TIMINGS`, a
+ * JSON object of file → milliseconds); a file with no timing counts as the
+ * median. Every process computes the same split from the same inputs, so each
+ * file runs in exactly one of them.
+ */
+function share(files: readonly string[]): string[] {
+  const spec = process.env.DEVHUB_VITEST_SHARD;
+  if (!spec) return [...files];
+  const match = /^(\d+)\/(\d+)$/u.exec(spec);
+  if (!match) throw new Error(`DEVHUB_VITEST_SHARD=${spec}: expected <i>/<n>`);
+  const index = Number(match[1]);
+  const count = Number(match[2]);
+  if (count < 1 || index < 1 || index > count) {
+    throw new Error(`DEVHUB_VITEST_SHARD=${spec}: expected 1 <= i <= n`);
+  }
+  let timings: Record<string, number> = {};
+  const path = process.env.DEVHUB_VITEST_TIMINGS;
+  if (path && existsSync(path)) {
+    timings = JSON.parse(readFileSync(path, "utf8")) as Record<string, number>;
+  }
+  const known = Object.values(timings).sort((a, b) => a - b);
+  const median = known.length ? known[Math.floor(known.length / 2)]! : 1;
+  const cost = (file: string) => timings[file] ?? median;
+  // Longest first, each to the share with the least so far.
+  const loads = Array.from({ length: count }, () => 0);
+  const mine: string[] = [];
+  for (const file of [...files].sort(
+    (a, b) => cost(b) - cost(a) || a.localeCompare(b),
+  )) {
+    let least = 0;
+    for (let at = 1; at < count; at += 1) {
+      if (loads[at]! < loads[least]!) least = at;
+    }
+    loads[least] = loads[least]! + cost(file);
+    if (least === index - 1) mine.push(file);
+  }
+  return mine;
 }
 
 /** One worker for a whole project; `isolate` is whether modules start afresh per file. */
@@ -153,6 +210,8 @@ export default defineConfig({
           new URL("./token-manager.html", import.meta.url),
         ),
         editor: fileURLToPath(new URL("./editor.html", import.meta.url)),
+        // The phone's page, served by `main/web/webServer.ts`.
+        web: fileURLToPath(new URL("./web.html", import.meta.url)),
       },
     },
   },

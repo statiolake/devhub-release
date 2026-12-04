@@ -7,7 +7,13 @@
  * accepted settings after.
  */
 
-import { writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	realpathSync,
+	renameSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AppErrorWire } from "../../ipc/appShell.js";
@@ -21,7 +27,7 @@ import {
 import { DEFAULT_PROFILE, profileLocations } from "../../model/profile.js";
 import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import { failureText, NamedFailure } from "../../model/wire.js";
-import { RunningSettings } from "./runningSettings.js";
+import { RunningSettings, settingsPaths } from "./runningSettings.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 const GOOD = `${VERSION}\n[appearance]\nterminal_font_size = 15\n`;
@@ -182,5 +188,65 @@ describe("settings the Settings window writes", () => {
 		await expect(settings.check()).rejects.toThrow("a subscriber's own bug");
 		expect(accepted).toHaveLength(1);
 		expect(settings.config.appearance.terminalFontSize).toBe(17);
+	});
+});
+
+describe("an edit made outside the app", () => {
+	/** Until `accepted` has `count` entries, or fail after a while. */
+	async function until(
+		accepted: readonly unknown[],
+		count: number,
+	): Promise<void> {
+		for (let waited = 0; accepted.length < count; waited += 20) {
+			if (waited > 5_000)
+				throw new Error(`heard ${String(accepted.length)} of ${String(count)}`);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	}
+
+	it("is heard from the folder, saved in place or renamed over the file", async () => {
+		write(GOOD);
+		const settings = await opened();
+		const { accepted } = heard(settings);
+		const stop = settings.watch();
+		try {
+			write(GOOD.replace("15", "16"));
+			await until(accepted, 1);
+			expect(settings.config.appearance.terminalFontSize).toBe(16);
+			// An editor's save: a new file renamed over the old one.
+			writeFileSync(`${file}.tmp`, GOOD.replace("15", "17"), "utf8");
+			renameSync(`${file}.tmp`, file);
+			await until(accepted, 2);
+			expect(settings.config.appearance.terminalFontSize).toBe(17);
+			expect(accepted.map(({ from }) => from)).toEqual(["file", "file"]);
+		} finally {
+			stop();
+		}
+	});
+
+	it("is heard at a link's target, in a folder of its own", async () => {
+		const dotfiles = join(directory, "dotfiles");
+		mkdirSync(dotfiles);
+		const target = join(dotfiles, "devhub.toml");
+		writeFileSync(target, GOOD, "utf8");
+		symlinkSync(target, file);
+		expect(settingsPaths(file)).toEqual([file, realpathSync(target)]);
+		const settings = await opened();
+		const { accepted } = heard(settings);
+		const stop = settings.watch();
+		try {
+			writeFileSync(`${target}.tmp`, GOOD.replace("15", "19"), "utf8");
+			renameSync(`${target}.tmp`, target);
+			await until(accepted, 1);
+			expect(settings.config.appearance.terminalFontSize).toBe(19);
+		} finally {
+			stop();
+		}
+	});
+
+	it("is a file not there yet, watched at its folder", () => {
+		expect(settingsPaths(join(directory, "none.toml"))).toEqual([
+			join(directory, "none.toml"),
+		]);
 	});
 });

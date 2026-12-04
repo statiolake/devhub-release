@@ -292,6 +292,8 @@ describe("[orchestrator] settings", () => {
     ).toBeUndefined();
     expect(deliveryPurpose(["human.answered"])).toBeUndefined();
     expect(deliveryPurpose(["timer.review_plan"])).toBeUndefined();
+    // Screening is a leader turn: the leader's own model.
+    expect(deliveryPurpose(["custom.escalation_screening"])).toBeUndefined();
   });
 
   it("refuses [orchestrator] profile on load, naming the keys that replaced it", () => {
@@ -367,7 +369,7 @@ describe("[orchestrator] settings", () => {
     ] as const)
       expect(() => interpretConfig({ orchestrator: at })).toThrow(
         new RegExp(
-          `unknown_key at orchestrator\\.(github\\.)?${key}: replaced by Project workflows: .*work = "${work}".*From the lane lists`,
+          `unknown_key at orchestrator\\.(github\\.)?${key}: replaced by Project workflows: .*work = "${work}".*Workflows`,
           "u",
         ),
       );
@@ -403,7 +405,7 @@ describe("[orchestrator] settings", () => {
   it("reads events, [orchestrator.github] and [[orchestrator.timers]]", () => {
     const config = interpretConfig({
       orchestrator: {
-        events: ["human.*", "!human.new_request", "task.needs_handling"],
+        events: ["human.*", "!human.new_request", "gate.check"],
         github: { projects: ["my-org/7"], interval: "2m" },
         timers: [{ name: "tick", interval: "5m" }],
       },
@@ -411,7 +413,7 @@ describe("[orchestrator] settings", () => {
     expect(config.orchestrator.events).toEqual([
       "human.*",
       "!human.new_request",
-      "task.needs_handling",
+      "gate.check",
     ]);
     expect(config.orchestrator.github).toEqual({
       projects: ["my-org/7"],
@@ -423,7 +425,7 @@ describe("[orchestrator] settings", () => {
     expect(orchestratorProblem(config.orchestrator)).toBeUndefined();
     // And writes them back as tables.
     expect(configDocument(config)["orchestrator"]).toMatchObject({
-      events: ["human.*", "!human.new_request", "task.needs_handling"],
+      events: ["human.*", "!human.new_request", "gate.check"],
       github: { projects: ["my-org/7"], interval: "2m" },
       timers: [{ name: "tick", interval: "5m" }],
     });
@@ -472,7 +474,7 @@ describe("[orchestrator] settings", () => {
           "plan.unplaced",
           "plan.scope_conflict",
           "!escalation.stale",
-          "task.needs_handling",
+          "gate.check",
           "escalation.withdrawn",
           "!task.idle",
           "init",
@@ -489,7 +491,7 @@ describe("[orchestrator] settings", () => {
     };
     const read = interpretConfig(document).orchestrator;
     expect(read).not.toHaveProperty("usage_thresholds");
-    expect(read.events).toEqual(["*", "task.needs_handling"]);
+    expect(read.events).toEqual(["*", "gate.check"]);
     expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
       "orchestrator.usage_thresholds",
       'orchestrator.events "!usage.threshold"',
@@ -570,12 +572,7 @@ describe("[orchestrator] settings", () => {
     };
     const read = interpretConfig(document).orchestrator;
     // The family agent.* has a member again (agent.untasked): kept.
-    expect(read.events).toEqual([
-      "*",
-      "task.needs_handling",
-      "agent.*",
-      "gate.check",
-    ]);
+    expect(read.events).toEqual(["*", "agent.*", "gate.check"]);
     expect(read).not.toHaveProperty("needs_action_reminder");
     expect(read).not.toHaveProperty("review_interval");
     expect(retiredKeysIn(document).map((one) => one.key)).toEqual([
@@ -585,6 +582,7 @@ describe("[orchestrator] settings", () => {
       'orchestrator.events "escalation_withdrawn"',
       'orchestrator.events "!task.integration"',
       'orchestrator.events "!triage"',
+      'orchestrator.events "task.needs_handling"',
     ]);
   });
 
@@ -674,32 +672,81 @@ describe("[orchestrator] settings", () => {
 
 describe("GitHub polling's health", () => {
   it("is the mode, unless an active one failed or is short of rate limit", () => {
+    const now = Date.parse("2026-12-01T10:00:00Z");
+    const apis = (remaining: number) => ({
+      rest: { rates: [] },
+      graphql: {
+        lastOkAt: now,
+        rates: [
+          {
+            resource: "graphql",
+            limit: 5000,
+            remaining,
+            used: 5000 - remaining,
+            resetAt: now + 3_600_000,
+            readAt: now,
+          },
+        ],
+      },
+    });
     expect(githubHealth({ state: "idle" })).toEqual({ health: "idle" });
     expect(githubHealth({ state: "suspended", problem: "x" })).toEqual({
       health: "suspended",
     });
-    expect(
-      githubHealth({
-        state: "active",
-        rateLimit: { remaining: 4000, limit: 5000 },
-      }),
-    ).toEqual({ health: "active" });
+    expect(githubHealth({ state: "active", apis: apis(4000) }, now)).toEqual({
+      health: "active",
+    });
     expect(githubHealth({ state: "active", problem: "HTTP 502" })).toEqual({
       health: "backing_off",
       why: "HTTP 502",
     });
+    expect(githubHealth({ state: "active", apis: apis(50) }, now)).toEqual({
+      health: "backing_off",
+      why: "rate limit low (50 left)",
+    });
+    expect(githubHealth({ state: "active", apis: apis(1000) }, now).why).toBe(
+      "rate limit at 20%: polling slower",
+    );
+    // A low reading whose window is over is not believed.
     expect(
-      githubHealth({
-        state: "active",
-        rateLimit: { remaining: 50, limit: 5000 },
-      }),
-    ).toEqual({ health: "backing_off", why: "rate limit low (50 left)" });
+      githubHealth({ state: "active", apis: apis(50) }, now + 3_600_000),
+    ).toEqual({ health: "active" });
+  });
+
+  it("backs off while an API's last requests failed for a rate limit, whatever the headers said", () => {
+    const now = Date.parse("2026-12-01T10:00:00Z");
     expect(
-      githubHealth({
-        state: "active",
-        rateLimit: { remaining: 1000, limit: 5000 },
-      }).why,
-    ).toBe("rate limit at 20%: polling slower");
+      githubHealth(
+        {
+          state: "active",
+          apis: {
+            graphql: { rates: [] },
+            rest: {
+              lastOkAt: now - 10_000,
+              lastFailure: {
+                at: now - 1_000,
+                reason: "GitHub answered 429: Too Many Requests.",
+                rateLimited: true,
+              },
+              rates: [
+                {
+                  resource: "core",
+                  limit: 5000,
+                  remaining: 4999,
+                  used: 1,
+                  resetAt: now + 60_000,
+                  readAt: now - 10_000,
+                },
+              ],
+            },
+          },
+        },
+        now,
+      ),
+    ).toEqual({
+      health: "backing_off",
+      why: "REST rate limit: GitHub answered 429: Too Many Requests.",
+    });
   });
 
   it("links a board to its page", () => {

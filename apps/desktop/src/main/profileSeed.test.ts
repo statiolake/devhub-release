@@ -36,6 +36,18 @@ describe("a new profile's first settings", () => {
 		).toBe('[runtimes]\nshell = "/bin/zsh"\n');
 	});
 
+	it("copies editor-settings.toml with them when there is one", () => {
+		writeProduction("[editor]\n");
+		writeFileSync(
+			join(production().configDirectory, "editor-settings.toml"),
+			'"gopls.staticcheck" = true\n',
+		);
+		seedProfileSettings(dev(), production());
+		expect(
+			readFileSync(join(dev().configDirectory, "editor-settings.toml"), "utf8"),
+		).toBe('"gopls.staticcheck" = true\n');
+	});
+
 	/** A copy, so that the two profiles can drift — which is the point of one. */
 	it("copies rather than links, so a later edit reaches one profile only", () => {
 		const source = writeProduction("first\n");

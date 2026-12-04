@@ -6,7 +6,7 @@
  *
  * Text is one line per CLI:
  *
- *     claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 (2 min ago)
+ *     claude: 5-hour 16% resets 19:20, 7-day 39% resets 11-08 10:00 · read 14:02 by an Agent (2 min ago)
  *     codex: no plan limits · read 14:01 (3 min ago)
  *
  * Claude's line also carries the plan's extra usage this month, from its
@@ -46,8 +46,10 @@ export interface UsageCliJson {
 	 */
 	readonly plan: "limits" | "no_plan_limits" | null;
 	readonly windows: readonly UsageWindowJson[];
-	/** When DevHub's own reader last read the account (ISO 8601). */
+	/** When the limits were last read (ISO 8601): by DevHub's reader, or a live GUI Agent's report. */
 	readonly lastReadAt: string | null;
+	/** What read them then: `reader` or `agent`; null: nothing yet. */
+	readonly lastReadBy: "reader" | "agent" | null;
 	/** Since the newest of `lastReadAt` and the windows' `seenAt`. */
 	readonly ageSeconds: number | null;
 	/** The reader's latest attempt, when that gave nothing: when, and why. */
@@ -107,7 +109,7 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 		clis: report.clis.map((one) => {
 			const windows = one.windows ?? [];
 			const newest = Math.max(
-				one.reader?.readAt ?? -Infinity,
+				one.read?.at ?? -Infinity,
 				...windows.map((window) => window.seenAt ?? -Infinity),
 			);
 			return {
@@ -127,14 +129,15 @@ export function usageJson(report: UsageReport, now: number): UsageJson {
 					seenAt: iso(window.seenAt),
 					ageSeconds: age(window.seenAt, now),
 				})),
-				lastReadAt: iso(one.reader?.readAt),
+				lastReadAt: iso(one.read?.at),
+				lastReadBy: one.read?.by ?? null,
 				ageSeconds: Number.isFinite(newest) ? age(newest, now) : null,
 				problem:
-					one.reader?.problem === undefined
+					one.problem === undefined
 						? null
 						: {
-								at: new Date(one.reader.problem.at).toISOString(),
-								text: one.reader.problem.text,
+								at: new Date(one.problem.at).toISOString(),
+								text: one.problem.text,
 							},
 				note: one.note ?? null,
 				extraUsage:
@@ -193,18 +196,20 @@ export function usageText(report: UsageReport, now: number): string {
 					: one.note === "cli_not_found"
 						? "not read: its command is not on this Mac"
 						: "not known yet";
-		const readAt = one.reader?.readAt;
+		const read = one.read;
 		const parts = [
 			`${one.cli}: ${what}`,
 			...(one.extraUsage === undefined ? [] : [extraText(one.extraUsage)]),
-			...(readAt === undefined
+			...(read === undefined
 				? one.note === "cli_not_found"
 					? []
 					: ["never read"]
-				: [`read ${clockAt(readAt, now)} (${ago(readAt, now)})`]),
-			...(one.reader?.problem === undefined
+				: [
+						`read ${clockAt(read.at, now)}${read.by === "agent" ? " by an Agent" : ""} (${ago(read.at, now)})`,
+					]),
+			...(one.problem === undefined
 				? []
-				: [`last attempt: ${excerpt(one.reader.problem.text, 160)}`]),
+				: [`last attempt: ${excerpt(one.problem.text, 160)}`]),
 		];
 		return parts.join(" · ");
 	});

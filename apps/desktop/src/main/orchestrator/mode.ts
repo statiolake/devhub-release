@@ -1,6 +1,6 @@
 /**
  * The Orchestrator's mode: **full**, **saving** or **off**
- * (`docs/orchestrator.md`, "Modes: full, saving, off").
+ * (`docs/orchestrator.md`, "Modes").
  *
  * The orchestrator is sent **events** — one-off facts: the person's acts,
  * `devhub.init`, a timer, `custom.*` — once each, and **states** — conditions that
@@ -77,7 +77,7 @@ export const LAUNCH_MODE: OrchestratorMode = "off";
 /**
  * While off, how often the items the open tasks link are read (and nothing
  * else of GitHub): often enough that a closed Issue or a merged pull request
- * reaches the orchestrator (`task.obsolete`) within the half hour, rarely
+ * is seen (the completion evaluator closes its task) within the half hour, rarely
  * enough to cost nothing — one request (`MAX_LINKED_ITEMS` a request) every
  * 20 minutes, about a hundredth of what full polls.
  */
@@ -93,7 +93,7 @@ export const OFF_LINKED_INTERVAL_MS = 20 * 60_000;
 export const SAVING_FORK_CAP = 2;
 
 /**
- * How a line goes (`docs/orchestrator.md`, "Modes: full, saving, off"):
+ * How a line goes (`docs/orchestrator.md`, "Modes"):
  *
  * - `by_person` — an event: the person's own act in the window (their
  *   answer, their request, an agent they handed over or took back). Sent
@@ -108,16 +108,9 @@ export const SAVING_FORK_CAP = 2;
  *   saving alike; held while off;
  * - `state` — a state (`STATE_TYPES`): at once, as a delivery of its own,
  *   on its onset or a real change of it, never re-sent (`gate.check` keeps its slots);
- *   held while off;
- * - `both` — a state whose onset carries its causes (`BOTH_TYPES`):
- *   `task.needs_handling`.
+ *   held while off.
  */
-export type DeliveryClass =
-	| "by_person"
-	| "on_time"
-	| "event"
-	| "state"
-	| "both";
+export type DeliveryClass = "by_person" | "on_time" | "event" | "state";
 
 /**
  * Every kind of line the dispatcher handles, finer than the event's type
@@ -127,28 +120,27 @@ export type DeliveryKind =
 	| "devhub.init"
 	| "human.answered"
 	| "human.new_request"
-	| "human.instruction"
 	| "human.manage_agent"
 	| "human.unmanage_agent"
 	| "timer.elapsed"
 	| "custom.*"
 	| "timer.review_plan"
+	| "task.notice"
 	| StateType;
 
 /** The classification, explicitly, for every kind: the doc's table is this. */
 export const DELIVERY_CLASSES: Readonly<Record<DeliveryKind, DeliveryClass>> = {
 	"human.answered": "by_person",
 	"human.new_request": "by_person",
-	"human.instruction": "by_person",
 	"human.manage_agent": "by_person",
 	"human.unmanage_agent": "by_person",
 	"timer.elapsed": "on_time",
 	"devhub.init": "event",
 	"custom.*": "event",
 	"timer.review_plan": "event",
+	"task.notice": "event",
 	"gate.check": "state",
 	"agent.untasked": "state",
-	"task.needs_handling": "both",
 };
 
 /** A line's kind. */
@@ -158,13 +150,12 @@ export function deliveryKindOf(event: OrchestratorEvent): DeliveryKind {
 		case "devhub.init":
 		case "human.answered":
 		case "human.new_request":
-		case "human.instruction":
 		case "human.manage_agent":
 		case "human.unmanage_agent":
-		case "task.needs_handling":
 		case "gate.check":
 		case "agent.untasked":
 		case "timer.review_plan":
+		case "task.notice":
 			return event.type;
 		default:
 			return "custom.*";

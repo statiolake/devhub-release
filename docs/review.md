@@ -16,8 +16,23 @@ no review-relay server: the Agent is told, it does not have to look.
   Revisions written before are offered again, and 履歴から消す forgets one.
   The right side is always the work tree, the files the Agent edits, so a
   range `X..Y` is refused rather than drawn as something it is not.
-  Untracked files are listed too. When the base cannot be found (no
-  `origin/HEAD`), git's sentence is shown and nothing is pretended.
+  Untracked files are listed too.
+  ブランチ's base is where DevHub starts a branch (`git.ts` `baseRef`):
+  `origin/HEAD`; in a repository with no `origin`, the branch checked out
+  in its main worktree (in that worktree itself, the merge base is `HEAD`,
+  so ブランチ shows what 未コミット does); and before the first commit
+  (a fresh `git init`), ブランチ and 未コミット both start from the empty
+  tree, every file added (the toolbar says コミットなし). A repository whose
+  `origin` has never been told its HEAD is not guessed at: git's sentence
+  is shown (`git remote set-head origin --auto` sets it), as is every
+  failure — its words, never its wire — and the file open in the tab says
+  差分の基準なし rather than 変更なし, nothing pretended.
+- **The list beside the file**, or above it when the tab is narrower than
+  640px (the side area's own width, about 460px): there a column of names
+  would leave neither the names nor the lines room. A name that does not
+  fit is shortened in its middle (`middleSplit`): its folders give way, the
+  file's own name stays. Buttons and labels are one line each; a row of
+  them that does not fit wraps as a whole.
 - **As folders or as paths** (ツリーで表示 / 一覧で表示, `t`): a folder with
   only one folder in it is one row (`src/main`). Each file has its status
   (追加, 変更, 削除, 名前変更 with the old path on hover, コピー, 種別変更).
@@ -71,7 +86,7 @@ The diff is read again whenever the tab is shown, as the files change
 A file link in an Agent's conversation, and a `devhub:file` link followed
 beside one of the Workspace's Agents, open in this tab at that line, not
 in the Editor. **エディタで開く** (`e`) takes the line on to the
-Workspace's Editor: the エディタ tab beside the same Agent, at that line
+Workspace's Editor: the エディタ tab where the レビュー tab is (beside the same Agent, or in the Workspace's own view), at that line
 (`docs/editor.md`, "Opening a file from outside"). A link to a file outside
 the Agent's Workspace, and `devhub <file>` from a terminal, open in the
 Editor too.

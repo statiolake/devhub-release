@@ -30,7 +30,7 @@ const delegation = (text: string) =>
 
 describe("the charter's start line", () => {
 	it("passes every flag issue assign requires, --action included", () => {
-		const line = /issue assign <URL> --task T [^(]*/u.exec(
+		const line = /issue assign <[^>]*> --task T [^(]*/u.exec(
 			ORCHESTRATOR_CHARTER,
 		)?.[0];
 		expect(line).toContain("--action issue_assignment");
@@ -41,8 +41,14 @@ describe("the charter's start line", () => {
 });
 
 describe("the charter, by role", () => {
-	it("has two roles: the leader (router and forks), and the gate checker", () => {
+	it("has two roles: the leader (router and forks, screening included) and the gate checker", () => {
 		expect(CHARTER_ROLES).toEqual(["fork", "gate"]);
+		const leader = charterFor("fork");
+		// Screening is a leader turn: no screener's charter.
+		expect(leader).toContain("**メンバーのトランスクリプトは読めない**");
+		expect(leader).toContain("escalation screen N <判定>");
+		// The decoy is listed with the right verdicts, and named as wrong.
+		expect(leader).toContain("release --incomplete: (誤り。");
 		const text = charterFor("fork");
 		expect(text).toContain("## 4. リーダーと fork");
 		expect(text).toContain("## ゲートの確認 ([gate.check])");
@@ -79,10 +85,7 @@ describe("the charter, by role", () => {
 					"ほかのタスクやエスカレーションも片付ける・進めるなら、それにも手を打つ",
 				),
 			).toBe(true);
-			expect(
-				has(role, "開いているエスカレーションも同じ基準で代わりに答える"),
-			).toBe(true);
-			expect(has(role, "escalation answer N")).toBe(true);
+			expect(has(role, "escalation screen N answer")).toBe(true);
 			expect(has(role, "マスターの代わりに答えない")).toBe(false);
 			expect(has(role, "はっきり決める")).toBe(false);
 			expect(has(role, "件をまたいだ手")).toBe(false);
@@ -98,13 +101,13 @@ describe("the charter, by role", () => {
 				"中継だけは無価値",
 				"取り消せることはすべて自分で決めて先に実行し",
 				"**エスカレーションはメンバーが上げる**",
-				"**情報が足りず判断できない** → escalation return",
-				"**自分で調べない**",
-				"**マスターの判断が必要で、本文だけで判断できる**",
+				"**メンバーのエスカレーションはあなたの番 (審査) に届く**",
+				"あなたが答えるのは審査の escalation screen N answer だけ",
 				"他人への連絡や本番反映",
-				"レビューを「完了」と受け入れること",
-				"DevHub が起票したルールのもの (5) は、状況を解消してから答えて閉じる",
+				"**番を終えても条件が続いていれば、もう一度だけ届き",
 				"既定の選択肢「リトライ」",
+				"**DevHub の通知 ([通知] %T …)**: ルールが見つけた、あなたが動くべきこと。エスカレーションではない",
+				"**1 時間たったとき (種類を問わない)**",
 				"decisions search <語> (マスターの答え・訂正・指示",
 				"ほかの開いている件にも同じ番で当てはめる",
 			])
@@ -148,11 +151,11 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
-				"DevHub への要望:",
+				"escalation new --kind devhub_bug",
 				"decisions search",
 				"1 タスク 1 エスカレーション",
 				"回答なしに決して先へ進めない",
-				"質問が開いている間は",
+				"escalation reraise N",
 				"task gate wait G --note",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({
@@ -165,9 +168,9 @@ describe("the charter, by role", () => {
 			const text = charterFor(role);
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
-				"DevHub が起票するエスカレーション",
-				"前回の処理で何も起動・キューイングされなかった",
-				"DevHub は対応できる担当に直接",
+				"DevHub が上げるエスカレーション (マスターのボード)",
+				"DevHub が start_member の通知で担当を頼む",
+				"stalled (一度促したのに担当が何も変えず止まった)",
 			])
 				expect({ role, rule, found: text.includes(rule) }).toEqual({
 					role,
@@ -175,6 +178,22 @@ describe("the charter, by role", () => {
 					found: true,
 				});
 		}
+	});
+
+	it("gives the leader its own route to the person, and says an answer's supplement comes with its option", () => {
+		const text = charterFor("fork");
+		for (const words of [
+			"**あなた自身がマスターに上げる**",
+			"devhub --tell escalation new --kind proceed|blocked_by_mechanism --task T",
+			"本文にはメンバーの報告",
+			"なぜマスターのものかを書く",
+			"--replaces N で置き換える",
+			"選択肢「すすめてよい」 補足「…」",
+		])
+			expect({ words, found: text.includes(words) }).toEqual({
+				words,
+				found: true,
+			});
 	});
 
 	it("appends the role's charter to the system prompt", () => {
@@ -193,7 +212,7 @@ describe("the charter, by role", () => {
 			"agent new --task T --purpose review_light|review_deep",
 			"**調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**",
 			"メンバー は終わったことを返答で言い、リーダーはそれを見る",
-			"**完了報告 (escalation new --review) はそのメンバーが上げる**",
+			"メンバーが証拠 (実行結果・テストや CI の結果・スクリーンショット) つきで escalation new --kind proceed --step <工程> を上げ",
 			'Issue のワークフロー工程が待ち (work = "waiting") の間は作業しない',
 			"カードを合うレーンに動かす",
 		])

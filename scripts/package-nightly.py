@@ -3,10 +3,12 @@
 
 A source run (apps/desktop/scripts/dev.sh) and the packaged app run the same
 thing: npm's Electron at the version apps/desktop/package.json pins, loading
-`apps/desktop` — `out/main/main.js`, the module tree tsgo emitted, and the
-pages Vite built. Packaging copies that tree into the bundle as it is; nothing
-is bundled again and nothing is archived, so there is one layout to reason
-about and Node's own resolver finds every dependency in every process.
+`apps/desktop` — `out/bundle/main.js` (the Node-side processes as bundles,
+apps/desktop/scripts/build-main-bundles.mjs, beside the module tree tsgo
+emitted) and the pages Vite built. Packaging copies that output into the bundle
+as it is; nothing is bundled again and nothing is archived, so there is one
+layout to reason about and Node's own resolver finds every dependency in every
+process.
 
     DevHub.app/Contents/
       MacOS/DevHub                  npm's Electron, renamed
@@ -22,7 +24,7 @@ about and Node's own resolver finds every dependency in every process.
                                     the app downloads when voice input is
                                     turned on
       Resources/app/                what Electron loads (`APP_ROOT`)
-        package.json                "main": "out/main/main.js"
+        package.json                "main": "out/bundle/main.js"
         product.json                apps/desktop/product.json + version, commit
         out/  dist/                 apps/desktop's build, minus its tests
         node_modules/               what `out/` imports, resolved by Node from
@@ -36,7 +38,7 @@ about and Node's own resolver finds every dependency in every process.
 `out/vt/ghostty-vt.wasm` (libghostty-vt, the control-mode terminal's engine),
 `out/native/` (DevHub's helpers), `out/bash/` (the bash Claude Agents run
 in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
-DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs), `out/extensions/` (the pinned bundled extensions)
+DevHub runs) and `out/host-tools/` (every Linux host's tools, as tarballs)
 travel inside `out/`. `build:binaries`
 (`apps/desktop/scripts/fetch-binaries.mjs`) puts the bash, ripgrep, tmux and
 host tools there, from the pinned tools release and ripgrep's own.
@@ -117,7 +119,8 @@ def check_inputs() -> None:
 	otherwise read, and fail on, as if it were live code.
 	"""
 	for required in (
-		DESKTOP_DIR / "out" / "main" / "main.js",
+		DESKTOP_DIR / "out" / "bundle" / "main.js",
+		DESKTOP_DIR / "out" / "bundle" / "main" / "main.js",
 		DESKTOP_DIR / "out" / "preload" / "shell.js",
 		DESKTOP_DIR / "out" / "vt" / "ghostty-vt.wasm",
 		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
@@ -127,7 +130,6 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "extension-host" / "host.js",
 		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
 		DESKTOP_DIR / "out" / "host-tools" / "manifest.json",
-		DESKTOP_DIR / "out" / "extensions" / "manifest.json",
 		DESKTOP_DIR / "dist" / "shell" / "index.html",
 	):
 		if not required.exists():
@@ -282,7 +284,15 @@ NODE_BUILTINS = set(
 def ignore_tests(directory: str, names: list[str]) -> set[str]:
 	"""Everything a running app never reads: tests, and nested installs."""
 	drop = {n for n in names if n.endswith((".test.js", ".test.d.ts", ".suite.js", ".suite.d.ts", ".map"))}
-	drop |= {n for n in names if n in ("test", "tests", "test-terminal", "node_modules", ".git")}
+	# The bundles' source maps are what keeps a packaged app's stacks readable
+	# (apps/desktop/scripts/build-main-bundles.mjs).
+	if Path(directory).parent.name == "bundle" and Path(directory).parent.parent.name == "out":
+		drop = {n for n in drop if not n.endswith(".js.map")}
+	drop |= {n for n in names if n in ("test", "tests", "node_modules", ".git")}
+	# What the Electron suites compile for themselves (out/test-terminal,
+	# out/test-browser, ...), left beside a build they did not empty.
+	if Path(directory).name == "out":
+		drop |= {n for n in names if n.startswith("test-")}
 	return drop
 
 
@@ -522,12 +532,6 @@ def main() -> int:
 		fail(
 			f"out/host-tools holds a local tools build ({manifest['localTools']}), not the pinned release\n"
 			"       rebuild without DEVHUB_TOOLS_DIR: pnpm run build:packages"
-		)
-	bundled = json.loads((DESKTOP_DIR / "out" / "extensions" / "manifest.json").read_text())
-	if "localReview" in bundled:
-		fail(
-			f"out/extensions holds a local Review build ({bundled['localReview']}), not the pinned release\n"
-			"       rebuild without --review: pnpm run build:extensions"
 		)
 	version = devhub_version()
 	print(f"    DevHub {version}")

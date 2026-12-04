@@ -38,6 +38,7 @@ import type {
   Diagnostic,
   Feature,
   Hover,
+  InlineCompletions,
   Pending,
   RequestAt,
   RequestFeature,
@@ -59,6 +60,7 @@ import {
   type LspFeature,
   type LspTriggers,
   type LspInfo,
+  type LspInlineEvent,
   type LspMessage,
   type LspProgress,
   type LspServerInfo,
@@ -99,6 +101,23 @@ export interface HostDocSource {
   getValue(): string;
   getEOL(): "\n" | "\r\n";
   onDidChangeContent(listener: (change: ContentChange) => void): Disposable;
+}
+
+/**
+ * A buffer's text as its file is, for the hosts: its lines each ended, the
+ * last one too, as `:w` writes them ('fixeol'; `files.ts` `writtenText`). A
+ * server reads a file, and one that checks the final line end (W292, eslint's
+ * `eol-last`) is told the truth. Its changes are the buffer's, which never
+ * reach past its last line, so the final line end stays where it is; an
+ * edit a server makes through it is the buffer's end (`core/buffer.ts`
+ * `fromDocument`).
+ */
+export function asFileText(source: HostDocSource): HostDocSource {
+  return {
+    getValue: () => source.getValue() + source.getEOL(),
+    getEOL: () => source.getEOL(),
+    onDidChangeContent: (listener) => source.onDidChangeContent(listener),
+  };
 }
 
 /** A buffer the hosts may be sent. */
@@ -152,11 +171,12 @@ export interface PageServerPorts {
 /**
  * How the answers of several servers are one: `concat`, every server's in
  * order; `hover`, the texts one after another; `completion`, every item,
- * incomplete if any is; `first`, only the first server is asked (two
+ * incomplete if any is; `inline`, every ghost text item, each naming its
+ * server (CP1); `first`, only the first server is asked (two
  * formatters, two renames or two outlines are not one).
  */
 export const MERGE: Readonly<
-  Record<RequestFeature, "concat" | "hover" | "completion" | "first">
+  Record<RequestFeature, "concat" | "hover" | "completion" | "inline" | "first">
 > = {
   definition: "concat",
   declaration: "concat",
@@ -167,6 +187,7 @@ export const MERGE: Readonly<
   executeCommand: "first",
   hover: "hover",
   completion: "completion",
+  inlineCompletion: "inline",
   signatureHelp: "first",
   rename: "first",
   prepareRename: "first",
@@ -174,6 +195,7 @@ export const MERGE: Readonly<
   formatting: "first",
   documentSymbol: "first",
   semanticTokens: "first",
+  semanticTokensRange: "first",
 };
 
 /** Between two hovers' texts. */
@@ -223,6 +245,8 @@ export interface ServerStatus {
   readonly message?: string;
   /** Its work in progress, the newest: `indexing 40%`. */
   readonly progress?: string;
+  /** What its part says of it (`languages.setStatus`, CP2): `Not signed in`. */
+  readonly status?: LspServerInfo["status"];
   /** `the UI host`, `the machine+toolchain host`. */
   readonly host: string;
 }
@@ -232,7 +256,11 @@ export interface HostsStatus {
   readonly servers?: {
     readonly label: string;
     readonly detail: string;
-    readonly failed: boolean;
+    /**
+     * Drawn in the warning role when a server failed or its part warns,
+     * in the error role when its part says an error.
+     */
+    readonly tone?: "warning" | "error";
   };
   readonly hosts?: { readonly label: string; readonly detail: string };
 }
@@ -436,6 +464,27 @@ export class PageHosts {
     return [...all];
   }
 
+  /**
+   * An inline completion item of `server`'s was shown or partly accepted
+   * (CP1): to the host that runs `server` for `doc` (`lsp/inline`), whose
+   * parts may tell the server. One no host serves now is dropped: the
+   * host went with its items.
+   */
+  inlineEvent(
+    doc: number,
+    server: string,
+    event: Omit<LspInlineEvent, "doc" | "server">,
+  ): void {
+    const provider = this.#providers(doc, "inlineCompletion").find(
+      (one) => one.server === server,
+    );
+    provider?.connection.rpc.notify("lsp/inline", {
+      doc: provider.id,
+      server,
+      ...event,
+    });
+  }
+
   /** Every server's diagnostics of `doc`, sorted by where they start. */
   diagnostics(doc: number): readonly Diagnostic[] {
     const all: Diagnostic[] = [];
@@ -552,6 +601,13 @@ export class PageHosts {
                 server: providers[i].server,
               })) as unknown as JsonValue,
             );
+          else if (feature === "inlineCompletion")
+            // So does each ghost text item: its command and its events.
+            answers.push({
+              items: (result.value as unknown as InlineCompletions).items.map(
+                (one) => ({ ...one, server: providers[i].server }),
+              ),
+            } as unknown as JsonValue);
           else answers.push(result.value);
         });
         if (answers.length === 0) throw failure;
@@ -590,6 +646,7 @@ export class PageHosts {
           state: server.state,
           ...(server.message === undefined ? {} : { message: server.message }),
           ...(work === undefined ? {} : { progress: progressText(work) }),
+          ...(server.status === undefined ? {} : { status: server.status }),
           host: describePeer(
             connection.ui
               ? { kind: "ui" }
@@ -616,22 +673,14 @@ export class PageHosts {
         ? {}
         : {
             servers: {
-              label: servers
-                .map((one) =>
-                  one.state !== "running"
-                    ? `${one.name}: ${one.state}`
-                    : one.progress === undefined
-                      ? one.name
-                      : `${one.name}: ${one.progress}`,
-                )
-                .join(", "),
+              label: servers.map(serverLabel).join(", "),
               detail: servers
                 .map(
                   (one) =>
-                    `${one.name} (${one.state}, in ${one.host})${one.message === undefined ? "" : `: ${one.message}`}`,
+                    `${one.name} (${one.state}, in ${one.host})${one.message === undefined ? "" : `: ${one.message}`}${one.status === undefined ? "" : `\n  ${one.status.text}${one.status.detail === undefined ? "" : `: ${one.status.detail}`}`}`,
                 )
                 .join("\n"),
-              failed: servers.some((one) => one.state === "failed"),
+              ...serversTone(servers),
             },
           }),
       ...(lost.length === 0
@@ -870,6 +919,12 @@ function merge(
         ...(hovers[0].range === undefined ? {} : { range: hovers[0].range }),
       } satisfies Hover;
     }
+    case "inline":
+      return {
+        items: (answers as unknown as InlineCompletions[]).flatMap(
+          (one) => one.items,
+        ),
+      } satisfies InlineCompletions;
     case "completion": {
       const lists = answers as unknown as Completion[];
       return {
@@ -878,6 +933,32 @@ function merge(
       } satisfies Completion;
     }
   }
+}
+
+/**
+ * One server in the language item: its state when it is not running, else
+ * its work in progress, else its part's word on it, else its name alone.
+ */
+function serverLabel(one: ServerStatus): string {
+  if (one.state !== "running") return `${one.name}: ${one.state}`;
+  if (one.progress !== undefined) return `${one.name}: ${one.progress}`;
+  if (one.status !== undefined) return `${one.name}: ${one.status.text}`;
+  return one.name;
+}
+
+/** The language item's colour: the error's for a part's error, the warning's for a failure or a part's warning. */
+function serversTone(servers: readonly ServerStatus[]): {
+  readonly tone?: "warning" | "error";
+} {
+  if (servers.some((one) => one.status?.tone === "error"))
+    return { tone: "error" };
+  if (
+    servers.some(
+      (one) => one.state === "failed" || one.status?.tone === "warning",
+    )
+  )
+    return { tone: "warning" };
+  return {};
 }
 
 /** `$/progress` as the status item says it: `Indexing: 12/40 40%`. */

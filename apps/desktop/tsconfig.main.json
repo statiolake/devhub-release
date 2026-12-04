@@ -1,7 +1,8 @@
 {
-  // The main process: nodenext ESM, run by Electron as it is emitted (it is
-  // not bundled; the packaged app carries the same tree, see
-  // scripts/package-nightly.py). Parameter decorators and
+  // The main process: nodenext ESM. Electron runs the bundles
+  // scripts/build-main-bundles.mjs makes from these sources (`out/bundle/`);
+  // the tree emitted here ships beside them, for the scripts started by path
+  // and the files the code finds beside itself (scripts/package-nightly.py). Parameter decorators and
   // `useDefineForClassFields: false` are what the code was written against
   // while it lived inside VS Code's DI container; nothing of VS Code is in the
   // program any more (docs/without-vscode.md).

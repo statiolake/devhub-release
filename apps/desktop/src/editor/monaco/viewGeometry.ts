@@ -177,13 +177,16 @@ export class ViewGeometry implements View {
     const lineHeight = this.editor.getOption(
       monaco.editor.EditorOption.lineHeight,
     );
-    const height = this.editor.getLayoutInfo().height;
+    // Whole rows only: a window whose height is not a multiple of the row
+    // would otherwise be scrolled to a fraction of one, and its first line
+    // drawn half-clipped under the title. The remainder is left blank below.
+    const rows = this.windowRows();
     const scroll =
       at === "top"
         ? top
         : at === "center"
-          ? top - (height - lineHeight) / 2
-          : top + lineHeight - height;
+          ? top - Math.floor((rows - 1) / 2) * lineHeight
+          : top + lineHeight - rows * lineHeight;
     return Math.max(0, scroll);
   }
 

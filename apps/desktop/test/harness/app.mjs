@@ -4,7 +4,8 @@
 // Like scripts/smoke_packaged_app.py's source run, every location a live
 // DevHub owns moves: HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and TMUX_TMPDIR into
 // the run's directory, and the profile names the tmux socket
-// (`devhub-harness`) and the data directories.
+// (`devhub-harness`) and the data directories. The environment is an
+// allowlist (see `PASSED`): host secrets never reach the app.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import net from "node:net";
@@ -22,23 +23,31 @@ const watchGroup = join(
   dirname(fileURLToPath(import.meta.url)),
   "watch-group.sh",
 );
-const cliBinary = () => {
+export const cliBinary = () => {
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   const os = process.platform === "darwin" ? "darwin" : "linux";
   return join(appDir, "out", "cli", `${os}-${arch}`, "devhub");
 };
 
-function environment(paths) {
-  const env = { ...process.env };
-  // Nothing of the session the harness runs in leaks into the app: not an
-  // enclosing tmux, nor an agent's own variables.
-  for (const name of Object.keys(env)) {
-    if (/^(CLAUDE|ANTHROPIC|TMUX|GIT_EDITOR|NVIM|VIM)/.test(name))
-      delete env[name];
-  }
-  if (env.NODE_OPTIONS) {
-    env.NODE_OPTIONS = env.NODE_OPTIONS.replace(/--use-openssl-ca/g, "").trim();
-    if (!env.NODE_OPTIONS) delete env.NODE_OPTIONS;
+// The app's environment is an allowlist, not a copy of the host's: a token or
+// cloud credential in the session that runs the harness (GH_TOKEN,
+// GITHUB_TOKEN, AWS_*, ...) must not reach the app, its terminals or an Agent
+// CLI it starts. Only what the app needs to run passes: the search path, the
+// locale, a display, and the proxy and CA settings of the network it is on.
+// A caller that wants anything else names it, in `startApp`'s `env`.
+const PASSED = [
+  /^(PATH|TERM|USER|LOGNAME|TMPDIR)$/,
+  /^(LANG|LC_[A-Z]+)$/,
+  /^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY)$/,
+  /^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)$/i,
+  /^(NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/,
+];
+
+export function environment(paths, source = process.env) {
+  const env = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value !== undefined && PASSED.some((pattern) => pattern.test(name)))
+      env[name] = value;
   }
   Object.assign(env, {
     HOME: paths.home,

@@ -1,6 +1,6 @@
 /**
  * The one-time conversion of the orchestrator's files from before tasks
- * (`docs/orchestrator.md`, "Tasks: where they came from"): the escalations
+ * (described in `docs/orchestrator.md` before its rewrite): the escalations
  * (threads with lanes), the work records and the person's
  * requests become tasks and escalations (`model/tasks.ts`).
  *
@@ -50,13 +50,17 @@ import {
   type Satisfier,
 } from "./gateConditions.js";
 import type { Gate, NodeRef, PlanEdge } from "./plan.js";
+import { withOneIssuePerTask } from "./oneIssuePerTask.js";
 
 /**
  * A task as version 1 kept it: a stored status, and a 待機 one's wait —
  * its note, a time to look again, what woke it (`--until`, any of) and the
  * condition met.
  */
-export type V1Task = Omit<Task, "rev" | "premiseRev"> & {
+export type V1Task = Omit<Task, "rev" | "premiseRev" | "issue" | "pulls"> & {
+  /** Its links the old way: converted by `withOneIssuePerTask`. */
+  readonly links: readonly string[];
+  readonly linkLabels?: Readonly<Record<string, string>>;
   readonly status: "waiting" | "in_progress";
   readonly waitNote?: string;
   readonly checkAt?: number;
@@ -103,7 +107,7 @@ function itemRef(url: string): string | undefined {
 function safeLinks(
   links: readonly unknown[],
   labels: unknown,
-): Pick<Task, "links" | "linkLabels"> {
+): Pick<V1Task, "links" | "linkLabels"> {
   const kept: string[] = [];
   for (const one of links)
     if (typeof one === "string")
@@ -301,6 +305,9 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
         },
         ...linked,
         createdAt: one.at,
+        // The orchestrator asked them, before members raised reports.
+        origin: "leader" as const,
+        kind: "proceed" as const,
         ...(reply !== undefined && reply.markdown.trim() !== ""
           ? {
               answer: {
@@ -328,6 +335,8 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
       },
       ...linked,
       createdAt,
+      origin: "leader" as const,
+      kind: "proceed" as const,
       ...(answer !== undefined && answer.markdown.trim() !== ""
         ? {
             answer: {
@@ -514,7 +523,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
 }
 
 /**
- * Version 1 to 2 (`docs/orchestrator.md`, "The plan: from 待機"): the
+ * Version 1 to 2 (the plan's first version): the
  * stored status is dropped — status is derived from the plan — and each
  * open 待機 task's wait becomes nodes before it:
  *
@@ -536,7 +545,7 @@ export function migrateOldFiles(old: OldFiles, now: number): TasksFile {
  */
 export function migrateTasksV1(
   value: unknown,
-  _now: number,
+  now: number,
 ): {
   readonly file: TasksFile;
   readonly gates: number;
@@ -544,6 +553,8 @@ export function migrateTasksV1(
 } {
   if (!isRecord(value))
     return { file: tasksFromJson(value), gates: 0, edges: 0 };
+  const converted = (raw: Record<string, unknown>): TasksFile =>
+    withOneIssuePerTask(raw, tasksFromJson(raw), now).file;
   const raw = list(value["tasks"]).filter(isRecord);
   const ids = new Set(
     raw.flatMap((one) =>
@@ -634,7 +645,7 @@ export function migrateTasksV1(
     return { ...rest, rev: 1 };
   });
   return {
-    file: tasksFromJson({
+    file: converted({
       ...value,
       version: 2,
       tasks,

@@ -103,7 +103,7 @@ describe("the trust question", () => {
     for (const row of rows()) expect(row).not.toBeChecked();
     const [repo, mcp] = rows();
     expect(repo).toHaveAccessibleName(
-      "Repository /Users/me/work/app on This Mac",
+      "Repository /Users/me/work/app on This computer",
     );
     expect(repo).toHaveTextContent("Git directory: /Users/me/work/app/.git");
     expect(repo).toHaveTextContent("Starting in /Users/me/work/app-review");
@@ -149,6 +149,25 @@ describe("the trust question", () => {
     expect(repo).not.toBeChecked();
     fireEvent.keyDown(repo!, { key: "Enter" });
     expect(onTrust).toHaveBeenCalledWith([{ key: SERVER }]);
+  });
+
+  it("keeps the footer's note one height whichever wording it says, so the buttons stay put", () => {
+    render(
+      <TrustReviewSheet review={review} onTrust={vi.fn()} onCancel={vi.fn()} />,
+    );
+    const status = screen.getByRole("status");
+    const note = status.parentElement!;
+    // Every wording is laid in the note's one cell, the unsaid ones hidden.
+    const room = () =>
+      [...note.querySelectorAll("[aria-hidden]")].map((one) => one.textContent);
+    const before = room();
+    expect(before).toHaveLength(2);
+    expect(status).toHaveTextContent(/^Nothing is checked/u);
+    expect(before).toContain(status.textContent);
+    fireEvent.keyDown(rows()[0]!, { key: " " });
+    expect(status).toHaveTextContent(/^1 of 2 checked/u);
+    expect(room()).toEqual(before);
+    expect(note).toHaveClass("trust-review-note");
   });
 
   it("trusts everything under a folder above, and shows which row that covers", () => {

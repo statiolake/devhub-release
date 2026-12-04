@@ -11,6 +11,7 @@
  * coming back to a question that has already been answered.
  */
 
+import { displayKeys } from "../../model/keyNotation";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -322,7 +323,7 @@ describe("assigning an Issue", () => {
       "Start a new session, or go on with one of this folder's earlier ones.",
     );
     expect(dialog).toHaveTextContent(
-      "The agent starts in this folder. ⌥↩ opens it beside the editor; ⌘↩ opens it as the other of TUI and GUI.",
+      `The agent starts in this folder. ${displayKeys("⌥↩")} opens it beside the editor; ${displayKeys("⌘↩")} opens it as the other of TUI and GUI.`,
     );
   });
 

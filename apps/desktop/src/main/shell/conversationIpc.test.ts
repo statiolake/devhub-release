@@ -33,7 +33,7 @@ function harness(defer?: (send: () => void) => void) {
 		string,
 		(event: { sender: unknown }, ...args: unknown[]) => unknown
 	>();
-	const ipcMain = {
+	const pageIpc = {
 		handle: (
 			channel: string,
 			handler: (event: { sender: unknown }, ...args: unknown[]) => unknown,
@@ -52,7 +52,7 @@ function harness(defer?: (send: () => void) => void) {
 	} as unknown as GuiConversations;
 	const unused = () => Promise.reject(new Error("not in this test"));
 	const options: ConversationIpcOptions = {
-		ipcMain,
+		pageIpc,
 		...(defer === undefined ? {} : { defer }),
 		conversations,
 		drafts: {
@@ -74,7 +74,6 @@ function harness(defer?: (send: () => void) => void) {
 			throw new Error("not in this test");
 		},
 		setCliDefault: unused,
-		fail: (error) => error as Error,
 	};
 	registerConversationIpc(options);
 	const invoke = (channel: string, ...args: unknown[]) =>

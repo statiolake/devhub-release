@@ -125,6 +125,50 @@ export interface Lines {
   getLineContent(lineNumber: number): string;
 }
 
+/** Lines and the line end they are ended by. */
+export interface DocumentLines extends Lines {
+  getEOL(): "\n" | "\r\n";
+}
+
+/**
+ * An edit a host made to a buffer as its file is — the lines each ended,
+ * the last one too (`page/hosts.ts` `asFileText`) — in the buffer's own
+ * coordinates. The buffer holds the lines, not the final line end ('eol'),
+ * so the position after it, the first column of the line past the last, is
+ * the buffer's end, and a text put there ends with the line end the buffer
+ * stands for: that one is dropped. An edit inserted after the final line
+ * end starts with one instead (a line added after the last). Any other edit
+ * is itself.
+ */
+export function fromDocument(lines: DocumentLines, edit: TextEdit): TextEdit {
+  const last = lines.getLineCount();
+  const past = (line: number, column: number) =>
+    line === last + 1 && column === 1;
+  const { range, text } = edit;
+  if (!past(range.endLineNumber, range.endColumn)) return edit;
+  const eol = lines.getEOL();
+  const end = lines.getLineContent(last).length + 1;
+  const ended = text.endsWith(eol)
+    ? text.slice(0, -eol.length)
+    : text.endsWith("\n")
+      ? text.slice(0, -1)
+      : text;
+  if (past(range.startLineNumber, range.startColumn))
+    return {
+      range: {
+        startLineNumber: last,
+        startColumn: end,
+        endLineNumber: last,
+        endColumn: end,
+      },
+      text: text === "" ? "" : eol + ended,
+    };
+  return {
+    range: { ...range, endLineNumber: last, endColumn: end },
+    text: ended,
+  };
+}
+
 /** Why `p` is not a position of `lines`, or `undefined` when it is one. */
 export function invalidPos(lines: Lines, p: Pos): string | undefined {
   const { lineNumber, column } = p;

@@ -95,7 +95,7 @@ import {
   DictationTentative,
   useFieldDictation,
 } from "./FieldDictation";
-import { SendIcon, StopIcon } from "./icons";
+import { PictureIcon, SendIcon, StopIcon } from "./icons";
 import { pressFocusesField } from "./fieldClick";
 import { SEND_KEY, useMessageKeys } from "./messageKeys";
 import { canSendNow as takesHeldMessage } from "./QueuedMessages";
@@ -180,8 +180,11 @@ export async function readImages(
   );
 }
 
-/** Thumbnails of attached images, each with its own Remove. */
-function Attachments({
+/**
+ * Thumbnails of attached images, each with its own Remove (the
+ * Orchestrator's composers draw theirs with it too).
+ */
+export function Attachments({
   images,
   remove,
 }: {
@@ -531,6 +534,7 @@ export function Composer({
     }, reportFailure);
   };
 
+  const pictureInputRef = useRef<HTMLInputElement>(null);
   const attach = (files: readonly File[]) => {
     if (files.length === 0 || refusal !== undefined) return;
     void readImages(files).then(
@@ -709,6 +713,31 @@ export function Composer({
                 cycleLanguage={cycleLanguage}
               />
             ) : null}
+            {/* Pictures from the device's own library or camera: a phone
+                pastes and drops none (`docs/web-ui.md`), so the phone's page
+                shows this; the window attaches by paste and drop. */}
+            <button
+              type="button"
+              className="conversation-attach-picture"
+              aria-label="Attach pictures"
+              title="Attach pictures"
+              disabled={refusal !== undefined}
+              onClick={() => pictureInputRef.current?.click()}
+            >
+              <PictureIcon />
+            </button>
+            <input
+              ref={pictureInputRef}
+              type="file"
+              hidden
+              multiple
+              accept={SENDABLE_IMAGE_TYPES.join(",")}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                event.target.value = "";
+                attach(files);
+              }}
+            />
             {running ? (
               <button
                 type="button"

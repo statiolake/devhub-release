@@ -31,6 +31,7 @@ import type {
 	QuickPickRequestWire,
 	EditorStartWire,
 	EditorThemeWire,
+	EditorViewWire,
 	OpenTerminalOutcomeWire,
 	ShellOutcomeWire,
 	ShellRequestWire,
@@ -100,6 +101,15 @@ export interface EditorHostPorts {
 	 * Rejects, in the error's own words, when it cannot (no container).
 	 */
 	openContainerTerminal(workspaceId: string): Promise<void>;
+	/**
+	 * A web page a server asked the Editor of `workspaceId` to show: the one
+	 * link opener's (`AppController.openLink`), as a link clicked there.
+	 */
+	openLink(
+		url: string,
+		workspaceId: string,
+		sender: Electron.WebContents,
+	): Promise<void>;
 }
 
 /** The theme DevHub publishes, as the `Theme` the role builders take. */
@@ -141,8 +151,14 @@ export class EditorHost {
 	private readonly hotExit: EditorHotExit;
 	/** Each Workspace's session key, as its page started: a closed Workspace is no longer in the model. */
 	private readonly keys = new Map<string, string>();
-	/** The pages asked to flush (`flushPages`), by their web contents' id. */
-	private readonly flushing = new Map<number, () => void>();
+	/** The pages asked to flush (`flushPages`, `retire`), by their web contents' id: who waits. */
+	private readonly flushing = new Map<number, (() => void)[]>();
+	/** Pages flushed to be discarded (`retire`): their going is not their Workspace's. */
+	private readonly retired = new Set<number>();
+	/** Each window's view as a page last flushed, by its web contents' id. */
+	private readonly flushedViews = new Map<number, readonly EditorViewWire[]>();
+	/** Each window's view as a discarded page went, by session key, for the page made again. */
+	private readonly views = new Map<string, readonly EditorViewWire[]>();
 	/** Quitting (`flushPages`): nothing is dropped any more. */
 	private quitting = false;
 
@@ -178,6 +194,8 @@ export class EditorHost {
 			const session = this.sessions.get(key);
 			const hotExit = this.hotExit.get(key);
 			const tree = this.sessions.tree(key);
+			const views = this.views.get(key);
+			this.views.delete(key);
 			return {
 				root: workspace.root,
 				home: await workspace.runtime.home(),
@@ -186,6 +204,7 @@ export class EditorHost {
 				...(session === undefined ? {} : { session }),
 				...(hotExit.length === 0 ? {} : { hotExit }),
 				...(tree === undefined ? {} : { tree }),
+				...(views === undefined ? {} : { views }),
 			};
 		});
 		handle(CHANNELS.getEditorTheme, () => this.themeWire() ?? null);
@@ -272,6 +291,13 @@ export class EditorHost {
 				}
 			},
 		);
+		handle(CHANNELS.openEditorLink, async (event, url: unknown) => {
+			if (typeof url !== "string")
+				throw new Error("the Editor's link is not text");
+			const workspaceId = this.ports.editorOf(event.sender);
+			if (workspaceId === undefined) throw new Error("the Workspace is gone");
+			await this.ports.openLink(url, workspaceId, event.sender);
+		});
 		listen(CHANNELS.cancelShell, (event, id: unknown) => {
 			if (typeof id === "number") this.shells.cancel(event.sender.id, id);
 		});
@@ -288,8 +314,13 @@ export class EditorHost {
 				throw new Error("the Editor's buffer to discard is not a number");
 			this.hotExit.discard(this.keyOf(event.sender), number);
 		});
-		listen(CHANNELS.editorFlushed, (event) => {
-			this.flushing.get(event.sender.id)?.();
+		listen(CHANNELS.editorFlushed, (event, views: unknown) => {
+			if (!Array.isArray(views))
+				throw new Error("the Editor's views are not a list");
+			this.flushedViews.set(event.sender.id, views as EditorViewWire[]);
+			const waiting = this.flushing.get(event.sender.id) ?? [];
+			this.flushing.delete(event.sender.id);
+			for (const done of waiting) done();
 		});
 		handle(
 			CHANNELS.readEditorFile,
@@ -510,20 +541,75 @@ export class EditorHost {
 			this.ports
 				.editorPages()
 				.filter((contents) => !contents.isDestroyed())
-				.map(
-					(contents) =>
-						new Promise<void>((resolve) => {
-							const done = () => {
-								clearTimeout(timer);
-								this.flushing.delete(contents.id);
-								resolve();
-							};
-							const timer = setTimeout(done, ms);
-							this.flushing.set(contents.id, done);
-							contents.send(CHANNELS.flushEditor);
-						}),
-				),
+				.map((contents) => this.flushPage(contents, ms)),
 		);
+	}
+
+	/** Ask one page to send what it has not: whether it said it did within `ms`. */
+	private flushPage(
+		contents: Electron.WebContents,
+		ms: number,
+	): Promise<boolean> {
+		return new Promise<boolean>((resolve) => {
+			const done = (): void => {
+				clearTimeout(timer);
+				resolve(true);
+			};
+			const timer = setTimeout(() => {
+				const waiting = this.flushing.get(contents.id) ?? [];
+				const left = waiting.filter((one) => one !== done);
+				if (left.length > 0) this.flushing.set(contents.id, left);
+				else this.flushing.delete(contents.id);
+				resolve(false);
+			}, ms);
+			this.flushing.set(contents.id, [
+				...(this.flushing.get(contents.id) ?? []),
+				done,
+			]);
+			contents.send(CHANNELS.flushEditor);
+		});
+	}
+
+	/**
+	 * Make `workspaceId`'s Editor page ready to be discarded
+	 * (`main/shell/editorPages.ts`): it sends its session, every modified
+	 * buffer and its windows' views, and says so. True when it has (then
+	 * `discarding`, and the view ended); false when it
+	 * runs a command (`:!`) or did not answer within `ms` (said in the log):
+	 * it is kept, and nothing is lost.
+	 */
+	async retire(workspaceId: string, ms = RETIRE_FLUSH_MS): Promise<boolean> {
+		const contents = this.ports
+			.editorPages()
+			.find(
+				(one) => !one.isDestroyed() && this.ports.editorOf(one) === workspaceId,
+			);
+		if (contents === undefined) return true;
+		if (this.shells.busy(contents.id)) return false;
+		if (!(await this.flushPage(contents, ms))) {
+			console.warn(
+				`[devhub] the Editor page of ${workspaceId} did not send its buffers within ${String(ms)} ms: it is kept`,
+			);
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * `workspaceId`'s page, flushed (`retire`), is being discarded now: its
+	 * going keeps what the page made again needs.
+	 */
+	discarding(workspaceId: string): void {
+		for (const one of this.ports.editorPages()) {
+			if (one.isDestroyed() || this.ports.editorOf(one) !== workspaceId)
+				continue;
+			this.retired.add(one.id);
+			const views = this.flushedViews.get(one.id);
+			if (views !== undefined) this.views.set(this.keyOf(one), views);
+		}
+		// From now on an open is held for the page made again, not sent to
+		// the one going (its `destroyed` may come after the new one listens).
+		this.opens.pageRetired(workspaceId);
 	}
 
 	/**
@@ -537,6 +623,7 @@ export class EditorHost {
 		if (key === undefined) return;
 		this.keys.delete(workspaceId);
 		this.hotExit.drop(key);
+		this.views.delete(key);
 	}
 
 	/** Write the sessions now (quitting); hot exit's backups are written as they come. */
@@ -642,15 +729,20 @@ export class EditorHost {
 		const id = contents.id;
 		contents.once("destroyed", () => {
 			this.followed.delete(id);
-			this.files.get(id)?.machine.close();
-			this.files.get(id)?.toolchain.close();
+			const retired = this.retired.delete(id);
+			this.flushedViews.delete(id);
+			void this.files.get(id)?.machine.close();
+			void this.files.get(id)?.toolchain.close();
 			this.files.delete(id);
 			this.searches.get(id)?.close();
 			this.searches.delete(id);
-			if (workspaceId !== undefined) {
-				this.modified.delete(workspaceId);
-				this.removeMarkers(this.opens.pageGone(workspaceId));
-			}
+			if (workspaceId === undefined) return;
+			// Discarded to be made again (`discarding`): its modified buffers
+			// are still its Workspace's (hot exit keeps them, a close asks
+			// about them), and its waits go on.
+			if (retired) return;
+			this.modified.delete(workspaceId);
+			this.removeMarkers(this.opens.pageGone(workspaceId));
 		});
 	}
 
@@ -664,6 +756,9 @@ export class EditorHost {
 		return workspace;
 	}
 }
+
+/** How long a page about to be discarded has to send its buffers. */
+export const RETIRE_FLUSH_MS = 5_000;
 
 /** What a container file is refused with when no container is attached. */
 export const NO_CONTAINER = "this Workspace has no container";

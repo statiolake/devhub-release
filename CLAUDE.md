@@ -7,8 +7,12 @@
   the packaged layout. Beyond `pnpm install` it needs Go on PATH, for the
   `devhub` CLI in `cli/` (`docs/devhub-cli.md`); there is no VS Code to
   provision any more (`docs/without-vscode.md`).
-- Iterate locally: name only the stages you need, e.g.
-  `scripts/test-local.sh --no-provision vitest pty`. Logs are in
+- Iterate locally with `scripts/test-local.sh --changed` (fmt/lint on the
+  changed files, the typecheck, and only the vitest files that reach the
+  change; ~30 s for a change to a few modules once the tree is provisioned:
+  a fresh worktree's first run installs and builds first), or name only the
+  stages you need, e.g. `scripts/test-local.sh vitest pty`. Run the full suite (~4.5 min
+  on 4 CPUs; it uses every core) before pushing. Logs are in
   `.spike/test-local/<stage>.log`.
 - Use CI only as the final check after pushing — not as the edit-test loop.
 - Under root the test stages run as the unprivileged `devhub-test` user, so
@@ -17,7 +21,11 @@
   server. Never launch a DevHub (Electron) by hand with the inherited
   environment: it joins that server and its startup sweep can kill the
   person's sessions and your own shell (seen as exit 137). Isolate it as
-  `apps/desktop/test/harness/app.mjs` does: drop `TMUX*`, `CLAUDE*`,
-  `NVIM*`, and point `HOME`, `XDG_*_HOME` and `TMUX_TMPDIR` at a scratch
-  directory (plus its own `--user-data-dir`). The test stages already do this.
+  `apps/desktop/test/harness/app.mjs` does: pass an allowlist of variables
+  (PATH, locale, display, proxy and CA settings), not a copy, so `TMUX*`,
+  `CLAUDE*`, `NVIM*` and host secrets (`GH_TOKEN`, `AWS_*`, ...) stay out; point
+  `HOME`, `XDG_*_HOME` and `TMUX_TMPDIR` at a scratch directory (plus its own
+  `--user-data-dir`). The test stages already do this.
 - See `CONTRIBUTING.md` (Local checks) and `docs/ci.md` for what runs where.
+- At the end of a big change, check it by simulated use (docs/simulated-use.md),
+  scoped to what changed.

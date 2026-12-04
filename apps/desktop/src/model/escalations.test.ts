@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  CAUSE_WORDS_LIMIT,
   EscalationError,
+  causeWords,
   answerEscalation,
   createEscalation,
   escalationFrom,
@@ -18,6 +20,8 @@ const asked = () =>
       title: "本番DBマイグレーション承認",
       markdown: "## 決めてほしいこと\n流してよいか\n",
       options: ["承認する", "見送る"],
+      origin: "devhub",
+      kind: "permission",
       links: ["https://github.com/acme/app/pull/9"],
       linkLabels: { "https://github.com/acme/app/pull/9": "移行の PR" },
       recommendation: {
@@ -68,6 +72,14 @@ describe("an escalation: one question, one answer", () => {
     );
   });
 
+  it("withdrawn, waits for no screening: a report sent back is never screened again", () => {
+    const held = { ...asked(), screening: { by: "member" } };
+    expect(escalationState(held)).toBe("screening");
+    const withdrawn = withdrawEscalation(held, "リーダーが差し戻し: x", 150);
+    expect(withdrawn.screening).toBeUndefined();
+    expect(escalationState(withdrawn)).toBe("withdrawn");
+  });
+
   it("checks what it is given", () => {
     const make = (patch: object) =>
       createEscalation(
@@ -76,6 +88,8 @@ describe("an escalation: one question, one answer", () => {
           taskId: 1,
           title: "t",
           markdown: "b",
+          origin: "leader",
+          kind: "devhub_bug",
           recommendation: { text: "r", reversible: true },
           ...patch,
         },
@@ -85,9 +99,8 @@ describe("an escalation: one question, one answer", () => {
     expect(() => make({ markdown: "  " })).toThrow(/empty/u);
     expect(() => make({ options: ["a", "a"] })).toThrow(/twice/u);
     expect(() => make({ links: ["ftp://x"] })).toThrow(/http\(s\) URL/u);
-    expect(() => make({ recommendation: undefined })).toThrow(
-      /needs a recommendation .* not ready: plan an investigation/u,
-    );
+    // A member's carries none: its kind's buttons are the board's.
+    expect(make({ recommendation: undefined }).recommendation).toBeUndefined();
     expect(() =>
       make({ recommendation: { text: "r", option: "z", reversible: true } }),
     ).toThrow(/is not one of the --option/u);
@@ -112,5 +125,31 @@ describe("an escalation: one question, one answer", () => {
       expect(parseEscalationId(text)).toBe(12);
     expect(parseEscalationId("x12")).toBeUndefined();
     expect(parseEscalationId("0")).toBeUndefined();
+  });
+});
+
+describe("causeWords", () => {
+  it("says a delivery's prompt as its first sentence, bounded", () => {
+    const prompt = `メンバー (member-7) が !12「直す」(proceed, %3) を上げた。escalation show 12 を読み、${"判定する、".repeat(120)}`;
+    const said = causeWords({
+      kinds: ["custom.escalation_screening"],
+      words: `リーダー: custom.escalation_screening ${prompt}`,
+    });
+    expect(said).toBe(
+      "リーダー: custom.escalation_screening メンバー (member-7) が !12「直す」(proceed, %3) を上げた …",
+    );
+    const long = causeWords({ kinds: ["x"], words: "あ".repeat(600) });
+    expect([...long]).toHaveLength(CAUSE_WORDS_LIMIT);
+    expect(long.endsWith("…")).toBe(true);
+  });
+
+  it("leaves a short cause as it is", () => {
+    expect(
+      causeWords({
+        kinds: ["gate.check"],
+        words: "gate.check (gate 5 「Bob の承認」)",
+        fork: "fork-12",
+      }),
+    ).toBe("gate.check (gate 5 「Bob の承認」) — リーダー (fork-12)");
   });
 });

@@ -130,7 +130,7 @@ body {
 
 .settings-tab:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .settings-tab-glyph svg {
@@ -250,7 +250,7 @@ body {
  */
 .sf-row {
   display: grid;
-  grid-template-columns: var(--sf-label-width) 1fr;
+  grid-template-columns: var(--sf-label-width) minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-1) var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -745,6 +745,7 @@ body {
 
 .keyboard-record {
   min-width: 160px;
+  flex: 0 1 200px;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
@@ -759,7 +760,9 @@ body {
 
 /* The id, because it is what `settings.toml` and the diagnostics name. */
 .keyboard-id {
+  flex: none;
   margin-inline-start: auto;
+  white-space: nowrap;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
@@ -991,4 +994,25 @@ body {
 .sf-trust-folder:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
+}
+
+/* A program and its arguments (a language server's command): it wraps between
+   tokens, never inside one, and a token wider than the card is cut with an
+   ellipsis (its whole is the tooltip) instead of running out of it. */
+.sf-command {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
+}
+
+.sf-command-token {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
 }

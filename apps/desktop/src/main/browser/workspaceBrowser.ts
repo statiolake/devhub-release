@@ -34,6 +34,7 @@ import { AgentCursor } from "./agentCursor.js";
 import { BrowserControl } from "./control.js";
 import { DebuggerMux } from "./debuggerMux.js";
 import { pageNavigable } from "./session.js";
+import { linkTabAction } from "./tabReuse.js";
 import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
 import { BROWSER_ZOOM_CHANNEL, type BrowserZoomStep } from "./zoom.js";
 import { electron } from "../electron.js";
@@ -90,6 +91,12 @@ export const FULL_SESSION = 0;
 
 interface Tab extends BrowserTab {
 	readonly view: Electron.WebContentsView;
+	/**
+	 * The address DevHub last sent it to, for the time before Chromium says
+	 * (`getURL` is "" until a navigation is under way): a second click on a
+	 * link finds the tab the first one opened (`tabReuse.ts`).
+	 */
+	requested?: string;
 }
 
 /**
@@ -201,12 +208,43 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			this.containerFor(options),
 		);
 		if (options.actor !== undefined) tab.actor = options.actor;
+		tab.requested = url;
 		await tab.contents.loadURL(url).catch(() => {
 			// A page that fails to load is still a tab. Electron shows no
 			// error page of Chromium's — the document is left empty and
 			// white — so the failure is the tab's `problem`, which the pane
 			// draws with a reload (`did-fail-load`, in `wire`).
 		});
+		return tab;
+	}
+
+	/**
+	 * A link clicked in DevHub (`docs/browser.md`): the tab of `container`
+	 * already showing its page brought to the front — to the link's
+	 * fragment, when it names another — else a new tab in front
+	 * (`linkTabAction`, the one rule). A tab whose page failed is loaded
+	 * again as it comes forward: the person asked for the page.
+	 */
+	async openOrActivate(url: string, container: number): Promise<BrowserTab> {
+		const action = linkTabAction(
+			this.tabList
+				.filter((tab) => !tab.contents.isDestroyed())
+				.map((tab) => ({
+					id: tab.id,
+					container: tab.container,
+					url: tab.contents.getURL() || (tab.requested ?? ""),
+				})),
+			this.active?.id,
+			url,
+			container,
+		);
+		if (action.kind === "open") return this.openTab(url, { container });
+		const tab = this.tabList.find((one) => one.id === action.id)!;
+		this.activate(tab.id);
+		if (action.navigate !== undefined) {
+			tab.requested = action.navigate;
+			void tab.contents.loadURL(action.navigate).catch(() => undefined);
+		} else if (tab.problem !== undefined) tab.contents.reload();
 		return tab;
 	}
 
@@ -316,6 +354,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			// beside its opener, in the opener's container, not in front.
 			if (details.disposition === "background-tab") {
 				const made = this.adopt(undefined, tab, false);
+				made.requested = url;
 				void made.contents
 					.loadURL(url, {
 						httpReferrer: {

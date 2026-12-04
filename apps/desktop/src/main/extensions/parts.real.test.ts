@@ -248,7 +248,7 @@ function run(
 	machine: ToolchainRuntime,
 	toolchain: ToolchainRuntime,
 	where: { kind: "local" } | { kind: "ssh"; host: string },
-	options: { readonly bundled?: boolean } = {},
+	options: { readonly approved?: boolean } = {},
 ): Run {
 	let approvals = 0;
 	let enabled = true;
@@ -259,8 +259,7 @@ function run(
 		repository: REPOSITORY,
 		manifest: manifest.manifest,
 		tag: "v1.0.0",
-		bundled: options.bundled ?? false,
-		approved: null,
+		approved: options.approved ? asked(manifest.manifest) : null,
 		grants: [],
 		directory: extensionDirectory,
 		settings: {},
@@ -367,6 +366,7 @@ function run(
 				toolchain,
 			}),
 		uiNode: () => new LocalRuntime().nodeProgram(),
+		devhubVersion: "1.0.0",
 		hostProgram: (place) =>
 			place.id === local
 				? Promise.resolve(fixture.script.path)
@@ -561,8 +561,8 @@ function pids(broker: Broker): number[] {
 describe("a part's own server (decision 14)", () => {
 	it("talks to it both ways through the broker, and reaches no other", async () => {
 		const machine = new LocalRuntime();
-		// Bundled: its server is in the host's configuration from its start.
-		const setup = run(machine, machine, { kind: "local" }, { bundled: true });
+		// Approved: its server is in the host's configuration from its start.
+		const setup = run(machine, machine, { kind: "local" }, { approved: true });
 		const { page, broker } = setup;
 		await expect
 			.poll(() => page.stateOf("machine+toolchain"), { timeout: STARTS_MS })

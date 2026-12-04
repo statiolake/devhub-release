@@ -33,6 +33,7 @@ import { clearMatches, paintMatches } from "./findHighlights";
 import { revealMatch, scrollMatchIntoView } from "./findInTranscript";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "./icons";
 import { TranscriptSearch, type SearchStatus } from "./transcriptSearch";
+import { displayKeys } from "../../model/keyNotation";
 
 export interface FindBarHandle {
   /** Put the keyboard in the field, its words selected. */
@@ -266,7 +267,7 @@ export const FindBar = forwardRef<
           type="button"
           className="conversation-find-button"
           aria-label="Previous match"
-          title="Previous match (⇧↩, ⇧F3)"
+          title={`Previous match (${displayKeys("⇧↩, ⇧F3")})`}
           disabled={none}
           onClick={() => step(-1)}
         >

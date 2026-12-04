@@ -159,7 +159,7 @@ const PLACES: LinkPlaces = {
       agents: [],
     },
   ],
-  tasks: [{ id: 3, title: "列追加の作業", status: "answer" }],
+  tasks: [{ id: 3, title: "列追加の作業", state: "answer" }],
   escalations: [{ id: 12, taskId: 3, title: "列追加", state: "open" }],
   orchestrator: true,
 };
@@ -283,7 +283,7 @@ describe("a copied link", () => {
           agents: [{ id: AGENT, displayName: "API fix", status: "idle" }],
         },
       ],
-      tasks: [{ id: 3, title: "列追加", status: "answer" }],
+      tasks: [{ id: 3, title: "列追加", state: "answer" }],
       escalations: [],
       orchestrator: true,
     };

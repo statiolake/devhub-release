@@ -27,6 +27,8 @@
  * before the controller, read the file a second time on its own.
  */
 
+import { realpathSync, watch as fsWatch, type FSWatcher } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { AppErrorWire } from "../../ipc/appShell.js";
 import { applyInjectedTexts } from "../../model/injectedTexts.js";
 import {
@@ -34,6 +36,7 @@ import {
 	ConfigStore,
 	defaultConfig,
 	defaultConfigPaths,
+	EDITOR_SETTINGS_FILE_NAME,
 	withProfileRuntimes,
 	type Config,
 	type ConfigDiagnostic,
@@ -180,6 +183,18 @@ export class RunningSettings implements SettingsReader {
 		return this.store.paths.file;
 	}
 
+	/**
+	 * `editor-settings.toml` beside the file (decision 24): the user layer of
+	 * the language servers' settings tree. Not read here: it is not this
+	 * file's, and `WorkspaceSettings` reads it with the Workspaces' files.
+	 */
+	get editorSettingsFile(): string {
+		return (
+			this.store.paths.editorSettings ??
+			join(dirname(this.store.paths.file), EDITOR_SETTINGS_FILE_NAME)
+		);
+	}
+
 	/** Why this run started on the defaults, when it did. */
 	get launchRefusal(): AppErrorWire | undefined {
 		return this.#launchRefusal;
@@ -194,27 +209,12 @@ export class RunningSettings implements SettingsReader {
 	}
 
 	/**
-	 * Follow edits made outside the app: every `intervalMs`, `check`. The
-	 * returned function stops it.
+	 * Follow edits made outside the app: `check` when the file's folder says
+	 * the file changed (`watchSettingsFile`). The returned function stops it.
+	 * It replaced a read and a hash of the file every two seconds.
 	 */
-	watch(intervalMs: number): () => void {
-		const timer = setInterval(
-			() => {
-				// A subscriber that throws is a failure of that subscriber, and
-				// it goes to the main process's root like any other.
-				void this.check().catch((error: unknown) => {
-					queueMicrotask(() => {
-						throw error;
-					});
-				});
-			},
-			Math.max(10, intervalMs),
-		);
-		// A settings poll must never be the reason the process stays alive.
-		(timer as unknown as { unref?: () => void }).unref?.();
-		return () => {
-			clearInterval(timer);
-		};
+	watch(): () => void {
+		return watchSettingsFile(this.file, () => this.check());
 	}
 
 	/**
@@ -321,4 +321,95 @@ export class RunningSettings implements SettingsReader {
 			this.#fromFile ? "the last accepted settings" : "the defaults",
 		);
 	}
+}
+
+/** How long a burst of events in the settings' folder is waited out: one read. */
+export const SETTINGS_SETTLE_MS = 100;
+
+/**
+ * The paths `file` is at: itself, and its target when it is a link. A file
+ * not there (yet) is itself: its folder says when it comes.
+ */
+export function settingsPaths(file: string): readonly string[] {
+	let target: string;
+	try {
+		target = realpathSync(file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [file];
+		throw error;
+	}
+	return target === file ? [file] : [file, target];
+}
+
+/**
+ * Follow `file`'s edits made outside the app: `check` when its folder says it
+ * changed (`RunningSettings.watch`, and `editor-settings.toml`'s, decision 24).
+ * The returned function stops it.
+ *
+ * The folder and not the file, because editors save by writing a new file
+ * and renaming it over the old one (DevHub's own `atomicWrite` does), and
+ * a watch on the file would follow the old one into oblivion. A file that
+ * is a link (a dotfiles repository) is followed to its target's folder as
+ * well, and the link is resolved again after each change, so a link
+ * pointed elsewhere is followed there. Events within `SETTINGS_SETTLE_MS`
+ * are one read: an editor's save is several. A watch that fails (no
+ * inotify watches left, the folder removed) is not swallowed: it goes to
+ * the main process's root, as a subscriber's failure does.
+ */
+export function watchSettingsFile(
+	file: string,
+	check: () => Promise<void>,
+): () => void {
+	const watchers = new Map<string, FSWatcher>();
+	let settle: ReturnType<typeof setTimeout> | undefined;
+	let stopped = false;
+	const fail = (error: unknown): void => {
+		queueMicrotask(() => {
+			throw error;
+		});
+	};
+	const changed = (): void => {
+		if (settle !== undefined) clearTimeout(settle);
+		settle = setTimeout(() => {
+			settle = undefined;
+			if (stopped) return;
+			follow();
+			void check().catch(fail);
+		}, SETTINGS_SETTLE_MS);
+	};
+	/** Watch exactly the folders the file is in now: the link's and its target's. */
+	const follow = (): void => {
+		const wanted = new Map<string, string>();
+		for (const path of settingsPaths(file))
+			wanted.set(dirname(path), basename(path));
+		for (const [folder, watcher] of watchers) {
+			if (wanted.has(folder)) continue;
+			watcher.close();
+			watchers.delete(folder);
+		}
+		for (const [folder, name] of wanted) {
+			if (watchers.has(folder)) continue;
+			const watcher = fsWatch(folder, (_event, filename) => {
+				// Some platforms name no file: then any change might be it.
+				if (filename === null || filename === name) changed();
+			});
+			watcher.on("error", (error) => {
+				watcher.close();
+				watchers.delete(folder);
+				fail(
+					new Error(`DevHub stopped following ${file}`, {
+						cause: error,
+					}),
+				);
+			});
+			watchers.set(folder, watcher);
+		}
+	};
+	follow();
+	return () => {
+		stopped = true;
+		if (settle !== undefined) clearTimeout(settle);
+		for (const watcher of watchers.values()) watcher.close();
+		watchers.clear();
+	};
 }

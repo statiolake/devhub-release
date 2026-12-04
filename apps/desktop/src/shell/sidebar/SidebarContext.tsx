@@ -47,7 +47,6 @@ import {
 } from "../model/pageModel";
 
 export interface SidebarValue {
-  readonly state: AppLoadState;
   readonly appearance: AppAppearance | undefined;
   readonly dispatch: (intent: AppIntent) => Promise<AppOutcome | undefined>;
   /** "Try Again" on an app-scoped notice, routed here by `retry_app`. */
@@ -79,6 +78,23 @@ export function useChordArmed(): boolean {
 }
 
 export const SidebarContext = createContext<SidebarValue | null>(null);
+
+/**
+ * The projection, apart from the rest: it changes with every snapshot (2.5–3
+ * a second while an Agent streams), and a context's change draws every reader
+ * of it. Only the column reads it, and hands the rows what each one needs
+ * (`Sidebar.tsx`), so a row whose part did not move is not drawn again.
+ */
+export const SidebarStateContext = createContext<AppLoadState | null>(null);
+
+/** The projection as it stands (loading, ready, failed). */
+export function useSidebarState(): AppLoadState {
+  const state = useContext(SidebarStateContext);
+  if (!state) {
+    throw new Error("useSidebarState must be used inside SidebarProvider");
+  }
+  return state;
+}
 
 export function useSidebar(): SidebarValue {
   const value = useContext(SidebarContext);
@@ -172,7 +188,6 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<SidebarValue>(
     () => ({
-      state,
       appearance,
       dispatch,
       retry,
@@ -198,12 +213,15 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
       reportFailure,
       repositoryStatus,
       retry,
-      state,
       usageLimits,
     ],
   );
 
   return (
-    <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>
+    <SidebarContext.Provider value={value}>
+      <SidebarStateContext.Provider value={state}>
+        {children}
+      </SidebarStateContext.Provider>
+    </SidebarContext.Provider>
   );
 }

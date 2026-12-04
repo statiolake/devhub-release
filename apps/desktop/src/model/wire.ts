@@ -383,6 +383,9 @@ function agentWire(agent: AgentSnapshot, directOf: DirectOf): AgentWire {
     ...(agent.managed ? { managed: true } : {}),
     ...(directOf(agent.id) ? { direct: true } : {}),
     ...claudeModel(agent.profile),
+    ...(agent.profile.chosenModel === undefined
+      ? {}
+      : { chosenModel: agent.profile.chosenModel }),
     ordinal: agent.ordinal,
     status: agent.status,
     runtimeHealth: agent.runtimeHealth,
@@ -393,6 +396,7 @@ function agentWire(agent: AgentSnapshot, directOf: DirectOf): AgentWire {
       ? {}
       : { promptCache: agent.promptCache }),
     ...(agent.maintenance === true ? { maintenance: true } : {}),
+    ...(agent.asleep === true ? { asleep: true } : {}),
     injection: agent.injection,
     automaticActions: agent.automaticActions,
     ...(agent.failure === undefined ? {} : { failure: agent.failure }),
@@ -434,7 +438,7 @@ export type RepositoryOf = (workspaceId: string) => string | undefined;
 export type HomeOf = (location: WorkspaceLocation) => string | undefined;
 
 /**
- * Whether the person is in direct mode with an Agent (`AgentWire.direct`).
+ * Whether the person is in direct talk with an Agent (`AgentWire.direct`).
  * The orchestrator's to know, not the model's, so it is asked for here, in
  * the one place the list is projected, as `repositoryOf` is: what the
  * Sidebar draws and the order a close lands in both read it.
@@ -809,8 +813,6 @@ function defaultErrorModule(code: AppErrorCodeWire): AppErrorModuleWire {
     case "sessions_unreadable":
     case "usage_unreadable":
       return "agent";
-    case "terminal_needs_agent":
-    case "terminal_needs_agent_view":
     case "workspace_sessions_left_running":
     case "tmux_command_failed":
     case "tmux_command_timed_out":
@@ -849,8 +851,6 @@ export function errorWireAt(
     code === "api_billing_switched" ||
     code === "input_source_unavailable" ||
     code === "usage_unreadable" ||
-    code === "terminal_needs_agent" ||
-    code === "terminal_needs_agent_view" ||
     // Installed once per machine per run: there is no later attempt for a
     // button to start, and the detail says what to fix.
     code === "terminal_launcher_unavailable" ||

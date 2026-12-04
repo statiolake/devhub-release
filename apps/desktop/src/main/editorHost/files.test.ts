@@ -127,7 +127,7 @@ for (const [name, local, make] of runtimes) {
 			});
 		};
 		afterEach(async () => {
-			files.close();
+			await files.close();
 			await rm(dir, { recursive: true, force: true });
 		});
 
@@ -493,7 +493,7 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 			await looking;
 			expect(changes).toEqual([]);
 		} finally {
-			files.close();
+			await files.close();
 			await rm(dir, { recursive: true, force: true });
 		}
 	});

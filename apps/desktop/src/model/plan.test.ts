@@ -164,6 +164,59 @@ describe("deadlines: weights, the backward pass, unplaced", () => {
     expect(p.unplaced()).toEqual([]);
   });
 
+  it("shares the window over the work as it is now once it grew past W0: no latest finish before the deadline was set", () => {
+    // A 5-day deadline on 4, set at 0 when 1, 2, 3 → 4 weighed 2 units
+    // (M, M); then 4 was estimated L and the others too: 4 units now.
+    const D = 5 * 24 * H;
+    const deadline = { at: D, setAt: 0, weight0: 2 * UNIT_MS };
+    const p = plan(
+      [
+        task(1, { estimate: "L" }),
+        task(2, { estimate: "M" }),
+        task(3, { estimate: "S" }),
+        task(4, { estimate: "L", deadline }),
+      ],
+      [edge("t1", "t4"), edge("t2", "t4"), edge("t3", "t4")],
+    );
+    const latest = p.latestFinish();
+    // The frozen pace (D / 2 units) would give 4 alone the whole window:
+    // 1, 2 and 3 due at 0 — "now", overdue. Over 4 units: half each.
+    for (const ref of ["t1", "t2", "t3"] as const)
+      expect(latest.get(ref)!.at).toBeCloseTo(D / 2);
+    expect(latest.get("t4")!.at).toBe(D);
+    // The growth is risk, said once by urgency (W0 frozen): behind, never
+    // overdue or infeasible. Set over the work as it is: not behind.
+    expect(p.urgency(4, 0)).toMatchObject({ behind: true, overdue: false });
+    expect(p.urgency(4, 0)!.infeasible).toBeUndefined();
+    const asSet = plan(
+      [
+        task(1, { estimate: "L" }),
+        task(2, { estimate: "M" }),
+        task(3, { estimate: "S" }),
+        task(4, {
+          estimate: "L",
+          deadline: { ...deadline, weight0: 4 * UNIT_MS },
+        }),
+      ],
+      [edge("t1", "t4"), edge("t2", "t4"), edge("t3", "t4")],
+    );
+    expect(asSet.urgency(4, 0)!.behind).toBe(false);
+    // Work done never speeds the pace up: with 1 done the chain is 3 units
+    // (2, then 4), but the window stays shared over 4.
+    const done = plan(
+      [
+        task(1, { estimate: "L", done: { at: 1 } }),
+        task(2, { estimate: "M" }),
+        task(4, {
+          estimate: "L",
+          deadline: { ...deadline, weight0: 4 * UNIT_MS },
+        }),
+      ],
+      [edge("t1", "t4"), edge("t2", "t4")],
+    );
+    expect(done.latestFinish().get("t2")!.at).toBeCloseTo(D / 2);
+  });
+
   it("takes the earliest latest finish over every deadline after a node, and the longest path to each", () => {
     // 1 → 2 → 4 and 1 → 3 → 4: a join; and 1 → 5 with its own deadline.
     const p = plan(

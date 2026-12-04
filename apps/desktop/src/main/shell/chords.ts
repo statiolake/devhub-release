@@ -38,7 +38,7 @@ import { chordKeyId, type ChordKey } from "../../model/chordKeys.js";
 import { pairedAgentId } from "../../model/appModel.js";
 import type { TogglePlace } from "../../model/intents.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
-import type { BuiltinSideTab } from "../../model/sideArea.js";
+import type { BuiltinSideTab, SideTab } from "../../model/sideArea.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import {
 	commandById,
@@ -153,27 +153,25 @@ export type ChordEffect =
 	 * time, in its Workspace's folder.
 	 */
 	| { readonly kind: "toggle-terminal"; readonly agentId: string }
-	| { readonly kind: "switch-side-tab"; readonly agentId: string }
+	/**
+	 * The Workspace's pages, the right area's tabs, on screen where
+	 * `routePage` says (beside its Agent, else in its own view), on the
+	 * other of ブラウザ and ターミナル.
+	 */
+	| { readonly kind: "switch-side-tab"; readonly workspaceId: string }
 	| { readonly kind: "side-terminal"; readonly agentId: string }
 	/**
 	 * `show_terminal`, `show_browser`, `show_review`, `show_editor`: show the
-	 * right area if it is hidden and switch it to that tab. Never hides.
+	 * Workspace's page on `tab`, where `routePage` says — beside its Agent,
+	 * else in its own view — the area shown if it is hidden. Never hides.
 	 */
 	| {
 			readonly kind: "show-side-tab";
-			readonly agentId: string;
-			readonly tab: BuiltinSideTab;
+			readonly workspaceId: string;
+			readonly tab: SideTab;
 	  }
 	| { readonly kind: "browser-take-over"; readonly workspaceId: string }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
-	/** `Cmd+Q V` where there is no Agent to own a terminal: said, not done. */
-	| { readonly kind: "terminal-needs-agent"; readonly workspaceId: string }
-	/**
-	 * `Cmd+Q V` on the workbench alone: the Workspace has an Agent, but it is
-	 * not on screen, and a terminal is only shown with its Agent. Said, not
-	 * done — nothing about the terminal changes.
-	 */
-	| { readonly kind: "terminal-needs-agent-view"; readonly workspaceId: string }
 	/** Close the terminal pane with the keyboard, and its session with it. */
 	/**
 	 * Put the keyboard on the Sidebar's selected row.
@@ -719,16 +717,13 @@ export function resolveChord(
 			// row's Workspace's terminal.
 			if (snapshot.selection.context.kind === "orchestrator")
 				return { kind: "orchestrator-terminal" };
-			// What "focused" means for DevHub's content area is what is selected:
-			// the selection decides the layout, and `ShellWindow.focusSurface` puts
-			// the keyboard wherever the layout put the surface. So this selects the
-			// workbench rather than reaching for a second notion of focus that the
-			// window would then have to reconcile with the first.
+			// The Workspace's Editor tab, in front with the keys in it, where
+			// `routePage` puts its pages — the same as `show_editor`. With no
+			// Workspace selected it is Scratch's.
 			return {
-				kind: "select-context",
-				context: workspace
-					? { kind: "workspace", workspaceId: workspace.id }
-					: scratchContext(snapshot),
+				kind: "show-side-tab",
+				workspaceId: workspace?.id ?? snapshot.scratchWorkspaceId,
+				tab: "editor",
 			};
 
 		case "swap_split_focus": {
@@ -766,26 +761,28 @@ export function resolveChord(
 		case "show_review":
 		case "show_editor":
 		case "toggle_side_area": {
-			// The right area is beside a full Agent (`model/sideArea.ts`).
-			// No Agent, no area; the workbench and a split show the
-			// Workspace's terminal already. Both are said rather than doing
-			// nothing.
+			// The right area's tabs are the Workspace's pages: beside a full
+			// Agent, or filling the Workspace's own view. Where they go when
+			// they are not on screen is main's one rule (`routePage`), so a
+			// Workspace with no Agent shows them too.
 			if (!workspace) return undefined;
-			if (!agent) {
-				return pairedAgentId(workspace) === undefined
-					? { kind: "terminal-needs-agent", workspaceId: workspace.id }
-					: { kind: "terminal-needs-agent-view", workspaceId: workspace.id };
-			}
-			if (snapshot.selection.presentation === "beside") {
-				return { kind: "terminal-needs-agent-view", workspaceId: workspace.id };
-			}
 			if (commandId === "switch_side_tab")
-				return { kind: "switch-side-tab", agentId: agent.id };
-			if (commandId === "toggle_side_area")
-				return { kind: "toggle-terminal", agentId: agent.id };
+				return { kind: "switch-side-tab", workspaceId: workspace.id };
+			if (commandId === "toggle_side_area") {
+				// Beside a full Agent the area is one switch. In the Workspace's
+				// view (or a split) there is nothing to hide: the chord shows the
+				// pages on the tab they were left on, the keys in them.
+				if (agent && snapshot.selection.presentation === "full")
+					return { kind: "toggle-terminal", agentId: agent.id };
+				return {
+					kind: "show-side-tab",
+					workspaceId: workspace.id,
+					tab: workspace.sideTab ?? "terminal",
+				};
+			}
 			return {
 				kind: "show-side-tab",
-				agentId: agent.id,
+				workspaceId: workspace.id,
 				tab: commandId.slice("show_".length) as BuiltinSideTab,
 			};
 		}

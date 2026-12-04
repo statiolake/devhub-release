@@ -1,7 +1,7 @@
 /**
  * A `diffView` (XT9, `docs/editor-extensions.md` "Code in a page").
  *
- * - **Inline**: one read-only model of the merged lines (`diffModel.ts`):
+ * - **Inline**: one read-only model of the merged lines (`model/lineDiff.ts`):
  *   unchanged, removed and added in order, the gutter showing both numbers
  *   (old, new), the removed and added grounds decorations in the theme's
  *   diff roles. Not Monaco's diff editor, so a cursor can stand on a removed
@@ -19,13 +19,8 @@ import type {
   ViewMark,
 } from "../../../../../../packages/extension-api/devhub";
 import { monaco } from "../../monaco/load";
-import {
-  bothNumbers,
-  mergeDiff,
-  numberWidth,
-  viewLineOf,
-  type MergedLine,
-} from "./diffModel";
+import { mergeDiff, type MergedLine } from "../../../model/lineDiff";
+import { bothNumbers, numberWidth, viewLineOf } from "./diffModel";
 import type { ExtensionPage } from "./surface";
 import { ViewKeys } from "./viewKeys";
 import {

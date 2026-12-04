@@ -19,9 +19,10 @@
 
 import { useRef, type KeyboardEvent } from "react";
 import { isImeComposing } from "../accessibility/ime";
+import { displayKeys } from "../../model/keyNotation";
 
 /** How the send key is written wherever a GUI Agent names it. */
-export const SEND_KEY = "⌘↩";
+export const SEND_KEY = displayKeys("⌘↩");
 
 function isSendKey(event: KeyboardEvent): boolean {
   return (

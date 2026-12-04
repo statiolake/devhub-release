@@ -1,10 +1,14 @@
 /**
- * Installing an extension: `gh release download`, the sha256 lock, unpack
- * (`docs/editor-extensions.md`, "Packaging, versions, updates").
+ * Installing an extension: an immutable release, `gh release download`, its
+ * attestation, the sha256 lock, unpack (`docs/editor-extensions.md`,
+ * "Packaging, versions, updates").
  *
  * The person's `gh` fetches, with their GitHub sign-in, so private
- * repositories work with no token of DevHub's. The asset is hashed, checked
- * against the lock (a tag whose bytes moved is refused), validated as an
+ * repositories work with no token of DevHub's. A release that GitHub does not
+ * report as immutable is refused before anything is downloaded. The asset is
+ * checked against the release's attestation (`gh release verify-asset`, its
+ * JSON read: this tag, this repository, this file name, these bytes), hashed,
+ * checked against the lock (a tag whose bytes moved is refused), validated as an
  * extension (manifest, the bundled file of every part, the one API
  * version, one `links` holder) and only then unpacked into
  * `<root>/<owner>/<repo>/<tag>-<sha256>/`. The asset itself is kept beside
@@ -35,6 +39,9 @@ import type { ExtensionLock, LockEntry } from "./lock.js";
 import { readTgz, writeFiles, type TarFile } from "./tgz.js";
 
 export const EXTENSION_ASSET = "devhub-extension.tgz";
+
+/** The predicate type of GitHub's release attestation. */
+const RELEASE_PREDICATE = "https://in-toto.io/attestation/release/";
 
 /** A tag is an argument to `gh`: never one that could be read as a flag. */
 const TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
@@ -94,7 +101,13 @@ export function runGhProgram(
 export class InstallRefused extends Error {
 	constructor(
 		message: string,
-		readonly kind: "gh" | "moved" | "invalid" | "conflict",
+		readonly kind:
+			| "gh"
+			| "mutable"
+			| "unverified"
+			| "moved"
+			| "invalid"
+			| "conflict",
 	) {
 		super(message);
 		this.name = "InstallRefused";
@@ -115,7 +128,7 @@ export interface InstallEnvironment {
 	readonly root: string;
 	readonly lock: ExtensionLock;
 	readonly gh: RunGh;
-	/** Every other enabled extension, bundled ones included, for the `links` check. */
+	/** Every other enabled extension, for the `links` check. */
 	readonly others: () => readonly LinkCandidate[];
 	readonly now?: () => Date;
 }
@@ -187,6 +200,7 @@ export async function installExtension(
 	if (!TAG.test(tag)) {
 		throw new InstallRefused(`"${tag}" is not a release tag`, "invalid");
 	}
+	await requireImmutable(environment.gh, repository, tag);
 	mkdirSync(environment.root, { recursive: true });
 	const scratch = mkdtempSync(join(environment.root, ".download-"));
 	try {
@@ -203,30 +217,167 @@ export async function installExtension(
 		]);
 		const assetPath = join(scratch, EXTENSION_ASSET);
 		if (download.code !== 0 || !existsSync(assetPath)) {
-			const why = (download.stderr.trim().split("\n").pop() ?? "").trim();
+			const why = lastLine(download.stderr);
 			throw new InstallRefused(
 				`\`gh release download ${tag} -R ${repository}\` failed: ${why || "no asset came"}`,
 				"gh",
 			);
 		}
 		const bytes = new Uint8Array(readFileSync(assetPath));
+		await verifyAttestation(
+			environment.gh,
+			repository,
+			tag,
+			assetPath,
+			sha256Of(bytes),
+		);
 		return await install(environment, repository, tag, bytes);
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
 }
 
+function lastLine(text: string): string {
+	return (text.trim().split("\n").pop() ?? "").trim();
+}
+
 /**
- * The part of an install that needs the asset's bytes, not the network:
- * lock check, validation, unpack, lock.
+ * The release must be immutable (GitHub's `immutable` on the REST release):
+ * once published, its tag cannot move and its assets cannot change, and
+ * GitHub attests them. Anything else, an absent field included, is refused.
  */
-export async function installBytes(
-	environment: InstallEnvironment,
+async function requireImmutable(
+	gh: RunGh,
 	repository: string,
 	tag: string,
-	bytes: Uint8Array,
-): Promise<InstalledExtension> {
-	return install(environment, repository, tag, bytes);
+): Promise<void> {
+	const path = `repos/${repository}/releases/tags/${tag}`;
+	const result = await gh(["api", path]);
+	if (result.code !== 0) {
+		throw new InstallRefused(
+			`${repository} ${tag}: \`gh api ${path}\` failed: ${lastLine(result.stderr) || "no answer"}`,
+			"gh",
+		);
+	}
+	let release: unknown;
+	try {
+		release = JSON.parse(result.stdout) as unknown;
+	} catch (error) {
+		throw new InstallRefused(
+			`${repository} ${tag}: GitHub's answer for the release is not JSON (${(error as Error).message})`,
+			"gh",
+		);
+	}
+	if (
+		typeof release !== "object" ||
+		release === null ||
+		(release as { immutable?: unknown }).immutable !== true
+	) {
+		throw new InstallRefused(
+			`${repository} ${tag} is not an immutable release, so its assets could still be replaced: DevHub installs only immutable releases. Its author must turn on release immutability for ${repository} and publish a new release.`,
+			"mutable",
+		);
+	}
+}
+
+interface AttestedStatement {
+	readonly subject?: readonly {
+		readonly name?: unknown;
+		readonly digest?: { readonly sha256?: unknown };
+	}[];
+	readonly predicateType?: unknown;
+	readonly predicate?: {
+		readonly tag?: unknown;
+		readonly repository?: unknown;
+	};
+}
+
+/**
+ * `gh release verify-asset <tag> <file> --format json`: gh checks the
+ * release attestation's signature and that it names the file's digest; the
+ * JSON is then read for what gh does not check: the attestation is this
+ * repository's release of this tag, and names this file by name and sha256.
+ */
+async function verifyAttestation(
+	gh: RunGh,
+	repository: string,
+	tag: string,
+	assetPath: string,
+	sha256: string,
+): Promise<void> {
+	const result = await gh([
+		"release",
+		"verify-asset",
+		tag,
+		assetPath,
+		"-R",
+		repository,
+		"--format",
+		"json",
+	]);
+	const refuse = (why: string): InstallRefused =>
+		new InstallRefused(
+			`${repository} ${tag}: ${EXTENSION_ASSET} is not verified by the release's attestation: ${why}`,
+			"unverified",
+		);
+	if (result.code !== 0) {
+		if (/unknown command "verify-asset"/u.test(result.stderr)) {
+			throw new InstallRefused(
+				`${repository} ${tag}: this \`gh\` has no \`release verify-asset\` to check the release's attestation; update the GitHub CLI`,
+				"gh",
+			);
+		}
+		throw refuse(
+			`\`gh release verify-asset\` failed: ${lastLine(result.stderr) || "it said nothing"}`,
+		);
+	}
+	let answer: unknown;
+	try {
+		answer = JSON.parse(result.stdout) as unknown;
+	} catch (error) {
+		throw refuse(
+			`\`gh release verify-asset\` did not answer JSON (${(error as Error).message})`,
+		);
+	}
+	const statement = (
+		answer as { verificationResult?: { statement?: AttestedStatement } } | null
+	)?.verificationResult?.statement;
+	if (statement === undefined) {
+		throw refuse("`gh release verify-asset` answered no attested statement");
+	}
+	if (
+		typeof statement.predicateType !== "string" ||
+		!statement.predicateType.startsWith(RELEASE_PREDICATE)
+	) {
+		throw refuse(
+			`the attestation is not a release attestation (${String(statement.predicateType)})`,
+		);
+	}
+	const attestedRepository = statement.predicate?.repository;
+	if (
+		typeof attestedRepository !== "string" ||
+		attestedRepository.toLowerCase() !== repository.toLowerCase()
+	) {
+		throw refuse(
+			`the attestation is for ${String(attestedRepository)}, not ${repository}`,
+		);
+	}
+	if (statement.predicate?.tag !== tag) {
+		throw refuse(
+			`the attestation is for the tag ${String(statement.predicate?.tag)}, not ${tag}`,
+		);
+	}
+	const named = statement.subject?.find(
+		(subject) => subject.name === EXTENSION_ASSET,
+	);
+	if (named === undefined) {
+		throw refuse(`the attestation names no ${EXTENSION_ASSET}`);
+	}
+	if (named.digest?.sha256 !== sha256) {
+		throw refuse(
+			`the attestation's ${EXTENSION_ASSET} is sha256:${String(named.digest?.sha256)}, the downloaded one sha256:${sha256}`,
+		);
+	}
 }
 
 function install(
@@ -254,7 +405,7 @@ function install(
 	const manifest = validateAsset(repository, tag, files);
 	if (holdsLinks(manifest)) {
 		const conflict = linksConflict(
-			{ repository, manifest, bundled: false },
+			{ repository, manifest },
 			environment.others(),
 		);
 		if (conflict !== undefined) {

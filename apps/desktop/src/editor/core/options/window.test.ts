@@ -79,4 +79,23 @@ describe("the file's information: 'fileformat' and 'bomb'", () => {
     const store = new OptionStore(builtinRegistry());
     expect(store.startup({ ff: "dos" })).toHaveLength(1);
   });
+
+  it("showtabline is 1 by default, set by name or stal, 0 to 2 only", () => {
+    const v = vim("|a");
+    expect(v.option("showtabline")).toBe(1);
+    v.keys(":set stal=2<CR>");
+    expect(v.option("showtabline")).toBe(2);
+    v.keys(":set showtabline=0<CR>");
+    expect(v.option("showtabline")).toBe(0);
+    v.keys(":set stal=3<CR>");
+    expect(v.engine.message?.text).toMatch(/^E474: /u);
+    expect(v.option("showtabline")).toBe(0);
+  });
+
+  it("invisibles is on by default, a global boolean", () => {
+    const v = vim("|a");
+    expect(v.option("invisibles")).toBe(true);
+    v.keys(":set noinvisibles<CR>");
+    expect(v.option("invisibles")).toBe(false);
+  });
 });

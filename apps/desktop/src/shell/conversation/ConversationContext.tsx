@@ -201,6 +201,34 @@ export function useFocusComposer(): () => void {
 }
 
 /**
+ * The keyboard going from an answered request card to the next one: the
+ * card that held it, once its request is gone, hands it to another card of
+ * the surface, or — when none is drawn yet, as the Agent asks its next
+ * question only after the answer lets it go on — to the next card drawn,
+ * provided nothing else took the keyboard meanwhile (`RequestCard.tsx`).
+ */
+export interface RequestHandover {
+  /** The surface's root, where its cards are found. */
+  readonly surface: () => HTMLElement | null;
+  /** A card let go of the keyboard and none was there to take it. */
+  pending: boolean;
+}
+
+const RequestHandoverContext = createContext<RequestHandover | undefined>(
+  undefined,
+);
+
+export const RequestHandoverProvider = RequestHandoverContext.Provider;
+
+export function useRequestHandover(): RequestHandover {
+  const handover = useContext(RequestHandoverContext);
+  if (!handover) {
+    throw new Error("a request card was drawn outside a ConversationSurface");
+  }
+  return handover;
+}
+
+/**
  * Rewinding to before one of the person's messages: which messages can be
  * rewound to now (`rewindTargets`), and how to do it. A rewind that is done
  * puts the message's words back in the composer.

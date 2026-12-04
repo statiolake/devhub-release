@@ -3,9 +3,19 @@
 # Linux included — so a change is iterated on here and CI is only the final
 # check after pushing. `pnpm test:local` runs it.
 #
-#   scripts/test-local.sh                    provision (seconds once done), then every stage
+#   scripts/test-local.sh                    every stage (provision first: a second
+#                                            or two when nothing it does has changed)
+#   scripts/test-local.sh --changed [base]   the quick loop: provision, then fmt and
+#                                            lint on the files changed since base
+#                                            (default: where HEAD left origin/main,
+#                                            working tree and untracked files included),
+#                                            typecheck, and the vitest files that reach
+#                                            those files (scripts/related-tests.mjs);
+#                                            scripts and cli when they changed. No
+#                                            Electron suites, no app: run the full
+#                                            suite before pushing.
 #   scripts/test-local.sh vitest pty         just those stages (provisioning is skipped
-#                                            unless named)
+#                                            unless named; with --changed, on the change)
 #   scripts/test-local.sh --no-provision     every stage, assuming a provisioned tree
 #   scripts/test-local.sh provision          provision only
 #   --stop                                   stop at the first failing stage
@@ -37,13 +47,26 @@
 #               Then, but against a bundle, a Workspace terminal's scroll
 #               frame by frame on the source build (test/app/).
 #
-# The test stages run on one worker (vitest's --maxWorkers=1, go's -p 1):
-# other agents run their own suites on the same machine at the same time, so
-# the run is made short by what it waits for, not by taking more cores. fmt
-# and lint keep a cache (node_modules/.cache) and look again only at what
-# changed. vitest runs its files in three shared workers rather than one
-# per file, and puts back between files what a file can leave behind
-# (apps/desktop/vite.config.ts, testFiles()).
+# How a run is made short (the heavy suites are run one at a time on this
+# machine, under a lock the agents share, so a run uses every core it has):
+# - The stages that only read the sources (fmt, lint, typecheck, scripts,
+#   cli) run side by side; then the Electron suites and the app side by side,
+#   after the build and the binaries they share are made once; then vitest.
+#   DEVHUB_TEST_SERIAL=1 runs one stage at a time instead.
+# - vitest runs as several processes (DEVHUB_TEST_WORKERS, by default one
+#   per CPU as far as free memory allows; about 0.9 GB each), each a share of
+#   the files balanced by how long each took last time
+#   (~/.cache/devhub/vitest-timings.json), each running its share in the
+#   projects' shared workers (apps/desktop/vite.config.ts, testFiles()); the
+#   files that mostly wait on a real tmux or ssh run in processes of their own
+#   (DEVHUB_TEST_WAITING_WORKERS, 2).
+# - The Electron suites run side by side, each on an Xvfb display of its own.
+# - A step whose inputs have not changed since it last succeeded is skipped:
+#   the system packages, `pnpm install`, the desktop build (which the app
+#   stage reuses; DEVHUB_REBUILD=1 builds anyway) and the devhub command.
+# - fmt and lint keep a cache (node_modules/.cache) and look again only at
+#   what changed; prettier runs in shares side by side, eslint on its threads.
+#   Go keeps its build cache (/var/tmp/devhub-test-cache for the test user).
 #
 # Under root, the test stages run as the unprivileged user `devhub-test`
 # (created by `provision`): tests that make a directory unwritable and expect a
@@ -62,23 +85,65 @@ DEFAULT_STAGES=("${ALL_STAGES[@]}")
 
 STOP=0
 NO_PROVISION=0
+CHANGED=0
+CHANGED_BASE=""
 STAGES=()
-for arg in "$@"; do
+is_stage() { case " ${ALL_STAGES[*]} " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+args=("$@")
+for ((at = 0; at < ${#args[@]}; at++)); do
+	arg="${args[$at]}"
 	case "$arg" in
 		--stop) STOP=1 ;;
 		--no-provision) NO_PROVISION=1 ;;
+		--changed) CHANGED=1
+			next="${args[$((at + 1))]:-}"
+			if [ -n "$next" ] && [ "${next#-}" = "$next" ] && ! is_stage "$next"; then
+				CHANGED_BASE="$next"
+				at=$((at + 1))
+			fi
+			;;
+		--changed=*) CHANGED=1; CHANGED_BASE="${arg#--changed=}" ;;
 		-h | --help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
 		-*) echo "unknown option $arg" >&2; exit 2 ;;
 		*)
-			case " ${ALL_STAGES[*]} " in
-				*" $arg "*) STAGES+=("$arg") ;;
-				*) echo "unknown stage $arg (stages: ${ALL_STAGES[*]})" >&2; exit 2 ;;
-			esac
+			is_stage "$arg" || { echo "unknown stage $arg (stages: ${ALL_STAGES[*]})" >&2; exit 2; }
+			STAGES+=("$arg")
 			;;
 	esac
 done
+
+# --changed: what differs from the base (by default where this branch left
+# origin/main), in the working tree, plus untracked files git does not ignore.
+CHANGED_FILES=()
+if [ "$CHANGED" = 1 ]; then
+	if [ -z "$CHANGED_BASE" ]; then
+		CHANGED_BASE="$(git merge-base HEAD origin/main 2>/dev/null || git rev-parse HEAD)"
+	fi
+	git rev-parse --verify --quiet "$CHANGED_BASE^{commit}" >/dev/null || { echo "--changed: no commit $CHANGED_BASE" >&2; exit 2; }
+	while IFS= read -r file; do
+		[ -n "$file" ] && CHANGED_FILES+=("$file")
+	done < <({ git diff --name-only --diff-filter=d "$CHANGED_BASE" --; git ls-files -o --exclude-standard; } | sort -u)
+fi
+changed_under() {
+	local prefix file
+	for file in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+		for prefix in "$@"; do
+			case "$file" in "$prefix"*) return 0 ;; esac
+		done
+	done
+	return 1
+}
+
 if [ ${#STAGES[@]} -eq 0 ]; then
-	STAGES=("${DEFAULT_STAGES[@]}")
+	if [ "$CHANGED" = 1 ]; then
+		# The quick loop: what a change can break, on what it touched. The
+		# Electron suites and the app are left to the full run.
+		STAGES=(provision fmt lint typecheck vitest)
+		changed_under scripts/ && STAGES+=(scripts)
+		changed_under cli/ && STAGES+=(cli)
+	else
+		STAGES=("${DEFAULT_STAGES[@]}")
+	fi
 	[ "$NO_PROVISION" = 1 ] && STAGES=("${STAGES[@]:1}")
 fi
 
@@ -104,6 +169,7 @@ TEST_WRITABLE=(
 	apps/desktop/out/test-browser
 	apps/desktop/out/test-editor
 	apps/desktop/out/test-settings
+	apps/desktop/out/test-title-bar
 	apps/desktop/out/test-extension-host
 )
 
@@ -220,9 +286,15 @@ counts() {
 		parts = []
 		def total(pattern):
 		    return sum(int(m) for m in re.findall(pattern, text, re.M))
-		# vitest: "Tests  1234 passed | 3 skipped (1237)"
-		for line in re.findall(r"^\s*Tests\s+(.*\(\d+\))\s*$", text, re.M):
-		    parts.append("vitest " + line.strip())
+		# vitest: "Tests  1234 passed | 3 skipped (1237)", once per process
+		lines = re.findall(r"^\s*Tests\s+(.*\(\d+\))\s*$", text, re.M)
+		if lines:
+		    kinds = {}
+		    for line in lines:
+		        for n, kind in re.findall(r"(\d+) (\w+)", line):
+		            kinds[kind] = kinds.get(kind, 0) + int(n)
+		    whole = sum(int(n) for line in lines for n in re.findall(r"\((\d+)\)", line))
+		    parts.append("vitest " + " | ".join(f"{n} {k}" for k, n in kinds.items()) + f" ({whole}, {len(lines)} processes)")
 		# python unittest: "Ran 302 tests" + "OK (skipped=3)" / "FAILED (failures=1)"
 		ran = re.findall(r"^Ran (\d+) tests?", text, re.M)
 		if ran:
@@ -260,6 +332,76 @@ run_stage() {
 			exit 1
 		fi
 	fi
+}
+
+# --- stamps -----------------------------------------------------------------
+# What a step's result depends on, as one hash, so the step is skipped when it
+# has nothing new to do: every file git sees (tracked, or untracked and not
+# ignored) under the given paths, by content, plus any extra words.
+# sha1sum, or macOS's shasum.
+sha1() { if command -v sha1sum >/dev/null; then sha1sum "$@"; else shasum -a 1 "$@"; fi; }
+tree_stamp() {
+	local paths=() extra=()
+	while [ $# -gt 0 ] && [ "$1" != -- ]; do paths+=("$1"); shift; done
+	[ "${1:-}" = -- ] && shift && extra=("$@")
+	{
+		git ls-files -z -c -o --exclude-standard -- "${paths[@]}" | xargs -0 sh -c 'if command -v sha1sum >/dev/null; then sha1sum "$@"; else shasum -a 1 "$@"; fi' sha1 2>&1
+		printf '%s\n' ${extra[@]+"${extra[@]}"}
+	} | sha1 | cut -d' ' -f1
+}
+
+# A step's stamp: the hash of its inputs, and when the file it made was last
+# written, kept under node_modules/.cache/devhub (outside what the step
+# makes, which the packaged layout copies). A clean or a build by hand changes
+# that time, so the step runs again.
+STAMP_DIR=node_modules/.cache/devhub
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+stamp_current() { # name hash witness; never current without a hash
+	[ -n "$2" ] && [ -f "$3" ] && [ -f "$STAMP_DIR/$1" ] && [ "$(cat "$STAMP_DIR/$1")" = "$2 $(mtime "$3")" ]
+}
+stamp_write() { # name hash witness
+	mkdir -p "$STAMP_DIR" && echo "$2 $(mtime "$3")" >"$STAMP_DIR/$1"
+}
+
+# The desktop build, unless the last one was of exactly these inputs: its
+# sources, the workspace's lockfile, and where its tools come from.
+# DEVHUB_REBUILD=1 builds regardless.
+desktop_build() {
+	local stamp witness=apps/desktop/out/bundle/main.js
+	stamp="$(tree_stamp apps/desktop packages cli pnpm-lock.yaml package.json pnpm-workspace.yaml \
+		-- "tools=${DEVHUB_TOOLS_DIR:-}" "os=$OS")"
+	if [ "${DEVHUB_REBUILD:-0}" != 1 ] && stamp_current desktop-build "$stamp" "$witness"; then
+		echo "desktop build: up to date (DEVHUB_REBUILD=1 builds anyway)"
+		return 0
+	fi
+	pnpm --filter @devhub/desktop build || return 1
+	stamp_write desktop-build "$stamp" "$witness"
+	stamp_write devhub-cli "$(devhub_cli_hash)" apps/desktop/out/cli/SHA256SUMS
+}
+
+# The devhub command (cli/, Go) the tests run, unless out/cli holds a build
+# of the same sources.
+devhub_cli_hash() { tree_stamp cli apps/desktop/scripts/build-devhub-cli.mjs -- "$(go version 2>/dev/null)"; }
+devhub_cli_build() {
+	local stamp witness=apps/desktop/out/cli/SHA256SUMS
+	stamp="$(devhub_cli_hash)"
+	if stamp_current devhub-cli "$stamp" "$witness"; then
+		echo "devhub command: up to date"
+		return 0
+	fi
+	(cd apps/desktop && pnpm run build:devhub-cli) || return 1
+	stamp_write devhub-cli "$stamp" "$witness"
+}
+
+# What the test stages run that the build makes: the devhub command and the
+# bundled binaries (out/tmux, out/bash, out/rg, out/host-tools). Done once
+# before stages that run side by side, so none rewrites them under another.
+PREPARED=0
+BUILT=0
+prepare_binaries() {
+	[ "$PREPARED" = 1 ] && return 0
+	devhub_cli_build || return 1
+	(cd apps/desktop && pnpm run build:binaries) || return 1
 }
 
 # --- provision --------------------------------------------------------------
@@ -305,47 +447,320 @@ provision_test_user() {
 	fi
 }
 
+# Each step is skipped when what it depends on has not changed since it last
+# succeeded: the system packages by their list (a stamp under ~/.cache, as
+# they are the machine's), the install by the lockfile and every package.json
+# , the build by its inputs (desktop_build).
+SYSTEM_STAMP_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/devhub/system-packages.stamp"
+
 provision() {
 	set -e
-	provision_system
+	local stamp
+	stamp="$(printf '%s\n' "${LINUX_PACKAGES[@]}" "$(id -u)" | sha1 | cut -d' ' -f1)"
+	if [ -n "$stamp" ] && [ -f "$SYSTEM_STAMP_FILE" ] && [ "$(cat "$SYSTEM_STAMP_FILE")" = "$stamp" ]; then
+		echo "system packages: present when last looked ($SYSTEM_STAMP_FILE)"
+	else
+		provision_system
+		mkdir -p "$(dirname "$SYSTEM_STAMP_FILE")" && echo "$stamp" >"$SYSTEM_STAMP_FILE"
+	fi
 	provision_test_user
-	pnpm install --frozen-lockfile
+	stamp="$(tree_stamp pnpm-lock.yaml pnpm-workspace.yaml "*package.json" -- "$(node --version)")"
+	if stamp_current pnpm-install "$stamp" node_modules/.modules.yaml; then
+		echo "pnpm install: up to date"
+	else
+		pnpm install --frozen-lockfile
+		stamp_write pnpm-install "$stamp" node_modules/.modules.yaml
+	fi
 	echo "electron: $(apps/desktop/scripts/electron-path.sh)"
 	# The build compiles the devhub command (cli/, Go); go.mod states the
 	# version, and GOTOOLCHAIN fetches it when the installed Go is older.
 	command -v go >/dev/null || { echo "Go is not installed: the build needs it for cli/ (https://go.dev/dl/)" >&2; return 1; }
 	echo "go: $(go version)"
-	pnpm --filter @devhub/desktop build
+	# The quick loop tests the sources, not the build: one there is kept as it
+	# is (the vitest stage makes the binaries it runs). The full run rebuilds.
+	if [ "$CHANGED" = 1 ] && [ -f apps/desktop/out/bundle/main.js ]; then
+		echo "desktop build: kept as it is (--changed; the full run builds it again when its sources changed)"
+	else
+		desktop_build
+	fi
 	set +e
 }
 
 # --- the stages -------------------------------------------------------------
+# How many vitest processes run side by side: the files are shared out
+# between them by how long each took last time (apps/desktop/vite.config.ts,
+# share()), and each runs its share with the projects' own one-worker layout.
+# DEVHUB_TEST_WORKERS overrides the default: one per CPU, as far as the free
+# memory allows (about 1.5 GB each at most).
+vitest_workers() {
+	if [ -n "${DEVHUB_TEST_WORKERS:-}" ]; then
+		echo "$DEVHUB_TEST_WORKERS"
+		return
+	fi
+	local cpus memory
+	cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+	memory="$(awk '/^MemAvailable:/ {print int($2 / 1572864)}' /proc/meminfo 2>/dev/null || echo "$cpus")"
+	[ -n "$memory" ] && [ "$memory" -lt "$cpus" ] && cpus="$memory"
+	[ "$cpus" -lt 1 ] && cpus=1
+	echo "$cpus"
+}
+
+# Each file's time in the last run, shared by every checkout of this user (a
+# fresh worktree's first run is balanced too). Only balance depends on it.
+VITEST_TIMINGS="${XDG_CACHE_HOME:-$HOME/.cache}/devhub/vitest-timings.json"
+
 stage_vitest() {
 	prepare_test_user || return 1
-	(cd apps/desktop && pnpm run build:devhub-cli && pnpm run build:binaries && pnpm run build:extensions) || return 1
-	# Two runs side by side, each on one worker: the files that mostly wait on
-	# a real tmux, ssh or git (the `waiting` project,
-	# apps/desktop/vite.config.ts) beside everything else, which computes.
-	local vitest=(node_modules/.bin/vitest run --pool=threads --maxWorkers=1 --minWorkers=1 --reporter=default --reporter=json)
-	(cd apps/desktop && as_test_user "${vitest[@]}" --project waiting --outputFile.json="$LOG_DIR/vitest-waiting.json") >"$LOG_DIR/vitest-waiting.log" 2>&1 &
-	local waiting=$!
-	(cd apps/desktop && as_test_user "${vitest[@]}" --project node --project mocked --project page --outputFile.json="$LOG_DIR/vitest.json")
-	local rest=$?
-	wait "$waiting"
-	local waited=$?
-	echo "--- the waiting project ($LOG_DIR/vitest-waiting.log)"
-	cat "$LOG_DIR/vitest-waiting.log"
-	[ "$rest" -eq 0 ] && [ "$waited" -eq 0 ]
+	prepare_binaries || return 1
+	local workers waiting_workers
+	workers="$(vitest_workers)"
+	# The files that mostly wait on a real tmux, ssh or git (the `waiting`
+	# project) run in processes of their own beside the rest: they sleep more
+	# than they compute.
+	waiting_workers="${DEVHUB_TEST_WAITING_WORKERS:-2}"
+	local only=()
+	if [ "$CHANGED" = 1 ]; then
+		local list="$LOG_DIR/vitest-related.txt" count waiting_count
+		(cd apps/desktop && node scripts/related-tests.mjs ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}) >"$list" || return 1
+		if [ "$(head -1 "$list")" = ALL ]; then
+			echo "vitest: the change reaches every test file"
+		else
+			count="$(wc -l <"$list" | tr -d ' ')"
+			echo "vitest: $count test file(s) reach the change since $CHANGED_BASE ($list)"
+			[ "$count" -eq 0 ] && return 0
+			waiting_count="$(sed -n '/^const WAITING = \[/,/^\];/p' apps/desktop/vite.config.ts | grep -c -F -f "$list")"
+			# About 30 files a process: fewer files are not worth another start.
+			[ $(((count + 29) / 30)) -lt "$workers" ] && workers=$(((count + 29) / 30))
+			[ "$waiting_count" -lt "$waiting_workers" ] && waiting_workers="$waiting_count"
+			only=(DEVHUB_VITEST_ONLY="$list")
+		fi
+	fi
+	# Every process shares the files out from the same copy of the timings.
+	local snapshot="$LOG_DIR/vitest-timings.json"
+	rm -f "$LOG_DIR"/vitest-*.json "$LOG_DIR"/vitest-*.log
+	if [ -f "$VITEST_TIMINGS" ]; then cp "$VITEST_TIMINGS" "$snapshot"; else echo '{}' >"$snapshot"; fi
+	echo "vitest: $workers processes for the computing files, $waiting_workers for the waiting ones (DEVHUB_TEST_WORKERS, DEVHUB_TEST_WAITING_WORKERS)"
+	local vitest=(node_modules/.bin/vitest run --pool=threads --passWithNoTests --reporter=default --reporter=json)
+	local pids=() names=() i name
+	for i in $(seq 1 "$workers"); do
+		name="vitest-$i"
+		(cd apps/desktop && as_test_user env ${only[@]+"${only[@]}"} DEVHUB_VITEST_SHARD="$i/$workers" DEVHUB_VITEST_TIMINGS="$snapshot" \
+			"${vitest[@]}" --project node --project mocked --project page --outputFile.json="$LOG_DIR/$name.json") \
+			>"$LOG_DIR/$name.log" 2>&1 &
+		pids+=($!)
+		names+=("$name")
+	done
+	for i in $(seq 1 "$waiting_workers"); do
+		name="vitest-waiting-$i"
+		(cd apps/desktop && as_test_user env ${only[@]+"${only[@]}"} DEVHUB_VITEST_SHARD="$i/$waiting_workers" DEVHUB_VITEST_TIMINGS="$snapshot" \
+			"${vitest[@]}" --project waiting --outputFile.json="$LOG_DIR/$name.json") \
+			>"$LOG_DIR/$name.log" 2>&1 &
+		pids+=($!)
+		names+=("$name")
+	done
+	local failed=0 status
+	for i in "${!pids[@]}"; do
+		wait "${pids[$i]}"
+		status=$?
+		name="${names[$i]}"
+		if [ "$status" -ne 0 ]; then
+			failed=1
+			echo "--- $name FAILED (exit $status): $LOG_DIR/$name.log"
+			cat "$LOG_DIR/$name.log"
+		else
+			echo "--- $name ($LOG_DIR/$name.log)"
+			sed 's/\x1b\[[0-9;]*m//g' "$LOG_DIR/$name.log" | grep -E '^ *(Test Files|Tests|Duration) '
+		fi
+	done
+	# One report for the whole run (the slowest files: vitest.json), and the
+	# timings the next run shares its files out by.
+	python3 - "$LOG_DIR" "$VITEST_TIMINGS" <<-'EOF'
+		import glob, json, os, sys
+		log_dir, timings_path = sys.argv[1], sys.argv[2]
+		merged, timings = None, {}
+		for path in sorted(glob.glob(os.path.join(log_dir, "vitest-*.json"))):
+		    if path.endswith("vitest-timings.json"):
+		        continue
+		    try:
+		        report = json.load(open(path))
+		    except (OSError, ValueError):
+		        continue
+		    if merged is None:
+		        merged = report
+		    else:
+		        for key, value in report.items():
+		            if key.startswith("num") and isinstance(value, int):
+		                merged[key] = merged.get(key, 0) + value
+		        merged["testResults"] += report["testResults"]
+		        merged["success"] = merged["success"] and report["success"]
+		        merged["startTime"] = min(merged["startTime"], report["startTime"])
+		    for result in report["testResults"]:
+		        name = os.path.relpath(result["name"], os.path.join(os.path.dirname(os.path.dirname(log_dir)), "apps", "desktop"))
+		        timings[name] = round(result["endTime"] - result["startTime"])
+		if merged is not None:
+		    json.dump(merged, open(os.path.join(log_dir, "vitest.json"), "w"))
+		if timings:
+		    try:
+		        os.makedirs(os.path.dirname(timings_path), exist_ok=True)
+		        old = json.load(open(timings_path)) if os.path.exists(timings_path) else {}
+		        old.update(timings)
+		        json.dump(old, open(timings_path + ".tmp", "w"), indent=0, sort_keys=True)
+		        os.replace(timings_path + ".tmp", timings_path)
+		    except (OSError, ValueError) as error:
+		        print(f"vitest timings not kept: {error}")
+	EOF
+	[ "$failed" -eq 0 ]
+}
+
+# The Electron suites, side by side: each is a process of its own with its
+# own scratch and out/test-* directory, and here its own XDG_CONFIG_HOME (so
+# no two share Electron's profile) and, on Linux, its own Xvfb display (they
+# test which window has the focus, which another suite's windows would take).
+# Each starts its search for a free display number somewhere else, so they
+# do not race `xvfb-run -a` for the same one.
+PTY_RUNS=(terminal browser editor settings titleBar extensionHost)
+
+pty_runs() {
+	local log_dir="$1" pids=() run started=$SECONDS status failed=0 i=0 display
+	shift
+	display=$((200 + RANDOM % 4000))
+	for run in "$@"; do
+		local wrap=()
+		# The terminal suite needs no display.
+		if [ "$run" != terminal ] && [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
+			wrap=(xvfb-run -a -n "$((display + i * 50))" -s "-screen 0 1280x1024x24")
+		fi
+		i=$((i + 1))
+		(
+			config="$(mktemp -d "${TMPDIR:-/tmp}/devhub-pty-config-XXXXXX")"
+			trap 'rm -rf "$config"' EXIT
+			begun=$SECONDS
+			XDG_CONFIG_HOME="$config" ${wrap[@]+"${wrap[@]}"} "test/$run/run-under-electron.sh" >"$log_dir/pty-$run.log" 2>&1
+			code=$?
+			echo "(exit $code after $((SECONDS - begun))s)" >>"$log_dir/pty-$run.log"
+			exit "$code"
+		) &
+		pids+=($!)
+	done
+	i=0
+	for run in "$@"; do
+		wait "${pids[$i]}"
+		status=$?
+		i=$((i + 1))
+		echo "--- pty: $run ($log_dir/pty-$run.log)"
+		if [ "$status" -ne 0 ]; then
+			failed=1
+			cat "$log_dir/pty-$run.log"
+		else
+			grep -E '^ℹ (tests|pass|fail) |^# (pass|fail|tests)|^\(exit ' "$log_dir/pty-$run.log"
+		fi
+	done
+	echo "pty: $((SECONDS - started))s side by side"
+	return "$failed"
 }
 
 stage_pty() {
 	prepare_test_user || return 1
-	(cd apps/desktop && pnpm run build:binaries && pnpm run build:extensions) || return 1
-	(cd apps/desktop && as_test_user test/terminal/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/browser/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/editor/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/settings/run-under-electron.sh) || return 1
-	(cd apps/desktop && as_test_user test/extensionHost/run-under-electron.sh)
+	prepare_binaries || return 1
+	(cd apps/desktop && as_test_user bash -c "$(declare -f pty_runs); pty_runs \"\$@\"" pty_runs "$LOG_DIR" "${PTY_RUNS[@]}")
+}
+
+# fmt and lint: what the package's `fmt:check` and `lint` check, prettier
+# side by side over shares of the files (prettier has no threads of its own),
+# eslint on its own threads. Under --changed, on the changed files alone:
+# prettier on those inside the paths `fmt:check` names, eslint on those in
+# apps/desktop. A change to their configuration checks everything.
+fmt_files() { # the files under fmt:check's paths, of those given (or every file)
+	node -e '
+		const path = require("node:path");
+		const { execFileSync } = require("node:child_process");
+		const words = require("./apps/desktop/package.json").scripts["fmt:check"].split(/\s+/);
+		const roots = words.filter((w) => w !== "prettier" && !w.startsWith("-"))
+			.map((w) => path.normalize(path.join("apps/desktop", w)));
+		let files = process.argv.slice(1);
+		if (process.env.ALL === "1") {
+			files = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard", "--", ...roots],
+				{ encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+		}
+		for (const file of files) {
+			if (roots.some((root) => file === root || file.startsWith(root + "/"))) {
+				// Its share by its name, so a file keeps its share (and its
+				// share keeps its cache) as other files come and go.
+				const share = require("node:crypto").createHash("sha1").update(file).digest().readUInt32BE(0) % Number(process.env.SHARES || 1);
+				console.log(share + " " + path.relative("apps/desktop", file));
+			}
+		}
+	' "$@"
+}
+
+stage_fmt() {
+	local all=1 i pids=() failed=0 shares count
+	if [ "$CHANGED" = 1 ] && ! changed_under apps/desktop/package.json apps/desktop/.prettierrc.json apps/desktop/.prettierignore pnpm-lock.yaml; then
+		all=0
+	fi
+	shares="$(vitest_workers)"
+	rm -f "$LOG_DIR"/fmt-[0-9]*.log
+	local list="$LOG_DIR/fmt-files.txt"
+	if [ "$all" = 1 ]; then
+		ALL=1 SHARES="$shares" fmt_files >"$list"
+	else
+		SHARES="$shares" fmt_files ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"} >"$list"
+	fi
+	count="$(wc -l <"$list" | tr -d ' ')"
+	if [ "$all" = 1 ]; then echo "prettier --check: $count files"; else echo "prettier --check: $count changed file(s) (since $CHANGED_BASE)"; fi
+	[ "$count" -eq 0 ] && return 0
+	for ((i = 0; i < shares; i++)); do
+		local mine=() share file
+		while read -r share file; do
+			# Not a symbolic link: prettier passes over those in a directory.
+			[ "$share" = "$i" ] && [ -f "apps/desktop/$file" ] && [ ! -L "apps/desktop/$file" ] && mine+=("$file")
+		done <"$list"
+		[ ${#mine[@]} -eq 0 ] && continue
+		(cd apps/desktop && node_modules/.bin/prettier --check --cache --cache-location "node_modules/.cache/prettier/share-$i" --ignore-unknown "${mine[@]}") >"$LOG_DIR/fmt-$i.log" 2>&1 &
+		pids+=($!)
+	done
+	for i in "${!pids[@]}"; do
+		wait "${pids[$i]}" || failed=1
+	done
+	cat "$LOG_DIR"/fmt-[0-9]*.log | grep -v '^Checking formatting\.\.\.$'
+	return "$failed"
+}
+
+stage_lint() {
+	if [ "$CHANGED" != 1 ] || changed_under apps/desktop/eslint.config.js apps/desktop/package.json pnpm-lock.yaml; then
+		pnpm run lint
+		return
+	fi
+	local files=() file
+	for file in ${CHANGED_FILES[@]+"${CHANGED_FILES[@]}"}; do
+		case "$file" in apps/desktop/*) [ -f "$file" ] && files+=("${file#apps/desktop/}") ;; esac
+	done
+	echo "eslint on ${#files[@]} changed file(s) (since $CHANGED_BASE)"
+	[ ${#files[@]} -eq 0 ] && return 0
+	(cd apps/desktop && node_modules/.bin/eslint --cache --cache-location node_modules/.cache/eslint/ --no-warn-ignored --concurrency auto "${files[@]}")
+}
+
+# typecheck: each `tsgo -p` of the package's `typecheck` script, side by side
+# (they share nothing; one after another they leave cores idle).
+stage_typecheck() {
+	local commands=() pids=() i failed=0 command
+	while IFS= read -r command; do commands+=("$command"); done < <(
+		node -p 'require("./apps/desktop/package.json").scripts.typecheck.split(" && ").join("\n")'
+	)
+	for i in "${!commands[@]}"; do
+		(cd apps/desktop && PATH="$PWD/node_modules/.bin:$PATH" eval "${commands[$i]}") >"$LOG_DIR/typecheck-$i.log" 2>&1 &
+		pids+=($!)
+	done
+	for i in "${!commands[@]}"; do
+		if wait "${pids[$i]}"; then
+			echo "ok    ${commands[$i]}"
+		else
+			failed=1
+			echo "FAIL  ${commands[$i]}"
+			cat "$LOG_DIR/typecheck-$i.log"
+		fi
+	done
+	return "$failed"
 }
 
 stage_scripts() {
@@ -358,8 +773,17 @@ stage_scripts() {
 stage_cli() {
 	prepare_test_user || return 1
 	(cd cli && test -z "$(gofmt -l .)") || { (cd cli && gofmt -l .); return 1; }
-	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go vet -p 1 ./...) || return 1
-	(cd cli && as_test_user env GOCACHE="${TEST_HOME:-$HOME}/.cache/go-build" GOPATH="${TEST_HOME:-$HOME}/go" go test -p 1 -count=1 ./...)
+	# Go's build cache outlives the run (a fresh one compiles the standard
+	# library again, most of this stage); the test user's own, kept apart.
+	local cache="${XDG_CACHE_HOME:-$HOME/.cache}/go-build" gopath="${GOPATH:-$HOME/go}"
+	if [ -n "$TEST_USER" ]; then
+		cache="/var/tmp/devhub-test-cache/go-build"
+		gopath="/var/tmp/devhub-test-cache/go"
+		mkdir -p "$cache" "$gopath"
+		chown "$TEST_USER:" /var/tmp/devhub-test-cache "$cache" "$gopath"
+	fi
+	(cd cli && as_test_user env GOCACHE="$cache" GOPATH="$gopath" go vet -p "$(vitest_workers)" ./...) || return 1
+	(cd cli && as_test_user env GOCACHE="$cache" GOPATH="$gopath" go test -p "$(vitest_workers)" -count=1 ./...)
 }
 
 stage_app() {
@@ -368,16 +792,34 @@ stage_app() {
 		return
 	fi
 	local build="$LOG_DIR/app-build.log" layout="$REPO_ROOT/.spike/test-local/app-layout"
-	pnpm --filter @devhub/desktop build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
+	if [ "$BUILT" != 1 ]; then
+		desktop_build >"$build" 2>&1 || { tail -40 "$build"; return 1; }
+		head -1 "$build"
+	else
+		: >"$build"
+	fi
 	if [ "$OS" = Linux ]; then
-		# The packaged app's own tree, run by npm's Electron.
-		scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1 || { tail -40 "$build"; return 1; }
-		local args=()
-		# Chromium refuses to run as root with its sandbox on.
-		[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
-		xvfb-run -a -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || return 1
-		# A Workspace terminal's scroll, frame by frame, on the build just made.
-		(cd apps/desktop && xvfb-run -a -s "-screen 0 1280x1024x24" node test/app/terminal-scroll.mjs)
+		# Two apps side by side, each on a display of its own (searched for
+		# from different numbers, so they do not race for one): a Workspace
+		# terminal's scroll, frame by frame, on the source build, and the smoke
+		# test of the packaged app's own tree, run by npm's Electron.
+		local scroll="$LOG_DIR/app-scroll.log" display=$((200 + RANDOM % 4000)) started=$SECONDS
+		(cd apps/desktop && xvfb-run -a -n "$display" -s "-screen 0 1280x1024x24" node test/app/terminal-scroll.mjs) >"$scroll" 2>&1 &
+		local scrolling=$! smoked=0 scrolled=0
+		if scripts/package-nightly.py --layout-only "$layout" >>"$build" 2>&1; then
+			local args=()
+			# Chromium refuses to run as root with its sandbox on.
+			[ "$(id -u)" = 0 ] && args+=(--electron-arg=--no-sandbox)
+			xvfb-run -a -n "$((display + 50))" -s "-screen 0 1280x1024x24" scripts/smoke_packaged_app.py --layout "$layout" "${args[@]}" || smoked=1
+			echo "(smoke test: $((SECONDS - started))s)"
+		else
+			tail -40 "$build"
+			smoked=1
+		fi
+		wait "$scrolling" || scrolled=1
+		cat "$scroll"
+		echo "(terminal scroll: exit $scrolled)"
+		[ "$smoked" = 0 ] && [ "$scrolled" = 0 ]
 	else
 		scripts/smoke_packaged_app.py --source || return 1
 		(cd apps/desktop && node test/app/terminal-scroll.mjs)
@@ -392,18 +834,98 @@ summarize() {
 	du -sh node_modules apps/desktop/node_modules "$(dirname "$(dirname "$(apps/desktop/scripts/electron-path.sh 2>/dev/null)")")" 2>/dev/null | sed 's/^/    /'
 }
 
-for stage in "${STAGES[@]}"; do
-	case "$stage" in
-		provision) run_stage provision provision ;;
-		fmt) run_stage fmt pnpm run fmt ;;
-		lint) run_stage lint pnpm run lint ;;
-		typecheck) run_stage typecheck pnpm run typecheck ;;
-		vitest) run_stage vitest stage_vitest ;;
-		pty) run_stage pty stage_pty ;;
-		scripts) run_stage scripts stage_scripts ;;
-		cli) run_stage cli stage_cli ;;
-		app) run_stage app stage_app ;;
+stage_function() {
+	case "$1" in
+		provision) echo provision ;;
+		*) echo "stage_$1" ;;
 	esac
-done
+}
+
+# Stages side by side: each writes its own log, and the logs are shown in
+# order once all are done.
+run_together() {
+	if [ $# -eq 1 ]; then
+		run_stage "$1" "$(stage_function "$1")"
+		return
+	fi
+	local name pids=() i=0 status took summary
+	printf '\n\033[1m==> %s, side by side\033[0m  (logs: %s/<stage>.log)\n' "$*" "${LOG_DIR#"$REPO_ROOT"/}"
+	for name in "$@"; do
+		(
+			begun=$SECONDS
+			"$(stage_function "$name")" >"$LOG_DIR/$name.log" 2>&1
+			code=$?
+			echo "$code $((SECONDS - begun))" >"$LOG_DIR/$name.status"
+		) &
+		pids+=($!)
+	done
+	for name in "$@"; do
+		wait "${pids[$i]}"
+		i=$((i + 1))
+		read -r status took <"$LOG_DIR/$name.status" || { status=1; took=0; }
+		rm -f "$LOG_DIR/$name.status"
+		printf '\n\033[1m==> %s\033[0m  (log: %s, %ds)\n' "$name" "${LOG_DIR#"$REPO_ROOT"/}/$name.log" "$took"
+		cat "$LOG_DIR/$name.log"
+		summary="$(counts "$LOG_DIR/$name.log")"
+		if [ "$status" = 0 ]; then
+			RESULTS+=("$(printf '%-10s  ok    %4ds  %s' "$name" "$took" "$summary")")
+		else
+			RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s (exit %s)' "$name" "$took" "$summary" "$status")")
+			FAILED=1
+		fi
+	done
+	if [ "$FAILED" = 1 ] && [ "$STOP" = 1 ]; then
+		summarize
+		exit 1
+	fi
+}
+
+# The stages run in steps: provision; the checks that read the sources (fmt,
+# lint, typecheck, scripts, cli) side by side; once what the suites run (the
+# build, the binaries, the test user) is made, the Electron suites and the
+# app side by side; then vitest. DEVHUB_TEST_SERIAL=1 runs every stage on its
+# own, one after another.
+in_stages() {
+	local stage wanted
+	for wanted in "$@"; do
+		for stage in "${STAGES[@]}"; do [ "$stage" = "$wanted" ] && echo "$stage"; done
+	done
+}
+if [ "${DEVHUB_TEST_SERIAL:-0}" = 1 ]; then
+	for stage in "${STAGES[@]}"; do run_stage "$stage" "$(stage_function "$stage")"; done
+else
+	checks=() suites=()
+	while read -r stage; do [ -n "$stage" ] && checks+=("$stage"); done < <(in_stages fmt lint typecheck scripts cli)
+	while read -r stage; do [ -n "$stage" ] && suites+=("$stage"); done < <(in_stages vitest pty app)
+	[ -n "$(in_stages provision)" ] && run_stage provision provision
+	# The test user's home is made once, not by each stage beside the others.
+	if [ -n "$(in_stages scripts cli vitest pty)" ]; then prepare_test_user >"$LOG_DIR/prepare-user.log" 2>&1 || cat "$LOG_DIR/prepare-user.log"; fi
+	[ ${#checks[@]} -gt 0 ] && run_together "${checks[@]}"
+	if [ ${#suites[@]} -gt 1 ]; then
+		printf '\n\033[1m==> before the suites\033[0m  (log: %s)\n' "${LOG_DIR#"$REPO_ROOT"/}/prepare.log"
+		{
+			prepare_test_user &&
+				{ [ -z "$(in_stages app)" ] || [ "$OS" != Linux ] || { desktop_build && BUILT=1; }; } &&
+				prepare_binaries && PREPARED=1
+		} >"$LOG_DIR/prepare.log" 2>&1
+		if [ "$PREPARED" = 1 ]; then
+			grep -E 'up to date|as they were' "$LOG_DIR/prepare.log"
+			# The Electron suites and the app side by side, then vitest on every
+			# core: beside vitest's saturated CPU the browser suite's timing
+			# fails (a fixed sleep before its cursor checks; a script's goto on
+			# a new tab that can return on the blank page's load).
+			electron=()
+			while read -r stage; do [ -n "$stage" ] && electron+=("$stage"); done < <(in_stages pty app)
+			[ ${#electron[@]} -gt 0 ] && run_together "${electron[@]}"
+			[ -n "$(in_stages vitest)" ] && run_stage vitest stage_vitest
+		else
+			cat "$LOG_DIR/prepare.log"
+			RESULTS+=("$(printf '%-10s  FAIL  %4ds  %s' prepare 0 "the build or the binaries the suites run")")
+			FAILED=1
+		fi
+	elif [ ${#suites[@]} -eq 1 ]; then
+		run_stage "${suites[0]}" "$(stage_function "${suites[0]}")"
+	fi
+fi
 summarize
 exit $FAILED

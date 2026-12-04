@@ -700,9 +700,13 @@ export function Picker({
           questionId={questionId}
         />
 
-        <div className="picker-search">
+        <div
+          className={`picker-search${cancelRow === undefined ? "" : " is-silent"}`}
+        >
           {/* A line of typing searches nothing. */}
-          {onTyped === undefined ? <PickerSearchGlyph /> : null}
+          {onTyped === undefined && cancelRow === undefined ? (
+            <PickerSearchGlyph />
+          ) : null}
           <input
             ref={input}
             className="picker-input"
@@ -712,7 +716,7 @@ export function Picker({
             value={query}
             // Answered: the field keeps the keyboard so nothing else grabs it,
             // and takes nothing.
-            readOnly={taken !== undefined}
+            readOnly={taken !== undefined || cancelRow !== undefined}
             onCompositionStart={() => {
               composing.current = true;
             }}

@@ -176,6 +176,12 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	private poll: ReturnType<typeof setInterval> | undefined;
 	private polling = false;
 	private closed = false;
+	/**
+	 * The looks DevHub began by itself (a poll round, a watch's settled
+	 * check), still running: `close` waits for them, so that no command of
+	 * theirs is still at work where the files are once it is done.
+	 */
+	private readonly looking = new Set<Promise<void>>();
 	/** Each followed directory's entries as the page last got them (`listingKey`). */
 	private readonly listed = new Map<string, string>();
 	private followedDirectories = new Set<string>();
@@ -306,7 +312,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			this.poll = undefined;
 		} else if (this.poll === undefined) {
 			this.poll = setInterval(() => {
-				void this.pollRound();
+				this.background(this.pollRound());
 			}, this.options.pollMs);
 		}
 	}
@@ -484,12 +490,16 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			directory,
 			setTimeout(() => {
 				this.listingDue.delete(directory);
-				void this.checkListing(directory);
+				this.background(this.checkListing(directory));
 			}, SETTLE_MS),
 		);
 	}
 
-	close(): void {
+	/**
+	 * Follow nothing more; done once every look already begun has ended (a
+	 * poll's command may be at work in the container when it is asked).
+	 */
+	async close(): Promise<void> {
 		this.closed = true;
 		for (const watcher of this.directories.values()) watcher.close();
 		this.directories.clear();
@@ -501,6 +511,13 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		this.listingDue.clear();
 		if (this.poll !== undefined) clearInterval(this.poll);
 		this.poll = undefined;
+		await Promise.allSettled([...this.looking]);
+	}
+
+	/** Keep a look DevHub began by itself until it ends (`close` waits for it). */
+	private background(look: Promise<void>): void {
+		this.looking.add(look);
+		void look.finally(() => this.looking.delete(look));
 	}
 
 	/** Look at `path` now, and say it if it is not what was known. */
@@ -703,7 +720,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			path,
 			setTimeout(() => {
 				this.due.delete(path);
-				void this.check(path);
+				this.background(this.check(path));
 			}, SETTLE_MS),
 		);
 	}

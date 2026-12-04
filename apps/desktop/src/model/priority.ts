@@ -1,5 +1,5 @@
 /**
- * Task priority (`docs/orchestrator.md`, "Priority"): every open task has
+ * Task priority (`docs/orchestrator.md`, "Priority: the one order"): every open task has
  * one, a real number, unique among the open tasks. Higher goes first —
  * the run queue (whose agent starts next), the checks that walk the tasks
  * and every list and the graph's roots all read the open tasks in

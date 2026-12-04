@@ -144,12 +144,12 @@ function failed(error: unknown): { ok: false; reason: string } {
 }
 
 export function registerWebSignInIpc(options: {
-	readonly ipcMain: Pick<PageIpc, "handle">;
+	readonly pageIpc: Pick<PageIpc, "handle">;
 	readonly settingsPage: () => WebContents | undefined;
 	readonly state: () => WebSignInState;
 }): void {
 	const manage = <T>(channel: string, work: () => T) =>
-		options.ipcMain.handle(channel, (event: IpcMainInvokeEvent) => {
+		options.pageIpc.handle(channel, (event: IpcMainInvokeEvent) => {
 			const settings = options.settingsPage();
 			if (settings === undefined || event.sender !== settings)
 				throw new Error("only the Settings window signs a phone in");

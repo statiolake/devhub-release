@@ -13,14 +13,20 @@ const FIELDS = [
   "pull.review",
   "pull.checks",
   "pull.comments",
-  "report.accepted",
   "wait.met",
 ] as const;
 
 type Field = (typeof FIELDS)[number];
 type Value = string | boolean;
+/**
+ * The fact `approved`: the task's proceeded steps (docs/orchestrator.md,
+ * "Workflows"). Not read from the facts but from the task's approvals
+ * (`Approved`), so a state can say that a step is not proceeded yet
+ * (`contains` with `not = true`).
+ */
+const APPROVED = "approved";
 type Condition = {
-  readonly fact: Field;
+  readonly fact: Field | typeof APPROVED;
   readonly equals?: Value;
   readonly starts_with?: string;
   readonly contains?: string;
@@ -36,7 +42,7 @@ const WORK_STATES = [
 ] as const;
 type WorkState = (typeof WORK_STATES)[number];
 
-interface WorkflowState {
+export interface WorkflowState {
   readonly name: string;
   readonly work: WorkState;
   readonly when: readonly Condition[];
@@ -44,11 +50,43 @@ interface WorkflowState {
   readonly entry?: WorkflowEntry;
   /**
    * Where work outside the workflow is put back in: exactly one state per
-   * workflow, with an `entry` (docs/orchestrator.md, "The primary entry
-   * point"). At DevHub's start every unmatched task is entered here.
+   * workflow, with an `entry` (docs/orchestrator.md, "Reading and
+   * entering"). At DevHub's start every unmatched task is entered here.
    */
   readonly primary_entry_point?: true;
+  /**
+   * A task whose Issue matches this state is dropped by rule: DevHub stops
+   * tracking it (`task drop`: its agents stopped, its worktrees cleaned),
+   * logged and told to the main leader; GitHub is not touched
+   * (docs/orchestrator.md, "Workflows"). Never with `entry` or
+   * `primary_entry_point`: a state DevHub enters a task into is not one it
+   * drops it from.
+   */
+  readonly drop?: true;
+  /**
+   * The step the person must let the task proceed to before it enters this
+   * state (docs/orchestrator.md, "Workflows"): the state matches only while
+   * the step is proceeded (`Approved`) — recorded by 「すすめてよい」 on the
+   * member's `proceed` for it, kept while the task stays in a state of the
+   * step, consumed when it leaves. The gate is on entering, never on
+   * staying.
+   */
+  readonly approval?: string;
+  /**
+   * `task done` is allowed here (docs/orchestrator.md, "Completion"): the
+   * work may be declared done in this state; in every other state of the
+   * workflow it is refused.
+   */
+  readonly done_allowed?: true;
 }
+
+/** `requires_review` on a state: gone, said by name with what replaces it. */
+export const REQUIRES_REVIEW_GONE =
+  'requires_review is gone: the person\'s approval is a step of the workflow now. Write approval = "<step>" on the state the task may be in only once the person approved that step (the state after the review), and delete requires_review (docs/orchestrator.md, "Workflows")';
+
+/** `report.accepted` in a `when`: gone, said by name with what replaces it. */
+export const REPORT_ACCEPTED_GONE =
+  'report.accepted is gone: a state that needs the person\'s approval says so itself with approval = "<step>" (it matches only once that step is approved for the task\'s current premise and pull request head). Delete this condition and write approval on the state (docs/orchestrator.md, "Workflows")';
 
 /** The workflow's primary entry point (validated: exactly one). */
 export function primaryEntryPoint(
@@ -96,21 +134,41 @@ export type WorkflowReading =
   | { readonly kind: "unmatched" }
   | { readonly kind: "unread" };
 
+/** Whether a step is approved now; undefined: not known yet. */
+export type Approved = (step: string) => boolean | undefined;
+
 /** Read the current state, leaving choices and incomplete readings explicit. */
 export function readWorkflow(
   states: readonly WorkflowState[],
   facts: WorkflowFacts,
+  /**
+   * Whether a step is approved for the task's current premise
+   * (`approval`); undefined: not known yet (the head not read).
+   */
+  approved: Approved = () => false,
 ): WorkflowReading {
   const found: WorkflowState[] = [];
   for (const state of states) {
     if (state.when.length === 0) continue;
-    const conditions = state.when.map((condition) => matches(condition, facts));
+    const approval =
+      state.approval === undefined ? true : approved(state.approval);
+    if (approval === false) continue;
+    const conditions = state.when.map((condition) =>
+      matches(condition, facts, approved),
+    );
     if (conditions.includes(false)) continue;
-    if (conditions.includes(undefined)) return { kind: "unread" };
+    if (conditions.includes(undefined) || approval === undefined)
+      return { kind: "unread" };
     found.push(state);
   }
   if (found.length > 1) return { kind: "ambiguous", candidates: found };
-  const state = found[0] ?? states.find((one) => one.when.length === 0);
+  const state =
+    found[0] ??
+    states.find(
+      (one) =>
+        one.when.length === 0 &&
+        (one.approval === undefined || approved(one.approval) === true),
+    );
   if (state !== undefined) return { kind: "matched", state };
   return { kind: "unmatched" };
 }
@@ -119,10 +177,14 @@ export function readWorkflow(
 export function workflowEntries(
   states: readonly WorkflowState[],
   facts: WorkflowFacts,
+  approved: Approved = () => false,
 ): readonly (WorkflowState & { readonly entry: WorkflowEntry })[] {
   return states.flatMap((state) => {
     const entry = state.entry;
     if (entry === undefined || facts["issue.state"] !== "open") return [];
+    // Its entry requires its approval.
+    if (state.approval !== undefined && approved(state.approval) !== true)
+      return [];
     if (
       facts["issue.assigned"] === true &&
       facts["issue.assigned_to_me"] === false
@@ -135,7 +197,7 @@ export function workflowEntries(
         ? { "issue.assigned": true, "issue.assigned_to_me": true }
         : {}),
     };
-    const applied = readWorkflow(states, after);
+    const applied = readWorkflow(states, after, approved);
     return applied.kind === "matched" && applied.state.name === state.name
       ? [{ ...state, entry }]
       : [];
@@ -144,7 +206,14 @@ export function workflowEntries(
 function matches(
   condition: Condition,
   facts: WorkflowFacts,
+  approved: Approved,
 ): boolean | undefined {
+  if (condition.fact === APPROVED) {
+    // Validated: `contains`, naming a step of the workflow.
+    const held = approved(condition.contains ?? "");
+    if (held === undefined) return undefined;
+    return condition.not === true ? !held : held;
+  }
   const actual = facts[condition.fact];
   if (actual === undefined) return undefined;
   let matched: boolean;
@@ -166,7 +235,8 @@ function table(value: unknown): value is Record<string, unknown> {
 /** Parse the workflow tables, reporting an invalid field by its settings path. */
 export function parseProjectWorkflows(
   value: unknown,
-  fail: (path: string) => never,
+  /** `hint`: what to write instead, for a key or fact refused by name. */
+  fail: (path: string, hint?: string) => never,
 ): ProjectWorkflows {
   if (!table(value)) return fail("");
   return Object.fromEntries(
@@ -185,9 +255,15 @@ export function parseProjectWorkflows(
               "instruction",
               "entry",
               "primary_entry_point",
+              "drop",
+              "approval",
+              "done_allowed",
             ].includes(key)
           )
-            return fail(`${path}.${key}`);
+            return fail(
+              `${path}.${key}`,
+              key === "requires_review" ? REQUIRES_REVIEW_GONE : undefined,
+            );
         const { name, work, when, instruction } = entry;
         if (typeof name !== "string" || name.trim() === "" || names.has(name))
           return fail(`${path}.name`);
@@ -217,6 +293,26 @@ export function parseProjectWorkflows(
           (primary !== true || entryPoint === undefined)
         )
           return fail(`${path}.primary_entry_point`);
+        const drop = entry["drop"];
+        if (
+          drop !== undefined &&
+          (drop !== true || entryPoint !== undefined || primary !== undefined)
+        )
+          return fail(`${path}.drop`);
+        const approval = entry["approval"];
+        // Never on the primary entry point: work outside the workflow is
+        // put back there unconditionally. Nor on a state DevHub drops by.
+        if (
+          approval !== undefined &&
+          (typeof approval !== "string" ||
+            approval.trim() === "" ||
+            primary !== undefined ||
+            drop !== undefined)
+        )
+          return fail(`${path}.approval`);
+        const doneAllowed = entry["done_allowed"];
+        if (doneAllowed !== undefined && doneAllowed !== true)
+          return fail(`${path}.done_allowed`);
         return {
           name,
           work: workState,
@@ -226,8 +322,25 @@ export function parseProjectWorkflows(
           ...(instruction === undefined ? {} : { instruction }),
           ...(entryPoint === undefined ? {} : { entry: entryPoint }),
           ...(primary === true ? { primary_entry_point: true as const } : {}),
+          ...(drop === true ? { drop: true as const } : {}),
+          ...(approval === undefined ? {} : { approval }),
+          ...(doneAllowed === true ? { done_allowed: true as const } : {}),
         };
       });
+      // `approved` names a step of this workflow: some state's approval.
+      const steps = new Set(states.map((state) => state.approval));
+      states.forEach((state, index) =>
+        state.when.forEach((condition, ordinal) => {
+          if (
+            condition.fact === APPROVED &&
+            !steps.has(condition.contains ?? "")
+          )
+            fail(
+              `${project}[${String(index)}].when[${String(ordinal)}].contains`,
+              `"${condition.contains ?? ""}" is not a step of this workflow: approved names the approval = "<step>" of one of its states`,
+            );
+        }),
+      );
       // Exactly one primary entry point per workflow.
       if (
         states.filter((state) => state.primary_entry_point === true).length !==
@@ -262,13 +375,18 @@ function readEntry(
 function readCondition(
   value: unknown,
   path: string,
-  fail: (path: string) => never,
+  fail: (path: string, hint?: string) => never,
 ): Condition {
   if (!table(value)) return fail(path);
   for (const key of Object.keys(value))
     if (!["fact", "equals", "starts_with", "contains", "not"].includes(key))
       return fail(`${path}.${key}`);
-  const fact = FIELDS.find((one) => one === value["fact"]);
+  if (value["fact"] === "report.accepted")
+    return fail(`${path}.fact`, REPORT_ACCEPTED_GONE);
+  const fact =
+    value["fact"] === APPROVED
+      ? APPROVED
+      : FIELDS.find((one) => one === value["fact"]);
   if (fact === undefined) return fail(`${path}.fact`);
   const { equals, starts_with: startsWith, contains, not } = value;
   if (not !== undefined && typeof not !== "boolean") return fail(`${path}.not`);
@@ -281,9 +399,8 @@ function readCondition(
     "issue.assigned_to_me",
     "pull.exists",
     "pull.authored_by_me",
-    "report.accepted",
   ].includes(fact);
-  if (fact === "pull.comments" || fact === "wait.met") {
+  if (fact === "pull.comments" || fact === "wait.met" || fact === APPROVED) {
     if (typeof contains !== "string" || contains.trim() === "")
       return fail(path);
     return { fact, contains, ...(not === undefined ? {} : { not }) };

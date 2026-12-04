@@ -3,6 +3,7 @@
  * (`TrustReviewSheet`) and in Settings ▸ Trust.
  */
 
+import { localMachineLabel } from "../../ipc/trust";
 import type {
   HiddenValueWire,
   McpFileWire,
@@ -12,9 +13,9 @@ import type {
 } from "../../ipc/trust";
 
 /** The machine, as a person reads it. */
-export function machineLabel(machine: string): string {
+export function machineLabel(machine: string, hostname?: string): string {
   return machine === "local"
-    ? "This Mac"
+    ? localMachineLabel(hostname)
     : `${machine.slice("ssh:".length)} (SSH)`;
 }
 

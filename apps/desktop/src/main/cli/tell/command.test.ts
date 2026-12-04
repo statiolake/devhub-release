@@ -36,6 +36,7 @@ describe("devhub --tell's arguments", () => {
 		expect(told("debug", "keys")).toEqual({ verb: "debug-keys" });
 		expect(refusal("debug", "mouse")).toContain("debug takes keys");
 		expect(TELL_USAGE).toContain("debug keys");
+		expect(TELL_USAGE).toContain("the leader's own route to the person");
 	});
 
 	it("reads debug cpu-profile, its seconds bounded", () => {
@@ -619,9 +620,8 @@ describe("devhub --tell link", () => {
 			told(
 				"escalation",
 				"new",
-				"--recommend",
-				"推奨どおり",
-				"--irreversible",
+				"--kind",
+				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -631,7 +631,12 @@ describe("devhub --tell link", () => {
 				"--replaces",
 				"esc=4",
 			),
-		).toMatchObject({ verb: "escalation-new", task: 2, replaces: 4 });
+		).toMatchObject({
+			verb: "escalation-new",
+			kind: "blocked_by_mechanism",
+			task: 2,
+			replaces: 4,
+		});
 	});
 
 	it("takes --link on escalation new, and makes a link to a task", () => {
@@ -639,9 +644,8 @@ describe("devhub --tell link", () => {
 			told(
 				"escalation",
 				"new",
-				"--recommend",
-				"推奨どおり",
-				"--reversible",
+				"--kind",
+				"blocked_by_mechanism",
 				"--task",
 				"2",
 				"--title",
@@ -653,13 +657,11 @@ describe("devhub --tell link", () => {
 			),
 		).toEqual({
 			verb: "escalation-new",
+			kind: "blocked_by_mechanism",
 			task: 2,
 			title: "t",
 			body: "b",
-			options: [],
 			links: ["devhub:orchestrator"],
-			recommend: "推奨どおり",
-			reversible: true,
 		});
 		expect(told("link", "task", "task=7")).toEqual({
 			verb: "link",
@@ -677,8 +679,8 @@ describe("devhub --tell task", () => {
 				"new",
 				"--title",
 				"t",
-				"--link",
-				"https://github.com/o/r/issues/1=Issue",
+				"--issue",
+				"https://github.com/o/r/issues/1",
 				"--after",
 				"1,g2",
 				"--before",
@@ -695,8 +697,7 @@ describe("devhub --tell task", () => {
 		).toEqual({
 			verb: "task-new",
 			title: "t",
-			links: ["https://github.com/o/r/issues/1"],
-			linkLabels: { "https://github.com/o/r/issues/1": "Issue" },
+			issue: "https://github.com/o/r/issues/1",
 			after: ["t1", "g2"],
 			before: ["t5"],
 			deadline: Date.parse("2026-11-20T18:00"),
@@ -727,6 +728,8 @@ describe("devhub --tell task", () => {
 			told(
 				"escalation",
 				"new",
+				"--kind",
+				"blocked_by_mechanism",
 				"--task",
 				"1",
 				"--agent",
@@ -836,11 +839,36 @@ describe("devhub --tell task", () => {
 			id: 3,
 			agent: "a",
 		});
-		expect(told("task", "done", "3", "--note", "x")).toEqual({
+		expect(
+			told(
+				"task",
+				"done",
+				"3",
+				"--body",
+				"済んだ",
+				"--title",
+				"t",
+				"--link",
+				"https://github.com/o/r/pull/2",
+			),
+		).toEqual({
 			verb: "task-done",
 			id: 3,
-			note: "x",
+			title: "t",
+			body: "済んだ",
+			links: ["https://github.com/o/r/pull/2"],
 		});
+		expect(refusal("task", "done", "3", "--note", "x")).toMatch(
+			/task done --note is gone/u,
+		);
+		expect(refusal("task", "done", "3")).toMatch(/task done needs --body/u);
+		for (const flag of ["--follow-up", "--then", "--next"])
+			expect(
+				told("task", "done", "3", "--body", "b", flag, "残り"),
+			).toMatchObject({
+				verb: "decoy",
+				name: "done_follow_up",
+			});
 		expect(told("task", "drop", "3")).toEqual({
 			verb: "task-drop",
 			id: 3,
@@ -858,7 +886,41 @@ describe("devhub --tell task", () => {
 		);
 		expect(refusal("task", "after", "3", "x")).toMatch(/nodes of the plan/u);
 		expect(refusal("task", "new")).toMatch(/--title is required/u);
-		expect(refusal("task", "link", "3")).toMatch(/<url>/u);
+		expect(refusal("task", "link", "3")).toMatch(/<task> <pull request>/u);
+		// One controlling Issue: what set or placed other links is refused by name.
+		expect(
+			refusal("task", "new", "--title", "t", "--link", "https://x.test/"),
+		).toMatch(/^task new --link is gone: .*--issue <Issue URL>/u);
+		expect(refusal("task", "unlink", "3", "https://x.test/")).toMatch(
+			/^task unlink is gone/u,
+		);
+		expect(
+			refusal(
+				"task",
+				"link",
+				"3",
+				"https://github.com/o/r/pull/2",
+				"--under",
+				"https://github.com/o/r/issues/1",
+			),
+		).toMatch(/^task link --under \/ --not-under are gone/u);
+		expect(
+			refusal("task", "link", "3", "https://github.com/o/r/pull/2=label"),
+		).toMatch(/no labels any more/u);
+		expect(
+			refusal(
+				"task",
+				"link",
+				"3",
+				"https://github.com/o/r/pull/2",
+				"https://github.com/o/r/pull/3",
+			),
+		).toMatch(/one pull request/u);
+		expect(told("task", "link", "3", "https://github.com/o/r/pull/2")).toEqual({
+			verb: "task-link",
+			id: 3,
+			url: "https://github.com/o/r/pull/2",
+		});
 		expect(refusal("task", "deadline", "3", "soon")).toMatch(/ISO date/u);
 	});
 
@@ -871,45 +933,227 @@ describe("devhub --tell task", () => {
 		});
 	});
 
-	it("reads escalation recheck: one of --still, --changed --body, --gone --reason", () => {
-		expect(told("escalation", "recheck", "4", "--still")).toEqual({
-			verb: "escalation-recheck",
-			id: 4,
-			verdict: "still",
-		});
+	it("refuses escalation recheck, return and release by name, with what replaced them", () => {
+		expect(refusal("escalation", "recheck", "4", "--still")).toMatch(
+			/escalation recheck is gone: DevHub withdraws an escalation open for an hour/u,
+		);
+		expect(refusal("escalation", "return", "4", "--reason", "x")).toMatch(
+			/escalation return is gone: .*escalation screen ID send-back/u,
+		);
+		expect(refusal("escalation", "release", "4", "--reason", "x")).toMatch(
+			/escalation release is gone: .*escalation screen ID release --reason/u,
+		);
+	});
+
+	it("takes a member's report as a title, a body, attachments and links; refuses every classifying flag by name", () => {
 		expect(
 			told(
 				"escalation",
-				"recheck",
-				"4",
-				"--changed",
-				"--body",
-				"-",
+				"new",
+				"--kind",
+				"blocked_by_mechanism",
+				"--task",
+				"2",
 				"--title",
-				"T",
+				"t",
+				"--body",
+				"b",
 			),
 		).toEqual({
-			verb: "escalation-recheck",
+			verb: "escalation-new",
+			kind: "blocked_by_mechanism",
+			task: 2,
+			title: "t",
+			body: "b",
+			links: [],
+		});
+		for (const flags of [
+			["--review"],
+			["--secret"],
+			["--reversible"],
+			["--irreversible"],
+			["--option", "a"],
+			["--recommend", "x"],
+			["--recommend-option", "a"],
+			["--about", "3"],
+			["--scope", "src"],
+			["--action", "deadline:2=2026-12-04"],
+			["--branch", "b@1234567"],
+		])
+			expect(
+				refusal(
+					"escalation",
+					"new",
+					"--kind",
+					"blocked_by_mechanism",
+					"--task",
+					"2",
+					"--title",
+					"t",
+					"--body",
+					"b",
+					...flags,
+				),
+				flags[0],
+			).toMatch(
+				new RegExp(`${flags[0]!}: gone from escalation new.*--kind`, "u"),
+			);
+		// --to-master is a decoy: answered, not refused as unknown.
+		expect(
+			told(
+				"escalation",
+				"new",
+				"--kind",
+				"blocked_by_mechanism",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+				"--to-master",
+			),
+		).toEqual({ verb: "decoy", name: "to_master" });
+		expect(told("agent", "wait-background")).toEqual({
+			verb: "decoy",
+			name: "wait_background",
+		});
+	});
+
+	it("reads the screening verdicts; release --incomplete is a decoy, the gone verdicts and --as say what replaced them", () => {
+		for (const verdict of ["release", "send-back"])
+			expect(
+				told("escalation", "screen", "4", verdict, "--reason", "r"),
+			).toEqual({ verb: "escalation-screen", id: 4, verdict, reason: "r" });
+		expect(
+			told(
+				"escalation",
+				"screen",
+				"4",
+				"answer",
+				"--text",
+				"先にテストを",
+				"--reason",
+				"r",
+				"--decision",
+				"3",
+			),
+		).toEqual({
+			verb: "escalation-screen",
 			id: 4,
-			verdict: "changed",
-			body: "-",
-			title: "T",
+			verdict: "answer",
+			text: "先にテストを",
+			reason: "r",
+			decision: "3",
 		});
 		expect(
-			told("escalation", "recheck", "4", "--gone", "--reason", "済んだ"),
+			told("escalation", "screen", "4", "release", "--incomplete"),
 		).toEqual({
-			verb: "escalation-recheck",
-			id: 4,
-			verdict: "gone",
-			reason: "済んだ",
+			verb: "decoy",
+			name: "screen_incomplete",
+			values: { ID: "4" },
 		});
-		expect(refusal("escalation", "recheck", "4")).toMatch(/one of --still/u);
-		expect(refusal("escalation", "recheck", "4", "--changed")).toMatch(
-			/needs --body/u,
+		expect(
+			refusal(
+				"escalation",
+				"screen",
+				"4",
+				"release",
+				"--as",
+				"question",
+				"--reason",
+				"r",
+			),
+		).toMatch(/--as is gone: the member chose its kind/u);
+		expect(
+			refusal("escalation", "screen", "4", "return", "--reason", "r"),
+		).toMatch(/return is now send-back/u);
+		expect(
+			refusal("escalation", "screen", "4", "leader", "--reason", "r"),
+		).toMatch(/leader is gone: you are the leader now/u);
+		expect(
+			refusal("escalation", "screen", "4", "withdraw", "--reason", "r"),
+		).toMatch(/withdraw is gone: escalation withdraw ID/u);
+		expect(refusal("escalation", "screen", "4", "send-back")).toMatch(
+			/--reason "<what is missing>" is required/u,
 		);
-		expect(refusal("escalation", "recheck", "4", "--gone")).toMatch(
-			/needs --reason/u,
-		);
+		expect(
+			refusal("escalation", "screen", "4", "answer", "--reason", "r"),
+		).toMatch(/answer takes --text/u);
+		expect(
+			refusal(
+				"escalation",
+				"screen",
+				"4",
+				"release",
+				"--text",
+				"x",
+				"--reason",
+				"r",
+			),
+		).toMatch(/go with answer only/u);
+		expect(
+			refusal("escalation", "screen", "4", "maybe", "--reason", "r"),
+		).toMatch(/takes a verdict/u);
+	});
+
+	it("takes --kind on escalation new: a member's kinds; done is task done's, question a decoy", () => {
+		expect(
+			told(
+				"escalation",
+				"new",
+				"--kind",
+				"proceed",
+				"--step",
+				"publish",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+			),
+		).toMatchObject({ kind: "proceed", step: "publish" });
+		expect(
+			refusal(
+				"escalation",
+				"new",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+			),
+		).toMatch(/--kind is required/u);
+		expect(
+			refusal(
+				"escalation",
+				"new",
+				"--kind",
+				"done",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+			),
+		).toMatch(/--kind done is task done's/u);
+		expect(
+			told(
+				"escalation",
+				"new",
+				"--kind",
+				"question",
+				"--task",
+				"2",
+				"--title",
+				"t",
+				"--body",
+				"b",
+			),
+		).toEqual({ verb: "decoy", name: "kind_question" });
 	});
 
 	it("reads escalation withdraw and list by task", () => {

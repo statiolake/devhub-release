@@ -440,15 +440,37 @@ export async function readDirty(
 export async function readAhead(
 	command: GitCommand,
 	directory: string,
+	/** The branch checked out there (`RepositoryFacts.branch`). */
+	branch: string | undefined,
 ): Promise<number | undefined> {
-	const count = await ask(
+	// A detached HEAD tracks nothing.
+	if (branch === undefined || branch === "HEAD") return undefined;
+	// Asked of that one branch's ref, which answers every quiet case without
+	// failing — an unborn branch lists nothing, a branch that tracks nothing
+	// has no upstream, and one whose upstream is not on this clone (deleted
+	// with its pull request, never fetched) is `gone` — so any failure left
+	// is git not working here, and is thrown.
+	const ref = `refs/heads/${branch}`;
+	const lines = await ask(
 		command,
-		["rev-list", "--count", "@{u}..HEAD"],
+		[
+			"for-each-ref",
+			"--format=%(refname)%09%(upstream)%09%(upstream:track,nobracket)",
+			ref,
+		],
 		directory,
-	).catch(() => undefined);
-	if (count === undefined) return undefined;
-	const ahead = Number.parseInt(count, 10);
-	return Number.isNaN(ahead) ? undefined : ahead;
+	);
+	if (lines === undefined) return undefined;
+	// The pattern takes `refs/heads/<branch>/…` too: only the branch itself.
+	const current = lines
+		.split("\n")
+		.map((line) => line.split("\t"))
+		.find(([name]) => name === ref);
+	if (current === undefined) return undefined;
+	const [, upstream = "", track = ""] = current;
+	if (upstream === "" || track === "gone") return undefined;
+	const ahead = /\bahead (\d+)/u.exec(track)?.[1];
+	return ahead === undefined ? 0 : Number.parseInt(ahead, 10);
 }
 
 /**
@@ -495,17 +517,30 @@ export const WORKTREE_LOCK_REASON =
 	"devhub: keeps git worktree prune in a dev container from forgetting it";
 
 /**
- * Unlock a worktree DevHub locked, before it is removed or pruned. Never a
- * failure: a worktree that is not locked (or not there) is what is wanted.
+ * Unlock a worktree DevHub locked, before it is removed or pruned. A worktree
+ * that is not locked, or not there, is what is wanted already. Which of those
+ * a refusal was is read off git's own list rather than its sentence: still
+ * listed as locked, or the list itself failing, is a real failure and is
+ * thrown.
  */
 export async function unlockWorktree(
 	command: GitCommand,
 	mainWorktree: string,
 	worktree: string,
 ): Promise<void> {
-	await runGit(command, ["worktree", "unlock", worktree], {
-		cwd: mainWorktree,
-	}).catch(() => undefined);
+	try {
+		await runGit(command, ["worktree", "unlock", worktree], {
+			cwd: mainWorktree,
+		});
+	} catch (failure: unknown) {
+		const records = parseWorktrees(
+			await runGit(command, ["worktree", "list", "--porcelain"], {
+				cwd: mainWorktree,
+			}),
+		);
+		if (records.some((record) => record.path === worktree && record.locked))
+			throw failure;
+	}
 }
 
 export async function pruneWorktrees(
@@ -564,16 +599,31 @@ export async function readRepository(
 				directory,
 				cancel,
 			);
-	const remote = await remoteNamed(command, directory, "origin", cancel);
-	const upstream = await remoteNamed(command, directory, "upstream", cancel);
+	const remotes = await remoteNames(command, directory, cancel);
+	const remote = await remoteNamed(
+		command,
+		directory,
+		remotes,
+		"origin",
+		cancel,
+	);
+	const upstream = await remoteNamed(
+		command,
+		directory,
+		remotes,
+		"upstream",
+		cancel,
+	);
 	// `origin/main`, trimmed to `main`. A clone that has never been told what
 	// `origin`'s HEAD is answers nothing, which is not the same as `main`.
+	// Asked of the ref list, which answers nothing for a ref that is not
+	// there instead of failing, so a failure here is git's and is thrown.
 	const head = await ask(
 		command,
-		["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+		["for-each-ref", "--format=%(symref:short)", "refs/remotes/origin/HEAD"],
 		directory,
 		cancel,
-	).catch(() => undefined);
+	);
 	const defaultBranch = head?.startsWith("origin/")
 		? head.slice("origin/".length)
 		: undefined;
@@ -623,8 +673,9 @@ async function remoteBranchOf(
 		],
 		directory,
 		cancel,
-	).catch(() => undefined);
-	if (line === undefined) return undefined;
+	);
+	// A branch that is not there lists nothing; it does not fail.
+	if (line === undefined || line === "") return undefined;
 	const [pushRemote, push, upstreamRemote, upstream] = line.split("\t");
 	const pushed = trimRemote(pushRemote, push);
 	if (pushed !== undefined) return ownHead(branch, pushed, trunk);
@@ -701,15 +752,20 @@ function trimRemote(
 async function remoteNamed(
 	command: GitCommand,
 	directory: string,
+	/** The clone's remotes (`remoteNames`), read once by the caller. */
+	remotes: readonly string[],
 	name: string,
 	cancel?: CancellationToken,
 ): Promise<RemoteIdentity | undefined> {
+	// Looked for in the list first: asking `get-url` of a remote that is not
+	// there fails, and that failure could not be told from git's own.
+	if (!remotes.includes(name)) return undefined;
 	const url = await ask(
 		command,
 		["remote", "get-url", name],
 		directory,
 		cancel,
-	).catch(() => undefined);
+	);
 	if (url === undefined || url.length === 0) return undefined;
 	try {
 		return remoteIdentity(url);
@@ -736,6 +792,8 @@ export interface WorktreeRecord {
 	 * asking `rev-parse HEAD` and reading the fatal it answers with.
 	 */
 	readonly unborn: boolean;
+	/** Locked (`git worktree lock`): prune and remove leave it alone. */
+	readonly locked: boolean;
 }
 
 /** git's stand-in for "no commit", which is what an unborn HEAD lists as. */
@@ -747,11 +805,13 @@ export function parseWorktrees(output: string): readonly WorktreeRecord[] {
 	let path: string | undefined;
 	let branch: string | undefined;
 	let unborn = false;
+	let locked = false;
 	const flush = () => {
-		if (path !== undefined) records.push({ path, branch, unborn });
+		if (path !== undefined) records.push({ path, branch, unborn, locked });
 		path = undefined;
 		branch = undefined;
 		unborn = false;
+		locked = false;
 	};
 	for (const line of output.split("\n")) {
 		if (line.startsWith("worktree ")) {
@@ -764,6 +824,8 @@ export function parseWorktrees(output: string): readonly WorktreeRecord[] {
 				.slice("branch ".length)
 				.trim()
 				.replace(/^refs\/heads\//u, "");
+		} else if (line === "locked" || line.startsWith("locked ")) {
+			locked = true;
 		}
 	}
 	flush();
@@ -947,10 +1009,9 @@ export async function findBranch(
 async function remoteNames(
 	command: GitCommand,
 	directory: string,
+	cancel?: CancellationToken,
 ): Promise<readonly string[]> {
-	const output = await ask(command, ["remote"], directory).catch(
-		() => undefined,
-	);
+	const output = await ask(command, ["remote"], directory, cancel);
 	return (output ?? "")
 		.split("\n")
 		.map((line) => line.trim())
@@ -974,8 +1035,9 @@ export async function remoteForRepository(
 	const wanted = remoteIdentity(
 		`https://github.com/${owner}/${repository}.git`,
 	);
-	for (const name of await remoteNames(command, directory)) {
-		const found = await remoteNamed(command, directory, name);
+	const remotes = await remoteNames(command, directory);
+	for (const name of remotes) {
+		const found = await remoteNamed(command, directory, remotes, name);
 		if (found === wanted) return name;
 	}
 	return undefined;
@@ -1023,7 +1085,22 @@ export async function fetchBranchFrom(
 		cwd: directory,
 		timeoutMs: NETWORK_TIMEOUT_MS,
 		cancel,
-	}).catch(() => undefined);
+	}).catch((failure: unknown) => {
+		bestEffortFailed(`fetching ${branch} from ${remote}`, failure);
+	});
+}
+
+/**
+ * A step that is allowed to not happen — a fork's branch fetched for a
+ * question, a lock, the clone's idea of `origin`'s default — not having
+ * happened. What it was for goes on without it, as each step's doc says; the
+ * failure is not dropped: it is logged in git's own words. A cancel is not a
+ * failure of the step but the person stopping all of it, and goes on up.
+ */
+function bestEffortFailed(step: string, failure: unknown): void {
+	if (failure instanceof PortFailure && failure.code === "cancelled")
+		throw failure;
+	console.warn(`[devhub] git: ${step} did not happen: ${failureText(failure)}`);
 }
 
 /**
@@ -1265,12 +1342,15 @@ export async function ensureWorktree(
 	// Locked, so a `git worktree prune` run inside its dev container — where
 	// the record's back-pointer names a path that is not there — cannot forget
 	// it (see `runtime/worktreeMount.ts`). `disposeWorktreeFolder` unlocks it
-	// before removing. A git that cannot lock leaves it unlocked, as before.
+	// before removing. A git that cannot lock leaves it unlocked, and says so
+	// in the log: the worktree is made, and failing it now would orphan it.
 	await runGit(
 		command,
 		["worktree", "lock", "--reason", WORKTREE_LOCK_REASON, target],
 		{ cwd: directory },
-	).catch(() => undefined);
+	).catch((failure: unknown) => {
+		bestEffortFailed(`locking the worktree ${target}`, failure);
+	});
 	return target;
 }
 
@@ -1500,10 +1580,7 @@ async function baseRef(
 	directory: string,
 	options: WorktreeOptions,
 ): Promise<string> {
-	const hasOrigin =
-		(await ask(command, ["remote", "get-url", "origin"], directory).catch(
-			() => undefined,
-		)) !== undefined;
+	const hasOrigin = (await remoteNames(command, directory)).includes("origin");
 	if (hasOrigin) {
 		const fetched = await fetchOrigin(command, directory, options);
 		// The remote's own answer first, when it can be asked: a local
@@ -1527,7 +1604,9 @@ async function baseRef(
 				// Keep the clone's own idea of the default in step with it.
 				await runGit(command, ["remote", "set-head", "origin", named], {
 					cwd: directory,
-				}).catch(() => undefined);
+				}).catch((failure: unknown) => {
+					bestEffortFailed(`setting origin's HEAD to ${named}`, failure);
+				});
 				return `origin/${named}`;
 			}
 		}
@@ -1585,13 +1664,9 @@ async function fetchOrigin(
 ): Promise<boolean> {
 	// Fetched already, at the start of this assignment: its answer stands.
 	if (options.origin !== undefined) return options.origin === "fetched";
-	const hasOrigin =
-		(await ask(
-			command,
-			["remote", "get-url", "origin"],
-			directory,
-			cancel,
-		).catch(() => undefined)) !== undefined;
+	const hasOrigin = (await remoteNames(command, directory, cancel)).includes(
+		"origin",
+	);
 	if (!hasOrigin) return false;
 	return runGit(command, ["fetch", "origin"], {
 		cwd: directory,

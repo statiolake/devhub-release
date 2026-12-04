@@ -7,37 +7,35 @@ export type TaskOverrides = Omit<Partial<TaskWire>, "plan"> & {
 
 /**
  * A task as the board carries it, for tests: runnable, no links, no
- * agents, no questions, unless `overrides` say otherwise. Its state
- * (`plan.place`), unless given, is what its status and agents make it:
- * 回答待ち, 待機, 処理中 with an agent at work, else 確認中 (its line with the leader).
+ * agents, no questions, unless `overrides` say otherwise. Its state, unless
+ * given: 処理中 with an agent at work, 待機 when its plan waits, else 確認中
+ * (a leader turn about it). `plan.place` follows the state.
  */
 export function taskWire(overrides: TaskOverrides = {}): TaskWire {
-  const status = overrides.status ?? "in_progress";
   const atWork = (overrides.agents ?? []).some(
-    (one) =>
-      one.live && (one.status === "working" || one.status === "background"),
+    (one) => one.live && one.status === "working",
   );
+  const state =
+    overrides.state ??
+    (atWork
+      ? "processing"
+      : overrides.plan?.state === "waiting"
+        ? "waiting"
+        : "checking");
   const place: TaskWire["plan"]["place"] =
-    status === "done"
-      ? { kind: "done" }
-      : atWork
-        ? { kind: "processing" }
-        : status === "answer"
-          ? { kind: "answer" }
-          : status === "waiting" || overrides.plan?.state === "waiting"
-            ? { kind: "waiting" }
-            : { kind: "checking" };
+    state === "waiting"
+      ? { kind: "waiting", why: { kind: "plan" } }
+      : { kind: state };
   return {
     id: 1,
     title: "ログイン画面の 500 エラーを直す",
     rev: 1,
-    links: [],
     agents: [],
     createdAt: 0,
     updatedAt: 0,
     escalations: [],
     ...overrides,
-    status,
+    state,
     plan: {
       state: "runnable",
       place,
@@ -57,6 +55,8 @@ export function questionWire(
     taskId: 1,
     title: "どちらの方法で直すか",
     state: "open",
+    origin: "member",
+    kind: "proceed",
     recommendation: { text: "案 A で直す", option: "案 A", reversible: true },
     question: {
       markdown:
@@ -77,7 +77,7 @@ export function askingTask(
 ): TaskWire {
   return taskWire({
     id,
-    status: "answer",
+    state: "answer",
     escalations: [questionWire({ id, taskId: id })],
     ...overrides,
   });

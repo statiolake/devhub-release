@@ -22,7 +22,8 @@ import type {
 	ReviewSide,
 } from "../model/review.js";
 import type { SideTab } from "../model/sideArea.js";
-import type { TaskState } from "../model/taskState.js";
+import type { TaskState, TaskStateKind } from "../model/taskState.js";
+import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
 import type { ShellPalette } from "./palette.js";
@@ -525,20 +526,21 @@ export interface UsageLimitsWire {
 		/** Claude only, while `[claude] api_switch` is on: the Usage popup's API part (`main/agent/apiUsageLine.ts`). */
 		readonly api?: ApiUsageLineWire;
 		/**
-		 * How DevHub's own reader of this CLI's account is doing: when it last
-		 * read the limits, and why its latest attempt gave nothing, when it did
-		 * — so a readout can say that what it shows is old, and why. Absent
-		 * until the reader has tried once.
+		 * When this CLI's limits were last read, and by what: DevHub's own
+		 * reader of the account, or a GUI Agent's rate-limit report that moved
+		 * the readout. The one freshness of the readout, whichever source it
+		 * came from. Absent: nothing has read them yet.
 		 */
-		readonly reader?: {
-			/** When the reader last read the account (epoch ms); absent: never yet. */
-			readonly readAt?: number;
-			/**
-			 * Its latest attempt, when that gave no reading: when it was
-			 * (epoch ms), and why, in words. Absent once a reading succeeds.
-			 */
-			readonly problem?: { readonly at: number; readonly text: string };
+		readonly read?: {
+			/** Epoch ms. */
+			readonly at: number;
+			readonly by: "reader" | "agent";
 		};
+		/**
+		 * DevHub's reader's latest attempt, when that gave no reading: when it
+		 * was (epoch ms), and why, in words. Absent once the reader reads again.
+		 */
+		readonly problem?: { readonly at: number; readonly text: string };
 	}[];
 }
 
@@ -636,7 +638,7 @@ export interface AgentOrchestrationWire {
 	readonly task?: {
 		readonly id: number;
 		readonly title: string;
-		readonly status: TaskStatusWire;
+		readonly state: TaskStateKind;
 	};
 	/**
 	 * Needs action — its task's clause (`idle`, `no_agent`), or its own
@@ -645,18 +647,15 @@ export interface AgentOrchestrationWire {
 	readonly needsAction?: string;
 	/**
 	 * The orchestrator answers for it (bound to an open task, or managed):
-	 * its pane shows the direct-mode banner.
+	 * its pane shows the direct-talk banner.
 	 */
 	readonly orchestrated?: true;
 	/**
-	 * Direct mode: the person talks with it themselves, and the
-	 * orchestrator may not cut in (`OrchestratorService.setDirect`).
+	 * Direct talk: the person talks with it themselves, and the
+	 * orchestrator may not cut in (`OrchestratorService.setDirectTalk`).
 	 */
 	readonly direct?: true;
 }
-
-/** A task's status, as the board files it (`model/tasks.ts`). */
-export type TaskStatusWire = "answer" | "in_progress" | "waiting" | "done";
 
 /** One question to the person, and their answer. See `model/escalations.ts`. */
 export interface EscalationWire {
@@ -664,17 +663,11 @@ export interface EscalationWire {
 	readonly taskId: number;
 	readonly title: string;
 	/**
-	 * `waiting`: asked after others it depends on, not shown yet.
-	 * `screening`: a worker's, with the router to judge; not on the board.
+	 * `screening`: a member's escalation waiting for the leader's screening
+	 * turn; not on the board.
 	 */
-	readonly state:
-		| "screening"
-		| "returned"
-		| "waiting"
-		| "open"
-		| "answered"
-		| "withdrawn";
-	/** The router passed it on, or sent it back: who and why. */
+	readonly state: "screening" | "open" | "answered" | "withdrawn";
+	/** The leader's screening turn released it: who and why. */
 	readonly screened?: { readonly by: string; readonly reason: string };
 	/** The task's agent it is from and the answer is for: the one pill it shows. */
 	readonly agentId?: string;
@@ -685,8 +678,6 @@ export interface EscalationWire {
 		readonly reversible: boolean;
 		readonly undo?: string;
 	};
-	/** The escalations it is asked after. */
-	readonly after?: readonly number[];
 	readonly question: {
 		readonly markdown: string;
 		/** ms since the epoch. */
@@ -697,15 +688,6 @@ export interface EscalationWire {
 		readonly markdown: string;
 		readonly at: number;
 		readonly option?: string;
-		/**
-		 * Settled by the person directly, by what they told `agentId`
-		 * (`task.human_direct`): `markdown` is their words.
-		 */
-		readonly direct?: {
-			readonly agentId: string;
-			readonly sentAt: number;
-			readonly note?: string;
-		};
 		/**
 		 * Answered by DevHub (its handler or router) for the person, not by
 		 * them (`escalation answer`): who, why, the decision it rests on and
@@ -719,12 +701,6 @@ export interface EscalationWire {
 			readonly undo?: string;
 		};
 	};
-	readonly returned?: {
-		readonly at: number;
-		readonly by: string;
-		readonly reason: string;
-		readonly member: string;
-	};
 	readonly withdrawn?: {
 		readonly at: number;
 		readonly note?: string;
@@ -734,13 +710,8 @@ export interface EscalationWire {
 	/** What a link is, in a line (`--link URL=LABEL`), by the link. */
 	readonly linkLabels?: Readonly<Record<string, string>>;
 	/**
-	 * The gates before its task it took off when shown: asking means the
-	 * situation changed (`releaseGates` in `model/escalationRules.ts`).
-	 */
-	readonly gatesReleased?: readonly ReleasedGateWire[];
-	/**
 	 * What it was raised in, as DevHub recorded it: the event or state kinds
-	 * of the delivery (`gate.check`, `task.idle`), or `router` /
+	 * of the delivery (`gate.check`, `task.notice`), or `router` /
 	 * `unknown`; their words; the fork; whether in a state's follow-up.
 	 */
 	readonly cause?: {
@@ -749,35 +720,15 @@ export interface EscalationWire {
 		readonly fork?: string;
 		readonly followUp?: true;
 	};
-	/** Raised by DevHub itself, not the orchestrator: shown as such. */
-	readonly byDevhub?: true;
-	/** `--review`: a review of a deliverable (the person's call alone). */
-	readonly review?: true;
-	/** `--secret`: a request for a credential or secret only the person has. */
-	readonly secret?: true;
-	/** The DevHub rule that raised it (`direct agent=…`). */
-	readonly rule?: string;
-	/** Its hourly re-check: confirmed at, asked of whom, or not re-checked. */
-	readonly recheck?: {
-		readonly checkedAt?: number;
-		readonly asked?: { readonly at: number; readonly of: string };
-		readonly missedAt?: number;
-	};
+	/** Who raised it: a task's member, the leader (or an outside caller), DevHub. */
+	readonly origin: "member" | "leader" | "devhub";
+	/** What it is (`proceed`, `blocked_by_mechanism`, `devhub_bug`, `done`, `permission`, …). */
+	readonly kind: EscalationKind;
+	/** What its kind is about beyond its task (a DevHub bug's own kind and subject). */
+	readonly subject?: string;
+	/** A `proceed`'s workflow step. */
+	readonly step?: string;
 	readonly createdAt: number;
-}
-
-/** A gate a question took off its task. See `model/escalations.ts`. */
-export interface ReleasedGateWire {
-	readonly id: number;
-	/** 「Bob の承認」. */
-	readonly words: string;
-	/** Its conditions as `--until` takes them. */
-	readonly until: string;
-	readonly by: string;
-	/** Out of the plan; else only its edge to the task. */
-	readonly whole: boolean;
-	/** Where its targets open (`conditionUrls`). */
-	readonly urls?: readonly string[];
 }
 
 /** A predecessor of a task in the plan: a task or a gate. */
@@ -807,16 +758,10 @@ export interface TaskPlanWire {
 	 */
 	readonly priority?: number;
 	/**
-	 * Runnable with nobody on it: its place in the run queue (1: next), and
-	 * whether a slot is free for it now (`scheduled`: it is to start).
-	 */
-	readonly queue?: { readonly position: number; readonly scheduled: boolean };
-	/**
 	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
-	 * 処理中, 確認中, 回答待ち, 待機, 放置 (完了 for a done task, not drawn).
-	 * What every view says; total: a runnable task nothing holds is 放置,
-	 * which the sweep takes out. No state says a task is in a queue (the
-	 * queue is transparent: `docs/orchestrator.md`).
+	 * 処理中, 直接対話中, 確認中, 回答待ち, 待機, 放置 (完了 for a done task, not drawn).
+	 * What every view says; total: a task nothing holds is 放置, which the
+	 * loop's pass takes out. No state says a task waits for a slot.
 	 */
 	readonly place?: TaskState;
 	/** Its predecessors. */
@@ -930,13 +875,13 @@ export interface TaskAgentWire {
 	readonly branch?: string;
 	/** The CLI session it last ran. */
 	readonly session?: string;
+	/** The person talks with it directly, since then (`TaskAgent.directTalk`). */
+	readonly directTalk?: number;
 }
 
 /** A task, as the board and `--tell` carry it. See `model/tasks.ts`. */
 export interface TaskPullWire {
 	readonly url: string;
-	/** The Issue it is under in the task's card tree (`model/cardTree.ts`); absent: top-level. */
-	readonly under?: string;
 	/** Its card class as last read (closed, blocked, parked, not_mine, workable). */
 	readonly cardClass?: CardClassWire;
 	/** `owner/name`. */
@@ -989,14 +934,17 @@ export interface TaskWire {
 	 * may name the one it read (`--rev`), and is refused if it moved.
 	 */
 	readonly rev: number;
-	/** 回答待ち (`answer`, derived from an open escalation), 処理中, 待機, done. */
-	readonly status: TaskStatusWire;
+	/**
+	 * Its state, by the one function (`taskStateOf`, `model/taskState.ts`):
+	 * what every view and the CLI say (`done` for a done one).
+	 */
+	readonly state: TaskStateKind;
+	/** 待機: why, in words (`suppressionWords`): `オフ`, `前が未了`, `寝かせ中`. */
+	readonly waitingWhy?: string;
 	/** A custom timer's scratch task (`Task.ephemeral`): never on the board. */
 	readonly ephemeral?: true;
 	/** Its place in the plan: 待機 is `plan.state` waiting. */
 	readonly plan: TaskPlanWire;
-	readonly links: readonly string[];
-	readonly linkLabels?: Readonly<Record<string, string>>;
 	/** Oldest bound first. */
 	readonly agents: readonly TaskAgentWire[];
 	/**
@@ -1004,18 +952,26 @@ export interface TaskWire {
 	 * %N`): `pickTaskAgent` in `model/tasks.ts`.
 	 */
 	readonly pickedAgentId?: string;
-	/**
-	 * A start or an instruction given for it whose agent is not at work yet
-	 * (`Task.queuedStart`): DevHub carries it out as soon as the one
-	 * admission lets it (a run slot). Its profile, and its prompt's start.
-	 * Whether it waits for a slot is not said per task: the header's `n/m of
-	 * k` says how full the slots are.
-	 */
-	readonly queuedStart?: {
+	/** Words for its member waiting to be sent (`Task.instruction`), oldest first. */
+	readonly instruction?: readonly {
+		readonly from: "person" | "leader" | "devhub";
+		readonly text: string;
 		readonly at: number;
-		readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
-		readonly profile?: string;
-		readonly prompt?: string;
+	}[];
+	/** DevHub's observations about it waiting for its member (`Task.events`). */
+	readonly events?: readonly {
+		readonly key: string;
+		readonly text: string;
+		readonly at: number;
+	}[];
+	/** The loop's last nag (`Task.nag`). */
+	readonly nag?: { readonly count: number; readonly at: number };
+	/** The illegal-waiting watch's last verdict on its member (`Task.waitVerdict`). */
+	readonly waitVerdict?: {
+		readonly verdict: "background" | "foreground" | "progress" | "unclear";
+		readonly agentId: string;
+		readonly at: number;
+		readonly stopped?: readonly string[];
 	};
 	/**
 	 * Pinned by the person (`Task.pinned`): it goes as in full whatever the
@@ -1044,17 +1000,19 @@ export interface TaskWire {
 	/** Its escalations, oldest first: the open ones, then its past Q&A. */
 	readonly escalations: readonly EscalationWire[];
 	/**
-	 * Its pull requests, each on a row of its own in the task's view (a PR
-	 * is what the person reviews most): its links that are pull requests,
-	 * with what DevHub last read of them — the title, the state, CI, the
-	 * diff's size. A fact not read yet is absent.
+	 * Its controlling Issue (`docs/orchestrator.md`, "One controlling
+	 * Issue"), on a row of its own above its pull requests, with what DevHub
+	 * last read of it; absent: a task with no Issue (and no cards). A fact
+	 * not read is absent.
+	 */
+	readonly issue?: TaskIssueWire;
+	/**
+	 * Its Issue's pull requests, each on a row of its own in the task's view
+	 * (a PR is what the person reviews most), with what DevHub last read of
+	 * them — the title, the state, CI, the diff's size. A fact not read yet
+	 * is absent.
 	 */
 	readonly pulls?: readonly TaskPullWire[];
-	/**
-	 * Its links that are Issues, each on a row of its own above the pull
-	 * requests, with what DevHub last read of them. A fact not read is absent.
-	 */
-	readonly issues?: readonly TaskIssueWire[];
 	/**
 	 * Why its cards hold it (`cardsStateOf`), in words: `ブロック中`,
 	 * `寝かせ中`, `担当が他の人`; absent: they do not.
@@ -1139,6 +1097,40 @@ export interface OrchestratorForkWire {
 	readonly model?: string;
 	/** Queued: why it does not start now (its subject busy, every slot taken, …). */
 	readonly held?: string;
+}
+
+/** One of GitHub's APIs, as DevHub's requests of it left it. */
+export interface GitHubApiWire {
+	/** When a request last ended, either way (ms since the epoch). */
+	readonly lastAt?: number;
+	/** When one last got an answer DevHub could read. */
+	readonly lastOkAt?: number;
+	/** The last request that did not: when, why, and whether a limit said so. */
+	readonly lastFailure?: {
+		readonly at: number;
+		readonly reason: string;
+		readonly rateLimited: boolean;
+	};
+	/**
+	 * What GitHub's response headers said of each resource this API spends
+	 * (`x-ratelimit-*`: REST's `core`, `search` …; `graphql`), and when the
+	 * answer carrying it came.
+	 */
+	readonly rates: readonly {
+		readonly resource: string;
+		readonly limit: number;
+		readonly remaining: number;
+		readonly used: number;
+		/** ms since the epoch. */
+		readonly resetAt: number;
+		/** ms since the epoch. */
+		readonly readAt: number;
+	}[];
+	/** Until when a secondary limit's `retry-after` said to wait. */
+	readonly retryAfterUntil?: number;
+	/** REST: until when DevHub's client refuses to send (a limit it waits out), and why. */
+	readonly backoffUntil?: number;
+	readonly backoffWhy?: string;
 }
 
 export interface OrchestratorBoardWire {
@@ -1233,29 +1225,23 @@ export interface OrchestratorBoardWire {
 		 * `lastAt` (`pollTimes` says both).
 		 */
 		readonly nextAt?: number;
-		/** What the last poll said of the rate limit. */
-		readonly rateLimit?: {
-			readonly remaining: number;
-			readonly limit: number;
-			/** ms since the epoch. */
-			readonly resetAt: number;
+		/**
+		 * REST's last round of change detection (`GitHubFreshness`): when it
+		 * began, how it ended, and why it failed.
+		 */
+		readonly restPoll?: {
+			readonly at: number;
+			readonly outcome: "ok" | "failed" | "in_flight";
+			readonly problem?: string;
 		};
 		/**
-		 * What GitHub's response headers said of each resource's limit at the
-		 * last answers (`x-ratelimit-*`; no request of their own), and until
-		 * when a secondary limit's `retry-after` says to wait.
+		 * How each of GitHub's APIs stands, as DevHub's requests of it left it
+		 * (every caller's: the Workspace watcher's too). Raw times only: what
+		 * is stale is judged when it is shown (`model/githubBudget.ts`).
 		 */
-		readonly headerRates?: {
-			readonly resources: readonly {
-				readonly resource: string;
-				readonly limit: number;
-				readonly remaining: number;
-				readonly used: number;
-				/** ms since the epoch. */
-				readonly resetAt: number;
-			}[];
-			/** ms since the epoch. */
-			readonly retryAfterUntil?: number;
+		readonly apis?: {
+			readonly rest: GitHubApiWire;
+			readonly graphql: GitHubApiWire;
 		};
 		/**
 		 * The open Issues and pull requests of the Projects assigned to the
@@ -1309,26 +1295,18 @@ export interface OrchestratorBoardWire {
 		readonly gates: readonly GateWire[];
 		readonly nextAt?: number;
 		/**
-		 * The run queue (`docs/orchestrator.md`, "The run queue"): the tasks
-		 * running (an agent on each), the runnable ones waiting in order, and
-		 * the limit in this mode (`max_running`; saving and off: 2).
+		 * `run_background`'s counts (`docs/orchestrator.md`, "Concurrency:
+		 * `run_background`"): the internals, for the header alone — no task's
+		 * state says it waits for a slot.
 		 */
 		readonly run?: {
-			/** The tasks holding a run slot (an agent at work, a start admitted). */
+			/** The tasks counted against the members' limit (an agent at work, a run started). */
 			readonly running: readonly number[];
-			readonly queue: readonly number[];
+			/** The members' limit in this mode (`max_running`; saving and off: 2). */
 			readonly limit: number;
-			/**
-			 * The tasks whose start waits for a slot (処理中 all the same): the
-			 * global capacity count, never a per-task state.
-			 */
-			readonly queued?: readonly number[];
-			/**
-			 * The tasks a delivery about which waits for a handler (確認中 all the
-			 * same): the global count, never a per-task state.
-			 */
-			readonly pending?: readonly number[];
-			/** The tasks 放置: in no queue (a moment at most; longer, a DevHub bug). */
+			/** The tasks with a member's run accepted and not started yet. */
+			readonly accepted?: readonly number[];
+			/** The tasks 放置: what a pass finds before it acts (a moment at most). */
 			readonly neglected?: readonly number[];
 			/**
 			 * The check queue: the handlers running of their cap, and the
@@ -1405,6 +1383,16 @@ export interface EscalationEmbedsBridge {
 	escalationEmbedSignature(path: string): Promise<string | null>;
 }
 
+/**
+ * A picture the person attached to their words (an instruction, an answer):
+ * its name and its own bytes, kept once in main (`personPictures.ts`). On
+ * the phone's wire the bytes travel as `{ "$bytes": … }` (`webWire.ts`).
+ */
+export interface PictureUpload {
+	readonly name: string;
+	readonly bytes: Uint8Array;
+}
+
 /** What the Orchestrator screen does that no other page may. */
 export interface OrchestratorActionsBridge {
 	/**
@@ -1415,6 +1403,7 @@ export interface OrchestratorActionsBridge {
 		id: number,
 		markdown: string,
 		choice?: string,
+		pictures?: readonly PictureUpload[],
 	): Promise<void>;
 	/**
 	 * The escalations the person has an unsent answer for (every composer's
@@ -1431,8 +1420,8 @@ export interface OrchestratorActionsBridge {
 	 */
 	resumeAgent(agentId: string): Promise<string>;
 	/**
-	 * Direct mode on or off for an agent the orchestrator manages (its
-	 * pane's banner): the person's own act.
+	 * Direct talk on or off for an agent the orchestrator manages (its
+	 * pane's banner, or End direct talk on the board): the person's own act.
 	 */
 	setAgentDirect(agentId: string, on: boolean): Promise<void>;
 	/** Start the orchestrator from `[orchestrator]`, as the board's button does. */
@@ -1459,9 +1448,14 @@ export interface OrchestratorActionsBridge {
 	sendOrchestratorRequest(text: string): Promise<void>;
 	/**
 	 * A task's popover: the person's instruction about the task, in their
-	 * words, to the leader (`human.instruction`), logged as their decision.
+	 * words and pictures: the task's `instruction`, sent by the loop to its
+	 * member, logged as their decision.
 	 */
-	sendOrchestratorInstruction(task: number, text: string): Promise<void>;
+	sendOrchestratorInstruction(
+		task: number,
+		text: string,
+		pictures?: readonly PictureUpload[],
+	): Promise<void>;
 	/** `Cmd+Q +` / the palette: open the board's request composer. */
 	onOpenOrchestratorRequest(listener: () => void): () => void;
 	/**
@@ -3335,6 +3329,18 @@ export interface EditorStartWire {
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
 	/** The file tree as this Workspace last had it (`main/editorHost/session.ts`). */
 	readonly tree?: EditorTreeWire;
+	/**
+	 * Where each window was scrolled when this Workspace's page was last
+	 * discarded (`main/shell/editorPages.ts`): kept in memory for this run.
+	 */
+	readonly views?: readonly EditorViewWire[];
+}
+
+/** A window's view (Monaco's `ICodeEditorViewState`) as its page went, with the buffer it showed. */
+export interface EditorViewWire {
+	readonly window: number;
+	readonly buffer: number;
+	readonly state: unknown;
 }
 
 /** The file tree's place, kept per Workspace: whether it is open, and its width. */
@@ -3623,6 +3629,13 @@ export interface EditorBridge extends PageBridge {
 	 */
 	openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
 	/**
+	 * A web page a language server asked the Editor to show
+	 * (`window/showDocument`, a URI that is not a file): opened as a link
+	 * clicked in this Workspace is, in its own browser; another scheme by
+	 * the system. Rejects in the failure's words.
+	 */
+	openEditorLink(url: string): Promise<void>;
+	/**
 	 * A file of the Workspace (`docs/editor.md` "Files"): on its machine, or
 	 * a container file through its toolchain (CW6; refused without a
 	 * container). `large`: read it even past the large-file confirmation
@@ -3671,14 +3684,18 @@ export interface EditorBridge extends PageBridge {
 	backupEditorBuffer(backup: EditorBackupWire): void;
 	/** Hot exit: buffer `number` no longer needs keeping (written, undone, dropped). */
 	discardEditorBackup(number: number): void;
-	/** Main asks for what the page has not sent yet (quitting): send it, then `editorFlushed`. */
+	/**
+	 * Main asks for what the page has not sent yet (quitting, or its page
+	 * about to be discarded): send it, then `editorFlushed`.
+	 */
 	onEditorFlush(listener: () => void): () => void;
 	/** `show_page` for an Editor extension's page (decision 13). */
 	onEditorShowPage(listener: (toggle: EditorShowPageWire) => void): void;
 	onEditorShowExtension(
 		listener: (show: EditorShowExtensionWire) => void,
 	): void;
-	editorFlushed(): void;
+	/** Everything is sent: with each window's view, for the page made again. */
+	editorFlushed(views: readonly EditorViewWire[]): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
 	listEditorDirectory(path: string): Promise<EditorListingWire>;
 	/** Make a directory or an empty file (and the directories on the way). */
@@ -3912,6 +3929,7 @@ export const CHANNELS = {
 	runShell: "devhub:editor:run-shell",
 	cancelShell: "devhub:editor:cancel-shell",
 	openContainerTerminal: "devhub:editor:open-container-terminal",
+	openEditorLink: "devhub:editor:open-link",
 	/** The sentence the `tooltip` page is to draw, or nothing to draw none. */
 	tooltipText: "devhub:tooltip-text",
 	/** The `tooltip` page saying how big the box it drew came out. */

@@ -1,14 +1,13 @@
 /**
  * What main knows about the extensions, for the settings window: each
  * configured one (installed or not, its settings checked against its
- * manifest, a newer release), the bundled ones, and installing a tag.
+ * manifest, a newer release), and installing a tag.
  */
 
 import { existsSync } from "node:fs";
 import type { Config } from "../../model/config.js";
 import { describeProblems } from "../../ipc/extensionManifest.js";
 import type { ExtensionStatusWire } from "../../ipc/extensions.js";
-import type { BundledExtension } from "./bundled.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
 import {
 	installExtension,
@@ -26,7 +25,6 @@ export interface ExtensionServiceOptions {
 	readonly lock: () => ExtensionLock;
 	readonly gh: RunGh;
 	readonly config: () => Config["extensions"];
-	readonly bundled: () => readonly BundledExtension[];
 }
 
 export class ExtensionService {
@@ -38,13 +36,9 @@ export class ExtensionService {
 		this.#updates = new UpdateChecker(options.gh);
 	}
 
-	/** Every other enabled extension, bundled ones included. */
+	/** Every other enabled extension. */
 	#others(): readonly LinkCandidate[] {
-		const found: LinkCandidate[] = this.#options.bundled().map((entry) => ({
-			repository: entry.repository,
-			manifest: entry.manifest,
-			bundled: true,
-		}));
+		const found: LinkCandidate[] = [];
 		for (const [repository, configured] of Object.entries(
 			this.#options.config(),
 		)) {
@@ -60,7 +54,7 @@ export class ExtensionService {
 				),
 			);
 			if (manifest.ok) {
-				found.push({ repository, manifest: manifest.manifest, bundled: false });
+				found.push({ repository, manifest: manifest.manifest });
 			}
 		}
 		return found;
@@ -72,25 +66,12 @@ export class ExtensionService {
 	}
 
 	async status(refresh: boolean): Promise<readonly ExtensionStatusWire[]> {
-		const rows: ExtensionStatusWire[] = this.#options
-			.bundled()
-			.map((entry) => ({
-				repository: entry.repository,
-				state: "bundled",
-				title: entry.manifest.title,
-				version: entry.tag,
-				enabled: true,
-				problems: [],
-			}));
 		const configured = Object.entries(this.#options.config());
-		rows.push(
-			...(await Promise.all(
-				configured.map(([repository, config]) =>
-					this.#row(repository, config, refresh),
-				),
-			)),
+		return Promise.all(
+			configured.map(([repository, config]) =>
+				this.#row(repository, config, refresh),
+			),
 		);
-		return rows;
 	}
 
 	async #row(

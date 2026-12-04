@@ -192,6 +192,23 @@ a staging directory, which is renamed into place, so a dropped connection leaves
 no half-delivered directory behind the name that means "delivered". A directory
 holding `manifest.json` is never written again.
 
+Language server packages from mason-registry (`docs/editor-extensions.md`,
+"Language servers from mason-registry") are delivered the same way, keyed by
+the sha256 of the tar DevHub made of the package it installed on this Mac:
+
+```
+~/.devhub-server/language-servers/<sha256>/devhub-package.json, …
+```
+
+The Python a `pkg:pypi` package runs on (decision 22) is delivered the same
+way, keyed by the pinned sha256 of its python-build-standalone tarball:
+
+```
+~/.devhub-server/python/<sha256>/python/bin/python3, …
+```
+
+The host never downloads them: a host with no internet runs them all the same.
+
 ### Installing one by hand
 
 To try a build that is not published yet. `<version>` is the one the app asks

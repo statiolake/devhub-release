@@ -25,7 +25,7 @@ if [ ! -x "$ELECTRON" ]; then
 	exit 1
 fi
 
-if [ ! -f "$APP_DIR/out/main/main.js" ] || [ ! -f "$APP_DIR/dist/shell/index.html" ]; then
+if [ ! -f "$APP_DIR/out/bundle/main.js" ] || [ ! -f "$APP_DIR/dist/shell/index.html" ]; then
 	echo "apps/desktop is not built — run 'pnpm --filter @devhub/desktop build'" >&2
 	exit 1
 fi

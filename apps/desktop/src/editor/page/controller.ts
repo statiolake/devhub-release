@@ -111,7 +111,6 @@ import type {
   ShellRequest,
 } from "../core/context";
 import {
-  noInlineSuggestions,
   noFloats,
   type Floats,
   noSymbolPicker,
@@ -188,6 +187,7 @@ import type {
   EditorHotExitBufferWire,
   QuickPickRequestWire,
   EditorStartWire,
+  EditorViewWire,
   EditorThemeWire,
   OpenTerminalOutcomeWire,
 } from "../../ipc/contract";
@@ -204,6 +204,8 @@ import {
   unwritable,
   writeFailedMessage,
   writtenMessage,
+  writtenText,
+  bufferText,
   E949,
   type FileState,
 } from "./files";
@@ -223,7 +225,12 @@ import {
 } from "./hotExit";
 import { COMMAND_LINE_INPUT } from "./CommandLine";
 import { MessageCenter } from "./messages";
-import { PageHosts, type HostDocument } from "./hosts";
+import {
+  asFileText,
+  PageHosts,
+  type HostDocSource,
+  type HostDocument,
+} from "./hosts";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
 import { movedBuffers } from "./fileTree/model";
 import {
@@ -236,6 +243,7 @@ import { DecorationSync, MarkerSync } from "./markers";
 import { ExtensionEditor, type ExtensionEditorTarget } from "./extensionEditor";
 import { hostLanguageFeatures } from "./languageFeatures";
 import { registerCompletion, windowMenu } from "./completion";
+import { registerInline, windowInline } from "./inline";
 import { windowSignature } from "./signature";
 import {
   registerSemanticTokens,
@@ -252,7 +260,7 @@ import {
 } from "./extensionPage/editorPages";
 import type { ExtensionPage } from "./extensionPage/surface";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
-import type { RpcPeer } from "../../ipc/extensionHost";
+import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
 
 /** What the controller needs of the bridge. */
 export interface EditorPagePorts {
@@ -267,6 +275,8 @@ export interface EditorPagePorts {
   cancelShell(id: number): void;
   /** `:terminal`: a window of the Workspace's terminal in its container (main's `openContainerTerminal`). */
   openContainerTerminal(): Promise<OpenTerminalOutcomeWire>;
+  /** A web page a server asked to show: in this Workspace's browser, as a clicked link (main's `openLink`). */
+  openLink(url: string): Promise<void>;
   /**
    * A file of the Workspace, on its machine or a container file (CW6).
    * `large`: even past the large-file confirmation limit (the person said yes).
@@ -481,6 +491,14 @@ export class EditorController {
   private generation = 0;
   private readonly mounted = new Map<WindowId, Mounted>();
   private readonly kept = new Map<WindowId, KeptView>();
+  /**
+   * Each window's view as the page this one replaces went (`start.views`):
+   * taken by the window when it first mounts on the same buffer.
+   */
+  private readonly restoredViews = new Map<
+    WindowId,
+    { readonly buffer: BufferNumber; readonly state: unknown }
+  >();
   /** Extensions' pages in this Editor's `page` buffers (XT6). */
   readonly pages = new EditorPages();
   private readonly registry: Registry;
@@ -537,7 +555,7 @@ export class EditorController {
   readonly extensionEditor: ExtensionEditor;
   private readonly hostSources = new WeakMap<
     monaco.editor.ITextModel,
-    MonacoBuffer
+    HostDocSource
   >();
   private syncingHosts = false;
   /** The OS asks for reduced motion: scrolls never animate (`scrollanimation`). */
@@ -636,6 +654,33 @@ export class EditorController {
         this.say(text, true);
       },
     });
+    // The one inline completions provider (CP1): the servers of the buffer
+    // a window shows in that model, their items' events back to them.
+    const mountedOf = (model: monaco.editor.ITextModel) => {
+      for (const m of this.mounted.values()) if (m.model === model) return m;
+      return undefined;
+    };
+    registerInline({
+      features: (model) => mountedOf(model)?.services.language?.features,
+      indent: (model) => {
+        const options = model.getOptions();
+        return {
+          tabSize: options.indentSize,
+          insertSpaces: options.insertSpaces,
+        };
+      },
+      event: (model, item, event) => {
+        const m = mountedOf(model);
+        if (m === undefined || item.server === undefined) return;
+        this.hosts.inlineEvent(m.buffer, item.server, {
+          ...event,
+          item: item.source as JsonValue,
+        });
+      },
+      say: (text) => {
+        this.say(text, true);
+      },
+    });
     // The page gaining or losing the focus (another pane, the window): the
     // current window's caret is filled or hollow (`syncActive`).
     const frame = windowsEl.ownerDocument.defaultView;
@@ -686,6 +731,18 @@ export class EditorController {
       "filetype",
       filetypeBinding((buffer) => this.models.get(buffer.id)?.model),
     );
+    // 'eol': the file's, as it was read (`FileState.eol`); `:set noeol`
+    // changes how it is written, as in Vim.
+    options.bind("endofline", {
+      get: (buffer) => this.models.get(buffer.id)?.file?.eol ?? true,
+      set: (buffer, value) => {
+        const file = this.models.get(buffer.id)?.file;
+        if (file === undefined)
+          return "E: 'endofline' is a file's: this buffer has no file";
+        file.eol = value as boolean;
+        return undefined;
+      },
+    });
     this.shared = {
       hub,
       registers: new RegisterStore(clipboard, {
@@ -742,6 +799,8 @@ export class EditorController {
       },
     );
     this.savedSession = start.session;
+    for (const view of start.views ?? [])
+      this.restoredViews.set(view.window, view);
     const current = () => this.current();
     this.target = {
       get mode() {
@@ -779,6 +838,7 @@ export class EditorController {
           this.messages.shown = undefined;
           this.chromeNow = undefined;
         }
+        if (this.messages.clearEcho()) this.chromeNow = undefined;
         const m = current();
         this.run(m, () => {
           m.engine.handleKey(key);
@@ -1261,7 +1321,7 @@ export class EditorController {
 
   /** The windows' area and the current editor's line and cell (`SessionHost.geometry`). */
   private geometry(): WindowGeometry {
-    const frames = pageFrames(this.store.state, this.size);
+    const frames = this.frames(this.store.state);
     // The editor of the command running: a split it made has none yet.
     // Every editor has the same font.
     const m = this.running?.m ?? this.current();
@@ -1579,9 +1639,7 @@ export class EditorController {
     // Laid out before it is created: the engine shows its cursors and
     // reveals the primary as it starts, and an editor of 0x0 renders none
     // of it until something else changes (a new window had no caret).
-    const frame = pageFrames(s, this.size).windows.find(
-      (f) => f.window === window,
-    );
+    const frame = this.frames(s).windows.find((f) => f.window === window);
     if (frame) this.place(host, frame.editor);
     const editor = monaco.editor.create(host, {
       ...editorOptions(loaded.model),
@@ -1599,15 +1657,44 @@ export class EditorController {
       fontSize: this.theme.fontSize,
     });
     const kept = this.kept.get(window);
+    const restored = this.restoredViews.get(window);
+    let restoredState: monaco.editor.ICodeEditorViewState | undefined;
     if (kept && kept.buffer === win.buffer && kept.gen === loaded.gen) {
       editor.restoreViewState(kept.state);
+    } else if (restored && restored.buffer === win.buffer) {
+      restoredState = restored.state as monaco.editor.ICodeEditorViewState;
+      editor.restoreViewState(restoredState);
     }
     this.kept.delete(window);
+    this.restoredViews.delete(window);
     const view = new MonacoView(editor);
     const lines = new EngineBuffer(win.buffer, loaded.model);
     // Monaco's suggest widget (LS10): a press on a row is `<C-y>`.
     const menu = windowMenu(editor, () => {
       this.target.handleKey("<C-y>");
+    });
+    // Ghost text (CP1): an accepted item's command goes back to its server.
+    const inline = windowInline(editor, {
+      command: (_model, item) => {
+        if (item.server === undefined || item.command === undefined) return;
+        try {
+          const pending = this.hosts.request(win.buffer, "executeCommand", {
+            server: item.server,
+            command: item.command,
+          });
+          pending.settled.catch((error: unknown) => {
+            this.say(
+              `E: ${pending.server}: ${error instanceof Error ? error.message : String(error)}`,
+              true,
+            );
+          });
+        } catch (error) {
+          this.say(
+            `E: ${item.server}: ${error instanceof Error ? error.message : String(error)}`,
+            true,
+          );
+        }
+      },
     });
     const self: { m?: Mounted } = {};
     const pathOf = () => machinePath(this.store.state.buffers.get(win.buffer));
@@ -1679,7 +1766,7 @@ export class EditorController {
           else this.target.handleCommit(input.commit);
         }
       },
-      // The hosts' servers (X4), the page's float (X6) and the suggest widget (LS10); no ghost text (CP1).
+      // The hosts' servers (X4), the page's float (X6), the suggest widget (LS10) and the ghost text (CP1).
       language: {
         languages: monacoLanguages,
         features,
@@ -1697,7 +1784,7 @@ export class EditorController {
         floats,
         symbols: { open: (symbols) => this.symbolPicker.open(symbols) },
         prompts: this.prompts,
-        inline: noInlineSuggestions,
+        inline,
         menu,
         signature,
       },
@@ -1715,6 +1802,8 @@ export class EditorController {
       model: loaded.model,
       disposables: [menu],
     };
+    if (restoredState !== undefined)
+      m.disposables.push(keepRestoredScroll(editor, restoredState));
     m.disposables.push(
       // 'hlsearch' draws the lines on screen: a scroll may show others.
       editor.onDidScrollChange((e) => {
@@ -1783,12 +1872,16 @@ export class EditorController {
       list: get("list") === true,
       cursorline: get("cursorline") === true,
       scrolloff: Number(get("scrolloff")),
+      invisibles: get("invisibles") === true,
       scrollanimation: get("scrollanimation") === true && !this.reducedMotion,
     };
     const key = JSON.stringify(values);
     if (this.windowOptionsGiven.get(m) === key) return;
     this.windowOptionsGiven.set(m, key);
     m.editor.updateOptions(windowOptions(values));
+    m.view.setInvisibles(
+      !values.invisibles && !values.list ? "off" : values.list ? "list" : "on",
+    );
   }
 
   /**
@@ -1960,6 +2053,7 @@ export class EditorController {
         this.focus();
       },
       applyEdit: (edit) => this.applyWorkspaceEdit(edit),
+      openLink: (url) => this.ports.openLink(url),
     };
   }
 
@@ -2095,7 +2189,7 @@ export class EditorController {
     switch (read.kind) {
       case "text":
         // Its windows start again at the session's cursors, on the text.
-        this.retext(loaded, read.text);
+        this.retext(loaded, this.lines(file, read.text));
         file.status = "ready";
         file.base = read.hash;
         file.bom = read.bom;
@@ -2103,6 +2197,8 @@ export class EditorController {
       case "absent":
         file.status = "ready";
         file.base = null;
+        file.eol = true;
+        file.empty = true;
         this.say(`"${name}" [New]`, false);
         break;
       case "refused":
@@ -2148,9 +2244,11 @@ export class EditorController {
     file.status = "ready";
     file.bom = kept.bom;
     file.base = kept.base;
+    // The kept text is the buffer's lines; how the file ends is the disk's.
+    if (read.kind === "text") this.lines(file, read.text);
     switch (action.kind) {
       case "onBase":
-        this.retext(loaded, action.saved);
+        this.retext(loaded, bufferText(action.saved).text);
         this.keptOnTop(loaded, kept.text);
         break;
       case "conflict":
@@ -2203,6 +2301,30 @@ export class EditorController {
     });
   }
 
+  /**
+   * A file's text as the buffer holds it (`bufferText`): its lines, the
+   * final line end off, and how it ended noted in `file` ('eol').
+   */
+  private lines(file: FileState, text: string): string {
+    const read = bufferText(text);
+    file.eol = read.eol;
+    file.empty = read.empty;
+    return read.text;
+  }
+
+  /** The text `:w` writes of `loaded` (`writtenText`: 'eol', 'fixeol'). */
+  private written(loaded: Loaded, file: FileState): string {
+    return writtenText(
+      loaded.model.getValue(),
+      loaded.model.getEOL(),
+      file,
+      this.shared.options.get(
+        "fixendofline",
+        new MonacoBuffer(loaded.number, loaded.model),
+      ) as boolean,
+    );
+  }
+
   /** `:w[!]`: the text to main, checked against the hash it was read at. */
   private writeFile(buffer: BufferNumber, force: boolean): Promise<boolean> {
     const loaded = this.models.get(buffer);
@@ -2216,7 +2338,7 @@ export class EditorController {
       this.say(why, true);
       return Promise.resolve(false);
     }
-    const text = loaded.model.getValue();
+    const text = this.written(loaded, file);
     const alt = loaded.model.getAlternativeVersionId();
     const name = this.nameOf(buffer);
     const done = (written: EditorFileWrittenWire): boolean => {
@@ -2226,6 +2348,7 @@ export class EditorController {
         case "written":
           landed = true;
           file.base = written.hash;
+          file.empty = text === "";
           loaded.savedAlt = alt;
           this.store.update((now) =>
             updateBuffer(now, buffer, { conflict: undefined }),
@@ -2312,7 +2435,7 @@ export class EditorController {
         this.say(refusedMessage(name, read.reason), true);
       } else {
         const wasRefused = file.status === "refused";
-        this.reloadText(loaded, read.text);
+        this.reloadText(loaded, this.lines(file, read.text));
         file.status = "ready";
         file.base = read.hash;
         file.bom = read.bom;
@@ -2359,7 +2482,7 @@ export class EditorController {
           );
           break;
         case "reload":
-          this.reloadText(loaded, action.text);
+          this.reloadText(loaded, this.lines(file, action.text));
           file.base = action.hash;
           file.bom = action.bom;
           this.say(reloadedMessage(name), false);
@@ -2490,7 +2613,8 @@ export class EditorController {
         const loaded = this.models.get(buffer);
         if (!loaded || loaded.file?.status !== "ready") return undefined;
         return {
-          text: loaded.model.getValue(),
+          // As the hosts have it (`asFileText`): the lines each ended.
+          text: loaded.model.getValue() + loaded.model.getEOL(),
           languageId: loaded.model.getLanguageId(),
         };
       },
@@ -2636,6 +2760,7 @@ export class EditorController {
       loaded.model.getLinesContent(),
       loaded.model.getEOL(),
       e.spans,
+      this.written(loaded, loaded.file ?? loadingFile()),
     );
     const alt = loaded.model.getAlternativeVersionId();
     const name = relativeTo(this.store.state.root, e.path);
@@ -2670,7 +2795,13 @@ export class EditorController {
           switch (written.kind) {
             case "written":
               if (e.rename) {
-                loaded.file = { status: "ready", base: written.hash, bom };
+                loaded.file = {
+                  status: "ready",
+                  base: written.hash,
+                  bom,
+                  eol: loaded.file?.eol ?? true,
+                  empty: out === "",
+                };
                 loaded.savedAlt = alt;
                 this.store.update((now) =>
                   withBuffer(now, {
@@ -2804,8 +2935,24 @@ export class EditorController {
     this.changed();
   }
 
+  /** The page's frames: 'showtabline' decides whether the tab strip takes its row. */
+  private frames(s: Session): PageFrames {
+    // A global option: any buffer will do, the current window's (maybe not mounted yet).
+    const number = currentWindowOf(s)?.buffer;
+    if (number === undefined) throw new Error("editor page: no current window");
+    const loaded = this.models.get(number);
+    if (!loaded) {
+      throw new Error(`editor page: buffer ${String(number)} is not loaded`);
+    }
+    const shown = this.shared.options.get(
+      "showtabline",
+      new MonacoBuffer(number, loaded.model),
+    );
+    return pageFrames(s, this.size, Number(shown));
+  }
+
   private layout(): void {
-    const frames = pageFrames(this.store.state, this.size);
+    const frames = this.frames(this.store.state);
     for (const frame of frames.windows) {
       const m = this.mounted.get(frame.window);
       if (!m) continue;
@@ -2945,7 +3092,7 @@ export class EditorController {
           continue;
         let source = this.hostSources.get(loaded.model);
         if (source === undefined) {
-          source = new MonacoBuffer(loaded.number, loaded.model);
+          source = asFileText(new MonacoBuffer(loaded.number, loaded.model));
           this.hostSources.set(loaded.model, source);
         }
         docs.push({
@@ -2964,7 +3111,7 @@ export class EditorController {
 
   private computeChrome(): Chrome {
     const s = this.store.state;
-    const frames = pageFrames(s, this.size);
+    const frames = this.frames(s);
     const status = new Map<WindowId, StatusLine>();
     for (const frame of frames.windows) {
       const m = this.mounted.get(frame.window);
@@ -3181,6 +3328,26 @@ export class EditorController {
     this.focus();
   }
 
+  /**
+   * Each window's view (scroll, and the cursor the session also has), for
+   * the page that replaces this one: the shown windows', the hidden ones
+   * kept, and those not mounted since this page was made.
+   */
+  viewStates(): EditorViewWire[] {
+    const views = new Map<WindowId, EditorViewWire>();
+    for (const [window, restored] of this.restoredViews)
+      views.set(window, { window, ...restored });
+    for (const [window, kept] of this.kept)
+      if (kept.state !== null)
+        views.set(window, { window, buffer: kept.buffer, state: kept.state });
+    for (const [window, m] of this.mounted) {
+      const state = viewStateNow(m.editor);
+      if (state !== null)
+        views.set(window, { window, buffer: m.buffer, state });
+    }
+    return [...views.values()];
+  }
+
   /** Send the session and every backup now, if they changed (the page is going away). */
   flushSave(): void {
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
@@ -3300,4 +3467,63 @@ export class EditorController {
       this.save();
     }, 300);
   }
+}
+
+/**
+ * A window's view state as it is drawn now. Monaco's `saveViewState` takes
+ * the scroll from where a smooth scroll is headed, which the engine's own
+ * scrolling (scrolloff, its animation) can leave behind: the first line
+ * drawn and how far it is scrolled past are read from the scroll now.
+ */
+function viewStateNow(
+  editor: monaco.editor.IStandaloneCodeEditor,
+): monaco.editor.ICodeEditorViewState | null {
+  const state = editor.saveViewState();
+  const first = editor.getVisibleRanges()[0]?.startLineNumber;
+  if (state === null || first === undefined) return state;
+  return {
+    ...state,
+    viewState: {
+      ...state.viewState,
+      firstPosition: { lineNumber: first, column: 1 },
+      firstPositionDeltaTop:
+        editor.getTopForLineNumber(first) - editor.getScrollTop(),
+    },
+  };
+}
+
+/**
+ * A view restored from the page this one replaced is in lines (its first
+ * line and how far past it), but Monaco keeps the scroll in pixels, and a
+ * window is made before its lines have their height (the fonts measured,
+ * the theme's size): each time the content's height changes, the same
+ * lines are put back at the top, until the window is scrolled otherwise.
+ */
+function keepRestoredScroll(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  state: monaco.editor.ICodeEditorViewState,
+): monaco.IDisposable {
+  const { firstPosition, firstPositionDeltaTop } = state.viewState;
+  let expected = editor.getScrollTop();
+  const anchor = editor.onDidContentSizeChange((event) => {
+    if (!event.contentHeightChanged) return;
+    editor.setScrollTop(
+      editor.getTopForLineNumber(firstPosition.lineNumber) -
+        firstPositionDeltaTop,
+      monaco.editor.ScrollType.Immediate,
+    );
+    expected = editor.getScrollTop();
+  });
+  // A scroll not of the content's height changing: the window's own.
+  const scrolled = editor.onDidScrollChange((event) => {
+    if (event.scrollHeightChanged || event.scrollTop === expected) return;
+    anchor.dispose();
+    scrolled.dispose();
+  });
+  return {
+    dispose: () => {
+      anchor.dispose();
+      scrolled.dispose();
+    },
+  };
 }

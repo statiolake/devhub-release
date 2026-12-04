@@ -607,7 +607,12 @@ row's ring is centred on its label's first line (from that line's own
 height, not the ring's). _Submit_, and a permission's _Allow once_ /
 _Always allow …_ / _Deny…_, are buttons at the trailing end, and exactly one
 of them is filled: the first, the answer that goes ahead as asked, which 1
-and Return on the focused card press. Their room is in their padding, not
+and Return on the focused card press. Once a card is answered the keyboard
+goes on to the next card waiting — at once when one is drawn, else to the
+next one drawn, unless it was put somewhere else meanwhile — so 1 and Return
+answer one request after another. A reason written for _Deny…_ is sent
+with ⌘Return, as everywhere an Agent is written to (Keys, below); its button
+shows ⌘↩ where an answer shows its digit. Their room is in their padding, not
 between them: 5px × 14px of padding (`calc` of the spacing tokens), 4px
 between two buttons and 4px above the row. They were 3px × 12px with 8px
 between and above, the same footprint with a smaller target; the rest of
@@ -623,7 +628,13 @@ Read, Edit, MultiEdit, Write, NotebookEdit, WebFetch, WebSearch, Glob, Grep,
 Skill: `shell/conversation/toolRequest.ts`) is two things: what the call is
 for, as the heading — a Bash call's own `description`, else what the tool
 does ("Read a file") — and exactly what it acts on, once, in a monospace
-block: the command, the path, the URL, the pattern. Anything else that
+block: the command, the path, the URL, the pattern — and for a file tool
+(Edit, MultiEdit, Write) the change it makes, as a diff under its path:
+`old_string` against `new_string` (each of a MultiEdit's edits a hunk), a
+Write's `content` added (`model/toolInputDiff.ts`, the same function the
+call's readable view is drawn from until the CLI's own patch replaces it;
+while the card asks, the row above it leaves the diff to the card, so it is
+drawn once). Anything else that
 changes what allowing it means is a quiet line under it ("Lines 10–14", "In
 src", and "Outside the sandbox" in the danger colour). The raw input as JSON
 is drawn only for a tool DevHub does not know, or an input with a key it
@@ -1002,10 +1013,13 @@ notification no drawn call started is a notice. Its work is drawn in one place a
   still drawn. An error Codex retries (a rate limit, a dropped stream) is a
   warning, and the turn goes on.
 
-## File paths open in the editor
+## File paths are links
 
 A path in the conversation that names a file is a link: a click opens the
-file in DevHub's editor, at the line or lines it names.
+file at the line or lines it names, in the レビュー tab beside the Agent
+(its changes drawn in place; エディタで開く takes it on to the editor), or in
+the editor for a file outside the Agent's Workspace (`docs/review.md`, "File
+links").
 
 **Where paths are found.** In the Agent's prose and inline code, once the
 paragraph has finished streaming; in a tool call's title (_Read: src/a.ts_),
@@ -1183,14 +1197,19 @@ every other — and on the left three pages, as tabs (`docs/orchestrator.md`,
    request rows, what is before and after it as links that move the
    popover, its recent history), or a 回答待ち node's question in full,
    answerable there. A task's popover and a question's are one family,
-   one column that scrolls as one (nothing in it scrolls apart): the head
-   (the task's title and number, its state and flags, its workflow Step;
-   for a question, then its kind, title, who raised it, for which agent,
-   when, and what DevHub recorded about it), the question's whole body
-   (the keys start there and scroll the popover), the choices and the
-   composer, and last the task's facts as a secondary section — its Issue
-   and pull request rows, its agents, its other links, pin, queue,
-   deadline, before and after — each fact once; 開く opens the full view, and
+   one column that scrolls as one (nothing in it scrolls apart). A
+   question's popover is its task's, the escalation below: the head (the
+   task's title and number, its state and flags, its workflow Step, its
+   Workspace — a button that selects it as the sidebar does, `t` in a
+   task's popover), then the task's controlling Issue and pull request
+   rows, then its other facts (agents, other links, pin, start, deadline,
+   before and after), then the escalation (its kind, title, who raised it,
+   for which agent, when, what DevHub recorded, its whole body — the keys
+   start there and scroll the popover — the choices and the composer).
+   Each fact once: an Issue or pull request is one row however many URLs
+   name it (case, a comment's anchor, `/pull/` for an Issue), and no chip
+   says it again; a task has one controlling Issue, and any other the data
+   has is said once, as an anomaly. 開く opens the full view, and
    Back returns to the popover. **Popovers are places in Back and
    Forward**: Back closes one, or returns to the one it was reached from;
    Forward opens it again; Escape, a click outside or the node again
@@ -1841,8 +1860,11 @@ same floating button in the same place, the top right corner of its pane (the
 bottom right is where the pane says what became of a message DevHub queued
 for the Agent, from an Issue assignment or the Agent actions sheet: what it
 waits for, a cancel or a failure; in a GUI pane a message that went is not
-said there, because the transcript shows it, marked _Sent by a template_,
-where it went). The two
+said there, because the transcript shows it where it went, marked by who
+had it sent: _Sent by a template_, _Sent with the devhub command_, _Sent
+from the Review tab_, _Sent by an extension_, _Sent by the orchestrator_
+(a fork's request) or _Sent by DevHub: orchestrator events_
+(`INJECTED_ORIGINS`, `model/conversation.ts`)). The two
 are one control: the top right corner of the Agent's own column (a terminal
 is its own column), the same distance in, and the same size whichever it
 says. It starts a GUI Agent from the same profile resuming the
@@ -2246,8 +2268,8 @@ and once the CLI has ended, stops what is still running of the tree
 server it set going detached. A CLI that ignores SIGTERM is killed the same
 way. The host then runs `sleep` in the CLI's place, with
 `{"type":"devhub_sleep"}` in the journal. The row, transcript and session
-stay, the row saying _Asleep_ after its status until the CLI is started
-again, and nothing the stopped CLI ran is drawn as running.
+stay, the row wearing an _Asleep_ badge beside its name and activity (the
+Agent's words are not replaced) until the CLI is started again, and nothing the stopped CLI ran is drawn as running.
 Whatever needs the CLI next (a message, a command, Restart Session) starts it
 again on the session as Restart Session does, and a message waits until it is
 ready. It happens at the first of:
@@ -2465,7 +2487,9 @@ restart of its CLI), the same for every kind of Agent, about two things:
 asked at once, on one sheet over the window (the `trust-review` modal,
 `main/shell/trustBroker.ts`): a checkbox per repository, folder and MCP server,
 each saying what it is, its exact path, its machine and which Agents wait for
-it; a server row shows what it runs, its package and what it resolved to (or
+it — by the name each will have, since the question comes before the Agent is
+added (its start's `--name`, else the label DevHub gives it: the `launch_agent`
+effect's `name`); a server row shows what it runs, its package and what it resolved to (or
 its program and hash), its file, whether it changed since a server of that
 name there was trusted, and whether a waiting Agent can start without it.
 What arrives while the sheet stands (another Agent being restored, say) joins
@@ -2478,6 +2502,17 @@ keypress. _Trust selected_ is disabled until something is checked. Keys: the
 rows are one tab stop, Up and Down move between them, Space checks, Return is
 _Trust selected_, Escape (or a click outside) is _Cancel_, Tab reaches the
 active row's popup and then the buttons.
+
+**A start waits for the answer.** The launch that asks is not timed out
+while the question stands (`operationDeadline.ts`: the bound on a deferred
+operation is for one nothing completes, and this one ends when the person
+answers), so `devhub --tell agent new` waits for it and answers with the
+running Agent, or with the refusal when nothing was trusted. A start that
+repeats one still waiting — the same `--name`, or with none the same
+profile, in the same Workspace — is refused, naming the Agent id the first
+will have, rather than made a second Agent once the person answers. While
+the question stands, every other Agent start waits behind it (starts are
+made one at a time, `creatingAgent`).
 
 **Trusting everything under a folder.** A repository or folder row has a
 popup: _This repository_ (or _This folder_), or _Everything under …_ for each
@@ -2687,9 +2722,10 @@ and changes it for this session.
 The foot of the Sidebar says how much of Claude's and Codex's rate limits is
 used: one slim row per CLI — its name, a bar, the percentage and when that
 window resets, _12% (until 16:50)_ — for its shortest window, by the length
-the CLI gives it (Codex's `windowDurationMins`, Claude's `five_hour` and
-`seven_day`): the five-hour one over the seven-day one, and a window of no
-known length last. The reset is the time on
+the CLI gives it (Codex's `windowDurationMins`, Claude's by its key): the
+five-hour one over the seven-day one, and a window of no known length last.
+No window is required: a plan without a five-hour limit (Claude's Ultra)
+shows its week, the account's before the per-model ones. The reset is the time on
 the 24-hour clock while it is within twelve hours, past midnight too, and the
 date alone in the reader's locale (_10/3_) when further off; an unknown reset
 has no parenthesis, and a narrow column cuts the parenthesis before the
@@ -2703,8 +2739,10 @@ the bar names it by the CLI's label (_Approaching 7-day limit_, _7-day limit
 nearly reached_). The rows share one grid, so every CLI's bar has the same
 width and edges whatever the words beside it. On the collapsed rail the words
 go and the bars stay. The tooltip draws every window each CLI reports — Claude's
-five-hour and seven-day (`unifiedWindows` of its `rate_limit_event`), Codex's
-`primary` and `secondary`, named by their length (`5-hour`, `7-day`) — as a
+five-hour, seven-day and per-model weeks, whichever the plan has
+(`unifiedWindows` of its `rate_limit_event`, `get_usage`'s `rate_limits`),
+Codex's `primary` and `secondary`, named by their length (`5-hour`, `7-day`)
+and, for a per-model week, its model (`7-day Opus`) — as a
 labelled bar with the percentage and its reset (_Resets in 2h 10m · 16:40_,
 or the date alone, _10/3_, when over twelve hours away), worked out by the tooltip as it opens. A reading
 whose reset has passed is history: faded, and said to be (_nothing reported
@@ -2712,15 +2750,22 @@ since_).
 
 The numbers come from two places, merged per window in main. **DevHub asks
 the accounts itself**, in the background (`main/shell/usageReaders.ts`): one
-short-lived process per reading and CLI — started on this Mac with the _first_
-profile of that kind in Settings' order (its command and environment, not its
-arguments, which are for a conversation), killed as soon as the reading is
-done, so nothing stays resident between readings. With several profiles of a kind, only the first is read. Claude's is
+process per CLI, kept between readings and asked again at each — started on
+this Mac with the _first_ profile of that kind in Settings' order (its command
+and environment, not its arguments, which are for a conversation), and let go
+when the next reading is more than two minutes off, when an attempt fails,
+and at quit (a start of `claude -p` is about 0.5–0.7 s of CPU; a `get_usage`
+on a running one next to nothing). With several profiles of a kind, only the first is read. Claude's is
 `claude -p` in stream-json with `--no-session-persistence` and hooks off
 (`disableAllHooks`), sent the control requests `initialize` and then
 `get_usage` (the SDK's `SDKControlGetUsageRequest`, which it marks
-experimental); its `rate_limits.five_hour` and `seven_day` are read, already
-0–100 with the reset as an ISO time. Codex's is `codex app-server`, sent
+experimental); every window its types name is read — `five_hour`,
+`seven_day`, `seven_day_opus`, `seven_day_sonnet`, `seven_day_oauth_apps`
+and `model_scoped`'s per-model weeks, by their `display_name` — already
+0–100 with the reset as an ISO time; one that is null or has a null
+`utilization` is a window the plan does not have, and is left out, as
+the CLI's own `/usage` leaves it out. The keys and their lengths are one
+table (`CLAUDE_WINDOWS`, `claude/decode.ts`) both of Claude's sources read. Codex's is `codex app-server`, sent
 `initialize`/`initialized` and per reading `account/read` and, for a ChatGPT
 sign-in, `account/rateLimits/read` (the request Codex's own TUI polls) — the
 same `RateLimitSnapshot` as the notification. Neither is ever sent a message
@@ -2728,8 +2773,20 @@ or a thread, so no turn and no model call happens. They are read at start and
 then on Codex's TUI rule, by the most used window of the last reading: every
 60 s, 30 s from 75%, 15 s from 90%, 5 s from 99%; Claude's experimental
 endpoint stays at 60 s until a window reaches 90% (then 15 s, and 5 s from
-99%). **And the running GUI Agents report** the same limits — Claude's
-`rate_limit_event`, Codex's `account/rateLimits/updated`. Both go through one
+99%). While no DevHub window is shown, or the machine is idle or locked, the
+wait is at least ten minutes and the process is let go; a window shown or
+focused, or the machine back, ends that wait. **And the running GUI Agents
+report** the same limits — Claude's `rate_limit_event`, Codex's
+`account/rateLimits/updated` — and they come first: a reading that falls due
+while an Agent of that CLI moved the readout within the cadence is skipped,
+for at most ten minutes since the reader's own last attempt (an Agent's
+report can name one window only, and only the reader reads the extra usage).
+The readout says one freshness per CLI, whichever source it came from: when
+its limits were last read, and whether by the reader or by an Agent (_Updated
+14:02 by an Agent · 3 min ago_). An Agent's report counts only when it moves
+the readout to a newer reading, since a usage event repeats the
+conversation's last limits with each token count and a replayed journal says
+old ones again. Both go through one
 entry, per window of each CLI, the newer of two readings being the one with
 the later reset (or, for the same reset, more used), since journals replay in
 no particular order at startup. A report that leaves a window out (Codex's
@@ -2743,8 +2800,8 @@ and the tooltip says that instead. A reading that fails — its process will not
 start or stops, the CLI refuses the request, answers in a shape DevHub does
 not read (checked strictly, because `get_usage` is experimental), or does not
 finish within 30 s (the process is killed) — says so once as a notice (_DevHub
-could not read a CLI's usage limits_, with the reason) and is simply tried again
-at the next tick of the usual cadence, with no backoff and no end, until a
+could not read a CLI's usage limits_, with the reason) and is tried again at
+the usual cadence, then after 2, 5 and 10 minutes, staying at 10, until a
 reading succeeds; the next failure after that is said again. Retries are silent. Claude answering that it could not fetch the limits just
 now (`rate_limits: null`) is no reading and no failure. Claude's request is
 sent with `skip_behaviors`, so the CLI does not scan session history for

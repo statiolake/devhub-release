@@ -152,6 +152,11 @@ const MAX_INDENT = 3;
 const ORIGIN_NOTES: Readonly<Record<SentOrigin, string | undefined>> = {
   person: undefined,
   injection: "Sent by a template",
+  command: "Sent with the devhub command",
+  review: "Sent from the Review tab",
+  extension: "Sent by an extension",
+  orchestrator: "Sent by the orchestrator",
+  event: "Sent by DevHub: orchestrator events",
   "after-limit": "Sent automatically after the limit reset",
   "auto-compact":
     "Sent automatically to compact before the prompt cache expired",
@@ -621,18 +626,22 @@ function ToolSummary({
 function ReadableView({
   entry,
   planShown,
+  asking,
 }: {
   readonly entry: ToolEntry;
   readonly planShown: boolean;
+  /** A card under it asks whether the call may run: the card draws its change. */
+  readonly asking: boolean;
 }) {
   const images = outputImages(entry);
   const plan = planShown ? entry.plan : undefined;
-  if (entry.change === undefined && plan === undefined && images.length === 0)
+  const change = asking ? undefined : entry.change;
+  if (change === undefined && plan === undefined && images.length === 0)
     return null;
   return (
     <div className="conversation-readable">
       <Clip>
-        {entry.change !== undefined ? <DiffView files={entry.change} /> : null}
+        {change !== undefined ? <DiffView files={change} /> : null}
         {plan !== undefined ? <PlanChecklist steps={plan} /> : null}
         <ImageStrip images={images} />
       </Clip>
@@ -673,7 +682,11 @@ const ToolView = memo(function ToolView({
         <ToolSummary entry={entry} backgroundable={backgroundable} />
         <ToolBody entry={entry} />
       </details>
-      <ReadableView entry={entry} planShown={planShown} />
+      <ReadableView
+        entry={entry}
+        planShown={planShown}
+        asking={requests.length > 0}
+      />
       {entry.workflow !== undefined ? (
         <WorkflowCard run={entry.workflow} />
       ) : entry.background?.summary ? (

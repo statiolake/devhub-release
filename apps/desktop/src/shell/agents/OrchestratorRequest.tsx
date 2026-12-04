@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { devhub } from "./client";
 import { PopupOpen } from "../popups";
+import { displayKeys } from "../../model/keyNotation";
 
 export function RequestButton({
   onSend,
@@ -74,7 +75,7 @@ export function RequestButton({
         type="button"
         className="orchestrator-request-button"
         aria-label="New request to the orchestrator"
-        title="New request to the orchestrator (⌘Q +)"
+        title={`New request to the orchestrator (${displayKeys("⌘Q +")})`}
         aria-expanded={open}
         aria-controls="orchestrator-request-composer"
         onClick={() => {
@@ -118,7 +119,7 @@ export function RequestButton({
           )}
           <div className="orchestrator-request-actions">
             <span className="orchestrator-request-keys">
-              ⌘Return で送信 · Esc で閉じる
+              {displayKeys("⌘↩")} で送信 · Esc で閉じる
             </span>
             <button
               type="button"
@@ -139,130 +140,5 @@ export function RequestButton({
         </div>
       ) : null}
     </span>
-  );
-}
-
-/**
- * A task's popover: the person's instruction about that task, in their
- * words (「このタスクはもう要らない」), to the leader — a decision of theirs
- * with no question asked, logged as one (`docs/orchestrator.md`, "An
- * instruction about a task"). The button opens a composer in place: ⌘Return
- * sends, Esc closes it (and only it: the popover stays), the keyboard back
- * on the button.
- */
-export function InstructionButton({ taskId }: { readonly taskId: number }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState<string | undefined>();
-  const [sent, setSent] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (open) field.current?.focus();
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    setFailure(undefined);
-    button.current?.focus();
-  };
-  const send = () => {
-    const words = text.trim();
-    if (words === "" || sending) return;
-    setSending(true);
-    setFailure(undefined);
-    devhub()
-      .sendOrchestratorInstruction(taskId, words)
-      .then(() => {
-        setText("");
-        setSending(false);
-        setSent(true);
-        close();
-      })
-      .catch((error: unknown) => {
-        setSending(false);
-        setFailure(error instanceof Error ? error.message : String(error));
-      });
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      send();
-    }
-  };
-  const id = `orchestrator-instruction-${String(taskId)}`;
-  return (
-    <div className="orchestrator-instruction">
-      <button
-        ref={button}
-        type="button"
-        className="orchestrator-popover-pin"
-        aria-expanded={open}
-        aria-controls={id}
-        title="Tell the leader what to do about this task (your decision, logged as one)"
-        onClick={() => {
-          if (open) close();
-          else {
-            setSent(false);
-            setOpen(true);
-          }
-        }}
-      >
-        Instruct…
-      </button>
-      {sent && !open ? (
-        <span className="orchestrator-instruction-sent" role="status">
-          Sent to the leader
-        </span>
-      ) : null}
-      {open ? (
-        <div id={id} className="orchestrator-instruction-composer">
-          <div className="conversation-composer-box orchestrator-request-box">
-            <textarea
-              ref={field}
-              className="conversation-composer-input orchestrator-request-input"
-              aria-label={`Instruction about %${String(taskId)}`}
-              placeholder="e.g. This task is no longer needed"
-              rows={2}
-              value={text}
-              onChange={(event) => {
-                setText(event.target.value);
-              }}
-              onKeyDown={onKeyDown}
-            />
-          </div>
-          {failure === undefined ? null : (
-            <p className="orchestrator-composer-error" role="alert">
-              {failure}
-            </p>
-          )}
-          <div className="orchestrator-request-actions">
-            <span className="orchestrator-request-keys">
-              ⌘Return で送信 · Esc で閉じる
-            </span>
-            <button
-              type="button"
-              className="orchestrator-request-cancel"
-              onClick={close}
-            >
-              キャンセル
-            </button>
-            <button
-              type="button"
-              className="orchestrator-request-send"
-              disabled={text.trim() === "" || sending}
-              onClick={send}
-            >
-              送信
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
   );
 }

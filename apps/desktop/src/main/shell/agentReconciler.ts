@@ -31,6 +31,7 @@
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import { STEADY_PACE, type PollPace } from "./pollCadence.js";
 
 /** The part of a `Runtime` a loop over it reads. */
 export type ReconcileHost = Pick<Runtime, "id" | "cadence">;
@@ -50,6 +51,11 @@ export interface AgentReconcilerOptions {
 	 * this same loop and counts its own.
 	 */
 	readonly record?: () => void;
+	/**
+	 * What the sleep between rounds waits on: stretched while nobody is
+	 * looking (`pollCadence.ts`). A `wake` is never stretched.
+	 */
+	readonly pace?: PollPace;
 }
 
 export class AgentReconciler {
@@ -128,15 +134,15 @@ export class AgentReconciler {
 				if (settled) return;
 				settled = true;
 				this.#wake = undefined;
-				clearTimeout(timer);
+				wait.cancel();
 				resolve();
 			};
-			const timer = setTimeout(
-				finish,
+			// Reconciling Agents is never what keeps the process alive: the
+			// pace's timers are unref'd.
+			const wait = (this.#options.pace ?? STEADY_PACE).after(
 				this.#options.host.cadence.reconcileIntervalMs,
+				finish,
 			);
-			// Reconciling Agents must never be the reason the process stays alive.
-			(timer as unknown as { unref?: () => void }).unref?.();
 			this.#wake = finish;
 		});
 	}
@@ -157,6 +163,7 @@ export class AgentReconcilers {
 	readonly #reconcile: (host: ReconcileHost) => Promise<void>;
 	readonly #onFailure: (error: unknown) => void;
 	readonly #record: (() => void) | undefined;
+	readonly #pace: PollPace | undefined;
 	#stopped = false;
 
 	constructor(options: {
@@ -165,10 +172,13 @@ export class AgentReconcilers {
 		readonly onFailure: (error: unknown) => void;
 		/** See `AgentReconcilerOptions.record`. */
 		readonly record?: () => void;
+		/** See `AgentReconcilerOptions.pace`. */
+		readonly pace?: PollPace;
 	}) {
 		this.#reconcile = options.reconcile;
 		this.#onFailure = options.onFailure;
 		this.#record = options.record;
+		this.#pace = options.pace;
 	}
 
 	/**
@@ -199,6 +209,7 @@ export class AgentReconcilers {
 				reconcile: () => this.#reconcile(host),
 				onFailure: this.#onFailure,
 				...(this.#record === undefined ? {} : { record: this.#record }),
+				...(this.#pace === undefined ? {} : { pace: this.#pace }),
 			});
 			this.#loops.set(id, loop);
 			loop.start();

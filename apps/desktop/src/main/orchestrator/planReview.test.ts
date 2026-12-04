@@ -65,7 +65,9 @@ describe("the plan review's schedule", () => {
 					: { state_resend: options.review }),
 			}),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 			publish: () => undefined,
 			now: () => clock.now,
 			mode,
@@ -205,7 +207,9 @@ describe("external gates: gate.check", () => {
 				}),
 				invariant: () => ({ items: [], agents: [] }),
 				startProblem: () => undefined,
-				deliver: (_agent, text) => sent.push(text),
+				deliver: (_agent, text) => {
+					sent.push(text);
+				},
 				publish: () => undefined,
 				now: () => clock.now,
 				mode,
@@ -282,7 +286,9 @@ describe("the person's requests", () => {
 			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 			publish: () => undefined,
 			now: () => 5_000,
 			mode,
@@ -298,13 +304,12 @@ describe("the person's requests", () => {
 			"請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 		);
 		expect(sent).toEqual([
-			`%${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、task link / エージェントの割り当てで進めてください。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
+			`%${String(made.id)} マスターからの依頼 (この依頼からタスクを作りました。devhub --tell task edit ${String(made.id)} で題名を整え、エージェントの割り当てで進めてください。Issue のある仕事なら、その Issue のタスクを作り直す (task new --issue)。既存のタスクへの指示として統合できるなら、そのエージェントに伝えたうえでこのタスクはすぐ完了にしてよい):\n請求書 CSV の文字化けを直す\n\n取引先から報告あり`,
 		]);
 		expect(run.wire().inProgress).toEqual([
 			expect.objectContaining({
 				id: made.id,
 				title: "請求書 CSV の文字化けを直す",
-				status: "in_progress",
 				request: {
 					text: "請求書 CSV の文字化けを直す\n\n取引先から報告あり",
 					at: 5_000,
@@ -342,7 +347,9 @@ describe("the person's requests", () => {
 			gateRule: () => false,
 			settings: () => ({ ...DEFAULT_ORCHESTRATOR, event_prompt: "{EVENT}" }),
 			startProblem: () => undefined,
-			deliver: (_agent, text) => sent.push(text),
+			deliver: (_agent, text) => {
+				sent.push(text);
+			},
 			publish: () => undefined,
 			now: () => 5_000,
 			mode: "full",

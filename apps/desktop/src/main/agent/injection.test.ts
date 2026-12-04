@@ -11,6 +11,7 @@ import {
 	AgentInjectionQueue,
 	IDLE_READINGS_BEFORE_SEND,
 	IDLE_SETTLE_MS,
+	statusAfterSend,
 } from "./injection.js";
 
 const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -23,12 +24,22 @@ const AGENT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
  * said: an intent that is already confirmed is what those tests always had.
  */
 function confirmed(text: string, id = "intent-1") {
-	return { id, text, state: "confirmed" as const };
+	return {
+		id,
+		text,
+		origin: "injection" as const,
+		state: "confirmed" as const,
+	};
 }
 
 /** A message composed but not yet read by anybody. */
 function underReview(text: string, id = "intent-1") {
-	return { id, text, state: "pending-review" as const };
+	return {
+		id,
+		text,
+		origin: "injection" as const,
+		state: "pending-review" as const,
+	};
 }
 
 /**
@@ -62,20 +73,69 @@ describe("the Agent injection queue", () => {
 		queue.queue(AGENT, {
 			id: "i1",
 			text: "stop and do this",
+			origin: "injection",
 			state: "confirmed",
 			interrupts: true,
 		});
 		expect(queue.due(AGENT, "working", 1)).toEqual({
 			text: "stop and do this",
+			origin: "injection",
 			interrupts: true,
+			pictures: [],
 		});
 		expect(queue.due(AGENT, "waiting", 2)).toBeUndefined();
 		expect(queue.due(AGENT, "unknown", 3)).toBeUndefined();
 	});
 
+	it("hands over who had it queued, kept through a review's confirm", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, {
+			id: "i1",
+			text: "from the command line",
+			origin: "command",
+			state: "pending-review",
+		});
+		expect(queue.confirm(AGENT, "i1", "edited")).toBe(true);
+		const due = Array.from({ length: ENOUGH }, (_, at) =>
+			queue.due(AGENT, "idle", 1_000_000 + at * 300),
+		).find((one) => one !== undefined);
+		expect(due).toEqual({
+			text: "edited",
+			origin: "command",
+			interrupts: false,
+			pictures: [],
+		});
+	});
+
+	it("hands over the person's pictures with the words, kept through a review's confirm", () => {
+		const queue = new AgentInjectionQueue();
+		queue.queue(AGENT, {
+			id: "i1",
+			text: "見て",
+			origin: "event",
+			state: "pending-review",
+			pictures: ["/k/answer-1.png"],
+		});
+		expect(queue.confirm(AGENT, "i1", "見て (直した)")).toBe(true);
+		const due = Array.from({ length: ENOUGH }, (_, at) =>
+			queue.due(AGENT, "idle", 1_000_000 + at * 300),
+		).find((one) => one !== undefined);
+		expect(due).toEqual({
+			text: "見て (直した)",
+			origin: "event",
+			interrupts: false,
+			pictures: ["/k/answer-1.png"],
+		});
+	});
+
 	it("keeps an ordinary intent waiting through a running turn", () => {
 		const queue = new AgentInjectionQueue();
-		queue.queue(AGENT, { id: "i1", text: "later", state: "confirmed" });
+		queue.queue(AGENT, {
+			id: "i1",
+			text: "later",
+			origin: "injection",
+			state: "confirmed",
+		});
 		expect(queue.due(AGENT, "working", 1)).toBeUndefined();
 	});
 
@@ -334,9 +394,26 @@ describe("the Agent injection queue", () => {
 		const queue = new AgentInjectionQueue();
 		queue.queue(AGENT, underReview("implement the Issue"));
 		expect(queue.forget(AGENT)).toEqual([
-			{ id: "intent-1", text: "implement the Issue", state: "pending-review" },
+			{
+				id: "intent-1",
+				text: "implement the Issue",
+				origin: "injection",
+				state: "pending-review",
+			},
 		]);
 		expect(queue.confirm(AGENT, "intent-1", "too late")).toBe(false);
 		expect(queue.cancel(AGENT, "intent-1")).toBe(false);
+	});
+});
+
+describe("the round that sends", () => {
+	// The sim's F3: the round read the Agent idle, sent its first message,
+	// and reported that idle with an empty queue — a fork was closed as
+	// done before its turn. Sent, it is at its words.
+	it("reports an Agent it just sent to as working, not the idle it was read at", () => {
+		expect(statusAfterSend("idle", true)).toBe("working");
+		expect(statusAfterSend("background", true)).toBe("working");
+		expect(statusAfterSend("idle", false)).toBe("idle");
+		expect(statusAfterSend("waiting", false)).toBe("waiting");
 	});
 });

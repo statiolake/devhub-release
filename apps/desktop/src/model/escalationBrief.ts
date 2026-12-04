@@ -1,73 +1,21 @@
 /**
- * An escalation's brief: what makes one judgeable by somebody who sees it
- * for the first time — the person, who reads the board and not the
- * orchestrator's chat.
+ * The release checks (`docs/orchestrator.md`, "Screening: the leader's
+ * turn"): what keeps a member's escalation from going to the board as it
+ * was written. Nothing is checked when one is raised but an empty body;
+ * here, when the leader's screening turn releases it, every kind needs a
+ * report that stands on its own — no pointer outside itself (前回, 先ほど,
+ * 上記のタスク, as discussed), every `#12`, `PR 1234` or `Issue 56`
+ * resolvable to a URL in it, a title that says the matter in words — and a
+ * `proceed` its evidence (a picture, a code block, real output, or an
+ * attachment).
  *
- * The body is free Markdown with a few named sections
- * (`docs/orchestrator.md`, "Writing an escalation"). Two of them are
- * required at intake. A reason for involving the leader is enough until
- * the escalation is released to the person:
- *
- * - **決めてほしいこと** — the one decision or confirmation asked for, and
- *   its options. The board's card shows its first line.
- * - **マスターに聞く理由** — why the orchestrator does not decide it itself:
- *   what about it cannot be undone, is destructive or reaches others, or why
- *   it is the person's own. A choice that can be corrected later is the
- *   orchestrator's to make (the charter's 7), so an empty or generic reason
- *   (「念のため」, 「判断が必要」) is refused too (`genericReason`).
- *
- * Its reader may know nothing of the task, its history or where it stands,
- * and answers from it alone: the background restated, the options with
- * what each leads to, the recommendation. What the command line cannot
- * tell for sure it warns of and lets through (`briefWarnings`): no
- * 背景 or 推奨 section. It refuses words that point outside the brief
- * (前回, 先ほど, 上記のタスク, as discussed) as if the reader had been there,
- * and lettered choices (a)(b)(c) the `--option` buttons do not match.
- *
- * A **review** (`escalation new --review`, known only here, never stored:
- * the escalation is an ordinary question, 「この成果物で完了としてよいか」)
- * asks the person to look at a deliverable before its task is done. Its
- * reason may simply name the review (成果物のレビュー), and it is warned of
- * when it carries no evidence: no `--attach`, no picture or code block in
- * the body, no 実行結果 section (`REVIEW_EVIDENCE_HEADINGS`).
- *
- * And nothing is referred to by number alone: a `#12`, `PR 1234` or
- * `Issue 56` in the body needs its URL there or in `--link`, and the title
- * names what is decided in words, never by number.
- *
- * Pure: no DOM, no Node. Read by the command line (to refuse) and the board
- * (to show the decision on the card).
+ * Pure: no DOM, no Node.
  */
 
-import { findUrls } from "./urlText.js";
+import type { EscalationKind } from "./escalations.js";
 
-/** The decision's heading, and what else is read as it. */
-export const DECISION_HEADINGS: readonly string[] = [
-  "決めてほしいこと",
-  "確認してほしいこと",
-  "判断してほしいこと",
-  "Decision needed",
-];
-
-/** Why the orchestrator holds it: the heading, and what else is read as it. */
-export const REASON_HEADINGS: readonly string[] = [
-  "マスターに聞く理由",
-  "自分で決めない理由",
-  "Why I'm asking",
-];
-
-/** The background's heading, and what else is read as it. */
-export const BACKGROUND_HEADINGS: readonly string[] = ["背景", "Background"];
-
-/** The recommendation's heading, and what else is read as it. */
-export const RECOMMENDATION_HEADINGS: readonly string[] = [
-  "推奨",
-  "おすすめ",
-  "Recommendation",
-];
-
-/** A review's evidence: a section of results, under one of these. */
-export const REVIEW_EVIDENCE_HEADINGS: readonly string[] = [
+/** An approval's evidence: a section of results, under one of these. */
+const EVIDENCE_HEADINGS: readonly string[] = [
   "実行結果",
   "テスト結果",
   "出力",
@@ -76,15 +24,6 @@ export const REVIEW_EVIDENCE_HEADINGS: readonly string[] = [
   "Results",
 ];
 
-/** The options a review gets when it is given none. */
-export const REVIEW_OPTIONS: readonly string[] = ["完了", "直してほしい"];
-
-/** The options a request for a secret (`--secret`) gets when it is given none. */
-export const SECRET_OPTIONS: readonly string[] = ["済ませた", "できない"];
-
-/** A reason that names the review: what a review's マスターに聞く理由 may say. */
-const NAMES_REVIEW = /レビュー|成果物|review|deliverable/iu;
-
 /**
  * Words that point at something outside the brief — an earlier question,
  * the task's state, a talk — as if its reader had been there. 上記 alone is
@@ -92,100 +31,6 @@ const NAMES_REVIEW = /レビュー|成果物|review|deliverable/iu;
  */
 const OUTSIDE_REFERENCES =
   /前回|先ほど|先程|さっき|例の件|上記の?(?:タスク|件|エスカレーション|質問)|(?:以前|前|過去)の(?:質問|エスカレーション|回答)|この前の|\bas (?:discussed|mentioned) (?:before|earlier|previously)\b|\b(?:previous|earlier|last) (?:escalation|question)\b/giu;
-
-/**
- * Reasons that name nothing: what is left of the section, its punctuation,
- * list marks and polite endings taken off, being one of these (or almost
- * nothing) says why the person is asked no better than no section does.
- */
-const GENERIC_REASONS: readonly string[] = [
-  "念のため",
-  "念のため確認",
-  "確認のため",
-  "確認したい",
-  "確認してほしい",
-  "判断が必要",
-  "人の判断が必要",
-  "人に決めてほしい",
-  "決めてほしい",
-  "決められない",
-  "自分では決められない",
-  "自分で決められない",
-  "わからない",
-  "分からない",
-  "不明",
-  "迷った",
-  "迷っている",
-  "重要",
-  "大事",
-  "なし",
-  "特になし",
-  "justincase",
-  "tobesafe",
-  "important",
-  "notsure",
-  "none",
-  "na",
-  "tbd",
-];
-
-/** The text with fences, inline code and math blanked, offsets kept. */
-/**
- * One line of Markdown as plain text for a preview: emphasis marks gone,
- * the text kept. A code span's content stays verbatim (`a_b`), and an
- * underscore inside a word is the word's (`retry_count`, `__init__`): only
- * `*` emphasis and an underscore run around several words (`_two words_`)
- * are marks. The person read `retrycount` for `retry_count` before.
- */
-export function plainInline(line: string): string {
-  const out: string[] = [];
-  let at = 0;
-  for (const match of line.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/gu)) {
-    out.push(plainProse(line.slice(at, match.index)));
-    const code = match[2]!;
-    // CommonMark: one space each side is padding, not content.
-    out.push(
-      code.length > 2 && code.startsWith(" ") && code.endsWith(" ")
-        ? code.slice(1, -1)
-        : code,
-    );
-    at = match.index + match[0].length;
-  }
-  out.push(plainProse(line.slice(at)));
-  return out.join("");
-}
-
-/** Prose without its marks; a URL in it (`urlText.ts`) is kept as written. */
-function plainProse(text: string): string {
-  let out = "";
-  let at = 0;
-  for (const url of findUrls(text)) {
-    out += unmarked(text.slice(at, url.start)) + url.text;
-    at = url.end;
-  }
-  return out + unmarked(text.slice(at));
-}
-
-function unmarked(text: string): string {
-  return text
-    .replace(/(?<=\S)\*{1,3}|\*{1,3}(?=\S)/gu, "")
-    .replace(
-      /(^|[^\p{L}\p{N}_])(_{1,3})(?=\S)([^_\n]*?\s[^_\n]*?)(?<=\S)\2(?![\p{L}\p{N}_])/gu,
-      "$1$3",
-    )
-    .replace(/~~(?=\S)([^~\n]*?)(?<=\S)~~/gu, "$1");
-}
-
-/** Fenced code and display math blanked out: the prose and its spans left. */
-function withoutBlocks(markdown: string): string {
-  const blank = (match: string) => match.replace(/[^\n]/gu, " ");
-  return markdown
-    .replace(
-      /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu,
-      blank,
-    )
-    .replace(/\$\$[\s\S]*?\$\$/gu, blank);
-}
 
 function withoutCode(markdown: string): string {
   const blank = (match: string) => match.replace(/[^\n]/gu, " ");
@@ -211,7 +56,7 @@ function normalized(heading: string): string {
  * level), up to the next heading of the same level or above; `undefined`
  * when there is no such heading. Headings inside code do not count.
  */
-export function sectionText(
+function sectionText(
   markdown: string,
   names: readonly string[],
 ): string | undefined {
@@ -233,38 +78,6 @@ export function sectionText(
     return body.join("\n").trim();
   }
   return undefined;
-}
-
-/** The decision asked for, its first line of prose: what the card shows. */
-export function decisionOf(markdown: string): string | undefined {
-  const section = sectionText(markdown, DECISION_HEADINGS);
-  if (section === undefined) return undefined;
-  const line = withoutBlocks(section)
-    .split("\n")
-    .map((one) => one.replace(/^\s*(?:[-*>]|\d+\.)\s+/u, "").trim())
-    .find((one) => one.length > 0 && !one.startsWith("|"));
-  return line === undefined ? undefined : plainInline(line);
-}
-
-/**
- * Whether a マスターに聞く理由 says nothing about why the person is asked: empty,
- * a few characters, or a stock phrase (`GENERIC_REASONS`).
- */
-export function genericReason(reason: string): boolean {
-  const core = reason
-    .replace(/^\s*(?:[-*>]|\d+\.)\s+/gmu, "")
-    .replace(/[*_`~]/gu, "")
-    .replace(/[\s\p{P}\p{S}]+/gu, "")
-    .toLowerCase();
-  const plain = core.replace(
-    /(?:です|でした|ので|から|だから|します|しました|だ)+$/u,
-    "",
-  );
-  return (
-    [...plain].length < 4 ||
-    GENERIC_REASONS.includes(core) ||
-    GENERIC_REASONS.includes(plain)
-  );
 }
 
 /** A reference by number: `#12`, `PR 1234`, `PR #1234`, `Issue 56`. */
@@ -322,109 +135,28 @@ export function urlsIn(markdown: string): readonly string[] {
   );
 }
 
-/** What a マスターに聞く理由 must name, said in every refusal about it. */
-const REASON_HINT =
-  "name what about this cannot be undone, destroys or reaches others (deleting data or a branch, a force-push, contacting another person, deploying to production, publishing a release, or spending money), or why it is the person's own (only they know it, only they may; a credential or secret only they have is asked with --secret). A choice that can be corrected later (a design, an implementation, a name, the order of work) is yours: decide it on the person's past decisions (decisions search) and show the result in the review that ends the task (--review; its reason may just say 成果物のレビュー).";
-
-/**
- * What may keep the escalation from standing on its own and the command
- * line cannot tell for sure: said after it is raised, not refused.
- */
-export function briefWarnings(request: BriefRequest): readonly string[] {
-  const warnings: string[] = [];
-  if (sectionText(request.body, BACKGROUND_HEADINGS) === undefined)
-    warnings.push(
-      "no '## 背景' section: the person may know nothing of this task, its history or where it stands. Restate what is needed to decide in the escalation itself.",
-    );
-  if (sectionText(request.body, RECOMMENDATION_HEADINGS) === undefined)
-    warnings.push(
-      "no '## 推奨' section: say which option you recommend, and why.",
-    );
-  if (request.review === true && !hasEvidence(request))
-    warnings.push(
-      "a review with no evidence: attach screenshots (--attach), or show what was run and what it printed (a ``` block, or a '## 実行結果' section: test results, output excerpts), so the person can judge the deliverable from here alone.",
-    );
-  return warnings;
-}
-
-/** Whether a review shows what was made: a picture, code or results. */
-function hasEvidence(request: BriefRequest): boolean {
+/** Whether an approval shows what was made: a picture, code or results. */
+function hasEvidence(request: {
+  readonly body: string;
+  readonly attachments: number;
+}): boolean {
   return (
-    (request.attachments ?? 0) > 0 ||
+    request.attachments > 0 ||
     /^ {0,3}(?:`{3,}|~{3,})/mu.test(request.body) ||
     /!\[[^\]]*\]\([^)]+\)/u.test(withoutCode(request.body)) ||
-    sectionText(request.body, REVIEW_EVIDENCE_HEADINGS) !== undefined
+    sectionText(request.body, EVIDENCE_HEADINGS) !== undefined
   );
 }
 
-export interface BriefRequest {
-  readonly title?: string;
-  readonly body: string;
-  readonly links: readonly string[];
-  /** The leader can receive escalations that do not need the person. */
-  readonly forLeader?: boolean;
-  /** `--review`: the person is asked to review a deliverable. */
-  readonly review?: boolean;
-  /** `--option`, the quick replies: they must match the options the body gives. */
-  readonly options?: readonly string[];
-  /** How many pictures `--attach` gives. */
-  readonly attachments?: number;
-}
-
-/**
- * What keeps the escalation from standing on its own, each said with how
- * to fix it; empty when nothing does.
- */
-export function briefProblems(request: BriefRequest): readonly string[] {
-  const problems: string[] = [];
-  if (request.title !== undefined) {
-    const numbered = numberReferences(request.title);
-    if (numbered.length > 0)
-      problems.push(
-        `the title refers to ${numbered.map((one) => one.text).join(", ")} by number. Say in words what is to be decided, for someone who has never heard of it (not 「PR 1234 をマージしてよいか」 but 「決済リトライのタイムアウト延長 (30s→60s) をマージしてよいか」); the PR or Issue goes in --link.`,
-      );
-  }
-  if (sectionText(request.body, DECISION_HEADINGS) === undefined)
-    problems.push(
-      "the body has no '## 決めてほしいこと' section: the one decision or confirmation asked of the person, as a question, with its options.",
-    );
-  const reason = sectionText(request.body, REASON_HEADINGS);
-  if (reason === undefined || reason === "")
-    problems.push(
-      `the body has no '## マスターに聞く理由' section: ${request.forLeader === true ? "explain why you need the leader's involvement." : REASON_HINT}`,
-    );
-  else if (
-    request.forLeader !== true &&
-    genericReason(reason) &&
-    !(request.review === true && NAMES_REVIEW.test(reason))
-  )
-    problems.push(
-      `the '## マスターに聞く理由' section says nothing about why the person is asked (${JSON.stringify(reason.slice(0, 60))}): ${REASON_HINT}`,
-    );
-  const outside = outsideReferences(request);
-  if (outside.length > 0)
-    problems.push(
-      `${outside.map((one) => `「${one}」`).join(", ")} points outside this escalation: it is read alone, with no earlier question, rejection or task state (a worker's goes to the router, then the person, neither of whom saw what you did). Say here what it was, instead of pointing at it.`,
-    );
-  const mismatch = optionMismatch(request);
-  if (mismatch !== undefined) problems.push(mismatch);
-  const bare = bareReferences(request.body, [
-    ...request.links,
-    ...urlsIn(request.body),
-  ]);
-  if (bare.length > 0)
-    problems.push(
-      `the body refers to ${bare.join(", ")} by number alone. Give each its full URL (--link, or [what it is](https://github.com/…/pull/1234) in the body) and say in a line what it is.`,
-    );
-  return problems;
-}
-
 /** The words that point outside the escalation, in its title and body. */
-function outsideReferences(request: BriefRequest): string[] {
+function outsideReferences(request: {
+  readonly title: string;
+  readonly body: string;
+}): string[] {
   return [
     ...new Set(
       [
-        ...withoutCode(`${request.title ?? ""}\n${request.body}`).matchAll(
+        ...withoutCode(`${request.title}\n${request.body}`).matchAll(
           OUTSIDE_REFERENCES,
         ),
       ].map((match) => match[0]),
@@ -432,36 +164,47 @@ function outsideReferences(request: BriefRequest): string[] {
   ];
 }
 
-/** `(a)`, `（B）` at the start of a line or list item: one option's letter. */
-const LETTERED_CHOICE = /^[ \t]*(?:[-*+][ \t]+)?[(（]([A-Za-z])[)）]/gmu;
+export interface ReleaseRequest {
+  readonly kind: EscalationKind;
+  readonly title: string;
+  readonly body: string;
+  readonly links: readonly string[];
+  /** The files in its folder (`--attach`): evidence too. */
+  readonly attachments: number;
+}
 
 /**
- * The options the decision section lists as (a) (b) (c) against the
- * `--option` given: when the body offers lettered choices, each is a quick
- * reply naming its letter, so the recommended one can be picked.
+ * The release checks (see the module): what keeps escalation `request`
+ * from the board, each with how to fix it; empty when nothing does. Every
+ * kind: it stands on its own (no pointer outside it, every number
+ * resolvable to a URL in it, a title in words). A `proceed`: evidence (a
+ * picture, a code block, real output, or an attachment). The step a
+ * `proceed` is for is the service's to check (it knows the task's
+ * workflow).
  */
-function optionMismatch(request: BriefRequest): string | undefined {
-  const decision = sectionText(request.body, DECISION_HEADINGS);
-  if (decision === undefined) return undefined;
-  const letters = [
-    ...new Set(
-      [...withoutCode(decision).matchAll(LETTERED_CHOICE)].map((match) =>
-        match[1]!.toLowerCase(),
-      ),
-    ),
-  ];
-  if (letters.length < 2) return undefined;
-  const options = request.options ?? [];
-  const missing = letters.filter(
-    (letter) =>
-      !options.some((option) =>
-        new RegExp(
-          `(?:^|[^A-Za-z])${letter}(?:$|[^A-Za-z])|案\\s*${letter}`,
-          "iu",
-        ).test(option),
-      ),
-  );
-  if (options.length === letters.length && missing.length === 0)
-    return undefined;
-  return `the body offers the choices (${letters.join(") (")}) but --option gives ${options.length === 0 ? "none" : options.map((one) => JSON.stringify(one)).join(", ")}: give one --option per choice, each naming its letter (e.g. --option "(a) …"), so the person can pick the recommended one with a button.`;
+export function releaseProblems(request: ReleaseRequest): readonly string[] {
+  const problems: string[] = [];
+  const numbered = numberReferences(request.title);
+  if (numbered.length > 0)
+    problems.push(
+      `the title refers to ${numbered.map((one) => one.text).join(", ")} by number: the person reads the title first, and it must say the matter in words. Send it back for a title that does.`,
+    );
+  const outside = outsideReferences(request);
+  if (outside.length > 0)
+    problems.push(
+      `${outside.map((one) => `「${one}」`).join(", ")} points outside the report: the person reads it alone. Send it back for the member to say here what it was.`,
+    );
+  const bare = bareReferences(request.body, [
+    ...request.links,
+    ...urlsIn(request.body),
+  ]);
+  if (bare.length > 0)
+    problems.push(
+      `the body refers to ${bare.join(", ")} by number alone: send it back for the full URLs.`,
+    );
+  if (request.kind === "proceed" && !hasEvidence(request))
+    problems.push(
+      "a proceed needs evidence: a picture, a code block, real output (a '## 実行結果' section) or an attachment. Send it back for the member to add it.",
+    );
+  return problems;
 }

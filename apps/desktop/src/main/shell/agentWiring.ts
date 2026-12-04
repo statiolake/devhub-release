@@ -21,6 +21,7 @@ import {
 import { DEVHUB_CONTEXT } from "../orchestrator/sessionContext.js";
 import { randomUUID } from "node:crypto";
 import type {
+	InjectedOrigin,
 	PermissionAsk,
 	PromptCache,
 	QuestionAsk,
@@ -28,7 +29,7 @@ import type {
 
 import { AgentActivityReader } from "../agent/activity.js";
 import { AgentStatusDetector } from "../agent/detect/detector.js";
-import { AgentInjectionQueue } from "../agent/injection.js";
+import { AgentInjectionQueue, statusAfterSend } from "../agent/injection.js";
 import { AgentScreenFreshness } from "../agent/screenFreshness.js";
 import { AgentSessions } from "../agent/sessions.js";
 import { ClaudeAdapter } from "../agent/conversation/claude/adapter.js";
@@ -122,6 +123,10 @@ import {
 import { registerAgentAdapter } from "./adapters.js";
 import { portRefusal } from "./agentFailure.js";
 import { failureText } from "../../model/wire.js";
+import {
+	picturesByPath,
+	readPersonPicture,
+} from "../orchestrator/personPictures.js";
 
 export interface AgentWiringOptions {
 	/** One tmux adapter per machine, built on first use. */
@@ -363,6 +368,8 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	const trustOutcomes = new Map<AgentId, Promise<TrustOutcome>>();
 	const trustFor = (
 		agentId: AgentId,
+		/** What the person knows it by (the trust question names it so). */
+		name: string,
 		machine: RuntimeId,
 		root: string,
 		profile: AgentProfile,
@@ -377,7 +384,6 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			kind !== "cursor"
 		)
 			throw new Error(`a ${kind} Agent cannot be a GUI Agent`);
-		const name = options.model().agent(agentId)?.displayName ?? agentId;
 		const run = options.folderTrust
 			.check(options.machineRuntime(machine), machine, root, name, {
 				cli: kind,
@@ -394,6 +400,15 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		trustOutcomes.set(agentId, run);
 		run.catch(() => trustOutcomes.delete(agentId));
 		return run;
+	};
+	/**
+	 * What the person knows a running Agent by. Its conversation is made for
+	 * an Agent the model has; one it does not is DevHub's own bug.
+	 */
+	const agentName = (agentId: AgentId): string => {
+		if (options.model().agent(agentId) === undefined)
+			throw new Error(`Agent ${agentId} is not in the model`);
+		return options.model().agentLabel(agentId);
 	};
 	/** Each GUI Agent's MCP sign-in, running or run last. */
 	const signIns = new Map<AgentId, McpSignInRun>();
@@ -424,7 +439,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		let skill: DevhubSkill | undefined;
 		let prepared = false;
 		const skilledProfile = async () => {
-			const outcome = await trustFor(agentId, machine, root, profile);
+			const outcome = await trustFor(
+				agentId,
+				agentName(agentId),
+				machine,
+				root,
+				profile,
+			);
 			skill = await options.devhubSkill?.(machine);
 			prepared = true;
 			return withOrchestratorSkill(
@@ -845,6 +866,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			profile: AgentProfile,
 			presentation: AgentPresentation,
 			workspaceRoot: string,
+			name: string,
 		): Promise<AgentLaunchResult> {
 			try {
 				const machine = options.machineOf(workspaceId);
@@ -874,7 +896,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					// and it connects the project's servers as it starts.
 					const trusted = withProjectTrust(
 						skilled,
-						await trustFor(agentId, machine, workspaceRoot, profile),
+						await trustFor(agentId, name, machine, workspaceRoot, profile),
 					);
 					const runtime = options.machineRuntime(machine);
 					const directory = await stateDirectory(machine, agentId);
@@ -1029,6 +1051,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 				activity: string | undefined;
 				promptCache?: PromptCache | undefined;
 				maintenance?: boolean;
+				asleep?: true;
 				contextKey?: string;
 				permission?: PermissionAsk;
 				question?: QuestionAsk;
@@ -1068,12 +1091,18 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 					readonly activity: string | undefined;
 					readonly promptCache?: PromptCache | undefined;
 					readonly maintenance?: boolean;
+					readonly asleep?: true;
 					readonly contextKey?: string;
 					readonly permission?: PermissionAsk;
 					readonly question?: QuestionAsk;
 					readonly failure: AgentFailure | undefined;
 				};
-				let send: (text: string, interrupts: boolean) => Promise<void>;
+				let send: (
+					text: string,
+					origin: InjectedOrigin,
+					interrupts: boolean,
+					pictures: readonly string[],
+				) => Promise<void>;
 				if (about.presentation === "gui") {
 					const conversation = conversationOn(
 						machine,
@@ -1096,13 +1125,16 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							creditStop: conversation.facts().observation.creditStop === true,
 							profile: about.profile.id,
 						});
-					send = async (text, interrupts) => {
+					send = async (text, origin, interrupts, pictures) => {
+						// The person's pictures, read now: one gone fails the send,
+						// which keeps it queued and says why on the row.
+						const images = pictures.map(readPersonPicture);
 						if (interrupts) await conversation.command({ kind: "interrupt" });
 						await conversation.command({
 							kind: "send",
 							text,
-							images: [],
-							origin: "injection",
+							images,
+							origin,
 						});
 					};
 				} else {
@@ -1118,22 +1150,43 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						),
 						failure: undefined,
 					};
-					send = (text, interrupts) =>
-						sessions.inject(machine, id, about.workspaceId, text, interrupts);
+					// A terminal Agent's prompt has no place to say who sent it, nor
+					// image blocks: the person's pictures are named by their paths
+					// on this Mac, for it to open — which only one on this Mac can.
+					send = async (text, _origin, interrupts, pictures) => {
+						if (pictures.length > 0 && machine !== "local")
+							throw new Error(
+								`a terminal agent on ${machine} cannot be shown the person's pictures: they are kept on this Mac (${pictures.join(", ")}). Continue it in the GUI to send them.`,
+							);
+						await sessions.inject(
+							machine,
+							id,
+							about.workspaceId,
+							picturesByPath(text, pictures),
+							interrupts,
+						);
+					};
 				}
 				// The send happens here, on the reading this round settled on,
 				// because this is the only place that knows the Agent is idle
 				// *now*. A queue that decided on its own clock would be acting
 				// on a status that was true when it was last told about it.
-				await deliver(injections, id, reading.status, send);
+				const sent = await deliver(injections, id, reading.status, send);
+				// The reading was taken before the send: an agent just given its
+				// words is at them now, not at the idle prompt it was read at —
+				// reported so, with its queue, in the one observation (the sim's
+				// F3: a fork closed as done in the round that typed its first
+				// message; F10: stalled right after the nag).
+				const status = statusAfterSend(reading.status, sent);
 				observations.push({
 					agentId: id,
-					status: reading.status,
+					status,
 					activity: reading.activity,
 					...(reading.promptCache === undefined
 						? {}
 						: { promptCache: reading.promptCache }),
 					...(reading.maintenance === true ? { maintenance: true } : {}),
+					...(reading.asleep === true ? { asleep: true as const } : {}),
 					...(reading.contextKey === undefined
 						? {}
 						: { contextKey: reading.contextKey }),
@@ -1144,7 +1197,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						? {}
 						: { question: reading.question }),
 					runtimeHealth: health,
-					injection: injections.state(id, reading.status),
+					injection: injections.state(id, status),
 					failure: reading.failure,
 				});
 			}
@@ -1154,8 +1207,11 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		queueInjection(
 			agentId: AgentId,
 			text: string,
+			origin: InjectedOrigin,
 			review: boolean,
 			interrupts = false,
+			settled?: (sent: boolean) => void,
+			pictures?: readonly string[],
 		): string {
 			const id = randomUUID();
 			// Which state it starts in is the whole of what a caller varies. There
@@ -1165,8 +1221,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			injections.queue(agentId, {
 				id,
 				text,
+				origin,
 				state: review ? "pending-review" : "confirmed",
 				interrupts,
+				...(settled === undefined ? {} : { settled }),
+				...(pictures === undefined || pictures.length === 0
+					? {}
+					: { pictures }),
 			});
 			return id;
 		},
@@ -1452,15 +1513,22 @@ async function deliver(
 	injections: AgentInjectionQueue,
 	agentId: AgentId,
 	status: AgentStatus,
-	send: (text: string, interrupts: boolean) => Promise<void>,
-): Promise<void> {
+	send: (
+		text: string,
+		origin: InjectedOrigin,
+		interrupts: boolean,
+		pictures: readonly string[],
+	) => Promise<void>,
+): Promise<boolean> {
 	const due = injections.due(agentId, status);
-	if (due === undefined) return;
+	if (due === undefined) return false;
 	try {
-		await send(due.text, due.interrupts);
+		await send(due.text, due.origin, due.interrupts, due.pictures);
 		injections.sent(agentId);
+		return true;
 	} catch (failure: unknown) {
 		injections.failed(agentId, failureText(failure));
+		return false;
 	}
 }
 

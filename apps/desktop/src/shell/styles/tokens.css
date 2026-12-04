@@ -261,6 +261,44 @@
   --shadow-dialog: 0 12px 38px
     light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.62));
 
+  /* One stacking order (docs/rendering-layers.md, "One stacking order").
+     The only z-indexes a stylesheet or a page's script may set; a test
+     (`zIndex.test.ts`) fails on any other number. Lowest first:
+
+     - behind:  a decoration under its own element's content, inside an
+                element that isolates it (`isolation: isolate`).
+     - raised:  a part over its siblings inside one component (a row's
+                button over the row, a drop marker, a sash).
+     - sticky:  a header that sticks while what it heads scrolls.
+     - chrome:  a page's fixed furniture over its content: a seam, a find
+                widget, a pane's status, a docked panel.
+     - sidebar: the Sidebar, its hover-expanded card included.
+     - popover: a floating panel beside what opened it (a board node's
+                details, a hover card, the Editor's hover).
+     - menu:    a menu, a dropdown from a button, a completion list.
+     - sheet:   a modal: a scrim and its sheet, a picker, a picture
+                opened large.
+     - toast:   a notification, over a sheet so it is never missed.
+     - tooltip: a few words that take no click, over everything.
+
+     The window stacks its views in the same order (`windowLayout` in
+     `main/shell/windowLayout.ts`): a page's popup under the floating
+     Sidebar, both under the picker, the toasts and the tooltip. So a sheet
+     drawn inside a page (a picture opened large) is the top of that page,
+     and the window's picker is the modal over every view. Monaco and
+     the control-mode terminal keep their own scales inside an element that
+     isolates them. Gaps of ten leave room for a tier, never for a bump. */
+  --z-behind: -1;
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-chrome: 20;
+  --z-sidebar: 30;
+  --z-popover: 40;
+  --z-menu: 50;
+  --z-sheet: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -689,20 +727,6 @@
   --titlebar-bar: var(--titlebar-height);
   --traffic-light-inset: 0px;
   /*
-   * How much of each end of the bar is not the name.
-   *
-   * The name is centred on the *window*, as macOS centres it, which is what
-   * having the same inset at both ends buys: whatever is between them is
-   * centred on the middle whether or not there is anything in the trailing
-   * end. It is the lights, then the gap, then the sidebar control, then the
-   * gap again — written as what it is made of rather than as the number it
-   * comes to, so the control moving does not silently move the name.
-   */
-  --titlebar-controls-inset: calc(
-    var(--traffic-light-span) + var(--space-2) + var(--titlebar-control-size) +
-      var(--space-3)
-  );
-  /*
    * The rail, with the window's lights taken out of it.
    *
    * With a native title bar the collapsed Sidebar owes the window nothing:
@@ -724,7 +748,6 @@
 .app-shell[data-title-bar="hidden"] {
   /* No bar of DevHub's own above the content area. */
   --titlebar-bar: 0px;
-  --titlebar-controls-inset: 0px;
   /* Where the drag strip may start — past the lights, with a gap. Deliberately
      not the same token as the rail width below: "as wide as the lights" and
      "clear of the lights" are two answers that only happen to be close. */
@@ -952,9 +975,13 @@ a {
   transition: none !important;
 }
 
+/* The keyboard's focus is drawn on the control's own edge, never as a ring
+   standing off it: no gap between the two (DevHub's design rule; the
+   Orchestrator's "one edge, no rings"). An override may draw it inside the
+   edge (a negative offset), never outside. */
 :focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 /* Every scrollbar on DevHub's own pages is one thin thumb with no track,

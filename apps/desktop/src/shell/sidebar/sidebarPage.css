@@ -182,8 +182,8 @@
   margin-bottom: var(--sidebar-row-gap);
 }
 
-.orchestrator-marks {
-  gap: 5px;
+.row-marks.orchestrator-marks {
+  gap: 6px;
   padding-right: var(--space-1);
 }
 
@@ -275,7 +275,7 @@
    over the select button's hit area, like every control in a row. */
 .orchestrator-disclosure {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-raised);
   height: var(--sidebar-glyph-width);
   padding: 0;
   border: 0;

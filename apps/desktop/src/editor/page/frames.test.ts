@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { emptySession, type Session } from "../session/model";
 import { splitWindow } from "../session/windows";
-import { tabNew } from "../session/tabs";
+import { tabClose, tabNew } from "../session/tabs";
 import { setModified } from "../session/buffers";
 import { openPath } from "../session/open";
 import {
   pageFrames,
+  tabLineShown,
   STATUS_BAR_HEIGHT,
   statusLine,
   TAB_STRIP_HEIGHT,
@@ -21,7 +22,7 @@ const BOTTOM = 600 - STATUS_BAR_HEIGHT;
 
 describe("the page's frames", () => {
   it("lays the tab strip on top, one window under it with no title, the status bar at the bottom", () => {
-    const frames = pageFrames(start(), PAGE);
+    const frames = pageFrames(start(), PAGE, 2);
     expect(frames.tabStrip).toEqual({
       x: 0,
       y: 0,
@@ -49,7 +50,7 @@ describe("the page's frames", () => {
 
   it("lays two windows of a :vs side by side, each titled, a separator between them", () => {
     const s = splitWindow(start(), { side: "left" }).session;
-    const frames = pageFrames(s, PAGE);
+    const frames = pageFrames(s, PAGE, 2);
     const [left, right] = frames.windows;
     expect(left.editor.x).toBe(0);
     expect(left.title).toEqual({
@@ -76,7 +77,7 @@ describe("the page's frames", () => {
   it("stacks three windows of :sp, each with its own title above it, sharing the height exactly", () => {
     let s = splitWindow(start(), { side: "above" }).session;
     s = splitWindow(s, { side: "above" }).session;
-    const frames = pageFrames(s, PAGE);
+    const frames = pageFrames(s, PAGE, 2);
     expect(frames.windows).toHaveLength(3);
     let y = TOP;
     for (const w of frames.windows) {
@@ -93,7 +94,7 @@ describe("the page's frames", () => {
   it("lays the current tab page's windows under the tab strip", () => {
     let s = splitWindow(start(), { side: "left" }).session;
     s = tabNew(s).session;
-    const frames = pageFrames(s, PAGE);
+    const frames = pageFrames(s, PAGE, 2);
     expect(frames.windows).toHaveLength(1);
     expect(frames.windows[0].editor.y).toBe(TAB_STRIP_HEIGHT);
   });
@@ -193,6 +194,43 @@ describe("a window's status", () => {
       flags: [],
       mode: "Visual Line",
       position: "Ln 1, Col 1",
+    });
+  });
+});
+
+describe("'showtabline' (the tab strip's row)", () => {
+  const area = (s: Session, stal: number) => {
+    const frames = pageFrames(s, PAGE, stal);
+    return { strip: frames.tabStrip.height, top: frames.windowArea.y };
+  };
+
+  it("with 1 (the default) is there with two tab pages and gone with one, the windows taking its row", () => {
+    const one = start();
+    expect(area(one, 1)).toEqual({ strip: 0, top: 0 });
+    const two = tabNew(one).session;
+    expect(area(two, 1)).toEqual({ strip: TAB_STRIP_HEIGHT, top: TOP });
+    const back = tabClose(two).session;
+    expect(area(back, 1)).toEqual({ strip: 0, top: 0 });
+  });
+
+  it("with 2 is always there, with 0 never", () => {
+    const one = start();
+    const two = tabNew(one).session;
+    expect([one, two].map((s) => area(s, 2).strip)).toEqual([
+      TAB_STRIP_HEIGHT,
+      TAB_STRIP_HEIGHT,
+    ]);
+    expect([one, two].map((s) => area(s, 0).strip)).toEqual([0, 0]);
+    expect(tabLineShown(1, 0)).toBe(false);
+  });
+
+  it("gives the freed row to the window, whole", () => {
+    const frames = pageFrames(start(), PAGE, 1);
+    expect(frames.windows[0].editor).toEqual({
+      x: 0,
+      y: 0,
+      width: 800,
+      height: BOTTOM,
     });
   });
 });

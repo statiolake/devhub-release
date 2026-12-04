@@ -70,7 +70,17 @@ import { failureText } from "../../model/wire.js";
 import type { NodeProgram, ToolchainRuntime } from "../runtime/runtime.js";
 import { CancellationToken } from "../terminal/ports.js";
 import type { LinkPort } from "../terminal/streamLink.js";
-import { partServersWire, uiServersWire } from "./servers.js";
+import {
+	partServersWire,
+	uiServersWire,
+	type SettingsPackages,
+} from "./servers.js";
+import type { SettingsTree } from "../../model/workspaceSettings.js";
+import {
+	fileKindsWire,
+	type FileKindWire,
+	type HostFilesWire,
+} from "../../ipc/extensionFiles.js";
 import { RestartBudget } from "../../extensionHost/restarts.js";
 
 /** One end of a mesh port: Electron's `MessagePortMain`, or a test's. */
@@ -153,6 +163,20 @@ export interface ExtensionHostsPorts {
 	): Promise<readonly LspServerConfigWire[]>;
 	/** This Mac's Node (`localRuntime().nodeProgram()`): a `ui` part's server's `${node}` (LS14). */
 	uiNode(): Promise<NodeProgram>;
+	/** What resolves a part's server's `package` (decision 23); none: such a server is not run. */
+	readonly packages?: SettingsPackages;
+	/**
+	 * A Workspace's settings tree (decisions 23 and 24: `editor-settings.toml`
+	 * under its own files), read when each of its hosts starts (a machine
+	 * host runs the `machine` parts' servers), with what of it could not be
+	 * read, which goes into each host's log; `{}` when not given.
+	 */
+	workspaceSettings?(workspace: string): Promise<{
+		readonly settings: SettingsTree;
+		readonly problems: readonly string[];
+	}>;
+	/** DevHub's version: a server's `${devhub.version}` (`SERVER_OPTION_VARIABLES`). */
+	readonly devhubVersion: string;
 	now(): number;
 	/** A line for main's log. */
 	log(line: string): void;
@@ -164,6 +188,12 @@ export interface ExtensionHostsPorts {
 	failed(workspace: string | undefined, message: string): void;
 	/** `INACTIVE_STOP_MS` unless a test says otherwise. */
 	readonly inactiveStopMs?: number;
+	/**
+	 * A Workspace's file kinds as its machine host reports them
+	 * (`host/files`), each time they move; `undefined` when the Workspace
+	 * closed. A host that disconnects says nothing: its last report stands.
+	 */
+	files?(workspace: string, state: HostFilesWire | undefined): void;
 }
 
 /**
@@ -345,6 +375,7 @@ export class ExtensionHosts {
 		if (record.inactive !== undefined) clearTimeout(record.inactive);
 		record.inactive = undefined;
 		for (const host of record.hosts ?? []) this.#stop(host);
+		this.#ports.files?.(record.id, undefined);
 	}
 
 	// --- activity (decision 16) ---------------------------------------------
@@ -641,6 +672,19 @@ export class ExtensionHosts {
 		);
 	}
 
+	/**
+	 * A Workspace's settings changed (decision 23): its hosts' servers are
+	 * told, and the broker tells `workspace.settings.onDidChange`.
+	 */
+	workspaceSettingsChanged(workspace: string, settings: SettingsTree): void {
+		for (const host of this.#workspaces.get(workspace)?.hosts ?? [])
+			host.run?.control?.notify("host/workspaceSettings", { settings });
+		this.#ui?.control?.notify("broker/workspaceSettings", {
+			workspace,
+			settings,
+		});
+	}
+
 	/** The theme changed: the broker tells `ui.onDidChangeTheme`. */
 	themeChanged(): void {
 		this.#ui?.control?.notify("broker/themeChanged", null);
@@ -652,6 +696,26 @@ export class ExtensionHosts {
 		if (control !== undefined) {
 			this.#configure(control);
 			this.#tellUiServers(control);
+		}
+		// The machine hosts' file kinds (`host/configuration` is read once).
+		const kinds = this.#fileKinds();
+		for (const record of this.#workspaces.values()) {
+			for (const host of record.hosts ?? []) {
+				const machine = host.run?.control;
+				if (!host.roles.includes("machine") || machine === undefined) continue;
+				if (!machine.closed) machine.notify("host/files/configure", { kinds });
+			}
+		}
+	}
+
+	/** The file kinds the enabled extensions declare (`files`), for a machine host. */
+	#fileKinds(): FileKindWire[] {
+		try {
+			return fileKindsWire(this.#ports.extensions.config().extensions);
+		} catch (failure: unknown) {
+			// A lock that cannot be read: said by `#configure`; no kind is kept.
+			this.#ports.log(`no file kind can be kept: ${text(failure)}`);
+			return [];
 		}
 	}
 
@@ -671,6 +735,7 @@ export class ExtensionHosts {
 		return uiServersWire(
 			config.extensions,
 			() => this.#ports.uiNode(),
+			this.#ports.devhubVersion,
 			(line) => {
 				this.#ports.log(line);
 				if (this.#ui !== undefined)
@@ -937,6 +1002,12 @@ export class ExtensionHosts {
 				this.#setState(record, host, "running", undefined);
 			},
 		);
+		if (host.roles.includes("machine")) {
+			run.control.on("host/files", (state) => {
+				if (host.run !== run || record.ended) return;
+				this.#ports.files?.(record.id, state);
+			});
+		}
 		const pageEnd: ExtensionHostEndWire = {
 			generation: ++record.generation,
 			peer: { kind: "host", roles: host.roles },
@@ -1040,14 +1111,37 @@ export class ExtensionHosts {
 			host.place,
 			host.folder,
 			new Set(settings.map((one) => one.name)),
+			this.#ports.devhubVersion,
 			(line) => {
 				this.#ports.log(line);
 				keep(host.log, { level: "warn", text: line });
 			},
+			this.#ports.packages,
 		);
+		let workspaceSettings: SettingsTree = {};
+		if (this.#ports.workspaceSettings)
+			workspaceSettings = await this.#ports.workspaceSettings(record.id).then(
+				({ settings: tree, problems }) => {
+					// Main's log has them already (`WorkspaceSettings`).
+					for (const problem of problems)
+						keep(host.log, {
+							level: "warn",
+							text: `the settings: ${problem}`,
+						});
+					return tree;
+				},
+				(failure: unknown) => {
+					const line = `the settings of ${record.id} could not be read, so its servers start without them: ${text(failure)}`;
+					this.#ports.log(line);
+					keep(host.log, { level: "warn", text: line });
+					return {};
+				},
+			);
 		return {
 			folder: host.folder,
 			servers: [...settings, ...parts],
+			workspaceSettings,
+			files: host.roles.includes("machine") ? this.#fileKinds() : [],
 			mounts:
 				host.place.paths.mounts === undefined
 					? null

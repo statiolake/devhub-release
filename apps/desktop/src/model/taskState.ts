@@ -1,53 +1,32 @@
 /**
  * A task's state: the one model, internal and on screen alike
- * (`docs/orchestrator.md`, "Task states"). Derived, exactly one at a time,
- * by the one function here (`taskStateOf`), from what was asked of the
- * task (a start or an instruction given, a delivery to the leader), the
- * agents' status, the gates and edges, and the open escalations. The
- * invariant, the graph, `task plan` / `--json` and the header all read it;
- * nothing else decides.
+ * (`docs/orchestrator.md`, "What the board shows"). Read off the loop's own
+ * facts by the one function here (`taskStateOf`): whether anything runs for
+ * the task (`is_working()`: a member's run, or a leader turn about it — each
+ * started, or accepted by `run_background` and not started yet), whether
+ * its escalation waits on the board for the person, and whether the loop
+ * suppresses it (`is_suppressed()`). The board, the graph, `task plan` /
+ * `--json`, the Sidebar and the CLI all read it; nothing else decides.
  *
- * **The queue is transparent** (`docs/orchestrator.md`, "The queue is
- * transparent"): the run slots and the handlers' cap only delay *when*
- * something happens, so no state says that a task waits in a queue. A
- * start given for it is 処理中 whether its agent came up at once or waits
- * for a slot; a delivery about it is 確認中 whether a handler took it at
- * once or waits for one. How full the slots are is said once, globally
- * (the header's `n/m of k`), never per task.
- *
- * - 処理中 (`processing`): its member has the work: an agent of the task
- *   at work, or a start or an instruction given for it (admitted, or
- *   waiting for a run slot) and its agent not at work yet;
- * - 確認中 (`checking`): the leader has it: an orchestrator handler (a
- *   fork) on a delivery about it, or a delivery about it waiting for one;
- * - 回答待ち (`answer`): an escalation of it awaits the person's answer;
- * - 待機 (`waiting`): behind a gate or a predecessor task, or held by its
- *   cards (blocked, parked, not the person's);
+ * - 処理中 (`processing`): a member's run;
+ * - 直接対話中 (`direct`): the person talks with its member directly
+ *   (`TaskAgent.directTalk`), and the loop holds what goes to it;
+ * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
+ *   the person's answer);
+ * - 回答待ち (`answer`): its escalation is on the board, for the person;
+ * - 待機 (`waiting`): suppressed — the mode is off (and it is not pinned),
+ *   a predecessor before it is not satisfied, or its cards hold it;
+ * - 放置 (`neglected`): none of these — what a pass finds before it acts,
+ *   never what it leaves;
  * - 完了 (`done`): internal only, not drawn.
  *
- * - 放置 (`neglected`): runnable, and in none of the above — nothing asked
- *   of anyone about it.
+ * **`run_background` is invisible here**: accepted-but-not-started is
+ * working exactly as started is, so no state says a task waits for a slot.
  *
- * DevHub's loop (`OrchestratorService.#sweep`, `docs/orchestrator.md`
- * "The loop") walks the tasks in order and takes each 放置 one out in the
- * same step: its member reminded (処理中), or its line to the leader to
- * start one (確認中), the ladder climbing when a pass left it 放置. So
- * 放置 lasts a moment at most; seen for longer, nobody can act on it (no
- * orchestrator running, `task.needs_handling` filtered out). The invariant
- * reads 放置 (`isUnconfirmed`, its own line left out) as `not_blocked`.
- *
- * Precedence, when several hold: 処理中 > 確認中 > 回答待ち > 待機 > 放置.
+ * Precedence, when several hold: 処理中 > 直接対話中 > 確認中 > 回答待ち >
+ * 待機 > 放置.
  * A deadline's risk (遅れ気味 / 間に合わない / 期限超過) is a flag beside
  * the state, never a state.
- *
- * **Its cards** (`model/cardTree.ts`, `cardsStateOf`) hold it too: a task
- * whose cards are blocked waits on its gates, and one whose cards are only
- * parked or not the person's (closed ones aside) waits by itself — 待機 either way,
- * with the reason (「寝かせ中」「担当が他の人」), never 放置, so nothing nudges
- * it. A task with no workable card and one not read from GitHub waits too
- * (「カード未読」): unknown, never 放置. A task with a workable card, or with no
- * card, is as above, and so is one whose cards are all closed: not a hold,
- * it is driven (放置 → the sweep) until its completion report is accepted.
  *
  * Pure.
  */
@@ -69,72 +48,58 @@ export function cardsHold(cards: CardsState | undefined): cards is CardsHold {
   );
 }
 
+/**
+ * Why the loop suppresses a task (`is_suppressed()`): the mode is off and
+ * it is not pinned; a predecessor before it in the plan is not satisfied (a
+ * task not done, a gate not met); or its cards hold it.
+ */
+export type Suppression =
+  | { readonly kind: "off" }
+  | { readonly kind: "plan" }
+  | { readonly kind: "cards"; readonly cards: CardsHold };
+
 export type TaskState =
   | { readonly kind: "processing" }
+  | { readonly kind: "direct" }
   | { readonly kind: "checking" }
   | { readonly kind: "answer" }
-  | { readonly kind: "waiting"; readonly cards?: CardsHold }
+  | { readonly kind: "waiting"; readonly why: Suppression }
   | { readonly kind: "neglected" }
   | { readonly kind: "done" };
 
 export type TaskStateKind = TaskState["kind"];
 
-/** What decides a task's state, read off one moment. */
+/** What decides a task's state: the loop's facts, read off one moment. */
 export interface TaskStateFacts {
   readonly done: boolean;
-  /** An agent of it at work (working or background, not stopping, not upkeep). */
-  readonly atWork: boolean;
-  /** A handler (a fork) is on a delivery about it now. */
-  readonly handling: boolean;
-  /**
-   * A handler made it and its pass is not over: what would be 放置 is
-   * 確認中 under its maker, who gives it its owner in that pass.
-   */
-  readonly made?: boolean;
-  /** An escalation of it is open. */
+  /** A member's run: its agent at work, or a run accepted for it. */
+  readonly member: boolean;
+  /** The person talks with its member directly (`TaskAgent.directTalk`). */
+  readonly direct?: boolean;
+  /** A leader turn about it: running, or accepted and waiting. */
+  readonly leader: boolean;
+  /** An escalation of it waits on the board for the person. */
   readonly answer: boolean;
-  /**
-   * A start or an instruction given for it whose agent is not at work yet
-   * (`Task.queuedStart`): 処理中, whether it waits for a run slot or not.
-   */
-  readonly startGiven?: boolean;
-  /**
-   * A delivery about it is with the leader, not taken by a handler yet: 確認中,
-   * whether it waits for a handler or not.
-   */
-  readonly delivery?: boolean;
-  /** A gate or a predecessor task before it is not satisfied. */
-  readonly waiting: boolean;
-  /** Its standing from its cards; absent: none known (as no card). */
-  readonly cards?: CardsState;
+  /** Why the loop suppresses it; absent: it does not. */
+  readonly suppressed?: Suppression | undefined;
 }
 
-/**
- * The one function that decides a task's state. Total: a runnable task
- * nothing else holds is 放置 (see above).
- */
+/** The one function that decides a task's state. Total. */
 export function taskStateOf(facts: TaskStateFacts): TaskState {
   if (facts.done) return { kind: "done" };
-  if (facts.atWork || facts.startGiven === true) return { kind: "processing" };
-  if (facts.handling || facts.delivery === true) return { kind: "checking" };
+  if (facts.member) return { kind: "processing" };
+  if (facts.direct === true) return { kind: "direct" };
+  if (facts.leader) return { kind: "checking" };
   if (facts.answer) return { kind: "answer" };
-  if (cardsHold(facts.cards)) return { kind: "waiting", cards: facts.cards };
-  if (facts.waiting) return { kind: "waiting" };
-  if (facts.made === true) return { kind: "checking" };
+  if (facts.suppressed !== undefined)
+    return { kind: "waiting", why: facts.suppressed };
   return { kind: "neglected" };
-}
-
-/**
- * 放置: runnable, and nothing asked of anyone about it. The invariant says it (`not_blocked`),
- * for the board and the handling rules.
- */
-export function isUnconfirmed(state: TaskState): boolean {
-  return state.kind === "neglected";
 }
 
 /** The words of each state, as every view says them. */
 export const TASK_STATE_WORDS: Readonly<Record<TaskStateKind, string>> = {
   processing: "処理中",
+  direct: "直接対話中",
   checking: "確認中",
   answer: "回答待ち",
   waiting: "待機",
@@ -151,12 +116,24 @@ export function cardsHoldWords(cards: CardsHold): string {
       : heldWords(cards.why);
 }
 
-/** A state in words: `処理中`, `待機`, `待機 (寝かせ中)`; none: nothing. */
+/** Why a task is suppressed, in words: `オフ`, `前が未了`, `寝かせ中`. */
+export function suppressionWords(why: Suppression): string {
+  switch (why.kind) {
+    case "off":
+      return "オフ";
+    case "plan":
+      return "前が未了";
+    case "cards":
+      return cardsHoldWords(why.cards);
+  }
+}
+
+/** A state in words: `処理中`, `待機 (オフ)`, `待機 (寝かせ中)`; none: nothing. */
 export function taskStateWords(state: TaskState | undefined): string {
   if (state === undefined) return "";
   const word = TASK_STATE_WORDS[state.kind];
-  if (state.kind === "waiting" && state.cards !== undefined)
-    return `${word} (${cardsHoldWords(state.cards)})`;
+  if (state.kind === "waiting")
+    return `${word} (${suppressionWords(state.why)})`;
   return word;
 }
 
@@ -168,6 +145,7 @@ export function taskStateWords(state: TaskState | undefined): string {
 export const TASK_STATE_DISPLAY_WORDS: Readonly<Record<TaskStateKind, string>> =
   {
     processing: "In progress",
+    direct: "Talking directly",
     checking: "Checking",
     answer: "Needs answer",
     waiting: "Waiting",
@@ -212,15 +190,21 @@ export function workflowStepWords(workflow: WorkflowStepFacts | undefined):
   switch (workflow.status) {
     case "matched":
       return { step: workflow.name ?? "?", project, anomaly: false };
+    // 「ステップ未確定」, each with why (docs/orchestrator.md, "Reading and
+    // entering"): never a hold of another kind.
     case "unmatched":
-      return { step: "in no step", project, anomaly: true };
+      return { step: "ステップ未確定 (in no step)", project, anomaly: true };
     case "ambiguous":
       return {
-        step: `undecided: ${(workflow.candidates ?? []).join(" / ")}`,
+        step: `ステップ未確定 (${(workflow.candidates ?? []).join(" / ")})`,
         project,
         anomaly: false,
       };
     case "unread":
-      return { step: "not read yet", project, anomaly: false };
+      return {
+        step: "ステップ未確定 (not read yet)",
+        project,
+        anomaly: false,
+      };
   }
 }

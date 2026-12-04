@@ -23,6 +23,7 @@ import type {
   DocFile,
   DocPos,
   DocRange,
+  LspClientFeature,
   LspDiagnostic,
   LspFeature,
   LspTriggeredFeature,
@@ -181,6 +182,7 @@ const PROVIDERS: Readonly<Record<Exclude<LspFeature, "diagnostics">, string>> =
     completion: "completionProvider",
     inlineCompletion: "inlineCompletionProvider",
     semanticTokens: "semanticTokensProvider",
+    semanticTokensRange: "semanticTokensProvider",
   };
 
 /** The method a dynamic registration names, by feature. */
@@ -199,7 +201,7 @@ const REGISTRATIONS: Readonly<Record<string, readonly LspFeature[]>> = {
   "textDocument/documentSymbol": ["documentSymbol"],
   "textDocument/completion": ["completion"],
   "textDocument/inlineCompletion": ["inlineCompletion"],
-  "textDocument/semanticTokens": ["semanticTokens"],
+  "textDocument/semanticTokens": ["semanticTokens", "semanticTokensRange"],
 };
 
 /**
@@ -220,8 +222,9 @@ export function featuresOf(capabilities: Json): Set<LspFeature> {
         features.add(feature);
       continue;
     }
-    // Only the whole-document request is asked (a range-only server has none).
+    // The whole document and the viewport are each offered on their own.
     if (feature === "semanticTokens" && !hasFull(value)) continue;
+    if (feature === "semanticTokensRange" && !hasRange(value)) continue;
     features.add(feature);
   }
   return features;
@@ -231,6 +234,12 @@ function hasFull(options: Json): boolean {
   if (!isObject(options)) return false;
   const full = options["full"];
   return full === true || isObject(full);
+}
+
+function hasRange(options: Json): boolean {
+  if (!isObject(options)) return false;
+  const range = options["range"];
+  return range === true || isObject(range);
 }
 
 /** The method whose registration and capability carry each feature's trigger characters. */
@@ -302,7 +311,10 @@ export function featuresOfRegistration(
   options: Json,
 ): readonly LspFeature[] {
   const features = REGISTRATIONS[method] ?? [];
-  if (method === "textDocument/semanticTokens" && !hasFull(options)) return [];
+  if (method === "textDocument/semanticTokens")
+    return features.filter((one) =>
+      one === "semanticTokens" ? hasFull(options) : hasRange(options),
+    );
   if (
     method === "textDocument/rename" &&
     isObject(options) &&
@@ -357,9 +369,12 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
       dynamicRegistration: true,
       contentFormat: ["markdown", "plaintext"],
     },
+    inlineCompletion: { dynamicRegistration: true },
     semanticTokens: {
       dynamicRegistration: true,
-      requests: { full: true },
+      // The whole with its edits since the last (`semanticTokens.ts`), and
+      // the viewport while the whole is not there yet.
+      requests: { full: { delta: true }, range: true },
       tokenTypes: [...SEMANTIC_TOKEN_TYPES],
       tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
       formats: ["relative"],
@@ -414,6 +429,53 @@ export const CLIENT_CAPABILITIES: ClientCapabilities = {
   },
 } as const;
 
+/** The features DevHub asks of a server, by the client capability a server's `disable` names. */
+const CLIENT_FEATURES: Readonly<
+  Partial<Record<LspClientFeature, readonly LspFeature[]>>
+> = {
+  codeAction: ["codeAction"],
+  completion: ["completion"],
+  declaration: ["declaration"],
+  definition: ["definition"],
+  documentSymbol: ["documentSymbol"],
+  formatting: ["formatting"],
+  hover: ["hover"],
+  implementation: ["implementation"],
+  inlineCompletion: ["inlineCompletion"],
+  rangeFormatting: ["rangeFormatting"],
+  references: ["references"],
+  rename: ["rename", "prepareRename"],
+  semanticTokens: ["semanticTokens", "semanticTokensRange"],
+  signatureHelp: ["signatureHelp"],
+  typeDefinition: ["typeDefinition"],
+};
+
+/**
+ * The features a server's `disable` switches off (`[editor.language_servers.*]`):
+ * never asked of it, whatever it says it provides. A name DevHub asks no
+ * server yet (`inlayHint`, `codeLens`, …) switches off none of today's.
+ */
+export function disabledFeatures(
+  disable: readonly LspClientFeature[],
+): ReadonlySet<LspFeature> {
+  return new Set(disable.flatMap((name) => CLIENT_FEATURES[name] ?? []));
+}
+
+/**
+ * `CLIENT_CAPABILITIES` without the `textDocument` capabilities a server's
+ * `disable` names, which it is then told DevHub does not have.
+ */
+export function clientCapabilitiesWithout(
+  disable: readonly LspClientFeature[],
+): ClientCapabilities {
+  if (disable.length === 0) return CLIENT_CAPABILITIES;
+  const textDocument: Record<string, unknown> = {
+    ...CLIENT_CAPABILITIES.textDocument,
+  };
+  for (const name of disable) delete textDocument[name];
+  return { ...CLIENT_CAPABILITIES, textDocument };
+}
+
 // ---- requests ---------------------------------------------------------------------
 
 /**
@@ -426,6 +488,8 @@ export function requestParams(
   uri: string,
   at: Json,
   diagnostics: readonly Json[],
+  /** The document's version, which an inline completion names (CP1). */
+  version?: number,
 ): Json {
   const textDocument = { uri };
   const record = isObject(at) ? at : {};
@@ -519,6 +583,17 @@ export function requestParams(
     case "documentSymbol":
     case "semanticTokens":
       return { textDocument };
+    case "semanticTokensRange":
+      return { textDocument, range: range() };
+    case "inlineCompletion":
+      // LSP 3.18's, with what Copilot's server reads too: the version and
+      // the buffer's indent (`formattingOptions`).
+      return {
+        textDocument: version === undefined ? textDocument : { uri, version },
+        position: pos(),
+        context: { triggerKind: record["invoked"] === true ? 1 : 2 },
+        formattingOptions: formatting(feature, record),
+      };
   }
 }
 
@@ -589,8 +664,66 @@ export function answerOf(
     case "completion":
       return completionOf(result);
     case "semanticTokens":
+      // Kept per document, with its edits (`SemanticTokenStore`).
+      throw new Error(
+        "semantic tokens of the whole document are answered by the server's SemanticTokenStore",
+      );
+    case "semanticTokensRange":
       return semanticTokensOf(result, legend);
+    case "inlineCompletion":
+      return inlineCompletionsOf(result);
   }
+}
+
+/**
+ * `textDocument/inlineCompletion`'s answer (a list or an array) as the
+ * core's `InlineCompletions`: each item's text, range and command, and
+ * the item itself as the server sent it (`source`), which its events
+ * carry back (`LSP_INLINE_EVENTS`). A snippet's text is refused: DevHub
+ * asks for none.
+ */
+function inlineCompletionsOf(result: Json): Json {
+  const items = Array.isArray(result)
+    ? result
+    : isObject(result)
+      ? list(result["items"], "inline completion items")
+      : [];
+  return {
+    items: items.map((item) => {
+      if (!isObject(item))
+        throw new AnswerError(
+          `an inline completion item that is not LSP's: ${show(item)}`,
+        );
+      const text = item["insertText"];
+      if (typeof text !== "string")
+        throw new AnswerError(
+          `an inline completion whose text is not a string (DevHub asks for no snippets): ${show(text)}`,
+        );
+      const command = item["command"];
+      return {
+        insertText: text,
+        ...(isObject(item["range"])
+          ? { range: fromLspRange(item["range"]) }
+          : {}),
+        ...(isObject(command) && typeof command["command"] === "string"
+          ? {
+              command: {
+                title:
+                  typeof command["title"] === "string" ? command["title"] : "",
+                command: command["command"],
+                ...(Array.isArray(command["arguments"])
+                  ? { arguments: command["arguments"] }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(typeof item["filterText"] === "string"
+          ? { filterText: item["filterText"] }
+          : {}),
+        source: item,
+      };
+    }),
+  };
 }
 
 /** A server's semantic token legend (`semanticTokensProvider.legend`). */

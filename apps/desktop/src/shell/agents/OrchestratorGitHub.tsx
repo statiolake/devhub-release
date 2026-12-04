@@ -6,8 +6,12 @@
  * (Issues, pull requests) of the registered Projects are assigned to me
  * — or why that is not known — what is being read until it is, the last
  * error and where it came from, the Projects (links to them), the state and
- * why, the last poll (when it was sent, and how it went) and the next (when
- * it is to be sent, never before the last: `pollTimes`), the rate limit left.
+ * why, the last poll of each API — GraphQL's pass and REST's round — (when
+ * it was sent, and how it went) and the next (when it is to be sent, never
+ * before the last: `pollTimes`), and for REST and GraphQL apart each one's
+ * last failure and rate limits, judged when shown (`model/githubBudget.ts`):
+ * a reading past its reset or older than the last failure is stale, and none
+ * is claimed while the last requests failed for a rate limit.
  *
  * The card is in this page, under the pill, and the pointer may move into
  * it to click a board: it closes a moment after the pointer leaves both.
@@ -22,7 +26,13 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import type { OrchestratorBoardWire } from "../../ipc/contract";
+import type { GitHubApiWire, OrchestratorBoardWire } from "../../ipc/contract";
+import {
+  apiLimited,
+  limitedWords,
+  rateVerdict,
+  rateWords,
+} from "../../model/githubBudget";
 import {
   githubHealth,
   pollTimes,
@@ -30,7 +40,6 @@ import {
 } from "../../model/orchestratorSettings";
 import { devhub } from "./client";
 import { PopupOpen } from "../popups";
-import { resetTime } from "../resetTime";
 
 /** How long the card stays once the pointer has left the pill and it. */
 export const GITHUB_CARD_LINGER_MS = 200;
@@ -41,6 +50,7 @@ export function clockTime(at: number): string {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
+    hourCycle: "h23",
   });
 }
 
@@ -222,12 +232,23 @@ export function GitHubPill({
             )}
             {polls.last === undefined ? null : (
               <>
-                <dt>Last poll</dt>
+                <dt>Last poll (GraphQL)</dt>
                 <dd>
                   {clockTime(polls.last.at)}
                   {polls.last.outcome === "failed"
                     ? ": failed, see Last error"
                     : `: ${polls.last.outcome}`}
+                </dd>
+              </>
+            )}
+            {github.restPoll === undefined ? null : (
+              <>
+                <dt>Last poll (REST)</dt>
+                <dd>
+                  {clockTime(github.restPoll.at)}
+                  {github.restPoll.outcome === "failed"
+                    ? `: failed${github.restPoll.problem === undefined ? "" : `: ${github.restPoll.problem}`}`
+                    : `: ${github.restPoll.outcome === "in_flight" ? "in flight" : "ok"}`}
                 </dd>
               </>
             )}
@@ -241,37 +262,62 @@ export function GitHubPill({
                 </dd>
               </>
             )}
-            {github.rateLimit === undefined ? null : (
+            {github.apis === undefined ? null : (
               <>
-                <dt>Rate limit</dt>
-                <dd>
-                  {github.rateLimit.remaining.toLocaleString()} /{" "}
-                  {github.rateLimit.limit.toLocaleString()} left
-                </dd>
-              </>
-            )}
-            {github.headerRates?.resources.map((one) => (
-              <Fragment key={one.resource}>
-                <dt>Headers: {one.resource}</dt>
-                <dd>
-                  {one.remaining.toLocaleString()} /{" "}
-                  {one.limit.toLocaleString()} left, {one.used.toLocaleString()}{" "}
-                  used, resets {resetTime(one.resetAt, Date.now())}
-                </dd>
-              </Fragment>
-            ))}
-            {github.headerRates?.retryAfterUntil === undefined ? null : (
-              <>
-                <dt>Retry after</dt>
-                <dd>
-                  {resetTime(github.headerRates.retryAfterUntil, Date.now())}{" "}
-                  (secondary limit)
-                </dd>
+                <ApiFacts name="REST" api={github.apis.rest} />
+                <ApiFacts name="GraphQL" api={github.apis.graphql} />
               </>
             )}
           </dl>
         </div>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * One API's facts: its last failure (when, why; and whether it has read
+ * since), each rate limit its answers carried, judged now — or why there is
+ * none to claim when it carried none.
+ */
+function ApiFacts({
+  name,
+  api,
+}: {
+  readonly name: string;
+  readonly api: GitHubApiWire;
+}) {
+  const now = Date.now();
+  const time = (at: number) => clockTime(at);
+  const limited = apiLimited(api, now);
+  const failure = api.lastFailure;
+  return (
+    <>
+      {failure === undefined ? null : (
+        <>
+          <dt>Last failure ({name})</dt>
+          <dd className="orchestrator-github-problem">
+            {clockTime(failure.at)}: {failure.reason}
+            {api.lastOkAt !== undefined && api.lastOkAt > failure.at
+              ? ` (read again since ${clockTime(api.lastOkAt)})`
+              : null}
+          </dd>
+        </>
+      )}
+      {api.rates.map((rate) => (
+        <Fragment key={rate.resource}>
+          <dt>
+            Rate limit ({name} {rate.resource})
+          </dt>
+          <dd>{rateWords(rate, rateVerdict(api, rate, now), time)}</dd>
+        </Fragment>
+      ))}
+      {api.rates.length > 0 || limited === undefined ? null : (
+        <>
+          <dt>Rate limit ({name})</dt>
+          <dd>none to claim: {limitedWords(limited, time)}</dd>
+        </>
+      )}
+    </>
   );
 }

@@ -2773,7 +2773,7 @@ describe("a message being sent", () => {
 });
 
 describe("a usage limit", () => {
-	it("keeps each window's length, decided from its key: five_hour and seven_day, and none for a key of no documented length", () => {
+	it("keeps each window's length, decided from its key, a per-model week named apart from the account's, and none for a key of no documented length", () => {
 		const adapter = inTurn();
 		adapter.received(
 			json({
@@ -2781,10 +2781,78 @@ describe("a usage limit", () => {
 				rate_limit_info: {
 					status: "allowed",
 					unifiedWindows: {
-						five_hour: { utilization: 0.1, resetsAt: 1_800_000_000 },
+						some_new_window: { utilization: 0.4, resetsAt: 1_800_000_300 },
+						seven_day_overage_included: {
+							utilization: 0.3,
+							resetsAt: 1_800_000_200,
+						},
 						seven_day: { utilization: 0.2, resetsAt: 1_800_000_100 },
-						seven_day_opus: { utilization: 0.3, resetsAt: 1_800_000_200 },
+						five_hour: { utilization: 0.1, resetsAt: 1_800_000_000 },
 					},
+				},
+				session_id: SESSION,
+			}),
+		);
+		// In the table's order, whatever the event's: the account's first.
+		expect(
+			adapter.transcript.usage?.rateLimits?.map(
+				({ window, durationMinutes }) => ({ window, durationMinutes }),
+			),
+		).toEqual([
+			{ window: "5-hour", durationMinutes: 300 },
+			{ window: "7-day", durationMinutes: 10_080 },
+			{ window: "7-day overage-included", durationMinutes: 10_080 },
+			{ window: "some new window", durationMinutes: undefined },
+		]);
+	});
+
+	it("reads a plan without a five-hour limit (Ultra): the windows it has, none required", () => {
+		const adapter = inTurn();
+		adapter.received(
+			json({
+				type: "rate_limit_event",
+				rate_limit_info: {
+					status: "allowed",
+					rateLimitType: "seven_day",
+					utilization: 0.2,
+					resetsAt: 1_800_000_100,
+					unifiedWindows: {
+						seven_day: { utilization: 0.2, resetsAt: 1_800_000_100 },
+						seven_day_overage_included: {
+							utilization: 0.5,
+							resetsAt: 1_800_000_200,
+						},
+					},
+				},
+				session_id: SESSION,
+			}),
+		);
+		expect(adapter.transcript.usage?.rateLimits).toEqual([
+			{
+				window: "7-day",
+				durationMinutes: 10_080,
+				usedPercent: 20,
+				resetsAt: 1_800_000_100_000,
+			},
+			{
+				window: "7-day overage-included",
+				durationMinutes: 10_080,
+				usedPercent: 50,
+				resetsAt: 1_800_000_200_000,
+			},
+		]);
+	});
+
+	it("names a per-model week the event's rateLimitType alone reports by its model", () => {
+		const adapter = inTurn();
+		adapter.received(
+			json({
+				type: "rate_limit_event",
+				rate_limit_info: {
+					status: "allowed_warning",
+					rateLimitType: "seven_day_opus",
+					utilization: 0.9,
+					resetsAt: 1_800_000_000,
 				},
 				session_id: SESSION,
 			}),
@@ -2793,11 +2861,7 @@ describe("a usage limit", () => {
 			adapter.transcript.usage?.rateLimits?.map(
 				({ window, durationMinutes }) => ({ window, durationMinutes }),
 			),
-		).toEqual([
-			{ window: "5-hour", durationMinutes: 300 },
-			{ window: "7-day", durationMinutes: 10_080 },
-			{ window: "seven day opus", durationMinutes: undefined },
-		]);
+		).toEqual([{ window: "7-day Opus", durationMinutes: 10_080 }]);
 	});
 
 	it("is said, and the conversation still takes the person's next message", () => {
@@ -3726,6 +3790,62 @@ describe("what a tool gave back", () => {
 		);
 		expect(change(write)).toEqual([
 			{ path: "notes.md", unifiedDiff: "@@\n+# Notes\n+hi" },
+		]);
+	});
+
+	it("is a streamed Edit's change once its complete block says the input, and a final line end starts no line", () => {
+		const adapter = inTurn();
+		adapter.received(
+			stream({ type: "message_start", message: { id: "msg_t" } }),
+		);
+		adapter.received(
+			stream({
+				type: "content_block_start",
+				index: 0,
+				content_block: {
+					type: "tool_use",
+					id: "toolu_t",
+					name: "Edit",
+					input: {},
+				},
+			}),
+		);
+		expect(change(adapter)).toBeUndefined();
+		adapter.received(
+			assistantLine("msg_t", [
+				toolUse("toolu_t", "Edit", {
+					file_path: "calc.py",
+					old_string: "def add(",
+					new_string: "def mul(a, b):\n    return a * b\n\ndef add(",
+				}),
+			]),
+		);
+		expect(change(adapter)).toEqual([
+			{
+				path: "calc.py",
+				unifiedDiff: "@@\n+def mul(a, b):\n+    return a * b\n+\n def add(",
+			},
+		]);
+		const write = called("Write", { file_path: "t.py", content: "a\nb\n" });
+		expect((entry(write, "tool:toolu_t") as ToolEntry).change).toEqual([
+			{ path: "t.py", unifiedDiff: "@@\n+a\n+b" },
+		]);
+	});
+
+	it("is an edit's lines that change, with their context, not its two strings whole", () => {
+		const edit = called("Edit", {
+			file_path: "src/core/core1.ts",
+			old_string: "  const shifted = doubled + 1;\n  return shifted;",
+			new_string:
+				"  const shifted = doubled + 1;\n  // Never below zero.\n  return Math.max(0, shifted);",
+		});
+		edit.received(resultOf("toolu_t", "The file has been updated."));
+		expect(change(edit)).toEqual([
+			{
+				path: "src/core/core1.ts",
+				unifiedDiff:
+					"@@\n   const shifted = doubled + 1;\n-  return shifted;\n+  // Never below zero.\n+  return Math.max(0, shifted);",
+			},
 		]);
 	});
 

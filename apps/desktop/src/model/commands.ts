@@ -191,13 +191,11 @@
  * config. The first `V` starts it; after that `V` hides and shows the pane
  * while the session runs on, and switching Agents shows each one's own. It is
  * one pane because it is a whole tmux — a person who wants a second shell
- * splits inside it, with tmux's own keys. A terminal is on screen
- * only with its Agent: right of a full one, under a split's (the editor
- * keeping the left half). With a Workspace's row selected beside an Agent it
- * is the Agent that Workspace pairs with (the one `Cmd+Q Cmd+J` goes to); the
- * workbench alone shows no Agent and so no terminal, and `V` there says to
- * switch to the Agent or split, changing nothing; a Workspace with no Agent
- * has no terminal, and `V` says so. `Cmd+Q X` with
+ * splits inside it, with tmux's own keys. The terminal is one
+ * of the Workspace's pages: right of a full Agent, or filling the
+ * Workspace's own view. From a split, `V` shows the pages where
+ * `routePage` puts them (beside the paired Agent); a Workspace with no
+ * Agent shows them in its own view. `Cmd+Q X` with
  * the terminal in front closes it, session and all, and a terminal whose
  * shell exits closes its pane.
  *

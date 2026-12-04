@@ -166,15 +166,20 @@ describe("the programs DevHub runs", () => {
 	// What DevHub runs or delivers is in the app (`out/`, `out/host-tools`),
 	// put there by the build (`scripts/fetch-binaries.mjs`): nothing is
 	// fetched at runtime, for this Mac or for a host.
-	it("downloads no binary at runtime", () => {
-		const downloads = sources.flatMap(({ path, text }) =>
-			text
-				.split("\n")
-				.filter((line) =>
-					/releases\/download|nodejs\.org\/dist|DownloadUrl/u.test(line),
-				)
-				.map((line) => `${path}: ${line.trim()}`),
-		);
+	// The third exception (`docs/bundled-binaries.md`, "The third exception"):
+	// a language server package the person named from mason-registry, fetched
+	// only by `main/languageServers/fetch.ts`.
+	it("downloads no binary at runtime, but a language server package the person named", () => {
+		const downloads = sources
+			.filter(({ path }) => path !== "src/main/languageServers/fetch.ts")
+			.flatMap(({ path, text }) =>
+				text
+					.split("\n")
+					.filter((line) =>
+						/releases\/download|nodejs\.org\/dist|DownloadUrl/u.test(line),
+					)
+					.map((line) => `${path}: ${line.trim()}`),
+			);
 		expect(downloads).toEqual([]);
 	});
 
@@ -183,6 +188,13 @@ describe("the programs DevHub runs", () => {
 	// their own `gh` (`docs/bundled-binaries.md`, "The second exception").
 	// It is JavaScript the person pinned, not a binary DevHub runs on its
 	// own authority, and only `main/extensions/install.ts` does it.
+	it("fetches a language server package only in one module", () => {
+		const fetching = sources
+			.filter(({ text }) => /releases\/download/u.test(text))
+			.map(({ path }) => path);
+		expect(fetching).toEqual(["src/main/languageServers/fetch.ts"]);
+	});
+
 	it("fetches a release only where an extension is installed", () => {
 		const fetching = sources
 			.filter(({ text }) => /"release",\s*"download"/u.test(text))

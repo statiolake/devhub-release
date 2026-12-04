@@ -25,11 +25,13 @@
  *   `:lsp log`.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
+  LSP_INLINE_EVENTS,
   RpcError,
+  isRootMarkerGlob,
   RPC_ERRORS,
   type DocFile,
   type HostConfiguration,
@@ -39,6 +41,7 @@ import {
   type LspRequestFeature,
   type LspServerConfigWire,
   type LspServerInfo,
+  type LspServerStatus,
   type RpcPeer,
 } from "../../ipc/extensionHost.js";
 import { LSPErrorCodes } from "vscode-languageserver-protocol/node";
@@ -59,6 +62,7 @@ import { DocText } from "./docText.js";
 import type { LspPartHooks } from "../../ipc/extensionBroker.js";
 import {
   LanguageServer,
+  globRegex,
   type PartHookSet,
   type PartLink,
   type Outbound,
@@ -112,6 +116,11 @@ interface Ready {
   readonly paths: Paths;
 }
 
+/** How long a part's server's start waits for the broker's port. */
+const BROKER_WAIT_MS = 30_000;
+/** How long its launch may take: the part may start, and its approval wait on the person. */
+const LAUNCH_TIMEOUT_MS = 10 * 60_000;
+
 export class LspClient {
   readonly #options: LspClientOptions;
   readonly #ready: Promise<Ready>;
@@ -133,6 +142,10 @@ export class LspClient {
   #broker: RpcPeer | undefined;
   /** What the parts hear, answer and hook, by server name (the broker's set). */
   readonly #partHooks = new Map<string, PartHookSet>();
+  /** Launches waiting for the broker's port (decision 23). */
+  readonly #brokerWaiters: ((rpc: RpcPeer) => void)[] = [];
+  /** What a server's part says of it (`languages.setStatus`, CP2), by server name. */
+  readonly #partStatus = new Map<string, LspServerStatus>();
 
   constructor(options: LspClientOptions) {
     this.#options = options;
@@ -222,6 +235,27 @@ export class LspClient {
         if (doc === undefined) return;
         page.docs.delete(params.doc);
         this.#close(doc);
+      }),
+    );
+    // An inline completion item shown or partly accepted (CP1): to the
+    // parts of its server's extension that listen.
+    rpc.on("lsp/inline", (params) =>
+      after(() => {
+        const doc = this.#doc(page, params.doc, "lsp/inline");
+        const server = doc?.servers.find((one) => one.name === params.server);
+        if (doc !== undefined && server === undefined) {
+          this.#options.log(
+            "warn",
+            `the page told ${params.server} of an inline completion of ${doc.file.path}, which it does not serve`,
+          );
+          return;
+        }
+        server?.tellParts(LSP_INLINE_EVENTS[params.kind], {
+          item: params.item,
+          ...(params.acceptedLength === undefined
+            ? {}
+            : { acceptedLength: params.acceptedLength }),
+        });
       }),
     );
     rpc.handle("lsp/request", async (params) => {
@@ -356,6 +390,24 @@ export class LspClient {
     );
   }
 
+  /**
+   * The Workspace's settings again (`host/workspaceSettings`, decision 23):
+   * kept for every start from now, and each running server told.
+   */
+  setWorkspaceSettings(settings: { readonly [key: string]: JsonValue }): void {
+    void this.#ready.then(
+      (ready) => {
+        if (this.#disposed) return;
+        ready.configuration = {
+          ...ready.configuration,
+          workspaceSettings: settings,
+        };
+        for (const server of this.#servers.values()) server.settingsChanged();
+      },
+      () => undefined,
+    );
+  }
+
   /** The host is ending: every server is killed now. */
   /**
    * The broker's port (decision 14): a part's messages to its own servers
@@ -363,10 +415,13 @@ export class LspClient {
    */
   attachBroker(rpc: RpcPeer): void {
     this.#broker = rpc;
+    for (const waiter of this.#brokerWaiters.splice(0)) waiter(rpc);
     rpc.onClose(() => {
       if (this.#broker !== rpc) return;
       this.#broker = undefined;
       this.#partHooks.clear();
+      for (const server of [...this.#partStatus.keys()])
+        this.#setPartStatus(server, null);
     });
     rpc.handle("lsp/part/request", async (message) => {
       const server = this.#partServer(
@@ -410,8 +465,25 @@ export class LspClient {
         const set = hookSetOf(hooks);
         if (set === undefined) this.#partHooks.delete(hooks.server);
         else this.#partHooks.set(hooks.server, set);
+        this.#setPartStatus(hooks.server, hooks.status);
       });
     });
+  }
+
+  /**
+   * A part's word on its server: the pages hear the servers again, and,
+   * when whether it serves changed, what its documents are provided.
+   */
+  #setPartStatus(server: string, status: LspServerStatus | null): void {
+    const before = this.#partStatus.get(server);
+    if (JSON.stringify(before ?? null) === JSON.stringify(status)) return;
+    if (status === null) this.#partStatus.delete(server);
+    else this.#partStatus.set(server, status);
+    this.#serversChanged();
+    if ((before?.serving ?? true) === (status?.serving ?? true)) return;
+    for (const one of this.#servers.values())
+      if (one.name === server)
+        for (const doc of one.docs) this.#sendProvides(doc as OpenDoc);
   }
 
   dispose(): void {
@@ -482,7 +554,10 @@ export class LspClient {
     this.#serve(ready, doc, configs);
   }
 
-  /** `doc` given to each of `configs`' servers, started if need be. */
+  /**
+   * `doc` given to each of `configs`' servers, started if need be; not to
+   * a `rootRequired` one when no root marker holds it.
+   */
   #serve(
     ready: Ready,
     doc: OpenDoc,
@@ -490,6 +565,7 @@ export class LspClient {
   ): void {
     for (const config of configs) {
       const server = this.#serverFor(ready, config, doc);
+      if (server === undefined) continue;
       // One URI is one document to a server: the UI host's servers are
       // fed by every Workspace's page, and two machines may each have the
       // same path (LS14). The second is not sent, and said.
@@ -548,14 +624,16 @@ export class LspClient {
     ready: Ready,
     config: LspServerConfigWire,
     doc: OpenDoc,
-  ): LanguageServer {
+  ): LanguageServer | undefined {
     const devhub = this.#options.folderOf !== undefined;
     const path = doc.path;
+    const marked = devhub ? undefined : rootOf(path, config.rootMarkers);
+    // `root_required` (lspconfig's `workspace_required`): no marker, no server.
+    if (!devhub && config.rootRequired && marked === undefined)
+      return undefined;
     const root = devhub
       ? (doc.page.folder ?? dirname(path))
-      : (rootOf(path, config.rootMarkers) ??
-        this.#folder(ready) ??
-        dirname(path));
+      : (marked ?? this.#folder(ready) ?? dirname(path));
     const id = this.#idOf(config.name, root);
     const known = this.#servers.get(id);
     if (known !== undefined) {
@@ -566,6 +644,8 @@ export class LspClient {
     const server = new LanguageServer({
       config,
       root,
+      folder: this.#folder(ready) ?? root,
+      workspaceSettings: () => ready.configuration.workspaceSettings ?? {},
       paths: ready.paths,
       events: this.#events,
       outbound: this.#options.outbound,
@@ -654,7 +734,39 @@ export class LspClient {
           params: value as JsonValue,
           hook,
         }),
+      launch: async (launch) =>
+        (await this.#brokerSoon(server)).request(
+          "lsp/part/launch",
+          { extension, server, launch },
+          LAUNCH_TIMEOUT_MS,
+        ),
     };
+  }
+
+  /**
+   * The broker's port, waited for up to `BROKER_WAIT_MS` when it is not
+   * attached yet (a host's first documents can come before it); a part's
+   * server is not started without its launch being asked.
+   */
+  #brokerSoon(server: string): Promise<RpcPeer> {
+    const rpc = this.#broker;
+    if (rpc !== undefined && !rpc.closed) return Promise.resolve(rpc);
+    return new Promise((resolve, reject) => {
+      const waiter = (peer: RpcPeer): void => {
+        clearTimeout(timer);
+        resolve(peer);
+      };
+      const timer = setTimeout(() => {
+        const at = this.#brokerWaiters.indexOf(waiter);
+        if (at !== -1) this.#brokerWaiters.splice(at, 1);
+        reject(
+          new Error(
+            `the broker was not reachable within ${String(BROKER_WAIT_MS / 1000)} s to ask ${server}'s launch`,
+          ),
+        );
+      }, BROKER_WAIT_MS);
+      this.#brokerWaiters.push(waiter);
+    });
   }
 
   #folder(ready: Ready): string | undefined {
@@ -714,11 +826,13 @@ export class LspClient {
               ? "running"
               : "idle";
       const message = failed?.message;
+      const status = this.#partStatus.get(config.name);
       return {
         name: config.name,
         languages: config.languages,
         state,
         ...(message === undefined ? {} : { message }),
+        ...(status === undefined ? {} : { status }),
       };
     });
   }
@@ -735,9 +849,11 @@ export class LspClient {
       servers: doc.servers
         .map((server) => {
           const triggers = server.triggers();
+          // Withheld by its part (`serving: false`): it provides nothing now.
+          const serving = this.#partStatus.get(server.name)?.serving ?? true;
           return {
             name: server.name,
-            features: server.features(),
+            features: serving ? server.features() : [],
             ...(Object.keys(triggers).length > 0 ? { triggers } : {}),
           };
         })
@@ -885,18 +1001,46 @@ export class LspClient {
   };
 }
 
-/** The nearest ancestor of `path` holding one of `markers`, or `undefined`. */
+/**
+ * The nearest ancestor of `path` holding one of `markers`, or `undefined`.
+ * A glob marker (`isRootMarkerGlob`: `*.csproj`) is matched against each
+ * directory's entries; a directory that cannot be listed holds none.
+ */
 export function rootOf(
   path: string,
   markers: readonly string[],
 ): string | undefined {
   if (markers.length === 0) return undefined;
+  const names = markers.filter((marker) => !isRootMarkerGlob(marker));
+  const globs = markers.filter(isRootMarkerGlob).map(globRegex);
   let dir = dirname(path);
   for (;;) {
-    if (markers.some((marker) => existsSync(join(dir, marker)))) return dir;
+    if (names.some((marker) => existsSync(join(dir, marker)))) return dir;
+    if (
+      globs.length > 0 &&
+      entriesOf(dir).some((entry) => globs.some((glob) => glob.test(entry)))
+    )
+      return dir;
     const up = dirname(dir);
     if (up === dir) return undefined;
     dir = up;
+  }
+}
+
+/** A directory's entry names; none when it is missing or may not be read. */
+function entriesOf(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch (failure: unknown) {
+    const code = (failure as NodeJS.ErrnoException).code;
+    if (
+      code === "ENOENT" ||
+      code === "ENOTDIR" ||
+      code === "EACCES" ||
+      code === "EPERM"
+    )
+      return [];
+    throw failure;
   }
 }
 

@@ -55,7 +55,7 @@ The rules of DevHub hold throughout:
 | Where LSP lives | In the Workspace's **toolchain host**, next to the servers (in its machine host for a server a `machine` part declares, and in the UI host on this Mac for a server a `ui` part declares, such as Copilot's; the page merges them). The Editor core stays pure: it gains a `LanguageFeatures` port and an async-result rule ([Into the core](#into-the-core)) |
 | How a host is started | One way on every machine: `Runtime.nodeProgram()` (Electron as Node here, a delivered Node on a host or in a container) and a **duplex** `spawnStream`. `kind === "ssh"` stays in `registry.ts` alone ([Hosts](#hosts-and-the-one-rpc)) |
 | Who carries the bytes | Ports between the page and the hosts, and between the UI host and the other hosts, made by main and bridged by the process host over remote pipes. **Main is on none of it**; the broker is in the UI host, not main. This supersedes editor.md's "the page talks to them only through main": main is on every key's path (`process-model.md`, "The data paths") |
-| Which servers | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs") |
+| Which servers | Named in `settings.toml` (`[editor.language_servers.<name>]`) or declared by an extension. They are the person's programs, resolved in the toolchain (`bundled-binaries.md`, "the person's programs"), or a mason-registry `package` DevHub downloads here and delivers ([decision](#the-masters-decisions) 20) |
 | Paths | The Editor's buffers are machine paths. The toolchain host maps them to the container's paths and back (`PathMap`, from the container's mounts). A path outside every mount opens as a marked **container file** (`container-workspaces.md`) |
 | Async results in a synchronous engine | `ChangeContext.awaitResult`: keys typed meanwhile are held, `<C-c>` cancels, there is a deadline with a message, the result joins the undo step, and macros and `.` wait and go on ([Async results](#async-results)) |
 | Keys that depend on what is shown | Insert `<Tab>`, `<C-y>` and `<C-e>` consult the new insert-mode ports (`ctx.inline`, `ctx.menu`) first, as Vim's `i_CTRL-Y` does when the popup menu is visible |
@@ -63,13 +63,14 @@ The rules of DevHub hold throughout:
 | Hover, signature help, a diagnostic | DevHub-drawn floats in VS Code's hover look ([Floats](#floats)) |
 | Diagnostics | Monaco markers, `]d [d ]D [D`, `CTRL-W d`, counts in the status bar |
 | Ghost text | Monaco's inline completions feature driven by commands, with one cursor ([Copilot](#copilot)) |
-| What an extension is | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh`, and locked by sha256 ([Packaging](#packaging-versions-updates)). One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
+| What an extension is | A GitHub repository whose release asset `devhub-extension.tgz` holds a manifest and one bundled file per part. It is named and pinned to a tag in `[extensions."owner/repo"]`, fetched with the person's `gh` from an **immutable release** whose attestation names the asset, and locked by sha256 ([Packaging](#packaging-versions-updates)). One repository per extension; a repository may also hold a VS Code front-end over a shared core when the logic really is shared (Pahcer) ([Re-made extensions](#re-made-extensions)) |
 | Its process | A `machine` or `toolchain` part: one Node process per part instance in its place, under Node's permission model with flags from the manifest (a seat belt, not a sandbox). A `ui` part: a Web Worker in a sandboxed renderer on this Mac, with no Node and no network ([Permissions](#permissions-capabilities-the-broker)) |
 | Calls between parts and into DevHub | Messages only, through the **broker** in the UI host (DevHub's own code on this Mac). Every capability is declared in the manifest, granted per extension, and, for a part on an SSH host or in a container, per host. Each call is logged to the extension's log buffer ([The broker](#the-broker)) |
 | What a part may read | Unlike VS Code, a `machine` or `toolchain` part may read the `ui` side: the active editor, buffer and selection, open files, the theme, the Workspace's facts, and may notify and ask through the quick pick. Reads of UI state are granted by default; host-sensitive capabilities never are for a remote part ([Capabilities](#capabilities)) |
 | Shared code | DevHub's **standard library**: `@devhub/api` and its `std` modules, provided by the hosts at run time and versioned with the API. Third-party libraries through npm, bundled and pinned by the extension ([The standard library](#the-standard-library)) |
 | WASM | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded)) |
 | Its page | Data, not HTML: a tree of DevHub components that DevHub draws and keys, in a `page` buffer of the Editor. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page)) |
+| When its UI is shown | Where the Workspace warrants it: the manifest names **file kinds** (`files`: globs, and optionally top-level YAML/JSON keys) and a page or palette entry says `when: { workspaceHas: <kind> }`. DevHub's machine host keeps the matching files, level-triggered on the shared root watcher, and main shows the tab or row only while a file of that kind is there ([As built (file kinds and `when`)](#as-built-file-kinds-and-when)) |
 | Secrets | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials)) |
 | Copilot | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot)) |
 
@@ -464,9 +465,11 @@ As built (X3):
   (Monaco normalises `lineComment`, a string or `{ comment, noIndent }`,
   into `lineCommentToken`). The harness's is `testing/languageFeatures.ts`'s
   `fakeLanguages`, a table of Monaco's own strings.
-- **Lazy configurations.** Each Monarch language (`monaco/load.ts`: ten)
-  loads its configuration with an `import()` the first time a model has the
-  language. Until it has, its facts are its id alone, so a `gq` in the same
+- **Lazy configurations.** Each Monarch language (`monaco/load.ts`: every
+  one Monaco ships and DevHub's own since LS16, "Languages, roots and feature switches (LS16)")
+  loads its configuration the first time a model has the language (with an
+  `import()` for Monaco's; DevHub's grammars are bundled and set then).
+  Until it has, its facts are its id alone, so a `gq` in the same
   breath as `:set ft=rust` takes Vim's default leaders. A file's model is
   made when it is read, so by the time a person types the facts are there.
 - **`'filetype'`** is bound to the model with `OptionStore.bind(name,
@@ -645,7 +648,7 @@ gives its error.
 `InsertContext` gains two ports, implemented by the page:
 
 ```ts
-interface InlineSuggestions { shown(): boolean; accept(part: "all" | "word" | "line"): boolean;
+interface InlineSuggestions { shown(): boolean; accept(part: "all" | "word" | "line"): AcceptedItem | undefined; // CP1
   dismiss(): void; cycle(by: 1 | -1): void; request(): void }
 interface CompletionMenu { visible(): boolean;
   open(how?: { auto?: boolean; trigger?: string }): void; move(by: number): void;
@@ -664,12 +667,12 @@ These existing entries change:
 As built (X3): `ctx.inline` and `ctx.menu` (`InsertContext`) are the
 window's ports, given to its engine (`createEngine({ language: { inline,
 menu } })`). The page gives `noInlineSuggestions` and `noCompletionMenu`
-(never shown) until CP1 and LS10 (LS10's menu: "As built (LS10)"). **While keys are fed or `.` replays**
+(never shown) until CP1 and LS10 (now their own: "As built (LS10)", "As built (CP1)"). **While keys are fed or `.` replays**
 both read as hidden, whatever the page shows: a macro, `:normal` and `.`
 type what they recorded, so a replayed `<Tab>` is a tab. `<C-y>` with the
 menu visible and no item selected fails and copies nothing. Accepted text
-in the insert log (below) is LS10's (done) and CP1's: until CP1 the log
-holds the `<Tab>` key itself.
+in the insert log (below) is LS10's and CP1's (both done; CP1: "As built
+(CP1)").
 
 These keys are new, each checked free in today's registries:
 
@@ -696,14 +699,381 @@ text inserted, as a commit does, so `.` types it again without asking.
 command = ["rust-analyzer"]                 # argv, resolved in the toolchain (resolveProgram)
 languages = ["rust"]                        # Monaco language ids
 root_markers = ["Cargo.toml", ".git"]       # the nearest ancestor holding one; else the Workspace's folder
-settings = { "rust-analyzer" = { check = { command = "clippy" } } }   # workspace/configuration
 init_options = {}                           # initializationOptions
+init_options_section = "rust-analyzer"      # optional: this section of the settings tree, under init_options
+
+[editor.language_servers.denols]
+command = ["deno", "lsp"]
+languages = ["typescript", "javascript"]
+root_markers = ["deno.json", "deno.jsonc"]  # a glob too: "*.csproj", matched against each directory's entries
+root_required = true                        # no marker found: no server (lspconfig's workspace_required)
+disable = ["semanticTokens", "inlayHint"]   # never asked of this server: not advertised, not requested
 ```
+
+What a server is told is not here: it is the **settings tree**
+([decisions](#the-masters-decisions) 23 and 24; [The settings
+tree](#the-settings-tree-decision-24)), VS Code's settings in
+`editor-settings.toml` beside `settings.toml`, under the Workspace's
+`.vscode/settings.json` and `.devhub/settings.toml`:
+
+```toml
+# ~/.config/devhub/editor-settings.toml
+"rust-analyzer.check.command" = "clippy"    # a dotted key at the top level is a path
+
+[gopls]                                     # a table is the same path
+staticcheck = true
+```
+
+A `settings` key in `[editor.language_servers.<name>]` is refused, saying
+where it went.
 
 `model/config.ts` validates the table. A change takes effect at the next
 host start, and the page says so. A command the toolchain cannot resolve
 is said once per Workspace, naming the directories searched. There are no
 built-in server definitions.
+
+#### Language servers from mason-registry
+
+[Decision](#the-masters-decisions) 20: a server may name a package of
+[mason-registry](https://github.com/mason-org/mason-registry) (Neovim
+Mason's registry, Apache-2.0) instead of a program the place already has.
+DevHub downloads it **on this machine**, keeps it, and delivers it to the
+server's place, because that place (an SSH host, a container) may have no
+internet; it is downloaded once and reused, like DevHub's delivered Node.
+
+```toml
+[editor.language_servers.lua]
+package = "lua-language-server"             # a mason-registry package
+command = ["lua-language-server"]           # optional: its first word is one of the package's bins
+languages = ["lua"]
+
+[editor.language_servers.ts]
+package = "typescript-language-server"
+version = "6.1.0"                           # optional: absent, the locked version, else the registry's
+command = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "javascript"]
+```
+
+- **The settings.** `package` (a registry name) and `version` beside the
+  other keys; with `package`, `command` may be left out when the package
+  has exactly one bin, and its first word, when given, must name one of
+  the package's bins (the rest are its arguments: mason's bins carry no
+  `--stdio`, so `command` is usually still written). Its first word
+  resolves to the delivered file. `version` needs `package`.
+- **The registry** is mason-registry's **latest release**
+  ([decision](#the-masters-decisions) 21; `languageServers/registryFeed.ts`):
+  the release its own workflow (`mason-org/actions/registry-release`) cuts
+  on every push, whose asset `registry.json.zip` is the compiled
+  `registry.json` of every `packages/<name>/package.yaml`. GitHub's REST
+  API is asked for the latest release's `tag_name` (`GET
+  api.github.com/repos/mason-org/mason-registry/releases/latest`, a generic
+  `User-Agent`); a tag other than the one kept is fetched: its
+  `checksums.txt`, then `registry.json.zip`, which must hash to the sha256
+  `checksums.txt` states or is refused, keeping the one DevHub has. It is
+  kept at `<userData>/devhub/language-servers/registry/<tag>.json.zip`,
+  with `registry/current.json` saying the tag, its sha256 and when GitHub
+  was last asked (`checkedAt`); the release before it is removed.
+  - **When it is asked**: at DevHub's start when the settings name a
+    `package`, at the first need otherwise, and every 6 hours after
+    (`REGISTRY_CHECK_MS`). A DevHub that starts with a copy reads it at
+    once and asks again in the background only when `checkedAt` is 6
+    hours old or more.
+  - **Offline** DevHub works from the kept copy; a check that fails is said
+    in main's log ("… could not ask GitHub …, and keeps `<tag>`"). With no
+    copy and no network the package's server is `unavailable` with "DevHub
+    has no copy of mason-registry and could not fetch one: …".
+  - **The registry used is recorded**: each lock entry and each installed
+    package's `devhub-package.json` say the release (`registry`) whose
+    recipe installed it, and main's log says it at the install.
+  - **The trust**: the registry's data comes from whatever its latest
+    release says, a supply-chain risk the master accepted. What it moves
+    is the recipe, never an installed package: those stay pinned by their
+    `version` and the sha256 lock (below).
+- **The target** is the place's, asked of it over `exec` (`uname -s`,
+  `uname -m`, Node's `HOST_LIBC_PROBE`), so this Mac, an SSH host and a
+  container are asked alike (`languageServers/target.ts`). It is matched
+  as mason.nvim matches (`mason-core/platform.lua`,
+  `installer/compiler/util.lua`): a target is `os[_arch[_env]]`, `unix`
+  holds on Linux and macOS, `gnu`/`musl` must be the C library; of an
+  asset list the **first** that holds is taken, in the registry's order.
+  The package's directory is named by the place's most specific target
+  (`linux_x64_gnu`, `darwin_arm64`).
+- **The recipe** (`languageServers/registry.ts`, mason's compiler):
+  `version_overrides` (`semver:<=`/`>=`/`=`), `supported_platforms`, the
+  purl, `{{version}}`, `{{source.asset.bin}}` and the filters the
+  registry uses (`strip_prefix`, `strip_suffix`, `to_lower`, `to_upper`,
+  `take_if[_not](is_platform(…))`; any other expression is refused,
+  naming it), and `file: "x.tar.gz:libexec/"` placements.
+- **Sources.**
+  - `pkg:github` release assets (GitHub's release download URL for the
+    package's repository, version and file) and `pkg:generic` downloads:
+    downloaded here, unpacked here in Node (`languageServers/archive.ts`:
+    tar, tar.gz, zip and `.vsix`, a lone `.gz`). A link must be relative
+    and stay inside the package; links are written after every file and
+    directory, and an entry whose path passes through a link already
+    written is refused, so nothing is written through one; a bin is made
+    executable only when its real path is inside the package. `.tar.xz`,
+    `.tar.bz2`, `.tar.zst` are refused when the recipe is read, before any
+    download: Node reads none of them.
+  - `pkg:npm`: npm, the one inside the Node DevHub delivers to hosts
+    (`out/host-tools`, `lib/node_modules/npm`, unpacked once into
+    `language-servers/npm/`), run here on Electron as Node: `npm install
+    --prefix <dir> --ignore-scripts --omit=dev --os <os> --cpu <arch>
+    --libc <glibc|musl>` with the package and its `extra_packages`, so the
+    optional packages npm picks are the place's prebuilt ones. A package
+    with `binding.gyp` (or `gypfile`) is refused: its native build would be
+    this machine's, not the place's. DevHub runs no package's script: one
+    with a `preinstall`, `install` or `postinstall` is installed without it,
+    and each skipped script is said in main's log (refusing them all would
+    refuse packages whose script only checks a prebuilt binary; this is
+    not measured on real packages yet, see "Left"). An `npm:` or
+    `node:` bin runs on the place's DevHub Node (`Runtime.nodeProgram()`,
+    its environment the server's `env`): the place may have no `node`.
+  - `pkg:pypi` ([decision](#the-masters-decisions) 22): wheels installed
+    here by pip, run on the Python DevHub delivers. See **DevHub's
+    Python** below.
+  - **Refused**, each with a sentence naming the package, version, source
+    and target: `pkg:cargo` and
+    `pkg:golang` (built from source with their toolchain), a `build`
+    recipe, every other source (`gem`, `openvsx`, `nuget`, `composer`,
+    `luarocks`, `opam`), a bin run by another runtime (`java-jar`,
+    `dotnet`, `php`, `ruby`, …), a pypi package with no wheel for the
+    place, and a target the package has no asset for (or no Python of
+    DevHub's). Of the 608 packages of the registry release
+    `2026-12-03-yearly-pink`, 354 (231 of
+    them language servers) had a recipe DevHub follows for
+    `linux_x64_gnu`, 254 for `linux_arm64_musl` and 353 for
+    `darwin_arm64`, counted with `planPackage` over that
+    `registry.json` (before the `.tar.xz` refusal moved into the recipe:
+    a few fewer now).
+- **DevHub's Python** (decision 22; `languageServers/python.ts`,
+  `pip.ts`), delivered as DevHub's Node is:
+  - **The build**: [python-build-standalone](https://github.com/astral-sh/python-build-standalone)'s
+    `install_only_stripped` CPython (Astral's relocatable builds; its build
+    scripts MPL-2.0, `LICENSE.python-build-standalone`; each distribution
+    carries CPython's PSF licence and its libraries' in
+    `python/lib/python3.13/LICENSE.txt`), release `20261201`, CPython
+    3.13.18, pinned in `languageServers/fetch.ts` (`PYTHON`) per target
+    with its sha256 from the release's `SHA256SUMS`: `linux_x64_gnu`,
+    `linux_x64_musl`, `linux_arm64_gnu`, `linux_arm64_musl`, `darwin_x64`,
+    `darwin_arm64`. The tarball's top is `python/`, its interpreter
+    `python/bin/python3` (a link to `python3.13`), pip 26.3 inside. The
+    x64 glibc build needs glibc 2.17 (its newest symbol version, checked);
+    the musl builds are dynamically linked against `ld-musl` (checked), so
+    native wheels load. A place with glibc older than 2.17, or a target
+    not pinned, is refused.
+  - **Not in the app.** It is downloaded on this machine the first time a
+    `pkg:pypi` package needs it (the third exception of
+    `bundled-binaries.md`), checked against the pin and kept as
+    `language-servers/python/<sha256>.tar.gz`: six Pythons of ~30 MB
+    each would be carried by every DevHub for the few who name a Python
+    server. **Here** it is unpacked once, in Node, into
+    `language-servers/python/<sha256>/`; **another place** is given the
+    tarball as it is, by its digest, at
+    `~/.devhub-server/python/<sha256>/` (`deliverArchive`, once per place,
+    asked first), so the place never reaches the internet.
+  - **pip runs here** on this machine's DevHub Python: `python3 -I -m pip
+    install --isolated --only-binary=:all: --index-url
+    https://pypi.org/simple --target <staging>/site --report …` with the
+    package (`name[extra]==version`, the purl's `?extra=`) and its
+    `extra_packages`. `-I` and `--isolated` keep out the person's
+    `pip.conf`, `PIP_*` and user site. For a place whose target is not
+    this machine's, pip is told the place's wheels: `--platform`
+    `manylinux_2_<n>_<arch>` from the place's glibc down to 2.5 (and the
+    `manylinux2014`/`2010`/`1` aliases), `musllinux_1_<n>_<arch>`, or
+    `macosx_11_0_arm64`/`macosx_10_13_x86_64`, with `--python-version 3.13
+    --implementation cp --abi cp313 --abi abi3 --abi none`.
+  - **Wheels only, everywhere.** A source distribution is built by running
+    its own build, which DevHub does not run, as it runs no npm script; for
+    another target it would also build for this machine, not the place. A
+    package with no wheel is refused: "pip found no wheel for
+    `<target>` (No matching distribution found for …). DevHub installs
+    wheels only: a source build would run the package's own build here,
+    for this machine and not the place".
+  - **The lock** records each wheel pip installed by the URL and sha256 of
+    its `--report`.
+  - **The bins.** pip's scripts under `--target` name this machine's
+    interpreter in their `#!`, so DevHub writes a launcher per bin,
+    `devhub-bin/<name>.py`, that puts the package's `site/` first on
+    `sys.path` (`site.addsitedir`, so `.pth` files hold) and runs mason's
+    `pypi:<script>` as its `console_scripts` entry point (or a Python
+    script pip placed), or `pyvenv:<module>` as `runpy.run_module(…,
+    "__main__")`. The command is `<the place's DevHub Python> -I
+    <launcher> …`: no `PYTHONPATH` set for the server, so nothing leaks
+    into the programs it starts. A script that is a program (ruff's
+    binary, were it a wheel) runs as itself.
+  - **Checked for real** (here, Linux x64, with the real build and PyPI,
+    not in the tests): the build unpacked by `archive.ts` runs pip;
+    `basedpyright` 1.40.2 installed for `linux_x64_gnu` (with its
+    `nodejs-wheel-binaries`) and `basedpyright --version` ran through its
+    launcher; `python-lsp-server[all]` 1.15.0 installed for
+    `linux_arm64_musl` and its pure launcher ran here.
+- **Installed here** at
+  `<userData>/devhub/language-servers/packages/<name>/<version>/<target>/`,
+  through a staging directory, `devhub-package.json` (its bins) written
+  last: the directory holding it is an install, once per package, version
+  and target.
+- **Integrity: the lock**, `language-servers/lock.json`
+  (`languageServers/lock.ts`). mason defines few checksums, so the first
+  install records, per package, the version and per target each
+  artifact's URL and sha256 (npm's tarballs by their `resolved` URL and
+  npm's `integrity`). The same URL for the same version hashing otherwise
+  is refused, saying to delete the package's entry to accept it; a lock
+  that cannot be read is said and never replaced.
+- **Updates are explicit.** A server with no `version` takes the lock's
+  version, so the registry moving to a newer release never updates a
+  server by itself; the registry's version is taken only at the first
+  install. Updating is writing `version` (an Update action in the settings
+  window, which would write it, is not built yet: "Left").
+- **Delivery.** This machine runs the package from its directory. Any
+  other place is given the tree as one gzipped tar, the same bytes for
+  the same tree, at `~/.devhub-server/language-servers/<sha256>/`
+  (`deliverArchive` in `extensions/deliver.ts`, the extensions' delivery
+  made general: once per place per digest, staging and rename, present
+  when `devhub-package.json` is there; the place is asked first, with no
+  bytes, so an archive already there is not sent again: extensions too).
+  Nothing on the place reaches the internet.
+- **Running.** Main resolves the settings' servers when a toolchain host
+  asks (`host/configuration`: `languageServersWire` with
+  `LanguageServerPackages`, `main/languageServers/packages.ts`), the
+  packages concurrently, so the host (which waits up to 10 minutes) gets
+  every server; the command is the delivered bin. Nothing else changes:
+  LS1's lifecycle, decision 16's stop and resume, `:lsp info`. **Never
+  swallowed**: a package that could not be had makes the server's wire
+  carry `unavailable` (`LspServerConfigWire.unavailable`: the package, the
+  place, the target and what failed), said in main's log; the host never
+  starts it and shows it `failed` with that sentence (status item, `:lsp
+  info`).
+- **Attribution.** mason-registry is Apache-2.0; its licence is
+  `apps/desktop/src/main/languageServers/LICENSE.mason-registry`. DevHub
+  ships none of its data: the registry is downloaded from its release.
+- **Tests** (`languageServers/packages.test.ts`): target reading and
+  matching, mason's first match; recipes (placements, `.gz`, zip,
+  generic, npm's extra packages, overrides) and every refusal; mason's
+  expressions; archives (tar with long names and links, read back by the
+  system's tar; zip; nothing written through a link); the lock's refusal;
+  the registry's latest release followed against a fake GitHub (kept,
+  read offline, a stale check that fails said and the copy kept, a new tag
+  taken and the old zip removed, the same tag only asked, a zip that does
+  not hash to its `checksums.txt` refused, no copy and no network said), a
+  server kept on its locked version when the registry moves, the registry
+  recorded in the lock; and, against a fake fetcher and a fake `npm-cli.js`
+  (its argv checked), a package installed and run here, delivered once to
+  the fake SSH host (two callers, one download, a second DevHub sending
+  nothing), into the fake container under its home, an npm package's bin
+  run by Node, a skipped script said, a native build refused, and a
+  changed artifact refused through the lock. A pypi package, against a
+  fake Python (served by the fake fetcher under a test pin) whose pip is a
+  fake that lays out wheels from a fake index: the requirements with the
+  extra and the extra packages, pip's platform flags for another target
+  and none for this machine, the launchers (a console script, a module;
+  run by this machine's `python3` when it has one), the program bin, the
+  lock from the report, DevHub's Python and the package delivered to the
+  fake SSH host and into the fake container by digest, a package with no
+  wheel for the place refused, and a target with no Python refused. The expectations follow the
+  machine the tests run on (its target, npm's flags), so they run on
+  macOS and Linux alike.
+- **Not checked against real packages.** Running npm and downloading
+  real assets from this agent's sandbox was refused by its permission
+  check, so npm's `--libc` flag (npm 11.19.1, the bundled Node's), the
+  platform optional packages for another target, and real release
+  archives (lua-language-server's tar.gz, rust-analyzer's `.gz`, a zip)
+  went through the code only with fakes. A registry release
+  (`2026-12-03-yearly-pink`, then pinned) was downloaded and its digest
+  checked, and `planPackage` was run over all 608 of its packages for three
+  targets with no error but a `PackageRefused`. GitHub's REST API is
+  refused from the agent's sandbox, so the latest-release check ran only
+  against the fake GitHub; `releases/latest/download/checksums.txt` on
+  github.com was fetched by hand and stated the zip's digest
+  (`2026-12-03-husky-lotion`).
+- **Left.** The settings window shows a server's package and version but
+  has no "update available" and no Update button yet (the extensions'
+  shape would serve). A pypi package with no wheel (an sdist only) is
+  refused rather than built. `.tar.xz` packages wait for an xz reader. The checks above against real
+  packages.
+
+#### Languages, roots and feature switches (LS16)
+
+Gaps the master's Neovim setup showed when it moved to DevHub
+(`code/devhub/settings.toml` in the master's dotfiles).
+
+- **Languages.** A server's `languages` are the Editor's language ids, the
+  buffer's `'filetype'`, which is also the `languageId` its documents are
+  opened with. `monaco/load.ts` registers every Monarch grammar Monaco 0.58
+  ships (each `languages/definitions/*/register.js` but HCL's, 80 modules: `c`, `cpp`,
+  `csharp`, `java`, `kotlin`, `lua`, `ruby`, `php`, `sql`, `ini`,
+  `dockerfile`, `xml`, `swift`, `scala`, `r`, `perl`, `powershell`, …), each
+  with Monaco's extensions and file names, and registers the rest itself
+  (`registerLanguage` there):
+  - `terraform` (`.tf`), `terraform-vars` (`.tfvars`) and `hcl` (`.hcl`),
+    all three over Monaco's HCL grammar, instead of Monaco's one `hcl` for
+    all: terraform-ls opens a document by `terraform` or `terraform-vars`
+    (its `internal/lsp/language_id.go`).
+  - `json` and `jsonc` (`.jsonc`, `tsconfig.json`, `jsconfig.json`,
+    `deno.json`, `devcontainer.json`, `.eslintrc`, `.babelrc`, …): Monaco
+    has JSON only as a language service with its own worker, which the
+    Editor does not load. One small grammar (`monaco/grammars/json.ts`);
+    only `jsonc`'s configuration has comments.
+  - `toml` (`.toml`, `Cargo.lock`, `uv.lock`, `poetry.lock`, `Pipfile`):
+    `monaco/grammars/toml.ts`.
+  - `nim` (`.nim`, `.nims`, `.nimble`): `monaco/grammars/nim.ts`, keywords,
+    numbers with their suffixes, strings (raw, triple quoted, `fmt"…"`),
+    `#`, `##` and the nesting `#[ ]#`, pragmas; `#` and `#[ ]#` are its
+    comment facts (`gc`, `gq`), folding by indentation (`offSide`).
+  - DevHub's grammars are bundled with `load.ts` (they are small); their
+    tokens are made and their configuration set the first time a model has
+    the language, as Monaco's own. Large-file mode is Monaco's and
+    unchanged: a model past the threshold is not tokenised, whatever its
+    language.
+  - **A file's language** (`languageForPath`, `languageConfig.ts`): a
+    language naming the file exactly wins, else the longest extension the
+    name ends in, the first registered on a tie (`.pp` is pascal's, ahead
+    of ruby's), in any case; else plain text. Before, the first language
+    whose extension matched won, which with 80 languages would have made
+    `tsconfig.json` plain JSON.
+- **Glob root markers.** A `root_markers` entry holding `*`, `?`, `[` or
+  `{` (`isRootMarkerGlob`, `ipc/extensionHost.ts`) is a glob of one name,
+  matched (`globRegex`, LSP's glob syntax, `server.ts`) against the entries
+  of each directory while walking up; a directory that is missing or may
+  not be listed holds none, any other failure is thrown. A glob with a `/`
+  is refused by `model/config.ts`. A plain marker is looked for as before
+  (`existsSync`), so `.vim/` still works.
+- **`root_required = true`** (lspconfig's `workspace_required`): a file
+  under no marker is given no server of that name: no fallback to the
+  Workspace's folder or the file's directory (`#serverFor` answers none).
+  It needs `root_markers` (refused otherwise). With no instance, `:lsp info`
+  shows the configured server `idle` (`serverRows`).
+- **`disable = [...]`**: features never asked of that server. The names
+  are LSP's `textDocument` client capabilities (`LSP_CLIENT_FEATURES`,
+  `ipc/extensionHost.ts`; an unknown or repeated name is refused):
+  - each named one is left out of the `capabilities` the server's
+    `initialize` carries (`clientCapabilitiesWithout`, `convert.ts`), so a
+    server that heeds them neither provides nor registers it;
+  - the features it maps to (`disabledFeatures`: `rename` is `rename` and
+    `prepareRename`) are left out of what the server provides (`lsp/provides`:
+    its static and registered features, and their trigger characters),
+    whatever it says, so the page never asks;
+  - and a request for one is refused by the host without reaching the
+    server (`… is switched off in its settings (disable)`).
+  - `inlayHint`, `codeLens`, `documentHighlight` and the others DevHub asks
+    of no server yet are accepted: they are off already, and stay off for
+    that server once DevHub has them. There is no global switch: the
+    master's Neovim `LspAttach` that turned four of them off for every
+    server is a `disable` on each server.
+- **Where they reach.** `LanguageServerConfig.rootRequired`/`disable`
+  (`model/config.ts`, read, validated and written back), the settings wire
+  (`SettingsLanguageServerWire`) and window (its help names them),
+  `LspServerConfigWire.rootRequired`/`disable` (`languageServersWire`,
+  `packages.ts`; a part's servers have `false` and none), the reference
+  (`configReference.ts`) and `settings/errorMessage.ts`.
+- **Tests.** `monaco/languages.test.ts` (a file's language for every
+  family above, aliases, the new grammars' facts and tokens, Nim's folding,
+  a large Nim model in large-file mode), `model/config.test.ts` (read,
+  written back, each refusal with its field), `lsp/client.test.ts`
+  ("roots and features a server's settings choose (LS16)": glob markers on
+  a temporary tree, `root_required` with two files against the fake server,
+  `disable` in the initialize params, the provides and a refused request),
+  and the Electron case "language facts" (Nim's comments).
 
 ### What the client does
 
@@ -757,7 +1127,7 @@ As built (LS1):
   manifest `servers`) are joined after the settings' by
   `partServersWire` (`servers.ts`, through `HostsExtensions.config` and
   `deliver`): each runnable extension's `machine`/`toolchain` part of the
-  host's roles, bundled or approved for that role (declaring a server is
+  host's roles, approved for that role (declaring a server is
   in what the approval shows; `languages` is the part's API to its own
   servers, not their running), named by its `id`, `${extension}` the
   extension delivered on the place and `${root}` the folder as the place
@@ -770,7 +1140,8 @@ As built (LS1):
 - **Roots.** The nearest ancestor of the file (as the server names it)
   holding a `root_markers` entry, looked for in the host's own file
   system; else the Workspace's folder mapped into the toolchain; else the
-  file's directory. A server stops (`shutdown`, `exit`, a kill after 2 s)
+  file's directory. A glob marker, and `root_required` (no marker: no
+  server), are LS16's ("Languages, roots and feature switches (LS16)"). A server stops (`shutdown`, `exit`, a kill after 2 s)
   when its Workspace has been inactive for 5 minutes, and starts again with
   its documents when it is active (decision 16; the "1 minute after its
   last document closes" stop is gone).
@@ -826,14 +1197,24 @@ As built (LS1):
   `window/showMessageRequest` → `lsp/ask` (DevHub's quick pick, the
   actions as rows); `window/showDocument` → `lsp/showDocument` (a file
   opens in the current window at the selection, a container file as one
-  since CW6; a browser URI is refused, said: a browser port is later);
+  since CW6; a web page, `http:` or `https:`, opens through DevHub's one
+  link opener since CP2: `EditorBridge.openEditorLink` →
+  `devhub:editor:open-link` → main, the Workspace's own browser for a web
+  page, the system's for another scheme, a `devhub:` link refused; the
+  answer is `success: false` with the failure said when it fails);
   `workspace/applyEdit` → `lsp/applyEdit`, converted as an answer's edit,
   carried out by the page's edit applier (LS6);
   `workspace/configuration` from `settings` by dotted section;
   `workspace/workspaceFolders`; `client/registerCapability` and its
   unregistration (the features by method, joined into `lsp/provides`;
-  `didChangeWatchedFiles` is `fs.watch` of the root, recursive, matched
-  against the globs, sent in 100 ms batches); `workDoneProgress/create` and
+  `didChangeWatchedFiles` is the root's one watcher on the host, shared by
+  all its servers (`extensionHost/lsp/rootWatcher.ts`): heavy directories
+  (`.git`, `node_modules`, `target`, `dist`, `out`, `build`, virtual
+  environments, caches) left out unless a pattern names one; on Linux a
+  walk of its own, asynchronous, one watch per directory, elsewhere the
+  platform's recursive watch; no file system call per event, the renamed
+  paths `lstat`ed at the flush; matched against each server's globs, its
+  literal prefix first, sent in 100 ms batches); `workDoneProgress/create` and
   the `*/refresh` requests answered `null`. Anything else is
   `MethodNotFound`, said in the server's log.
 - **Restarts and logs.** A server that dies is started again under the
@@ -875,9 +1256,11 @@ As built (LS1):
   Workspace's hosts only once a buffer of a configured language opens),
   which X4 left to LS1, is not built: every page has its hosts from its
   start; the page would need the configured languages before any host
-  runs. `fs.watch` of a root is recursive, which on Linux walks the whole
-  tree (a `target/` or `node_modules` included) and can meet the inotify
-  limit; a failure is said in the server's log and the watch ends.
+  runs. A directory the watcher cannot watch (the inotify limit, a
+  permission) is said in the servers' logs, and the rest is still watched.
+  (Measured on DevHub's checkout with its `node_modules`: Node's recursive
+  watch held the event loop 4.5 s and took 25 561 inotify watches; the
+  root watcher, 147 watches and no stall over 13 ms.)
 
 **As built (LS14).** A `ui` part's servers, in the UI host on this Mac:
 
@@ -1181,11 +1564,11 @@ the `XM:` tests, with fake providers from `page/probeFeatures.ts`):
 | IME | With the widget open, a composition leaves it open and unfiltered (after `fo`, composing `o` still lists `fob`), the commit refilters it (`fob` gone), and the engine hears the commit once |
 | N cursors | VS Code's rule. At a cursor whose text before it is the primary's prefix, the item replaces the prefix. Elsewhere the whole item is inserted (`fo`, `ba`, `fo` with `foo` accepted give `foo`, `bafoo`, `foo`) |
 | Undo stops | An accepted item alone is one `u`. Inside an insert the stops are Monaco's typing stops (editor.md "Undo"), so an item followed by typing is two `u`, as `x<CR>y` is, either way. But `acceptSelectedSuggestion` pushes a stop of its own before the item: `o` typed, then an item, is two `u` by the command and one when the item is inserted without the command's stops (`_insertSuggestion` with `NoBeforeUndoStop \| NoAfterUndoStop`, the probe's `acceptWithoutUndoStops`) |
-| `.` | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text) |
+| `.` | The insert log has no accepted text. After `A`, an accepted `foo`, `<Esc>`, `j.` adds nothing. Logging it is LS10's (and CP1's for ghost text; both done) |
 | The mouse | A click on a row accepts that item in Monaco, outside the engine (one outside change). The pointer is the arrow (`editor.css` already overrides Monaco's hand) |
 | The theme | Monaco's defaults (`vs` / `vs-dark`) without DevHub's colours. `monacoTheme.ts` now gives `editorSuggestWidget.*`, `editorWidget.*` and `list.hoverBackground` the command-line menu's colours (`.devhub-editor-suggest`, `--devhub-editor-widget`: the ground with 6% of the ink, the accent at 28% for the selected row), and `editorError` / `editorWarning.foreground` the roles. The widget, the squiggles and the selected row are drawn in them, light and dark. The numbers are written twice, in `monacoTheme.ts` and `editor.css` |
 | The look (decision 9) | VS Code's own widget: kind icons (codicons, under the page's CSP), the typed part highlighted, the focused row's detail at its right. Monaco sets the editor's monospace on each row's label inline and sizes the widget by it. Decision 9 wants the UI font there (the labels are not the buffer's text), as E7's menu has: one rule (`.suggest-widget .monaco-list-row > .contents > .main`, `font-family` with `!important`) puts the labels in it, and a long label is not clipped, light or dark. The widget, being sized for monospace, is wider than its labels need |
-| Ghost text | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly` |
+| Ghost text | Shown by `editor.action.inlineSuggest.trigger` and accepted by `editor.action.inlineSuggest.commit`. Drawn as VS Code draws it, in the item's own token colours, italic, at 0.7 opacity (`syntaxHighlightingEnabled`). Only while editable: Monaco drops the inline model while the editor is `readOnly`. Two ghost text changes within 50 ms leave a `CancellationError` unhandled (its accessibility signal), which the page drops ("As built (CP1)") |
 | Semantic tokens | A full-document provider's token takes the theme's rule for its type (`type` drew `greet` in the `type` rule's colour). The legend's types are matched to the Monarch token rules (LS12) |
 | Markers | Drawn in the roles' error and warning colours, in normal mode as in insert mode. `editorInfo` and `editorHint` have roles since LS2 |
 
@@ -1419,19 +1802,38 @@ Monaco's hover feature is never loaded.
   joins a token's modifiers to its type in bit order and the theme's rules
   match as a dotted prefix). The host asks each server in its own legend
   (the client's `textDocument.semanticTokens` capabilities say ours; `full`
-  only, `relative`, no overlap, no multiline) and **re-encodes** the answer
-  (`semanticTokensOf`, `legendOf`: the server's legend from `initialize` or
-  a registration): a type DevHub's legend lacks drops the token (the next
-  one's deltas absorb it), a modifier it lacks is left off. A server with
-  `range` only is not a provider (`featuresOf`). A server's
+  with `delta`, and `range`; `relative`, no overlap, no multiline) and
+  **re-encodes** the answer (`semanticTokensOf`, `semanticProviderOf`: the
+  server's legend and what it offers, from `initialize` or a registration):
+  a type DevHub's legend lacks drops the token (the next one's deltas absorb
+  it), a modifier it lacks is left off. The whole document and the range
+  are features of their own (`semanticTokens`, `semanticTokensRange`), each
+  provided as the server offers it (`featuresOf`). A server's
   `workspace/semanticTokens/refresh` is still answered and ignored: Monaco
   asks again after each edit.
 - **The request** is `semanticTokens` in `Requests`/`LSP_FEATURE_METHODS`
-  (`textDocument/semanticTokens/full`, `at` empty, answer `{ data }`;
-  `Feature` lost its bare `"semanticTokens"`); `hosts.ts` asks the first
-  server that provides it.
+  (`textDocument/semanticTokens/full`, `at` the `previousResultId` the page
+  holds, answer `{ resultId, data }` or `{ resultId, edits }`), and
+  `semanticTokensRange` (`textDocument/semanticTokens/range`, `at` a range,
+  answer `{ data }`); `hosts.ts` asks the first server that provides it.
+- **Compact (`extensionHost/lsp/semanticTokens.ts`).** Re-encoding moves
+  indices, so a server's delta edits are not the page's. Each server keeps,
+  per document, what it gave last (its `resultId`, its data) and what the
+  page was sent (DevHub's `resultId`, unique in the process, and the
+  re-encoded data). A server offering `full: { delta: true }` is asked
+  `full/delta` from its last id and its edits are applied (a delta it
+  refuses is asked again in full, once, and logged); the page, when it names
+  the id the store last sent, is sent one edit between the common prefix and
+  suffix (`diffTokens`), else the data whole. A closed document, or a server
+  that stopped, drops what was kept. A 3,000-line file of 9,000 tokens is
+  93,025 bytes of JSON whole and 77 bytes for a token inserted
+  (`semanticTokens.test.ts`), for any server, with delta or without.
 - **The page.** `registerSemanticTokens` registers the one
-  `DocumentSemanticTokensProvider` for `"*"`; it asks the buffer's
+  `DocumentSemanticTokensProvider` for `"*"` (naming Monaco's
+  `lastResultId`, and handing Monaco the edits, which it applies to what it
+  holds) and the one `DocumentRangeSemanticTokensProvider`, which Monaco
+  asks for the viewport only while a model's tokens are not complete (a file
+  just opened); it asks the buffer's
   `LanguageFeatures` for the model a window shows, and answers none (the
   Monarch colours stay) where no server provides it or where Monaco made the
   model in its large-file mode (`isLargeModel`, in `controller.ts`, which
@@ -1599,6 +2001,17 @@ Notes on the manifest:
     every Workspace: such a server is not run, and said), and `${node}`
     the place's Node (`nodeProgram()`; on this Mac DevHub's Electron as
     Node, its `ELECTRON_RUN_AS_NODE` given to that server alone; LS14);
+  - a server's `initializationOptions` and `settings` (CP2; objects,
+    default `{}`) are what a settings-file server's `init_options` and
+    `settings` are: the `initialize` request's options when not empty, and
+    `workspace/configuration`'s and the first
+    `workspace/didChangeConfiguration`'s settings. In their strings
+    `${devhub.version}` (DevHub's version, `app.getVersion()`) and
+    `${extension.version}` (the manifest's) are filled, in main
+    (`servers.ts`, `filled`); any other `${…}` is refused at install. A
+    part's `middleware` `send` hook on `workspace/didChangeConfiguration`
+    sees the settings and may answer its own (Copilot's turn its settings
+    into the server's sections);
   - a secret slot names a part that declares `secrets`, and `secrets` needs
     a slot; `settings` are `{ type: string|integer|number|boolean,
     default, description }`;
@@ -1606,6 +2019,9 @@ Notes on the manifest:
     `language:<id>` the parts whose servers take it (else every part),
     `startup` every part (`partsForEvent`); `page` and `command` need
     their manifest entries.
+- **`files` and `when`**: file kinds, and when a page or a palette entry
+  is shown. Every page and entry without `when` is shown everywhere, as
+  before ([As built (file kinds and `when`)](#as-built-file-kinds-and-when)).
 - **One API version.** DevHub supports exactly one `apiVersion`, and
   another is refused at install: `"<name>" needs DevHub's extension API N;
   this DevHub has M`. There are no shims.
@@ -1655,15 +2071,32 @@ settings window.
   is their GitHub sign-in, as `shell/github.ts` uses it, so it works for
   private repositories with no token of DevHub's. The asset is unpacked
   into `<userData>/extensions/<owner>/<repo>/<tag>-<sha256>/`.
+- **Only immutable releases** ([decision](#the-masters-decisions) 19).
+  Before downloading, the release must be one GitHub reports as immutable
+  (`immutable: true` on `gh api repos/<repo>/releases/tags/<tag>`): once
+  published, its tag cannot move and its assets cannot change, and GitHub
+  signs a release attestation (Sigstore) naming each asset's sha256. Any
+  other release is refused, saying so. After downloading, `gh release
+  verify-asset <tag> <file> -R <repo> --format json` checks the asset
+  against that attestation, and DevHub reads the attested statement: a
+  release attestation of this repository and this tag, naming
+  `devhub-extension.tgz` with the downloaded bytes' sha256. A failure is a
+  refusal naming the repository, the tag and what failed (gh's own words
+  when gh refused). `gh release verify` is not run as well: `verify-asset`
+  already verifies the release's attestation. There is no setting that
+  skips this.
 - **The lock.** `<userData>/extensions/lock.json` records each install:
   the repository, tag, sha256, the capabilities approved, and when. An asset
   whose bytes differ for the same tag is refused, because the tag was
   moved. `devhub --tell extensions forget <repo>` lets the person accept
-  it again.
+  it again. It stays as a second check beside the attestation: it also
+  holds what an earlier install saw.
 - **Updates.** Nothing updates by itself. Main lists each repository's
   releases (`gh api`) daily and when the settings window opens, and shows
   "v1.3.0 available" there. Updating is editing `version`, or the window's
-  Update button writing it ([decision](#the-masters-decisions) 5).
+  Update button writing it ([decision](#the-masters-decisions) 5). A
+  newer release that is not immutable is still offered: Update then
+  refuses it with its reason, rather than the window saying nothing.
 - **Delivery.** A part's file is delivered to its place, the machine or
   the container, at `~/.devhub-server/extensions/<sha256>/`, once per
   place per sha256 (`toolDelivery.ts`'s way).
@@ -1675,17 +2108,36 @@ settings window.
 
 **As built (XT2)**, `src/main/extensions/`:
 
-- `install.ts`: `installExtension(env, repository, tag)` runs `gh release
+- `install.ts`: `installExtension(env, repository, tag)` first asks `gh api
+  repos/<repo>/releases/tags/<tag>` and refuses (`kind: "mutable"`) a
+  release whose `immutable` is not `true`, an absent field included, before
+  any download. It then runs `gh release
   download <tag> -R <repo> -p devhub-extension.tgz --dir <scratch>` (a tag
   that is not `[A-Za-z0-9][A-Za-z0-9._+-]*` is refused: it is an argument to
-  `gh`), hashes the asset, checks the lock, validates it (`validateAsset`: the
+  `gh`) and `gh release verify-asset <tag> <file> -R <repo> --format json`;
+  a failure of it, or an attested statement that is not a release
+  attestation (`predicateType` `https://in-toto.io/attestation/release/…`)
+  whose `predicate.repository` (case aside) and `predicate.tag` are these
+  and whose `subject` has `devhub-extension.tgz` with the downloaded sha256,
+  is `kind: "unverified"`; a `gh` with no `verify-asset` is told to update
+  (`kind: "gh"`). Then it hashes the asset, checks the lock, validates it (`validateAsset`: the
   manifest through `parseManifest`, so another `apiVersion` is refused there;
   every part's `main` in the asset; the manifest's `version` equal to the tag
   without its `v`; one `links` holder), unpacks it to
   `<userData>/extensions/<owner>/<repo>/<tag>-<sha256>/` through a staging
   directory, keeps the asset beside it as `<tag>-<sha256>.tgz` (that is what is
   delivered) and records the lock. `RunGh` is injected (`runGhProgram` runs the
-  person's `gh`); failures are `InstallRefused` with a `kind`.
+  person's `gh`); failures are `InstallRefused` with a `kind`. Only
+  installing checks the release: an extension already installed and locked
+  is loaded from its directory at start without asking GitHub again, so a
+  lock made before immutability keeps working until its `version` changes.
+  There is no install without `gh` (`installBytes`, which had no caller,
+  is removed). Tests (`extensions.test.ts`, a fake `gh` answering the
+  REST release, the download and `verify-asset`'s JSON): immutable and
+  verified installs; not immutable, or no `immutable`, is refused with no
+  download; gh's refusal, a different digest, name, tag or repository in
+  the attestation, and a `gh` without `verify-asset` are refused, with
+  nothing locked or unpacked.
 - `tgz.ts`: the unpack, in Node. Files and directories only; `..`, absolute
   paths, backslashes, links, devices, pax headers, duplicates and a file inside
   a file refuse the whole archive before anything is written.
@@ -1700,7 +2152,7 @@ settings window.
 - `checks.ts`: what XT1 left. `checkSettings` (declared key, declared type;
   `integer` is whole), `checkSecretSlots`, `checkExtensionConfig` (those and
   `checkHostGrants`), and `linksConflict`: one `links` holder per DevHub,
-  counted across every enabled extension **including bundled ones** (Review
+  counted across every enabled extension (Review
   holds it). A conflict refuses the install; the config checks are diagnostics
   for the settings window.
 - `deliver.ts`: `deliverExtension(place, sha256, tgz)` over `home` and `exec`
@@ -1708,38 +2160,22 @@ settings window.
   `~/.devhub-server/extensions/<sha256>/`, once per place per sha256, concurrent
   calls shared, idempotent by `manifest.json`, staging and rename; the bytes
   must be the digest. This Mac's parts run from the unpacked directory itself.
-- `bundled.ts`: `loadBundledExtensions(<app>/out/extensions, <userData>/extensions)`
-  reads `out/extensions/manifest.json`, checks each asset against the digest the
-  build pinned (a wrong one throws), validates it as an install does, and unpacks
-  it to `<userData>/extensions/bundled/<sha256>/` (the app bundle is read-only).
-  It is loaded with no `gh` and no lock entry; XT3 grants its capabilities
-  without a question and lists them in the palette's info row. It is delivered by the same
-  `deliverExtension`.
 - `updates.ts`: `checkUpdate` (`gh api repos/<repo>/releases`: the newest
   published release carrying the asset) and `UpdateChecker` (daily per
   repository, forced when the settings window opens; a failure is not cached).
-- `apps/desktop/extensions/bundled.json` (`{ "extensions": [{ repository, tag,
-  sha256 }] }`) is **empty until Review's first release exists**: the pin is
-  added with the release, in the same commit that bumps DevHub for it.
-  `scripts/build-extensions.mjs` (`build:extensions`, part of `build`, `test`
-  and `scripts/test-local.sh`'s vitest and pty stages) fetches each pin with
-  `gh`, checks its sha256, caches it, and writes `out/extensions/<sha256>.tgz`
-  and `manifest.json`; an empty list makes no `gh` call. `--review <dir>` takes
-  `<dir>/devhub-extension.tgz` in place of Review's pin and marks the manifest
-  `localReview`; `package-nightly.py` and `smoke_packaged_app.py` refuse such an
-  output and check every asset against its manifest.
+- **Nothing is bundled** (decision 18): the app carries no extension and the
+  build fetches none; the install above is the only path.
 
 - **The settings window** (Settings ▸ Editor ▸ Extensions,
   `src/settings/ExtensionsGroup.tsx`, `ipc/extensions.ts`,
-  `main/extensions/service.ts`): each bundled extension ("always on") and each
-  configured one with its state (installed, not installed, damaged), the
+  `main/extensions/service.ts`): each configured extension with its state (installed, not installed, damaged), the
   manifest's problems with the person's `settings`, `secrets` and `hosts`, and
   "v1.3.0 available" (asked when the window opens, else daily). **Update**
   installs the new tag (fetch, lock, unpack) and only then writes `version` into
   the draft, which Save writes like any setting; **Install** does the same for
   the configured tag. A refusal (a moved tag, another API version, a second
-  `links` holder) is shown as its own sentence. The service reads its lock and
-  the bundled list lazily, so a broken one is said in the window, not at startup.
+  `links` holder) is shown as its own sentence. The service reads its lock
+  lazily, so a broken one is said in the window, not at startup.
   What installs a configured extension at DevHub's start, and what reads
   `enabled`, is XT3's.
 
@@ -1800,7 +2236,8 @@ interface ExtensionContext {
                  pick<T>(items: readonly { label: string; description?: string; value: T }[]): Promise<T | undefined>;   // ui.ask
                  active(): Promise<ActiveEditor | undefined>;                                // ui.read, and the rest of this block
                  onDidChangeActive(fn: (a: ActiveEditor | undefined) => void): Disposable;
-                 theme(): Promise<{ kind: "light" | "dark"; roles: Readonly<Record<Role, string>> }>;
+                 theme(): Promise<{ kind: "light" | "dark"; roles: Readonly<Record<Role, string>>;
+                                    font: { family: string; size: number } }>;
                  onDidChangeTheme(fn: () => void): Disposable };
   readonly clipboard: { write(text: string): Promise<void>; read(): Promise<string> };      // clipboard.write, clipboard.read
   readonly browser: { open(url: string): Promise<void> };                                  // browser.open: http and https only
@@ -2382,6 +2819,8 @@ how each is granted:
 | `clipboard.write` | write the Mac's clipboard | at approval | at approval |
 | `browser.open` | open an `http`/`https` URL on the Mac | at approval | at approval |
 | `links` | take file links followed beside the Workspace's Agents (`links.handleFile`) | at approval | at approval |
+| `settings.read` | `workspace.settings.get`, `onDidChange`: the settings tree, `editor-settings.toml` under its Workspace's `.vscode/settings.json` under `.devhub/settings.toml` (decisions 23, 24) | at approval | at approval |
+| `settings.write` | `workspace.settings.set`: write its Workspace's `.devhub/settings.toml` | at approval | at approval |
 | `workspaces` | list and reach other Workspaces | at approval | per-host grant |
 | `workspaces.attach` | `attachContainer` on its Workspace | at approval | per-host grant |
 | `agents.send` | queue text for the Workspace's Agent as the master's words | at approval | per-host grant |
@@ -2434,9 +2873,13 @@ failed), and the time taken.
 
 - **The messages** (`src/ipc/extensionBroker.ts`; `RpcMethods` and
   `RpcNotifications` extend its `BrokerMethods`/`BrokerNotifications`;
-  `EXTENSION_HOST_PROTOCOL` is 2; 3 since decision 14). Main → the UI host: `broker/configure`
+  `EXTENSION_HOST_PROTOCOL` is 2; 3 since decision 14; 4 since CP2's
+  `languages.setStatus`; 5 since file kinds, `host/files`; 6 since
+  decision 23's Workspace settings and `lsp/part/launch`; 7 since
+  decision 24's layers: a server's `settings` under the tree, the tree
+  with `editor-settings.toml` under it). Main → the UI host: `broker/configure`
   (`BrokerConfig`: each extension that may run, its manifest, tag,
-  `bundled`, `approved` by role or `null`, `grants`, this Mac's
+  `approved` by role or `null`, `grants`, this Mac's
   `directory`, `settings` over the defaults). The UI host → main:
   `ext/approve`, `ext/deliver` (the directory, the folder and the
   Workspace's facts in the part's place), `part/runUi`. The broker → a
@@ -2516,8 +2959,8 @@ failed), and the time taken.
   `main/extensionHosts/hosts.ts`). `ExtensionApproval`: the quick pick
   question (`approvalQuestion`), `effectiveCapabilities` recorded by
   `recordApproval`, `approvedFor` (`null` when the version asks for more).
-  `RunningExtensions`: the configuration (bundled ones with every
-  capability and no question; enabled ones installed at their tag),
+  `RunningExtensions`: the configuration (enabled ones installed at their tag,
+  with what the lock approved),
   `deliver` (this Mac: the unpacked directory; elsewhere
   `deliverExtension`), `installConfigured` at DevHub's start.
   `ExtensionHostsPorts.extensions` (`HostsExtensions`) answers the UI
@@ -3135,8 +3578,16 @@ UI services and UI state.
 - **`ui.theme()`**: `kind` of the published theme and `roles`
   (`model/themes/extensionRoles.ts`): `error`, `warning`, `info`, `hint`,
   `accent` from the Editor's diagnostic and focus colours, `added` the
-  string green, `removed` = `error`, `changed` = `warning`.
-- **`ui.onDidChangeTheme`** is main's theme sink (`broker/themeChanged`).
+  string green, `removed` = `error`, `changed` = `warning`; and `font`,
+  the Editor's (`family`, `size`: `[appearance] terminal_font_family` and
+  `terminal_font_size`, from `appController`'s `editorFont`, the one place
+  the Editor host's font port and this answer read it), so a page that
+  draws code in a `frame` wears the same font as a `codeView`. No ligature
+  setting exists, so none is answered.
+- **`ui.onDidChangeTheme`** is told by `appController`'s
+  `publishEditorLook`, the one publisher of the Editor's look: main's theme
+  sink and an appearance change (a new font) both call it, with the Editor
+  pages' `editorThemeChanged` (`broker/themeChanged`).
   **Left:** no Electron check of a real `ui` part calling these (the
   broker's and main's tests use fakes); the palette's notice has no
   history entry beyond the quiet notice's own.
@@ -3146,7 +3597,7 @@ UI services and UI state.
 Secrets, settings and storage for parts.
 
 - **Secrets.** `BrokerExtension.secrets` is the person's `secrets = { slot =
-  "name" }` (names only; bundled extensions have none). The broker
+  "name" }` (names only). The broker
   (`broker/services.ts`) checks, before anything leaves it, that the slot is
   declared in the manifest, belongs to the calling part's role and is
   mapped, and otherwise refuses with the line to write (`secrets = { token =
@@ -3294,6 +3745,99 @@ Workspace's Editor page over its port (`editor/*` in
   Not checked in Electron here: the decorations' drawing and a following
   window.
 
+#### As built (file kinds and `when`)
+
+An extension's page and palette entries are shown only in a Workspace that
+warrants them: a Swagger viewer's tab only where there is an OpenAPI file.
+What is shown is a function of the files now, recomputed as they change, not
+a check at start.
+
+- **Prior art.** VS Code's `workspaceContains:` decides by a glob without
+  running the extension (taken), but once, at start, and is never undone
+  (not taken: a file deleted later leaves the view). Its `when` clauses name
+  a contribution's condition (taken, as `when`), but as a string expression
+  over context keys that extensions set (`setContext`): a second grammar,
+  and state with no owner (not taken). A predicate the extension computes
+  would start a part (~49 MB) in every Workspace to decide it is not needed,
+  each walking and watching the tree itself, and a crash would hide its page.
+- **The manifest** (`ipc/extensionManifest.ts`). `files` names file kinds:
+  `"openapi": { "glob": ["**/*.yaml", "**/*.json"], "keys": ["openapi",
+  "swagger"] }`. The globs use the LSP grammar (`globRegex`), relative to
+  the Workspace's folder. `keys` is optional: one of them must be a
+  top-level key of the file. `page.when` and `command.palette[].when` are
+  `{ "workspaceHas": "<kind>" }`, which holds while the Workspace has a file
+  of that kind. A kind not declared is refused at install. `when` is an
+  object so that more predicates can be added as keys. `apiVersion` stays 1;
+  a DevHub without this refuses `files` as an unknown key.
+- **The key test** (`extensionHost/files/keys.ts`). It takes no regular
+  expression from a manifest, because it runs in DevHub's host on every
+  machine. A file is tested only when a glob matches it, only when it is at
+  most 4 MiB, and only in its first 8 KiB. JSON (a head starting with `{`):
+  the keys at depth 1, by a small tokenizer; a key past the head is not
+  seen. YAML: a line starting at column 0 with the key, bare or quoted, and
+  `:`.
+- **The tracker** (`extensionHost/files/tracker.ts`, `FileKindTracker`), in
+  the machine host (where the files are; up while the Workspace is open,
+  decision 16). It runs no extension code. It subscribes to `watchRoot` for the
+  Workspace's folder: the root watcher LSP servers share in that process. It
+  shares one only with a server rooted at the folder itself (a server's root
+  is where its `root_markers` are, and a toolchain host in a container is
+  another process). Otherwise it is a watcher of its own, which on Linux is one
+  inotify watch per directory not left out. That is made only while an
+  enabled extension declares a kind. It then walks the folder once, asynchronously, pruning
+  `EXCLUDED`, so a file under `dist`, `build`, `node_modules` and the like is
+  not seen. Changes seen during a walk are applied after it. A change is
+  `stat`ed: a file is tested again; a path gone drops every path under it; a
+  created directory is walked here, in both watcher modes (macOS's native
+  watch says a directory moved in as one event). `RootSubscriber` gained
+  `overflowed()`: a batch that dropped changes past `MAX_PENDING` makes the
+  tracker walk again. A walk past 200 000 entries, a directory that cannot be
+  read, and a file that cannot be tested are said in the host's log.
+- **The wire** (`ipc/extensionFiles.ts`; `EXTENSION_HOST_PROTOCOL` 5).
+  `HostConfiguration.files` gives a machine host the enabled extensions'
+  kinds (`fileKindsWire`). `host/files/configure` gives them again when
+  the extensions change (`ExtensionHosts.reconfigure`). `host/files`, from
+  the host to main, is the whole state after the first walk and after each
+  batch that moved it: per kind, the count and up to 1 000 paths. It is level,
+  not deltas, so one late message is made good by the next.
+- **Main** (`ExtensionHostsPorts.files`, `AppController.workspaceFiles`). It
+  keeps each Workspace's last report (`factsOf`), dropped when the Workspace
+  closes. A host that disconnects keeps its last report, so a dropped SSH link
+  does not hide the page being read. `whenHolds` decides:
+  - The right area's tabs are per Workspace (`BrowserHostPorts.sidePages(workspaceId)`),
+    published again when its facts move. The area opens only the pages it
+    shows, so a hidden page does not activate its `ui` part from there. A
+    stored `side_tab` naming a hidden page draws ターミナル and is kept, so
+    the page is in front again when it comes back. A hidden page is not "a
+    tab whose extension is gone".
+  - The palette's `Page:` rows and an extension's entries are listed only
+    where their `when` holds for the Workspace in view.
+  - `show_page:<repo>` on a hidden page says why, as an error.
+  - The stored tab is mapped in the right area's wire only
+    (`BrowserHostPorts.sideTab`). The model still holds `page:X`, so the
+    ターミナル chord's toggle and the terminal's "open" fact
+    (`model.sideTab(…) === "terminal"`) read the stored tab while ターミナル
+    is drawn in its place (Left).
+  - **Unknown is hidden.** Before a Workspace's first report, its `when`s do
+    not hold, so the person sees nothing rather than a tab that comes and
+    goes.
+- **Per file.** Whether an action applies to the active file is the part's
+  decision (`ui.active`, `ui.onDidChangeActive`): main, which builds the
+  palette, does not know the Editor's active file.
+- **Tests.** `files/keys.test.ts`; `files/tracker.test.ts` (real
+  directories, a watcher the test drives: the walk and pruning, a file
+  created, changed and deleted, a directory moved as one event, overflow,
+  changes during a walk, the size bound, the ceiling, configuring again);
+  `extensionManifest.test.ts` ("file kinds and when"); `extensionFiles.test.ts`;
+  `hosts.test.ts` ("file kinds").
+- **Left.** `files:<kind>` as an activation event (VS Code's
+  `workspaceContains`, level-triggered) and `workspace.files(kind)` for parts
+  (the tracker already has the paths) are additive when an extension needs
+  them. An Electron check of a tab coming and going with a file. An `editor`
+  page's `when` is checked by `show_page` and the palette; the Editor's own
+  page list is not filtered. The Settings window does not show a kind's
+  state.
+
 #### Secrets
 
 `secrets.get(slot)` works only for a declared slot, only in the part the
@@ -3352,10 +3896,10 @@ feature, and the XT tasks it needs come first ([`editor-tasks.md`](editor-tasks.
 **`statiolake/review-relay`**, so that the code that can share its core
 logic does. That repository becomes Review Relay's one home: one core and
 its front-ends, released from one tag, the shape of Pahcer UI's
-([Re-made extensions](#re-made-extensions)). It is **still bundled** with
-DevHub, at a pinned release (below), so the review works out of the box
-on every Mac with no fetch, approval or update, as the earlier
-recommendation (`extensions/review/` in this repository) wanted.
+([Re-made extensions](#re-made-extensions)). It is **not bundled** with
+DevHub ([decision](#the-masters-decisions) 18): the person's settings name
+`statiolake/review-relay` at a release, and it is installed, asked about
+and updated like every extension.
 
 **What the master's repositories hold today** (read on 2026-11-30):
 
@@ -3440,25 +3984,19 @@ everything: the core's binaries, the viewer, the VSIX, and
 the core prebuilt for darwin and linux on amd64 and arm64, so a host
 needs no Go). `devhub/` takes `@devhub/api` from this repository at a
 DevHub tag ([decision](#the-masters-decisions) 6), and its `apiVersion`
-is the one DevHub supports. DevHub pins it: `extensions/bundled.json`
-names the repository, the tag and the asset's sha256, DevHub's build
-fetches that asset and checks the digest (as the tools release is
-fetched; nothing downloads while DevHub runs), ships it in the app and
-delivers it to hosts by digest, and it is loaded without `gh` or the
-person's lock, its capabilities listed in `:ext info` and granted without
-a question (the pin is DevHub's commit's). It still goes through the
-manifest, the broker and the call log, and a purity test in
+is the one DevHub supports. The person's settings name it (`[extensions."statiolake/review-relay"]`,
+`version` the release's tag); DevHub downloads that release's asset with
+their `gh`, locks the sha256, asks the capabilities question once per
+version and lists them in `:ext info`, as for any extension. It goes
+through the manifest, the broker and the call log, and a purity test in
 `devhub/` holds it to `@devhub/api` (no `electron`, nothing of DevHub's
 `main/` or `model/`). Lockstep, the cost of the move: one API version and
 no shims, so a DevHub change to an API the extension uses lands with a
-review-relay release built against it and the pin bumped in the same
-DevHub commit; DevHub's suite loads the pinned release against the API
-of that commit and fails on an `apiVersion` that is not its own. For work
-across both repositories, DevHub's build takes a local `devhub/` build in
-place of the pinned asset when told to (`scripts/build-extensions.mjs
---review <dir>`), never by default.
+review-relay release built against it, and the person moves `version`
+(the settings window's Update) when they take it; an `apiVersion` that is
+not DevHub's is refused at install.
 
-**The in-tree tab goes** once the pinned extension does everything
+**The in-tree tab goes** once the extension does everything
 `review.md` says (RV4): `shell/side/ReviewTab.tsx`, `main/review/*`, what
 is left of `model/review.ts` and the side pieces are removed, there is no
 coexistence, and `<userData>/review.json` is converted once.
@@ -3472,7 +4010,7 @@ These are the first XT tasks, in `editor-tasks.md`'s order:
 | the manifest, `@devhub/api`'s types, capabilities | XT1 |
 | `std/exec`, `std/watch`, `std/log` | XS1 |
 | `std/pages` (the file list as tree or paths) | XS2 |
-| bundled loading (a pinned release named in `extensions/bundled.json`, delivered by digest) | XT2 |
+| install (a release named in settings, locked by sha256, delivered by digest) | XT2 |
 | parts, the broker, the call log | XT3 |
 | the UI part runner (its `ui` part) | XT4 |
 | Review's palette entry | XT5 |
@@ -3562,7 +4100,8 @@ to view, `X` clear the marks, `r` read again. The rest:
 - **Review → Editor.** `e` (エディタで開く) in the file opens it in the
   Workspace's Editor at the cursor's line (the new side's number; on a
   deleted line, the next line that exists), and `e` on a file row at the
-  first change. Both show the エディタ tab beside the same Agent
+  first change. Both show the エディタ tab where the review is (beside the
+  same Agent, or in the Workspace's own view)
   (`editor.open(file, { at, reveal: true })`).
 - **Editor → Review.** The palette's "Review: Open Current File", and `Cmd+Q Cmd+R` pressed in the Editor, show the review of
   the current buffer's file at the cursor's line (`ui.active()`). The
@@ -3641,7 +4180,8 @@ MIT).
 - **The server.** The release vendors the pinned npm package's `dist/`
   under `server/` ("it is necessary to retain the entire `dist` directory
   contents"), run as `dist/language-server.js --stdio` on Electron as Node
-  (`nodeProgram()` on this Mac; the README needs Node ≥ 20.8). Nothing
+  (`nodeProgram()` on this Mac; the README says Node ≥ 20.8, but 1.576.0's
+  `language-server.js` refuses below 22.13; Electron 43 has 24.21). Nothing
   downloads while DevHub runs. Its `languages` are `["*"]`. It feeds
   `inlineCompletion` to `LanguageFeatures`, merged by the page with the
   other hosts' providers.
@@ -3655,8 +4195,13 @@ MIT).
   suggests the server may read files under them. For an SSH Workspace that
   folder does not exist on the Mac. They are sent as the Workspace's
   folder URI; whether the server reads the folder, and that an absent
-  folder costs only quality and raises no error, is CP2's check, recorded
-  here when it is done.
+  folder costs only quality and raises no error, is CP2's check.
+  **Checked (CP2, 1.576.0, signed out):** an `initialize` naming a folder
+  that does not exist raises no error, in its answer, its log or a
+  message; the server goes on to its status as with a real folder. Whether
+  it reads files under a folder that exists could not be seen signed out
+  (it asks for no completion), so it is taken as the README says: quality
+  only.
 - **Initialize.** `initializationOptions.editorInfo` and
   `editorPluginInfo` name DevHub and the extension honestly, never VS
   Code or copilot.vim.
@@ -3691,12 +4236,130 @@ MIT).
     rule). `<Esc>`, a move or a mode change sends `$/cancelRequest`
     ("strongly encouraged to eagerly cancel").
   - Next Edit Suggestions and panel completions are not in phase 2.
+
+**As built (CP1).** Ghost text in DevHub (`insert/inline.ts`,
+`page/inline.ts`, `inlineInternals` in `monaco/load.ts`):
+
+- **The port changed** (`core/languageFeatures.ts`):
+  `InlineSuggestions.accept(part)` answers the `AcceptedItem` it typed (as
+  `CompletionMenu.accept` does), or `undefined`. `inlineCompletion` is a
+  request feature now (`Requests.inlineCompletion`, at `{ pos, invoked,
+  tabSize, insertSpaces }`, answering `InlineCompletions { items:
+  InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
+  `source` (the item as the server sent it) and `server`, set by the
+  page's hosts). `HookContext` gained `inline` (as shown, even while keys
+  are fed).
+- **The core** (`insert/inline.ts`): a character or IME commit a person
+  typed in insert mode, with one cursor and a server providing
+  `inlineCompletion`, calls `request()`; a macro, `:normal` and `.` ask
+  nothing. `<Tab>` (`insert/basic.ts`) accepts all of it, `<D-Right>` a
+  word; `<M-]>` `<D-]>` and `<M-[>` `<D-[>` cycle (asking when none is
+  shown; without a server, `E: no language server for rust provides
+  inline completion`); `<C-]>` dismisses. Accepting a line is on the port,
+  on no key. A move (an input that moved the primary cursor without
+  typing), a second cursor and leaving insert mode dismiss it (a buffer
+  state `inline.at` remembers where it was asked). Accepted text is
+  logged by LS10's `acceptedLog`, so `.` types it again without asking;
+  the keys that only cycle or dismiss, and a `<D-Right>` with nothing
+  shown, are logged as nothing. With keys fed or `.` replaying the port
+  reads as hidden, so a replayed `<Tab>` is a tab; the replay's `<Esc>`
+  still dismisses what the page shows.
+- **The page** (`page/inline.ts`): `registerInline` is the page's one
+  inline completions provider for every language, asking the model's
+  buffer's `LanguageFeatures` (`hosts.ts` merges every server's items,
+  `MERGE.inlineCompletion = "inline"`) with how it was asked (Monaco's
+  explicit trigger or a cycle: `invoked`) and the model's indent options.
+  `debounceDelayMs` is `DEBOUNCE_MS` (75); Monaco's cancel is
+  `$/cancelRequest`, so a new request supersedes the last; a server's error
+  is said as `E: <server>: <message>`. `inlineSuggest.enabled` stays off:
+  Monaco asks nothing and takes no key itself. `windowInline` drives its
+  controller's model (`inlineInternals`: `trigger`, `accept`,
+  `acceptNextWord`, `acceptNextLine`, `next`, `previous`, `stop`), whose
+  accepts edit at once, inside the key's engine call; the text it typed is
+  read from the model's change at the cursor (an item's other edits are
+  not typed again by `.`). A whole accept runs the item's `command` in its
+  server (`executeCommand`).
+- **The provider's events** (`handleItemDidShow`,
+  `handlePartialAccept`) go back to the server that gave the item:
+  `PageHosts.inlineEvent(doc, server, event)` sends `lsp/inline` (`{ doc,
+  server, kind: "shown" | "partiallyAccepted", item, acceptedLength? }`)
+  to the host running it, whose LSP client tells the server's extension's
+  parts that listen (`LanguageServer.tellParts`) as the notifications
+  `LSP_INLINE_EVENTS` names: `devhub/inlineCompletion/didShow` and
+  `devhub/inlineCompletion/didPartiallyAccept`, with `{ item,
+  acceptedLength? }` (Monaco's accepted length, from the start of the
+  item's `insertText`). DevHub sends nothing to the server itself: CP2's
+  part sends Copilot's `textDocument/didShowCompletion` and
+  `didPartiallyAcceptCompletion` from them (it lists both methods in its
+  `notifications` hooks).
+- **The LSP client** (`extensionHost/lsp/convert.ts`): the capability
+  `textDocument.inlineCompletion`; the request carries
+  `textDocument.version` (`requestParams`' new `version`), `context.triggerKind`
+  (1 invoked, 2 automatic) and `formattingOptions`; the answer, a list or
+  an array, is refused when an item's text is a snippet.
+- **Monaco's unhandled cancellations** (checked in the Electron test):
+  the inline completions controller's accessibility signal
+  (`playAccessibilitySignalAndReadSuggestion`) waits `timeout(50, token)`
+  on a token the suggestion's next change cancels, in a callback whose
+  promise nobody awaits. Two ghost text changes within 50 ms (shown, then
+  accepted or replaced) reject with Monaco's `CancellationError`
+  unhandled, which VS Code's `onUnexpectedError` drops and DevHub's root
+  failure handler would say. The page drops exactly those
+  (`ignoreMonacoCancellations`, `isMonacoCancellation` in `monaco/load.ts`:
+  Monaco's `isCancellationError`), registered before the root handler;
+  every other rejection still reaches it.
+- **Left**: `debounce_ms` and `enabled_languages` are CP2's settings; the
+  page's debounce is the fixed 75 ms until CP2 needs it set.
 - **Settings and commands.** `enabled_languages` and `debounce_ms`.
   `:Copilot` toggles it for the buffer, and `:Copilot
   status|signin|signout` do what they say.
 - **The token.** The server keeps its own sign-in, the stated exception.
   The README documents neither where it keeps the token nor a way to
   supply one, so no path is named here, and DevHub never reads it.
+
+**As built (CP2).** The extension is `statiolake/copilot.devhub`'s first slice
+(its `docs/design.md`); DevHub gained three things a part asked for, none
+of them Copilot's:
+
+- **A server's options in the manifest** (`initializationOptions`,
+  `settings`, `${devhub.version}`, `${extension.version}`: the manifest
+  notes above). Copilot's: `editorInfo { name: "DevHub", version:
+  "${devhub.version}" }`, `editorPluginInfo { name: "copilot.devhub",
+  version: "${extension.version}" }`; `http.proxyStrictSSL` as the base
+  settings, the part's `send` hook adding `http.proxy` and
+  `github-enterprise.uri` from its settings, and the part sending
+  `workspace/didChangeConfiguration` again when they change.
+- **A web page a server shows** opens in the Workspace's browser
+  (`window/showDocument` in [What the client does](#what-the-client-does)):
+  Copilot's sign-in page.
+- **A part's word on its own server**: `ctx.languages.setStatus(server,
+  status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
+  "error", detail?, serving? }`; the API's `languages.setStatus`, notify,
+  `languages`; `EXTENSION_HOST_PROTOCOL` 4). The broker keeps it for the
+  part (`broker/languages.ts`) and drops it when the part ends; the host's
+  client (`LspPartHooks.status`) puts it in `LspServerInfo.status`, so the
+  Editor's language item says `copilot: You are not signed into GitHub.`
+  (its tone the item's colour, `data-tone`; the detail in its tooltip).
+  `serving: false` withholds the server's features from the page
+  (`lsp/provides` with none) while it is running: signed out, the page
+  asks no ghost text rather than say `E: copilot: Not authenticated` at
+  each key. Tested by `client.test.ts` ("a part's word on its server"),
+  `broker.test.ts` and `hosts.test.ts`.
+
+The part: `didChangeStatus` → `setStatus` (`Error` withholds), sign-in by
+`signIn` and `workspace/executeCommand` of its command (the code on the
+clipboard and on the page, the command not awaited by `:Copilot signin`,
+which would hold the Editor's keys), `signOut`, `didFocus` from
+`onDidChangeActive`, `didShowCompletion`/`didPartiallyAcceptCompletion`
+from `LSP_INLINE_EVENTS`, its page (`:Copilot`). `showMessageRequest` is
+DevHub's (`lsp/ask`). Tested against a fake server speaking the README's
+messages, and against the real one, signed out, on request.
+
+Not built: `debounce_ms` and `enabled_languages` (the page's debounce
+stays 75 ms; a part can withhold its server only as a whole, not per
+language or buffer), so `:Copilot` alone opens the page instead of
+toggling the buffer; `busy` is not shown. Before the first document opens
+the server is not running and a sign-in is refused, said.
 
 ## Re-made extensions
 
@@ -3717,7 +4380,7 @@ core) and is shared. So:
 | --- | --- | --- |
 | Docker Containers | `statiolake/docker.devhub` (new) | the DevHub extension alone, on `std/docker`; `statiolake/vscode-docker-container` read as a reference |
 | Pahcer UI | `statiolake/pahcer-ui` (renamed from `statiolake/vscode-pahcer-ui`; GitHub redirects the old name) | a pnpm workspace: `core/`, `vscode/`, `devhub/`, released from one tag as a VSIX and `devhub-extension.tgz` |
-| Review | `statiolake/review-relay` | Review Relay's one home: the Go core, the viewer, `vscode/`, `nvim/`, `devhub/`, released from one tag; bundled with DevHub at a pinned tag ([The Review extension](#the-review-extension-the-apis-proving-ground)) |
+| Review | `statiolake/review-relay` | Review Relay's one home: the Go core, the viewer, `vscode/`, `nvim/`, `devhub/`, released from one tag; named in the person's settings at a release, never bundled ([The Review extension](#the-review-extension-the-apis-proving-ground)) |
 | Copilot | `statiolake/copilot.devhub` (new) | the DevHub extension alone ([Copilot](#copilot)) |
 
 The Lua `docker-container.devhub` is replaced, not ported, and archived;
@@ -3888,9 +4551,9 @@ The design's open questions, as the master answered them:
     viewed marks with snapshots, changed since viewed — moved into it)
     and its front-ends, the viewer, VS Code, Neovim and DevHub's
     (`devhub/`: a `machine` part running the core, a `ui` part drawing
-    through `codeView`/`diffView`), released from one tag. DevHub bundles
-    it at a pinned tag and sha256; the in-tree tab is removed once it
-    replaces it. `review-relay-ui.devhub` is archived, and merging
+    through `codeView`/`diffView`), released from one tag. It is not
+    bundled (decision 18): the person's settings name it at a release; the
+    in-tree tab is removed once it replaces it. `review-relay-ui.devhub` is archived, and merging
     vscode-review-relay in is the master's act in those repositories
     ([The Review extension](#the-review-extension-the-apis-proving-ground)).
 12. **Review's keys in the file** over read-only Vim: `e`, `?` and
@@ -3932,9 +4595,11 @@ Pages as an activity bar, with no close and no default keys.
   page as `Page: <title>` (`commandPaletteRows({ pages })`); the
   Settings window's keyboard list and `--tell commands` stay the static
   registry (left).
-- **Where.** `runCommand` sends it beside the Agent on screen, as
-  レビュー's chord goes (`ChordHost.showPage(agentId, repository)`;
-  `AppController.showPage`). It shows and never hides (hiding is
+- **Where.** `runCommand` sends it to the Workspace in view, as
+  レビュー's chord goes (`ChordHost.showPage(workspaceId, repository)`;
+  `AppController.showPage`), shown where every Workspace page is
+  (`showWorkspacePage`, `routePage`): beside its Agent, or in the
+  Workspace's own view when it has none. It shows and never hides (hiding is
   `toggle_side_area`, which keeps the page and its part). A `side` page:
   its tab shown or switched to (`showSideArea`). An `editor` page: the
   エディタ tab is shown and the Editor shows the split (`openPage`):
@@ -4032,6 +4697,79 @@ Pages as an activity bar, with no close and no default keys.
     the public npm registry, versioned with `apiVersion`, by CI with npm's
     trusted publishing (OIDC: no stored token); extensions depend on that
     version instead of a git commit, and need no secret to build.
+18. **Extensions are never bundled with DevHub.** Every extension, Review
+    included, is named in the person's settings (`[extensions."owner/repo"]`
+    with `version` a GitHub Release's tag name) and downloaded from that
+    release's assets, locked by sha256: the one install path ([Packaging,
+    versions, updates](#packaging-versions-updates)). DevHub's build fetches
+    and ships no extension, there is no `extensions/bundled.json`, and no
+    extension is loaded without the person's lock or granted its
+    capabilities without the question: Review is asked about like any other.
+    This replaces the bundled-extension parts of decision 5 and XT2, and
+    the earlier plan "DevHub pins and bundles Review" (decision 11).
+19. **Extensions install only from immutable releases**, verified against
+    the release attestation. An extension's release is a GitHub immutable
+    release: its workflow creates a draft, uploads every asset, then
+    publishes it, never uploading after and never touching a release
+    already published (a fix is a new tag). DevHub refuses a release that
+    is not immutable and checks `devhub-extension.tgz` against the
+    release's attestation with `gh release verify-asset`; the sha256 lock
+    stays as a second check ([Packaging](#packaging-versions-updates)).
+    No escape setting: turning on immutability is a free repository
+    setting, and a fork made to try a change can turn it on too and cut
+    its own release, so local development does not need DevHub to install
+    a mutable one.
+20. **Language servers installable like Neovim's Mason**, from
+    mason-registry: `[editor.language_servers.<name>] package = "…"`.
+    The server's place may have no internet, so DevHub downloads the
+    package on this machine, locks each artifact by sha256, and delivers
+    it to the place by digest, once ([Language servers from
+    mason-registry](#language-servers-from-mason-registry)).
+
+21. **mason-registry follows its latest release**, not a date pinned in
+    DevHub. DevHub asks GitHub for the registry's latest release at start
+    (when the settings name a package) and periodically, keeps it, works
+    offline from the copy it has, and records which release each package
+    was installed with. The supply-chain risk of trusting the registry's
+    latest data is accepted; packages stay pinned by `version` and the
+    sha256 lock, so updating one is still an explicit version change (or
+    the settings window's Update action) ([Language servers from
+    mason-registry](#language-servers-from-mason-registry)).
+
+22. **DevHub delivers Python as it delivers Node**, for mason's `pkg:pypi`
+    packages: python-build-standalone's CPython, pinned with its sha256
+    per target (OS, architecture, C library), delivered to the server's
+    place by digest. pip runs on this machine with that Python and
+    installs the place's wheels into the package
+    (`~/.devhub-server/language-servers/<sha>/` once delivered); a native
+    build for another target is refused, saying so ([Language servers
+    from mason-registry](#language-servers-from-mason-registry)).
+
+23. **A Workspace's settings layer.** DevHub reads the Workspace's
+    `.vscode/settings.json` (JSONC) and `.devhub/settings.toml`, merged
+    with `.devhub` winning, as the Workspace's settings. Every language
+    server is answered from them (`workspace/configuration`, and the
+    section it takes as `initializationOptions`), DevHub's explicit
+    per-server `settings`/`init_options` on top (`settings` since moved
+    under, by decision 24). Extensions read and
+    write them through the API (`workspace.settings.get/set/onDidChange`,
+    capability-checked; writes go to `.devhub/settings.toml`), and may
+    resolve a declared server's command and environment before it starts
+    (`languages.resolveLaunch`), beside decision 14's middleware. DevHub
+    itself honours the simple interpreter settings (`ruff.path`,
+    `ruff.interpreter`, `python.defaultInterpreterPath`); the rest is the
+    extension's ([The Workspace's settings](#the-workspaces-settings-decision-23)).
+24. **The settings tree has a user layer, and the servers' settings live
+    only there and below.** The person's `editor-settings.toml`, beside
+    DevHub's `settings.toml`, is the lowest layer the person writes:
+    a part's own defaults (its `servers[].settings`) < `editor-settings.toml`
+    < `.vscode/settings.json` < `.devhub/settings.toml`. Keys are VS Code's:
+    a top-level dotted key and a table are the same path. A server's
+    `settings` in `[editor.language_servers.<name>]` is gone (refused,
+    pointing there): `settings.toml` says how a server is run,
+    `editor-settings.toml` what it is told. This supersedes decision 23's
+    "the server's own `settings` on top" ([The settings
+    tree](#the-settings-tree-decision-24)).
 
 #### As built (decision 14)
 
@@ -4142,6 +4880,202 @@ another part's, another extension's and the settings' servers are refused.
   `fake/ping` → `fake/pong` and `fake/ask`, hooks on `didOpen`,
   diagnostics and hover), `broker.test.ts` and `parts.real.test.ts` (the
   sample's `toolchain` part and its fake server, for real).
+
+#### The Workspace's settings (decision 23)
+
+Decision 24 ([The settings tree](#the-settings-tree-decision-24)) puts
+the person's `editor-settings.toml` under these two files, a server's own
+`settings` under all of them (no longer on top), and takes only a top-level
+key as a dotted path; read what follows with that.
+
+A Workspace has settings of its own, read from its folder on its machine:
+VS Code's `.vscode/settings.json` (JSON with comments and trailing commas)
+and DevHub's `.devhub/settings.toml`, merged into one tree with `.devhub`
+winning (`model/workspaceSettings.ts`, `main/extensionHosts/workspaceSettings.ts`).
+
+- **One tree.** A dotted key (`"python.analysis.typeCheckingMode"`), a
+  nested object, a TOML table (`[python.analysis]`) and a quoted TOML key
+  are the same path. Objects merge key by key; any other value (a list
+  too) is replaced whole by the winning file's. A language override
+  (`"[python]": { … }`) is not read: servers ask by section, not by
+  language; each is said in main's log. A file that cannot be read or
+  parsed is said in main's log and counts as empty, so the servers still
+  start.
+- **Every language server** (the settings', a part's, a package's) is
+  answered from it. `workspace/configuration` answers each `section` from
+  the Workspace's tree with the server's own `settings` on top (a
+  settings server's `settings`, a part's `servers` entry's `settings`
+  since CP2), and the
+  whole merged tree is sent as `workspace/didChangeConfiguration` after
+  `initialized` (when it is not empty) and again when DevHub changes the
+  settings (`host/workspaceSettings` → `LspClient.setWorkspaceSettings` →
+  `LanguageServer.settingsChanged`). `initializationOptions` is the
+  section the server names, `init_options_section` in
+  `[editor.language_servers.<name>]` or `initOptionsSection` in a part's
+  `servers` entry (`""` the whole tree), with its own `init_options` (a
+  part's `initializationOptions`) on top. DevHub keeps no table of which server reads settings where: there
+  are no built-in server definitions, so the person (or the extension)
+  says it, as with `rust-analyzer`, `gopls` or Ruff's `settings`.
+- **What DevHub honours itself** (`extensionHost/lsp/interpreters.ts`), of
+  the VS Code settings that name a program or an interpreter, where it is
+  simple: `ruff.path` (a server whose program is `ruff` runs the first of
+  that list that exists; none existing fails the server, naming them),
+  `ruff.interpreter` (with no `ruff.path`, the `ruff` beside that
+  interpreter when there is one, else the server's own, as the Ruff
+  extension falls back to its bundled one), and
+  `python.defaultInterpreterPath` (answered as `python.pythonPath` when
+  that is not set, which Pyright and basedpyright read). `${workspaceFolder}`
+  and a relative path are the Workspace's folder as the server's place
+  names it. The rest (`python.venvPath`, a Python extension's own
+  interpreter discovery, `ruff.importStrategy`, `mypy-type-checker.path`,
+  …) is an extension's job, through `resolveLaunch` below.
+- **Extensions read and write them** (`Workspace.settings`):
+  `get(section?)` and `onDidChange(fn)` need `settings.read`, `set(key,
+  value)` needs `settings.write`; a part reaches its own Workspace's, and
+  another's only with `workspaces`, as every Workspace member does. `set`
+  writes **only** `.devhub/settings.toml`, edited in place with
+  `tomlDocument.ts` (comments and the person's spelling kept: a key they
+  wrote as `"ruff.path"` stays that key, a new one goes into tables);
+  `undefined` removes a key (left out on the wire), and `null` is refused
+  (TOML has none).
+  `.vscode/settings.json` is never written. Main answers both
+  (`ExtensionServices`, `workspace.settings.get`/`set`), the broker
+  forwarding with the caller's Workspace.
+- **When a change is seen.** A write through the API is read back at once
+  and told to each of the Workspace's hosts (their servers: a machine host
+  runs the `machine` parts') and to the broker (`broker/workspaceSettings` → `workspace.settings.didChange`).
+  An edit of either file by hand is seen at the next read: the hosts'
+  next start, or an extension's next `get`, which tells the listeners when
+  what it read differs. There is no file watch: a remote place has none
+  (`runtime.ts`), and the Editor's own saves are not yet routed here
+  ("Left").
+- **A part controls its server's launch** (`languages.resolveLaunch(server,
+  fn)`, `languages`, the part's own declared servers only, as decision
+  14's): before **each** start of a part's server, the host asks the
+  broker (`lsp/part/launch`), which first starts the declaring part (its
+  `activate` run, as any call starts it, the approval included), so a hook
+  `activate` registers is held even for the first start, the one a
+  document of its language causes while that same document activates the
+  part; then it gives each hook in turn the launch
+  (`LspLaunchWire`: `command`, `env`, `root`, the merged `settings`) as the
+  one before left it; a hook returns `{ command?, env? }` or nothing. The
+  launch it is given is DevHub's: the declared command, or the package's
+  delivered bin, after `ruff.path` and the like. A hook that throws, or
+  returns something that is not a launch, fails the server with that
+  sentence; with no hook the launch is DevHub's. A `ui` part's server
+  serves every Workspace and is DevHub's, so the broker answers its launch
+  with none and refuses `resolveLaunch` to a `ui` part. A host whose broker port
+  is not attached yet waits for it up to 30 s, then fails the server,
+  saying so: a part's server never starts without its launch asked. A
+  Python extension's
+  `.venv/bin/ruff` when there is one, else DevHub's delivered `ruff`, is
+  one hook.
+- **A part's server may name a package**: `servers[].package` (with
+  `version`, as the settings') is installed and delivered by DevHub as a
+  settings server's is (`partServersWire` with `LanguageServerPackages`),
+  its command's first word one of the package's bins and the rest with
+  `${extension}` and `${root}` resolved; its source stays the part's, so
+  its hooks are the part's. A `ui` part's server cannot name one.
+- **Wire** (`EXTENSION_HOST_PROTOCOL` 6). `HostConfiguration.workspaceSettings` (absent for the UI host,
+  whose servers serve every Workspace); `host/workspaceSettings`;
+  `LspServerConfigWire.initOptionsSection`; `lsp/part/launch`;
+  `broker/workspaceSettings`; `API_MEMBERS`
+  `workspace.settings.get`/`set` (call), `onDidChange` (subscribe),
+  `languages.resolveLaunch` (register); `BROKER_MESSAGES`
+  `workspace.settings.didChange`, `languages.launch`; capabilities
+  `settings.read`, `settings.write`. `model/workspaceSettings.ts` is pure
+  and shared with the hosts (`purity.test.ts` allows it).
+- **Tests.** `workspaceSettings.test.ts` (JSONC: comments, trailing
+  commas, a `//` in a string, the line of an error; dotted and nested keys
+  one tree; `.devhub` winning; a language override said; writes in place
+  keeping a comment and a flat key, a new key as tables, removal, `null`
+  refused, `.vscode/settings.json` untouched, the listeners told of a
+  write and of a hand edit found at a read), `client.test.ts`
+  (`workspace/configuration` and `initializationOptions` from the
+  Workspace's settings under the server's own, a change told; the
+  `ruff.path` program run, `python.pythonPath` answered, a missing
+  `ruff.path` failing the server; a part's `resolveLaunch` starting its
+  server with another command, and failing it when the hook fails),
+  `broker.test.ts` (a launch starting the declaring part, whose hook
+  registered in `activate` answers the first time; what a hook returns
+  checked; a server no part declares refused; `get`
+  and `set` forwarded with the part's Workspace, refused without the
+  capability, `onDidChange` told for its Workspace only), `services.test.ts`,
+  `servers.test.ts` (a part's server's package), `hosts.test.ts` (the
+  broker told).
+- **Left.** The Editor's own save of either file (and an external edit)
+  told at once; the Settings window showing a Workspace's settings.
+
+#### The settings tree (decision 24)
+
+Decision 23's Workspace settings with a layer under them that is the
+person's, and the one place a server's settings are written. What follows
+supersedes decision 23 where they differ; the rest of it stands.
+
+- **The layers**, lowest first, merged as decision 23 merges (objects key
+  by key, any other value replaced whole):
+  1. a part's own defaults for its server (`servers[].settings` of its
+     manifest, `LspServerConfigWire.settings`): the extension's, below
+     everything the person writes;
+  2. `editor-settings.toml` in DevHub's settings directory, beside
+     `settings.toml` (`EDITOR_SETTINGS_FILE_NAME`; `~/.config/devhub/`,
+     the profile's directory for another profile, which is seeded with it
+     as with `settings.toml`): the person's, for every Workspace;
+  3. the Workspace's `.vscode/settings.json`;
+  4. the Workspace's `.devhub/settings.toml`.
+
+  Main reads 2–4 (`WorkspaceSettings`, `model/workspaceSettings.ts`'s
+  `workspaceSettings({ user, vscode, devhub })`) and sends them as one
+  tree; the host puts 1 under it (`LanguageServer.#settings`), so
+  `workspace/configuration`, `didChangeConfiguration`, the
+  `init_options_section` and DevHub's own `ruff.path` and the like are
+  all answered from the whole. `init_options` stays on top of the section,
+  as before.
+- **TOML, VS Code's keys.** `editor-settings.toml` is TOML like the rest
+  of DevHub's files; a key is VS Code's setting id: `"rust-analyzer.check.command"
+  = "clippy"` and `[rust-analyzer.check] command = "clippy"` are the same
+  path. Only a **top-level** key is a dotted path, as in VS Code: a key
+  inside a value is the server's own and kept whole
+  (`[deno.suggest.imports.hosts] "https://deno.land" = true`). This
+  supersedes decision 23's "every dotted key a path, at every depth", in
+  all three files; `withSetting` finds a dotted spelling at the top level
+  only, for the same reason.
+- **Out of `settings.toml`.** `[editor.language_servers.<name>] settings`
+  is refused on load (`unknown_key`, the hint naming
+  `editor-settings.toml` and its spelling), never read: one fact in one
+  place, and no shim. What says how a server is run stays there:
+  `command`, `package`, `version`, `languages`, `root_markers`,
+  `root_required`, `disable`, `init_options_section`, and
+  **`init_options`**: it is that server's, not a section of the tree (a
+  csharp-ls's `AutomaticWorkspaceInit`); where a server's options are a
+  section of the tree (rust-analyzer's), `init_options_section` names it
+  and nothing is written twice. A settings server's
+  `LspServerConfigWire.settings` is `{}`.
+- **Watched.** `editor-settings.toml` is read on this Mac and watched as
+  `settings.toml` is: its folder (and a link's target's) through
+  `watchSettingsFile` (`runningSettings.ts`), which calls
+  `WorkspaceSettings.checkUser`; an edit re-reads every Workspace already read, and
+  each whose tree changed is told as a write is (`host/workspaceSettings`
+  → `workspace/didChangeConfiguration`, `broker/workspaceSettings`). It is
+  never written by DevHub; `workspace.settings.set` still writes
+  `.devhub/settings.toml` alone, in place, and `null` is still refused.
+- **What could not be read** (any of the three files) is said in main's
+  log, as before, and now in the log of each of the Workspace's hosts as
+  it starts (`the settings: …`), where the Editor shows it; that file
+  counts as empty.
+- **Left as it was.** A `ui` part's server (in the UI host, serving every
+  Workspace) is still given no tree: its part's defaults alone, not
+  `editor-settings.toml`.
+- **Wire** (`EXTENSION_HOST_PROTOCOL` 7): no message changes shape; the
+  meaning of `LspServerConfigWire.settings` (now under the tree) and of
+  `HostConfiguration.workspaceSettings` (now with the user layer) does.
+- **Tests.** `workspaceSettings.test.ts` (the three files layered; a
+  top-level dotted key a path and a nested one not; `withSetting` below the
+  top level; `editor-settings.toml` read, its edit told, a broken one said
+  and empty, removed), `client.test.ts` (the tree over a server's own
+  defaults, a default back when the tree drops the key), `config.test.ts`
+  (`settings` refused with the hint), `servers.test.ts`,
+  `profileSeed.test.ts`.
 
 #### As built (decision 16)
 

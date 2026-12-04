@@ -20,3 +20,14 @@ declare module "monaco-editor/editor/common/languages/languageConfigurationRegis
 declare module "monaco-editor/editor/contrib/suggest/browser/suggestController.js" {
   export const SuggestController: { get(editor: unknown): unknown };
 }
+declare module "monaco-editor/base/common/errors.js" {
+  export function isCancellationError(error: unknown): boolean;
+}
+declare module "monaco-editor/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js" {
+  export const InlineCompletionsController: { get(editor: unknown): unknown };
+}
+declare module "monaco-editor/languages/definitions/hcl/hcl.js" {
+  import type * as monaco from "monaco-editor/editor/editor.api.js";
+  export const conf: monaco.languages.LanguageConfiguration;
+  export const language: monaco.languages.IMonarchLanguage;
+}

@@ -87,7 +87,7 @@
 /* At the top right of the conversation, like VS Code's find widget. */
 .conversation-find {
   position: absolute;
-  z-index: 3;
+  z-index: var(--z-chrome);
   top: calc(var(--space-3) + 2.25em);
   right: var(--space-3);
   display: flex;
@@ -165,7 +165,7 @@
 
 .conversation-find-button:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-find-scope {
@@ -372,7 +372,7 @@
    edges rather than taking room between them. */
 .conversation-sash {
   position: relative;
-  z-index: 2;
+  z-index: var(--z-raised);
   flex: none;
   outline: none;
 }
@@ -500,7 +500,7 @@
 
 .conversation-subagent-action:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-subagent-elsewhere {
@@ -642,7 +642,7 @@
 .conversation-copy:focus-visible,
 .conversation-rewind:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-copy[data-copied] {
@@ -966,7 +966,7 @@
 
 .devhub-link:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .devhub-link-glyph {
@@ -1262,7 +1262,7 @@ span.conversation-picture-box > img {
 
 .conversation-slides-stage:focus-visible img {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 .conversation-slides-stage img {
@@ -1347,7 +1347,7 @@ span.conversation-picture-box > img {
 
 .conversation-embed-name:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-embed-reading {
@@ -1376,7 +1376,7 @@ span.conversation-picture-box > img {
    the drawing fitted to the window, arriving the way a popover does. */
 .conversation-lightbox {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-sheet);
   inset: 0;
   /* Nothing behind it scrolls while it is open: a wheel or a key at the
      picture's edge stops there. */
@@ -2682,7 +2682,7 @@ span.conversation-picture-box > img {
 
 .conversation-request-scroll:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-request-scroll > :is(pre, .conversation-diff) {
@@ -2761,7 +2761,7 @@ span.conversation-picture-box > img {
 
 .conversation-request-choice:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-request-label {
@@ -2781,7 +2781,7 @@ span.conversation-picture-box > img {
 
 .conversation-request:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 .conversation-request-text textarea {
@@ -2977,7 +2977,7 @@ label.conversation-question-option:hover,
   .conversation-question-other:focus-visible
 ) {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* The mark: a ring for one of many, a box for any of many, filled with the
@@ -3142,21 +3142,20 @@ label.conversation-question-option:hover,
    (the person, a find match, a Clip closing): "New output" if some arrived
    since, "Latest" otherwise. */
 
-/* Floating (elevation 2) over the transcript's fade, centred on it; it
-   pops in when the transcript stops following. */
+/* A row of its own under the transcript (elevation 2), centred, above the
+   dock's fade: the transcript is that much shorter while it shows, so it
+   never covers a line. It pops in when the transcript stops following. */
 .conversation-latest {
-  position: absolute;
-  z-index: 2;
-  right: 0;
-  bottom: calc(var(--dock-overlap) + var(--space-2));
-  left: 0;
+  position: relative;
+  z-index: var(--z-raised);
   display: flex;
   width: fit-content;
+  flex: none;
   align-items: center;
   padding: var(--space-1) var(--space-3);
   border: 0;
   border-radius: var(--radius-pill);
-  margin: 0 auto;
+  margin: var(--space-2) auto calc(var(--dock-overlap) + var(--space-1));
   backdrop-filter: var(--material-blur);
   background: var(--material-float);
   box-shadow: var(--elevation-2);
@@ -3179,7 +3178,7 @@ label.conversation-question-option:hover,
 
 .conversation-latest:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* ------------------------------------------------------------- Composer */
@@ -3249,7 +3248,7 @@ label.conversation-question-option:hover,
 
 .conversation-waiting:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* The message a rewind would go back to before, while Rewind asks. */
@@ -3310,7 +3309,7 @@ label.conversation-question-option:hover,
   .conversation-subagent-message-send
 ):focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-pending-footer button:disabled {
@@ -3462,7 +3461,7 @@ label.conversation-question-option:hover,
 
 .conversation-pending-actions button:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* Room to change a message in place: it grows with its text as the
@@ -3949,7 +3948,7 @@ label.conversation-question-option:hover,
 
 .conversation-background-stop:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* Stop asking once more, under the task, in the list's own size. */
@@ -3967,7 +3966,7 @@ button.conversation-background-line:hover {
 .conversation-background-toggle:focus-visible,
 .conversation-background-line:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .conversation-background-title {
@@ -4130,6 +4129,26 @@ button.conversation-background-line:hover {
   gap: var(--space-1);
 }
 
+/* Shown on the phone's page only (`web.css`): the window pastes and drops. */
+.conversation-attach-picture {
+  display: none;
+  width: 2em;
+  height: 2em;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--secondary);
+  font: inherit;
+}
+
+.conversation-attach-picture:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
 .conversation-send,
 .conversation-stop {
   display: inline-flex;
@@ -4170,7 +4189,7 @@ button.conversation-background-line:hover {
 
 :is(.conversation-send, .conversation-stop):focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 /* Dictation (`dictation.ts`): the microphone, as quiet as a picker until it
@@ -4255,7 +4274,7 @@ button.conversation-background-line:hover {
 
 .conversation-dictation-wave {
   position: absolute;
-  z-index: -1;
+  z-index: var(--z-behind);
   inset: 0;
   width: 100%;
   height: 100%;
@@ -4331,7 +4350,7 @@ button.conversation-background-line:hover {
 
 :is(.conversation-dictation, .conversation-dictation-language):focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 /* The settings, as pickers in the toolbar: the value alone (the word is the
@@ -4435,7 +4454,7 @@ button.conversation-setting-face:focus-visible {
    drawn in, over the picker it opened from. */
 .conversation-setting-menu {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-menu);
   bottom: calc(100% + var(--space-2));
   left: 0;
   display: flex;
@@ -4493,7 +4512,7 @@ button.conversation-setting-face:focus-visible {
  */
 .conversation-completions {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-menu);
   right: var(--conversation-gutter);
   bottom: calc(100% - var(--space-1));
   left: var(--conversation-gutter);
@@ -4635,4 +4654,18 @@ th .conversation-inline-image {
   text-decoration: underline dotted;
   text-decoration-color: var(--tertiary);
   text-underline-offset: 2px;
+}
+
+/* A touch device: no keyboard to number the answers with, so the hints that
+   name the keys go; and its column is narrow, so code is wrapped rather than
+   scrolled sideways (a line is read, not panned to). */
+@media (pointer: coarse) {
+  .conversation-request-key {
+    display: none;
+  }
+
+  .conversation-code pre {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
 }

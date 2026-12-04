@@ -15,7 +15,7 @@ import {
   projectsTooltip,
 } from "../../../model/projectStatus";
 import { agentLeadingText } from "../../../model/domain";
-import { TASK_STATUS_WORDS } from "../../../model/tasks";
+import { TASK_STATE_WORDS } from "../../../model/taskState";
 import { statusLabel } from "./status";
 import { isGitHubPage } from "../../githubPage";
 import { unreadShows } from "./StatusMark";
@@ -75,21 +75,6 @@ export interface RowFact {
   readonly qualifierCopy?: string;
   /** How that path is written in the qualifier: the button follows it. */
   readonly qualifierCopyAfter?: string;
-}
-
-/**
- * The model an Agent was started on when its launch chose it over its
- * profile's own (`--model`, `model/agentModel.ts`); undefined when it runs
- * the profile's. The row's quiet badge: a model is worth a word only where
- * it is not the one its profile would have given it.
- */
-export function chosenModel(
-  agent: Pick<AgentSnapshot, "model">,
-  profile: { readonly model?: string } | undefined,
-): string | undefined {
-  return agent.model === undefined || agent.model === profile?.model
-    ? undefined
-    : agent.model;
 }
 
 /** A URL as a tooltip link, when it is a GitHub page; nothing otherwise. */
@@ -171,13 +156,32 @@ export interface RowIdentity {
   readonly fixed: boolean;
 }
 
+/**
+ * One object per identity, so a memoised row given the same identity on
+ * the next snapshot is given the same object (`Sidebar.tsx`'s `memo`).
+ */
+const IDENTITIES = new Map<string, RowIdentity>();
+
+function identity(glyph: GlyphName, fixed: boolean): RowIdentity {
+  const key = `${glyph}${fixed ? "!" : ""}`;
+  let one = IDENTITIES.get(key);
+  if (one === undefined) {
+    one = { glyph, fixed };
+    IDENTITIES.set(key, one);
+  }
+  return one;
+}
+
+/** The Orchestrator's helper Agents: its glyph, fixed where they are. */
+export const ORCHESTRATOR_IDENTITY = identity("orchestrator", true);
+
 export function rowIdentity(
   workspace: WorkspaceSnapshot,
   scratchWorkspaceId: string,
 ): RowIdentity {
   return workspace.id === scratchWorkspaceId
-    ? { glyph: "terminal", fixed: true }
-    : { glyph: workspaceGlyphName(workspace.location), fixed: false };
+    ? identity("terminal", true)
+    : identity(workspaceGlyphName(workspace.location), false);
 }
 
 /** The Issue, as the row draws it: which one, and what it is called. */
@@ -689,6 +693,8 @@ export function agentRowFacts(
     agent.activity === undefined
       ? undefined
       : { text: agent.activity, style: "muted" },
+    // Its idle CLI is stopped: a badge on the row, said in words here.
+    agent.asleep === true ? { text: "Asleep", style: "muted" } : undefined,
     // Why it may not be doing what its status says.
     note === undefined ? undefined : { text: note, style: "note" },
     owner === undefined
@@ -760,15 +766,15 @@ export function agentTooltipFacts(
         }
       : undefined,
     // What the orchestration says of it: the task it is bound to (and its
-    // status), and needing action (and the clause it fails).
+    // state), and needing action (and the clause it fails).
     orchestration?.task === undefined
       ? undefined
       : {
           icon:
-            orchestration.task.status === "waiting"
+            orchestration.task.state === "waiting"
               ? "orchestratorWaiting"
               : "orchestrator",
-          text: `%${String(orchestration.task.id)} (${TASK_STATUS_WORDS[orchestration.task.status]}): ${orchestration.task.title}`,
+          text: `%${String(orchestration.task.id)} (${TASK_STATE_WORDS[orchestration.task.state]}): ${orchestration.task.title}`,
           style: "muted",
         },
     orchestration?.needsAction === undefined

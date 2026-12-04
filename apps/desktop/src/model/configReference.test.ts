@@ -50,7 +50,16 @@ function contextFor(key: string): {
       palette: Array.from({ length: 16 }, () => "#808080"),
     };
   else if (key.startsWith("editor.language_servers."))
-    base = { command: ["ls"], languages: ["rust"] };
+    base = {
+      command: ["ls"],
+      languages: ["rust"],
+      // `version` is a package's.
+      ...(key.endsWith(".version") ? { package: "ls" } : {}),
+      // `root_required` needs a marker.
+      ...(key.endsWith(".root_required")
+        ? { root_markers: ["deno.json"] }
+        : {}),
+    };
   else if (key.startsWith("extensions.")) base = { version: "v1" };
   else if (key.startsWith("agent_profiles[]."))
     base = { id: "p", kind: "claude", display_name: "P" };
@@ -64,6 +73,16 @@ function contextFor(key: string): {
     base = { project: "o/1", status: "Parked" };
   else if (key === "orchestrator.github.workflows")
     base = { projects: ["my-org/7"] };
+  // It must name one of the workflows: the workflows key's own example.
+  else if (key === "orchestrator.github.default_workflow")
+    base = {
+      projects: ["my-org/7"],
+      workflows: (
+        parseConfigText(
+          `x = ${configKeyReferences().find((entry) => entry.key === "orchestrator.github.workflows")!.example}`,
+        ) as { x: unknown }
+      ).x,
+    };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
   return { path, base };

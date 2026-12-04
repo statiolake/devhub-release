@@ -1,6 +1,6 @@
 /*
  * The direct-mode band over a managed Agent's conversation
- * (`DirectModeBanner`) is one line: it never grows in the pane's column, and
+ * (`DirectTalkBanner`) is one line: it never grows in the pane's column, and
  * a narrow pane cuts its note rather than stacking the glyphs half the pane
  * tall.
  */

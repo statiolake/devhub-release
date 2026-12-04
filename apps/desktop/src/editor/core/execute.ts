@@ -1480,6 +1480,7 @@ function hookContext(core: EngineCore, services: Services): HookContext {
     features: services.language?.features ?? noLanguageFeatures,
     menu: services.language?.menu ?? noCompletionMenu,
     signature: services.language?.signature ?? noSignaturePopup,
+    inline: services.language?.inline ?? noInlineSuggestions,
   };
 }
 

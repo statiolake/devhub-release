@@ -23,7 +23,7 @@ import {
   NO_INJECTION,
   unsavedEditors,
 } from "./domain.js";
-import type { AppErrorCodeWire } from "../ipc/appShell.js";
+import { sidebarWorkspaces, type AppErrorCodeWire } from "../ipc/appShell.js";
 import { InvariantViolation } from "./invariant.js";
 import {
   confirmationId,
@@ -349,6 +349,43 @@ describe("opening a folder", () => {
       "/dev/mine": false,
       "/dev/theirs": true,
     });
+  });
+
+  it("lists a quiet open the person asked for (devhub --tell from their side) among their rows, and not the orchestrator's", () => {
+    const driver = new Driver();
+    const ids = [
+      "550e8400-e29b-41d4-a716-4466554400b1",
+      "550e8400-e29b-41d4-a716-4466554400b2",
+    ];
+    const open = (path: string, who: "person" | "orchestrator") => {
+      driver.dispatch({
+        type: "open_folder",
+        location: requestedLocation({ kind: "local", path }),
+        focus: "none",
+        ...(who === "person" ? { byPerson: true } : { managed: true }),
+      });
+      for (let round = 0; round < 16; round += 1) {
+        const effects = driver.drainEffects();
+        if (effects.length === 0) break;
+        for (const effect of effects)
+          if (effect.kind === "generate_workspace_id")
+            driver.accept({
+              type: "workspace_id_generated",
+              token: effect.token,
+              workspaceId: workspaceId(ids.shift()!),
+            });
+          else driver.answer(effect);
+      }
+    };
+    const selected = driver.coordinator.snapshot().selection;
+    open("/dev/alpha", "person");
+    open("/dev/member", "orchestrator");
+    const snapshot = driver.coordinator.snapshot();
+    // Nothing selected: the quiet open stays quiet.
+    expect(snapshot.selection).toEqual(selected);
+    const sides = sidebarWorkspaces(snapshot);
+    expect(sides.rows.map((one) => one.root)).toEqual(["/dev/alpha"]);
+    expect(sides.managed.map((one) => one.root)).toEqual(["/dev/member"]);
   });
 
   it("resolves, generates an identity, and adds the workspace", () => {
@@ -1007,6 +1044,78 @@ describe("launching an agent", () => {
     });
   });
 
+  it("launches under the name it will have, and adds it named so when its start named it", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+      name: "API 500 investigation",
+    });
+    driver.answer(driver.drainEffects()[0]);
+    driver.answer(driver.drainEffects()[0]);
+    const launch = driver.drainEffects()[0];
+    if (launch.kind !== "launch_agent") throw new Error("unexpected");
+    // The launch asks the person's trust before the Agent is in the model.
+    expect(launch.name).toBe("API 500 investigation");
+    driver.answer(launch);
+    const agent = driver.coordinator.snapshot().workspaces[1].agents[0];
+    expect(agent?.displayName).toBe("API 500 investigation");
+    expect(agent?.named).toBe(true);
+  });
+
+  it("lists a launch under way, which no longer is once it lands", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+      name: "API",
+    });
+    driver.answer(driver.drainEffects()[0]);
+    driver.answer(driver.drainEffects()[0]);
+    const launch = driver.drainEffects()[0];
+    if (launch.kind !== "launch_agent") throw new Error("unexpected");
+    expect(driver.coordinator.isLaunching(launch.token.operationId)).toBe(true);
+    expect(driver.coordinator.launches()).toEqual([
+      {
+        workspaceId: WS_A,
+        agentId: AG_A,
+        profileId: agentProfileId("codex"),
+        name: "API",
+      },
+    ]);
+    driver.answer(launch);
+    expect(driver.coordinator.isLaunching(launch.token.operationId)).toBe(
+      false,
+    );
+    expect(driver.coordinator.launches()).toEqual([]);
+  });
+
+  it("launches an unnamed Agent under the label DevHub will give it", () => {
+    const driver = new Driver();
+    driver.openFolder("/dev/project");
+    driver.dispatch({
+      type: "create_agent",
+      workspaceId: WS_A,
+      profileId: agentProfileId("codex"),
+      presentation: "full",
+    });
+    driver.answer(driver.drainEffects()[0]);
+    driver.answer(driver.drainEffects()[0]);
+    const launch = driver.drainEffects()[0];
+    if (launch.kind !== "launch_agent") throw new Error("unexpected");
+    expect(launch.name).toBe(launch.profile.displayName);
+    driver.answer(launch);
+    expect(
+      driver.coordinator.snapshot().workspaces[1].agents[0]?.displayName,
+    ).toBe(launch.name);
+  });
+
   it("surfaces a launch failure instead of adding a phantom agent", () => {
     const driver = new Driver();
     driver.openFolder("/dev/project");
@@ -1150,11 +1259,11 @@ describe("a profile that could not be resolved", () => {
       workspaceId: WS_A,
       profileId: agentProfileId("codex"),
       presentation: "full",
-      model: "haiku",
+      model: { name: "haiku", chosen: true },
     });
     const chosen = driver.drainEffects()[0];
     if (chosen?.kind !== "resolve_agent_profile") throw new Error("unexpected");
-    expect(chosen.model).toBe("haiku");
+    expect(chosen.model).toEqual({ name: "haiku", chosen: true });
   });
 });
 

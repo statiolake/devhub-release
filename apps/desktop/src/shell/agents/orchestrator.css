@@ -52,7 +52,7 @@
    own trailing edge, where the conversation's native view does not reach. */
 .orchestrator-board-divider {
   position: absolute;
-  z-index: 4;
+  z-index: var(--z-chrome);
   top: 0;
   right: 0;
   bottom: 0;
@@ -316,7 +316,7 @@
    is part of it, so the way from the pill to the card never leaves both. */
 .orchestrator-github-card {
   position: absolute;
-  z-index: 20;
+  z-index: var(--z-popover);
   top: 100%;
   right: 0;
   box-sizing: border-box;
@@ -789,12 +789,14 @@
   font-weight: 600;
 }
 
-.orchestrator-state[data-state="needs_answer"] {
+.orchestrator-state[data-state="answer"] {
   background: var(--accent);
   color: var(--accent-ink);
 }
 
-.orchestrator-state[data-state="in_progress"] {
+.orchestrator-state[data-state="processing"],
+.orchestrator-state[data-state="direct"],
+.orchestrator-state[data-state="checking"] {
   background: color-mix(in srgb, var(--status-working) 22%, transparent);
   color: var(--primary);
 }
@@ -910,15 +912,19 @@
   max-height: 220px;
 }
 
-/* One row of quick replies' room, there with or without them: a question
-   with options arriving fills it rather than lifting the composer's top
-   edge. Each reply rises in as it arrives, in its place. */
+/* The quick replies, a row above the field. An answer box belongs to one
+   escalation, whose options come with it: with none there is no row (no
+   empty band). Each reply rises in, in its place. */
 .orchestrator-options {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   min-height: 24px;
   margin-bottom: var(--space-2);
+}
+
+.orchestrator-options[data-empty] {
+  display: none;
 }
 
 .orchestrator-option {
@@ -1015,6 +1021,13 @@
   color: var(--danger);
 }
 
+/* An option pressed with words written: both go (the words as its supplement). */
+.orchestrator-option-hint {
+  margin: 0 0 var(--space-2);
+  color: var(--secondary);
+  font-size: 11.5px;
+}
+
 /* A send that did not go: said where it was written, the draft kept. */
 .orchestrator-composer-error {
   margin: 0 0 var(--space-2);
@@ -1101,7 +1114,7 @@
    sentence or two fits. */
 .orchestrator-request-composer {
   position: absolute;
-  z-index: 25;
+  z-index: var(--z-menu);
   top: 100%;
   right: 0;
   box-sizing: border-box;
@@ -1244,6 +1257,32 @@
   margin-top: var(--space-1);
 }
 
+/* Room from the composer above, and rows a pointer and an eye can tell
+   apart: the type of the footer, not smaller. */
+.orchestrator-forks {
+  margin-top: var(--space-2);
+}
+
+.orchestrator-forks .conversation-background-list {
+  font-size: 0.8125em;
+  max-height: 12em;
+}
+
+.orchestrator-forks .conversation-background-row {
+  gap: var(--space-2);
+}
+
+.orchestrator-forks .conversation-background-line {
+  padding-block: 3px;
+}
+
+/* The fork's label is what tells one from another: it keeps its room, and
+   its state's words give way first. */
+.orchestrator-forks .conversation-background-title {
+  min-width: 8em;
+  flex: 1 1 auto;
+}
+
 .orchestrator-fork-glyph {
   flex: none;
   color: var(--accent);
@@ -1253,7 +1292,7 @@
   overflow: hidden;
   text-align: left;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 100 auto;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1340,13 +1379,6 @@
   color: var(--primary);
 }
 
-/* --------------------------------------------------------------- 質問 */
-
-.orchestrator-chip.is-irreversible {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-}
-
 /* --------------------------------------------------------------- グラフ */
 
 /* The plan's diagram (`planGraph.ts`): positioned nodes over an SVG of
@@ -1426,7 +1458,7 @@
   --node-glow: 0 0 0 0 transparent;
   position: absolute;
   display: flex;
-  width: 156px;
+  width: 208px;
   height: 60px;
   box-sizing: border-box;
   flex-direction: column;
@@ -1450,6 +1482,7 @@
 }
 
 .orchestrator-node[data-state="processing"],
+.orchestrator-node[data-state="direct"],
 .orchestrator-node[data-state="checking"] {
   --node-ink: var(--status-working);
 }
@@ -1518,7 +1551,7 @@
    button does. */
 .orchestrator-node-slot {
   position: absolute;
-  width: 156px;
+  width: 208px;
   height: 60px;
 }
 
@@ -1597,7 +1630,7 @@
   animation-delay: var(--ripple-delay, 0ms);
 }
 
-/* 8px out on every side: 156 + 16 across, 60 + 16 down. */
+/* 8px out on every side: 208 + 16 across, 60 + 16 down. */
 @keyframes orchestrator-node-ripple {
   0% {
     opacity: 0.5;
@@ -1607,7 +1640,7 @@
   70%,
   100% {
     opacity: 0;
-    transform: scale(1.1026, 1.2667);
+    transform: scale(1.0769, 1.2667);
   }
 }
 
@@ -1635,7 +1668,7 @@
 
 .orchestrator-node-head > .orchestrator-node-flag:not([data-tone="quiet"]) {
   flex: 0 1 auto;
-  min-width: 2.6em;
+  min-width: 5em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1670,7 +1703,7 @@
    background so nothing shows through, and in the flow so nothing jumps. */
 .orchestrator-summary {
   position: sticky;
-  z-index: 4;
+  z-index: var(--z-sticky);
   top: 0;
   left: 0;
   display: flex;
@@ -1717,7 +1750,7 @@
 
 .orchestrator-summary-count:focus-visible {
   outline: 1.5px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* A queue's spinner, the size of the figures beside it. */
@@ -1951,9 +1984,9 @@
    it holds runs in one column, never in a scrolled box of its own. */
 .orchestrator-graph-popover {
   position: absolute;
-  /* Over the sticky counts bar (`.orchestrator-summary`, 4), which its
+  /* Over the sticky counts bar (`.orchestrator-summary`), which its
      placement keeps it below in any case. */
-  z-index: 5;
+  z-index: var(--z-popover);
   display: flex;
   box-sizing: border-box;
   flex-direction: column;
@@ -1999,20 +2032,36 @@
   gap: 8px;
 }
 
-/* A task popover's head (`PopoverHead`), and a question's under it. */
+/* A task popover's head (`PopoverHead`): its title, where it stands, its
+   Workspace. A question's popover is the task's, its escalation below. */
 .orchestrator-popover-head {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
+.orchestrator-popover-workspace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+}
+
+/* The escalation, under the task's facts: what is asked, its text, the
+   answer. */
+.orchestrator-popover-escalation {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
 .orchestrator-popover-ask {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-soft);
 }
 
 /* What the person is asked for: Question, Review, Secret. */
@@ -2058,15 +2107,27 @@
   box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
-.orchestrator-popover-answer {
+/* The popover's one composer — a question's answer (its options, words
+   and pictures together) and the task's instruction, two modes of one
+   field — held at the popover's foot (sticky in the popover, which is what
+   scrolls) while the rest scrolls above it: it reads while one types, on
+   the phone too. It reaches over the popover's bottom padding so nothing
+   shows under it, and stands on the sticky layer, over anything raised
+   that scrolls beneath. */
+.orchestrator-popover-foot {
+  position: sticky;
+  z-index: var(--z-sticky);
+  bottom: -10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
+  margin-bottom: -10px;
+  padding: 8px 0 10px;
   border-top: 1px solid var(--line-soft);
+  background: var(--raised);
 }
 
-/* The task's facts under a popover's head or its answer: secondary, compact. */
+/* The task's facts under a popover's head: compact. */
 .orchestrator-popover-context {
   display: flex;
   flex-direction: column;
@@ -2074,13 +2135,6 @@
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
   font-size: 12px;
-}
-
-.orchestrator-popover-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 .orchestrator-popover-title {
@@ -2190,13 +2244,6 @@
   font-size: 11px;
 }
 
-/* The gates a question took off its task (`ReleasedGates`). */
-.orchestrator-released {
-  margin: 0;
-  color: var(--secondary);
-  font-size: 12px;
-}
-
 .orchestrator-popover-decision,
 .orchestrator-popover-recommend {
   margin: 0;
@@ -2234,6 +2281,13 @@
   color: var(--secondary);
   font: inherit;
   font-size: 11.5px;
+}
+
+.orchestrator-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .orchestrator-popover-pin {
@@ -2290,26 +2344,70 @@
   margin-left: 1.25em;
 }
 
-/* A task's popover: the person's instruction about it, composed in place. */
-.orchestrator-instruction {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
+/* An instruction sent from the popover's foot: said under the field's
+   hint, until the person writes again. */
 .orchestrator-instruction-sent {
+  margin: 0 0 var(--space-2);
   color: var(--secondary);
   font-size: 11.5px;
 }
 
-.orchestrator-instruction-composer {
-  flex-basis: 100%;
-  min-width: 0;
+/* 回答 !N · 指示 %M: which the foot's one field writes, as the mode
+   control's segments — the chosen one the strong wash, never a bar. */
+.orchestrator-foot-modes {
+  display: inline-flex;
+  align-self: flex-start;
+  height: 22px;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+}
+
+.orchestrator-foot-mode {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.orchestrator-foot-mode:hover {
+  background: var(--wash);
+  color: var(--primary);
+}
+
+.orchestrator-foot-mode[aria-checked="true"] {
+  background: var(--wash-strong);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.orchestrator-foot-mode:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 }
 
 /* A task in a workflow that matches no step: an anomaly, said outright. */
 .orchestrator-step-anomaly {
   color: var(--danger);
   font-weight: 600;
+}
+
+/* The canvas's box on screen: the diagram's size times its fit (a touch
+   device draws it smaller to fit the pane), centred in the pane. */
+.orchestrator-graph-fit {
+  position: relative;
+  margin: 0 auto;
+}
+
+.orchestrator-graph-fit > .orchestrator-graph-canvas {
+  margin: 0;
 }

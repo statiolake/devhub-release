@@ -693,7 +693,14 @@ describe("the layout toggles", () => {
 		).toBeUndefined();
 	});
 
-	it("shows the editor by selecting it, from an Agent or from Scratch", () => {
+	it("shows the Editor tab in front, where the Workspace's pages go, from an Agent, its Workspace or Scratch", () => {
+		// The tab, not the view: from the Workspace's view on its Terminal
+		// tab, the Editor comes to the front (where `routePage` says).
+		const editorOf = (workspaceId: string) => ({
+			kind: "show-side-tab",
+			workspaceId,
+			tab: "editor",
+		});
 		expect(
 			run(
 				"focus_editor",
@@ -702,8 +709,17 @@ describe("the layout toggles", () => {
 					context: { kind: "agent", agentId: "b1" },
 				}),
 			),
-		).toEqual(selects({ kind: "workspace", workspaceId: "two" }));
-		expect(run("focus_editor", snapshotOf())).toEqual(selects(SCRATCH));
+		).toEqual(editorOf("two"));
+		expect(
+			run(
+				"focus_editor",
+				snapshotOf({
+					workspaces: [two],
+					context: { kind: "workspace", workspaceId: "two" },
+				}),
+			),
+		).toEqual(editorOf("two"));
+		expect(run("focus_editor", snapshotOf())).toEqual(editorOf(SCRATCH_ID));
 	});
 
 	it("switches the Orchestrator screen's terminal and its other tabs with the Workspace-and-Agent switch, and nothing else changes", () => {
@@ -1389,61 +1405,50 @@ describe("the right area beside an Agent", () => {
 		});
 		expect(run("switch_side_tab", snapshot)).toEqual({
 			kind: "switch-side-tab",
-			agentId: "a1",
+			workspaceId: "one",
 		});
 	});
 
-	it("shows a tab of the right area, never hides it, and says why not on the workbench or with no Agent", () => {
-		const snapshot = snapshotOf({
-			workspaces: [one],
-			context: { kind: "agent", agentId: "a1" },
-		});
+	it("shows a tab of the Workspace's pages, never hides it, with or without an Agent on screen", () => {
+		const contexts = [
+			[one, { kind: "agent", agentId: "a1" }, "full"],
+			[two, { kind: "workspace", workspaceId: "two" }, "full"],
+			[two, { kind: "workspace", workspaceId: "two" }, "beside"],
+			[two, { kind: "agent", agentId: "b1" }, "beside"],
+			[empty, { kind: "workspace", workspaceId: "empty" }, "full"],
+		] as const;
 		for (const tab of ["terminal", "browser", "review", "editor"] as const) {
 			const command = `show_${tab}` as const;
-			// Shown or hidden, on that tab or another: the same effect.
-			expect(run(command, snapshot)).toEqual({
-				kind: "show-side-tab",
-				agentId: "a1",
-				tab,
-			});
 			expect(run(command, withSide(true))).toEqual({
 				kind: "show-side-tab",
-				agentId: "a1",
+				workspaceId: "one",
 				tab,
 			});
-			expect(
-				run(
-					command,
-					snapshotOf({
-						workspaces: [two],
-						context: { kind: "workspace", workspaceId: "two" },
-					}),
-				),
-			).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
-			expect(
-				run(
-					command,
-					snapshotOf({
-						workspaces: [empty],
-						context: { kind: "workspace", workspaceId: "empty" },
-					}),
-				),
-			).toEqual({ kind: "terminal-needs-agent", workspaceId: "empty" });
+			for (const [workspace, context, presentation] of contexts) {
+				// Where it is shown is main's one rule (`routePage`): the chord
+				// names the Workspace, never an Agent.
+				expect(
+					run(
+						command,
+						snapshotOf({ workspaces: [workspace], context, presentation }),
+					),
+				).toEqual({ kind: "show-side-tab", workspaceId: workspace.id, tab });
+			}
 		}
 	});
 
-	it("on the workbench or a split, says the right area is beside a full Agent", () => {
+	it("in the Workspace's view or a split, shows its pages on the tab they were left on", () => {
 		for (const presentation of ["full", "beside"] as const) {
 			expect(
 				run(
 					"toggle_side_area",
 					snapshotOf({
-						workspaces: [two],
+						workspaces: [{ ...two, sideTab: "browser" }],
 						context: { kind: "workspace", workspaceId: "two" },
 						presentation,
 					}),
 				),
-			).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
+			).toEqual({ kind: "show-side-tab", workspaceId: "two", tab: "browser" });
 		}
 		expect(
 			run(
@@ -1454,10 +1459,10 @@ describe("the right area beside an Agent", () => {
 					presentation: "beside",
 				}),
 			),
-		).toEqual({ kind: "terminal-needs-agent-view", workspaceId: "two" });
+		).toEqual({ kind: "show-side-tab", workspaceId: "two", tab: "terminal" });
 	});
 
-	it("says so on a Workspace with no Agent, rather than doing nothing", () => {
+	it("shows the pages of a Workspace with no Agent, Scratch's included", () => {
 		expect(
 			run(
 				"toggle_side_area",
@@ -1466,10 +1471,15 @@ describe("the right area beside an Agent", () => {
 					context: { kind: "workspace", workspaceId: "empty" },
 				}),
 			),
-		).toEqual({ kind: "terminal-needs-agent", workspaceId: "empty" });
-		expect(run("toggle_side_area", snapshotOf())).toEqual({
-			kind: "terminal-needs-agent",
+		).toEqual({ kind: "show-side-tab", workspaceId: "empty", tab: "terminal" });
+		expect(run("switch_side_tab", snapshotOf())).toEqual({
+			kind: "switch-side-tab",
 			workspaceId: SCRATCH_ID,
+		});
+		expect(run("show_editor", snapshotOf())).toEqual({
+			kind: "show-side-tab",
+			workspaceId: SCRATCH_ID,
+			tab: "editor",
 		});
 	});
 

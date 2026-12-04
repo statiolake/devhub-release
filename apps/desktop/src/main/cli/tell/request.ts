@@ -266,8 +266,8 @@ export function withStdinText(
 				? { ...command, prompt: text }
 				: command;
 		case "escalation-new":
-		case "escalation-revise":
-		case "escalation-recheck":
+		case "escalation-reraise":
+		case "task-done":
 			return command.body === STDIN_TEXT ? { ...command, body: text } : command;
 		case "browser":
 			// Exactly as piped: the text an Agent types, or the function it runs.
@@ -291,8 +291,8 @@ function readsStdin(command: TellCommand): boolean {
 		case "orchestrator-start":
 			return command.prompt === STDIN_TEXT;
 		case "escalation-new":
-		case "escalation-revise":
-		case "escalation-recheck":
+		case "escalation-reraise":
+		case "task-done":
 			return command.body === STDIN_TEXT;
 		case "browser":
 			return browserReadsStdin(command.words);

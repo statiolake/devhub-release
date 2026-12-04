@@ -38,6 +38,12 @@ Linux included, stage by stage — `Test: app` as a smoke test of the packaged
 layout (`package-nightly.py --layout-only`) under `xvfb-run`, since the bundle
 is macOS-only — so CI is the final check rather than the place a change is
 iterated on. The script's header lists the stages and the job each stands for.
+It runs the same checks as CI, but not in CI's shape: vitest in several
+processes, each running a share of the files (`DEVHUB_VITEST_SHARD`,
+`apps/desktop/vite.config.ts`; without it the config is exactly what CI
+runs), and independent stages side by side. Its `--changed` mode is a quicker
+loop between edits (only what the change reaches, no Electron suites, no
+app), not a substitute for the full run.
 
 - `concurrency` cancels a branch's older run as soon as a newer commit lands.
 - `Test: app` is the home of app-level tests. macOS runners have a GUI

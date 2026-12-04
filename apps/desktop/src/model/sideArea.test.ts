@@ -89,6 +89,10 @@ describe("the right area: one switch, a tab per Workspace", () => {
     expect(m.visibleSide()).toEqual({ workspaceId: WS_A, tab: "review" });
     m.selectContext({ kind: "agent", agentId: AG_A }, "beside");
     expect(m.visibleSide()).toBeUndefined();
+    // The Workspace's half of the same split draws no pages either.
+    m.selectContext({ kind: "workspace", workspaceId: WS_A }, "beside");
+    expect(m.sideWorkspaceId()).toBeUndefined();
+    expect(m.visibleSide()).toBeUndefined();
     m.selectContext({ kind: "orchestrator" });
     expect(m.visibleSide()).toBeUndefined();
     // Shown is the window's switch: back on a full Agent, it is there.

@@ -20,9 +20,9 @@ const tick = async () => {
 
 function stalled(task: number): OrchestratorEvent {
 	return {
-		type: "task.needs_handling",
-		subject: { kind: "task", task: { id: task, title: `t${String(task)}` } },
-		breach: { clause: "needs_handling" },
+		type: "task.notice",
+		task: { id: task, title: `t${String(task)}` },
+		text: "メンバーを付けて進める",
 	};
 }
 
@@ -47,7 +47,8 @@ function pool(options: { start?: () => Promise<string>; summary?: string }) {
 			agents.set(id, "working");
 			return Promise.resolve(id);
 		},
-		finished: () => Promise.resolve(options.summary ?? "決めた"),
+		finished: () =>
+			Promise.resolve({ over: true, text: options.summary ?? "決めた" }),
 		close: () => undefined,
 		needsSession: () => undefined,
 		deliver: (_id, text) => routed.push(text),
@@ -112,6 +113,6 @@ describe("what reaches the router with every delivery a fork", () => {
 		});
 		run.forks.offer(ORCH, delivery(stalled(3)));
 		await tick();
-		expect(run.routed).toEqual(["[task.needs_handling]"]);
+		expect(run.routed).toEqual(["[task.notice]"]);
 	});
 });

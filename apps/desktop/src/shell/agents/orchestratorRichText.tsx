@@ -9,7 +9,14 @@
  * row's Workspace.
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { LinkTarget } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
 import type { EscalationAttachment } from "../../model/escalationAttachments";
@@ -170,6 +177,21 @@ function useThreadActions(
       reportFailure,
     } satisfies ConversationActions;
   }, [places, reportFailure, linkTarget]);
+}
+
+/**
+ * The thread's actions around what is no thread: a composer's attached
+ * pictures, whose thumbnails open in the lightbox and copy and save from
+ * their menu as a message's do (`ImageView`).
+ */
+export function ThreadActions({ children }: { readonly children: ReactNode }) {
+  const reportFailure = useAgentsPart("reportFailure");
+  const actions = useThreadActions(NO_PLACES, reportFailure, undefined);
+  return (
+    <ConversationActionsProvider value={actions}>
+      {children}
+    </ConversationActionsProvider>
+  );
 }
 
 interface RichTextProps {

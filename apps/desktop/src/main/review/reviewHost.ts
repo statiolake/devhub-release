@@ -52,6 +52,7 @@ import {
 } from "../orchestrator/workerMessages.js";
 import type { Runtime, Watcher } from "../runtime/runtime.js";
 import { runGit, type GitCommand } from "../shell/git.js";
+import { failureText } from "../../model/wire.js";
 
 /** The most of one file's diff, or of the file, the tab reads. */
 const MAX_FILE_BYTES = 4 * 1024 * 1024 - 1;
@@ -166,12 +167,9 @@ export class ReviewHost {
 			) => unknown,
 		) => void,
 	): void {
-		handle(CHANNELS.getReview, (event) => {
-			const workspaceId = this.sideOf(event.sender);
-			if (this.reads.get(workspaceId) === undefined)
-				void this.refresh(workspaceId);
-			return this.wire(workspaceId);
-		});
+		handle(CHANNELS.getReview, (event) =>
+			this.asked(this.sideOf(event.sender)),
+		);
 		handle(
 			CHANNELS.getReviewFile,
 			(event, path: string, view: ReviewFileView) =>
@@ -250,12 +248,37 @@ export class ReviewHost {
 		};
 	}
 
-	/** Tell the Workspace's page what the tab draws, if it has a page. */
+	/** Tell the Workspace's page what the tab draws, if it has a page, and whoever else listens (the phone's). */
 	publish(workspaceId: string): void {
-		const contents = this.ports.sideContents(workspaceId);
-		if (contents === undefined || contents.isDestroyed()) return;
 		if (this.ports.workspace(workspaceId) === undefined) return;
-		contents.send(CHANNELS.reviewChanged, this.wire(workspaceId));
+		const contents = this.ports.sideContents(workspaceId);
+		const page =
+			contents === undefined || contents.isDestroyed() ? undefined : contents;
+		if (page === undefined && this.listeners.size === 0) return;
+		const wire = this.wire(workspaceId);
+		page?.send(CHANNELS.reviewChanged, wire);
+		for (const listener of this.listeners) listener(workspaceId, wire);
+	}
+
+	private readonly listeners = new Set<
+		(workspaceId: string, review: ReviewWire) => void
+	>();
+
+	/** Hear every Workspace's tab as it is published (`publish`). */
+	onChanged(
+		listener: (workspaceId: string, review: ReviewWire) => void,
+	): () => void {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	}
+
+	/** The tab as a page asks for it: read first when it never was. */
+	asked(workspaceId: string): ReviewWire {
+		if (this.reads.get(workspaceId) === undefined)
+			void this.refresh(workspaceId);
+		return this.wire(workspaceId);
 	}
 
 	/** Show `path` (relative to the root) at `line`: a file link followed. */
@@ -349,7 +372,7 @@ export class ReviewHost {
 			read.files = [];
 			delete read.base;
 			delete read.baseLabel;
-			read.error = error instanceof Error ? error.message : String(error);
+			read.error = failureText(error);
 		} finally {
 			read.loading = false;
 		}
@@ -535,7 +558,7 @@ export class ReviewHost {
 		const shown = (blob: string) =>
 			run(["cat-file", "blob", blob]).catch((error: unknown) => {
 				throw new Error(
-					`the snapshot of ${changed.path} taken when it was viewed is not in the repository any more (${error instanceof Error ? error.message : String(error)}); mark it viewed again`,
+					`the snapshot of ${changed.path} taken when it was viewed is not in the repository any more (${failureText(error)}); mark it viewed again`,
 				);
 			});
 		if (changed.status === "D") {
@@ -911,21 +934,72 @@ async function baseOf(
 		const base = (await run(["merge-base", "HEAD", commit])).trim();
 		return { base, label: `${revision}... @ ${base.slice(0, 7)}` };
 	}
-	if (scope === "uncommitted") {
-		const head = (await run(["rev-parse", "--verify", "HEAD"])).trim();
-		return { base: head, label: `HEAD @ ${head.slice(0, 7)}` };
+	const head = await headCommit(run);
+	if (head === undefined) {
+		// Nothing committed yet: every file is the branch's, and the base
+		// is the empty tree.
+		const empty = (
+			await run(["hash-object", "-t", "tree", "/dev/null"])
+		).trim();
+		return { base: empty, label: "コミットなし (空のツリー)" };
 	}
-	const upstream = (
-		await run(["rev-parse", "--abbrev-ref", "origin/HEAD"]).catch(
-			(error: unknown) => {
-				throw new Error(
-					`the branch's base is the merge base with origin/HEAD, which this repository does not have (git remote set-head origin --auto sets it): ${error instanceof Error ? error.message : String(error)}`,
-				);
-			},
-		)
-	).trim();
+	if (scope === "uncommitted")
+		return { base: head, label: `HEAD @ ${head.slice(0, 7)}` };
+	const upstream = await branchBase(run);
 	const base = (await run(["merge-base", "HEAD", upstream])).trim();
 	return { base, label: `${upstream} @ ${base.slice(0, 7)}` };
+}
+
+/** `HEAD`'s commit, or undefined when its branch has none yet (a fresh `git init`). */
+async function headCommit(
+	run: (args: readonly string[]) => Promise<string>,
+): Promise<string | undefined> {
+	try {
+		return (await run(["rev-parse", "--verify", "HEAD"])).trim();
+	} catch (error: unknown) {
+		// Unborn: HEAD names a branch that does not exist yet. Anything
+		// else is the failure it was.
+		const branch = await run(["symbolic-ref", "-q", "HEAD"]).catch(() => "");
+		if (branch.trim() === "") throw error;
+		const at = await run([
+			"for-each-ref",
+			"--format=%(objectname)",
+			branch.trim(),
+		]);
+		if (at.trim() !== "") throw error;
+		return undefined;
+	}
+}
+
+/**
+ * What ブランチ diffs from the merge base with: where DevHub starts a
+ * branch (`git.ts` `baseRef`) — `origin/HEAD`, and in a repository with no
+ * `origin` the branch checked out in its main worktree. A repository with
+ * an `origin` that has never been told its HEAD is said, not guessed at.
+ */
+async function branchBase(
+	run: (args: readonly string[]) => Promise<string>,
+): Promise<string> {
+	const remotes = (await run(["remote"])).split("\n").map((one) => one.trim());
+	if (remotes.includes("origin"))
+		return (
+			await run(["rev-parse", "--abbrev-ref", "origin/HEAD"]).catch(
+				(error: unknown) => {
+					throw new Error(
+						`the branch's base is the merge base with origin/HEAD, which this repository does not have (git remote set-head origin --auto sets it): ${failureText(error)}`,
+					);
+				},
+			)
+		).trim();
+	const main = (await run(["worktree", "list", "--porcelain"])).split(
+		"\n\n",
+	)[0];
+	const branch = /^branch refs\/heads\/(.+)$/mu.exec(main ?? "")?.[1];
+	if (branch === undefined)
+		throw new Error(
+			"the branch's base is the merge base with the branch checked out in the main worktree, as this repository has no origin, and the main worktree has none checked out (a detached HEAD)",
+		);
+	return branch;
 }
 
 function load(path: string): { stored: Stored; refused?: string } {
@@ -948,7 +1022,7 @@ function load(path: string): { stored: Stored; refused?: string } {
 		renameSync(path, aside);
 		return {
 			stored: empty(),
-			refused: `${path} could not be read (${error instanceof Error ? error.message : String(error)}); it was moved to ${aside} and the review comments start empty.`,
+			refused: `${path} could not be read (${failureText(error)}); it was moved to ${aside} and the review comments start empty.`,
 		};
 	}
 }

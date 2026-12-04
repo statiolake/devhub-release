@@ -452,7 +452,7 @@ describe("closing a workspace with things open in it", () => {
     expect(screen.getByText("Unsaved files")).toBeInTheDocument();
     expect(screen.getByText("main.ts, Untitled-1")).toBeInTheDocument();
     // A clean resource is not news, and listing it would bury the ones that are.
-    expect(screen.queryByText("Terminal panes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Split terminal panes")).not.toBeInTheDocument();
   });
 
   it("says that closing discards the unsaved files", async () => {

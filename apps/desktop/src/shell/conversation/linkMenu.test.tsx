@@ -33,7 +33,7 @@ afterEach(() => {
 
 const PLACES: LinkPlaces = {
   workspaces: [],
-  tasks: [{ id: 3, title: "列追加の作業", status: "answer" }],
+  tasks: [{ id: 3, title: "列追加の作業", state: "answer" }],
   escalations: [],
   orchestrator: true,
 };

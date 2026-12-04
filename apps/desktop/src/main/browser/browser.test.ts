@@ -817,6 +817,21 @@ describe("the mode for Agents", () => {
 		]);
 	});
 
+	it("sets an unreadable browser.json aside and says so, and writes the next one whole", () => {
+		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
+		writeFileSync(join(userData, "browser.json"), "{ not json");
+		const host = hostFor(userData);
+		expect(host.refused).toContain("could not be read");
+		expect(host.refused).toContain(join(userData, "browser.json.corrupt"));
+		// The person's file is kept, not written over.
+		expect(readFileSync(join(userData, "browser.json.corrupt"), "utf8")).toBe(
+			"{ not json",
+		);
+		expect(
+			hostFor(mkdtempSync(join(tmpdir(), "devhub-browser-host-"))).refused,
+		).toBeUndefined();
+	});
+
 	it("is off at launch, whatever an old browser.json says, and drops it", async () => {
 		const userData = mkdtempSync(join(tmpdir(), "devhub-browser-host-"));
 		writeFileSync(
@@ -968,17 +983,15 @@ describe("a link clicked in DevHub", () => {
 		expect(opensInTheBrowser("github.com/a/b")).toBe(false);
 	});
 
-	it("opens on the full session, whatever container is in front", async () => {
+	it("opens on the full session, whatever container is in front, or brings forward the tab showing it", async () => {
 		const open = vi.fn(async () => undefined);
 		const host = hostFor(mkdtempSync(join(tmpdir(), "devhub-link-")));
 		vi.spyOn(host as never, "browser").mockReturnValue({
-			openTab: open,
+			openOrActivate: open,
 		} as never);
 		vi.spyOn(host as never, "publish").mockImplementation(() => undefined);
 		await host.openLink("w1", "https://example.com/");
-		expect(open).toHaveBeenCalledWith("https://example.com/", {
-			container: 0,
-		});
+		expect(open).toHaveBeenCalledWith("https://example.com/", 0);
 	});
 
 	it("is refused by the browser when it is not a web page", async () => {

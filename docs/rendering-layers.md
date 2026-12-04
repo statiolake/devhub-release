@@ -105,3 +105,48 @@ What follows the rule in code:
   offsets (`grid/scrollGlide.ts`) are on whole device pixels.
 - Each pane and popup has its own canvas; the ghost copies only from its
   own canvas, inside its text area.
+
+## One stacking order
+
+Everything DevHub draws stacks in one order, lowest first. It is declared
+once per level and nothing outside the declaration picks a z:
+
+| Tier    | What                                                                      |
+| ------- | ------------------------------------------------------------------------- |
+| content | the page itself (a `behind` decoration and a `raised` part stay local)    |
+| sticky  | a header that sticks while what it heads scrolls                          |
+| chrome  | a page's fixed furniture: a seam, a find widget, a pane's status, a panel |
+| sidebar | the Sidebar, its hover-expanded card included                             |
+| popover | a floating panel beside what opened it: a board node's details, a card    |
+| menu    | a menu, a dropdown from a button, a completion list                       |
+| sheet   | a modal: a scrim and its sheet, a picker, a picture opened large          |
+| toast   | a notification, over a sheet so it is never missed                        |
+| tooltip | a few words that take no click, over everything                           |
+
+- **Inside a page** the tiers are the `--z-*` tokens in
+  `shell/styles/tokens.css`, and they are the only z-indexes a stylesheet
+  or a page's script sets. `shell/styles/zIndex.test.ts` fails on a number
+  anywhere else (a `PART_Z`, `PORT_Z` or `CONTROL_Z` entry from a table is
+  not a number in place), and on a `--z-*` that `tokens.css` does not
+  define. A part that must stay over a sibling is `--z-raised`, never a
+  bigger number.
+- **Across pages** the tiers are the window's child views, stacked by
+  `windowLayout` (`main/shell/windowLayout.ts`): the content's views, then a
+  page with a popup open on it (`shell/popups.ts`), then compact mode's
+  floating Sidebar, then the layers — the picker (the sheet), the toasts, the
+  tooltip. A sheet drawn inside a page (a picture opened large) is the top
+  of its page, so a lifted page's sheet is under the floating Sidebar; the
+  picker is the window's modal. No z-index in a page can lift it over
+  another view, which is why the Sidebar's hover card going under an
+  Orchestrator popover was a matter of the child list, not of CSS.
+- **A popover under the floating Sidebar stays open where it is.** The card
+  is transient, summoned by the pointer; moving the popover would make it
+  jump twice for a glance at the Sidebar. A click in the card is the
+  Sidebar view's, not the board page's, so it does not close the popover
+  either; the popover is seen again as the card folds away.
+- **Surfaces with a scale of their own** keep it inside an element that
+  isolates it (`isolation: isolate`): the control-mode terminal
+  (`.control-terminal-shell`, `CONTROL_Z` above, whose `state` — connecting,
+  failed — covers the dead surface whole) and Monaco (`.monaco-editor`
+  inside `.devhub-editor-window`, which also isolates an extension's page
+  over it). Their internal numbers never meet the page's.

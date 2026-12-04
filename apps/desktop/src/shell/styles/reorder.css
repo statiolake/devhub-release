@@ -69,7 +69,7 @@
 [data-drop-before="true"]::after,
 [data-drop-after="true"]::after {
   position: absolute;
-  z-index: 1;
+  z-index: var(--z-raised);
   right: 0;
   /* The terms are restated rather than inherited: this hangs off the tree item
      and not off the row inside it. The one thing the line has to line up with

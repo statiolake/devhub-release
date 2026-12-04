@@ -43,6 +43,7 @@ import {
 import type { AppErrorWire } from "../ipc/appShell.js";
 import type { AppSnapshot, PaneFocusTarget } from "./appModel.js";
 import type { SideTab } from "./sideArea.js";
+import type { StartModel } from "./agentModel.js";
 import type { OrchestratorView } from "./orchestratorView.js";
 import type { SmartButtonsSpot } from "./smartButtons.js";
 import type { TerminalZoomDirection } from "./terminalZoom.js";
@@ -384,9 +385,12 @@ export type UserIntent =
        */
       readonly managed?: true;
       /**
-       * The person opened it explicitly (prefix `f` or `i`): the Workspace is
-       * pinned (`Workspace.pinned`), the one fact the Sidebar lists by. Set by
-       * no other path; one that was open already is pinned by it too.
+       * The person opened it — every open of the window's, `AppController.
+       * openFolder`, where the rule is, and a `devhub --tell` open from the
+       * person's side (their shell, an Agent of their own) — so the
+       * Workspace is pinned (`Workspace.pinned`), the one fact the Sidebar
+       * lists by. Set by no other path; one that was open already is pinned
+       * by it too.
        */
       readonly byPerson?: true;
       /**
@@ -460,9 +464,15 @@ export type UserIntent =
       /**
        * The model the Agent runs on, over its profile's own (`agentModel.ts`):
        * a Claude profile only. Main puts it in the snapshot as its one
-       * `--model`.
+       * `--model`, and keeps it as chosen only when the start chose it.
        */
-      readonly model?: string;
+      readonly model?: StartModel;
+      /**
+       * The name it is started with, as a person's (`Agent.named`): the
+       * name its trust question asks for (`agent new --name`). Absent: the
+       * label DevHub gives it.
+       */
+      readonly name?: string;
       /** `"none"`: start it without selecting it (`IntentFocus`). */
       readonly focus?: IntentFocus;
     }

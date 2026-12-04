@@ -271,7 +271,7 @@ describe("the Agents page's requests", () => {
 		};
 		const settings = { send: () => undefined, isDestroyed: () => false };
 		registerVoiceIpc({
-			ipcMain: {
+			pageIpc: {
 				handle: (channel: string, handler: Handler) =>
 					void handlers.set(channel, handler),
 				on: (channel: string, handler: Handler) =>

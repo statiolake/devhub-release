@@ -36,6 +36,8 @@ export interface ConversationObservation {
 	readonly promptCache?: PromptCache | undefined;
 	/** The turn running is upkeep, not work (`isMaintenanceTurn`). */
 	readonly maintenance?: boolean;
+	/** The idle CLI is stopped (`ConversationReading.asleep`): a mark on the row, not its words. */
+	readonly asleep?: true;
 	/** Which context a message sent now lands in (`contextKey`). */
 	readonly contextKey?: string;
 	/** The permission prompt it waits on (`permissionAsk`), if any. */
@@ -48,9 +50,6 @@ export interface ConversationObservation {
 	/** The latest turn was refused for want of API credit (`creditStop`). */
 	readonly creditStop?: true;
 }
-
-/** What an Agent whose idle CLI DevHub stopped says it is doing (`ConversationReading.asleep`). */
-export const ASLEEP = "Asleep";
 
 const FAILURE_CODES: Readonly<
 	Record<ConversationFailureCode, AgentFailureCode>
@@ -106,9 +105,10 @@ export function observeConversation(
 	const { state } = transcript;
 	return {
 		status: conversationStatus(transcript),
-		// Asleep, it has nothing going on to say; that it is asleep is the news.
-		activity:
-			reading.asleep === true ? ASLEEP : conversationActivity(transcript),
+		// Asleep, it still says what it last did: the sleep is a mark beside
+		// the words (`asleep`), never the words.
+		activity: conversationActivity(transcript),
+		...(reading.asleep === true ? { asleep: true as const } : {}),
 		// Upkeep, or the past read again after a restart of DevHub: not work.
 		...(isMaintenanceTurn(transcript) || reading.restoring === true
 			? { maintenance: true }

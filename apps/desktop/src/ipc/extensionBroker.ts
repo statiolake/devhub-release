@@ -48,7 +48,7 @@ import type {
 	NodeFlags,
 	PartRole,
 } from "./extensionManifest.js";
-import type { JsonValue } from "./extensionHost.js";
+import type { JsonValue, LspServerStatus } from "./extensionHost.js";
 
 /**
  * Where a Workspace's host runs, told with its port (`UiHostConnect`): the
@@ -67,10 +67,8 @@ export interface BrokerExtension {
 	/** `owner/repo`: the extension's key in every message. */
 	readonly repository: string;
 	readonly manifest: ExtensionManifest;
-	/** The version's tag (or a bundled pin's). */
+	/** The version's tag. */
 	readonly tag: string;
-	/** Bundled with DevHub: no question, every effective capability. */
-	readonly bundled: boolean;
 	/**
 	 * What the person approved for this version, by role (`lock.json`), or
 	 * `null` until they answer: the first activation asks.
@@ -181,7 +179,6 @@ export interface ExtensionInfoWire {
 	readonly title: string;
 	readonly version: string;
 	readonly tag: string;
-	readonly bundled: boolean;
 	/** Its page (XT6): its title and where it is placed. */
 	readonly page: {
 		readonly title: string;
@@ -437,6 +434,20 @@ export interface LspPartHooks {
 	readonly requests: readonly string[];
 	readonly send: readonly string[];
 	readonly receive: readonly string[];
+	/** What its part says of it (`languages.setStatus`); `null` nothing. */
+	readonly status: LspServerStatus | null;
+}
+
+/**
+ * How a server is started (decision 23): its argv and environment, the
+ * root it serves, and the Workspace's settings; what the host asks a part's
+ * `languages.resolveLaunch` before it starts its server.
+ */
+export interface LspLaunchWire {
+	readonly command: readonly string[];
+	readonly env: { readonly [name: string]: string };
+	readonly root: string;
+	readonly settings: { readonly [key: string]: JsonValue };
 }
 
 /**
@@ -634,6 +645,23 @@ export interface BrokerMethods {
 		readonly params: LspPartMessage & { readonly hook: "send" | "receive" };
 		readonly result: JsonValue;
 	};
+	/**
+	 * A host to the broker, before each start of a part's server (decision
+	 * 23): the broker starts the declaring part (its `activate` run, so its
+	 * `languages.resolveLaunch` is held), runs its hooks, and answers the
+	 * launch to use, or `null` to keep the one given.
+	 */
+	"lsp/part/launch": {
+		readonly params: {
+			readonly extension: string;
+			readonly server: string;
+			readonly launch: LspLaunchWire;
+		};
+		readonly result: {
+			readonly command?: readonly string[];
+			readonly env?: { readonly [name: string]: string };
+		} | null;
+	};
 	/** A host to a part's process (Node IPC): run `activate`. */
 	"part/activate": { readonly params: PartInit; readonly result: null };
 	/** A host to a part's process: run `deactivate`. */
@@ -650,6 +678,11 @@ export interface BrokerNotifications {
 	 * stop (`deactivate`, then the usual stop), remembered for `broker/resume`.
 	 */
 	"broker/suspend": { readonly workspace: string };
+	/** Main to the broker: a Workspace's settings changed (`workspace.settings.onDidChange`, decision 23). */
+	"broker/workspaceSettings": {
+		readonly workspace: string;
+		readonly settings: { readonly [key: string]: JsonValue };
+	};
 	/** The Editor page to the broker: its current window changed (`ui.active`); `null` for none. */
 	"ui/active": { readonly active: ActiveEditorWire | null };
 	"ext/notify": ExtCallParams;

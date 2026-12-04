@@ -299,37 +299,68 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "editor.language_servers.*.command",
-        type: "array of strings (required)",
+        type: "array of strings (required without `package`)",
         means:
           "A language server's argv, one `[editor.language_servers.<name>]` table per server; the program is resolved in the toolchain, as the person's own programs are. There are no built-in servers. A change takes effect at the next host start.",
         example: '["rust-analyzer"]',
         machine: true,
       },
       {
+        key: "editor.language_servers.*.package",
+        type: "string (a mason-registry package name)",
+        means:
+          "A package of mason-registry (Neovim Mason's registry) that provides the server. DevHub downloads it on this Mac, locks each file by sha256, and delivers it to the server's place (an SSH host, a container), which needs no internet. `command` may then be left out when the package has one bin; when given, its first word names one of the package's bins. github, generic and npm packages are installed; pypi, cargo, golang and the others are refused with a sentence.",
+        example: '"lua-language-server"',
+      },
+      {
+        key: "editor.language_servers.*.version",
+        type: "string",
+        means:
+          "The package's version. Absent: the version DevHub locked at the first install, else the pinned registry's. Writing it is how a package is updated.",
+        example: '"3.19.2"',
+      },
+      {
         key: "editor.language_servers.*.languages",
-        type: "array of Monaco language ids (required)",
-        means: "The languages the server serves.",
+        type: "array of language ids (required)",
+        means:
+          "The languages the server serves, by the Editor's language ids (the `'filetype'` of a buffer): every language Monaco ships (`c`, `cpp`, `csharp`, `java`, `kotlin`, `lua`, `python`, `ruby`, `shell`, …) and DevHub's own `json`, `jsonc`, `toml`, `nim`, `terraform` (`.tf`), `terraform-vars` (`.tfvars`) and `hcl`. The id is also the `languageId` the server is told.",
         example: '["rust"]',
       },
       {
         key: "editor.language_servers.*.root_markers",
-        type: "array of file names",
+        type: "array of file names or globs",
         means:
-          "The nearest ancestor of a file holding one is the server's root; none given or found: the Workspace's folder.",
-        example: '["Cargo.toml", ".git"]',
+          "The nearest ancestor of a file holding one is the server's root; none given or found: the Workspace's folder. A marker with `*`, `?`, `[` or `{` is a glob of one name (no `/`), matched against each directory's entries.",
+        example: '["*.csproj", "*.sln", ".git"]',
       },
       {
-        key: "editor.language_servers.*.settings",
-        type: "table",
+        key: "editor.language_servers.*.root_required",
+        type: "bool",
         means:
-          "What the server's `workspace/configuration` requests are answered from.",
-        example: '{ "rust-analyzer" = { check = { command = "clippy" } } }',
+          "Start the server only for a file under one of its `root_markers` (lspconfig's `workspace_required`): no marker found, no server, rather than one at the Workspace's folder. Needs `root_markers`. Absent: false.",
+        example: "true",
+      },
+      {
+        key: "editor.language_servers.*.disable",
+        type: "array of LSP feature names",
+        means:
+          "Features never asked of this server: left out of the capabilities it is told DevHub has, never requested and never taken from its registrations. The names are LSP's `textDocument` client capabilities: `semanticTokens`, `inlayHint`, `codeLens`, `documentHighlight`, `hover`, `completion`, `signatureHelp`, `definition`, `declaration`, `typeDefinition`, `implementation`, `references`, `documentSymbol`, `codeAction`, `formatting`, `rangeFormatting`, `rename`, `inlineCompletion`, and the ones DevHub asks of no server yet (`callHierarchy`, `colorProvider`, `documentLink`, `foldingRange`, `inlineValue`, `linkedEditingRange`, `moniker`, `onTypeFormatting`, `selectionRange`, `typeHierarchy`).",
+        example:
+          '["semanticTokens", "inlayHint", "codeLens", "documentHighlight"]',
       },
       {
         key: "editor.language_servers.*.init_options",
         type: "table",
-        means: "The server's `initializationOptions`.",
+        means:
+          'The server\'s `initializationOptions`, over the settings section `init_options_section` names. What its `workspace/configuration` requests are answered from is not here: it is `editor-settings.toml` beside this file (VS Code\'s keys, `"rust-analyzer.check.command" = "clippy"`), under each Workspace\'s `.vscode/settings.json` and `.devhub/settings.toml`; a `settings` key here is refused.',
         example: "{ cargo = { allFeatures = true } }",
+      },
+      {
+        key: "editor.language_servers.*.init_options_section",
+        type: "string",
+        means:
+          "The section of the settings tree (`editor-settings.toml` under `.vscode/settings.json` under `.devhub/settings.toml`) the server takes as its `initializationOptions`; empty: all of them. Absent: none.",
+        example: '"rust-analyzer"',
       },
     ],
   },
@@ -933,7 +964,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         default: JSON.stringify(DEFAULT_ORCHESTRATOR_PERMISSIONS),
         means:
           "What the orchestrator may run without asking you: DevHub says this permission in your place in the first message of every orchestrator session, for auto mode's classifier to take as your words (not as --allowedTools rules, so each call is still judged). Irreversible operations (delete, force, push, merge, release, deploy, publish) are never granted.",
-        example: '["agent new", "agent stop", "escalation answer", "task"]',
+        example: '["agent new", "agent stop", "escalation screen", "task"]',
       },
       {
         key: "orchestrator.saving_threshold",
@@ -964,7 +995,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   {
     header: '[orchestrator.purposes] <purpose> = ["<profile id>", …]',
     docs: "docs/orchestrator.md#purposes-orchestratorpurposes",
-    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list, then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). Every chain ends at solver. These are members\' recommended profiles (plus the gate checker\'s); the leader and its forks run on [orchestrator] model / effort, and orchestrator.worker_guide says in words how the leader picks a member\'s purpose or profile. The old `[orchestrator.tiers]` and `purposes.handler` are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["claude-haiku"]\ngate_checker = ["claude-haiku", "codex-mini"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n```',
+    note: 'Each purpose is an ordered list of profile ids (one id is fine too). A new session takes the first usable profile of the purpose\'s list, then of each fallback\'s, on its plan; only when no plan is usable does it take a paid route (Claude\'s API key or extra usage). Every chain ends at solver. These are members\' recommended profiles (plus the gate checker\'s); the leader and its forks run on [orchestrator] model / effort, and orchestrator.worker_guide says in words how the leader picks a member\'s purpose or profile. The old `[orchestrator.tiers]`, `purposes.handler` and `purposes.screener` (screening is a leader turn) are refused.\n\n```toml\n[orchestrator.purposes]\nquick_text = ["claude-haiku"]\ngate_checker = ["claude-haiku", "codex-mini"]\nchore = ["claude-sonnet", "codex-mini"]\nresearch = ["claude-max"]\nsolver = ["claude-max", "codex-pro"]\nreview_light = ["codex-pro", "claude-sonnet"]\nreview_deep = ["claude-max", "codex-pro"]\n```',
     keys: [
       {
         key: "orchestrator.purposes.quick_text",
@@ -1019,7 +1050,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
   },
   {
     header: "[orchestrator.github]",
-    note: 'A lane means something only through a Project workflow: blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Blocked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Parked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\nwork = "complete"\nwhen = [{ fact = "issue.state", equals = "closed" }]\n```',
+    note: 'A lane means something only through a Project workflow: blocked_lanes and quiet_lanes are gone (refused, naming this). A lane where work waits on its gates is a state with work = "waiting"; one where the person parks cards, work = "paused". States must not overlap (several full matches are a choice, not first-wins):\n\n```toml\n[orchestrator.github]\nprojects = ["my-org/7"]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "work"\nwork = "active"\nprimary_entry_point = true\nentry = { assign_to_me = true }\nwhen = [\n  { fact = "issue.state", equals = "open" },\n  { fact = "issue.assigned_to_me", equals = true },\n  { fact = "issue.lane", equals = "Blocked", not = true },\n  { fact = "issue.lane", equals = "Parked", not = true },\n]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "blocked"\nwork = "waiting"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Blocked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "parked"\nwork = "paused"\nwhen = [{ fact = "issue.state", equals = "open" }, { fact = "issue.lane", equals = "Parked" }]\n\n[[orchestrator.github.workflows."my-org/7"]]\nname = "done"\nwork = "complete"\nwhen = [{ fact = "issue.state", equals = "closed" }]\n```\n\nA state the task may enter only with the person\'s permission says so with approval = "<step>" (e.g. a "merge" state with approval = "merge"): it is entered only once the member\'s proceed escalation for that step was answered 「すすめてよい」 on the task\'s premise then; staying there is never gated, and leaving it consumes the permission. Another state says the step is not proceeded yet with { fact = "approved", contains = "<step>", not = true } — two states in one lane, before and after; the step must be some state\'s approval. done_allowed = true on a state lets task done declare the work done there (elsewhere it is refused). A task whose Issue is on no workflow (and with no default_workflow) has no workflow: its work is free and task done is allowed. requires_review and the fact report.accepted are gone (refused, naming approval).',
     keys: [
       {
         key: "orchestrator.github.projects",
@@ -1037,10 +1068,17 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '"3m"',
       },
       {
+        key: "orchestrator.github.default_workflow",
+        type: 'string "OWNER/NUMBER", one of workflows',
+        means:
+          "The workflow of a task whose controlling Issue is on no Project with a workflow. Absent: such a task has none, and its work is free.",
+        example: '"my-org/7"',
+      },
+      {
         key: "orchestrator.github.workflows",
         type: "table of Project references to arrays of workflow states",
         means:
-          "Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub's start every task whose Issue matches no state is entered there (logged, and the leader told). See Project workflows in docs/orchestrator.md.",
+          'Classifies a task from its linked Issue and the observed facts of the registered Project. Each state declares its conditions, work mode and optional entry placement. Exactly one state per Project is primary_entry_point = true, with an entry: at DevHub\'s start every task whose Issue matches no state is entered there (logged, and the leader told). A state with approval = "<step>" is entered only with the person\'s 「すすめてよい」 on the member\'s proceed for that step (staying is never gated; leaving consumes it); the fact approved (contains = "<step>", with not = true) matches a state only while that step is not proceeded, for two states in one lane. done_allowed = true lets task done declare the work done in the state (the master\'s 完了 closes it). A task also completes when its state is work = "complete" and its Issue and pull requests are closed: DevHub then stops its agents, removes its worktrees and closes it. A state marked drop = true (never with an entry or as the primary entry point) has its tasks dropped by rule: DevHub stops tracking them and tells the leader; GitHub is not touched. See Project workflows in docs/orchestrator.md.',
         example:
           '{ "my-org/7" = [{ name = "open", work = "active", primary_entry_point = true, entry = { assign_to_me = true }, when = [{ fact = "issue.state", equals = "open" }] }, { name = "closed", work = "complete", when = [{ fact = "issue.state", equals = "closed" }] }] }',
       },

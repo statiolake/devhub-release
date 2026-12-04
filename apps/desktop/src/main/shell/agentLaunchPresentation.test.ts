@@ -143,6 +143,7 @@ describe("launching a GUI Claude Agent", () => {
 			profile("claude"),
 			"gui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toEqual({ kind: "started" });
@@ -176,6 +177,24 @@ describe("launching a GUI Claude Agent", () => {
 });
 
 describe("trust before a GUI Agent's CLI runs", () => {
+	it("asks for it by the name the launch gives it, not its id: it is not in the model yet", async () => {
+		const check = vi.fn(() =>
+			Promise.resolve({ servers: [], leftOut: [], projectRoot: "/srv/api" }),
+		);
+		const { adapter, model } = wired(undefined, { check });
+		expect(model.agent(AGENT)).toBeUndefined();
+		await adapter.launch(
+			WORKSPACE,
+			AGENT,
+			profile("claude"),
+			"gui",
+			"/srv/api",
+			"API 500 investigation",
+		);
+		const requester = (check.mock.calls[0] as unknown as unknown[])[3];
+		expect(requester).toBe("API 500 investigation");
+	});
+
 	it("starts nothing when the person did not trust the folder", async () => {
 		const { adapter, launchAgent } = wired(undefined, {
 			check: () =>
@@ -191,6 +210,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 			profile("claude"),
 			"gui",
 			"/srv/api",
+			"Claude 1",
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain("is not trusted");
@@ -223,6 +243,7 @@ describe("trust before a GUI Agent's CLI runs", () => {
 			profile("claude"),
 			"gui",
 			"/srv/api",
+			"Claude 1",
 		);
 		const args = (
 			launchAgent.mock.calls[0] as unknown as [unknown, { args: string[] }]
@@ -246,6 +267,7 @@ describe("launching a GUI Codex Agent", () => {
 			profile("codex"),
 			"gui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toEqual({ kind: "started" });
@@ -290,6 +312,7 @@ describe("launching a terminal Agent", () => {
 				profile(kind),
 				"tui",
 				"/srv/api",
+				"Claude 1",
 			);
 
 			expect(result).toEqual({ kind: "started" });
@@ -398,6 +421,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			profile("claude"),
 			"tui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toEqual({ kind: "started" });
@@ -425,6 +449,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			profile("claude"),
 			"gui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(launchAgent).toHaveBeenCalledWith(
@@ -452,7 +477,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			"tui",
 		);
 
-		await adapter.launch(WORKSPACE, AGENT, own, "tui", "/srv/api");
+		await adapter.launch(WORKSPACE, AGENT, own, "tui", "/srv/api", "Claude 1");
 
 		expect(launchAgent).toHaveBeenCalledWith(
 			expect.anything(),
@@ -478,6 +503,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			profile("claude"),
 			"tui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toMatchObject({ kind: "failed" });
@@ -497,6 +523,7 @@ describe("a Claude Agent runs on DevHub's bash", () => {
 			profile("codex"),
 			"tui",
 			"/srv/api",
+			"Claude 1",
 		);
 
 		expect(result).toEqual({ kind: "started" });

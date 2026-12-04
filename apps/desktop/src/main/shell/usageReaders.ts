@@ -9,8 +9,16 @@
  * reader must never load or start one. With several profiles of a kind, the
  * first is the one read; the others are assumed to share its account.
  *
- * **No process stays between readings.** Each reading starts the CLI, does the
- * handshake and one read, and kills it — also when it fails or times out.
+ * **One process per CLI, kept between readings.** The reader starts the CLI,
+ * does the handshake, and asks again at each reading on the same process: a
+ * start of `claude -p` costs about 0.5–0.7 s of CPU, a `get_usage` on a
+ * running one next to nothing, and an idle one about 0.1–0.2% of a core but
+ * about 180 MB resident (claude 2.1.336, Linux) — per reader, so each
+ * `[claude] accounts` reader keeps one too. Claude's reader starts no MCP
+ * server (`CLAUDE_USAGE_FLAGS`), so none is held with it. The process is let go when the next reading is far
+ * off (over `KEEP_OPEN_MS`: DevHub quiet, a backoff), when an attempt fails,
+ * and when the readers stop. One that ended between two readings is said in
+ * the log and started again.
  *
  * - **Claude**: `claude -p` in stream-json (`CLAUDE_USAGE_FLAGS`), sent the
  *   control requests `initialize` and then `get_usage` — the SDK's
@@ -30,7 +38,20 @@
  * By the most used window of the reader's latest reading: 60 s, 15 s from 90%,
  * 5 s from 99% (Codex's TUI rule also has 30 s from 75%; Claude's endpoint is
  * experimental, so it stays at 60 s until a window reaches 90%). The first
- * reading is at start.
+ * reading is at start, and is always taken. Then, when a reading is due:
+ *
+ * - **Live Agents first.** It is skipped while a GUI Agent of the CLI moved
+ *   the readout within the cadence (`agentReadAt`; see `usageLimits.ts`):
+ *   their rate-limit reports are the same limits, already in the readout. Not
+ *   for longer than `AGENT_SKIP_MAX_MS` since the reader's last attempt: an
+ *   Agent's report may name one window only, and only the reader reads the
+ *   extra usage. A reader given no `agentReadAt` (a `[claude] accounts`
+ *   reader, whose account no Agent's report names) never skips.
+ * - **Nobody looking.** While DevHub is quiet (`activity`: no window shown, or
+ *   the machine idle or locked) the wait is at least `QUIET_INTERVAL_MS`, and
+ *   the process is let go. `wake()` — a window shown or focused, the machine
+ *   back — ends such a wait: the reading is taken at once if the usual cadence
+ *   has passed since the last attempt, and otherwise when it has.
  *
  * # When there is no reading
  *
@@ -40,20 +61,20 @@
  *   refuses, a response in a shape DevHub does not read, or a whole attempt —
  *   finding the command, the environment, the start, the handshake and the
  *   read — not done within 30 s (`READ_TIMEOUT_MS`). That attempt's process is
- *   killed (and a process that will not go is killed hard).
+ *   killed (and a process that will not go is killed hard); the next attempt
+ *   starts another.
  * - **No reading**: Claude answering that the plan has limits but it could
  *   not fetch them just now (`rate_limits: null`: its usage endpoint answered
- *   429, or could not be reached). Each reading is a fresh process, so nothing
- *   the CLI remembers of a 429 carries over to the next one — asking again
- *   every minute only keeps the endpoint saying no.
+ *   429, or could not be reached) — asking again every minute only keeps the
+ *   endpoint saying no.
  *
  * Either way the next attempt backs off: after the first, at the usual
  * cadence; then 2, 5 and 10 minutes (`BACKOFF_MS`), staying at 10 until an
  * attempt reads. A reading ends the streak. Readings already taken stay in the
- * readout meanwhile, which goes on with what GUI Agents report, and the
- * reader's status (`deps.status`: when it last read, why its latest attempt
- * gave nothing) goes on the wire, so the readout fades and its tooltip says
- * when it last read and why it could not since. Readings are one at a time per
+ * readout meanwhile, which goes on with what GUI Agents report, and why the
+ * latest attempt gave nothing (`deps.problem`) goes on the wire beside when
+ * the limits were last read, so the readout fades and its tooltip says when
+ * it last read and why it could not since. Readings are one at a time per
  * CLI, so a slow one never overlaps or holds up the next. A failure to start
  * also looks the command up again at the next attempt, in case it moved.
  *
@@ -70,11 +91,12 @@
  * Every attempt's outcome goes to main's log (`devhub-main.log`), as
  * `[devhub] usage reader <cli>: …` — `read in 1.2 s: 5-hour 34% resets …`,
  * `no reading in 0.9 s: …`, `failed after 30.0 s: …`, with the next attempt's
- * delay — but only when it is not the same kind of outcome as the line before
- * (or a failure with other words), and otherwise once every 15 minutes with how
- * many attempts went unsaid, so a reader that reads every minute adds four
- * lines an hour. (`usageLimits.ts` logs, as `[devhub] usage <cli>: kept …`, a
- * window the readout kept over the reader's reading of it.)
+ * delay — and so does a skipped reading (`skipped: …`) — but only when it is
+ * not the same kind of outcome as the line before (or a failure with other
+ * words), and otherwise once every 15 minutes with how many went unsaid, so a
+ * reader that reads every minute adds four lines an hour. (`usageLimits.ts`
+ * logs, as `[devhub] usage <cli>: kept …`, a window the readout kept over the
+ * reader's reading of it.)
  */
 
 import { spawn } from "node:child_process";
@@ -108,7 +130,7 @@ import {
 	LIMITED_CLIS,
 	LOG_AGAIN_MS,
 	type LimitedCli,
-	type UsageReaderStatus,
+	type UsageReaderProblem,
 } from "./usageLimits.js";
 
 const CLI_NAMES: Readonly<Record<LimitedCli, string>> = {
@@ -207,6 +229,11 @@ export interface UsageSource {
 	read(): Promise<UsageReading | undefined>;
 	/** Stop its process. Idempotent. */
 	close(): void;
+	/**
+	 * Aborted once it can answer nothing more: its process ended, or said
+	 * something that could not be read. The reason says which.
+	 */
+	readonly ended: AbortSignal;
 }
 
 /**
@@ -284,6 +311,10 @@ export class ClaudeUsageSource implements UsageSource {
 
 	close(): void {
 		this.child.kill();
+	}
+
+	get ended(): AbortSignal {
+		return this.#pending.ended;
 	}
 
 	async open(): Promise<void> {
@@ -367,6 +398,10 @@ export class CodexUsageSource implements UsageSource {
 
 	close(): void {
 		this.child.kill();
+	}
+
+	get ended(): AbortSignal {
+		return this.#pending.ended;
 	}
 
 	async open(): Promise<void> {
@@ -582,6 +617,18 @@ const NO_READING: Readonly<Record<LimitedCli, string>> = {
 	codex: "no reading: Codex had no limits to say just now",
 };
 
+/** Whether anybody may be looking: a window shown and the machine in use. */
+export type UsageActivity = "active" | "quiet";
+
+/** The shortest wait while DevHub is quiet (no window shown, the machine idle). */
+export const QUIET_INTERVAL_MS = 10 * 60_000;
+
+/** A wait longer than this lets the reader's process go; it is started again after. */
+export const KEEP_OPEN_MS = 2 * 60_000;
+
+/** The longest a reader skips for live Agents, since its own last attempt. */
+export const AGENT_SKIP_MAX_MS = 10 * 60_000;
+
 export interface UsageReadersDeps {
 	/** Settings' profiles, in its order. */
 	readonly profiles: readonly ConfiguredAgentProfile[];
@@ -592,12 +639,20 @@ export interface UsageReadersDeps {
 	/** DevHub's own version, which Codex is told. */
 	readonly clientVersion: string;
 	readonly spawn: (command: MachineCommand, cwd: string) => LineProcess;
+	/** A reading, taken just now. */
 	readonly deliver: (cli: LimitedCli, reading: UsageReading) => void;
 	readonly note: (cli: LimitedCli, note: UsageNoteWire) => void;
-	/** The reader's status after each attempt: when it last read, why it could not since. */
-	readonly status: (cli: LimitedCli, status: UsageReaderStatus) => void;
+	/** An attempt gave nothing: when, and why. */
+	readonly problem: (cli: LimitedCli, problem: UsageReaderProblem) => void;
 	/** The root surface: a reader's failure, once per streak. */
 	readonly report: (failure: NamedFailure) => void;
+	/**
+	 * When a live GUI Agent of the CLI last moved the readout (epoch ms, by
+	 * `now`); absent: this reader never skips for Agents.
+	 */
+	readonly agentReadAt?: (cli: LimitedCli) => number | undefined;
+	/** Whether anybody may be looking; `"active"` by default. */
+	readonly activity?: () => UsageActivity;
 	readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 	/** Main's log; `console.log` by default. */
 	readonly log?: (line: string) => void;
@@ -626,16 +681,29 @@ function delay(ms: number): string {
 	return ms >= 60_000 ? `${String(Math.round(ms / 60_000))} min` : seconds(ms);
 }
 
+/** The readers, once started. */
+export interface UsageReaders {
+	stop(): void;
+	/**
+	 * Somebody may be looking again (a window shown or focused, the machine
+	 * back): a wait stretched while DevHub was quiet ends early.
+	 */
+	wake(): void;
+}
+
 /**
  * Start a reader loop for each CLI with plan limits that has a profile; stop
  * them all with the answer. Everything a reader does — finding its command,
  * starting it, reading — happens after this returns.
  */
-export function startUsageReaders(deps: UsageReadersDeps): { stop(): void } {
+export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 	const stopped = new AbortController();
 	/** The processes alive now, at most one per CLI. */
 	const live = new Set<UsageSource>();
+	/** The waits a `wake()` may end: each reader's current one. */
+	const wakers = new Set<AbortController>();
 	const wait = deps.wait ?? waitFor;
+	const activity = deps.activity ?? (() => "active" as const);
 	const log =
 		deps.log ??
 		((line: string) => {
@@ -649,52 +717,119 @@ export function startUsageReaders(deps: UsageReadersDeps): { stop(): void } {
 			log(`[devhub] usage reader ${cli}: ${line}`);
 		};
 		let program: string | undefined;
-		// One process for one reading, killed whatever comes of it; every
-		// step of it under the one timeout.
+		/** The open process, kept between readings. */
+		let source: UsageSource | undefined;
+		const letGo = () => {
+			if (source === undefined) return;
+			live.delete(source);
+			source.close();
+			source = undefined;
+		};
+		// One reading, on the kept process or a new one; every step of it
+		// under the one timeout. A failure lets the process go.
 		const attempt = async (signal: AbortSignal): Promise<Outcome> => {
-			if (program === undefined) {
-				const resolved = await deps.runtime.resolveProgram(
-					profile.command,
-					deps.searchPath,
+			if (source?.ended.aborted === true) {
+				say(
+					`its process ended between readings (${failureText(source.ended.reason)}); starting another`,
 				);
-				if (resolved.kind === "unavailable") return { kind: "not_found" };
-				program = resolved.value;
+				letGo();
 			}
-			const env = { ...(await deps.runtime.environment()), ...profile.env };
-			const home = await deps.runtime.home();
-			if (signal.aborted) throw signal.reason;
-			if (stopped.signal.aborted) return { kind: "none", why: "stopped" };
-			const child = deps.spawn(usageCommand(cli, program, env), home);
-			const source =
-				cli === "claude"
-					? new ClaudeUsageSource(child)
-					: new CodexUsageSource(child, deps.clientVersion);
-			live.add(source);
+			if (source === undefined) {
+				if (program === undefined) {
+					const resolved = await deps.runtime.resolveProgram(
+						profile.command,
+						deps.searchPath,
+					);
+					if (resolved.kind === "unavailable") return { kind: "not_found" };
+					program = resolved.value;
+				}
+				const env = { ...(await deps.runtime.environment()), ...profile.env };
+				const home = await deps.runtime.home();
+				if (signal.aborted) throw signal.reason;
+				if (stopped.signal.aborted) return { kind: "none", why: "stopped" };
+				const child = deps.spawn(usageCommand(cli, program, env), home);
+				const opened =
+					cli === "claude"
+						? new ClaudeUsageSource(child)
+						: new CodexUsageSource(child, deps.clientVersion);
+				source = opened;
+				live.add(opened);
+				const abandon = () => {
+					if (source === opened) letGo();
+				};
+				signal.addEventListener("abort", abandon, { once: true });
+				try {
+					await opened.open();
+				} catch (failure) {
+					abandon();
+					throw failure;
+				} finally {
+					signal.removeEventListener("abort", abandon);
+				}
+			}
+			const asked = source;
 			const abandon = () => {
-				source.close();
+				if (source === asked) letGo();
 			};
 			signal.addEventListener("abort", abandon, { once: true });
 			try {
-				await source.open();
-				const reading = await source.read();
+				const reading = await asked.read();
 				return reading === undefined
 					? { kind: "none", why: NO_READING[cli] }
 					: { kind: "read", reading };
+			} catch (failure) {
+				abandon();
+				throw failure;
 			} finally {
 				signal.removeEventListener("abort", abandon);
-				live.delete(source);
-				source.close();
 			}
+		};
+		/**
+		 * Wait `ms`, or until `wake()`; whether it was woken. The process is
+		 * let go first when the wait is long.
+		 */
+		const pause = async (ms: number): Promise<boolean> => {
+			if (ms > KEEP_OPEN_MS) letGo();
+			const waking = new AbortController();
+			const stop = () => {
+				waking.abort();
+			};
+			stopped.signal.addEventListener("abort", stop, { once: true });
+			wakers.add(waking);
+			try {
+				await wait(ms, waking.signal);
+			} finally {
+				wakers.delete(waking);
+				stopped.signal.removeEventListener("abort", stop);
+			}
+			return waking.signal.aborted && !stopped.signal.aborted;
 		};
 		const loop = async (): Promise<void> => {
 			let last: UsageReading | undefined;
-			let readAt: number | undefined;
 			// Attempts in a row with no reading; whether this streak's failure was said.
 			let streak = 0;
 			let said = false;
-			// What the log said last, and how many attempts it has not said since.
+			// What the log said last, and how many lines it has not said since.
 			let logged: { key: string; at: number } | undefined;
 			let unsaid = 0;
+			const note = (key: string, line: string) => {
+				const at = now();
+				if (
+					logged === undefined ||
+					logged.key !== key ||
+					at - logged.at >= LOG_AGAIN_MS
+				) {
+					say(
+						unsaid === 0
+							? line
+							: `${line} [${String(unsaid)} attempts not logged since the last line]`,
+					);
+					logged = { key, at };
+					unsaid = 0;
+				} else {
+					unsaid += 1;
+				}
+			};
 			while (!stopped.signal.aborted) {
 				const started = now();
 				let outcome: Outcome;
@@ -713,24 +848,22 @@ export function startUsageReaders(deps: UsageReadersDeps): { stop(): void } {
 				const cadence =
 					last === undefined ? USUAL_INTERVAL_MS : pollInterval(cli, last);
 				let next: number;
-				let line: string;
-				let key: string;
 				if (outcome.kind === "read") {
 					last = outcome.reading;
-					readAt = now();
 					streak = 0;
 					said = false;
 					next = pollInterval(cli, last);
 					deps.deliver(cli, outcome.reading);
-					deps.status(cli, { readAt });
-					key = "read";
-					line = `read in ${seconds(took)}: ${
-						outcome.reading.kind === "no_plan_limits"
-							? "no plan limits"
-							: outcome.reading.windows.length === 0
-								? "no windows"
-								: outcome.reading.windows.map(describeWindow).join(", ")
-					}`;
+					note(
+						"read",
+						`read in ${seconds(took)}: ${
+							outcome.reading.kind === "no_plan_limits"
+								? "no plan limits"
+								: outcome.reading.windows.length === 0
+									? "no windows"
+									: outcome.reading.windows.map(describeWindow).join(", ")
+						}`,
+					);
 				} else {
 					streak += 1;
 					next =
@@ -741,10 +874,8 @@ export function startUsageReaders(deps: UsageReadersDeps): { stop(): void } {
 						outcome.kind === "none"
 							? outcome.why
 							: failureText(outcome.failure);
-					deps.status(cli, {
-						...(readAt === undefined ? {} : { readAt }),
-						problem: { at: now(), text },
-					});
+					deps.problem(cli, { at: now(), text });
+					const tail = ` (${String(streak)} in a row; next in ${delay(next)})`;
 					if (outcome.kind === "failed") {
 						// Looked up again next time: a command that would not
 						// start may have moved.
@@ -755,43 +886,63 @@ export function startUsageReaders(deps: UsageReadersDeps): { stop(): void } {
 								usageUnreadable(cli, profile.display_name, outcome.failure),
 							);
 						}
-						key = `failed: ${text}`;
-						line = `failed after ${seconds(took)}: ${text}`;
+						note(
+							`failed: ${text}`,
+							`failed after ${seconds(took)}: ${text}${tail}`,
+						);
 					} else {
-						key = "none";
-						line = `${text} (in ${seconds(took)})`;
+						note("none", `${text} (in ${seconds(took)})${tail}`);
 					}
-					line += ` (${String(streak)} in a row; next in ${delay(next)})`;
 				}
-				const at = now();
-				if (
-					logged === undefined ||
-					logged.key !== key ||
-					at - logged.at >= LOG_AGAIN_MS
-				) {
-					say(
-						unsaid === 0
-							? line
-							: `${line} [${String(unsaid)} attempts not logged since the last line]`,
+				// Until the next reading is due: the wait stretched while
+				// quiet, cut short by a wake, and a due reading skipped while
+				// live Agents keep the readout moving.
+				const attempted = now();
+				let ms = next;
+				for (;;) {
+					const quiet = activity() === "quiet";
+					const woken = await pause(
+						quiet ? Math.max(ms, QUIET_INTERVAL_MS) : ms,
 					);
-					logged = { key, at };
-					unsaid = 0;
-				} else {
-					unsaid += 1;
+					if (stopped.signal.aborted) return;
+					const since = now() - attempted;
+					if (woken) {
+						if (since >= next) break;
+						ms = next - since;
+						continue;
+					}
+					const agentAt = deps.agentReadAt?.(cli);
+					if (
+						agentAt !== undefined &&
+						now() - agentAt < next &&
+						since + next <= AGENT_SKIP_MAX_MS
+					) {
+						note(
+							"skipped",
+							`skipped: an Agent moved the readout ${seconds(now() - agentAt)} ago`,
+						);
+						ms = next;
+						continue;
+					}
+					break;
 				}
-				await wait(next, stopped.signal);
 			}
 		};
-		void loop().catch((failure: unknown) => {
-			// Nothing above throws; if it ever does, the log says the reader
-			// ended rather than it going quiet.
-			say(`stopped reading: ${failureText(failure)}`);
-		});
+		void loop()
+			.catch((failure: unknown) => {
+				// Nothing above throws; if it ever does, the log says the reader
+				// ended rather than it going quiet.
+				say(`stopped reading: ${failureText(failure)}`);
+			})
+			.finally(letGo);
 	}
 	return {
 		stop() {
 			stopped.abort();
 			for (const source of live) source.close();
+		},
+		wake() {
+			for (const waking of wakers) waking.abort();
 		},
 	};
 }

@@ -12,6 +12,8 @@
  * - The prompt (`command-prompt`, `confirm-before`): tmux's status line,
  *   which no popup or menu ever covers — so a prompt raised from a shell in
  *   a popup is over the popup — and its completion menu over it.
+ * - The surface's state (connecting, failed), which covers the dead
+ *   terminal whole.
  */
 export const CONTROL_Z = {
   panes: 1,
@@ -29,6 +31,8 @@ export const CONTROL_Z = {
   menu: 70,
   prompt: 80,
   completion: 90,
+  /** The surface's own state (connecting, failed): over all of it. */
+  state: 95,
 } as const;
 
 /** The table as CSS custom properties (`--control-z-<layer>`). */

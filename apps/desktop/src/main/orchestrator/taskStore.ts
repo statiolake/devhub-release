@@ -27,12 +27,8 @@
  * to one open task at most), writes and tells.
  */
 
-import type { LinkPlace } from "../../model/tasks.js";
 import type { IssuePair } from "../../model/issueDependencies.js";
-import {
-	issueSplitLines,
-	withOneIssuePerTask,
-} from "../../model/oneIssuePerTask.js";
+import { withOneIssuePerTask } from "../../model/oneIssuePerTask.js";
 import {
 	existsSync,
 	mkdirSync,
@@ -43,14 +39,12 @@ import {
 import { dirname, join } from "node:path";
 import { itemLinkKey } from "./invariant.js";
 import {
-	acceptsReview,
 	EscalationError,
 	escalationState,
+	isMemberKind,
 	isPending,
-	returnEscalation,
 	withdrawEscalation,
 	type Escalation,
-	type EscalationRecheck,
 	type EscalationAnsweredBy,
 	type NewEscalation,
 } from "../../model/escalations.js";
@@ -61,8 +55,11 @@ import {
 	completeTask,
 	createTask,
 	editTask,
-	autoLinkTask,
-	linkTask,
+	checkIssueUrl,
+	linkPull,
+	substantive,
+	syncPulls,
+	type LinkCheck,
 	observedAgent,
 	DEFAULT_DEADLINE_MS,
 	planOf,
@@ -70,10 +67,10 @@ import {
 	tasksFromJson,
 	unbindAgent,
 	markWorked,
+	withDirectTalk,
 	pickTaskAgent,
 	type TaskAgent,
 	type TaskAgentPick,
-	unlinkTask,
 	withEdges,
 	withGateMet,
 	withoutEmptyGates,
@@ -81,8 +78,6 @@ import {
 	withoutEdges,
 	type LiveTaskAgent,
 	type NewTask,
-	type QueuedStart,
-	type StartFailure,
 	type Task,
 	type TaskEdit,
 	type TasksFile,
@@ -120,16 +115,14 @@ import {
 	type PriorityPlace,
 } from "../../model/priority.js";
 import {
-	activateWaiting,
 	releaseScreened,
-	reviseEscalation,
+	reraiseRequest,
 	answerInFile,
 	raiseEscalation,
-	refuseGatesOnAsked,
-	withdrawMoved,
 	type AnswerOutcome,
 	type BranchHeads,
 	type RaiseOptions,
+	type ReraiseChanges,
 } from "../../model/escalationRules.js";
 
 /** A task as `task new` asks for one: with its place in the plan. */
@@ -250,7 +243,7 @@ export function refuseGates(
 
 /** A refusal of the gate rule, in words: what failed, how to meet it, what else to do. */
 export function gateRuleWords(id: number, why: string): string {
-	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (its Issue's Project workflow state is work = "waiting" or "deferred") or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or escalate (task.escalate) only if the next step is irreversible or needs a credential or secret only the person has (--secret). Nothing was changed.`;
+	return `gate=${String(id)} is refused: ${why}. A gate may be added only for a task that is blocked (its Issue's Project workflow state is work = "waiting" or "deferred") or that has no card at all. It takes cmd:, external:, time: and changed: (changed: only on an Issue or pull request outside the task's own cards), and --expect. Otherwise do not wait: keep working on the task, or have the member raise an escalation saying what it needs (the leader's screening releases to the person what is theirs). Nothing was changed.`;
 }
 
 /** A dry run reached its first write: every check passed (`TaskStore.dryRun`). */
@@ -266,7 +259,7 @@ export class DuplicateTask extends Error {
 		readonly link: string,
 	) {
 		super(
-			`${link} is already linked by %${String(existing.id)} 「${existing.title}」: one open task per Issue or pull request. Work on %${String(existing.id)} (agent new --task ${String(existing.id)} / issue assign --task ${String(existing.id)}), or unlink it there first. Nothing was made.`,
+			`${link} is already %${String(existing.id)} 「${existing.title}」's: one open task per Issue. Work on %${String(existing.id)} (agent new --task ${String(existing.id)} / issue assign --task ${String(existing.id)}), or drop it first (task drop ${String(existing.id)}). Nothing was made.`,
 		);
 	}
 }
@@ -304,12 +297,10 @@ function laneGates(
 }
 
 /**
- * `file` without its closed escalations: the store holds the questions
- * still asked, nothing of the past ones. A waiting one's `after` loses
- * those that were answered (satisfied); a withdrawn one stays named, so
- * `activateWaiting` withdraws what rested on it, as before. A completion
- * report the master answered leaves its verdict on its task
- * (`Task.lastReview`), what `task done` reads.
+ * `file` without its closed escalations: the store holds the escalations
+ * still pending, and the last one withdrawn on each open task that can be
+ * raised again (`escalation reraise`: a member's or the leader's kind, not
+ * DevHub's own), nothing else of the past ones.
  */
 export function withoutClosed(file: TasksFile): {
 	readonly file: TasksFile;
@@ -318,77 +309,26 @@ export function withoutClosed(file: TasksFile): {
 	const openTasks = new Set(
 		file.tasks.filter((task) => task.done === undefined).map((task) => task.id),
 	);
+	const lastWithdrawn = new Map<number, number>();
+	for (const one of file.escalations)
+		if (
+			escalationState(one) === "withdrawn" &&
+			openTasks.has(one.taskId) &&
+			(isMemberKind(one.kind) || one.kind === "done") &&
+			one.origin !== "devhub"
+		)
+			lastWithdrawn.set(
+				one.taskId,
+				Math.max(lastWithdrawn.get(one.taskId) ?? 0, one.id),
+			);
 	const kept = (one: Escalation) =>
-		isPending(one) ||
-		(escalationState(one) === "returned" && openTasks.has(one.taskId));
+		isPending(one) || lastWithdrawn.get(one.taskId) === one.id;
 	const closed = file.escalations.filter((one) => !kept(one));
 	if (closed.length === 0) return { file, closed };
-	const answered = new Set(
-		closed.filter((one) => one.answer !== undefined).map((one) => one.id),
-	);
-	const reviews = new Map<number, Escalation>();
-	for (const one of closed)
-		if (one.review === true && one.answer !== undefined) {
-			const seen = reviews.get(one.taskId);
-			if (seen === undefined || seen.answer!.at <= one.answer.at)
-				reviews.set(one.taskId, one);
-		}
 	return {
 		closed,
-		file: {
-			...file,
-			tasks:
-				reviews.size === 0
-					? file.tasks
-					: file.tasks.map((task) => {
-							const review = reviews.get(task.id);
-							return review === undefined
-								? task
-								: {
-										...task,
-										lastReview: {
-											escalation: review.id,
-											accepted: acceptsReview(
-												review,
-												review.answer!.quickReply === true
-													? (review.answer!.option ?? review.answer!.markdown)
-													: review.answer!.markdown,
-											),
-											...(review.answer!.quickReply === true &&
-											review.answer!.accepted === true &&
-											review.answer!.by === undefined
-												? { approvedByButton: true as const }
-												: {}),
-											...(review.premise?.tasks[String(task.id)] === undefined
-												? {}
-												: {
-														premiseRev: review.premise.tasks[String(task.id)],
-													}),
-											...(review.premise === undefined
-												? {}
-												: { heads: Object.values(review.premise.branches) }),
-										},
-									};
-						}),
-			escalations: file.escalations
-				.filter(kept)
-				.map((one) =>
-					one.after === undefined || !one.after.some((id) => answered.has(id))
-						? one
-						: afterWithout(one, answered),
-				),
-		},
+		file: { ...file, escalations: file.escalations.filter(kept) },
 	};
-}
-
-function afterWithout(
-	one: Escalation,
-	answered: ReadonlySet<number>,
-): Escalation {
-	const after = one.after!.filter((id) => !answered.has(id));
-	if (after.length > 0) return { ...one, after };
-	const { after: _gone, ...rest } = one;
-	return rest;
 }
 
 /**
@@ -422,6 +362,17 @@ export function withoutDone(file: TasksFile): TasksFile {
 		),
 	);
 }
+
+/** The loop's fields of a task (`TaskStore.setLoopFields`). */
+export type LoopField =
+	| "instruction"
+	| "escalationAnswer"
+	| "events"
+	| "nag"
+	| "notices"
+	| "startFailure"
+	| "waitVerdict"
+	| "approvals";
 
 export class TaskStore {
 	#file: TasksFile;
@@ -489,6 +440,14 @@ export class TaskStore {
 				);
 			} else {
 				file = tasksFromJson(parsed);
+				// One controlling Issue per task: links kept the old way are
+				// converted, once (`model/oneIssuePerTask.ts`).
+				const links = withOneIssuePerTask(parsed, file, now);
+				if (links.said !== undefined) {
+					file = links.file;
+					changed = true;
+					said.push(links.said);
+				}
 				// Lane gates (`lane-left:`) are gone: a stored one is deleted.
 				const removed = laneGates(parsed);
 				if (removed.length > 0) {
@@ -507,21 +466,6 @@ export class TaskStore {
 						`lane gates are gone: ${removed.map((one) => `gate=${String(one.id)}`).join(", ")} (lane-left:) deleted on load. A task whose Issue's workflow state is paused waits by itself now, with no gate.`,
 					);
 				}
-			}
-			// One Issue per task: a task linking several is split, once.
-			const split = withOneIssuePerTask(file, now);
-			if (split.splits.length > 0) {
-				file = {
-					...split.file,
-					issueSplits: [
-						...(split.file.issueSplits ?? []),
-						...issueSplitLines(split.splits),
-					],
-				};
-				changed = true;
-				said.push(
-					`a task links one Issue now: ${split.splits.map((one) => `%${String(one.task)} split into ${[one.task, ...one.made.map((made) => made.task)].map((id) => `%${String(id)}`).join(", ")}`).join("; ")} (the main leader is told).`,
-				);
 			}
 			const store = new TaskStore(path, io, file);
 			if (changed) {
@@ -655,18 +599,14 @@ export class TaskStore {
 		if (gone.size === 0) return;
 		this.#commit(
 			withoutTasks(
-				activateWaiting(
-					{
-						...this.#file,
-						escalations: this.#file.escalations.map((one) =>
-							gone.has(one.taskId) &&
-							(isPending(one) || escalationState(one) === "returned")
-								? withdrawEscalation(one, why, now)
-								: one,
-						),
-					},
-					now,
-				),
+				{
+					...this.#file,
+					escalations: this.#file.escalations.map((one) =>
+						gone.has(one.taskId) && isPending(one)
+							? withdrawEscalation(one, why, now)
+							: one,
+					),
+				},
 				gone,
 			),
 		);
@@ -682,7 +622,7 @@ export class TaskStore {
 			throw new EscalationError(
 				this.wasClosed(id)
 					? `!${String(id)} is already closed: nothing changed (DevHub keeps only open escalations).`
-					: `there is no escalation #${String(id)}. Run 'devhub --tell escalation list'.`,
+					: `there is no escalation !${String(id)}. Run 'devhub --tell escalation list'.`,
 			);
 		return found;
 	}
@@ -818,12 +758,10 @@ export class TaskStore {
 	 * whose denominators are frozen now.
 	 */
 	createTask(request: NewPlannedTask, now: number): Task {
-		// One open task per item, whatever made it (the sweep's adoption,
-		// `task new`, `issue assign`, the person's request): an item an open
-		// task links already is that task's, and a second is refused here, at
-		// the one place a task is made, so no path can race past a check of
-		// its own.
-		const taken = this.openTaskLinking(request.links ?? []);
+		// Refuse an Issue an open task already has, at the store boundary.
+		const taken = this.openTaskLinking(
+			request.issue === undefined ? [] : [request.issue],
+		);
 		if (taken !== undefined) throw new DuplicateTask(taken.task, taken.link);
 		const id = this.#file.nextTask;
 		const priority =
@@ -853,7 +791,7 @@ export class TaskStore {
 		if (request.deadline !== undefined)
 			file = deadlineIn(file, id, request.deadline, now);
 		// The one place a task is made: whatever made it (`task new`, the
-		// person's request, `issue assign`), it is never unplaced.
+		// person's request), it is never unplaced.
 		else if (planOf(file).unplaced().includes(id))
 			file = deadlineIn(file, id, now + DEFAULT_DEADLINE_MS, now);
 		this.#commit(file);
@@ -863,14 +801,18 @@ export class TaskStore {
 	/** The open task that links one of `links` (as an item), and which. */
 	openTaskLinking(
 		links: readonly string[],
+		except?: number,
 	): { readonly task: Task; readonly link: string } | undefined {
 		for (const link of links) {
 			const key = itemLinkKey(link);
 			if (key === undefined) continue;
 			const task = this.#file.tasks.find(
 				(one) =>
+					one.id !== except &&
 					one.done === undefined &&
-					one.links.some((each) => itemLinkKey(each) === key),
+					[...(one.issue === undefined ? [] : [one.issue]), ...one.pulls].some(
+						(each) => itemLinkKey(each) === key,
+					),
 			);
 			if (task !== undefined) return { task, link };
 		}
@@ -899,45 +841,25 @@ export class TaskStore {
 
 	/** DevHub raised escalation `escalation` for task `id`'s deadline passing. */
 	/**
-	 * The start held for task `id` while the slots are full: set (replacing
-	 * one held before), or dropped. Not a change of its substance: no rev.
+	 * The loop's own fields of open task `id` (`docs/orchestrator.md`, "What
+	 * is on the task"), changed by `change` from the task as it stands: a key
+	 * given as `undefined` is cleared. A task done or gone changes nothing:
+	 * its fields went with it. Not a change of its substance: no rev.
 	 */
-	setQueuedStart(id: number, start: QueuedStart | undefined): void {
-		const task = this.requireTask(id);
-		if (start === undefined) {
-			if (task.queuedStart === undefined) return;
-			const { queuedStart: _dropped, ...rest } = task;
-			this.#replace(rest);
-			return;
-		}
-		if (task.done !== undefined)
-			throw new PlanError(`%${String(id)} is done: it starts nothing.`);
-		// A new start answers the one that failed.
-		const { startFailure: _failure, ...open } = task;
-		this.#replace({ ...open, queuedStart: start });
-	}
-
-	/** Record the action taken for a task condition. */
-	setNeedsHandling(id: number, handling: Task["lastNeedsHandling"]): void {
+	setLoopFields(
+		id: number,
+		change: (task: Task) => {
+			readonly [K in LoopField]?: Task[K] | undefined;
+		},
+	): void {
 		const task = this.task(id);
 		if (task === undefined || task.done !== undefined) return;
-		if (
-			task.lastNeedsHandling?.fingerprint === handling?.fingerprint &&
-			task.lastNeedsHandling?.workedAt === handling?.workedAt
-		)
-			return;
-
-		const { lastNeedsHandling: _before, ...rest } = task;
-		this.#replace(
-			handling === undefined ? rest : { ...rest, lastNeedsHandling: handling },
-		);
-	}
-
-	/** A held start of task `id` failed to launch (`Task.startFailure`). */
-	setStartFailure(id: number, failure: StartFailure): void {
-		const task = this.requireTask(id);
-		if (task.done !== undefined) return;
-		this.#replace({ ...task, startFailure: failure });
+		const next: Record<string, unknown> = { ...task };
+		for (const [key, value] of Object.entries(change(task)))
+			if (value === undefined) delete next[key];
+			else next[key] = value;
+		if (JSON.stringify(next) === JSON.stringify(task)) return;
+		this.#replace(next as unknown as Task);
 	}
 
 	/**
@@ -1012,7 +934,6 @@ export class TaskStore {
 		const edges = requested.filter((edge) => !letGo(edge.from));
 		if (edges.length === 0) return base;
 		const file = withEdges(base, edges, now);
-		refuseGatesOnAsked(base, file);
 		// A gate put before a task (or a task after one) may not have that
 		// task's own work as its satisfier.
 		const before = planOf(base, this.#assignedToMe);
@@ -1120,7 +1041,6 @@ export class TaskStore {
 			],
 			now,
 		);
-		refuseGatesOnAsked(this.#file, file);
 		refuseSelfHeld(file, [id], this.#assignedToMe);
 		refuseGates(file, [id], this.#assignedToMe);
 		this.#commit(file);
@@ -1259,12 +1179,71 @@ export class TaskStore {
 		);
 	}
 
-	/** The tasks split into one per Issue, not yet told; then forgotten. */
-	takeIssueSplits(): readonly string[] {
-		const { issueSplits, ...rest } = this.#file;
-		if (issueSplits === undefined || issueSplits.length === 0) return [];
+	/** What the migration to one controlling Issue did, not yet told; then forgotten. */
+	takeLinkNotices(): readonly string[] {
+		const { linkNotices, ...rest } = this.#file;
+		if (linkNotices === undefined || linkNotices.length === 0) return [];
 		this.#commit(rest);
-		return issueSplits;
+		return linkNotices;
+	}
+
+	/** The link checks waiting for GitHub (`TasksFile.linkChecks`). */
+	linkChecks(): readonly LinkCheck[] {
+		return this.#file.linkChecks ?? [];
+	}
+
+	/**
+	 * Link check `check` carried out: its task's Issue given (a task with
+	 * none, migrated: the one time an Issue is set after creation) and its
+	 * pull requests set to `pulls`; the check dropped, `line` kept for the
+	 * main leader.
+	 */
+	settleLinkCheck(
+		check: LinkCheck,
+		change: { readonly issue?: string; readonly pulls: readonly string[] },
+		line: string | undefined,
+		now: number,
+	): void {
+		const { linkChecks, linkNotices, ...rest } = this.#file;
+		const left = (linkChecks ?? []).filter((one) => one !== check);
+		const notices = [
+			...(linkNotices ?? []),
+			...(line === undefined ? [] : [line]),
+		];
+		const file: TasksFile = {
+			...rest,
+			...(left.length === 0 ? {} : { linkChecks: left }),
+			...(notices.length === 0 ? {} : { linkNotices: notices }),
+		};
+		const task = file.tasks.find((one) => one.id === check.task);
+		this.#commit(
+			task === undefined || task.done !== undefined
+				? file
+				: {
+						...file,
+						tasks: file.tasks.map((one) =>
+							one.id === check.task
+								? syncPulls(
+										change.issue === undefined
+											? one
+											: substantive(
+													{ ...one, issue: checkIssueUrl(change.issue) },
+													now,
+												),
+										change.pulls,
+										now,
+									)
+								: one,
+						),
+					},
+		);
+	}
+
+	/** Task `id`'s pull requests set to `pulls` (DevHub's reading of its Issue). */
+	syncPulls(id: number, pulls: readonly string[], now: number): Task {
+		const task = this.requireTask(id);
+		const next = syncPulls(task, pulls, now);
+		return next === task ? task : this.#replace(next);
 	}
 
 	/** The removed-gate notices not yet told, which are then forgotten. */
@@ -1299,27 +1278,11 @@ export class TaskStore {
 		});
 	}
 
-	link(
-		id: number,
-		links: readonly string[],
-		labels: Readonly<Record<string, string>> | undefined,
-		now: number,
-		place?: LinkPlace,
-	): Task {
-		return this.#replace(
-			linkTask(this.requireTask(id), links, labels, now, place),
-		);
-	}
-
-	/** DevHub's own link (`autoLinkTask`): no rev, nothing if nothing is new. */
-	autoLink(id: number, links: readonly string[]): Task {
+	/** `task link T <pr>`: a pull request related to T's Issue (`linkPull`). */
+	linkPull(id: number, pull: string, now: number): Task {
 		const task = this.requireTask(id);
-		const next = autoLinkTask(task, links);
+		const next = linkPull(task, pull, now);
 		return next === task ? task : this.#replace(next);
-	}
-
-	unlink(id: number, links: readonly string[], now: number): Task {
-		return this.#replace(unlinkTask(this.requireTask(id), links, now));
 	}
 
 	/**
@@ -1360,20 +1323,15 @@ export class TaskStore {
 	 */
 	complete(id: number, note: string | undefined, now: number): Task {
 		const done = completeTask(this.requireTask(id), note, now);
-		this.#commit(
-			activateWaiting(
-				{
-					...this.#file,
-					tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
-					escalations: this.#file.escalations.map((one) =>
-						one.taskId === id && isPending(one)
-							? withdrawEscalation(one, "タスク完了で取り下げ", now)
-							: one,
-					),
-				},
-				now,
+		this.#commit({
+			...this.#file,
+			tasks: this.#file.tasks.map((one) => (one.id === id ? done : one)),
+			escalations: this.#file.escalations.map((one) =>
+				one.taskId === id && isPending(one)
+					? withdrawEscalation(one, "タスク完了で取り下げ", now)
+					: one,
 			),
-		);
+		});
 		return done;
 	}
 
@@ -1439,6 +1397,23 @@ export class TaskStore {
 		if (changed) this.#commit({ ...this.#file, tasks });
 	}
 
+	/**
+	 * The person's direct talk with `agentId` started at `since`, or ended
+	 * (undefined), on the open task it is bound to (`TaskAgent.directTalk`).
+	 * The task it was on, or undefined when nothing changed.
+	 */
+	setDirectTalk(agentId: string, since: number | undefined): Task | undefined {
+		let changed: Task | undefined;
+		const tasks = this.#file.tasks.map((task) => {
+			if (task.done !== undefined) return task;
+			const next = withDirectTalk(task, agentId, since);
+			if (next !== task) changed = next;
+			return next;
+		});
+		if (changed !== undefined) this.#commit({ ...this.#file, tasks });
+		return changed;
+	}
+
 	/** The agent task `id` names (`pickTaskAgent`), among those `among` allows. */
 	pickAgent(
 		id: number,
@@ -1458,7 +1433,7 @@ export class TaskStore {
 		return this.raiseReplacing(request, now, options).escalation;
 	}
 
-	/** `raise`, with those it replaced (`--replaces`, `supersede`), withdrawn. */
+	/** `raise`, with the one it replaced (`--replaces`), withdrawn. */
 	raiseReplacing(
 		request: NewEscalation,
 		now: number,
@@ -1473,7 +1448,16 @@ export class TaskStore {
 			now,
 			{ ...options, finished: (id) => this.wasFinished(id) },
 		);
-		this.#commit(file);
+		// An escalation raised: the task's nag was for the condition before
+		// it (`Task.nag`), in the same write.
+		this.#commit({
+			...file,
+			tasks: file.tasks.map((one) => {
+				if (one.id !== escalation.taskId || one.nag === undefined) return one;
+				const { nag: _nag, ...rest } = one;
+				return rest;
+			}),
+		});
 		return { escalation, withdrawn };
 	}
 
@@ -1513,17 +1497,6 @@ export class TaskStore {
 		return { escalation, outcome: result.outcome };
 	}
 
-	/**
-	 * Every open escalation whose premise moved, withdrawn by DevHub before
-	 * the person answers (`withdrawMoved`); none: nothing is written.
-	 */
-	withdrawMoved(heads: BranchHeads, now: number): readonly Escalation[] {
-		const result = withdrawMoved(this.#file, now, heads);
-		if (result.withdrawn.length > 0) this.#commit(result.file);
-		return result.withdrawn;
-	}
-
-	/** `escalation edit --agent`: the question's contact agent, replaced. */
 	/** A DevHub bug seen again while `id` is open about it: its count and last time. */
 	repeated(id: number, at: number): Escalation {
 		const was = this.requireEscalation(id);
@@ -1559,35 +1532,6 @@ export class TaskStore {
 		return next;
 	}
 
-	/**
-	 * Its re-check (`EscalationRecheck`) replaced; `words`: its question
-	 * brought up to date by the one who raised it (a re-check's "changed").
-	 */
-	setRecheck(
-		id: number,
-		recheck: EscalationRecheck | undefined,
-		words?: { readonly markdown: string; readonly title?: string },
-	): Escalation {
-		const { recheck: _old, ...rest } = this.requireEscalation(id);
-		const next: Escalation = {
-			...rest,
-			...(recheck === undefined ? {} : { recheck }),
-			...(words === undefined
-				? {}
-				: {
-						title: words.title ?? rest.title,
-						question: { ...rest.question, markdown: words.markdown },
-					}),
-		};
-		this.#commit({
-			...this.#file,
-			escalations: this.#file.escalations.map((one) =>
-				one.id === id ? next : one,
-			),
-		});
-		return next;
-	}
-
 	setEscalationAgent(id: number, agentId: string): Escalation {
 		const next = { ...this.requireEscalation(id), agentId };
 		this.#commit({
@@ -1599,59 +1543,47 @@ export class TaskStore {
 		return next;
 	}
 
-	/** The router passes a worker's escalation to the person (`releaseScreened`). */
-	release(id: number, by: string, reason: string, now: number): Escalation {
-		const result = releaseScreened(this.#file, id, by, reason, now);
-		this.#commit(result.file);
-		return result.escalation;
-	}
-
-	/** The router sends a worker's escalation back to it (`returnEscalation`). */
-	sendBack(id: number, by: string, reason: string, now: number): Escalation {
-		const returned = returnEscalation(
-			this.requireEscalation(id),
-			by,
-			reason,
-			now,
-		);
-		this.#commit(
-			activateWaiting(
-				{
-					...this.#file,
-					escalations: this.#file.escalations.map((one) =>
-						one.id === id ? returned : one,
-					),
-				},
-				now,
-			),
-		);
-		return returned;
-	}
-
-	revise(
+	/**
+	 * The leader's screening turn releases a member's escalation to the
+	 * person (`releaseScreened`); `branches`: a `proceed`'s pull request
+	 * head DevHub read now.
+	 */
+	release(
 		id: number,
-		member: string,
-		changes: { readonly markdown: string; readonly title?: string },
+		by: string,
+		reason: string,
 		now: number,
+		branches: Readonly<Record<string, string>> = {},
 	): Escalation {
-		const result = reviseEscalation(this.#file, id, member, changes, now);
+		const result = releaseScreened(this.#file, id, by, reason, now, branches);
 		this.#commit(result.file);
 		return result.escalation;
+	}
+
+	/**
+	 * Withdrawn escalation `id` raised again (`escalation reraise`): a new
+	 * one with its kind, step, title, body, links and contact, `changes`
+	 * applied, by the rules of its kind (`raiseEscalation`). `screeningBy`:
+	 * held for the leader's screening (a member's); absent: on the board.
+	 */
+	reraise(
+		id: number,
+		changes: ReraiseChanges,
+		now: number,
+		extra: Partial<NewEscalation> = {},
+	): Escalation {
+		const request = reraiseRequest(this.#file, id, changes);
+		return this.raiseReplacing({ ...request, ...extra }, now).escalation;
 	}
 
 	withdraw(id: number, note: string | undefined, now: number): Escalation {
 		const withdrawn = withdrawEscalation(this.requireEscalation(id), note, now);
-		this.#commit(
-			activateWaiting(
-				{
-					...this.#file,
-					escalations: this.#file.escalations.map((one) =>
-						one.id === id ? withdrawn : one,
-					),
-				},
-				now,
+		this.#commit({
+			...this.#file,
+			escalations: this.#file.escalations.map((one) =>
+				one.id === id ? withdrawn : one,
 			),
-		);
+		});
 		return withdrawn;
 	}
 

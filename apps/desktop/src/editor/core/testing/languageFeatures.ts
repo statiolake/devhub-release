@@ -120,15 +120,24 @@ export class FakeLanguageFeatures implements LanguageFeatures {
 /** Ghost text the test shows (`text`) or hides (`undefined`); `done` lists what was done to it. */
 export class FakeInline implements InlineSuggestions {
   readonly done: string[] = [];
+  /**
+   * What accepting types, as Monaco's does: through `typing` when the test
+   * gives it (the view's insert primitives). Accepting all of it hides it;
+   * a word or a line leaves the rest shown.
+   */
+  item: AcceptedItem | undefined;
+  typing: { type(text: string): void } | undefined;
   constructor(public text: string | undefined = undefined) {}
   shown(): boolean {
     return this.text !== undefined;
   }
-  accept(part: "all" | "word" | "line"): boolean {
+  accept(part: "all" | "word" | "line"): AcceptedItem | undefined {
     this.done.push(`accept ${part}`);
-    const shown = this.shown();
-    this.text = undefined;
-    return shown;
+    if (!this.shown()) return undefined;
+    const item = this.item ?? { text: this.text ?? "", before: "", after: "" };
+    if (part === "all") this.text = undefined;
+    this.typing?.type(item.text);
+    return item;
   }
   dismiss(): void {
     this.done.push("dismiss");

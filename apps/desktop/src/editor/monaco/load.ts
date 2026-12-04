@@ -22,7 +22,8 @@
  *   bridge, not the widget. Its controller's internals are read here alone
  *   (`suggestInternals`, LS10's menu).
  * - **inline completions** (ghost text, CP1). It imports `suggestController`
- *   as well (its suggest-widget adapter), and the snippet controller.
+ *   as well (its suggest-widget adapter), and the snippet controller. Its
+ *   controller's model is read here alone (`inlineInternals`, CP1's port).
  * - **semantic tokens**: the full-document provider path
  *   (`documentSemanticTokens.js`), which `features/semanticTokens` leaves out
  *   (it loads the viewport range provider alone), and the viewport one.
@@ -31,8 +32,13 @@
  *
  * The languages are Monarch grammars only: tokenisation and a language
  * configuration, each loaded lazily the first time a model of that language
- * exists. No language service (`monaco-editor/language/*`, with workers of
- * their own) is loaded; language features come later, through LSP.
+ * exists. No language service (`monaco-editor/languages/features/*`, with
+ * workers of their own) is loaded; language features come through LSP. Every
+ * grammar Monaco ships is registered (its ids are what
+ * `[editor.language_servers.*].languages` matches), and DevHub registers
+ * the rest itself (`registerLanguage` below, `docs/editor-extensions.md`
+ * "Languages, roots and feature switches (LS16)"): `terraform`, `terraform-vars` and `hcl` over Monaco's HCL
+ * grammar, and its own `json`, `jsonc`, `toml` and `nim` (`grammars/`).
  */
 
 import * as monaco from "monaco-editor/editor/editor.api.js";
@@ -40,21 +46,196 @@ import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import "monaco-editor/features/folding/register.js";
 import { SuggestController } from "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
 import "monaco-editor/features/inlineCompletions/register.js";
+import { InlineCompletionsController } from "monaco-editor/editor/contrib/inlineCompletions/browser/controller/inlineCompletionsController.js";
 import "monaco-editor/editor/contrib/semanticTokens/browser/documentSemanticTokens.js";
 import "monaco-editor/features/semanticTokens/register.js";
 import { computeRanges } from "monaco-editor/editor/contrib/folding/browser/indentRangeProvider.js";
+import { isCancellationError } from "monaco-editor/base/common/errors.js";
 import { StandaloneServices } from "monaco-editor/editor/standalone/browser/standaloneServices.js";
 import { ILanguageConfigurationService } from "monaco-editor/editor/common/languages/languageConfigurationRegistry.js";
-import "monaco-editor/languages/definitions/typescript/register.js";
-import "monaco-editor/languages/definitions/javascript/register.js";
-import "monaco-editor/languages/definitions/markdown/register.js";
+// Every Monarch grammar Monaco ships (`languages/definitions/*`), each
+// registering its id, file extensions and names; all but `hcl`, registered
+// below by DevHub as three ids.
+import "monaco-editor/languages/definitions/abap/register.js";
+import "monaco-editor/languages/definitions/apex/register.js";
+import "monaco-editor/languages/definitions/azcli/register.js";
+import "monaco-editor/languages/definitions/bat/register.js";
+import "monaco-editor/languages/definitions/bicep/register.js";
+import "monaco-editor/languages/definitions/cameligo/register.js";
+import "monaco-editor/languages/definitions/clojure/register.js";
+import "monaco-editor/languages/definitions/coffee/register.js";
+import "monaco-editor/languages/definitions/cpp/register.js";
+import "monaco-editor/languages/definitions/csharp/register.js";
+import "monaco-editor/languages/definitions/csp/register.js";
 import "monaco-editor/languages/definitions/css/register.js";
-import "monaco-editor/languages/definitions/html/register.js";
-import "monaco-editor/languages/definitions/python/register.js";
+import "monaco-editor/languages/definitions/cypher/register.js";
+import "monaco-editor/languages/definitions/dart/register.js";
+import "monaco-editor/languages/definitions/dockerfile/register.js";
+import "monaco-editor/languages/definitions/ecl/register.js";
+import "monaco-editor/languages/definitions/elixir/register.js";
+import "monaco-editor/languages/definitions/flow9/register.js";
+import "monaco-editor/languages/definitions/freemarker2/register.js";
+import "monaco-editor/languages/definitions/fsharp/register.js";
 import "monaco-editor/languages/definitions/go/register.js";
+import "monaco-editor/languages/definitions/graphql/register.js";
+import "monaco-editor/languages/definitions/handlebars/register.js";
+import "monaco-editor/languages/definitions/html/register.js";
+import "monaco-editor/languages/definitions/ini/register.js";
+import "monaco-editor/languages/definitions/java/register.js";
+import "monaco-editor/languages/definitions/javascript/register.js";
+import "monaco-editor/languages/definitions/julia/register.js";
+import "monaco-editor/languages/definitions/kotlin/register.js";
+import "monaco-editor/languages/definitions/less/register.js";
+import "monaco-editor/languages/definitions/lexon/register.js";
+import "monaco-editor/languages/definitions/liquid/register.js";
+import "monaco-editor/languages/definitions/lua/register.js";
+import "monaco-editor/languages/definitions/m3/register.js";
+import "monaco-editor/languages/definitions/markdown/register.js";
+import "monaco-editor/languages/definitions/mdx/register.js";
+import "monaco-editor/languages/definitions/mips/register.js";
+import "monaco-editor/languages/definitions/msdax/register.js";
+import "monaco-editor/languages/definitions/mysql/register.js";
+import "monaco-editor/languages/definitions/objective-c/register.js";
+import "monaco-editor/languages/definitions/pascal/register.js";
+import "monaco-editor/languages/definitions/pascaligo/register.js";
+import "monaco-editor/languages/definitions/perl/register.js";
+import "monaco-editor/languages/definitions/pgsql/register.js";
+import "monaco-editor/languages/definitions/php/register.js";
+import "monaco-editor/languages/definitions/pla/register.js";
+import "monaco-editor/languages/definitions/postiats/register.js";
+import "monaco-editor/languages/definitions/powerquery/register.js";
+import "monaco-editor/languages/definitions/powershell/register.js";
+import "monaco-editor/languages/definitions/protobuf/register.js";
+import "monaco-editor/languages/definitions/pug/register.js";
+import "monaco-editor/languages/definitions/python/register.js";
+import "monaco-editor/languages/definitions/qsharp/register.js";
+import "monaco-editor/languages/definitions/r/register.js";
+import "monaco-editor/languages/definitions/razor/register.js";
+import "monaco-editor/languages/definitions/redis/register.js";
+import "monaco-editor/languages/definitions/redshift/register.js";
+import "monaco-editor/languages/definitions/restructuredtext/register.js";
+import "monaco-editor/languages/definitions/ruby/register.js";
 import "monaco-editor/languages/definitions/rust/register.js";
+import "monaco-editor/languages/definitions/sb/register.js";
+import "monaco-editor/languages/definitions/scala/register.js";
+import "monaco-editor/languages/definitions/scheme/register.js";
+import "monaco-editor/languages/definitions/scss/register.js";
 import "monaco-editor/languages/definitions/shell/register.js";
+import "monaco-editor/languages/definitions/solidity/register.js";
+import "monaco-editor/languages/definitions/sophia/register.js";
+import "monaco-editor/languages/definitions/sparql/register.js";
+import "monaco-editor/languages/definitions/sql/register.js";
+import "monaco-editor/languages/definitions/st/register.js";
+import "monaco-editor/languages/definitions/swift/register.js";
+import "monaco-editor/languages/definitions/systemverilog/register.js";
+import "monaco-editor/languages/definitions/tcl/register.js";
+import "monaco-editor/languages/definitions/twig/register.js";
+import "monaco-editor/languages/definitions/typescript/register.js";
+import "monaco-editor/languages/definitions/typespec/register.js";
+import "monaco-editor/languages/definitions/vb/register.js";
+import "monaco-editor/languages/definitions/wgsl/register.js";
+import "monaco-editor/languages/definitions/xml/register.js";
 import "monaco-editor/languages/definitions/yaml/register.js";
+import * as hclGrammar from "monaco-editor/languages/definitions/hcl/hcl.js";
+import * as nimGrammar from "./grammars/nim";
+import * as jsonGrammar from "./grammars/json";
+import * as tomlGrammar from "./grammars/toml";
+
+/** A grammar module's two exports, as Monaco's `languages/definitions/*` have them. */
+interface Grammar {
+  readonly conf: monaco.languages.LanguageConfiguration;
+  readonly language: monaco.languages.IMonarchLanguage;
+}
+
+/**
+ * A language DevHub registers itself, as Monaco's own `registerLanguage`
+ * does (`languages/definitions/_.contribution.js`): its id, extensions and
+ * names, its tokens made the first time a model needs them, its
+ * configuration set the first time a model of it exists. DevHub's
+ * grammars are small and bundled with this module; `hcl`'s is Monaco's.
+ */
+function registerLanguage(
+  definition: monaco.languages.ILanguageExtensionPoint,
+  grammar: Grammar,
+): void {
+  monaco.languages.register(definition);
+  monaco.languages.registerTokensProviderFactory(definition.id, {
+    create: () => grammar.language,
+  });
+  monaco.languages.onLanguageEncountered(definition.id, () => {
+    monaco.languages.setLanguageConfiguration(definition.id, grammar.conf);
+  });
+}
+
+// HCL, as three ids: a language server reads the one a document is opened
+// with, and terraform-ls takes `terraform` and `terraform-vars` (its
+// `internal/lsp/language_id.go`), not Monaco's one `hcl` for all three.
+registerLanguage(
+  { id: "terraform", extensions: [".tf"], aliases: ["Terraform", "tf"] },
+  hclGrammar,
+);
+registerLanguage(
+  {
+    id: "terraform-vars",
+    extensions: [".tfvars"],
+    aliases: ["Terraform Variables", "tfvars"],
+  },
+  hclGrammar,
+);
+registerLanguage(
+  { id: "hcl", extensions: [".hcl"], aliases: ["HCL", "hcl"] },
+  hclGrammar,
+);
+registerLanguage(
+  {
+    id: "json",
+    extensions: [".json", ".bowerrc", ".jshintrc", ".jscsrc", ".har"],
+    filenames: ["composer.lock", ".watchmanconfig"],
+    aliases: ["JSON", "json"],
+    mimetypes: ["application/json"],
+  },
+  { conf: jsonGrammar.jsonConf, language: jsonGrammar.language },
+);
+registerLanguage(
+  {
+    id: "jsonc",
+    extensions: [".jsonc", ".code-workspace"],
+    filenames: [
+      "tsconfig.json",
+      "jsconfig.json",
+      "deno.json",
+      "devcontainer.json",
+      ".devcontainer.json",
+      ".eslintrc",
+      ".eslintrc.json",
+      ".babelrc",
+      ".swcrc",
+      ".jshintrc",
+      ".luarc.json",
+      ".emmyrc.json",
+      "biome.json",
+    ],
+    aliases: ["JSON with Comments", "jsonc"],
+  },
+  { conf: jsonGrammar.jsoncConf, language: jsonGrammar.language },
+);
+registerLanguage(
+  {
+    id: "toml",
+    extensions: [".toml"],
+    filenames: ["Cargo.lock", "Pipfile", "uv.lock", "poetry.lock"],
+    aliases: ["TOML", "toml"],
+  },
+  tomlGrammar,
+);
+registerLanguage(
+  {
+    id: "nim",
+    extensions: [".nim", ".nims", ".nimble"],
+    aliases: ["Nim", "nim"],
+  },
+  nimGrammar,
+);
 
 /** How many editor workers this page has started. */
 let workersStarted = 0;
@@ -180,4 +361,121 @@ export function suggestInternals(
       controller.cancelSuggestWidget();
     },
   };
+}
+
+/** What `page/inline.ts` reads of the inline completions controller's model (not in `monaco.d.ts`). */
+interface InlineModelInternals {
+  readonly inlineCompletionState: {
+    get():
+      | {
+          readonly primaryGhostText: { isEmpty(): boolean };
+          readonly inlineSuggestion:
+            | { getSourceCompletion(): monaco.languages.InlineCompletion }
+            | undefined;
+        }
+      | undefined;
+  };
+  accept(editor: monaco.editor.ICodeEditor): Promise<void>;
+  acceptNextWord(): Promise<void>;
+  acceptNextLine(): Promise<void>;
+  next(): Promise<void>;
+  previous(): Promise<void>;
+  stop(reason: "explicitCancel"): void;
+  trigger(
+    tx: undefined,
+    options: { readonly explicit?: boolean },
+  ): Promise<void>;
+}
+
+/**
+ * The ghost text of one editor (CP1): Monaco's inline completions model,
+ * which exists only while the editor is editable (insert mode). Each
+ * method acts at once (an accept edits before its first `await`), so it
+ * runs inside the key's engine call; what it settles later is the
+ * provider's answer, or an accepted item's command, which DevHub does not
+ * give Monaco.
+ */
+export interface InlineInternals {
+  /** The item whose ghost text is shown at the primary cursor, as the provider gave it. */
+  shown(): monaco.languages.InlineCompletion | undefined;
+  accept(part: "all" | "word" | "line"): void;
+  /** The next or previous item, asking when none is shown. */
+  cycle(by: 1 | -1): void;
+  /** Hide it, and cancel its request on the way. */
+  stop(): void;
+  /** Ask from typing: after the provider's debounce, superseding the last. */
+  trigger(): void;
+}
+
+export function inlineInternals(
+  editor: monaco.editor.ICodeEditor,
+): InlineInternals {
+  const controller = InlineCompletionsController.get(editor) as {
+    readonly model: { get(): InlineModelInternals | undefined };
+  } | null;
+  if (!controller) throw new Error("monaco: no inline completions controller");
+  const model = () => controller.model.get();
+  const settle = (promise: Promise<void> | undefined) => {
+    promise?.catch((error: unknown) => {
+      // A request superseded or stopped ends as Monaco's cancellation,
+      // which is the rule working; anything else is Monaco's own failure,
+      // said as the page says every unhandled one.
+      if (isMonacoCancellation(error)) return;
+      queueMicrotask(() => {
+        throw error;
+      });
+    });
+  };
+  return {
+    shown: () => {
+      const state = model()?.inlineCompletionState.get();
+      if (!state || state.primaryGhostText.isEmpty()) return undefined;
+      return state.inlineSuggestion?.getSourceCompletion();
+    },
+    accept: (part) => {
+      const now = model();
+      settle(
+        part === "all"
+          ? now?.accept(editor)
+          : part === "word"
+            ? now?.acceptNextWord()
+            : now?.acceptNextLine(),
+      );
+    },
+    cycle: (by) => {
+      const now = model();
+      settle(by > 0 ? now?.next() : now?.previous());
+    },
+    stop: () => {
+      model()?.stop("explicitCancel");
+    },
+    trigger: () => {
+      settle(model()?.trigger(undefined, {}));
+    },
+  };
+}
+
+/**
+ * Whether `reason` is Monaco's own cancellation (`isCancellationError`):
+ * a request superseded or stopped, which is the rule working. Monaco
+ * leaves some unhandled where VS Code's `onUnexpectedError` drops them:
+ * the inline completions controller's accessibility signal waits 50 ms on
+ * a token its next change cancels (CP1), so two ghost text changes within
+ * 50 ms reject with nobody listening.
+ */
+export function isMonacoCancellation(reason: unknown): boolean {
+  return isCancellationError(reason);
+}
+
+/**
+ * Drop exactly Monaco's cancellations among the page's unhandled
+ * rejections, before the root failure handler hears them (so call it
+ * first); every other rejection still reaches it.
+ */
+export function ignoreMonacoCancellations(target: Window): void {
+  target.addEventListener("unhandledrejection", (event) => {
+    if (!isMonacoCancellation(event.reason)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  });
 }

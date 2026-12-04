@@ -84,8 +84,14 @@ import {
 } from "./git.js";
 import { failureText } from "../../model/wire.js";
 import type { Runtime, RuntimeId } from "../runtime/runtime.js";
+import { GitHubUnavailable } from "./githubHttp.js";
 import {
-	GitHubUnavailable,
+	paceEvery,
+	STEADY_PACE,
+	type PollPace,
+	type PollWait,
+} from "./pollCadence.js";
+import {
 	readBranchStatus,
 	readGitHubToken,
 	type BranchReference,
@@ -113,6 +119,8 @@ export interface RepositoryStatusDeps {
 	readonly environment: Readonly<Record<string, string | undefined>>;
 	readonly workspaces: () => readonly WatchedWorkspace[];
 	readonly publish: (status: RepositoryStatusWire) => void;
+	/** What the two clocks wait on: stretched while nobody is looking (`pollCadence.ts`). */
+	readonly pace?: PollPace;
 }
 
 /**
@@ -345,8 +353,8 @@ interface LocalReading {
  */
 interface Clocks {
 	readonly runtime: Runtime;
-	readonly slow: ReturnType<typeof setInterval>;
-	readonly fast: ReturnType<typeof setInterval>;
+	readonly slow: PollWait;
+	readonly fast: PollWait;
 }
 
 export class RepositoryStatusWatcher {
@@ -429,14 +437,16 @@ export class RepositoryStatusWatcher {
 		}
 		for (const [id, runtime] of wanted) {
 			if (this.clocks.has(id)) continue;
-			// Not `unref`'d: this is a projection the window is drawing, and the
-			// interval is the only thing keeping it true.
+			// On the pace (`pollCadence.ts`): a minute in front of a person,
+			// longer while nobody looks, and due again the moment they are back.
+			const pace = this.deps.pace ?? STEADY_PACE;
+			const interval = (): number => runtime.cadence.repositoryPollMs;
 			this.clocks.set(id, {
 				runtime,
-				slow: setInterval(() => {
+				slow: paceEvery(pace, interval, () => {
 					activityCounters.record(COUNTER.repositoryStatusRound);
 					void this.refresh(runtime, "poll");
-				}, runtime.cadence.repositoryPollMs),
+				}),
 				// The fast clock, and the whole reason there are two. Which branch
 				// is checked out changes while somebody watches — they run
 				// `git switch` and look at the Sidebar — and it costs one command
@@ -449,10 +459,10 @@ export class RepositoryStatusWatcher {
 				// checkout appear at once; this is what keeps a branch from staying
 				// wrong forever if an event is ever missed or a checkout could not
 				// be watched at all.
-				fast: setInterval(() => {
+				fast: paceEvery(pace, interval, () => {
 					activityCounters.record(COUNTER.repositoryBranchRound);
 					void this.refreshBranches();
-				}, runtime.cadence.repositoryPollMs),
+				}),
 			});
 			void this.refresh(runtime, "poll");
 		}
@@ -461,8 +471,8 @@ export class RepositoryStatusWatcher {
 	private unfollow(id: RuntimeId): void {
 		const clocks = this.clocks.get(id);
 		if (!clocks) return;
-		clearInterval(clocks.slow);
-		clearInterval(clocks.fast);
+		clocks.slow.cancel();
+		clocks.fast.cancel();
 		this.clocks.delete(id);
 		this.commands.delete(id);
 		this.diagnostics.delete(id);
@@ -714,8 +724,18 @@ export class RepositoryStatusWatcher {
 					return { workspace, reason: diagnostic };
 				}
 				let facts;
+				let dirty: boolean | undefined;
+				let ahead: number | undefined;
 				try {
 					facts = await readRepository(command, workspace.root);
+					// Only where it can mean something. A workspace that is not a
+					// repository has nothing to be dirty about, and asking anyway
+					// would be one more command per row per minute for an answer
+					// nobody reads. Their failures are the repository's too.
+					if (facts) {
+						dirty = await readDirty(command, workspace.root);
+						ahead = await readAhead(command, workspace.root, facts.branch);
+					}
 				} catch (error: unknown) {
 					// `readRepository` answers `undefined` for the one case that is not
 					// a failure — a plain folder that is not a repository — so anything
@@ -739,15 +759,6 @@ export class RepositoryStatusWatcher {
 					facts?.branch,
 					facts?.pushBranch,
 				);
-				// Only where it can mean something. A workspace that is not a
-				// repository has nothing to be dirty about, and asking anyway would
-				// be one more command per row per minute for an answer nobody reads.
-				const dirty = facts
-					? await readDirty(command, workspace.root)
-					: undefined;
-				const ahead = facts
-					? await readAhead(command, workspace.root)
-					: undefined;
 				return {
 					workspace,
 					branch: facts?.branch,

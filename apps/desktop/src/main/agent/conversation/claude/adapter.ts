@@ -102,6 +102,7 @@ import {
 	elicitationSubject,
 } from "../elicitation.js";
 import { todoPlan, toolTitle } from "../toolTitle.js";
+import { FILE_TOOLS, toolInputDiff } from "../../../../model/toolInputDiff.js";
 import { PromptCacheTracker } from "./promptCache.js";
 import type { ClaudeStarted } from "../../../../model/cliDefaults.js";
 import {
@@ -2481,6 +2482,9 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						spawns: spawnsOf(block.name, block.input, tool.spawns),
 						outsideSandbox: block.input.dangerouslyDisableSandbox === true,
 						plan: planOf(block.name, block.input),
+						// The streamed block opened with no input yet: what it
+						// changes is known only now.
+						change: changeOf(block.name, block.input, undefined),
 					},
 				});
 			}
@@ -3340,8 +3344,6 @@ function planOf(
 }
 
 /** The tools whose result is a file they changed. */
-const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write"]);
-
 const EXIT_CODE = /^Exit code (\d+)\n?/u;
 
 const PERSISTED = /<persisted-output>\n?([\s\S]*?)\n?<\/persisted-output>/u;
@@ -3418,12 +3420,9 @@ function persistedPart(text: string, result: ToolUseResult): ToolOutputPart {
 }
 
 /**
- * The change a file tool made: the CLI's own patch when it gives one (with
- * line numbers), else what the call's input says it replaced.
- */
-/**
  * The change a file tool's call makes: the CLI's own patch once its result
- * gives one, else what its input asks for. Undefined for any other tool.
+ * gives one, else what its input asks for (`model/toolInputDiff.ts`).
+ * Undefined for any other tool.
  */
 function changeOf(
 	name: string,
@@ -3433,31 +3432,8 @@ function changeOf(
 	if (!FILE_TOOLS.has(name)) return undefined;
 	if (patch !== undefined)
 		return [{ path: patch.path, unifiedDiff: patch.hunks }];
-	const diff = inputDiff(name, input);
+	const diff = toolInputDiff(name, input);
 	return diff === undefined ? undefined : [diff];
-}
-
-function inputDiff(name: string, input: JsonObject): FileDiff | undefined {
-	const path = input.file_path;
-	if (typeof path !== "string") return undefined;
-	const lines = (mark: string, text: JsonValue | undefined) =>
-		typeof text === "string" ? text.split("\n").map((line) => mark + line) : [];
-	const replaced = (edit: JsonValue) => {
-		const { old_string: before, new_string: after } = edit as JsonObject;
-		return [...lines("-", before), ...lines("+", after)];
-	};
-	const hunks =
-		name === "Write"
-			? [lines("+", input.content)]
-			: name === "MultiEdit"
-				? (Array.isArray(input.edits) ? input.edits : []).map(replaced)
-				: [replaced(input)];
-	const written = hunks.filter((hunk) => hunk.length > 0);
-	if (written.length === 0) return undefined;
-	return {
-		path,
-		unifiedDiff: written.map((hunk) => ["@@", ...hunk].join("\n")).join("\n"),
-	};
 }
 
 function spawnsOf(

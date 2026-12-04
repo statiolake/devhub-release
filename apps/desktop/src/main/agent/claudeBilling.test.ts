@@ -408,6 +408,22 @@ describe("the weekly switch point (api_switch_weekly_percent)", () => {
 			at(9_000, "weekly"),
 		]);
 	});
+	it("goes by the week alone on a plan without a five-hour limit (Ultra), and never by a per-model week", () => {
+		const opus = (usedPercent: number) => ({
+			...week(usedPercent),
+			window: "7-day Opus",
+			resetsAt: 8_000,
+		});
+		expect(windowsAtSwitch([week(85)], 80, now)).toEqual([
+			{ resetsAt: 9_000, which: "weekly" },
+		]);
+		expect(windowsAtSwitch([week(10), opus(100)], 80, now)).toEqual([]);
+		// Back once the week is: a full per-model week does not hold it.
+		expect(windowsBelowSwitch([week(79), opus(100)], 80, 1_500)).toBe(true);
+		expect(windowsBelowSwitch([week(85), opus(10)], 80, 1_500)).toBe(false);
+		// Per-model weeks alone say nothing about the account.
+		expect(windowsBelowSwitch([opus(10)], 80, 1_500)).toBe(false);
+	});
 	it("is back once the week reads below the switch point again", () => {
 		expect(windowsBelowSwitch([fiveHour(40), week(85)], 80, 1_500)).toBe(false);
 		expect(windowsBelowSwitch([fiveHour(40), week(79)], 80, 1_500)).toBe(true);

@@ -31,6 +31,7 @@
  * browser's page under it to the pixel (`reportChromeHeight`).
  */
 
+import { BROWSER_MODES } from "./browserModes";
 import {
   useCallback,
   useEffect,
@@ -54,6 +55,7 @@ import { toAppError } from "../failure";
 import { devhub } from "./client";
 import { ReviewTab } from "./ReviewTab";
 import { SidePage, useBadge, useSidePages } from "./SidePages";
+import { displayKeys } from "../../model/keyNotation";
 
 const TABS = [
   { tab: "terminal", label: "Terminal" },
@@ -236,10 +238,12 @@ function Strip({
             tabIndex={side.tab === one.tab ? 0 : -1}
             title={
               one.tab === "browser"
-                ? "Browser (Cmd+Q Cmd+V)"
+                ? displayKeys("Browser (Cmd+Q Cmd+V)")
                 : one.tab === "review"
-                  ? "Review: the workspace's changes and your comments (Cmd+Q Cmd+R)"
-                  : "Terminal (Cmd+Q Cmd+J)"
+                  ? displayKeys(
+                      "Review: the workspace's changes and your comments (Cmd+Q Cmd+R)",
+                    )
+                  : displayKeys("Terminal (Cmd+Q Cmd+J)")
             }
             onClick={() => act({ kind: "show-tab", tab: one.tab })}
           >
@@ -479,7 +483,7 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
         type="button"
         className="browser-new"
         aria-label="New tab"
-        title="New tab (Cmd+T)"
+        title={displayKeys("New tab (Cmd+T)")}
         onClick={() => act({ kind: "new-tab", incognito: false })}
       >
         <Plus />
@@ -488,7 +492,9 @@ function NewTabSplit({ act }: { readonly act: (action: SideAction) => void }) {
         type="button"
         className="browser-new browser-new-more"
         aria-label="More new tab options"
-        title="New Full Session Tab, New Incognito Tab (Cmd+Shift+N)"
+        title={displayKeys(
+          "New Full Session Tab, New Incognito Tab (Cmd+Shift+N)",
+        )}
         aria-haspopup="menu"
         onClick={(event) => open(event.currentTarget)}
         onKeyDown={(event) => {
@@ -579,7 +585,7 @@ function BrowserTab({
         type="button"
         className="browser-tab-close"
         aria-label={`Close ${title}`}
-        title="Close tab (Cmd+W)"
+        title={displayKeys("Close tab (Cmd+W)")}
         tabIndex={-1}
         onClick={(event) => {
           event.stopPropagation();
@@ -636,14 +642,14 @@ function Toolbar({
       }}
     >
       <IconButton
-        label="Back (Cmd+[)"
+        label={displayKeys("Back (Cmd+[)")}
         disabled={!browser.canGoBack}
         onClick={() => act({ kind: "back" })}
       >
         <Chevron back />
       </IconButton>
       <IconButton
-        label="Forward (Cmd+])"
+        label={displayKeys("Forward (Cmd+])")}
         disabled={!browser.canGoForward}
         onClick={() => act({ kind: "forward" })}
       >
@@ -655,7 +661,7 @@ function Toolbar({
         </IconButton>
       ) : (
         <IconButton
-          label="Reload (Cmd+R)"
+          label={displayKeys("Reload (Cmd+R)")}
           onClick={() => act({ kind: "reload" })}
         >
           <Reload />
@@ -691,7 +697,7 @@ function Toolbar({
         />
       </label>
       <IconButton
-        label="システムブラウザで開く (Cmd+Shift+O)"
+        label={displayKeys("システムブラウザで開く (Cmd+Shift+O)")}
         disabled={browser.url === "" || browser.url.startsWith("about:")}
         onClick={() => act({ kind: "open-in-system-browser" })}
       >
@@ -727,7 +733,7 @@ function Driving({
           onClick={() => act({ kind: "take-over" })}
         >
           <Hand />
-          Take over <kbd>⌘Q ⌘T</kbd>
+          Take over <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
         </button>
       </>
     );
@@ -743,23 +749,17 @@ function Driving({
           type="button"
           className="browser-action"
           data-tone="waiting"
-          title={`${state === "asked" ? "Waiting for you" : "You have it"}. Hand back (Cmd+Q Cmd+T)`}
+          title={`${state === "asked" ? "Waiting for you" : "You have it"}. Hand back (${displayKeys("⌘Q ⌘T")})`}
           onClick={() => act({ kind: "hand-back" })}
         >
           <Give />
-          Hand back <kbd>⌘Q ⌘T</kbd>
+          Hand back <kbd>{displayKeys("⌘Q ⌘T")}</kbd>
         </button>
       </>
     );
   }
   return null;
 }
-
-const MODES = [
-  { mode: "full", label: "Full Access" },
-  { mode: "secret", label: "Secret Containers Only" },
-  { mode: "off", label: "OFF" },
-] as const;
 
 /**
  * What this Workspace's Agents may do with the browser — and nothing about
@@ -784,12 +784,14 @@ function BrowserModeSelect({
         aria-label="Agents' access to the browser"
         value={browser.mode}
         onChange={(event) => {
-          const next = MODES.find((one) => one.mode === event.target.value);
+          const next = BROWSER_MODES.find(
+            (one) => one.mode === event.target.value,
+          );
           if (next !== undefined)
             act({ kind: "browser-mode", mode: next.mode });
         }}
       >
-        {MODES.map((one) => (
+        {BROWSER_MODES.map((one) => (
           <option key={one.mode} value={one.mode}>
             {one.label}
           </option>

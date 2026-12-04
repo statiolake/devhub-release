@@ -40,6 +40,8 @@ export const CAPABILITIES = [
 	"clipboard.write",
 	"browser.open",
 	"links",
+	"settings.read",
+	"settings.write",
 	"workspaces",
 	"workspaces.attach",
 	"agents.send",
@@ -162,11 +164,16 @@ export const API_MEMBERS = {
 	"languages.onRequest": m("register", "languages"),
 	"languages.onNotification": m("subscribe", "languages"),
 	"languages.middleware": m("register", "languages"),
+	"languages.resolveLaunch": m("register", "languages"),
+	"languages.setStatus": m("notify", "languages"),
 	"log.info": m("notify", null),
 	"log.error": m("notify", null),
 	"workspace.attachContainer": m("call", "workspaces.attach"),
 	"workspace.storage.get": m("call", null),
 	"workspace.storage.set": m("call", null),
+	"workspace.settings.get": m("call", "settings.read"),
+	"workspace.settings.set": m("call", "settings.write"),
+	"workspace.settings.onDidChange": m("subscribe", "settings.read"),
 	"workspace.terminal.run": m("call", "terminal"),
 	"workspace.editor.open": m("call", "editor.write"),
 	"workspace.editor.documents": m("call", "editor.read"),
@@ -229,6 +236,9 @@ export const BROKER_MESSAGES = {
 	"languages.send": { for: "languages.middleware" },
 	/** What came from the server, to `middleware`'s `receive`: what DevHub reads. */
 	"languages.receive": { for: "languages.middleware" },
+	/** Before its server starts: the launch, to `resolveLaunch`'s hook: the launch to use. */
+	"languages.launch": { for: "languages.resolveLaunch" },
+	"workspace.settings.didChange": { for: "workspace.settings.onDidChange" },
 	"editor.didChange": { for: "workspace.editor.onDidChange" },
 } as const satisfies Readonly<
 	Record<string, { readonly for: ApiMemberName | null }>
@@ -277,11 +287,52 @@ export interface HostDeclarations {
 	readonly net: readonly string[];
 }
 
+/** A JSON value a manifest carries as data (a server's options). */
+export type ManifestJson =
+	| string
+	| number
+	| boolean
+	| null
+	| readonly ManifestJson[]
+	| { readonly [key: string]: ManifestJson };
+
+/**
+ * The variables a server's `initializationOptions` and `settings` may name
+ * in their strings, filled by main: DevHub's version and the extension's
+ * (its manifest's `version`). Copilot's `editorInfo` is DevHub's.
+ */
+export const SERVER_OPTION_VARIABLES = [
+	"devhub.version",
+	"extension.version",
+] as const;
+
 /** A language server a part declares; it runs in the part's place. */
 export interface ServerDeclaration {
 	readonly id: string;
+	/**
+	 * The argv; with `package`, its first word names one of the package's
+	 * bins (or it is empty when the package has one), as the settings' do.
+	 */
 	readonly command: readonly string[];
 	readonly languages: readonly string[];
+	/**
+	 * A mason-registry package DevHub installs and delivers for it (decision
+	 * 23), as a settings server's `package`; a `machine` or `toolchain`
+	 * part's server only.
+	 */
+	readonly package?: string;
+	/** The package's version; absent, the lock's, else the registry's. */
+	readonly version?: string;
+	/** The section of the Workspace's settings it takes as `initializationOptions`; `""` all of them. */
+	readonly initOptionsSection?: string;
+	/** `initialize`'s `initializationOptions`, as `[editor.language_servers.*] init_options` is. */
+	readonly initializationOptions: { readonly [key: string]: ManifestJson };
+	/**
+	 * Answers `workspace/configuration` and is pushed as
+	 * `workspace/didChangeConfiguration` after `initialized`, as
+	 * `[editor.language_servers.*] settings` is.
+	 */
+	readonly settings: { readonly [key: string]: ManifestJson };
 }
 
 export interface PartManifest {
@@ -297,6 +348,8 @@ export interface PartManifest {
 export interface PageManifest {
 	readonly title: string;
 	readonly icon?: string;
+	/** Shown only in a Workspace where this holds (`FileKindManifest`); always when absent. */
+	readonly when?: WhenManifest;
 	/**
 	 * `side`: a view of the right area's activity bar. `editor`: a split of
 	 * the Editor, only for an Editor extension (`ExtensionManifest.editor`).
@@ -315,7 +368,39 @@ export interface CommandManifest {
 	readonly ex?: string;
 	/** The part that registers the subcommands, which `command` activates. */
 	readonly part: PartRole;
-	readonly palette: readonly { readonly id: string; readonly title: string }[];
+	readonly palette: readonly PaletteEntryManifest[];
+}
+
+/** A `command.palette` entry: listed only where its `when` holds. */
+export interface PaletteEntryManifest {
+	readonly id: string;
+	readonly title: string;
+	readonly when?: WhenManifest;
+}
+
+/**
+ * A file kind (`files.<kind>`): the files of a Workspace that make an
+ * extension's page and commands worth showing there. DevHub's machine host
+ * keeps the set of matching files, level-triggered: a file created or
+ * deleted moves it (`extensionHost/files/tracker.ts`).
+ */
+export interface FileKindManifest {
+	/** LSP globs (`**`, `*`, `?`, `{a,b}`, `[…]`), relative to the Workspace's folder. */
+	readonly glob: readonly string[];
+	/**
+	 * Top-level keys, one of which the file must have (YAML or JSON, in its
+	 * first `KEY_TEST_HEAD_BYTES`; `files/keys.ts`). Absent: the glob alone.
+	 */
+	readonly keys?: readonly string[];
+}
+
+/**
+ * When a page or a palette entry is shown. One predicate today, an object
+ * so that more can be added as keys: `workspaceHas` holds while the
+ * Workspace has at least one file of that kind.
+ */
+export interface WhenManifest {
+	readonly workspaceHas: string;
 }
 
 export interface SecretManifest {
@@ -358,6 +443,8 @@ export interface ExtensionManifest {
 	readonly parts: Readonly<Partial<Record<PartRole, PartManifest>>>;
 	readonly secrets: readonly SecretManifest[];
 	readonly settings: Readonly<Record<string, SettingManifest>>;
+	/** The file kinds its `when`s name, by kind name. */
+	readonly files: Readonly<Record<string, FileKindManifest>>;
 }
 
 /** One reason a manifest is refused, at a JSON path (`parts.ui.node`). */
@@ -617,25 +704,138 @@ function servers(
 	const out: ServerDeclaration[] = [];
 	value.forEach((item, index) => {
 		const at = `${path}[${index}]`;
-		const record = checker.object(item, at, ["id", "command", "languages"]);
+		const record = checker.object(item, at, [
+			"id",
+			"command",
+			"languages",
+			"package",
+			"version",
+			"initOptionsSection",
+			"initializationOptions",
+			"settings",
+		]);
 		if (!record) return;
+		const pkg =
+			record.package === undefined
+				? undefined
+				: checker.string(record.package, join(at, "package"));
+		const version =
+			record.version === undefined
+				? undefined
+				: checker.string(record.version, join(at, "version"));
+		if (version !== undefined && record.package === undefined)
+			checker.refuse(join(at, "version"), "needs a package");
+		const section = record.initOptionsSection;
+		if (section !== undefined && typeof section !== "string")
+			checker.refuse(join(at, "initOptionsSection"), "must be a string");
 		const id = checker.string(
 			record.id,
 			join(at, "id"),
 			ID,
 			"an id (a letter, then letters, digits, `.`, `_`, `-`)",
 		);
-		const command = checker.strings(record.command, join(at, "command"));
-		if (command.length === 0 && Array.isArray(record.command)) {
+		const command =
+			record.command === undefined && pkg !== undefined
+				? []
+				: checker.strings(record.command, join(at, "command"));
+		if (
+			command.length === 0 &&
+			Array.isArray(record.command) &&
+			pkg === undefined
+		) {
 			checker.refuse(join(at, "command"), "must name the program to run");
 		}
 		const languages = checker.strings(record.languages, join(at, "languages"));
 		if (languages.length === 0 && Array.isArray(record.languages)) {
 			checker.refuse(join(at, "languages"), "must name at least one language");
 		}
-		if (id !== undefined) out.push({ id, command, languages });
+		const initializationOptions = serverOptions(
+			checker,
+			record.initializationOptions,
+			join(at, "initializationOptions"),
+		);
+		const settings = serverOptions(
+			checker,
+			record.settings,
+			join(at, "settings"),
+		);
+		if (id !== undefined)
+			out.push({
+				id,
+				command,
+				languages,
+				initializationOptions,
+				settings,
+				...(pkg === undefined ? {} : { package: pkg }),
+				...(version === undefined ? {} : { version }),
+				...(typeof section === "string" ? { initOptionsSection: section } : {}),
+			});
 	});
 	return out;
+}
+
+const SERVER_VARIABLES: ReadonlySet<string> = new Set(SERVER_OPTION_VARIABLES);
+
+/**
+ * A server's options: an object of JSON (absent: `{}`), whose strings may
+ * name only `SERVER_OPTION_VARIABLES`.
+ */
+function serverOptions(
+	checker: Checker,
+	value: Json,
+	path: string,
+): { readonly [key: string]: ManifestJson } {
+	if (value === undefined) return {};
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		checker.refuse(path, "must be an object");
+		return {};
+	}
+	return manifestJson(checker, value, path) as {
+		readonly [key: string]: ManifestJson;
+	};
+}
+
+function manifestJson(
+	checker: Checker,
+	value: Json,
+	path: string,
+): ManifestJson | undefined {
+	if (value === null || typeof value === "boolean") return value;
+	if (typeof value === "number") {
+		if (Number.isFinite(value)) return value;
+		checker.refuse(path, "must be a finite number");
+		return undefined;
+	}
+	if (typeof value === "string") {
+		for (const match of value.matchAll(VARIABLE)) {
+			if (!SERVER_VARIABLES.has(match[1] ?? "")) {
+				checker.refuse(
+					path,
+					`names \${${match[1]}}; only ${SERVER_OPTION_VARIABLES.map((one) => `\${${one}}`).join(" and ")} are known`,
+				);
+				return undefined;
+			}
+		}
+		return value;
+	}
+	if (Array.isArray(value)) {
+		const items: ManifestJson[] = [];
+		value.forEach((one, index) => {
+			const checked = manifestJson(checker, one, `${path}[${index}]`);
+			if (checked !== undefined) items.push(checked);
+		});
+		return items;
+	}
+	if (typeof value === "object") {
+		const out: { [key: string]: ManifestJson } = {};
+		for (const [key, one] of Object.entries(value as Record<string, Json>)) {
+			const checked = manifestJson(checker, one, join(path, key));
+			if (checked !== undefined) out[key] = checked;
+		}
+		return out;
+	}
+	checker.refuse(path, "must be JSON");
+	return undefined;
 }
 
 function part(
@@ -723,6 +923,86 @@ function part(
 	};
 }
 
+/** A key `keys` may name: a YAML or JSON key without quotes, colons or line breaks. */
+const KEY = /^[^\s:"'#{}[\],]+$/u;
+
+function fileKinds(
+	checker: Checker,
+	value: Json,
+	path: string,
+): Record<string, FileKindManifest> {
+	const out: Record<string, FileKindManifest> = {};
+	if (value === undefined) return out;
+	const record = checker.object(
+		value,
+		path,
+		typeof value === "object" && value !== null ? Object.keys(value) : [],
+	);
+	for (const [kind, entry] of Object.entries(record ?? {})) {
+		const at = join(path, kind);
+		if (!ID.test(kind)) {
+			checker.refuse(at, "must be named by an id");
+			continue;
+		}
+		const fields = checker.object(entry, at, ["glob", "keys"]);
+		if (!fields) continue;
+		const glob = checker.strings(fields.glob, join(at, "glob"), (text, g) => {
+			if (text.startsWith("/") || text.split("/").includes("..")) {
+				checker.refuse(
+					g,
+					"must be relative to the Workspace's folder, without `..`",
+				);
+				return false;
+			}
+			return true;
+		});
+		if (glob.length === 0 && Array.isArray(fields.glob))
+			checker.refuse(join(at, "glob"), "must name at least one glob");
+		let keys: string[] | undefined;
+		if (fields.keys !== undefined) {
+			keys = checker.strings(fields.keys, join(at, "keys"), (text, k) => {
+				if (KEY.test(text)) return true;
+				checker.refuse(
+					k,
+					"must be a plain key: no spaces, quotes, `:` or brackets",
+				);
+				return false;
+			});
+			if (keys.length === 0 && Array.isArray(fields.keys))
+				checker.refuse(
+					join(at, "keys"),
+					"must name at least one key, or be left out",
+				);
+		}
+		if (glob.length > 0)
+			out[kind] = { glob, ...(keys === undefined ? {} : { keys }) };
+	}
+	return out;
+}
+
+function when(
+	checker: Checker,
+	value: Json,
+	path: string,
+	kinds: Readonly<Record<string, FileKindManifest>>,
+	declared: readonly string[],
+): WhenManifest | undefined {
+	const record = checker.object(value, path, ["workspaceHas"]);
+	if (!record) return undefined;
+	const kind = checker.string(record.workspaceHas, join(path, "workspaceHas"));
+	if (kind === undefined) return undefined;
+	if (kinds[kind] === undefined) {
+		// A kind refused for its own problems is said there, not twice.
+		if (!declared.includes(kind))
+			checker.refuse(
+				join(path, "workspaceHas"),
+				`names the file kind "${kind}", and files declares no such kind`,
+			);
+		return undefined;
+	}
+	return { workspaceHas: kind };
+}
+
 function activation(
 	checker: Checker,
 	value: Json,
@@ -801,8 +1081,14 @@ export function validateManifest(value: unknown): ManifestResult {
 		"parts",
 		"secrets",
 		"settings",
+		"files",
 	]);
 	if (!record) return { ok: false, problems: checker.problems };
+	const files = fileKinds(checker, record.files, "files");
+	const declaredKinds =
+		typeof record.files === "object" && record.files !== null
+			? Object.keys(record.files)
+			: [];
 	const name = checker.string(
 		record.name,
 		"name",
@@ -865,6 +1151,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			"title",
 			"icon",
 			"placement",
+			"when",
 		]);
 		if (pageRecord) {
 			const pageTitle = checker.string(pageRecord.title, "page.title");
@@ -872,6 +1159,10 @@ export function validateManifest(value: unknown): ManifestResult {
 				pageRecord.icon === undefined
 					? undefined
 					: checker.string(pageRecord.icon, "page.icon");
+			const pageWhen =
+				pageRecord.when === undefined
+					? undefined
+					: when(checker, pageRecord.when, "page.when", files, declaredKinds);
 			const placement = pageRecord.placement ?? (editor ? "editor" : "side");
 			if (placement !== "editor" && placement !== "side") {
 				checker.refuse("page.placement", "must be editor or side");
@@ -899,6 +1190,7 @@ export function validateManifest(value: unknown): ManifestResult {
 				page = {
 					title: pageTitle,
 					...(icon !== undefined ? { icon } : {}),
+					...(pageWhen !== undefined ? { when: pageWhen } : {}),
 					placement,
 				};
 			}
@@ -947,15 +1239,25 @@ export function validateManifest(value: unknown): ManifestResult {
 					`names the ${owner} part, and there is none`,
 				);
 			}
-			const palette: { id: string; title: string }[] = [];
+			const palette: PaletteEntryManifest[] = [];
 			if (commandRecord.palette !== undefined) {
 				if (!Array.isArray(commandRecord.palette)) {
 					checker.refuse("command.palette", "must be a list of { id, title }");
 				} else {
 					commandRecord.palette.forEach((item, index) => {
 						const at = `command.palette[${index}]`;
-						const entry = checker.object(item, at, ["id", "title"]);
+						const entry = checker.object(item, at, ["id", "title", "when"]);
 						if (!entry) return;
+						const entryWhen =
+							entry.when === undefined
+								? undefined
+								: when(
+										checker,
+										entry.when,
+										join(at, "when"),
+										files,
+										declaredKinds,
+									);
 						const id = checker.string(
 							entry.id,
 							join(at, "id"),
@@ -964,7 +1266,11 @@ export function validateManifest(value: unknown): ManifestResult {
 						);
 						const entryTitle = checker.string(entry.title, join(at, "title"));
 						if (id !== undefined && entryTitle !== undefined)
-							palette.push({ id, title: entryTitle });
+							palette.push({
+								id,
+								title: entryTitle,
+								...(entryWhen !== undefined ? { when: entryWhen } : {}),
+							});
 					});
 				}
 			}
@@ -1093,6 +1399,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			parts,
 			secrets,
 			settings,
+			files,
 		},
 	};
 }

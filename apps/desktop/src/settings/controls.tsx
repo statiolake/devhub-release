@@ -18,11 +18,38 @@ import { Picker } from "../shell/components/shell/Picker";
 // ------------------------------------------------------------------ groups
 
 /**
+ * Help text is written with `code` in backticks, the way the config's own
+ * reference writes it; this draws each such span as code, so the backticks
+ * themselves are never shown.
+ */
+export function withCode(text: ReactNode): ReactNode {
+  if (typeof text !== "string" || !text.includes("`")) return text;
+  return text
+    .split(/`([^`]+)`/u)
+    .map((part, index) =>
+      index % 2 === 1 ? <code key={index}>{part}</code> : part,
+    );
+}
+
+/**
  * A box of rows under a heading.
  *
  * `note` is what the whole group needs said once — the sentence that would
  * otherwise be repeated under every row in it.
  */
+/**
+ * A line of prose with a command in it (`xclip -o`, `devhub clipboard paste`,
+ * `devhub --tell secrets set`): the spaces inside the command are
+ * non-breaking, so the line breaks between commands and never inside one.
+ */
+export function keepCommands(text: string): string {
+  return text
+    .replace(/\bdevhub (?:--tell|clipboard)(?: [a-z][\w-]*){0,3}/g, (command) =>
+      command.replaceAll(" ", "\u00a0"),
+    )
+    .replace(/(\S) (--?[A-Za-z][\w=-]*)/g, "$1\u00a0$2");
+}
+
 export function Group({
   heading,
   note,
@@ -36,7 +63,11 @@ export function Group({
     <section className="sf-group">
       {heading ? <h2 className="sf-group-heading">{heading}</h2> : null}
       <div className="sf-box">{children}</div>
-      {note ? <p className="sf-group-note mac-caption">{note}</p> : null}
+      {note ? (
+        <p className="sf-group-note mac-caption">
+          {withCode(keepCommands(note))}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -62,7 +93,11 @@ export function Row({
     <div className="sf-row">
       <span className="sf-label">{label}</span>
       <div className="sf-value">{children}</div>
-      {help ? <p className="sf-help mac-caption">{help}</p> : null}
+      {help ? (
+        <p className="sf-help mac-caption">
+          {withCode(typeof help === "string" ? keepCommands(help) : help)}
+        </p>
+      ) : null}
     </div>
   );
 }

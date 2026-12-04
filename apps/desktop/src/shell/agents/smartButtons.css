@@ -24,7 +24,7 @@
    away quickly where it stands. Only transform and opacity move. */
 .smart-buttons {
   position: absolute;
-  z-index: 2;
+  z-index: var(--z-chrome);
   display: flex;
   max-width: calc(100% - var(--space-6));
   flex-flow: row wrap;
@@ -209,7 +209,7 @@
 .smart-button:focus-visible,
 .smart-buttons-auto:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 /* Automatic: the pill edged in the accent, so an Agent that will act on its
@@ -261,7 +261,7 @@
 
 .smart-buttons-menu {
   position: absolute;
-  z-index: 3;
+  z-index: var(--z-menu);
   right: 0;
   bottom: calc(100% + var(--space-1));
   display: flex;

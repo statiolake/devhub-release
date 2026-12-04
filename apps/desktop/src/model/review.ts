@@ -407,6 +407,29 @@ export function rangeOf(
   return { side: "old", start: onOld[0]!, end: onOld.at(-1)!, quote };
 }
 
+/**
+ * A file's name as the tab draws it where it may not fit: a head that gives
+ * way first, cut with `…`, and a tail kept — so a name is shortened in its
+ * middle and its end, the file's own name, stays. A path keeps its whole
+ * base name; a name alone (a row of the tree) keeps its extension and the
+ * few characters before it.
+ */
+export function middleSplit(name: string): {
+  readonly head: string;
+  readonly tail: string;
+} {
+  const slash = name.lastIndexOf("/", name.length - 2);
+  if (slash >= 0)
+    return { head: name.slice(0, slash + 1), tail: name.slice(slash + 1) };
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.length - dot : 0;
+  const keep = Math.min(name.length, ext + 4);
+  return {
+    head: name.slice(0, name.length - keep),
+    tail: name.slice(name.length - keep),
+  };
+}
+
 /** `path:12` or `path:12-14`, and `(削除側)` for the old side. */
 export function rangeLabel(
   comment: Pick<ReviewComment, "path" | "side" | "start" | "end">,

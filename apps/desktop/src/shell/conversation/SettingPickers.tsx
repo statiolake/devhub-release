@@ -53,6 +53,7 @@ import {
 } from "./ConversationContext";
 import { CheckIcon, ChevronDownIcon } from "./icons";
 import { PopupOpen } from "../popups";
+import { displayKeys } from "../../model/keyNotation";
 
 const SETTING_NAMES = ["model", "effort", "mode"] as const;
 
@@ -453,7 +454,7 @@ function ChoosableSetting({
                     className="mac-caption conversation-setting-default"
                     data-make-default="true"
                     title={[
-                      `Make this the default for new sessions, in ${savedIn(offer.defaults.cli)}. This session is not changed. (⌥↩)`,
+                      `Make this the default for new sessions, in ${savedIn(offer.defaults.cli)}. This session is not changed. (${displayKeys("⌥↩")})`,
                       shadowedBy(offer),
                     ]
                       .filter((each) => each !== undefined)

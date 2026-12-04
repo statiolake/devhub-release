@@ -6,6 +6,18 @@
   position: relative;
 }
 
+/* The surface's own order (`stacking.ts`) stays inside the shell that
+   declares it, under the page's (`tokens.css`, "One stacking order"). */
+.control-terminal-shell {
+  isolation: isolate;
+}
+
+/* Connecting, or failed: the state covers every layer of the dead
+   terminal, its hairlines and cursor included (`terminal.css`). */
+.control-terminal-shell.terminal-surface-shell > .mac-empty {
+  z-index: var(--control-z-state);
+}
+
 /* The boundary a drag resizes, lit as VS Code's sash (`placeSash`): under
    the pointer after a moment, and while dragged at the pointer at once,
    ahead of tmux's layout, which lands under it. Over the hairlines. */

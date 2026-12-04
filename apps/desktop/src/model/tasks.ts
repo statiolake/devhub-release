@@ -2,8 +2,9 @@
  * Tasks: the orchestrator's pieces of work, as DevHub keeps them.
  *
  * A task is an internal ticket — no thread, no body — that says what the
- * work is (a title), what it is about (0..n links: Issues and pull
- * requests by URL, or anything else), which agents work on it (bound, with
+ * work is (a title), what it is about (its controlling Issue, set when it
+ * is made and never changed, and the pull requests GitHub relates to that
+ * Issue; or nothing), which agents work on it (bound, with
  * the CLI sessions they ran, so `agent resume <task>` brings the same
  * agent back), and whether it is done. The
  * orchestrator creates, edits and completes tasks freely (`devhub --tell
@@ -24,12 +25,12 @@
  * runnable). Nothing stores it.
  *
  * **`rev`** counts every change to it a plan edit can race with — its
- * title, links, estimate, scope, deadline, edges and completion (not its
- * its agents or its request): a plan edit names the one it read
+ * title, its pull requests, estimate, scope, deadline, edges and completion
+ * (not its agents or its request): a plan edit names the one it read
  * (`--rev`) and is refused if it moved.
  *
  * **`premiseRev`** counts only the changes to its substance — its title,
- * scope, links and completion: an escalation's premise records it, and a
+ * scope, its pull requests and completion: an escalation's premise records it, and a
  * question is withdrawn (a "yes" not carried out) on a task whose
  * substance moved since (`model/escalationRules.ts`). Plan bookkeeping —
  * the deadline, the estimate, edges, gates, the priority — never
@@ -40,31 +41,23 @@
  */
 
 import type { IssuePair } from "./issueDependencies.js";
-import {
-  cardKey,
-  isPullKey,
-  NO_RELATIONS,
-  type CardRelation,
-  type ManualRelations,
-} from "./cardTree.js";
+import { cardKey } from "./cardTree.js";
+import { gitHubItemUrl, parseGitHubItemUrl } from "./github.js";
 import {
   EscalationError,
-  checkLink,
-  checkLinks,
   checkMarkdown,
   checkNote,
   checkTitle,
   escalationFrom,
   latestAgentOf,
   finiteTime,
-  isOpen,
   isRecord,
-  labelsFrom,
   strings,
   type Escalation,
 } from "./escalations.js";
 import { conditionShort } from "./gateConditions.js";
 import { withPriorities } from "./priority.js";
+import { noticesFrom, type TaskNotice } from "./notices.js";
 import {
   ESTIMATES,
   Plan,
@@ -83,23 +76,6 @@ import {
   type Ownership,
 } from "./plan.js";
 
-/** What the board and the CLI say a task is. */
-export type TaskStatus = "answer" | "in_progress" | "waiting" | "done";
-
-export const TASK_STATUSES: readonly TaskStatus[] = [
-  "answer",
-  "in_progress",
-  "waiting",
-  "done",
-];
-
-/** The board's word for each. */
-export const TASK_STATUS_WORDS: Readonly<Record<TaskStatus, string>> = {
-  answer: "回答待ち",
-  in_progress: "処理中",
-  waiting: "待機",
-  done: "完了",
-};
 /**
  * An agent bound to the task, and what it takes to bring it back: kept
  * after it stops and across restarts. The same conversation is the same
@@ -132,6 +108,14 @@ export interface TaskAgent {
    * `pickTaskAgent` reads as who did the work most recently.
    */
   readonly workedAt?: number;
+  /**
+   * The person talks with it directly, since then (`docs/orchestrator.md`,
+   * "What is on the task"): set when they start (its pane's switch, or
+   * writing to it), cleared when they end it. Meanwhile the loop delivers
+   * nothing to it and runs no leader turn about its task; its end raises
+   * `direct_talk` to the leader.
+   */
+  readonly directTalk?: number;
 }
 
 /**
@@ -166,16 +150,28 @@ export interface Task {
    * board, never escalated, closed by the leader itself (`task done`).
    */
   readonly ephemeral?: true;
+  /**
+   * Made to track a 「DevHub への要望:」 raised with no `--task`: like an
+   * ephemeral task it follows the default workflow without the approval
+   * step — closed when the leader asks (`task done`).
+   */
+  readonly tracking?: true;
   /** Its own deadline, with the denominators frozen when it was set. */
   readonly deadline?: Deadline;
-  /** Issues, pull requests, anything: `https://` or `devhub:` links. */
-  readonly links: readonly string[];
-  readonly linkLabels?: Readonly<Record<string, string>>;
   /**
-   * Its cards' relations set by hand (`task link --under` / `--not-under`):
-   * they win over what GitHub says (`model/cardTree.ts`).
+   * Its controlling Issue's URL (`docs/orchestrator.md`, "One controlling
+   * Issue"): set when it is made (`task new --issue`, `issue assign`,
+   * adoption, a GitHub blocker's task) and never changed. Absent: a task
+   * with no Issue, which has no cards and reads nothing from GitHub.
    */
-  readonly relations?: ManualRelations;
+  readonly issue?: string;
+  /**
+   * The pull requests GitHub relates to its Issue (closing references,
+   * Development connections), by URL: attached by DevHub as it reads the
+   * Issue (`syncPulls`), or by `task link T <pr>` for one already related.
+   * Empty on a task with no Issue.
+   */
+  readonly pulls: readonly string[];
   /** Oldest first; the last is the one `agent resume <task>` brings back. */
   readonly agents: readonly TaskAgent[];
   /** Made from the person's request (the board's +): their words. */
@@ -189,45 +185,70 @@ export interface Task {
   readonly updatedAt: number;
   readonly done?: { readonly at: number; readonly note?: string };
   /**
-   * Its latest completion report the master answered
-   * (`escalation new --review`): whether they accepted it (完了). What
-   * `task done` reads; the escalation itself leaves the store as it closes.
+   * The steps the person let it proceed to (docs/orchestrator.md,
+   * "Workflows": `approval = "<step>"`), by step: recorded on 「すすめてよい」
+   * on a `proceed` whose premise held. It lets the task enter a state of
+   * the step; once entered (`entered`) it holds while the task stays in a
+   * state of the step, and leaving consumes it.
    */
-  readonly lastReview?: {
-    readonly escalation: number;
-    readonly accepted: boolean;
-    readonly approvedByButton?: true;
-    readonly premiseRev?: number;
-    readonly heads?: readonly string[];
-  };
+  readonly approvals?: Readonly<Record<string, TaskApproval>>;
   /** Condition descriptions whose gates have been met for this task. */
   readonly metWaits?: readonly string[];
   /**
-   * A start the orchestrator asked for while every running slot was taken
-   * (`agent new --task`, `issue assign --task`, `agent resume task=`):
-   * DevHub carries it out itself when a slot frees and it is the task's
-   * turn (`OrchestratorService`, the run queue). One per task; a new one
-   * replaces it, `task unqueue` and `task done` drop it.
+   * Words for its member waiting to be sent (`docs/orchestrator.md`, "What
+   * is on the task"): the person's (the task popover's composer) and the
+   * leader's (`agent send` to the member). The loop sends them into the
+   * member's conversation even while it works, and they are cleared when
+   * the member's CLI took them — never on a hand-off that might drop them.
    */
-  readonly queuedStart?: QueuedStart;
+  readonly instruction?: readonly TaskWords[];
   /**
-   * The last unresolved task condition DevHub reminded its member of, and
-   * the member's last turn then (`workedAt`): the next reminder waits for a
-   * turn of the member in between — one wake outstanding at a time. Absent
-   * `workedAt`: DevHub's own rule escalation for a failed start.
+   * The person's answer to its escalation, for the leader: the loop gives
+   * it to a leader turn about the task, and it is cleared when that turn
+   * took it. The escalation itself closed with the answer.
    */
-  readonly lastNeedsHandling?: {
+  readonly escalationAnswer?: EscalationAnswer;
+  /**
+   * DevHub's observations about it (`docs/orchestrator.md`, "Events"):
+   * failing checks, unresolved review threads, a workflow's correction.
+   * Each waits until the loop delivered it to the member (`delivered`),
+   * and is kept, delivered, while its condition holds, so a condition that
+   * stands is said once, not on every pass. Pruned when it no longer holds.
+   */
+  readonly events?: readonly TaskEvent[];
+  /**
+   * The loop's nag ("Nagging"): sent once for a condition (its
+   * fingerprint); the next time it would go with the fingerprint
+   * unchanged, DevHub gives the leader the notice `stalled` instead. Cleared when something is
+   * delivered to the member, the person's answer goes to a leader turn, an
+   * escalation is raised, or a start comes up — and by a restart of DevHub:
+   * it is never read back from the file (a restart resumes every member's
+   * turn afresh, and a count kept across it raised `stalled` on the first
+   * idle after the restart).
+   */
+  readonly nag?: {
+    readonly count: number;
     readonly fingerprint: string;
-    readonly workedAt?: number;
+    readonly at: number;
   };
   /**
-   * The start held for it failed when it was carried out (`QueuedStart`):
-   * the reason, kept until the task's next start is held, an agent is
-   * bound to it or it is done. It is the cause of the task's
-   * `task.needs_handling` (`start_failed`), told to the handler with the
-   * reason; it is no bug of DevHub's.
+   * DevHub's notices to the leader about it (`model/notices.ts`,
+   * `docs/orchestrator.md`, "Notices to the leader"): each condition with
+   * its marks and how many leader turns it was given.
+   */
+  readonly notices?: readonly TaskNotice[];
+  /**
+   * Its last start (the leader's, or the loop's resume) failed: why, and
+   * how many in a row. Cleared when an agent of it comes up; the second
+   * failure in a row raises `start_failed` (a rule kind, to the leader).
    */
   readonly startFailure?: StartFailure;
+  /**
+   * The last verdict of the watch on illegal waiting (`waitWatch.ts`,
+   * `docs/orchestrator.md`, "Waiting on background work"): what, about which
+   * agent, when, and what DevHub stopped. Shown on the task.
+   */
+  readonly waitVerdict?: WaitVerdictRecord;
   /**
    * Pinned by the person (`docs/orchestrator.md`, "Pinned tasks"): its
    * deliveries and its start go as in full whatever the mode — past off's
@@ -243,117 +264,246 @@ export interface Task {
   readonly priority?: number;
 }
 
-/** A held start that failed to launch, and why. */
-export interface StartFailure {
+/** One proceeded step (`Task.approvals`). */
+export interface TaskApproval {
+  /** The `proceed` the person answered 「すすめてよい」. */
+  readonly escalation: number;
   readonly at: number;
-  readonly verb: QueuedStart["verb"];
-  readonly reason: string;
+  /** The task's `premiseRev` when it was released. */
+  readonly premiseRev: number;
+  /** The pull request's head DevHub read at release; absent: no pull request. */
+  readonly head?: string;
+  /**
+   * The task was read in a state of the step since: the proceed is in
+   * use, and leaving every state of the step consumes it.
+   */
+  readonly entered?: true;
 }
 
-/** A start held for a slot: the command as asked, whole. */
-export interface QueuedStart {
+/**
+ * The approvals after a reading of `task`'s workflow (docs/orchestrator.md,
+ * "Workflows"): a step whose state the task is in now is `entered`; one
+ * entered before and whose state it is no longer in is consumed (gone).
+ * `steps`: the steps of the state the task is in now (its `approval`), or
+ * empty; undefined: the reading did not decide, nothing changes.
+ */
+export function approvalsAfterReading(
+  approvals: Task["approvals"],
+  steps: readonly string[] | undefined,
+): Task["approvals"] {
+  if (approvals === undefined || steps === undefined) return approvals;
+  const out: Record<string, TaskApproval> = {};
+  for (const [step, one] of Object.entries(approvals)) {
+    if (steps.includes(step)) out[step] = { ...one, entered: true };
+    else if (one.entered !== true) out[step] = one;
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
+/** The watch's last verdict on a task's member (`Task.waitVerdict`). */
+export interface WaitVerdictRecord {
+  readonly verdict: "background" | "foreground" | "progress" | "unclear";
+  readonly agentId: string;
   readonly at: number;
+  /** What DevHub stopped (a BACKGROUND or FOREGROUND verdict), in words. */
+  readonly stopped?: readonly string[];
+}
+
+/**
+ * The watch's last verdict in words, as `task show`, the popover and the
+ * task's page say it: 「待機判定: BACKGROUND 10:12 — dev server を停止」.
+ * `clock`: the time as the reader writes it.
+ */
+export function waitVerdictWords(
+  verdict: Pick<WaitVerdictRecord, "verdict" | "at" | "stopped">,
+  clock: (at: number) => string,
+): string {
+  const stopped =
+    verdict.stopped === undefined || verdict.stopped.length === 0
+      ? ""
+      : ` — ${verdict.stopped.join("、")} を停止`;
+  return `待機判定: ${verdict.verdict.toUpperCase()} ${clock(verdict.at)}${stopped}`;
+}
+
+/** Words for a task's member (`Task.instruction`). */
+export interface TaskWords {
+  /**
+   * The person's (the task popover's composer), the leader's (`agent send`, its answers), or
+   * DevHub's own notice (an escalation withdrawn at the hour, direct talk
+   * over, waiting stopped).
+   */
+  readonly from: "person" | "leader" | "devhub";
+  readonly text: string;
+  readonly at: number;
+  /**
+   * The person's pictures with the words: the paths of their copies in the
+   * task's folder (`main/orchestrator/personPictures.ts`), sent as the
+   * message's image blocks. Absent: none.
+   */
+  readonly pictures?: readonly string[];
+}
+
+/** The person's answer to a task's escalation, for the leader (`Task.escalationAnswer`). */
+export interface EscalationAnswer {
+  readonly escalation: number;
+  readonly at: number;
+  /** The leader turn's subject (`human.answered`), as it was made at the answer. */
+  readonly event: Readonly<Record<string, unknown>>;
+}
+
+/** One of DevHub's observations about a task (`Task.events`). */
+export interface TaskEvent {
+  /** The condition it says: `ci_failing <pr>@<head>`, `workflow_check <step>`. */
+  readonly key: string;
+  readonly text: string;
+  readonly at: number;
+  /** A count where more is new (unresolved threads), as recorded. */
+  readonly count?: number;
+  /** When the member took it; absent: waiting to be delivered. */
+  readonly delivered?: number;
+}
+
+/** A start that failed to launch, and why. */
+export interface StartFailure {
+  readonly at: number;
+  readonly verb: string;
+  readonly reason: string;
+  /** How many in a row. */
+  readonly count: number;
+}
+
+/**
+ * A start as the leader typed it (`agent new --task`, `issue assign --task`,
+ * `agent resume`): the command, whole, carried out by `run_background` when
+ * its limit allows. Never kept: a restart forgets it, and the loop asks again.
+ */
+export interface StartCommand {
   readonly verb: "agent-new" | "issue-assign" | "agent-resume" | "agent-send";
   /** The `devhub --tell` command, parsed, every flag in it. */
   readonly command: Readonly<Record<string, unknown>>;
-  /** A reminder submitted by DevHub for a specific task revision. */
-  readonly needsHandling?: {
-    readonly fingerprint: string;
-    readonly revision: number;
-    readonly workedAt: number;
-  };
   /**
    * What the command settled when it was typed — the folder of an Issue's
-   * branch, the Workspace of a new agent — so that only the agent's start
-   * waits for a slot (`TellService`).
+   * branch, the Workspace of a new agent — so that only the launch waits.
    */
   readonly prepared?: Readonly<Record<string, unknown>>;
   /** Who asked (`TellCaller`): the command runs as theirs. */
   readonly caller?: Readonly<Record<string, unknown>>;
-  /** For the board: its profile, and the start of its prompt. */
-  readonly profile?: string;
-  readonly prompt?: string;
 }
 
-const QUEUED_VERBS = [
-  "agent-new",
-  "issue-assign",
-  "agent-resume",
-  "agent-send",
-] as const;
+/** Pictures' paths as kept: a list of strings, none empty; else none. */
+export function picturesFrom(value: unknown): {
+  readonly pictures?: readonly string[];
+} {
+  if (!Array.isArray(value)) return {};
+  const paths = value.filter(
+    (one): one is string => typeof one === "string" && one !== "",
+  );
+  return paths.length === 0 ? {} : { pictures: paths };
+}
 
-function lastNeedsHandlingFrom(
-  value: unknown,
-): Pick<Task, "lastNeedsHandling"> {
-  if (!isRecord(value)) return {};
-  const { fingerprint, workedAt } = value;
-  if (typeof fingerprint !== "string") return {};
+function wordsFrom(value: unknown): Pick<Task, "instruction"> {
+  if (!Array.isArray(value)) return {};
+  const words = value.flatMap((one): TaskWords[] =>
+    isRecord(one) &&
+    (one["from"] === "person" ||
+      one["from"] === "leader" ||
+      one["from"] === "devhub") &&
+    typeof one["text"] === "string" &&
+    typeof one["at"] === "number"
+      ? [
+          {
+            from: one["from"],
+            text: one["text"],
+            at: one["at"],
+            ...picturesFrom(one["pictures"]),
+          },
+        ]
+      : [],
+  );
+  return words.length === 0 ? {} : { instruction: words };
+}
+
+function waitVerdictFrom(value: unknown): Pick<Task, "waitVerdict"> {
+  if (
+    !isRecord(value) ||
+    typeof value["agentId"] !== "string" ||
+    typeof value["at"] !== "number" ||
+    !["background", "foreground", "progress", "unclear"].includes(
+      String(value["verdict"]),
+    )
+  )
+    return {};
+  const stopped = Array.isArray(value["stopped"])
+    ? value["stopped"].filter((one): one is string => typeof one === "string")
+    : [];
   return {
-    lastNeedsHandling: {
-      fingerprint,
-      ...(typeof workedAt === "number" ? { workedAt } : {}),
+    waitVerdict: {
+      verdict: value["verdict"] as WaitVerdictRecord["verdict"],
+      agentId: value["agentId"],
+      at: value["at"],
+      ...(stopped.length === 0 ? {} : { stopped }),
     },
   };
+}
+
+function escalationAnswerFrom(value: unknown): Pick<Task, "escalationAnswer"> {
+  if (
+    !isRecord(value) ||
+    typeof value["escalation"] !== "number" ||
+    typeof value["at"] !== "number" ||
+    !isRecord(value["event"])
+  )
+    return {};
+  return {
+    escalationAnswer: {
+      escalation: value["escalation"],
+      at: value["at"],
+      event: value["event"],
+    },
+  };
+}
+
+function eventsFrom(value: unknown): Pick<Task, "events"> {
+  if (!Array.isArray(value)) return {};
+  const events = value.flatMap((one): TaskEvent[] =>
+    isRecord(one) &&
+    typeof one["key"] === "string" &&
+    typeof one["text"] === "string" &&
+    typeof one["at"] === "number"
+      ? [
+          {
+            key: one["key"],
+            text: one["text"],
+            at: one["at"],
+            ...(typeof one["count"] === "number"
+              ? { count: one["count"] }
+              : {}),
+            ...(typeof one["delivered"] === "number"
+              ? { delivered: one["delivered"] }
+              : {}),
+          },
+        ]
+      : [],
+  );
+  return events.length === 0 ? {} : { events };
 }
 
 /** A start failure read back; undefined when it does not read. */
 function startFailureFrom(value: unknown): { startFailure?: StartFailure } {
   if (!isRecord(value)) return {};
-  const verb = value["verb"];
-  const at = value["at"];
-  const reason = value["reason"];
+  const { verb, at, reason, count } = value;
   if (
-    !(QUEUED_VERBS as readonly unknown[]).includes(verb) ||
+    typeof verb !== "string" ||
     typeof at !== "number" ||
     typeof reason !== "string"
   )
     return {};
   return {
-    startFailure: { at, verb: verb as QueuedStart["verb"], reason },
-  };
-}
-
-/** A queued start read back; undefined when it does not read. */
-function queuedStartFrom(value: unknown): { queuedStart?: QueuedStart } {
-  if (!isRecord(value)) return {};
-  const verb = value["verb"];
-  const command = value["command"];
-  const at = value["at"];
-  if (
-    !(QUEUED_VERBS as readonly unknown[]).includes(verb) ||
-    !isRecord(command) ||
-    command["verb"] !== verb ||
-    typeof at !== "number"
-  )
-    return {};
-  const handling = value["needsHandling"];
-  let needsHandling: QueuedStart["needsHandling"];
-  if (handling !== undefined) {
-    if (!isRecord(handling) || verb !== "agent-send") return {};
-    const { fingerprint, revision, workedAt } = handling;
-    if (
-      typeof fingerprint !== "string" ||
-      typeof revision !== "number" ||
-      typeof workedAt !== "number"
-    )
-      return {};
-    needsHandling = { fingerprint, revision, workedAt };
-  }
-
-  return {
-    queuedStart: {
+    startFailure: {
       at,
-      ...(needsHandling === undefined ? {} : { needsHandling }),
-      verb: verb as QueuedStart["verb"],
-      command,
-      ...(isRecord(value["prepared"]) ? { prepared: value["prepared"] } : {}),
-      ...(isRecord(value["caller"]) ? { caller: value["caller"] } : {}),
-      ...(typeof value["profile"] === "string"
-        ? { profile: value["profile"] }
-        : {}),
-      ...(typeof value["prompt"] === "string"
-        ? { prompt: value["prompt"] }
-        : {}),
+      verb,
+      reason,
+      count: typeof count === "number" && count >= 1 ? count : 1,
     },
   };
 }
@@ -377,10 +527,6 @@ function refuse(message: string): never {
 }
 
 /**
- * The status the board files it under (see the module's doc): `waiting`
- * is the plan's (`Plan.taskState`), handed in.
- */
-/**
  * Escalations by their task, each list in the order given (oldest first):
  * made once by a pass that asks of every task (the book, the invariant's
  * reading, the board), so the pass is linear rather than every task times
@@ -396,17 +542,6 @@ export function escalationsByTask(
     else list.push(one);
   }
   return byTask;
-}
-
-export function taskStatus(
-  task: Task,
-  escalations: readonly Escalation[],
-  waiting: boolean,
-): TaskStatus {
-  if (task.done !== undefined) return "done";
-  if (escalations.some((one) => one.taskId === task.id && isOpen(one)))
-    return "answer";
-  return waiting ? "waiting" : "in_progress";
 }
 
 // --- checking ---------------------------------------------------------------
@@ -449,63 +584,51 @@ export function substantive(task: Task, now: number): Task {
 
 export interface NewTask {
   readonly title: string;
-  readonly links?: readonly string[];
-  readonly linkLabels?: Readonly<Record<string, string>>;
+  /** Its controlling Issue's URL (`Task.issue`): given here or never. */
+  readonly issue?: string;
   readonly request?: string;
   readonly estimate?: Estimate;
   readonly scope?: readonly string[];
   readonly ephemeral?: true;
+  /** A request's tracking task (`Task.tracking`). */
+  readonly tracking?: true;
 }
 
 /**
- * A task links one GitHub Issue at most (its pull requests under it, as
- * many as there are): the work of two Issues is two tasks, ordered in the
- * plan. Refused with what to do instead; `id` names the task when it is
- * there already.
+ * A GitHub Issue's URL, as a task keeps it (`https://github.com/o/r/issues/n`);
+ * anything else is refused, naming what it is.
  */
-export function checkOneIssue(links: readonly string[], id?: number): void {
-  const issues = [
-    ...new Set(
-      links.flatMap((one) => {
-        const key = cardKey(one);
-        return key === undefined || isPullKey(key) ? [] : [key];
-      }),
-    ),
-  ];
-  if (issues.length < 2) return;
-  const [first, ...more] = issues;
-  const said =
-    id === undefined
-      ? `a task links one Issue, and this one would link ${first!} and also ${more.join(", ")}`
-      : `%${String(id)} already links the Issue ${first!}, and a task links one Issue: ${more.join(", ")} would be a second`;
-  refuse(
-    `${said}. Its pull requests go under that Issue, as many as there are. Split the work: one task per Issue (task new --title … --link <Issue>), ordered with task deps set / task after when one waits on the other.`,
-  );
+export function checkIssueUrl(url: string): string {
+  const item = parseGitHubItemUrl(url);
+  if (item === undefined)
+    refuse(
+      `${JSON.stringify(url)} is not a GitHub Issue's URL: a task's Issue is https://github.com/<owner>/<repo>/issues/<n>. A task links nothing but its Issue and that Issue's pull requests.`,
+    );
+  if (item.kind === "pull")
+    refuse(
+      `${url} is a pull request, not an Issue: a task is made for an Issue (task new --issue <Issue>), and its pull requests are the ones GitHub relates to that Issue — DevHub attaches them. A pull request with no Issue: file the Issue first (gh issue create), and have the pull request close it (Fixes #n).`,
+    );
+  return gitHubItemUrl(item);
 }
 
-/**
- * A pull request is linked to a task that has its controlling Issue
- * (`checkOneIssue`'s one Issue): a task with no Issue is not tracked (no
- * workflow, lane or review rules), so work to be tracked or reviewed names
- * its Issue first. `id`: the task, when it exists.
- */
-export function checkControllingIssue(
-  links: readonly string[],
-  id?: number,
-): void {
-  const keys = links.flatMap((one) => cardKey(one) ?? []);
-  if (!keys.some(isPullKey) || keys.some((one) => !isPullKey(one))) return;
-  refuse(
-    id === undefined
-      ? "a pull request is tracked under its controlling Issue: link the Issue too (task new --link <Issue> --link <pull request>), or make the task with the Issue first."
-      : `%${String(id)} has no controlling Issue, and a pull request is tracked under one: link the Issue first (task link ${String(id)} <Issue>). A task with no Issue is not tracked (no workflow, lane or review rules).`,
-  );
+/** A GitHub pull request's URL, as a task keeps it; anything else refused. */
+export function checkPullUrl(url: string): string {
+  const item = parseGitHubItemUrl(url);
+  if (item === undefined || item.kind !== "pull")
+    refuse(
+      `${JSON.stringify(url)} is not a GitHub pull request's URL: task link takes a pull request (https://github.com/<owner>/<repo>/pull/<n>) that GitHub relates to the task's Issue.`,
+    );
+  return gitHubItemUrl(item);
+}
+
+/** Whether two URLs name one Issue or pull request. */
+export function sameCard(a: string, b: string): boolean {
+  const key = cardKey(a);
+  return key !== undefined && key === cardKey(b);
 }
 
 export function createTask(id: number, request: NewTask, now: number): Task {
   const scope = checkScopes(request.scope ?? []);
-  checkOneIssue(request.links ?? []);
-  checkControllingIssue(request.links ?? []);
   return {
     id,
     title: checkTitle(request.title, "a task"),
@@ -514,7 +637,11 @@ export function createTask(id: number, request: NewTask, now: number): Task {
     ...(request.estimate === undefined ? {} : { estimate: request.estimate }),
     ...(scope.length === 0 ? {} : { scope }),
     ...(request.ephemeral === true ? { ephemeral: true as const } : {}),
-    ...checkLinks(request.links ?? [], request.linkLabels),
+    ...(request.tracking === true ? { tracking: true as const } : {}),
+    ...(request.issue === undefined
+      ? {}
+      : { issue: checkIssueUrl(request.issue) }),
+    pulls: [],
     agents: [],
     createdAt: now,
     updatedAt: now,
@@ -585,138 +712,43 @@ export function setDeadline(
   return bumped(deadline === undefined ? rest : { ...rest, deadline }, now);
 }
 
-/** Where `task link` puts a pull request in the task's tree. */
-export interface LinkPlace {
-  /** `--under <issue>`: under this Issue, and only it. */
-  readonly under?: string;
-  /** `--not-under <issue>`: a detected relation to this Issue taken off. */
-  readonly notUnder?: string;
-}
-
-function relationKey(link: string, want: "pr" | "issue"): string {
-  const key = cardKey(link);
-  if (key === undefined || isPullKey(key) !== (want === "pr"))
-    refuse(
-      `${JSON.stringify(link)} is not ${want === "pr" ? "a pull request" : "an Issue"} URL: --under and --not-under place a pull request under an Issue.`,
-    );
-  return key;
-}
-
-function withRelations(task: Task, relations: ManualRelations): Task {
-  const { relations: _old, ...rest } = task;
-  return relations.under.length === 0 && relations.notUnder.length === 0
-    ? rest
-    : { ...rest, relations };
-}
-
-export function linkTask(
+/**
+ * Its pull requests, as DevHub read them related to its Issue (`pulls`,
+ * by URL): attached and detached to match. Its substance when they moved;
+ * the same task when they did not. A task with no Issue has none.
+ */
+export function syncPulls(
   task: Task,
-  links: readonly string[],
-  labels: Readonly<Record<string, string>> | undefined,
+  pulls: readonly string[],
   now: number,
-  place: LinkPlace = {},
 ): Task {
-  if (links.length === 0) refuse("task link names at least one URL.");
-  let next: Task = task;
-  const relations = task.relations ?? NO_RELATIONS;
-  if (place.under !== undefined || place.notUnder !== undefined) {
-    if (links.length !== 1)
-      refuse("--under and --not-under place one pull request: name one.");
-    const pr = relationKey(links[0]!, "pr");
-    if (place.under !== undefined) {
-      const issue = relationKey(place.under, "issue");
-      next = withRelations(next, {
-        under: [
-          ...relations.under.filter((one) => one.pr !== pr),
-          { pr, issue },
-        ],
-        notUnder: relations.notUnder.filter((one) => one.pr !== pr),
-      });
-      // The Issue is the task's too: the pull request is under it.
-      next = { ...next, ...checkLinks([links[0]!, place.under], labels, next) };
-      checkOneIssue(next.links, task.id);
-      return substantive(next, now);
-    }
-    const issue = relationKey(place.notUnder!, "issue");
-    next = withRelations(next, {
-      under: relations.under.filter(
-        (one) => !(one.pr === pr && one.issue === issue),
-      ),
-      notUnder: [
-        ...relations.notUnder.filter(
-          (one) => !(one.pr === pr && one.issue === issue),
-        ),
-        { pr, issue },
-      ],
-    });
-  } else {
-    // A plain link of a pull request puts it at the top, as GitHub says.
-    const keys = new Set(links.flatMap((one) => cardKey(one) ?? []));
-    next = withRelations(next, {
-      under: relations.under.filter((one) => !keys.has(one.pr)),
-      notUnder: relations.notUnder,
-    });
-  }
-  next = { ...next, ...checkLinks(links, labels, next) };
-  checkOneIssue(next.links, task.id);
-  checkControllingIssue(next.links, task.id);
-  return substantive(next, now);
+  if (task.issue === undefined && pulls.length > 0)
+    refuse(
+      `%${String(task.id)} has no Issue, and a task's pull requests are its Issue's.`,
+    );
+  const next: string[] = [];
+  for (const one of pulls.map(checkPullUrl))
+    if (!next.some((each) => sameCard(each, one))) next.push(one);
+  const same =
+    next.length === task.pulls.length &&
+    next.every((one) => task.pulls.some((each) => sameCard(each, one)));
+  return same ? task : substantive({ ...task, pulls: next }, now);
 }
 
 /**
- * DevHub links what is plainly the task's — the pull request out of one of
- * its agents' branches, the one that closes an Issue it links — without
- * counting it as a change a decision rests on (no `rev`): it is the same
- * work, found, not new work.
+ * `task link T <pr>`: a pull request GitHub relates to T's Issue
+ * (`related`: as read, checked by the caller), attached now rather than at
+ * DevHub's next reading. Anything else is refused by name.
  */
-export function autoLinkTask(task: Task, links: readonly string[]): Task {
-  const added = links.filter((one) => !task.links.includes(one));
-  if (added.length === 0 || task.done !== undefined) return task;
-  // Untracked without its Issue: DevHub links no pull request to such a task.
-  if (
-    !task.links.some(
-      (one) => cardKey(one) !== undefined && !isPullKey(cardKey(one)!),
-    )
-  )
-    return task;
-  return { ...task, ...checkLinks(added, undefined, task) };
-}
-
-export function unlinkTask(
-  task: Task,
-  links: readonly string[],
-  now: number,
-): Task {
-  const gone = new Set(links.map(checkLink));
-  const keys = new Set([...gone].flatMap((one) => cardKey(one) ?? []));
-  const relations = task.relations ?? NO_RELATIONS;
-  const related = (one: CardRelation) =>
-    keys.has(one.pr) || keys.has(one.issue);
-  for (const one of gone)
-    if (
-      !task.links.includes(one) &&
-      !task.links.some((link) => cardKey(link) === cardKey(one)) &&
-      ![...relations.under, ...relations.notUnder].some(related)
-    )
-      refuse(`%${String(task.id)} has no link ${one}.`);
-  const kept = task.links.filter(
-    (one) => !gone.has(one) && !keys.has(cardKey(one) ?? ""),
-  );
-  const labels = Object.fromEntries(
-    Object.entries(task.linkLabels ?? {}).filter(([link]) => !gone.has(link)),
-  );
-  const { linkLabels: _labels, ...rest } = withRelations(task, {
-    under: relations.under.filter((one) => !related(one)),
-    notUnder: relations.notUnder,
-  });
-  return substantive(
-    {
-      ...rest,
-      links: kept,
-      ...(Object.keys(labels).length === 0 ? {} : { linkLabels: labels }),
-    },
-    now,
-  );
+export function linkPull(task: Task, pull: string, now: number): Task {
+  openOnly(task);
+  const url = checkPullUrl(pull);
+  if (task.issue === undefined)
+    refuse(
+      `%${String(task.id)} has no Issue, so it has no pull requests: a task's pull requests are the ones GitHub relates to its Issue, which is given when the task is made (task new --issue <Issue>). Make a task for the Issue this pull request closes, or file one (gh issue create) and have the pull request close it.`,
+    );
+  if (task.pulls.some((one) => sameCard(one, url))) return task;
+  return syncPulls(task, [...task.pulls, url], now);
 }
 
 /** An agent bound (or bound again: its entry is brought to the end). */
@@ -734,8 +766,9 @@ export function bindAgent(
     boundAt: now,
   };
   const { stoppedAt: _stopped, ...live } = entry;
-  // An agent on the task: the start that failed is answered.
-  const { startFailure: _failure, ...open } = task;
+  // An agent on the task: the start that failed is answered, and a nag
+  // is for the condition before it (work starts).
+  const { startFailure: _failure, nag: _nag, ...open } = task;
   return {
     ...open,
     agents: [
@@ -828,6 +861,29 @@ export function pickWords(pick: TaskAgentPick): string {
   }
 }
 
+/**
+ * The entry of `agentId` with the person's direct talk started at `since`,
+ * or ended (undefined); the same task when it is not bound, or nothing
+ * moved. Not a change of the task's substance: no `rev`, no `premiseRev`.
+ */
+export function withDirectTalk(
+  task: Task,
+  agentId: string,
+  since: number | undefined,
+): Task {
+  const entry = task.agents.find((one) => one.agentId === agentId);
+  if (entry === undefined || entry.directTalk === since) return task;
+  return {
+    ...task,
+    agents: task.agents.map((one) => {
+      if (one.agentId !== agentId) return one;
+      const { directTalk: _gone, ...rest } = one;
+      void _gone;
+      return since === undefined ? rest : { ...rest, directTalk: since };
+    }),
+  };
+}
+
 /** The entry of `agentId`, with a turn of its work started or ended at `now`. */
 export function markWorked(task: Task, agentId: string, now: number): Task {
   if (!task.agents.some((one) => one.agentId === agentId)) return task;
@@ -856,14 +912,20 @@ export function completeTask(
 ): Task {
   openOnly(task);
   const checked = checkNote(note);
-  // A start held for it is dropped with it: a done task starts nothing.
+  // The loop's fields go with it: a done task is sent nothing.
   // Nor is it pinned: there is nothing left to push through.
   // Its priority goes too: only open tasks hold one.
   const {
-    queuedStart: _dropped,
+    instruction: _instruction,
+    escalationAnswer: _answer,
+    events: _events,
+    nag: _nag,
+    notices: _notices,
     startFailure: _failure,
+    waitVerdict: _wait,
     pinned: _pinned,
     priority: _priority,
+    approvals: _approvals,
     ...rest
   } = task;
   return substantive(
@@ -926,6 +988,7 @@ export function observedAgent(
     boundAt: entry.boundAt,
     seenAt: entry.seenAt ?? now,
     ...(entry.workedAt === undefined ? {} : { workedAt: entry.workedAt }),
+    ...(entry.directTalk === undefined ? {} : { directTalk: entry.directTalk }),
   };
   const same =
     JSON.stringify({ ...entry, seenAt: 0 }) ===
@@ -970,16 +1033,30 @@ export interface TasksFile {
   /** Gates DevHub removed that the orchestrator has not been told of yet. */
   readonly gateNotices?: readonly string[];
   /**
-   * The tasks split into one per Issue on load (`withOneIssuePerTask`), a
-   * line each, until the main leader is told (`issues_split`).
+   * What the migration to one controlling Issue did (`withOneIssuePerTask`,
+   * the link checks carried out after it), a line each, until the main
+   * leader is told (`links_migrated`).
    */
-  readonly issueSplits?: readonly string[];
+  readonly linkNotices?: readonly string[];
+  /**
+   * Tasks whose pull requests from before one controlling Issue wait for
+   * GitHub to say which belong (`linkCheckOutcome`): carried out, told
+   * and dropped once read.
+   */
+  readonly linkChecks?: readonly LinkCheck[];
   /**
    * The provenance of the sync with GitHub's "blocked by": the pairs of
    * Issues (blocked, blocker) last seen on both sides
    * (`model/issueDependencies.ts`). Only these cross a removal.
    */
   readonly issueDependencies?: readonly IssuePair[];
+}
+
+/** A task's pull requests from before one controlling Issue, to be checked against GitHub. */
+export interface LinkCheck {
+  readonly task: number;
+  /** Their URLs. */
+  readonly pulls: readonly string[];
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -1026,6 +1103,9 @@ function agentFrom(value: unknown, where: string): TaskAgent {
     ...(typeof value["workedAt"] === "number"
       ? { workedAt: value["workedAt"] }
       : {}),
+    ...(typeof value["directTalk"] === "number"
+      ? { directTalk: value["directTalk"] }
+      : {}),
   } as TaskAgent;
 }
 
@@ -1062,6 +1142,7 @@ function taskFrom(value: unknown, index: number): Task {
       : {}),
     ...(scope.length === 0 ? {} : { scope: checkScopes(scope) }),
     ...(value["ephemeral"] === true ? { ephemeral: true as const } : {}),
+    ...(value["tracking"] === true ? { tracking: true as const } : {}),
     ...(isRecord(deadline) &&
     typeof deadline["at"] === "number" &&
     typeof deadline["setAt"] === "number" &&
@@ -1077,11 +1158,15 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
-    ...checkLinks(
-      strings(value["links"], `${where}'s links`),
-      labelsFrom(value["linkLabels"], where),
+    // A file from before one controlling Issue (`links`, `linkLabels`,
+    // `relations`) is converted on load (`model/oneIssuePerTask.ts`), from
+    // the file as read; here only what the task keeps now is read.
+    ...(typeof value["issue"] === "string"
+      ? { issue: checkIssueUrl(value["issue"]) }
+      : {}),
+    pulls: strings(value["pulls"], `${where}'s pull requests`).map(
+      checkPullUrl,
     ),
-    ...relationsFrom(value["relations"]),
     agents: agents.map((one: unknown, at: number) =>
       agentFrom(one, `${where}'s agent ${String(at + 1)}`),
     ),
@@ -1108,7 +1193,8 @@ function taskFrom(value: unknown, index: number): Task {
           },
         }
       : {}),
-    ...lastReviewFrom(value["lastReview"]),
+    // `lastReview` (the retired 完了 review) is dropped on load.
+    ...(isRecord(done) ? {} : approvalsFrom(value["approvals"])),
     ...(Array.isArray(value["metWaits"])
       ? {
           metWaits: value["metWaits"].filter(
@@ -1116,11 +1202,15 @@ function taskFrom(value: unknown, index: number): Task {
           ),
         }
       : {}),
-    ...(isRecord(done) ? {} : queuedStartFrom(value["queuedStart"])),
+    // The loop's fields (`queuedStart`, `lastNeedsHandling`: the retired
+    // run queue's and reminder's, dropped on load).
     ...(isRecord(done) ? {} : startFailureFrom(value["startFailure"])),
-    ...(isRecord(done)
-      ? {}
-      : lastNeedsHandlingFrom(value["lastNeedsHandling"])),
+    ...(isRecord(done) ? {} : wordsFrom(value["instruction"])),
+    ...(isRecord(done) ? {} : escalationAnswerFrom(value["escalationAnswer"])),
+    ...(isRecord(done) ? {} : eventsFrom(value["events"])),
+    // `nag` is not read back: a restart resets it (`Task.nag`).
+    ...(isRecord(done) ? {} : noticesOf(value["notices"])),
+    ...(isRecord(done) ? {} : waitVerdictFrom(value["waitVerdict"])),
     ...(!isRecord(done) && value["pinned"] === true
       ? { pinned: true as const }
       : {}),
@@ -1132,33 +1222,40 @@ function taskFrom(value: unknown, index: number): Task {
   };
 }
 
-/** A task's `lastReview`, read back; one that does not read is left out. */
-function lastReviewFrom(value: unknown): {
-  lastReview?: Task["lastReview"];
-} {
-  return isRecord(value) &&
-    typeof value["escalation"] === "number" &&
-    typeof value["accepted"] === "boolean"
-    ? {
-        lastReview: {
-          escalation: value["escalation"],
-          accepted: value["accepted"],
-          ...(value["approvedByButton"] === true
-            ? { approvedByButton: true as const }
-            : {}),
-          ...(typeof value["premiseRev"] === "number"
-            ? { premiseRev: value["premiseRev"] }
-            : {}),
-          ...(Array.isArray(value["heads"])
-            ? {
-                heads: value["heads"].filter(
-                  (head): head is string => typeof head === "string",
-                ),
-              }
-            : {}),
-        },
-      }
-    : {};
+/** A task's `approvals`, read back; one that does not read is left out. */
+function approvalsFrom(value: unknown): { approvals?: Task["approvals"] } {
+  if (!isRecord(value)) return {};
+  const approvals = Object.fromEntries(
+    Object.entries(value).flatMap(([step, one]) =>
+      isRecord(one) &&
+      step !== "" &&
+      typeof one["escalation"] === "number" &&
+      typeof one["at"] === "number" &&
+      typeof one["premiseRev"] === "number"
+        ? [
+            [
+              step,
+              {
+                escalation: one["escalation"],
+                at: one["at"],
+                premiseRev: one["premiseRev"],
+                ...(typeof one["head"] === "string" && one["head"] !== ""
+                  ? { head: one["head"] }
+                  : {}),
+                ...(one["entered"] === true ? { entered: true as const } : {}),
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+  return Object.keys(approvals).length === 0 ? {} : { approvals };
+}
+
+/** A task's `notices`, read back (`noticesFrom`); none: absent. */
+function noticesOf(value: unknown): { notices?: readonly TaskNotice[] } {
+  const notices = noticesFrom(value);
+  return notices.length === 0 ? {} : { notices };
 }
 
 function nextNumber(value: unknown, highest: number): number {
@@ -1176,7 +1273,31 @@ export function tasksFromJson(value: unknown): TasksFile {
     );
   if (!Array.isArray(value["tasks"]) || !Array.isArray(value["escalations"]))
     refuse("the tasks file has no list of tasks and escalations.");
-  const read = value["tasks"].map(taskFrom);
+  // The person's direct talk was an escalation of its own (`direct-mode
+  // agent=…`) before it was the agent's `directTalk`: an open one becomes
+  // that, once, and none is kept as an escalation.
+  const talk = new Map<string, number>();
+  const rawEscalations = value["escalations"].filter((one: unknown) => {
+    if (!isRecord(one) || typeof one["rule"] !== "string") return true;
+    const direct = /^direct-mode agent=(\S+)$/u.exec(one["rule"]);
+    if (direct === null) return true;
+    if (one["answer"] === undefined && one["withdrawn"] === undefined)
+      talk.set(
+        direct[1]!,
+        typeof one["createdAt"] === "number" ? one["createdAt"] : 0,
+      );
+    return false;
+  });
+  const read = value["tasks"]
+    .map(taskFrom)
+    .map((task) =>
+      task.done !== undefined
+        ? task
+        : [...talk].reduce(
+            (one, [agentId, since]) => withDirectTalk(one, agentId, since),
+            task,
+          ),
+    );
   // An old file's order (the run-queue list, then by id) becomes the
   // priorities of the open tasks that have none; the list is not kept.
   const legacy = Array.isArray(value["queue"])
@@ -1194,12 +1315,14 @@ export function tasksFromJson(value: unknown): TasksFile {
     seen.set(one.priority, one.id);
   }
   const agentsOf = new Map(tasks.map((one) => [one.id, one.agents]));
-  const escalations = value["escalations"].map((one: unknown, at: number) => {
+  const escalations = rawEscalations.flatMap((one: unknown, at: number) => {
     const read = escalationFrom(one, `escalation ${String(at + 1)}`);
-    if (read.agentId !== undefined) return read;
+    // A rule kind once held for the leader: a notice now, dropped.
+    if (read === undefined) return [];
+    if (read.agentId !== undefined) return [read];
     // Kept from before the contact agent: the task's most recently active.
     const agent = latestAgentOf(agentsOf.get(read.taskId) ?? []);
-    return agent === undefined ? read : { ...read, agentId: agent };
+    return [agent === undefined ? read : { ...read, agentId: agent }];
   });
   const taskIds = new Set(tasks.map((one) => one.id));
   if (taskIds.size !== tasks.length)
@@ -1266,11 +1389,33 @@ export function tasksFromJson(value: unknown): TasksFile {
       return notices.length === 0 ? {} : { gateNotices: notices };
     })(),
     ...(() => {
-      const raw = value["issueSplits"];
-      const lines = Array.isArray(raw)
-        ? raw.filter((one): one is string => typeof one === "string")
+      // `issueSplits`: the split's lines from before, not yet told.
+      const lines = [value["linkNotices"], value["issueSplits"]].flatMap(
+        (raw) =>
+          Array.isArray(raw)
+            ? raw.filter((one): one is string => typeof one === "string")
+            : [],
+      );
+      return lines.length === 0 ? {} : { linkNotices: lines };
+    })(),
+    ...(() => {
+      const raw = value["linkChecks"];
+      const checks = Array.isArray(raw)
+        ? raw.flatMap((one: unknown): LinkCheck[] =>
+            isRecord(one) && typeof one["task"] === "number"
+              ? [
+                  {
+                    task: one["task"],
+                    pulls: strings(
+                      one["pulls"],
+                      "a link check's pull requests",
+                    ),
+                  },
+                ]
+              : [],
+          )
         : [];
-      return lines.length === 0 ? {} : { issueSplits: lines };
+      return checks.length === 0 ? {} : { linkChecks: checks };
     })(),
     ...(() => {
       const raw = value["issueDependencies"];
@@ -1515,28 +1660,4 @@ function touch(file: TasksFile, edge: PlanEdge, now: number): TasksFile {
     ...file,
     tasks: file.tasks.map((one) => (ids.has(one.id) ? bumped(one, now) : one)),
   };
-}
-
-/** A task's manual relations read back; what does not read is left out. */
-function relationsFrom(value: unknown): { relations?: ManualRelations } {
-  if (!isRecord(value)) return {};
-  const list = (one: unknown): CardRelation[] =>
-    Array.isArray(one)
-      ? one.flatMap((each: unknown) =>
-          isRecord(each) &&
-          typeof each["pr"] === "string" &&
-          typeof each["issue"] === "string" &&
-          isPullKey(each["pr"]) &&
-          !isPullKey(each["issue"])
-            ? [{ pr: each["pr"], issue: each["issue"] }]
-            : [],
-        )
-      : [];
-  const relations = {
-    under: list(value["under"]),
-    notUnder: list(value["notUnder"]),
-  };
-  return relations.under.length === 0 && relations.notUnder.length === 0
-    ? {}
-    : { relations };
 }

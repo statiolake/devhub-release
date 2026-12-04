@@ -82,7 +82,10 @@ function withoutAppendedPrompt(args: readonly string[]): {
  * a message, so it never starts a turn; `--no-session-persistence` keeps it
  * from writing a session, and `disableAllHooks` keeps the owner's hooks —
  * `SessionStart` among them — from running for a process that is not a
- * session anybody opened.
+ * session anybody opened. `--strict-mcp-config` with no `--mcp-config`
+ * starts none of the owner's MCP servers: the reader is kept between
+ * readings, and without it a `.mcp.json` in its folder or the user's servers
+ * would stay connected for as long (seen with claude 2.1.336).
  */
 export const CLAUDE_USAGE_FLAGS: readonly string[] = [
 	"-p",
@@ -92,6 +95,7 @@ export const CLAUDE_USAGE_FLAGS: readonly string[] = [
 	"stream-json",
 	"--verbose",
 	"--no-session-persistence",
+	"--strict-mcp-config",
 	"--settings",
 	JSON.stringify({ disableAllHooks: true }),
 ];

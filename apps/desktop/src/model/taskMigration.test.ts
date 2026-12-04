@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { migrateOldFiles, migrateTasksV1 } from "./taskMigration.js";
-import { planOf, taskStatus, tasksFromJson, waitingIn } from "./tasks.js";
+import { isOpen, type Escalation } from "./escalations.js";
+import { planOf, tasksFromJson, waitingIn, type Task } from "./tasks.js";
+
+/** How the board would file a migrated task, from its facts alone. */
+function taskStatus(
+  task: Task,
+  escalations: readonly Escalation[],
+  waiting: boolean,
+): string {
+  if (task.done !== undefined) return "done";
+  if (escalations.some((one) => one.taskId === task.id && isOpen(one)))
+    return "answer";
+  return waiting ? "waiting" : "in_progress";
+}
 
 const PR = "https://github.com/acme/pay/pull/1234";
 const ISSUE = "https://github.com/acme/app/issues/128";
@@ -265,10 +278,14 @@ describe("the conversion from before tasks", () => {
     // Its rank is dropped: its priority is the fresh one by id.
     const ranked = byTitle("決済のタイムアウトを延ばす修正をマージしてよいか");
     expect(ranked).not.toHaveProperty("priorityNote");
-    expect(ranked).toMatchObject({
-      links: [PR],
-      linkLabels: { [PR]: "タイムアウト延長の PR" },
-    });
+    // Its pull request alone, with no Issue: held off the task until GitHub
+    // says the Issue it closes (`linkChecks`); its label dropped, and said.
+    expect(ranked).toMatchObject({ pulls: [] });
+    expect(ranked).not.toHaveProperty("issue");
+    expect(file.linkChecks).toContainEqual({ task: ranked!.id, pulls: [PR] });
+    expect(file.linkNotices).toContainEqual(
+      `- %${String(ranked!.id)}「決済のタイムアウトを延ばす修正をマージしてよいか」: リンクのラベルを外した (1 件)`,
+    );
     expect(ranked).not.toHaveProperty("memo");
   });
 
@@ -309,8 +326,12 @@ describe("the conversion from before tasks", () => {
       { agentId: RESEARCH, machine: "ssh:box", sessions: ["s-r"] },
     ]);
     expect(byTitle("acme/web#7")).toMatchObject({
-      links: ["https://github.com/acme/web/pull/7"],
+      pulls: [],
       agents: [{ agentId: "d4e5f6a7-0000", sessions: ["s-7"] }],
+    });
+    expect(file.linkChecks).toContainEqual({
+      task: byTitle("acme/web#7")!.id,
+      pulls: ["https://github.com/acme/web/pull/7"],
     });
     const open = file.tasks.filter((one) => one.done === undefined);
     const bound = open.flatMap((one) =>

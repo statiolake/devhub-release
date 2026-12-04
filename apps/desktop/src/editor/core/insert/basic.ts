@@ -7,6 +7,7 @@
  */
 
 import { defineInsertAction } from "../registry";
+import { acceptInline } from "./inline";
 
 /** A plain character, typed (`<Char>` gets every one no other entry claims). */
 export const typeChar = defineInsertAction({
@@ -44,13 +45,16 @@ export const deleteRight = defineInsertAction({
   },
 });
 
-/** `<Tab>` accepts the ghost text when it is shown (`InsertContext.inline`), else types a tab. */
+/**
+ * `<Tab>` accepts the ghost text when it is shown (`InsertContext.inline`),
+ * logged as the text it typed (CP1), else types a tab.
+ */
 export const tab = defineInsertAction({
   id: "tab",
   keys: ["<Tab>"],
   modes: ["insert"],
   run(ctx) {
-    if (ctx.inline.shown() && ctx.inline.accept("all")) return;
+    if (acceptInline(ctx, "all")) return;
     ctx.insert.tab();
   },
 });

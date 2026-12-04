@@ -12,8 +12,8 @@ afterEach(() => applyInjectedTexts({}));
 
 describe("DevHub's injected texts", () => {
   it("fills each default's placeholders, and takes the person's text by name", () => {
-    expect(injected("returned", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
-      /^!3「t」は差し戻します.*理由: w/u,
+    expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
+      /^!3「t」は差し戻します.*足りないもの: w/u,
     );
     applyInjectedTexts({ leader_prefix: "リーダー: " });
     expect(injected("leader_prefix")).toBe("リーダー: ");
@@ -29,8 +29,8 @@ describe("DevHub's injected texts", () => {
 
   it("refuses an unknown name or a placeholder the text does not take", () => {
     expect(injectedTextProblem("nope", "x")).toMatch(/no injected text/u);
-    expect(injectedTextProblem("returned", "{ID} {TASK}")).toMatch(
-      /\{TASK\} is not a placeholder of returned \(it takes \{ID\}, \{TITLE\}, \{WHY\}\)/u,
+    expect(injectedTextProblem("sent_back", "{ID} {TASK}")).toMatch(
+      /\{TASK\} is not a placeholder of sent_back \(it takes \{ID\}, \{TITLE\}, \{WHY\}\)/u,
     );
     expect(injectedTextProblem("leader_prefix", "{X}")).toMatch(
       /it takes none/u,

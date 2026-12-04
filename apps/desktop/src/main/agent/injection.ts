@@ -63,6 +63,7 @@ import {
 	type AgentInjectionWait,
 	type AgentStatus,
 } from "../../model/domain.js";
+import type { InjectedOrigin } from "../../model/conversation.js";
 
 /**
  * How long a prompt must have been continuously idle before anything is sent.
@@ -101,6 +102,8 @@ export interface AgentInjectionIntent {
 	readonly id: string;
 	/** The wording as it stands: rendered from the template, then edited. */
 	readonly text: string;
+	/** Who had it queued, as the conversation labels it once sent. */
+	readonly origin: InjectedOrigin;
 	/**
 	 * `pending-review` is a sentence nobody has agreed to yet.
 	 *
@@ -116,11 +119,25 @@ export interface AgentInjectionIntent {
 	 * the work they are about — the leader's instructions.
 	 */
 	readonly interrupts?: boolean;
+	/**
+	 * Told once what became of it: `true` when it was sent (the CLI took
+	 * it), `false` when it never will be (cancelled, the Agent ended). The
+	 * orchestrator's loop clears what it delivered only on `true`.
+	 */
+	readonly settled?: (sent: boolean) => void;
+	/**
+	 * The person's pictures that go with the text: the paths of their kept
+	 * copies, read as the message's image blocks when it is sent. Absent: none.
+	 */
+	readonly pictures?: readonly string[];
 }
 
 /** What `due` hands the caller to send. */
 export interface DueInjection {
 	readonly text: string;
+	readonly origin: InjectedOrigin;
+	/** The person's pictures with it (`AgentInjectionIntent.pictures`). */
+	readonly pictures: readonly string[];
 	/** Interrupt the running turn before typing the text. */
 	readonly interrupts: boolean;
 }
@@ -179,7 +196,15 @@ export class AgentInjectionQueue {
 		const entry = this.#entries.get(agentId);
 		const index = entry?.intents.findIndex((one) => one.id === intentId) ?? -1;
 		if (entry === undefined || index === -1) return false;
-		entry.intents[index] = { id: intentId, text, state: "confirmed" };
+		const before = entry.intents[index]!;
+		entry.intents[index] = {
+			id: intentId,
+			text,
+			origin: before.origin,
+			state: "confirmed",
+			...(before.settled === undefined ? {} : { settled: before.settled }),
+			...(before.pictures === undefined ? {} : { pictures: before.pictures }),
+		};
 		return true;
 	}
 
@@ -195,8 +220,9 @@ export class AgentInjectionQueue {
 		const entry = this.#entries.get(agentId);
 		const index = entry?.intents.findIndex((one) => one.id === intentId) ?? -1;
 		if (entry === undefined || index === -1) return false;
-		entry.intents.splice(index, 1);
+		const [gone] = entry.intents.splice(index, 1);
 		entry.lastResult = { kind: "cancelled" };
+		gone?.settled?.(false);
 		return true;
 	}
 
@@ -237,7 +263,12 @@ export class AgentInjectionQueue {
 			first?.interrupts === true &&
 			first.state === "confirmed"
 		) {
-			return { text: first.text, interrupts: true };
+			return {
+				text: first.text,
+				origin: first.origin,
+				interrupts: true,
+				pictures: first.pictures ?? [],
+			};
 		}
 		if (!agentAtPrompt(status)) {
 			// Any reading that is not at the prompt starts the wait over. The
@@ -252,15 +283,21 @@ export class AgentInjectionQueue {
 		if (now - entry.idleSince < IDLE_SETTLE_MS) return undefined;
 		const head = entry.intents[0];
 		if (head === undefined || head.state !== "confirmed") return undefined;
-		return { text: head.text, interrupts: false };
+		return {
+			text: head.text,
+			origin: head.origin,
+			interrupts: false,
+			pictures: head.pictures ?? [],
+		};
 	}
 
 	/** The text went. Drop the intent and say so. */
 	sent(agentId: string): void {
 		const entry = this.#entries.get(agentId);
 		if (entry === undefined) return;
-		entry.intents.shift();
+		const sent = entry.intents.shift();
 		entry.lastResult = { kind: "sent" };
+		sent?.settled?.(true);
 		// The next text does not follow immediately: the Agent has just been
 		// given something to do, so it has to be seen idle again on its own,
 		// for the whole settle window.
@@ -311,6 +348,7 @@ export class AgentInjectionQueue {
 	forget(agentId: string): readonly AgentInjectionIntent[] {
 		const entry = this.#entries.get(agentId);
 		this.#entries.delete(agentId);
+		for (const one of entry?.intents ?? []) one.settled?.(false);
 		return entry?.intents ?? [];
 	}
 
@@ -340,4 +378,16 @@ function waitFor(status: AgentStatus): AgentInjectionWait {
 		default:
 			return "agent_unreadable";
 	}
+}
+
+/**
+ * The status a round reports for an Agent it read as `status` and then
+ * sent its words (`sent`): at them — `working` — not the idle prompt it
+ * was read at before the send. The next round reads what it is.
+ */
+export function statusAfterSend(
+	status: AgentStatus,
+	sent: boolean,
+): AgentStatus {
+	return sent ? "working" : status;
 }

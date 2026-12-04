@@ -145,6 +145,13 @@ export class ShellJobs {
 		this.jobs.get(`${page}:${id}`)?.cancel();
 	}
 
+	/** Whether a page has a command running (`:!`, `:make`): not one to discard. */
+	busy(page: number): boolean {
+		for (const key of this.jobs.keys())
+			if (key.startsWith(`${page}:`)) return true;
+		return false;
+	}
+
 	/** The page went away: everything it started stops. */
 	cancelPage(page: number): void {
 		for (const [key, token] of this.jobs) {

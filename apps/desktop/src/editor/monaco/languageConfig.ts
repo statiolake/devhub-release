@@ -106,17 +106,25 @@ export function filetypeBinding(
   };
 }
 
-/** The language of the file at `path` (the picker's preview, an extension page's views). */
+/**
+ * The language of the file at `path` (a buffer's, the picker's preview, an
+ * extension page's views), as Monaco guesses one: a language naming the
+ * file exactly wins, else the one with the longest extension the name ends
+ * in (`.d.ts` before `.ts`), the first registered on a tie; else plain text.
+ * Names are matched in any case.
+ */
 export function languageForPath(path: string | undefined): string {
   if (path === undefined) return "plaintext";
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  for (const language of monaco.languages.getLanguages()) {
-    if (
-      language.extensions?.some((ext) => name.endsWith(ext.toLowerCase())) ||
-      language.filenames?.some((file) => file.toLowerCase() === name)
-    ) {
-      return language.id;
-    }
-  }
-  return "plaintext";
+  const languages = monaco.languages.getLanguages();
+  const named = languages.find((language) =>
+    language.filenames?.some((file) => file.toLowerCase() === name),
+  );
+  if (named) return named.id;
+  let best: { readonly id: string; readonly length: number } | undefined;
+  for (const language of languages)
+    for (const ext of language.extensions ?? [])
+      if (name.endsWith(ext.toLowerCase()) && ext.length > (best?.length ?? 0))
+        best = { id: language.id, length: ext.length };
+  return best?.id ?? "plaintext";
 }

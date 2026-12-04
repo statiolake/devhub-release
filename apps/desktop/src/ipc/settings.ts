@@ -20,6 +20,7 @@ import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
 import type { AgentActionTriggerWire } from "./contract.js";
 import type { VoiceModelId, VoiceSetupApi } from "./voice.js";
+import type { LspClientFeature } from "./extensionHost.js";
 
 export type SettingsAgentProfileKindWire =
 	| "codex"
@@ -176,9 +177,13 @@ export interface SettingsKeybindingsWire {
 /** `[editor.language_servers.<name>]`, as `LanguageServerConfig`. */
 export interface SettingsLanguageServerWire {
 	readonly command: readonly string[];
+	/** A mason-registry package that provides the program (`LanguageServerConfig.package`). */
+	readonly package?: string;
+	readonly version?: string;
 	readonly languages: readonly string[];
 	readonly rootMarkers: readonly string[];
-	readonly settings: SettingsTableWire;
+	readonly rootRequired: boolean;
+	readonly disable: readonly LspClientFeature[];
 	readonly initOptions: SettingsTableWire;
 }
 
